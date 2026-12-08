@@ -19,7 +19,7 @@ import type {
   StepsPart,
   UiPart,
 } from '../shared/types';
-import { STEER_PROVIDERS, TEAM_WORKTREE } from '../shared/types';
+import { LEAD_SKILL_AGENT_ID, STEER_PROVIDERS, TEAM_WORKTREE } from '../shared/types';
 
 import { ApiError } from './api';
 import { limitsKey } from './memberLimits';
@@ -176,12 +176,15 @@ export function cannotSteer(agents: readonly AgentConfig[]): AgentConfig[] {
 
 /**
  * The names of the members a user message went into the running turn of (`ChatMessage.steered`), as the
- * team has them now ("@Alice, @Bob"); a member who left since is left out.
+ * team has them now ("@Alice, @Bob", or the lead member without "@"); a member who left since is left out.
  */
-export function steeredNames(msg: Pick<ChatMessage, 'steered'>, agents: readonly AgentConfig[]): string {
+export function steeredNames(msg: Pick<ChatMessage, 'steered'>, agents: readonly AgentConfig[], leadName = 'Lead member'): string {
   return (msg.steered ?? [])
-    .flatMap((id) => agents.find((a) => a.id === id) ?? [])
-    .map((a) => `@${a.name}`)
+    .flatMap((id) => {
+      if (id === LEAD_SKILL_AGENT_ID) return [leadName];
+      const member = agents.find((a) => a.id === id);
+      return member ? [`@${member.name}`] : [];
+    })
     .join(', ');
 }
 
@@ -752,11 +755,25 @@ export function memberStates(
   messages: ChatMessage[],
   agents: AgentConfig[],
   active: string[],
+  lead?: { provider: Provider; name?: string },
 ): { agent: AgentConfig; state: MemberState; messageId?: string }[] {
   const since = messages.findLastIndex((m) => m.author.kind === 'user');
   const latest = new Map<string, ChatMessage>();
   for (const m of messages.slice(since + 1)) if (m.author.kind === 'agent') latest.set(m.author.agentId, m);
-  return agents.map((agent) => {
+  const leadMsg = latest.get(LEAD_SKILL_AGENT_ID);
+  const hasLead = active.includes(LEAD_SKILL_AGENT_ID) || Boolean(leadMsg);
+  const list = hasLead
+    ? [
+        {
+          id: LEAD_SKILL_AGENT_ID,
+          name: leadMsg?.agentName ?? lead?.name ?? 'Lead member',
+          provider: leadMsg?.provider ?? lead?.provider ?? 'claude',
+          role: '',
+        },
+        ...agents,
+      ]
+    : agents;
+  return list.map((agent) => {
     if (active.includes(agent.id)) return { agent, state: 'work' };
     const last = latest.get(agent.id);
     if (!last) return { agent, state: 'wait' };

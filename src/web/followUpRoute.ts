@@ -6,13 +6,15 @@ export interface FollowUpRoute {
   to: 'member' | 'team';
   /** The member's name, for a member. */
   name?: string;
+  /** The member's id (or `LEAD_SKILL_AGENT_ID` for the lead member), for a member. */
+  agentId?: string;
   /**
    * What the box sends as the message's `followUp`: the reply a member follows up on, `team`, or nothing
    * when the server decides the same way by itself (the words pointing back to a reply, or the team).
    */
   send?: string;
   /** The member who answered the last question alone: where "Ask … instead" goes back to from the team. */
-  back?: { id: string; name: string };
+  back?: { id: string; name: string; agentId?: string };
 }
 
 /**
@@ -25,6 +27,7 @@ export function followUpRoute({
   sources,
   choice,
   choiceName,
+  choiceAgentId,
   explicitMention,
   asksTeam = false,
   infer,
@@ -33,6 +36,7 @@ export function followUpRoute({
   /** A reply's id the user picked, or `team`. */
   choice?: string;
   choiceName?: string;
+  choiceAgentId?: string;
   explicitMention: boolean;
   /** The words ask the whole team or start a new task (`asksTeam()` in shared/followUp.ts): no member by default. */
   asksTeam?: boolean;
@@ -41,15 +45,15 @@ export function followUpRoute({
   if (explicitMention) return undefined;
   const authors = new Set(sources.map((s) => s.agent.id));
   const alone = authors.size === 1 ? sources.at(-1) : undefined;
-  const back = alone ? { id: alone.id, name: alone.agent.name } : undefined;
+  const back = alone ? { id: alone.id, name: alone.agent.name, agentId: alone.agent.id } : undefined;
   if (choice === 'team') return { to: 'team', send: 'team', ...(back ? { back } : {}) };
-  if (choice) return { to: 'member', name: choiceName ?? '?', send: choice };
+  if (choice) return { to: 'member', name: choiceName ?? '?', ...(choiceAgentId ? { agentId: choiceAgentId } : {}), send: choice };
   // The words ask the team (or start something new): the team, as the server decides by itself.
   if (alone && asksTeam) return { to: 'team', back };
-  if (alone) return { to: 'member', name: alone.agent.name, send: alone.id };
+  if (alone) return { to: 'member', name: alone.agent.name, agentId: alone.agent.id, send: alone.id };
   if (!sources.length) return undefined;
   const inferred = infer();
-  return inferred ? { to: 'member', name: inferred.agent.name } : { to: 'team' };
+  return inferred ? { to: 'member', name: inferred.agent.name, agentId: inferred.agent.id } : { to: 'team' };
 }
 
 /** How the reminder of the cards waiting for the user shows: in full while the box is idle, else as a count. */

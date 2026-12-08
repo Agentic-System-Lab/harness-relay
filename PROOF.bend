@@ -494,15 +494,17 @@ def Laws.auto_team_never_designs_for_schedule(auto_t, keep, ans, ment):
     case True{} False{}:
       {==}
 
-def Laws.auto_team_never_designs_for_pause_answer(auto_t, keep, sch, ment):
-  match auto_t keep sch:
-    case False{} _ _:
+def Laws.auto_team_never_designs_for_pause_answer(auto_t, has_t, keep, sch, ment):
+  match auto_t has_t keep sch:
+    case False{} _ _ _:
       {==}
-    case True{} True{} _:
+    case True{} False{} _ _:
       {==}
-    case True{} False{} True{}:
+    case True{} True{} True{} _:
       {==}
-    case True{} False{} False{}:
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
       {==}
 
 def Laws.busy_refuses_skill(p, q, ai, o, c, m):

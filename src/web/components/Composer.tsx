@@ -3,7 +3,14 @@ import { decisionReminder, followUpRoute } from '../followUpRoute';
 import { LogoSpinner } from './Logo';
 import { addressedFollowUp, asksTeam, inferFollowUp, type FollowUpSource } from '../../shared/followUp';
 import { mentionsInMarkdown } from '../../shared/mentions';
-import { PROVIDER_LABEL, type AgentConfig, type SkillMenu, type SkillMenuGroup, type SkillRequest } from '../../shared/types';
+import {
+  LEAD_SKILL_AGENT_ID,
+  PROVIDER_LABEL,
+  type AgentConfig,
+  type SkillMenu,
+  type SkillMenuGroup,
+  type SkillRequest,
+} from '../../shared/types';
 import type { AttachmentUpload } from '../api';
 import { enterSends, isTouchScreen, restoredText } from '../chat';
 import { useT } from '../i18n';
@@ -18,9 +25,12 @@ interface Props {
   sources: FollowUpSource[];
   followUpChoice?: { id: string };
   selectedName?: string;
+  selectedAgentId?: string;
   onChooseFollowUp: (id?: string) => void;
   autoFocus?: boolean;
   agents: AgentConfig[];
+  /** Changes when the configured lead member changes, so the `/` menu reloads its built-in group. */
+  leadKey?: string;
   /** The team is replying: what is sent waits for the next turn, and Stop is offered. */
   running: boolean;
   /** A fixed command's run of this chat holds its folder: Stop is offered. */
@@ -86,9 +96,11 @@ export function Composer({
   sources,
   followUpChoice,
   selectedName,
+  selectedAgentId,
   onChooseFollowUp,
   autoFocus,
   agents,
+  leadKey = '',
   running,
   commandRunning = false,
   held = false,
@@ -145,6 +157,7 @@ export function Composer({
           sources,
           choice: followUpChoice?.id,
           choiceName: selectedName,
+          choiceAgentId: selectedAgentId,
           explicitMention,
           asksTeam: asksTeam(text),
           infer: () => (files.length ? undefined : inferFollowUp(text, sources)),
@@ -186,7 +199,7 @@ export function Composer({
   // The `/` menu: only in an idle chat (a skill goes now), never with a question or the queue waiting.
   const skillsOpen =
     Boolean(loadSkills) && skillsAllowed({ running, commandRunning, locked, held, reviewing, waitingAnswer: skipQuestion, queued });
-  const agentsKey = agents.map((a) => `${a.id}:${a.name}`).join('\0');
+  const agentsKey = `${leadKey}\0${agents.map((a) => `${a.id}:${a.name}`).join('\0')}`;
   const [picked, setPicked] = useState<SkillPick[]>([]);
   // Only the skills of the members the message is for: those it @mentions, or the one a follow-up goes to.
   const forGroups = (groups: readonly SkillMenuGroup[]) =>
@@ -196,7 +209,7 @@ export function Composer({
         text,
         agents.map((a) => a.name),
       ).flatMap((n) => agents.find((a) => a.name === n)?.id ?? []),
-      route?.to === 'member' ? agents.find((a) => a.name === route.name)?.id : undefined,
+      route?.to === 'member' ? (route.agentId ?? agents.find((a) => a.name === route.name)?.id) : undefined,
     );
   const menuOpen = options.length > 0;
   const skillMenu = useSkillMenu({
@@ -367,7 +380,11 @@ export function Composer({
           {route && !chosen && reminder !== 'full' && (
             <div className="follow-up-route">
               <span role="status">
-                {route.to === 'member' ? t.composer.memberNext(route.name ?? '?') : autoTeam ? t.composer.newTeam : t.composer.teamNext}
+                {route.to === 'member'
+                  ? t.composer.memberNext(route.name ?? '?', route.agentId === LEAD_SKILL_AGENT_ID)
+                  : autoTeam
+                    ? t.composer.newTeam
+                    : t.composer.teamNext}
               </span>
               {route.to === 'member' ? (
                 <>
@@ -381,7 +398,7 @@ export function Composer({
                   <>
                     <span aria-hidden>·</span>
                     <button type="button" className="route-choice" disabled={preparing} onClick={() => choose(undefined)}>
-                      {t.composer.askMember(route.back.name)}
+                      {t.composer.askMember(route.back.name, route.back.agentId === LEAD_SKILL_AGENT_ID)}
                     </button>
                   </>
                 )

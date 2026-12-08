@@ -15,7 +15,7 @@ import { AppPreviews, isPreviewHost } from './appPreviews';
 import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
-import { HANDOFF_LIMITS, SKILL_MENU_LIMITS } from '../shared/types';
+import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS } from '../shared/types';
 import { dropPin } from './fixedCommands';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
@@ -2482,7 +2482,7 @@ export function createApp({
     try {
       store.setSchedule(conv, schedule, files.add, files.remove);
       orchestrator.systemNote(conv, t().scheduleCreatedNote);
-      if (!skilled?.sole) await orchestrator.designForSchedule(conv.id);
+      if (!skilled?.sole && !skilled?.direct) await orchestrator.designForSchedule(conv.id);
     } catch (err) {
       await orchestrator.deleteConversation(conv.id);
       throw err;
@@ -2684,8 +2684,13 @@ export function createApp({
     refuseMissingTrigger(update);
     refuseForeignCommand(conv, update);
     // Scheduled messages go to the current team: there must be one, and not one waiting for confirmation
-    // (one that only runs its fixed command never goes to the team).
-    if (update.enabled && !update.commandOnly && (conv.agents.length === 0 || pendingPlan(conv.messages))) {
+    // (one that only runs its fixed command, or only built-in skills on the configured lead member, needs no team).
+    const leadOnly =
+      Boolean(picked?.length) &&
+      picked!.every(
+        (r) => r.source === 'builtin' && (r.agentId === LEAD_SKILL_AGENT_ID || (!r.agentId && r.provider === settings.lead.provider)),
+      );
+    if (update.enabled && !update.commandOnly && ((conv.agents.length === 0 && !leadOnly) || pendingPlan(conv.messages))) {
       throw new HttpError(409, t().scheduleNeedsTeam);
     }
     // Its skills: for the team's members, each checked as a pick is.
@@ -3477,7 +3482,8 @@ export function createApp({
     const found = fileRoots(conv).find((r) => r.id === root);
     if (!found?.agentId) return undefined;
     const agent = conv.agents.find((a) => a.id === found.agentId);
-    const owner = found.agentId === TEAM_WORKTREE ? 'team' : (agent?.name ?? found.agentId);
+    const owner =
+      found.agentId === TEAM_WORKTREE ? 'team' : found.agentId === LEAD_SKILL_AGENT_ID ? 'lead' : (agent?.name ?? found.agentId);
     return `${basename(cwdsOf(conv.settings)[found.cwd ?? 0] ?? conv.settings.cwd)}-${owner}`;
   };
 

@@ -1,9 +1,10 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { fileRoots } from '../src/server/files';
 import type { NativeProbe } from '../src/server/native';
 import { branchPause, type ScheduledSend } from '../src/server/orchestrator';
-import { DOCTOR_SKILL, type Conversation, type SkillUse } from '../src/shared/types';
+import { DOCTOR_SKILL, LEAD_SKILL_AGENT_ID, type Conversation, type SkillUse } from '../src/shared/types';
 import {
   Hub,
   Orchestrator,
@@ -18,6 +19,7 @@ import {
   setOrchestrator,
   settings,
   store,
+  textOf,
 } from './orchestrator-harness';
 
 /** What the fake claude CLI says it loads by itself: two skills, one left out of Harness Relay's runs. */
@@ -46,13 +48,13 @@ function probe(over: Partial<NativeProbe> = {}): NativeProbe {
 const contextAsked: unknown[][] = [];
 
 /** An orchestrator whose planner also says what the fake CLI loads by itself (`PlannerSource.native`). */
-function withNative(answer: () => NativeProbe = () => probe()) {
+function withNative(answer: () => NativeProbe = () => probe(), available: ('claude' | 'codex' | 'cursor')[] = ['claude']) {
   contextAsked.length = 0;
   setOrchestrator(
     new Orchestrator(store, new Hub(), settings, {
       context: async (...args) => {
         contextAsked.push(args);
-        return { available: ['claude'], catalog: [], presets: store.listPresets() };
+        return { available, catalog: [], presets: store.listPresets() };
       },
       native: async () => answer(),
     }),
@@ -88,12 +90,12 @@ function automation(conv: Conversation, text: string, skills: SkillUse[]): void 
   store.saveSchedule(conv);
 }
 
-/** Sends `/harness-relay-doctor …` with the doctor picked for the member `agentId`. */
-const sendDoctor = (convId: string, agentId: string, text = `/${DOCTOR_SKILL}`) =>
+/** Sends `/harness-relay-doctor …` with the doctor picked for the lead member (or an explicit `agentId`). */
+const sendDoctor = (convId: string, agentId = LEAD_SKILL_AGENT_ID, text = `/${DOCTOR_SKILL}`) =>
   orchestrator.send(convId, text, undefined, false, undefined, { skill: { name: DOCTOR_SKILL, source: 'builtin', agentId } });
 
 describe('skills picked with /', () => {
-  it("lists each member's skills, the built-in doctor first, then the library's, then the CLI's own as runs leave them", async () => {
+  it("lists the lead member's built-in doctor once, then each member's library and CLI skills as runs leave them", async () => {
     withNative();
     const skillDir = join(root, `skills-${Math.random().toString(36).slice(2)}`, 'release-notes');
     mkdirSync(skillDir, { recursive: true });
@@ -101,88 +103,105 @@ describe('skills picked with /', () => {
     settings.tools.update({ skills: [{ path: skillDir, providers: ['claude'] }] });
     const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'edit' });
     const menu = await orchestrator.skillMenu(conv.id);
-    expect(menu.groups.map((g) => g.name)).toEqual(['Alice', 'Bob']);
-    expect(menu.groups[0]!.skills.map((s) => [s.name, s.source])).toEqual([
-      [DOCTOR_SKILL, 'builtin'],
+    expect(menu.groups.map((g) => g.name)).toEqual(['首席成員', 'Alice', 'Bob']);
+    expect(menu.groups[0]).toMatchObject({ agentId: LEAD_SKILL_AGENT_ID, lead: true, provider: 'claude' });
+    expect(menu.groups[0]!.skills.map((s) => [s.name, s.source])).toEqual([[DOCTOR_SKILL, 'builtin']]);
+    expect(menu.groups[0]!.skills[0]!.description).toMatch(/token/);
+    // Regular team members never list built-in skills: only library and CLI skills.
+    expect(menu.groups[1]!.skills.map((s) => [s.name, s.source])).toEqual([
       ['release-notes', 'library'],
       ['pdf', 'cli'],
     ]);
-    expect(menu.groups[0]!.skills[0]!.description).toMatch(/token/);
+    expect(menu.groups[2]!.skills.map((s) => [s.name, s.source])).toEqual([
+      ['release-notes', 'library'],
+      ['pdf', 'cli'],
+    ]);
   });
 
   it('lists none of the CLI’s own when its runs leave out its skills, and says when it could not be asked', async () => {
     withNative(() => probe({ nativeOff: ['skills'] }));
     const conv = conversation({ mode: 'roundtable', rounds: 1 });
     expect((await orchestrator.skillMenu(conv.id)).groups[0]!.skills.map((s) => s.name)).toEqual([DOCTOR_SKILL]);
+    expect((await orchestrator.skillMenu(conv.id)).groups[1]!.skills).toEqual([]);
     withNative(() => probe({ skills: [], mcpServers: [], problems: [{ kind: 'timeout' }] }));
-    expect((await orchestrator.skillMenu(conv.id)).groups[0]!.unknown).toBe('late');
+    expect((await orchestrator.skillMenu(conv.id)).groups[1]!.unknown).toBe('late');
   });
 
-  it('sends the doctor to the member picked alone, with the instructions and report in its turn only', async () => {
+  it('sends the doctor to the configured lead member alone, with the instructions and report in its turn only', async () => {
     withNative();
     const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
     await orchestrator.send(conv.id, `/${DOCTOR_SKILL} 幫我瘦身`, undefined, false, undefined, {
-      skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: 'b' },
+      skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID },
     });
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Bob']);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
     const prompt = calls[0]!.prompt;
     expect(prompt).toContain(`built-in skill "${DOCTOR_SKILL}"`);
     expect(prompt).toContain('<doctor_report>');
     expect(prompt).toContain('#/settings/claude');
     expect(prompt).toMatch(/Its own MCP servers \(1, 2 tools/);
     expect(prompt).toContain('<steps>');
-    expect(prompt).toContain(`skill="${DOCTOR_SKILL}" for="@Bob"`);
+    expect(prompt).toContain(`skill="${DOCTOR_SKILL}" for="首席成員"`);
     const question = conv.messages.find((m) => m.author.kind === 'user')!;
     expect(question.parts[0]).toMatchObject({
       type: 'text',
-      skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: 'b', agentName: 'Bob' },
+      skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID, agentName: '首席成員' },
     });
-    // Kept with the message.
-    expect(store.get(conv.id)!.messages[0]!.parts[0]).toMatchObject({ skill: { name: DOCTOR_SKILL, agentName: 'Bob' } });
+    // Kept with the message; the team is unchanged.
+    expect(store.get(conv.id)!.messages[0]!.parts[0]).toMatchObject({ skill: { name: DOCTOR_SKILL, agentName: '首席成員' } });
+    expect(conv.agents.map((a) => a.name)).toEqual(['Alice', 'Bob']);
 
-    // The next question goes to the team as usual: Alice reads it as Bob's, and is told nothing of the skill.
+    // The next question goes to the team when addressed to it: Alice reads it as the lead member's, and is told nothing of the skill.
     calls.length = 0;
-    await orchestrator.send(conv.id, 'Thanks, both of you.');
+    await orchestrator.send(conv.id, 'Thanks, both of you.', undefined, false, undefined, { followUp: 'team' });
     await finish(conv.id);
     const alice = calls.find((c) => c.name === 'Alice')!;
-    expect(alice.prompt).toContain(`skill="${DOCTOR_SKILL}" for="@Bob"`);
+    expect(alice.prompt).toContain(`skill="${DOCTOR_SKILL}" for="首席成員"`);
     expect(alice.prompt).not.toContain('<doctor_report>');
   });
 
-  it('in relay mode, keeps the member picked alone: no handoff, also once it has had the user’s answer', async () => {
+  it('in relay mode, keeps the lead member alone for the doctor: no handoff, also once it has had the user’s answer', async () => {
     withNative();
     const conv = conversation({ mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only' });
     let turns = 0;
     fake.reply = (name) =>
-      name === 'Alice' ? (++turns === 1 ? '@Bob could check this. Which area first?\n\n[ASK_USER]' : '@Bob, over to you.') : undefined;
+      name === '首席成員' ? (++turns === 1 ? '@Bob could check this. Which area first?\n\n[ASK_USER]' : '@Bob, over to you.') : undefined;
     await orchestrator.send(conv.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
-      skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: 'a' },
+      skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID },
     });
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
     expect(calls[0]!.prompt).toContain('The user asked you alone');
     expect(calls[0]!.prompt).not.toContain('Mention a teammate to hand off');
-    // It asked: the team waits for that member alone, Bob left out of the rest.
-    expect(conv.pause).toMatchObject({ direct: true, askers: ['a'], rest: [] });
+    // It asked: the chat waits for the lead member alone, Bob left out of the rest.
+    expect(conv.pause).toMatchObject({ direct: true, askers: [LEAD_SKILL_AGENT_ID], rest: [] });
     expect(store.get(conv.id)!.pause).toMatchObject({ direct: true });
 
-    // The answer's run is the same member's alone: it hands off to nobody.
+    // The answer's run is the lead member's alone: it hands off to nobody.
     await orchestrator.send(conv.id, 'Start with the MCP servers.');
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Alice', 'Alice']);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員', '首席成員']);
     expect(calls[1]!.prompt).toContain('The user asked you alone');
     expect(calls[1]!.prompt).toContain('You asked the user a question');
-    expect(agentMessages(conv).map((m) => (m.author.kind === 'agent' ? m.author.agentId : ''))).toEqual(['a', 'a']);
+    expect(agentMessages(conv).map((m) => (m.author.kind === 'agent' ? m.author.agentId : ''))).toEqual([
+      LEAD_SKILL_AGENT_ID,
+      LEAD_SKILL_AGENT_ID,
+    ]);
     expect(conv.pause).toBeUndefined();
-    // A branch from the reply that asked waits for that member alone too.
+    // A branch from the reply that asked waits for the lead member alone too.
     const asked = conv.messages.findIndex((m) => m.author.kind === 'agent');
-    expect(branchPause(conv, asked)).toMatchObject({ direct: true, askers: ['a'], rest: [], participants: ['a'] });
+    expect(branchPause(conv, asked)).toMatchObject({
+      direct: true,
+      askers: [LEAD_SKILL_AGENT_ID],
+      rest: [],
+      participants: [LEAD_SKILL_AGENT_ID],
+    });
 
     // The next question, with no skill, goes to the relay as usual: Alice hands off to Bob.
+    fake.reply = (name) => (name === 'Alice' ? '@Bob, over to you.' : undefined);
     await orchestrator.send(conv.id, '@Alice what next?');
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Alice', 'Alice', 'Alice', 'Bob']);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員', '首席成員', 'Alice', 'Bob']);
   });
 
   it("points the member at a library skill's SKILL.md, and at its own CLI's skill by name", async () => {
@@ -220,13 +239,24 @@ describe('skills picked with /', () => {
         skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: 'nobody' },
       }),
     ).rejects.toMatchObject({ status: 409 });
+    // A regular team member never offers built-in skills; the synthetic lead never offers CLI/library skills.
+    await expect(
+      orchestrator.send(conv.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
+        skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: 'a' },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      orchestrator.send(conv.id, '/pdf', undefined, false, undefined, {
+        skill: { name: 'pdf', source: 'cli', agentId: LEAD_SKILL_AGENT_ID },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
     let release!: () => void;
     fake.gate = new Promise((r) => (release = r));
     try {
       await orchestrator.send(conv.id, 'Start.');
       await expect(
         orchestrator.send(conv.id, '/doctor', undefined, false, undefined, {
-          skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: 'a' },
+          skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID },
         }),
       ).rejects.toMatchObject({ status: 409 });
       expect(conv.queue ?? []).toHaveLength(0);
@@ -236,37 +266,40 @@ describe('skills picked with /', () => {
     }
   });
 
-  it('in a chat with no team yet, makes the CLI its member and designs no team', async () => {
-    withNative();
+  it('in a chat with no team yet, lists the built-in doctor only on the lead CLI, and runs it on the configured lead without creating a team', async () => {
+    withNative(() => probe(), ['claude', 'codex', 'cursor']);
     const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoTeam: true });
     conv.agents = [];
     store.saveMeta(conv);
     const menu = await orchestrator.skillMenu(conv.id);
-    // The member a skill there would get, with its CLI's own skills as its runs leave them: what the server
-    // accepts once picked (`resolveSkill()`), never a skill it would refuse.
-    expect(menu.groups).toEqual([
-      expect.objectContaining({
-        provider: 'claude',
-        name: 'Claude Code',
-        skills: [expect.objectContaining({ name: DOCTOR_SKILL }), expect.objectContaining({ name: 'pdf', source: 'cli' })],
-      }),
-    ]);
+    // Lead CLI (claude) is first and gets the built-in doctor; non-lead CLIs (codex, cursor) do not.
+    expect(menu.groups.map((g) => g.provider)).toEqual(['claude', 'codex', 'cursor']);
+    expect(menu.groups[0]).toMatchObject({
+      provider: 'claude',
+      name: 'Claude Code',
+      skills: [expect.objectContaining({ name: DOCTOR_SKILL, source: 'builtin' }), expect.objectContaining({ name: 'pdf', source: 'cli' })],
+    });
+    expect(menu.groups[1]!.skills.some((s) => s.source === 'builtin')).toBe(false);
+    expect(menu.groups[2]!.skills.some((s) => s.source === 'builtin')).toBe(false);
     expect(menu.groups[0]!.agentId).toBeUndefined();
     // Which CLIs the lead agent could choose: the planner asked without a folder, so no CLI is asked what it loads.
     expect(contextAsked.length).toBeGreaterThan(0);
     expect(contextAsked.every((args) => args.length === 0)).toBe(true);
+    // Built-in skill for a non-lead CLI is refused.
+    await expect(
+      orchestrator.send(conv.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
+        skill: { name: DOCTOR_SKILL, source: 'builtin', provider: 'codex' },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    // Built-in skill for the lead CLI runs on the configured lead member directly, leaving conv.agents empty.
     await orchestrator.send(conv.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
       skill: { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude' },
     });
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).not.toContain('lead');
-    expect(conv.agents).toHaveLength(1);
-    expect(conv.agents[0]).toMatchObject({
-      provider: 'claude',
-      name: 'Claude',
-      role: '你是這個對話唯一的成員，負責回答使用者在這裡提出的要求。',
-    });
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
+    expect(conv.agents).toHaveLength(0);
     expect(agentMessages(conv)).toHaveLength(1);
+    expect(agentMessages(conv)[0]!.author).toEqual({ kind: 'agent', agentId: LEAD_SKILL_AGENT_ID });
     expect(calls.at(-1)!.prompt).toContain('<doctor_report>');
     expect(contextAsked.every((args) => args.length === 0)).toBe(true);
   });
@@ -287,7 +320,7 @@ describe('skills picked with /', () => {
   it('refuses a skill while the team waits for an answer, messages wait, or with another recipient, an answer or an interrupt', async () => {
     withNative();
     const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
-    const skill = { name: DOCTOR_SKILL, source: 'builtin' as const, agentId: 'a' };
+    const skill = { name: DOCTOR_SKILL, source: 'builtin' as const, agentId: LEAD_SKILL_AGENT_ID };
     const refused = (opts: Parameters<typeof orchestrator.send>[5], interrupt = false) =>
       expect(orchestrator.send(conv.id, `/${DOCTOR_SKILL}`, undefined, interrupt, undefined, { ...opts, skill })).rejects.toMatchObject({
         status: 409,
@@ -310,9 +343,9 @@ describe('skills picked with /', () => {
     expect(conv.messages).toHaveLength(0);
     expect(calls).toHaveLength(0);
     // Without any of those, it goes.
-    await sendDoctor(conv.id, 'a');
+    await sendDoctor(conv.id);
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
   });
 
   it('answers once, whatever the rounds and the mode', async () => {
@@ -321,28 +354,28 @@ describe('skills picked with /', () => {
       calls.length = 0;
       const conv = conversation({ mode, rounds: 3, maxHops: 5, permission: 'read-only' });
       fake.reply = () => '@Bob, your turn.';
-      await sendDoctor(conv.id, 'a');
+      await sendDoctor(conv.id);
       await finish(conv.id);
-      expect(calls.map((c) => c.name)).toEqual(['Alice']);
+      expect(calls.map((c) => c.name)).toEqual(['首席成員']);
       expect(agentMessages(conv)).toHaveLength(1);
     }
   });
 
-  it('edited, keeps the skill while its /name stays: to its member alone again; taken out, an ordinary message', async () => {
+  it('edited, keeps the skill while its /name stays: to the lead member alone again; taken out, an ordinary message', async () => {
     withNative();
     const conv = conversation({ mode: 'roundtable', rounds: 2, permission: 'read-only' });
-    await sendDoctor(conv.id, 'b', `/${DOCTOR_SKILL} trim`);
+    await sendDoctor(conv.id, LEAD_SKILL_AGENT_ID, `/${DOCTOR_SKILL} trim`);
     await finish(conv.id);
     const sent = conv.messages.find((m) => m.author.kind === 'user')!;
     calls.length = 0;
     await orchestrator.resend(conv.id, sent.id, `/${DOCTOR_SKILL} trim the MCP servers first`);
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Bob']);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
     expect(calls[0]!.prompt).toContain('<doctor_report>');
     const edited = conv.messages.find((m) => m.author.kind === 'user')!;
     expect(edited.parts[0]).toMatchObject({
       text: `/${DOCTOR_SKILL} trim the MCP servers first`,
-      skill: { name: DOCTOR_SKILL, agentId: 'b' },
+      skill: { name: DOCTOR_SKILL, agentId: LEAD_SKILL_AGENT_ID },
     });
 
     calls.length = 0;
@@ -353,34 +386,34 @@ describe('skills picked with /', () => {
     expect(calls.every((c) => !c.prompt.includes('<doctor_report>'))).toBe(true);
   });
 
-  it('retried, a reply to a skill is its member’s alone again, with the skill, and hands off to nobody', async () => {
+  it('retried, a reply to a skill is the lead member’s alone again, with the skill, and hands off to nobody', async () => {
     withNative();
     const conv = conversation({ mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only' });
-    fake.reply = (name) => (name === 'Alice' ? '@Bob, over to you.' : undefined);
-    await sendDoctor(conv.id, 'a');
+    fake.reply = (name) => (name === '首席成員' ? '@Bob, over to you.' : undefined);
+    await sendDoctor(conv.id);
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
     calls.length = 0;
     await orchestrator.retry(conv.id, agentMessages(conv)[0]!.id);
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
     expect(calls[0]!.prompt).toContain('The user asked you alone');
     expect(calls[0]!.prompt).toContain('<doctor_report>');
     expect(calls[0]!.prompt).not.toContain('Mention a teammate to hand off');
   });
 
-  it('skipped while its member waits for an answer, the member goes on alone rather than the whole team', async () => {
+  it('skipped while its member waits for an answer, the lead member goes on alone rather than the whole team', async () => {
     withNative();
     const conv = conversation({ mode: 'roundtable', rounds: 2, permission: 'read-only' });
     let turns = 0;
-    fake.reply = (name) => (name === 'Alice' && ++turns === 1 ? 'Which area first?\n\n[ASK_USER]' : undefined);
-    await sendDoctor(conv.id, 'a');
+    fake.reply = (name) => (name === '首席成員' && ++turns === 1 ? 'Which area first?\n\n[ASK_USER]' : undefined);
+    await sendDoctor(conv.id);
     await finish(conv.id);
-    expect(conv.pause).toMatchObject({ direct: true, askers: ['a'] });
+    expect(conv.pause).toMatchObject({ direct: true, askers: [LEAD_SKILL_AGENT_ID] });
     calls.length = 0;
     await orchestrator.send(conv.id, '');
     await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
     expect(calls[0]!.prompt).toContain('The user asked you alone');
     expect(calls[0]!.prompt).not.toContain('You asked the user a question');
   });
@@ -1174,7 +1207,7 @@ describe('skills picked with /', () => {
   it('tells a fresh session of a later run nothing of a skill picked before', async () => {
     withNative();
     const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
-    await sendDoctor(conv.id, 'a');
+    await sendDoctor(conv.id);
     await finish(conv.id);
     // Alice's session is gone (another CLI or account): the next run gives her the history again.
     conv.agentState = {};
@@ -1182,7 +1215,458 @@ describe('skills picked with /', () => {
     await orchestrator.send(conv.id, '');
     await finish(conv.id);
     const alice = calls.find((c) => c.name === 'Alice')!;
-    expect(alice.prompt).toContain(`skill="${DOCTOR_SKILL}" for="@Alice"`);
+    expect(alice.prompt).toContain(`skill="${DOCTOR_SKILL}" for="首席成員"`);
     expect(alice.prompt).not.toContain('<doctor_report>');
+  });
+
+  it('runs built-in skills on the configured lead member even when no team member uses the lead CLI, including follow-ups and parallel worktrees', async () => {
+    withNative(() => probe(), ['claude', 'codex', 'cursor']);
+    settings.setLead({ provider: 'claude', model: 'lead-custom-model', effort: 'high' });
+    const conv = conversation({ mode: 'parallel', rounds: 1, permission: 'edit' });
+    conv.agents = [
+      { id: 'c1', name: 'Cody', provider: 'codex', role: 'Backend' },
+      { id: 'c2', name: 'Cura', provider: 'cursor', role: 'Frontend' },
+    ];
+    store.saveMeta(conv);
+    // Menu lists Lead member (claude) with built-in doctor first; Cody and Cura have no built-in skill.
+    const menu = await orchestrator.skillMenu(conv.id);
+    expect(menu.groups[0]).toMatchObject({
+      agentId: LEAD_SKILL_AGENT_ID,
+      lead: true,
+      provider: 'claude',
+      skills: [expect.objectContaining({ name: DOCTOR_SKILL, source: 'builtin' })],
+    });
+    expect(menu.groups[1]!.skills.some((s) => s.source === 'builtin')).toBe(false);
+    expect(menu.groups[2]!.skills.some((s) => s.source === 'builtin')).toBe(false);
+    // Built-in doctor runs on the configured lead member with its model/effort in an isolated worktree; Cody & Cura never run.
+    await sendDoctor(conv.id);
+    await finish(conv.id);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ name: '首席成員', model: 'lead-custom-model', effort: 'high' });
+    expect(conv.worktrees[LEAD_SKILL_AGENT_ID]?.[0]?.branch).toContain(`/${LEAD_SKILL_AGENT_ID}`);
+    expect(conv.agents.map((a) => a.name)).toEqual(['Cody', 'Cura']);
+
+    // Explicit follow-up on the lead member's reply routes back to the configured lead member (not Cody/Cura).
+    const leadReply = agentMessages(conv)[0]!;
+    calls.length = 0;
+    await orchestrator.send(conv.id, 'Can you explain that first item?', undefined, false, undefined, { followUp: leadReply.id });
+    await finish(conv.id);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ name: '首席成員', model: 'lead-custom-model', effort: 'high' });
+    const followUpMsg = conv.messages.findLast((m) => m.author.kind === 'user')!;
+    expect(followUpMsg.parts[0]).toMatchObject({
+      followUp: { replyId: leadReply.id, name: '首席成員', lead: true },
+    });
+  });
+
+  it('in a teamless auto-team chat, answering or skipping a built-in skill pause resumes the lead member instead of designing a team', async () => {
+    withNative();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoTeam: true });
+    conv.agents = [];
+    store.saveMeta(conv);
+    let turns = 0;
+    fake.reply = (name) => (name === '首席成員' && ++turns === 1 ? 'Which area first?\n\n[ASK_USER]' : 'Trimmed!');
+    await orchestrator.send(conv.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
+      skill: { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude' },
+    });
+    await finish(conv.id);
+    expect(conv.agents).toHaveLength(0);
+    expect(conv.pause).toMatchObject({ direct: true, askers: [LEAD_SKILL_AGENT_ID] });
+
+    // Answering the pause continues on the lead member without designing a team.
+    calls.length = 0;
+    await orchestrator.send(conv.id, 'MCP servers first');
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
+    expect(conv.agents).toHaveLength(0);
+    expect(conv.pause).toBeUndefined();
+
+    // Retry also works in a teamless chat.
+    calls.length = 0;
+    await orchestrator.retry(conv.id, agentMessages(conv)[0]!.id);
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
+    expect(calls[0]!.prompt).toContain('<doctor_report>');
+  });
+
+  it('combines built-in doctor with a team member skill in several skills, running the lead alongside the team even if design is declined', async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      agents: [{ name: 'Alice', provider: 'claude', role: 'Helper.' }],
+      skills: [{ skill: 'alpha', member: 'Alice' }],
+    });
+    await orchestrator.send(conv.id, `/${DOCTOR_SKILL} /alpha check`, undefined, false, undefined, {
+      skills: [
+        { name: DOCTOR_SKILL, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID },
+        { name: 'alpha', source: 'library', agentId: 'a' },
+      ],
+    });
+    await finish(conv.id);
+    // Planner is told built-in runs on the lead directly and only needs team assignment for alpha.
+    const planCall = calls.find((c) => c.prompt.includes('<skills>'))!;
+    expect(planCall.prompt).toContain(DOCTOR_SKILL);
+    expect(planCall.prompt).toContain('always runs on the lead member directly');
+    const planMsg = conv.messages.find((m) => m.plan)!;
+    calls.length = 0;
+    orchestrator.declinePlan(conv.id, planMsg.id);
+    await finish(conv.id);
+    // Lead member runs doctor with <doctor_report>, and Alice runs alpha!
+    expect(calls.map((c) => c.name)).toContain('首席成員');
+    expect(calls.map((c) => c.name)).toContain('Alice');
+    expect(calls.find((c) => c.name === '首席成員')!.prompt).toContain('<doctor_report>');
+    expect(told(calls.find((c) => c.name === 'Alice')!.prompt, 'alpha')).toBe(true);
+  });
+
+  it('runs a new automation with only the built-in doctor directly on the lead member without needing a team', async () => {
+    withNative();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoTeam: true });
+    conv.agents = [];
+    store.saveMeta(conv);
+    const created = await orchestrator.newScheduleSkills(conv, [{ name: DOCTOR_SKILL, source: 'builtin', provider: 'claude' }]);
+    expect(created.direct).toBe(true);
+    expect(created.sole).toBeUndefined();
+    expect(created.skills).toEqual([
+      { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude', agentId: LEAD_SKILL_AGENT_ID, agentName: '首席成員' },
+    ]);
+    automation(conv, `/${DOCTOR_SKILL} weekly check`, created.skills);
+    expect(orchestrator.scheduledHold(conv.id)).toBeUndefined();
+    const sent = await orchestrator.sendScheduled(conv.id);
+    expect(sent).toEqual({ result: 'sent' });
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
+    expect(calls[0]!.prompt).toContain('<doctor_report>');
+  });
+
+  it('runs a newChat: true automation with the built-in doctor directly on the lead member, both teamless and with a non-lead team', async () => {
+    withNative(() => probe(), ['claude', 'codex']);
+    // 1) Teamless schedule with newChat: true
+    const teamless = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoTeam: true });
+    teamless.agents = [];
+    store.saveMeta(teamless);
+    const created = await orchestrator.newScheduleSkills(teamless, [{ name: DOCTOR_SKILL, source: 'builtin', provider: 'claude' }]);
+    automation(teamless, `/${DOCTOR_SKILL} daily audit`, created.skills);
+    teamless.schedule!.newChat = true;
+    store.saveSchedule(teamless);
+    const sent1 = await orchestrator.sendScheduled(teamless.id);
+    expect(sent1).toMatchObject({ result: 'sent' });
+    const chat1 = store.get((sent1 as { chatId?: string }).chatId ?? '')!;
+    expect(chat1).toBeTruthy();
+    await finish(chat1.id);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
+    expect(calls[0]!.prompt).toContain('<doctor_report>');
+    expect(chat1.agents).toHaveLength(0);
+
+    // 2) Schedule on a non-lead team with newChat: true
+    calls.length = 0;
+    const nonLead = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+    nonLead.agents = [{ id: 'c1', name: 'Cody', provider: 'codex', role: 'Backend' }];
+    store.saveMeta(nonLead);
+    automation(nonLead, `/${DOCTOR_SKILL} audit non-lead`, [
+      { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude', agentId: LEAD_SKILL_AGENT_ID, agentName: '首席成員' },
+    ]);
+    nonLead.schedule!.newChat = true;
+    store.saveSchedule(nonLead);
+    const sent2 = await orchestrator.sendScheduled(nonLead.id);
+    expect(sent2).toMatchObject({ result: 'sent' });
+    const chat2 = store.get((sent2 as { chatId?: string }).chatId ?? '')!;
+    await finish(chat2.id);
+    expect(calls.map((c) => c.name)).toEqual(['首席成員']);
+    expect(calls[0]!.prompt).toContain('<doctor_report>');
+    expect(chat2.agents.map((a) => a.name)).toEqual(['Cody']);
+  });
+
+  it('routes <steps> answers from a Lead member reply back to LEAD_SKILL_AGENT_ID without @, even when a team member is named 首席成員', async () => {
+    withNative(() => probe(), ['claude', 'codex']);
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+    // Deliberately add a regular team member with the same localized display name '首席成員' on codex.
+    conv.agents = [{ id: 'teammate-lead-name', name: '首席成員', provider: 'codex', role: 'Regular teammate' }];
+    store.saveMeta(conv);
+    let turns = 0;
+    fake.reply = () =>
+      ++turns === 1
+        ? 'Let us check MCP servers first.\n\n<steps>\n- Turn off unused GitHub MCP\n- Re-ask Claude Code in Settings\n</steps>'
+        : 'Great, moving on to instruction files.';
+    await sendDoctor(conv.id);
+    await finish(conv.id);
+    const firstReply = agentMessages(conv)[0]!;
+    expect(firstReply.author).toEqual({ kind: 'agent', agentId: LEAD_SKILL_AGENT_ID });
+    expect(conv.pause).toMatchObject({ direct: true, askers: [LEAD_SKILL_AGENT_ID] });
+
+    // Answering the <steps> card must NOT prepend '@' (which would @mention the teammate named '首席成員')
+    // and must resume the configured Lead member (claude), never the codex teammate.
+    calls.length = 0;
+    await orchestrator.answerSteps(conv.id, firstReply.id, { done: [0, 1] });
+    await finish(conv.id);
+    const answerMsg = conv.messages.findLast((m) => m.author.kind === 'user')!;
+    expect(textOf(answerMsg)).not.toMatch(/^@首席成員/);
+    expect(textOf(answerMsg)).toMatch(/^首席成員/);
+    expect(calls).toHaveLength(1);
+    const secondReply = agentMessages(conv)[1]!;
+    expect(secondReply.author).toEqual({ kind: 'agent', agentId: LEAD_SKILL_AGENT_ID });
+  });
+
+  it('keeps a pending multi-skill schedule mixing the lead built-in doctor and a CLI skill editable while the chat has no team', async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoTeam: true });
+    conv.agents = [];
+    store.saveMeta(conv);
+    const created = await orchestrator.newScheduleSkills(conv, [
+      { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude' },
+      { name: 'alpha', source: 'library', provider: 'claude' },
+    ]);
+    expect(created.skills).toEqual([
+      { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude', agentId: LEAD_SKILL_AGENT_ID, agentName: '首席成員' },
+      { name: 'alpha', source: 'library', provider: 'claude' },
+    ]);
+    automation(conv, `/${DOCTOR_SKILL} /alpha weekly`, created.skills);
+
+    // Editing the schedule while the chat still has no team (same saved skills, different text/time) must succeed.
+    const edited = await orchestrator.scheduleSkills(conv, [
+      { name: DOCTOR_SKILL, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID },
+      { name: 'alpha', source: 'library', provider: 'claude' },
+    ]);
+    expect(edited).toEqual([
+      { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude', agentId: LEAD_SKILL_AGENT_ID, agentName: '首席成員' },
+      { name: 'alpha', source: 'library', provider: 'claude' },
+    ]);
+  });
+
+  it('exposes LEAD_SKILL_AGENT_ID parallel worktree in fileRoots, applies its changes naming the lead member, and reviews its worktree', async () => {
+    withNative(() => probe(), ['claude', 'codex']);
+    const conv = conversation({ mode: 'parallel', rounds: 1, permission: 'edit', leadReview: true });
+    conv.agents = [{ id: 'c1', name: 'Cody', provider: 'codex', role: 'Backend' }];
+    store.saveMeta(conv);
+    fake.during = (_name, cwd) => {
+      writeFileSync(join(cwd, 'lead-note.txt'), 'trimmed setup\n');
+    };
+    fake.reply = () => 'Saved notes to lead-note.txt.';
+    fake.reviewReply = JSON.stringify({
+      summary: 'Lead reviewed the doctor output.',
+      highlights: [],
+      nextSteps: [],
+    });
+    await sendDoctor(conv.id);
+    await finish(conv.id);
+
+    // 1) fileRoots exposes LEAD_SKILL_AGENT_ID so Files browser & ZIP download can access the worktree.
+    const roots = fileRoots(conv);
+    expect(roots.some((r) => r.id === LEAD_SKILL_AGENT_ID && r.agentId === LEAD_SKILL_AGENT_ID)).toBe(true);
+
+    // 2) Lead review ran with the lead worktree mounted as an addDir (reviewWorktrees included LEAD_SKILL_AGENT_ID).
+    const reviewCall = calls.find((c) => c.name === 'reviewer');
+    expect(reviewCall).toBeTruthy();
+    const leadWtPath = conv.worktrees[LEAD_SKILL_AGENT_ID]?.[0]?.path;
+    expect(leadWtPath).toBeTruthy();
+    expect(reviewCall!.addDirs).toContain(leadWtPath);
+
+    // 3) Applying the lead member's worktree writes the file into project and posts a note naming 首席成員 (never __lead__).
+    const applied = await orchestrator.applyAgentWork(conv.id, LEAD_SKILL_AGENT_ID);
+    expect(applied.files.map((f) => f.path)).toContain('lead-note.txt');
+    expect(existsSync(join(project, 'lead-note.txt'))).toBe(true);
+    expect(readFileSync(join(project, 'lead-note.txt'), 'utf8')).toBe('trimmed setup\n');
+    const note = conv.messages.findLast((m) => m.author.kind === 'system');
+    expect(textOf(note!)).toContain('首席成員');
+    expect(textOf(note!)).not.toContain(LEAD_SKILL_AGENT_ID);
+  });
+
+  it('re-enables auto-team design if mode changes while paused on a built-in skill in a teamless chat', async () => {
+    withNative();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoTeam: true });
+    conv.agents = [];
+    store.saveMeta(conv);
+    fake.reply = () => 'Which area first?\n\n[ASK_USER]';
+    await orchestrator.send(conv.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
+      skill: { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude' },
+    });
+    await finish(conv.id);
+    expect(conv.pause).toMatchObject({ mode: 'roundtable', direct: true, askers: [LEAD_SKILL_AGENT_ID] });
+
+    // Switch mode while paused: the old pause no longer matches the new mode, so sending a plain message
+    // triggers auto-team design instead of silently dropping the message with no agents.
+    conv.settings.mode = 'parallel';
+    store.saveMeta(conv);
+    fake.reply = () => 'Done.';
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      agents: [{ name: 'Designer', provider: 'claude', role: 'Helper.' }],
+    });
+    calls.length = 0;
+    await orchestrator.send(conv.id, 'Actually let a team review my codebase');
+    await finish(conv.id);
+    expect(conv.messages.some((m) => m.plan)).toBe(true);
+  });
+
+  it('steers a user message into a running Lead member turn when steering is enabled', async () => {
+    withNative();
+    fake.steer = new Set(['首席成員']);
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', steer: true });
+    let release!: () => void;
+    fake.gates['首席成員'] = new Promise((r) => (release = r));
+    await sendDoctor(conv.id);
+    await vi.waitFor(() => expect(calls.map((c) => c.name)).toEqual(['首席成員']));
+
+    expect(await orchestrator.send(conv.id, 'Also check hooks')).toEqual({ queued: false });
+    release();
+    await finish(conv.id);
+    expect(calls[0]!.steered?.[0]).toContain('Also check hooks');
+    const steeredMsg = conv.messages.find((m) => m.author.kind === 'user' && textOf(m) === 'Also check hooks');
+    expect(steeredMsg?.steered).toEqual([LEAD_SKILL_AGENT_ID]);
+  });
+
+  it('branchPause preserves direct pause on consecutive Lead questions and multi-skill pauses including Lead', () => {
+    const u1 = {
+      id: 'u1',
+      author: { kind: 'user' as const },
+      parts: [
+        {
+          type: 'text' as const,
+          text: `/${DOCTOR_SKILL}`,
+          skill: { name: DOCTOR_SKILL, source: 'builtin' as const, agentId: LEAD_SKILL_AGENT_ID, agentName: '首席成員' },
+        },
+      ],
+      createdAt: 1,
+      status: 'done' as const,
+    };
+    const r1 = {
+      id: 'r1',
+      author: { kind: 'agent' as const, agentId: LEAD_SKILL_AGENT_ID },
+      agentName: '首席成員',
+      parts: [{ type: 'text' as const, text: 'First question?' }],
+      asked: true as const,
+      usageQuestionId: 'u1',
+      createdAt: 2,
+      status: 'done' as const,
+    };
+    const u2 = {
+      id: 'u2',
+      author: { kind: 'user' as const },
+      parts: [{ type: 'text' as const, text: 'MCP servers' }],
+      createdAt: 3,
+      status: 'done' as const,
+    };
+    const r2 = {
+      id: 'r2',
+      author: { kind: 'agent' as const, agentId: LEAD_SKILL_AGENT_ID },
+      agentName: '首席成員',
+      parts: [{ type: 'text' as const, text: 'Second question?' }],
+      asked: true as const,
+      usageQuestionId: 'u2',
+      createdAt: 4,
+      status: 'done' as const,
+    };
+    const conv = conversation({ mode: 'relay', rounds: 1, permission: 'read-only' });
+    conv.messages = [u1, r1, u2, r2];
+    // Consecutive direct pause on LEAD_SKILL_AGENT_ID stays direct with no handoffs.
+    expect(branchPause(conv, 3)).toEqual({
+      mode: 'relay',
+      direct: true,
+      askers: [LEAD_SKILL_AGENT_ID],
+      rest: [],
+      participants: [LEAD_SKILL_AGENT_ID],
+      round: 1,
+      rounds: 1,
+    });
+
+    // Multi-skill run combining LEAD_SKILL_AGENT_ID and Alice: Lead asks a question, Alice and Bob remain in rest!
+    const uMulti = {
+      id: 'um',
+      author: { kind: 'user' as const },
+      parts: [
+        {
+          type: 'text' as const,
+          text: `/${DOCTOR_SKILL} /alpha check`,
+          skills: [
+            {
+              name: DOCTOR_SKILL,
+              source: 'builtin' as const,
+              provider: 'claude' as const,
+              agentId: LEAD_SKILL_AGENT_ID,
+              agentName: '首席成員',
+            },
+            { name: 'alpha', source: 'library' as const, provider: 'claude' as const, agentId: 'a', agentName: 'Alice' },
+          ],
+        },
+      ],
+      createdAt: 10,
+      status: 'done' as const,
+    };
+    const rLeadMulti = {
+      id: 'rm',
+      author: { kind: 'agent' as const, agentId: LEAD_SKILL_AGENT_ID },
+      agentName: '首席成員',
+      parts: [{ type: 'text' as const, text: 'Need input?' }],
+      asked: true as const,
+      usageQuestionId: 'um',
+      createdAt: 11,
+      status: 'done' as const,
+    };
+    const rtConv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+    rtConv.messages = [uMulti, rLeadMulti];
+    const multiPause = branchPause(rtConv, 1);
+    expect(multiPause).toMatchObject({ mode: 'roundtable', askers: [LEAD_SKILL_AGENT_ID] });
+    expect(multiPause?.direct).toBeUndefined();
+    expect(multiPause?.rest).toEqual([{ agentId: 'a' }, { agentId: 'b' }]);
+  });
+
+  it('omits built-in skills and rejects requests when the lead CLI is unavailable, and resets the lead session when settings.lead changes', async () => {
+    // 1) Lead is configured to codex, but only claude is available.
+    withNative(() => probe(), ['claude']);
+    settings.setLead({ provider: 'codex', model: 'gpt-5', effort: 'high' });
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+    const menu = await orchestrator.skillMenu(conv.id);
+    expect(menu.groups.some((g) => g.lead)).toBe(false);
+    expect(menu.groups.flatMap((g) => g.skills).some((s) => s.source === 'builtin')).toBe(false);
+    const teamlessMenu = await orchestrator.newChatSkillMenu({ cwd: project, permission: 'read-only' });
+    expect(teamlessMenu.groups.flatMap((g) => g.skills).some((s) => s.source === 'builtin')).toBe(false);
+    await expect(sendDoctor(conv.id)).rejects.toThrow();
+
+    // 2) Switch lead back to claude (default account), run doctor, then switch settings.lead to another account: session resets!
+    settings.setLead({ provider: 'claude', model: 'model-a', effort: 'low' });
+    await sendDoctor(conv.id);
+    await finish(conv.id);
+    const firstState = conv.agentState[LEAD_SKILL_AGENT_ID];
+    expect(firstState?.sessionId).toBeTruthy();
+    expect(calls[0]).toMatchObject({ model: 'model-a', effort: 'low' });
+
+    const workAcct = settings.addAccount('claude', 'Work');
+    settings.setLead({ provider: 'claude', model: 'model-b', effort: 'high', account: workAcct });
+    calls.length = 0;
+    await sendDoctor(conv.id);
+    await finish(conv.id);
+    expect(calls[0]!.sessionId).toBeUndefined();
+    expect(calls[0]).toMatchObject({ model: 'model-b', effort: 'high' });
+  });
+
+  it("includes the configured lead member's (provider, account) in the doctor report even when a team member uses the same CLI with another account", async () => {
+    const probed: { provider: string; account?: string }[] = [];
+    setOrchestrator(
+      new Orchestrator(store, new Hub(), settings, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: store.listPresets() }),
+        native: async (provider, _cwd, account) => {
+          probed.push({ provider, account });
+          return probe({ provider, skills: [{ name: `skill-${account || 'default'}`, description: 'test' }] });
+        },
+      }),
+    );
+    const leadAcct = settings.addAccount('claude', 'LeadAcct');
+    const teamAcct = settings.addAccount('claude', 'TeamAcct');
+    settings.setLead({ provider: 'claude', model: 'm', effort: 'medium', account: leadAcct });
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+    conv.agents = [{ id: 'a', name: 'Alice', provider: 'claude', account: teamAcct, role: 'Dev' }];
+    store.saveMeta(conv);
+    await sendDoctor(conv.id);
+    await finish(conv.id);
+    expect(probed).toEqual(
+      expect.arrayContaining([
+        { provider: 'claude', account: teamAcct },
+        { provider: 'claude', account: leadAcct },
+      ]),
+    );
+    expect(calls[0]!.prompt).toContain(`skill-${leadAcct}`);
+    expect(calls[0]!.prompt).toContain(`skill-${teamAcct}`);
   });
 });

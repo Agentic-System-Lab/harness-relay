@@ -446,10 +446,11 @@ law auto_team_never_designs_for_schedule:
 
 law auto_team_never_designs_for_pause_answer:
   for auto_t: Bool
+  for has_t: Bool
   for keep: Bool
   for sch: Bool
   for ment: Bool
-  {Orch.should_design_team(auto_t, True{}, keep, sch, True{}, ment) == False{} : Bool}
+  {Orch.should_design_team(auto_t, has_t, keep, sch, True{}, ment) == False{} : Bool}
 
 law busy_refuses_skill:
   for p: Bool

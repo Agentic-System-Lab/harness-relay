@@ -119,7 +119,7 @@ def should_design_team(
     case True{}:
       match has_team:
         case False{}:
-          True{}
+          Bool.not(answers_pause)
         case True{}:
           Bool.and(Bool.not(keep_team),
             Bool.and(Bool.not(is_scheduled),

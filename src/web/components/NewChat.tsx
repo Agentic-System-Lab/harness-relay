@@ -198,7 +198,13 @@ export function NewChat({
         files={draft.files}
         onFiles={(files) => onDraft({ ...draft, files })}
         disabled={busy}
-        skills={newChatSkills(team.settings, draft.skills ?? [], (skills) => update({ skills }))}
+        skills={newChatSkills(
+          team.settings,
+          draft.skills ?? [],
+          (skills) => update({ skills }),
+          true,
+          lead ? `${lead.provider}:${lead.account ?? ''}` : '',
+        )}
       />
       {/* Examples while the box is empty: one click puts the whole sentence in it, to change or send; none in a
           project, whose chat is about its work. */}

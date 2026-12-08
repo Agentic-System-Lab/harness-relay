@@ -13,11 +13,11 @@ import {
 } from '../shared/types';
 
 /*
- * harness-relay-doctor, Harness Relay's own skill (`DOCTOR_SKILL`), for every CLI: the user picks it in the
- * message box's `/` menu, and the member it goes to walks them, a step at a time, through leaving out what
- * Harness Relay's runs need not load: what each CLI loads by itself (its MCP servers, instruction and memory
- * files, skills, plugins, hooks, subagents, built-in tools) and what the tool library gives it. Each of those
- * is sent to the model, or run, at every turn: fewer tokens and quicker, more focused replies.
+ * harness-relay-doctor, Harness Relay's own skill (`DOCTOR_SKILL`), for the configured lead member only: the
+ * user picks it in the message box's `/` menu, and the lead member walks them, a step at a time, through leaving
+ * out what Harness Relay's runs need not load: what each CLI loads by itself (its MCP servers, instruction and
+ * memory files, skills, plugins, hooks, subagents, built-in tools) and what the tool library gives it. Each of
+ * those is sent to the model, or run, at every turn: fewer tokens and quicker, more focused replies.
  *
  * The member changes nothing itself: the user does, in Settings, which the steps link to. Its turn is given
  * the instructions below and a report Harness Relay makes from what it knows (`doctorReport()`, pure): for

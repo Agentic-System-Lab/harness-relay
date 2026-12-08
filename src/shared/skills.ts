@@ -1,4 +1,12 @@
-import type { AgentConfig, ChatMessage, PlanSkill, SkillInvocation, SkillRequest, SkillUse } from './types';
+import {
+  LEAD_SKILL_AGENT_ID,
+  type AgentConfig,
+  type ChatMessage,
+  type PlanSkill,
+  type SkillInvocation,
+  type SkillRequest,
+  type SkillUse,
+} from './types';
 
 /*
  * A skill picked with `/` in the text of a message, for the message box and the server alike: where `/name`
@@ -56,6 +64,11 @@ export function assignSkills(
   plan?: readonly PlanSkill[],
 ): SkillUse[] {
   return uses.map((u) => {
+    // Built-in skills always stay on the configured lead member, never reassigned to a team member or marked unused.
+    if (u.source === 'builtin' && u.agentId === LEAD_SKILL_AGENT_ID) {
+      const { unused: _unused, ...rest } = u;
+      return rest;
+    }
     const on = agents.filter((a) => a.provider === u.provider);
     const named = plan?.find((p) => p.name === u.name)?.member;
     const member = (named !== undefined ? on.find((a) => a.name === named) : undefined) ?? on.find((a) => a.id === u.agentId) ?? on[0];
@@ -63,6 +76,10 @@ export function assignSkills(
     return member ? { ...rest, agentId: member.id, agentName: member.name } : { ...rest, unused: true as const };
   });
 }
+
+/** Whether every skill in the list runs directly on the configured lead member (needs no team). */
+export const leadOnlySkills = (skills?: readonly Pick<SkillUse, 'agentId'>[]): boolean =>
+  Boolean(skills?.length) && skills!.every((u) => u.agentId === LEAD_SKILL_AGENT_ID);
 
 /**
  * Whether saving an automation with `after` (its skills) has the lead member design the team for them: several, one

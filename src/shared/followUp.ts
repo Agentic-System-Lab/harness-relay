@@ -1,5 +1,5 @@
 import { mentionsInMarkdown, unknownMentions } from './mentions';
-import type { AgentConfig, ChatMessage, Conversation } from './types';
+import { LEAD_SKILL_AGENT_ID, type AgentConfig, type ChatMessage, type Conversation } from './types';
 
 export interface FollowUpSource {
   id: string;
@@ -13,10 +13,19 @@ export function followUpId(message?: ChatMessage): string | undefined {
 
 type History = Pick<Conversation, 'agents' | 'messages' | 'pause' | 'queue' | 'branch'>;
 
-export function followUpSource(message: ChatMessage, agents: AgentConfig[]): FollowUpSource | undefined {
+export function followUpSource(message: ChatMessage, agents: AgentConfig[], lead?: AgentConfig): FollowUpSource | undefined {
   const author = message.author;
   if (author.kind !== 'agent' || message.status !== 'done' || message.passed) return;
-  const agent = agents.find((a) => a.id === author.agentId);
+  const agent =
+    agents.find((a) => a.id === author.agentId) ??
+    (author.agentId === LEAD_SKILL_AGENT_ID
+      ? (lead ?? {
+          id: LEAD_SKILL_AGENT_ID,
+          name: message.agentName ?? 'Lead member',
+          provider: message.provider ?? 'claude',
+          role: '',
+        })
+      : undefined);
   const text = message.parts
     .flatMap((p) => (p.type === 'text' ? [p.text] : []))
     .join('\n')
@@ -30,8 +39,8 @@ export function topicCutoff(conv: Pick<History, 'branch' | 'messages'>): number 
 }
 
 /** Only infer from the latest completed exchange. Older replies can still be selected explicitly. */
-export function followUpSources(conv: History): FollowUpSource[] {
-  if (conv.pause || conv.queue?.length || !conv.agents.length) return [];
+export function followUpSources(conv: History, lead?: AgentConfig): FollowUpSource[] {
+  if (conv.pause || conv.queue?.length) return [];
   const { messages } = conv;
   const start = messages.findLastIndex((m) => m.author.kind === 'user');
   const question = messages[start];
@@ -47,7 +56,7 @@ export function followUpSources(conv: History): FollowUpSource[] {
     return [];
   const replies = messages.slice(start + 1);
   if (replies.some((m) => m.status !== 'done' && m.author.kind === 'agent')) return [];
-  return replies.flatMap((m) => followUpSource(m, conv.agents) ?? []);
+  return replies.flatMap((m) => followUpSource(m, conv.agents, lead) ?? []);
 }
 
 const teamRequest =
