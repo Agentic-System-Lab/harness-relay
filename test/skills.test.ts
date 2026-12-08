@@ -11,6 +11,7 @@ import {
   addPick,
   emptyMenu,
   insertSkill,
+  nameParts,
   pickOf,
   pickOfUse,
   skillMatch,
@@ -73,6 +74,19 @@ describe('the / menu (web)', () => {
     expect(skillMatch(DOCTOR_SKILL, 'tor')).toBe(-1);
     expect(skillMatch(DOCTOR_SKILL, 'or')).toBe(-1);
     expect(skillMatch('pdf', 'df')).toBe(-1);
+  });
+
+  it('cuts a skill name into the parts a long one wraps between in the menu, each with the mark that ends it', () => {
+    expect(nameParts(DOCTOR_SKILL)).toEqual(['harness-', 'relay-', 'doctor']);
+    expect(nameParts('pdf_tools:merge.v2')).toEqual(['pdf_', 'tools:', 'merge.', 'v2']);
+    expect(nameParts('document_deliverables')).toEqual(['document_', 'deliverables']);
+    // A name of one part, marks in a row or at its end, none at all: joined, the parts are always the name.
+    expect(nameParts('swarm')).toEqual(['swarm']);
+    expect(nameParts('a__b.')).toEqual(['a_', '_', 'b.']);
+    expect(nameParts('')).toEqual([]);
+    for (const name of [DOCTOR_SKILL, 'pdf_tools:merge.v2', 'a__b.', '-x', '技能_名稱', '']) {
+      expect(nameParts(name).join('')).toBe(name);
+    }
   });
 
   it('lets a skill be picked and sent only while the team is idle and nothing waits', () => {

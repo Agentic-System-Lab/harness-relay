@@ -34,6 +34,9 @@ export function slashToken(beforeCaret: string): { start: number; query: string 
   return { start: m[1]!.length, query: m[2]! };
 }
 
+/** What ends a part of a skill's name: the menu finds a name by its parts, and wraps a long one after them. */
+const PART_END = /[-_:.]/;
+
 /**
  * Where `query` starts a part of `name` (its start, or after a `-`, `_`, `:` or `.`), ignoring case: 0 for its
  * start, else the part's place; -1 when it starts none (`doc` finds harness-relay-doctor, `tor` does not).
@@ -42,8 +45,25 @@ export function skillMatch(name: string, query: string): number {
   const n = name.toLowerCase();
   const q = query.toLowerCase();
   if (n.startsWith(q)) return 0;
-  for (let i = 1; i < n.length; i++) if (/[-_:.]/.test(n[i - 1]!) && n.startsWith(q, i)) return i;
+  for (let i = 1; i < n.length; i++) if (PART_END.test(n[i - 1]!) && n.startsWith(q, i)) return i;
   return -1;
+}
+
+/**
+ * A skill's name in its parts, each with the `-`, `_`, `:` or `.` that ends it (`pdf_tools:merge` is `pdf_`,
+ * `tools:`, `merge`): the menu lets a name too long for its row wrap between them first, and only within a part
+ * when one is still too long. Joined, they are the name.
+ */
+export function nameParts(name: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  for (let i = 0; i < name.length; i++) {
+    if (!PART_END.test(name[i]!)) continue;
+    parts.push(name.slice(start, i + 1));
+    start = i + 1;
+  }
+  if (start < name.length) parts.push(name.slice(start));
+  return parts;
 }
 
 /**

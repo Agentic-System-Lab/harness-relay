@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { SKILL_MENU_LIMITS, type ConversationSettings, type SkillMenu, type SkillMenuGroup } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import {
   addPick,
   insertSkill,
+  nameParts,
   pickOf,
   skillRoute,
   skillRows,
@@ -175,7 +176,16 @@ export function useSkillMenu({ box, text, caret, blocked = false, target, apply 
               style={{ ['--accent' as string]: PROVIDER_COLOR[row.group.provider] }}
               title={row.skill.description}
             >
-              <strong className="skill-name">/{row.skill.name}</strong>
+              <strong className="skill-name">
+                /
+                {/* A name too long for its row wraps after a `-`, `_`, `:` or `.` first (the CSS within a part only when one still does not fit). */}
+                {nameParts(row.skill.name).map((part, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && <wbr />}
+                    {part}
+                  </Fragment>
+                ))}
+              </strong>
               <span className={`skill-source ${row.skill.source}`}>{t.composer.skills.sources[row.skill.source]}</span>
               <span className="skill-agent muted small">
                 {row.group.agentId && !row.group.lead ? `@${row.group.name}` : row.group.name}

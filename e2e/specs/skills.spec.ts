@@ -58,8 +58,38 @@ async function pickSkill(page: Page, box: ReturnType<Page['locator']>, name: str
 }
 
 /**
- * The menu scrolls up and down only: nothing in it is wider than it, so it cannot be scrolled sideways, and the
- * `LONG` name wraps within its row, its kind and whose it is beside or below it, all inside the menu.
+ * Where a skill name's lines break: how many lines it takes, and the character each line after the first follows
+ * (measured from its text, one character at a time).
+ */
+const nameLines = (name: Locator) =>
+  name.evaluate((el) => {
+    const range = document.createRange();
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let top: number | undefined;
+    let before = '';
+    let lines = 0;
+    const after: string[] = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent ?? '';
+      for (let i = 0; i < text.length; i++) {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const at = Math.round(range.getBoundingClientRect().top);
+        if (top === undefined || at > top + 2) {
+          if (top !== undefined) after.push(before);
+          top = at;
+          lines++;
+        }
+        before = text[i]!;
+      }
+    }
+    return { lines, after };
+  });
+
+/**
+ * The menu scrolls up and down only: nothing in it is wider than it, so it cannot be scrolled sideways. The
+ * `LONG` name wraps whole within its row, only after a `_`, its kind and whose it is beside or below it, all
+ * inside the menu; the first row (harness-relay-doctor) keeps its name on one line and its description shown.
  */
 async function scrollsDownOnly(menu: Locator): Promise<void> {
   // Its first row (a team lists it once for each member).
@@ -70,21 +100,24 @@ async function scrollsDownOnly(menu: Locator): Promise<void> {
   await row.scrollIntoViewIfNeeded();
   expect(await menu.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(await menu.evaluate((el) => ((el.scrollLeft = 200), el.scrollLeft))).toBe(0);
-  const [list, name, source, agent, oneLine] = await Promise.all([
+  const [list, name, source, agent] = await Promise.all([
     menu.boundingBox(),
     row.locator('.skill-name').boundingBox(),
     row.locator('.skill-source').boundingBox(),
     row.locator('.skill-agent').boundingBox(),
-    // The first row's name (harness-relay-doctor) is on one line.
-    menu.getByRole('option').first().locator('.skill-name').boundingBox(),
   ]);
   for (const box of [name!, source!, agent!]) {
     expect(box.x).toBeGreaterThanOrEqual(list!.x);
     expect(box.x + box.width).toBeLessThanOrEqual(list!.x + list!.width);
   }
-  // On more than one line: it wrapped, whole, rather than being cut.
-  expect(name!.height).toBeGreaterThan(oneLine!.height * 1.5);
   await expect(row.locator('.skill-name')).toHaveText(`/${LONG}`);
+  const long = await nameLines(row.locator('.skill-name'));
+  expect(long.lines).toBeGreaterThan(1);
+  expect(long.after).toEqual(long.after.map(() => '_'));
+  // A name that fits is not wrapped to make room for a description: the doctor's stays on one line, beside its description.
+  const first = menu.getByRole('option').first();
+  expect((await nameLines(first.locator('.skill-name'))).lines).toBe(1);
+  expect((await first.locator('.skill-desc').boundingBox())!.width).toBeGreaterThan(40);
 }
 
 /** The turns whose prompt told the member to use a library skill, by its name. */
