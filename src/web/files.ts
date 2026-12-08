@@ -6,6 +6,7 @@ import {
   type ChatMessage,
   type Conversation,
   type FileEntry,
+  type FilePreviewKind,
   type Provider,
   type ZipCheck,
 } from '../shared/types';
@@ -86,6 +87,17 @@ export function lineCount(text: string): number {
   if (!text) return 0;
   const breaks = text.match(/\n/g)?.length ?? 0;
   return text.endsWith('\n') ? breaks : breaks + 1;
+}
+
+/**
+ * Whether a file's preview reads as one page where the Files panel has one column (a phone, a tablet
+ * standing up): its name, actions and notes scroll away with what it holds, which then has the whole
+ * panel under the panel's head. Not while it is edited (its text box fills the panel), nor for an
+ * image, a video or audio, which fit the panel. A PDF reads as a page, whatever the server took it for.
+ */
+export function previewReadsAsPage(kind: FilePreviewKind | undefined, { editing, pdf }: { editing: boolean; pdf: boolean }): boolean {
+  if (editing) return false;
+  return pdf || (kind !== 'image' && kind !== 'video' && kind !== 'audio');
 }
 
 /**

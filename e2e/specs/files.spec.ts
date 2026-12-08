@@ -448,6 +448,13 @@ test.describe('files and changes', () => {
     });
     writeFileSync(join(relay.workDir, 'src', 'baseline.ipynb'), notebook);
     writeFileSync(join(relay.workDir, 'src', 'data.bin'), Buffer.from([0, 1, 2, 0, 255, 0]));
+    writeFileSync(
+      join(relay.workDir, 'src', 'long.ts'),
+      Array.from(
+        { length: 120 },
+        (_, i) => `export const line${i + 1} = compute(${i + 1}, { label: 'a value that runs past a narrow window' });`,
+      ).join('\n'),
+    );
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Files');
     const browser = page.getByRole('dialog', { name: 'Files' });
@@ -478,6 +485,13 @@ test.describe('files and changes', () => {
     await expect(lastCell).toHaveCount(0);
     await browser.getByRole('button', { name: 'Show 2 more cells' }).click();
     await expect(lastCell).toBeVisible();
+    // On a wide screen the list stays beside the file, under the title, with no Back to the list; the
+    // notebook scrolls in its own box under the file's name and actions, which stay.
+    await expect(browser.getByRole('heading', { name: 'Files' })).toBeVisible();
+    await expect(browser.getByRole('button', { name: 'Back to the list' })).toBeHidden();
+    await expect(list).toBeVisible();
+    expect(await browser.locator('.notebook-preview').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect(await browser.locator('.preview-pane').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
     await expect(browser.locator('.notebook-prompt')).toHaveText('[2]:');
     await expect(browser.locator('.code-text .hljs-built_in')).toHaveText('print');
     await expect(browser.locator('.notebook-output pre')).toHaveText('42');
@@ -502,6 +516,21 @@ test.describe('files and changes', () => {
     await expect(browser.locator('.warn-line')).toContainText('only the first');
     await expect(browser.getByRole('radio', { name: 'Preview' })).toHaveCount(0);
     await expect(browser.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+
+    // A narrow window with a mouse (the desktop app's, a browser's): the list and the file take turns, but a
+    // code file keeps its own box, scrolling both ways under its name and actions, so that its sideways
+    // scrollbar is at the pane's foot, not under its last line.
+    await page.setViewportSize({ width: 800, height: 700 });
+    await browser.getByRole('button', { name: 'Back to the list', exact: true }).click();
+    await list.getByText('long.ts', { exact: true }).click();
+    const code = browser.locator('.code-view');
+    await expect(code).toContainText('line120');
+    expect(await code.evaluate((el) => [el.scrollWidth > el.clientWidth, el.scrollHeight > el.clientHeight])).toEqual([true, true]);
+    const pane = browser.locator('.preview-pane');
+    expect(await pane.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    const [codeBox, paneBox] = [(await code.boundingBox())!, (await pane.boundingBox())!];
+    expect(codeBox.y + codeBox.height).toBeLessThanOrEqual(paneBox.y + paneBox.height + 1);
+    await expect(browser.locator('.preview-actions')).toBeInViewport();
     await page.keyboard.press('Escape');
     await expect(browser).toBeHidden();
   });
