@@ -102,7 +102,7 @@ import { plannedThreads } from './projectPlan';
 import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
 import { testDecisionEndpoint } from './decisionModel';
-import { DecisionModelManager, detectDecisionHardware } from './decisionSetup';
+import { DecisionModelManager, detectDecisionHardware, managedDecisionPreset } from './decisionSetup';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
 import { dependsGraph, dependsProblem } from '../shared/taskDepends';
@@ -793,13 +793,13 @@ export function createApp({
       const decision = validDecisionModel(raw.decision);
       if (decision) {
         settings.setDecision(decision);
-        if (decision.backend === 'off' || decision.presetId === 'custom') decisionManager.stop();
+        if (!managedDecisionPreset(decision)) decisionManager.stop();
       }
       return c.json(await labsView());
     }
     const labs = validLabs(raw, configured, (p, account) => settings.hasAccount(p, account));
     settings.setLabs(labs);
-    if (labs.decision && (labs.decision.backend === 'off' || labs.decision.presetId === 'custom')) decisionManager.stop();
+    if (labs.decision && !managedDecisionPreset(labs.decision)) decisionManager.stop();
     return c.json(await labsView());
   });
   const decisionSetupView = async () => ({

@@ -1,6 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -873,32 +875,53 @@ describe('decisionModel', () => {
 
 interface FakeChild extends EventEmitter {
   exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
   killedSignals: string[];
   stderr: EventEmitter;
   kill(signal?: string): boolean;
   terminate(code: number): void;
+  terminateBySignal(sig: NodeJS.Signals): void;
 }
 
 function makeFakeChild(): FakeChild {
   const child = new EventEmitter() as FakeChild;
   child.exitCode = null;
+  child.signalCode = null;
   child.killedSignals = [];
   child.stderr = new EventEmitter();
   child.kill = (signal = 'SIGTERM') => {
     child.killedSignals.push(signal);
-    if (child.exitCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
       child.exitCode = 0;
       child.emit('exit', 0, signal);
     }
     return true;
   };
   child.terminate = (code: number) => {
-    if (child.exitCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
       child.exitCode = code;
       child.emit('exit', code, null);
     }
   };
+  child.terminateBySignal = (sig: NodeJS.Signals) => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.signalCode = sig;
+      child.emit('exit', null, sig);
+    }
+  };
   return child;
+}
+
+async function startTestHttpServer(
+  handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void,
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const server = createHttpServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  return {
+    port,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
 }
 
 function makeManagedDisk(opts: { binary?: boolean; modelsDir?: boolean } = {}): { dir: string; binPath: string; cleanup: () => void } {
@@ -933,6 +956,9 @@ describe('DecisionModelManager auto-restore on server restart', () => {
     ).toBeUndefined();
     expect(managedDecisionPreset({ backend: 'systemone', presetId: 'laya-auto', url: 'http://10.0.0.5:8000' })).toBeUndefined();
     expect(managedDecisionPreset({ backend: 'systemone', presetId: 'laya-auto', url: 'https://127.0.0.1:8000' })).toBeUndefined();
+    expect(managedDecisionPreset({ backend: 'systemone', presetId: 'laya-auto', url: 'http://user:pass@127.0.0.1:8000' })).toBeUndefined();
+    expect(managedDecisionPreset({ backend: 'systemone', presetId: 'laya-auto', url: 'http://127.0.0.1:8000/custom' })).toBeUndefined();
+    expect(managedDecisionPreset({ backend: 'systemone', presetId: 'laya-auto', url: 'http://127.0.0.1:8000?x=1' })).toBeUndefined();
     expect(managedDecisionPreset({ backend: 'systemone', presetId: 'laya-auto', url: 'not-a-url' })).toBeUndefined();
 
     expect(managedDecisionPreset({ backend: 'systemone', presetId: 'laya-auto', url: 'http://127.0.0.1:51234' })?.id).toBe('laya-auto');
@@ -981,9 +1007,11 @@ describe('DecisionModelManager auto-restore on server restart', () => {
     };
 
     const manager = new DecisionModelManager(disk.dir, deps);
+    const exitListenersBefore = process.listenerCount('exit');
     try {
       const ok = await manager.restore(settings);
       expect(ok).toBe(true);
+      expect(process.listenerCount('exit')).toBe(exitListenersBefore + 1);
       expect(spawned).toHaveLength(1);
       expect(spawned[0]!.bin).toBe(disk.binPath);
       expect(spawned[0]!.args).toEqual(['serve']);
@@ -1018,11 +1046,13 @@ describe('DecisionModelManager auto-restore on server restart', () => {
       expect(await manager.restore(settings)).toBe(false);
       expect(spawned).toHaveLength(1);
 
-      // Unexpected process exit transitions status from ready back to idle
+      // Unexpected process exit transitions status from ready back to idle and detaches exit listener
       spawned[0]!.child.terminate(1);
       expect(manager.status()).toEqual({ status: 'idle' });
+      expect(process.listenerCount('exit')).toBe(exitListenersBefore);
     } finally {
       manager.stop();
+      expect(process.listenerCount('exit')).toBe(exitListenersBefore);
       db.close();
       disk.cleanup();
     }
@@ -1067,8 +1097,80 @@ describe('DecisionModelManager auto-restore on server restart', () => {
         url: 'http://127.0.0.1:51111',
         model: 'winnow:e4b',
       });
+      // Calling restore again after reconnect short-circuits immediately
+      expect(await manager.restore(settings)).toBe(false);
     } finally {
       manager.stop();
+      db.close();
+      disk.cleanup();
+    }
+  });
+
+  it('falls back to spawning a fresh daemon when reconnect probe fails or saved port collides with relayPorts, and works with system ollaya on PATH', async () => {
+    const disk = makeManagedDisk({ binary: false, modelsDir: true });
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db, memoryKeyring());
+
+    // Case 1: /api/version answers 200 but /v1/systemone fails -> spawns fresh daemon via system ollaya
+    settings.setDecision({
+      backend: 'systemone',
+      presetId: 'laya-auto',
+      url: 'http://127.0.0.1:51112',
+      minConfidence: 0.85,
+    });
+    const probedTargets: string[] = [];
+    const spawnedBins: string[] = [];
+    const manager1 = new DecisionModelManager(disk.dir, {
+      findOnPath: async () => '/usr/local/bin/ollaya',
+      listModels: async () => [{ name: 'laya:latest', size: '11 KB' }],
+      freePort: async () => 54401,
+      spawn: ((bin: string) => {
+        spawnedBins.push(bin);
+        return makeFakeChild() as unknown as ChildProcess;
+      }) as DecisionSetupDeps['spawn'],
+      fetch: (async () => new Response('{"version":"0.18.0"}', { status: 200 })) as typeof fetch,
+      testEndpoint: async (cfg) => {
+        probedTargets.push(`${cfg.url}#${cfg.systemoneModel}`);
+        if (cfg.url === 'http://127.0.0.1:51112') return { ok: false, error: 'not systemone' };
+        return { ok: true, latencyMs: 20 };
+      },
+      relayPorts: () => [8787],
+      pollIntervalMs: 5,
+    });
+
+    // Case 2: saved port collides with Harness Relay's own port -> skips reconnect probe completely
+    let selfProbed = false;
+    const manager2 = new DecisionModelManager(disk.dir, {
+      findOnPath: async () => '/usr/local/bin/ollaya',
+      listModels: async () => [{ name: 'laya:latest', size: '11 KB' }],
+      freePort: async () => 54402,
+      spawn: (() => makeFakeChild() as unknown as ChildProcess) as DecisionSetupDeps['spawn'],
+      fetch: (async (input: string | URL | Request) => {
+        if (String(input).startsWith('http://127.0.0.1:8787/')) selfProbed = true;
+        return new Response('{"version":"0.18.0"}', { status: 200 });
+      }) as typeof fetch,
+      testEndpoint: async () => ({ ok: true, latencyMs: 15 }),
+      relayPorts: () => [8787],
+      pollIntervalMs: 5,
+    });
+
+    try {
+      expect(await manager1.restore(settings)).toBe(true);
+      expect(spawnedBins).toEqual(['/usr/local/bin/ollaya']);
+      expect(probedTargets).toEqual([
+        'http://127.0.0.1:51112#laya:multilingual',
+        'http://127.0.0.1:54401#laya:multilingual',
+        'http://127.0.0.1:54401#laya:en',
+      ]);
+      expect(settings.decisionModel()?.url).toBe('http://127.0.0.1:54401');
+
+      settings.setDecision({ backend: 'systemone', presetId: 'laya-auto', url: 'http://127.0.0.1:8787' });
+      expect(await manager2.restore(settings)).toBe(true);
+      expect(selfProbed).toBe(false);
+      expect(settings.decisionModel()?.url).toBe('http://127.0.0.1:54402');
+    } finally {
+      manager1.stop();
+      manager2.stop();
       db.close();
       disk.cleanup();
     }
@@ -1094,6 +1196,17 @@ describe('DecisionModelManager auto-restore on server restart', () => {
     expect(await mgrNoBin.restore(settings)).toBe(false);
     expect(mgrNoBin.status()).toEqual({ status: 'idle' });
     noBin.cleanup();
+
+    // 1b. Binary exists, but modelsDir does not exist on disk
+    const noModelsDir = makeManagedDisk({ binary: true, modelsDir: false });
+    const mgrNoModelsDir = new DecisionModelManager(noModelsDir.dir, {
+      findOnPath: async () => undefined,
+      listModels: async () => [{ name: 'laya:multilingual', size: '683 MB' }],
+      spawn: countSpawn,
+    });
+    expect(await mgrNoModelsDir.restore(settings)).toBe(false);
+    expect(mgrNoModelsDir.status()).toEqual({ status: 'idle' });
+    noModelsDir.cleanup();
 
     // 2. Binary exists, but model is not downloaded in modelsDir
     const withBin = makeManagedDisk({ binary: true, modelsDir: true });
@@ -1180,6 +1293,47 @@ describe('DecisionModelManager auto-restore on server restart', () => {
         url: 'http://127.0.0.1:19998',
         minConfidence: 0.88,
       });
+
+      // Early daemon crash via exit code and via signal during waitForOllaya both fail promptly
+      const crashByCode = new DecisionModelManager(disk.dir, {
+        findOnPath: async () => undefined,
+        listModels: async () => [{ name: 'laya:multilingual', size: '683 MB' }],
+        freePort: async () => 54324,
+        spawn: (() => {
+          const c = makeFakeChild();
+          queueMicrotask(() => {
+            c.stderr.emit('data', Buffer.from('bind failed'));
+            c.terminate(2);
+          });
+          return c as unknown as ChildProcess;
+        }) as DecisionSetupDeps['spawn'],
+        fetch: (async () => {
+          throw new Error('ECONNREFUSED');
+        }) as typeof fetch,
+        pollIntervalMs: 5,
+      });
+      expect(await crashByCode.restore(settings)).toBe(false);
+      expect(crashByCode.status().status).toBe('error');
+      expect(crashByCode.status().error).toContain('code 2');
+      expect(crashByCode.status().error).toContain('bind failed');
+
+      const crashBySig = new DecisionModelManager(disk.dir, {
+        findOnPath: async () => undefined,
+        listModels: async () => [{ name: 'laya:multilingual', size: '683 MB' }],
+        freePort: async () => 54325,
+        spawn: (() => {
+          const c = makeFakeChild();
+          queueMicrotask(() => c.terminateBySignal('SIGKILL'));
+          return c as unknown as ChildProcess;
+        }) as DecisionSetupDeps['spawn'],
+        fetch: (async () => {
+          throw new Error('ECONNREFUSED');
+        }) as typeof fetch,
+        pollIntervalMs: 5,
+      });
+      expect(await crashBySig.restore(settings)).toBe(false);
+      expect(crashBySig.status().status).toBe('error');
+      expect(crashBySig.status().error).toContain('signal SIGKILL');
     } finally {
       manager.stop();
       db.close();
@@ -1300,6 +1454,205 @@ describe('DecisionModelManager auto-restore on server restart', () => {
       expect(putCustom.status).toBe(200);
       expect(manager.status()).toEqual({ status: 'idle' });
       expect(children[1]!.killedSignals).toContain('SIGTERM');
+
+      // Full PUT /api/labs payload: saving only `mode` preserves running daemon, while non-managed decision without presetId stops it
+      settings.setDecision({ backend: 'systemone', presetId: 'von', url: 'http://127.0.0.1:19997', systemoneModel: 'von' });
+      expect(await manager.restore(settings)).toBe(true);
+      expect(children).toHaveLength(3);
+
+      const putModeOnly = await app.request('/api/labs', {
+        method: 'PUT',
+        headers: jsonHeaders,
+        body: JSON.stringify({ mode: 'code' }),
+      });
+      expect(putModeOnly.status).toBe(200);
+      expect(manager.status().status).toBe('ready');
+      expect(children[2]!.killedSignals).toHaveLength(0);
+
+      const putFullNonManaged = await app.request('/api/labs', {
+        method: 'PUT',
+        headers: jsonHeaders,
+        body: JSON.stringify({ mode: 'off', decision: { backend: 'systemone', url: 'http://10.0.0.9:8000' } }),
+      });
+      expect(putFullNonManaged.status).toBe(200);
+      expect(manager.status()).toEqual({ status: 'idle' });
+      expect(children[2]!.killedSignals).toContain('SIGTERM');
+    } finally {
+      manager.stop();
+      db.close();
+      disk.cleanup();
+    }
+  });
+
+  it('does not kill an adopted daemon when startSetup() supersedes an in-flight restore(), and kills newly spawned daemon when runSetup() fails during pull', async () => {
+    const disk = makeManagedDisk();
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db, memoryKeyring());
+
+    // Real local HTTP server serving /api/version and configurable /api/pull
+    let pullStatus = 200;
+    const srv = await startTestHttpServer((req, res) => {
+      if (req.url === '/api/version') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"version":"0.18.0"}');
+        return;
+      }
+      if (req.url === '/api/pull') {
+        if (pullStatus !== 200) {
+          res.writeHead(pullStatus, { 'Content-Type': 'text/plain' });
+          res.end('pull boom');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+        res.end('{"status":"success"}\n');
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    settings.setDecision({
+      backend: 'systemone',
+      presetId: 'von',
+      url: 'http://127.0.0.1:19996',
+      systemoneModel: 'von',
+    });
+
+    const children: FakeChild[] = [];
+    let releaseRestoreWarmup: (() => void) | undefined;
+    const restoreWarmupGate = new Promise<void>((r) => (releaseRestoreWarmup = r));
+    let restoreWarmupReached: (() => void) | undefined;
+    const restoreWarmupStarted = new Promise<void>((r) => (restoreWarmupReached = r));
+    let firstWarmup = true;
+
+    const manager = new DecisionModelManager(disk.dir, {
+      findOnPath: async () => undefined,
+      listModels: async () => [{ name: 'von:latest', size: '400 MB' }],
+      freePort: async () => srv.port,
+      spawn: (() => {
+        const c = makeFakeChild();
+        children.push(c);
+        return c as unknown as ChildProcess;
+      }) as DecisionSetupDeps['spawn'],
+      testEndpoint: async (_cfg, signal) => {
+        if (firstWarmup) {
+          firstWarmup = false;
+          restoreWarmupReached?.();
+          await Promise.race([restoreWarmupGate, new Promise<void>((r) => signal?.addEventListener('abort', () => r(), { once: true }))]);
+        }
+        return { ok: true, latencyMs: 14 };
+      },
+      pollIntervalMs: 5,
+    });
+
+    try {
+      // 1. startSetup() mid-restore adopts the running daemon without restore() killing it
+      const restorePromise = manager.restore(settings);
+      await restoreWarmupStarted;
+
+      manager.startSetup('laya-multilingual', settings);
+      releaseRestoreWarmup?.();
+      expect(await restorePromise).toBe(false);
+
+      // Wait for startSetup() to finish pulling and warming up on the adopted daemon
+      const deadline = Date.now() + 5000;
+      while (manager.status().status !== 'ready' && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(children).toHaveLength(1);
+      expect(children[0]!.killedSignals).toHaveLength(0);
+      expect(manager.status()).toMatchObject({
+        status: 'ready',
+        presetId: 'laya-multilingual',
+        url: `http://127.0.0.1:${srv.port}`,
+        model: 'laya:multilingual',
+      });
+      expect(settings.decisionModel()).toMatchObject({
+        backend: 'systemone',
+        presetId: 'laya-multilingual',
+        url: `http://127.0.0.1:${srv.port}`,
+      });
+
+      // 2. Fresh runSetup() failing during pullAndConnect() kills its newly spawned daemon
+      manager.stop();
+      pullStatus = 500;
+      const beforeExitListeners = process.listenerCount('exit');
+      manager.startSetup('laya-en', settings);
+      const errDeadline = Date.now() + 5000;
+      while (manager.status().status !== 'error' && Date.now() < errDeadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(children).toHaveLength(2);
+      expect(children[1]!.killedSignals).toContain('SIGTERM');
+      expect(manager.status().status).toBe('error');
+      expect(manager.status().error).toContain('500');
+      expect(process.listenerCount('exit')).toBe(beforeExitListeners);
+    } finally {
+      manager.stop();
+      await srv.close();
+      db.close();
+      disk.cleanup();
+    }
+  });
+
+  it('does not overwrite settings when user changes to remote URL or apiKey with the same presetId mid-restore', async () => {
+    const disk = makeManagedDisk();
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db, memoryKeyring());
+    settings.setDecision({
+      backend: 'systemone',
+      presetId: 'laya-multilingual',
+      url: 'http://127.0.0.1:19995',
+      systemoneModel: 'laya:multilingual',
+    });
+
+    let spawnedChild: FakeChild | undefined;
+    let releaseWarmup: (() => void) | undefined;
+    const warmupGate = new Promise<void>((r) => (releaseWarmup = r));
+    let warmupReached: (() => void) | undefined;
+    const warmupStarted = new Promise<void>((r) => (warmupReached = r));
+
+    const manager = new DecisionModelManager(disk.dir, {
+      findOnPath: async () => undefined,
+      listModels: async () => [{ name: 'laya:multilingual', size: '683 MB' }],
+      freePort: async () => 54409,
+      spawn: (() => {
+        spawnedChild = makeFakeChild();
+        return spawnedChild as unknown as ChildProcess;
+      }) as DecisionSetupDeps['spawn'],
+      fetch: (async (input: string | URL | Request) => {
+        if (String(input) === 'http://127.0.0.1:54409/api/version') return new Response('{}', { status: 200 });
+        throw new Error('ECONNREFUSED');
+      }) as typeof fetch,
+      testEndpoint: async () => {
+        warmupReached?.();
+        await warmupGate;
+        return { ok: true, latencyMs: 18 };
+      },
+      pollIntervalMs: 5,
+    });
+
+    try {
+      const p = manager.restore(settings);
+      await warmupStarted;
+      // User updates settings to an authenticated remote server keeping the same presetId
+      settings.setDecision({
+        backend: 'systemone',
+        presetId: 'laya-multilingual',
+        url: 'http://10.0.0.20:8000',
+        apiKey: 'sk-remote-secret',
+        systemoneModel: 'laya:multilingual',
+      });
+      releaseWarmup?.();
+      expect(await p).toBe(false);
+      expect(spawnedChild?.killedSignals).toContain('SIGTERM');
+      expect(manager.status()).toEqual({ status: 'idle' });
+      expect(settings.decisionModel()).toMatchObject({
+        backend: 'systemone',
+        presetId: 'laya-multilingual',
+        url: 'http://10.0.0.20:8000',
+        apiKey: 'sk-remote-secret',
+      });
     } finally {
       manager.stop();
       db.close();
