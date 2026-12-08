@@ -336,8 +336,15 @@ export function ScheduleDrawer({
             failed or was stopped, or one wanted afresh, starts again here (`designForSchedule()`). */}
         {saved && (saved.skills?.length ?? 0) > 1 && teamReady && !running && (
           <p className="small muted schedule-skills-design">
-            <span>{t.schedule.skillsDesigned(saved.skills!.map((u) => `/${u.name}`).join(t.common.listSeparator))}</span>
-            <button type="button" className="ghost small-button" disabled={designing} onClick={design}>
+            <span>{t.schedule.savedSkills(saved.skills!.map((u) => `/${u.name}`).join(t.common.listSeparator))}</span>
+            {/* The design is for the saved skills: unsaved changes would be lost when the drawer closes for it. */}
+            <button
+              type="button"
+              className="ghost small-button"
+              disabled={designing || changed}
+              title={changed ? t.schedule.designAgainSaveFirst : undefined}
+              onClick={design}
+            >
               {t.schedule.designAgain}
             </button>
           </p>

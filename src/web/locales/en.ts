@@ -1191,8 +1191,9 @@ export const en: Messages = {
     designingTeam: 'The lead member is designing a team for this automation…',
     noTeamYet: 'This automation has no team yet: it is not sent until it has one.',
     designTeam: 'Have the lead member design the team',
-    skillsDesigned: (skills) => `${skills}: the lead member designs the team for them when it is saved, and each run keeps it.`,
+    savedSkills: (skills) => `${skills} go to the chat's team at each run, each used by its member.`,
     designAgain: 'Design the team again',
+    designAgainSaveFirst: 'Save your changes first: the lead member designs the team for the saved skills',
     currentTeam: "The automation's messages go to the current team; the lead member does not choose a team for them.",
     summary: {
       once: (when) => `${when} (once)`,

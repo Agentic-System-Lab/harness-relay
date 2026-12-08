@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { NativeProbe } from '../src/server/native';
-import { branchPause } from '../src/server/orchestrator';
+import { branchPause, type ScheduledSend } from '../src/server/orchestrator';
 import { DOCTOR_SKILL, type Conversation, type SkillUse } from '../src/shared/types';
 import {
   Hub,
@@ -742,8 +742,11 @@ describe('skills picked with /', () => {
     fake.gate = new Promise((r) => (release = r));
     try {
       await orchestrator.send(conv.id, 'Start.');
-      expect(await orchestrator.sendScheduled(conv.id)).toMatchObject({ result: 'busy' });
+      const held = await orchestrator.sendScheduled(conv.id);
+      expect(held).toMatchObject({ result: 'busy', reason: expect.any(String) });
       expect(conv.queue ?? []).toHaveLength(0);
+      // A watch's source is not checked meanwhile: what it found could not go now.
+      expect(orchestrator.scheduledHold(conv.id)).toBe((held as { reason: string }).reason);
     } finally {
       release();
       await finish(conv.id);
@@ -889,6 +892,15 @@ describe('skills picked with /', () => {
     expect(held).toMatchObject({ result: 'busy', reason: expect.any(String) });
     expect(orchestrator.scheduledHold(conv.id)).toBe((held as { reason: string }).reason);
     expect(chats()).toBe(before);
+    // Nor does its fixed command run meanwhile: what it found could not go to a team before the design.
+    const command = vi
+      .spyOn(orchestrator as unknown as { runScheduledCommand: () => Promise<ScheduledSend> }, 'runScheduledCommand')
+      .mockResolvedValue({ result: 'ran' });
+    conv.schedule!.command = 'cmd';
+    expect(await orchestrator.sendScheduled(conv.id)).toMatchObject({ result: 'busy' });
+    expect(command).not.toHaveBeenCalled();
+    delete conv.schedule!.command;
+    command.mockRestore();
     open();
     fake.leadGate = undefined;
     await finish(conv.id);
@@ -976,6 +988,32 @@ describe('skills picked with /', () => {
     await orchestrator.send(conv.id, '');
     await finish(conv.id);
     expect(calls.map((c) => c.name)).toEqual(['Carol']);
+  });
+
+  it('in relay mode, a member given a skill still gets its turn after another asked the user, however few handoffs the team has', async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', autoConfirm: true });
+    conv.agents = [...conv.agents, { id: 'c', name: 'Carol', provider: 'claude', role: '' }];
+    store.saveMeta(conv);
+    automation(conv, '/alpha /beta daily', [
+      { name: 'alpha', source: 'library', provider: 'claude', agentId: 'b', agentName: 'Bob' },
+      { name: 'beta', source: 'library', provider: 'claude', agentId: 'c', agentName: 'Carol' },
+    ]);
+    // Bob asks the user before Carol's turn: the run waits, Carol still to come.
+    let asked = 0;
+    fake.reply = (name) => (name === 'Bob' && ++asked === 1 ? 'Which release?\n\n[ASK_USER]' : undefined);
+    expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'sent' });
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Bob']);
+    expect(conv.pause).toBeTruthy();
+    // Answered: Bob goes on, then Carol, though the team has one handoff.
+    calls.length = 0;
+    await orchestrator.send(conv.id, 'The last one.');
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Bob', 'Carol']);
+    expect(told(calls[1]!.prompt, 'beta')).toBe(true);
+    expect(JSON.stringify(conv.messages)).not.toContain('relay limit');
   });
 
   it("an automation's skills go to each member given one also when its text @mentions another, outside relay mode", async () => {

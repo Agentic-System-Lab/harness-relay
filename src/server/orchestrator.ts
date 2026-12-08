@@ -3786,6 +3786,10 @@ export class Orchestrator {
     // Another conversation writing in its folders holds nothing up: the team works in a worktree of its own.
     if (s.newChat) return this.newChatHeld(conv)?.reason;
     const replying = this.runs.has(convId) || this.starting.has(convId);
+    // With skills it is never queued: held while the team replies or messages wait, as `deliverScheduled()` does.
+    if (s.skills?.length && scheduledSkillSend(replying, Boolean(conv.queue?.length), Boolean(conv.pause)) === 'busy') {
+      return t().scheduleSkillBusy;
+    }
     if (conv.pause && !replying) return t().scheduleWaitsForAnswer;
     if (replying && conv.queue?.some((m) => m.scheduled)) return t().scheduleStillQueued;
     if (this.designing.has(convId) && !conv.settings.autoConfirm) return t().scheduleDesigning;
@@ -8772,7 +8776,21 @@ export class Orchestrator {
    */
   private async teamTurns(conv: Conversation, posted: ChatMessage[], run: Run, only?: AgentConfig[], resume?: Schedule): Promise<void> {
     const { mode, maxHops } = conv.settings;
-    const s = resume ?? this.schedule(conv, posted, only, this.skilledToStart(conv, run));
+    const skilled = this.skilledToStart(conv, run);
+    // Resumed after the user's answer: in relay mode the handoffs count afresh, and still reach each member given a
+    // skill whose turn is to come (`relayHops()`), as at the run's start.
+    const s = resume
+      ? resume.first.length && conv.settings.mode === 'relay' && !run.direct
+        ? {
+            ...resume,
+            hopsLeft: relayHops(
+              resume.hopsLeft,
+              resume.first.map((f) => f.agent),
+              skilled,
+            ),
+          }
+        : resume
+      : this.schedule(conv, posted, only, skilled);
     const aborted = () => run.abort.signal.aborted;
     const spoke = (m: ChatMessage) => m.status === 'done' && !m.passed;
     const ids = (agents: AgentConfig[]) => agents.map((a) => a.id);

@@ -13549,6 +13549,11 @@ summary:focus-visible,
   min-height: 28px;
   padding-block: 0;
 }
+/* The button's own weight, as the forms' other small buttons have: not the route line's bold words. */
+.skill-cancel > span {
+  font-weight: inherit;
+  overflow-wrap: normal;
+}
 
 /* Its words trimmed to the capitals' top and the baseline, as a chip's are (`text-box`, with the queued tag), so
    that the flex centring puts the words, not their line, in the button's middle. */

@@ -235,8 +235,17 @@ test.describe('skills picked with /', () => {
     // The window says so, and designs again on request (a design that failed or was stopped, or one wanted afresh).
     await chooseChatAction(page, 'Automation');
     const again = drawer.locator('.schedule-skills-design');
-    await expect(again).toContainText('/alpha, /beta: the lead member designs the team for them when it is saved, and each run keeps it.');
-    await again.getByRole('button', { name: 'Design the team again' }).click();
+    await expect(again).toContainText("/alpha, /beta go to the chat's team at each run, each used by its member.");
+    // Not while the form holds changes: the design is for the saved skills, and the drawer closes for it.
+    const designAgain = again.getByRole('button', { name: 'Design the team again' });
+    await drawer.getByRole('button', { name: 'Change' }).first().click();
+    const text = drawer.getByRole('textbox', { name: 'Message to send the team' });
+    const before = await text.inputValue();
+    await text.fill(`${before} now`);
+    await expect(designAgain).toBeDisabled();
+    await text.fill(before);
+    await expect(designAgain).toBeEnabled();
+    await designAgain.click();
     await expect(drawer).toBeHidden();
     await expect((await proposedTeam(page)).locator('.plan-skill')).toHaveText(['/alpha', '/beta']);
     expect((await relay.api<Conversation>('/api/conversations/' + encodeURIComponent(id))).messages.filter((m) => m.plan)).toHaveLength(2);

@@ -1208,8 +1208,9 @@ export const zhTW = {
     designingTeam: '首席成員正在為自動任務組隊…',
     noTeamYet: '這個自動任務還沒有團隊，有團隊之前不會送出。',
     designTeam: '請首席成員組隊',
-    skillsDesigned: (skills: string) => `${skills}：儲存時由首席成員為它們組隊，每次執行沿用這個團隊。`,
+    savedSkills: (skills: string) => `${skills} 每次執行都交給對話的團隊，各由它的成員使用。`,
     designAgain: '重新組隊',
+    designAgainSaveFirst: '先儲存修改：首席成員會依已儲存的技能組隊',
     currentTeam: '自動任務的訊息交給目前的團隊回答，首席成員不會為它重新組隊。',
     summary: {
       once: (when: string) => `${when}（一次）`,
