@@ -566,7 +566,13 @@ def Laws.skill_the_member_lacks_is_refused(b, p, q, ai, o, c):
 def Laws.idle_member_with_skill_starts_now():
   {==}
 
-def Laws.one_member_run_never_designs(auto_t, has_t, keep, sch, ans, ment):
+def Laws.one_member_run_never_designs(sev, auto_t, has_t, keep, sch, ans, ment):
+  {==}
+
+def Laws.several_skills_design_with_auto_team(has_t, keep, sch, ans, ment):
+  {==}
+
+def Laws.several_skills_design_a_team_set_by_hand_too(has_t, keep, sch, ans, ment):
   {==}
 
 def Laws.one_member_run_has_one_round(n):
@@ -580,6 +586,103 @@ def Laws.direct_run_never_hands_off(s, f):
       {==}
     case True{} False{}:
       {==}
+
+def Laws.member_given_a_skill_starts_a_relay_run(m, any, l):
+  match m:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.relay_with_nobody_named_starts_the_leader_alone(l):
+  {==}
+
+def Laws.member_given_a_skill_takes_part_in_any_mode(m, any):
+  match m:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.run_with_nobody_mentioned_is_the_whole_team(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.relay_hops_reach_the_last_member_given_a_skill(k, extra):
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      %Laws.relay_hops_reach_the_last_member_given_a_skill(p, extra) : {1n+Orch.relay_hops(p, Nat.add(p, extra)) == 1n+_ : Nat}
+      {==}
+
+def Laws.relay_hops_keep_the_team_limit_when_it_is_enough(k, extra):
+  match k:
+    case 0n:
+      match extra:
+        case 0n:
+          {==}
+        case 1n+_:
+          {==}
+    case 1n+p:
+      %Laws.relay_hops_keep_the_team_limit_when_it_is_enough(p, extra) : {1n+Orch.relay_hops(Nat.add(p, extra), p) == 1n+_ : Nat}
+      {==}
+
+def Laws.stopped_or_failed_reply_leaves_a_skilled_member_to_answer():
+  {==}
+
+def Laws.finished_reply_answers_for_a_skilled_member(g, u):
+  match g:
+    case True{}:
+      match u:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case False{}:
+      {==}
+
+def Laws.lead_never_designs_on_save_while_a_member_waits_for_the_user(b, p, q):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      match p:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.lead_never_designs_on_save_while_messages_wait(b, p, w):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      match p:
+        case True{}:
+          {==}
+        case False{}:
+          match w:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def Laws.lead_never_designs_on_save_while_the_team_replies(p, w, q):
+  {==}
+
+def Laws.lead_never_designs_on_save_while_a_design_waits(b, w, q):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lead_designs_on_save_when_nothing_waits():
+  {==}
 
 def Laws.picked_skill_run_is_direct(r, pd):
   {==}
@@ -772,6 +875,70 @@ def Laws.outside_root_never_served(nul, dg, wh, reg):
 
 def Laws.schedule_without_team_skips(p, q, d, f, r, b):
   {==}
+
+def Laws.scheduled_skill_never_queued(r, q, p):
+  match r q p:
+    case True{} _ _:
+      {==}
+    case False{} _ True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.replying_team_holds_scheduled_skill(q, p):
+  {==}
+
+def Laws.queued_messages_hold_scheduled_skill():
+  {==}
+
+def Laws.idle_team_takes_scheduled_skill():
+  {==}
+
+def Laws.new_chat_waits_for_its_skills_design():
+  {==}
+
+def Laws.new_chat_with_skills_never_queued(s, d):
+  match s d:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.new_chat_goes_while_no_design_runs(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.automation_saved_with_new_several_skills_designs_the_team():
+  {==}
+
+def Laws.automation_saved_with_one_skill_designs_nothing(s):
+  {==}
+
+def Laws.automation_saved_with_its_skills_designs_nothing_again(v):
+  match v:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.automation_save_refused_while_the_lead_may_not_design_writes_nothing():
+  {==}
+
+def Laws.automation_saved_without_a_design_never_waits_on_the_lead(m):
+  match m:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 def Laws.paused_idle_chat_skips_schedule(q, d, f, b):
   {==}

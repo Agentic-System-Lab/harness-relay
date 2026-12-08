@@ -13,6 +13,7 @@ import {
   scheduleStatus,
   scheduleTrouble,
   shownZone,
+  skillsDesignOnSave,
   toUpdate,
   withCommand,
   type ScheduleDraft,
@@ -331,6 +332,24 @@ export function ScheduleDrawer({
           </p>
         )}
 
+        {/* Its several skills: the lead member designs the team for them when it is saved with a new one; a design that
+            failed or was stopped, or one wanted afresh, starts again here (`designForSchedule()`). */}
+        {saved && (saved.skills?.length ?? 0) > 1 && teamReady && !running && (
+          <p className="small muted schedule-skills-design">
+            <span>{t.schedule.savedSkills(saved.skills!.map((u) => `/${u.name}`).join(t.common.listSeparator))}</span>
+            {/* The design is for the saved skills: unsaved changes would be lost when the drawer closes for it. */}
+            <button
+              type="button"
+              className="ghost small-button"
+              disabled={designing || changed}
+              title={changed ? t.schedule.designAgainSaveFirst : undefined}
+              onClick={design}
+            >
+              {t.schedule.designAgain}
+            </button>
+          </p>
+        )}
+
         <div className="schedule-form">
           <ScheduleForm
             disabled={saving}
@@ -340,6 +359,18 @@ export function ScheduleDrawer({
             settings={conv.settings}
             team={teamNames}
             convId={conv.id}
+            // Its members' skills (none before the chat has a team): several it did not have have the lead member design
+            // the team for them once it is saved (the server does: `designForSchedule()`); its saved ones go to the
+            // chat's team, each with its member.
+            skillMenu={
+              conv.agents.length
+                ? {
+                    load: (signal) => api.skills(conv.id, signal),
+                    loadKey: conv.agents.map((a) => `${a.id}:${a.name}`).join('\0'),
+                    design: skillsDesignOnSave(draft, saved) ? 'save' : false,
+                  }
+                : undefined
+            }
             onDrafting={setDrafting}
             commands={commands}
             step={step}

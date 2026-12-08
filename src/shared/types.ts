@@ -577,7 +577,12 @@ export const DOCTOR_SKILL = 'harness-relay-doctor';
  * description sent at most `description` (the menu cuts it shorter, `menuDescription`), at most `perAgent`
  * skills of an agent.
  */
-export const SKILL_MENU_LIMITS = { name: 100, description: 300, menuDescription: 90, perAgent: 200 };
+/**
+ * The `/` menu's limits: a skill's name and description, a row's description as the menu shows it, the skills
+ * listed for each agent, and the skills one message may be sent with (`perMessage`: one goes to its member
+ * alone, several to the team the lead member designs for it).
+ */
+export const SKILL_MENU_LIMITS = { name: 100, description: 300, menuDescription: 90, perAgent: 200, perMessage: 5 };
 
 /** One skill of the menu. */
 export interface SkillOption {
@@ -624,6 +629,28 @@ export interface SkillRequest {
   source: SkillSource;
   agentId?: string;
   provider?: Provider;
+}
+
+/**
+ * One of several skills a message was sent with (`MessagePart.skills`), or one an automation sends its message
+ * with (`ConversationSchedule.skills`): of a CLI (`provider`), and the member that uses it (`agentId`,
+ * `agentName`), which one picked for a member has from the start and one picked for a CLI gets once the team is
+ * known (the lead member's design says which: `TeamPlan.skills`).
+ */
+export interface SkillUse {
+  name: string;
+  source: SkillSource;
+  provider: Provider;
+  agentId?: string;
+  agentName?: string;
+  /** No member of the team is on its CLI: nobody used it (a note in the chat said so). */
+  unused?: true;
+}
+
+/** Which member of a team the lead member designed uses a skill the message was sent with (by their names). */
+export interface PlanSkill {
+  name: string;
+  member: string;
 }
 
 /** A skill found under a folder the user picked, before it is added. */
@@ -2254,6 +2281,8 @@ export interface TeamPlan {
   reason?: string;
   settings?: Pick<ConversationSettings, 'mode' | 'rounds' | 'maxHops'>;
   agents?: AgentConfig[];
+  /** For a message sent with several skills: which member uses each, as the lead member said (`SkillUse`). */
+  skills?: PlanSkill[];
   /** Set once the user saved a custom team as a template. */
   savedPresetId?: string;
   /**
@@ -2818,6 +2847,11 @@ export type MessagePart =
       followUp?: { replyId: string; name: string };
       /** The skill the user picked for this message (`/name`), and the agent it went to. */
       skill?: SkillInvocation;
+      /**
+       * The skills the user picked for this message when they picked several: it went to the team (in a chat
+       * with auto team, the one the lead member designed for it), each skill to the member that uses it.
+       */
+      skills?: SkillUse[];
     }
   /** The agent's reasoning, as far as its CLI shares it. Never forwarded to other agents. */
   | { type: 'thinking'; text: string }
@@ -3796,6 +3830,11 @@ export interface ConversationSchedule {
    * the team's state (a question waiting for the user, a run under way) hold it. No goal is tracked.
    */
   commandOnly?: boolean;
+  /**
+   * The skills it sends its message with (`/name` in it, picked in the form): one goes to its member alone each
+   * time, several to the team, each to the member that uses it. Never with `commandOnly`.
+   */
+  skills?: SkillUse[];
 }
 
 /** A moment's wall-clock date and time in a time zone (`zonedParts()`). */
@@ -3815,7 +3854,10 @@ export interface ZonedParts {
 export type ScheduleUpdate = Pick<
   ConversationSchedule,
   'text' | 'repeat' | 'timeZone' | 'enabled' | 'approvals' | 'missed' | 'newChat' | 'goal' | 'command' | 'commandOnly'
->;
+> & {
+  /** The skills picked in the form's `/` menu: for the chat's members, or a new automation's CLIs. */
+  skills?: SkillRequest[];
+};
 
 /**
  * Where the team stopped because an agent asked the user something. Once the user replies, the

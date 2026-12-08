@@ -468,6 +468,8 @@ export const api = {
     groupId?: string;
     /** In a project: the project's tasks it depends on. */
     dependsOn?: string[];
+    /** Skills picked with `/` for the first message, each for a CLI (`newChatSkills()`'s menu). */
+    skills?: SkillRequest[];
   }) => postTask<Conversation>('/api/conversations', b),
   updateConversation: (id: string, b: Partial<Pick<Conversation, 'title' | 'agents' | 'settings'>> & { createCwd?: boolean }) =>
     request<Conversation>('PATCH', `/api/conversations/${id}`, b),
@@ -602,10 +604,23 @@ export const api = {
   reorganizeGroups: (b: GroupReorganize) =>
     request<{ groups: ConversationGroup[]; created: ConversationGroup[] }>('POST', '/api/groups/reorganize', b),
   /** While the team replies the message waits for the next turn (`queued`); `interrupt` stops the team and sends it now. */
-  send: (id: string, text: string, attachments: AttachmentUpload[] = [], interrupt = false, followUp?: string, skill?: SkillRequest) =>
-    postTask<{ ok: true; queued: boolean }>(`/api/conversations/${id}/messages`, { text, attachments, interrupt, followUp, skill }),
+  /** `skills`: those picked with `/` (one goes to its member alone; several through the team). */
+  send: (id: string, text: string, attachments: AttachmentUpload[] = [], interrupt = false, followUp?: string, skills?: SkillRequest[]) =>
+    postTask<{ ok: true; queued: boolean }>(`/api/conversations/${id}/messages`, {
+      text,
+      attachments,
+      interrupt,
+      followUp,
+      ...(skills?.length ? { skills } : {}),
+    }),
   /** The message box's `/` menu: the skills of the agents a message can be for. */
   skills: (id: string, signal?: AbortSignal) => request<SkillMenu>('GET', `/api/conversations/${id}/skills`, undefined, signal),
+  /**
+   * The `/` menu of a chat not made yet (New chat, New automation, New project): what a chat with no team in these
+   * folders and with this permission lists.
+   */
+  newChatSkills: (b: { cwd?: string; extraCwds?: string[]; permission?: Permission }, signal?: AbortSignal) =>
+    request<SkillMenu>('POST', '/api/new-chat/skills', b, signal),
   /** Take back a message still waiting to be delivered; returns it. */
   withdraw: (id: string, messageId: string) => request<ChatMessage>('DELETE', `/api/conversations/${id}/queue/${messageId}`),
   attachmentUrl: (convId: string, attachmentId: string) => `/api/conversations/${convId}/attachments/${attachmentId}`,

@@ -84,6 +84,8 @@ import {
   type OAuthProviderId,
   type OAuthUse,
   type ScheduleUpdate,
+  type SkillRequest,
+  SKILL_MENU_LIMITS,
   type ToolLibraryUpdate,
   type VoiceCloudApi,
   type VoiceEngineMode,
@@ -1043,6 +1045,36 @@ function validTrigger(input: unknown): ScheduleTrigger {
   }
 }
 
+/** A skill a message or an automation is sent with (`SkillRequest`), as the `/` menu sends it; refused (400) when it is not one. */
+function validSkillRequest(v: unknown): SkillRequest {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) bad(t().skillUnavailable);
+  const s = v as Record<string, unknown>;
+  if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > SKILL_MENU_LIMITS.name) bad(t().skillUnavailable);
+  if (s.source !== 'builtin' && s.source !== 'library' && s.source !== 'cli') bad(t().skillUnavailable);
+  if (s.agentId !== undefined && (typeof s.agentId !== 'string' || !s.agentId)) bad(t().skillUnavailable);
+  if (s.provider !== undefined && !(PROVIDERS as readonly unknown[]).includes(s.provider)) bad(t().skillUnavailable);
+  if ((s.agentId === undefined) === (s.provider === undefined)) bad(t().skillUnavailable);
+  return {
+    name: s.name as string,
+    source: s.source as SkillRequest['source'],
+    ...(typeof s.agentId === 'string' ? { agentId: s.agentId } : {}),
+    ...(s.provider !== undefined ? { provider: s.provider as Provider } : {}),
+  };
+}
+
+/**
+ * The skills a message or an automation is sent with (`skills`; or one as `skill`, as a page from before several
+ * could be picked sends it): one to `SKILL_MENU_LIMITS.perMessage`, each name once. None when neither is given;
+ * refused (400) when they are not that.
+ */
+export function validSkillRequests(skills: unknown, skill?: unknown): SkillRequest[] | undefined {
+  if (skills === undefined || skills === null) return skill === undefined || skill === null ? undefined : [validSkillRequest(skill)];
+  if (!Array.isArray(skills) || !skills.length || skills.length > SKILL_MENU_LIMITS.perMessage) bad(t().skillUnavailable);
+  const out = (skills as unknown[]).map(validSkillRequest);
+  if (new Set(out.map((k) => k.name)).size !== out.length) bad(t().skillUnavailable);
+  return out;
+}
+
 /** A schedule to save. Missing choices take their defaults: on, refuse approvals, skip missed times. */
 export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
   const b = (input ?? {}) as Record<string, unknown>;
@@ -1066,6 +1098,9 @@ export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
   // Only its command, never the team: nobody reports on a goal, and there is no chat to open each time.
   const commandOnly = Boolean(runs) && b.commandOnly === true;
   if (commandOnly && goal) bad(t().scheduleCommandOnlyGoal);
+  // Its skills (`/name` in its message): for the team, so never with only its command.
+  const skills = validSkillRequests(b.skills);
+  if (skills && commandOnly) bad(t().invalidField('skills'));
   return {
     text,
     repeat,
@@ -1076,6 +1111,7 @@ export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
     newChat: b.newChat === true && !commandOnly,
     ...(goal ? { goal } : {}),
     ...(runs ? { command: runs, ...(commandOnly ? { commandOnly: true } : {}) } : {}),
+    ...(skills ? { skills } : {}),
   };
 }
 

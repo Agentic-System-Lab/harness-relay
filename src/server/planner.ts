@@ -24,6 +24,8 @@ import {
   type Provider,
   type ProviderModels,
   type ProviderStatus,
+  type PlanSkill,
+  type SkillUse,
   type TeamPlan,
   type TeamPreset,
   type ToolLibraryView,
@@ -491,6 +493,11 @@ export interface PlanConversation {
    * project's other chats with what each handles. The team is for this chat's part alone.
    */
   project?: PlanProject;
+  /**
+   * The skills the user picked for the question when they picked several (`SkillUse`): the team needs a member
+   * on each one's CLI, and the lead says which member uses it (`skillsForPlan()`).
+   */
+  skills?: readonly SkillUse[];
 }
 
 /** A project as the lead reads it when it designs the team of one of its chats. */
@@ -919,7 +926,7 @@ It @mentions ${addressed.map((n) => `@${n}`).join(', ')}. If these name the peop
 `
     : ''
 }
-Coding agents you can use (only these), with what their members can use:
+${conv.skills?.length ? skillsForLead(conv.skills) : ''}Coding agents you can use (only these), with what their members can use:
 ${agents}
 ${ctx.staffing ? 'Some models or accounts may be unavailable because their quota is exhausted. Use only the coding agents and models listed above, even when adapting a template or the current team. Keep a team or template as it is only if all its assignments are available.\n' : ''}${libraryForPrompt(ctx)}
 Conversation modes:
@@ -949,7 +956,57 @@ Write the reason (and for a new team its name, description and roles) in the lan
 Reply with only one of these JSON objects, in a \`\`\`json code block:
 ${canKeep ? '- current team as it is: {"choice": "keep", "reason": "<why it still fits: one or two sentences for the user>"}\n' : ''}- template as it is: {"choice": "template", "templateId": "<id>", "reason": "<why it fits: one or two sentences for the user>"}
 - adapted template: {"choice": "adapted", "baseTemplateId": "<id>", ${TEAM_FIELDS}, "reason": "<what you changed and why: one or two sentences for the user>"}
-- new team: {"choice": "custom", ${TEAM_FIELDS}, "reason": "<why no template fits: one or two sentences for the user>"}`;
+- new team: {"choice": "custom", ${TEAM_FIELDS}, "reason": "<why no template fits: one or two sentences for the user>"}${
+    conv.skills?.length
+      ? `
+Whichever you pick, add to it "skills": [{"skill": "<skill name>", "member": "<the member's name>"}], one for each skill the user picked.`
+      : ''
+  }`;
+}
+
+/**
+ * The skills the user picked for the question, for the lead's design: each one's coding agent, and what the
+ * team needs for them. Their names are the user's menu's, kept as data.
+ */
+function skillsForLead(skills: readonly SkillUse[]): string {
+  // The member whose list the user picked it from, when it was picked in a chat with a team: a hint, not a rule.
+  // Names on one line with no angle bracket: nothing in them can close the block.
+  const lines = skills
+    .map((s) => `- ${dataAttr(s.name)} (${s.provider})${s.agentName ? ` picked from @${dataAttr(s.agentName)}'s skills` : ''}`)
+    .join('\n');
+  return `The user picked these skills for the question with \`/\`, each one of a coding agent:
+<skills>
+${lines}
+</skills>
+Every one of them must be used by a member on its coding agent: keep a team, use a template or adapt one only when it has a member on each of these coding agents, else add the members it lacks. Give each skill to the member whose role it suits (a member may use several; one the user picked it from, when the team keeps that member and the role fits), and say which in "skills" (below). That member is told how to use it on its turn; the others work with it as the team's roles say.
+
+`;
+}
+
+/**
+ * Which member uses each skill (`PlanSkill`), from the lead's answer: one entry for each skill the user picked
+ * that names a member of the team on the skill's coding agent; a skill it gave none (or one on another agent) is
+ * left out, and given to the team's first member on its agent once the team answers (`assignSkills()`). Pure.
+ */
+export function skillsForPlan(
+  raw: unknown,
+  agents: readonly Pick<AgentConfig, 'name' | 'provider'>[],
+  skills: readonly SkillUse[],
+): PlanSkill[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PlanSkill[] = [];
+  for (const s of skills) {
+    const entry = raw.find(
+      (e): e is { skill: string; member: string } =>
+        Boolean(e) &&
+        typeof e === 'object' &&
+        (e as { skill?: unknown }).skill === s.name &&
+        typeof (e as { member?: unknown }).member === 'string',
+    );
+    const member = entry && agents.find((a) => a.name === entry.member && a.provider === s.provider);
+    if (member && !out.some((o) => o.name === s.name)) out.push({ name: s.name, member: member.name });
+  }
+  return out;
 }
 
 /** The JSON object in the lead's reply (a ```json block, or the outermost braces). */
@@ -1016,6 +1073,13 @@ export const PLAN_SCHEMA: OutputSchema = strictObject({
   agents: {
     anyOf: [{ type: 'array', items: PLAN_MEMBER_SCHEMA }, { type: 'null' }],
     description: 'For "adapted" and "custom": the whole team',
+  },
+  skills: {
+    anyOf: [
+      { type: 'array', items: strictObject({ skill: { type: 'string' }, member: { type: 'string', description: "The member's name" } }) },
+      { type: 'null' },
+    ],
+    description: 'Only when the user picked skills: which member uses each',
   },
   reason: { type: 'string' },
 });

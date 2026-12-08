@@ -1,4 +1,4 @@
-import type { ChatMessage, SkillInvocation, SkillRequest } from './types';
+import type { AgentConfig, ChatMessage, PlanSkill, SkillInvocation, SkillRequest, SkillUse } from './types';
 
 /*
  * A skill picked with `/` in the text of a message, for the message box and the server alike: where `/name`
@@ -41,3 +41,43 @@ export const skillRequestOf = (skill: SkillInvocation): SkillRequest => ({
   source: skill.source,
   agentId: skill.agentId,
 });
+
+/** The skills a message was sent with when it had several (`MessagePart.skills`), if any. */
+export const skillsOf = (message?: ChatMessage): SkillUse[] | undefined => message?.parts.find((p) => p.type === 'text')?.skills;
+
+/**
+ * Who uses each of a message's several skills (`SkillUse`), now that the team is known: the member the lead
+ * member's design named for it (`plan`, by name), else the member it had while that one is still in the team,
+ * else the team's first member on its CLI. A skill no member is on its CLI for is `unused`. Pure.
+ */
+export function assignSkills(
+  uses: readonly SkillUse[],
+  agents: readonly Pick<AgentConfig, 'id' | 'name' | 'provider'>[],
+  plan?: readonly PlanSkill[],
+): SkillUse[] {
+  return uses.map((u) => {
+    const on = agents.filter((a) => a.provider === u.provider);
+    const named = plan?.find((p) => p.name === u.name)?.member;
+    const member = (named !== undefined ? on.find((a) => a.name === named) : undefined) ?? on.find((a) => a.id === u.agentId) ?? on[0];
+    const { agentId: _id, agentName: _name, unused: _unused, ...rest } = u;
+    return member ? { ...rest, agentId: member.id, agentName: member.name } : { ...rest, unused: true as const };
+  });
+}
+
+/**
+ * Whether saving an automation with `after` (its skills) has the lead member design the team for them: several, one
+ * of them not among those it was saved with (`before`), so that an edit of its times or message designs nothing
+ * again, nor a skill taken out (its members keep the others). Pure: `schedule_save_designs`.
+ */
+export function scheduleSkillsDesign(
+  before: readonly Pick<SkillUse, 'name'>[] | undefined,
+  after: readonly Pick<SkillUse, 'name'>[] | undefined,
+): boolean {
+  if (!after || after.length < 2) return false;
+  const was = new Set((before ?? []).map((u) => u.name));
+  return after.some((u) => !was.has(u.name));
+}
+
+/** The skills still typed in an edited text (`skillTyped()`), in their order. */
+export const typedSkills = <T extends { name: string }>(text: string, skills: readonly T[]): T[] =>
+  skills.filter((s) => skillTyped(text, s.name));

@@ -992,6 +992,12 @@ const zhTW = {
   skillUnavailable:
     '這個技能現在無法使用：可能已被移除，或團隊正在回覆、正在等你回答，或還有訊息在佇列中等待。等團隊回覆完、佇列送出後，再用 / 重新選擇。',
   skillAloneRole: '你是這個對話唯一的成員，負責回答使用者在這裡提出的要求。',
+  skillsUnused: (names: string, clis: string) =>
+    `團隊裡沒有使用 ${clis} 的成員，所以沒有人用到 ${names}。若要使用，請在團隊加入這個 agent 的成員後再送一次。`,
+  scheduleSkillBusy: '團隊正在回覆或還有訊息在佇列中；帶技能的訊息要等團隊空下來才送出',
+  scheduleSkillGone: (names: string) => `自動任務的技能 ${names} 現在無法使用：成員已不在團隊，或已不再提供這個技能`,
+  scheduleSkillsNeedMembers: '自動任務的技能要給團隊成員使用：請從 / 選單重新選擇',
+  scheduleSkillsDesignLater: '首席成員要為這些技能組隊，但有成員在等你回答或佇列裡還有訊息：處理完後再儲存',
   doctorDescription:
     '逐步引導你拿掉各 agent 不必要載入的設定（MCP 伺服器、指示檔、技能、外掛、hooks、子代理⋯），減少 token 消耗，讓回覆更快、品質更好。',
   busy: '團隊還在回覆中，請先等待或按停止',
@@ -2753,6 +2759,13 @@ const en: ServerMessages = {
   skillUnavailable:
     'That skill cannot be used now: it may have been removed, the team is replying or waiting for your answer, or messages wait in the queue. Pick it again with / once the team is done and the queue is sent.',
   skillAloneRole: "You are this chat's only member, and you answer the user's requests here.",
+  skillsUnused: (names: string, clis: string) =>
+    `No member of the team is on ${clis}, so nobody used ${names}. To use it, send the message again once the team has a member on that agent.`,
+  scheduleSkillBusy: 'the team is replying or messages wait in the queue; a message with a skill goes only once the team is free',
+  scheduleSkillGone: (names: string) => `the automation's skill ${names} cannot be used now: its member left the team, or no longer has it`,
+  scheduleSkillsNeedMembers: "An automation's skills are for the team's members: pick them again from the / menu",
+  scheduleSkillsDesignLater:
+    'The lead member is to design the team for these skills, but a member waits for your answer or messages wait in the queue: save once they are dealt with',
   doctorDescription:
     'Walks you step by step through leaving out what your agents need not load (MCP servers, instruction files, skills, plugins, hooks, subagents…), to spend fewer tokens and get quicker, better replies.',
   busy: 'The team is still replying — wait or press Stop',

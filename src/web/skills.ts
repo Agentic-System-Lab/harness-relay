@@ -1,13 +1,17 @@
 import {
+  PROVIDER_LABEL,
   SKILL_MENU_LIMITS,
+  type Provider,
   type SkillMenu,
   type SkillMenuGroup,
   type SkillOption,
   type SkillRequest,
   type SkillSource,
+  type SkillUse,
 } from '../shared/types';
+import { skillTyped, withoutSkill } from '../shared/skills';
 
-export { skillTyped, withoutSkill } from '../shared/skills';
+export { skillTyped, withoutSkill };
 
 /*
  * The message box's `/` menu, without React: where a `/` the user types starts a skill's name, which agents'
@@ -17,11 +21,11 @@ export { skillTyped, withoutSkill } from '../shared/skills';
  */
 
 /**
- * A `/` that starts the message, or follows only the @mentions it starts with (`@Bob /`), and the name typed
- * after it, up to the caret. Anywhere else (`ls /`, `see /usr`) a `/` is text: the menu does not open, and
- * Enter sends.
+ * A `/` that starts the message, or follows only the @mentions and the skills it starts with (`@Bob /`,
+ * `/review /`), and the name typed after it, up to the caret. Anywhere else (`ls /`, `see /usr`) a `/` is text:
+ * the menu does not open, and Enter sends.
  */
-const SLASH = /^((?:\s*@[\p{L}\p{N}_-]+(?=\s))*\s*)\/([\p{L}\p{N}_:.-]*)$/u;
+const SLASH = /^((?:\s*(?:@[\p{L}\p{N}_-]+|\/[\p{L}\p{N}_:.-]+)(?=\s))*\s*)\/([\p{L}\p{N}_:.-]*)$/u;
 
 /** The `/` being typed before the caret: where it is and what follows it, or undefined. */
 export function slashToken(beforeCaret: string): { start: number; query: string } | undefined {
@@ -93,16 +97,17 @@ export function targetGroups(groups: readonly SkillMenuGroup[], mentioned: reado
 }
 
 /**
- * The menu's rows for `query`: the skills a part of whose name starts with it (`skillMatch()`), the built-in ones
- * first, then the tool library's, then the CLIs' own; within each, names that start with it first, then the
- * groups' order.
+ * The menu's rows for `query`: the skills a part of whose name starts with it (`skillMatch()`), but those already
+ * `picked`, the built-in ones first, then the tool library's, then the CLIs' own; within each, names that start
+ * with it first, then the groups' order.
  */
-export function skillRows(groups: readonly SkillMenuGroup[], query: string): SkillRow[] {
+export function skillRows(groups: readonly SkillMenuGroup[], query: string, picked: readonly { name: string }[] = []): SkillRow[] {
   const rows: (SkillRow & { order: number[] })[] = [];
   groups.forEach((group, g) =>
     group.skills.forEach((skill, i) => {
       const at = skillMatch(skill.name, query);
-      if (at < 0) return;
+      // A name already picked is not offered again: a message has each skill once.
+      if (at < 0 || picked.some((p) => p.name === skill.name)) return;
       rows.push({
         key: `${group.agentId ?? group.provider}\0${skill.source}\0${skill.name}`,
         skill,
@@ -128,14 +133,75 @@ export function insertSkill(text: string, caret: number, name: string): { text: 
   return { text: before + after, caret: before.length };
 }
 
-/** What the box sends for a picked row: the member's id, or in a chat with no team the CLI. */
-export function skillRequest(row: Pick<SkillRow, 'skill' | 'group'>): SkillRequest {
-  const { skill, group } = row;
-  return {
-    name: skill.name,
-    source: skill.source,
-    ...(group.agentId ? { agentId: group.agentId } : { provider: group.provider }),
-  };
+/**
+ * A skill picked in a box: what is sent for it (a member's id, or in a chat not made yet or with no team its CLI)
+ * and whose it is, as the line below the box names it. Plain data, kept with a form's draft.
+ */
+export interface SkillPick {
+  name: string;
+  source: SkillSource;
+  provider: Provider;
+  agentId?: string;
+  /** The member's name, or the CLI's. */
+  who: string;
+}
+
+/** The pick a menu's row makes. */
+export const pickOf = ({ skill, group }: Pick<SkillRow, 'skill' | 'group'>): SkillPick => ({
+  name: skill.name,
+  source: skill.source,
+  provider: group.provider,
+  ...(group.agentId ? { agentId: group.agentId } : {}),
+  who: group.name,
+});
+
+/** The pick a saved automation's skill is, in its form (whose member it was given, else its CLI). */
+export const pickOfUse = (u: SkillUse): SkillPick => ({
+  name: u.name,
+  source: u.source,
+  provider: u.provider,
+  ...(u.agentId ? { agentId: u.agentId } : {}),
+  who: u.agentName ?? PROVIDER_LABEL[u.provider],
+});
+
+/** What a box sends for a pick: the member's id, or in a chat not made yet or with no team the CLI. */
+export const skillRequest = (pick: SkillPick): SkillRequest => ({
+  name: pick.name,
+  source: pick.source,
+  ...(pick.agentId ? { agentId: pick.agentId } : { provider: pick.provider }),
+});
+
+/** The picks whose `/name` still stands in the text as typed, in their order. */
+export const typedPicks = (text: string, picks: readonly SkillPick[]): SkillPick[] => picks.filter((p) => skillTyped(text, p.name));
+
+/** What a box sends for the picks still typed in its text, or undefined for none. */
+export function skillRequests(text: string, picks: readonly SkillPick[]): SkillRequest[] | undefined {
+  const typed = typedPicks(text, picks);
+  return typed.length ? typed.map(skillRequest) : undefined;
+}
+
+/** The text without every picked `/name` (Cancel on the line below the box). */
+export const withoutPicks = (text: string, picks: readonly SkillPick[]): string => picks.reduce((t, p) => withoutSkill(t, p.name), text);
+
+/** A pick added (a skill of the same name replaced: a message has each name once), at most `perMessage`. */
+export function addPick(picks: readonly SkillPick[], pick: SkillPick): SkillPick[] {
+  const rest = picks.filter((p) => p.name !== pick.name);
+  return rest.length < SKILL_MENU_LIMITS.perMessage ? [...rest, pick] : [...rest];
+}
+
+/**
+ * Where a message with these picks goes, as the line below the box says it: one skill straight to its member,
+ * with no team designed; several to the team the lead member designs for them (`design`: a message in any chat,
+ * or a chat not made yet), or to the chat's team, each with the member it is for (an existing chat's automation, which keeps its team).
+ */
+export type SkillRoute =
+  { kind: 'one'; skill: string; who: string } | { kind: 'design'; skills: string } | { kind: 'members'; skills: string; who: string[] };
+
+export function skillRoute(picks: readonly SkillPick[], design: boolean, separator = ', '): SkillRoute | undefined {
+  if (!picks.length) return undefined;
+  if (picks.length === 1) return { kind: 'one', skill: picks[0]!.name, who: picks[0]!.who };
+  const skills = picks.map((p) => `/${p.name}`).join(separator);
+  return design ? { kind: 'design', skills } : { kind: 'members', skills, who: [...new Set(picks.map((p) => p.who))] };
 }
 
 /** Whether the menu has no skill at all to show (none of the groups has any). */

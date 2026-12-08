@@ -1288,6 +1288,14 @@ function PlanCard({
               <span className="avatar sm">{initials(a.name)}</span>
               <strong>@{a.name}</strong>
               <span className="provider-tag">{PROVIDER_LABEL[a.provider]}</span>
+              {/* The skills the user picked for the question that the lead member gave this member. */}
+              {plan.skills
+                ?.filter((k) => k.member === a.name)
+                .map((k) => (
+                  <span key={k.name} className="queued-tag plan-skill">
+                    /{k.name}
+                  </span>
+                ))}
             </div>
             {a.role.trim() && <RoleText text={a.role.trim()} className="plan-member-role" />}
           </li>
@@ -1658,6 +1666,8 @@ function UserMessage({
   const t = useT();
   const followUpName = msg.parts.find((p) => p.type === 'text')?.followUp?.name;
   const skill = msg.parts.find((p) => p.type === 'text')?.skill;
+  // Several skills: each with the member that used it (once the team is known), or none on its CLI.
+  const skills = msg.parts.find((p) => p.type === 'text')?.skills;
   const text = messageText(msg);
   const [draft, setDraft] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -1693,6 +1703,11 @@ function UserMessage({
           )}
           {followUpName && <span className="queued-tag">{t.composer.memberRoute(followUpName)}</span>}
           {skill && <span className="queued-tag skill-tag">{t.composer.skills.tag(skill.name, `@${skill.agentName}`)}</span>}
+          {skills?.map((u) => (
+            <span key={u.name} className="queued-tag skill-tag">
+              {u.unused ? t.composer.skills.unused(u.name) : u.agentName ? t.composer.skills.tag(u.name, `@${u.agentName}`) : `/${u.name}`}
+            </span>
+          ))}
           {/* Last, so the tag sits at the right edge under the bubble: copy and edit only turn transparent off hover and still take their space. */}
           {msg.scheduled ? (
             <span className="queued-tag scheduled-tag" title={t.schedule.tagTitle}>

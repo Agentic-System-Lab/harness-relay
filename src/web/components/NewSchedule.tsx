@@ -32,6 +32,7 @@ import { CreationChecks, CreationOptions, CreationTeamOptions } from './Creation
 import { FlowBack, FlowDraftNotice } from './Flow';
 import { teamProblems, type Team } from './TeamEditor';
 import { Loading } from './Loading';
+import { newChatSkills } from './SkillMenu';
 
 export interface NewAutomationDraft {
   apps?: DraftApp[];
@@ -191,7 +192,8 @@ export function NewSchedule({
   const stepProblems = scheduleStepProblems(task, step, now, t);
   const problems = [...scheduleStepProblems(task, LAST_STEP, now, t), ...teamProblems(team, t, { maxAgents: maxTeamAgents })];
   // What the team editor warns about: the runs this schedule starts may have nobody watching.
-  const schedule: ConversationSchedule = { ...toUpdate(task), lang, updatedAt: 0 };
+  const { skills: _skills, ...settled } = toUpdate(task);
+  const schedule: ConversationSchedule = { ...settled, lang, updatedAt: 0 };
   const holding = appChoices.checkingSelection || drafting || checksDrafting;
 
   const create = async () => {
@@ -251,6 +253,8 @@ export function NewSchedule({
         onStep={goTo}
         assist={assist}
         onAssist={setAssist}
+        // A new chat's skills, each for a CLI: one's member is the chat's team; several, the lead member's to give.
+        skillMenu={newChatSkills(team.settings, [], () => undefined)}
         creation={{
           apps: appChoices.selection,
           withHook,

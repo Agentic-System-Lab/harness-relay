@@ -54,6 +54,7 @@ import type {
   MemoryPartNote,
   SecretAsk,
   SkillInvocation,
+  SkillUse,
   FixedCommandRun,
   StepItem,
   StepsAnswer,
@@ -285,6 +286,7 @@ interface ScheduleRow {
   watch: string | null;
   command: string | null;
   command_only: number;
+  skills: string | null;
 }
 
 interface ChangeRow {
@@ -519,11 +521,18 @@ function toPart(r: PartRow): MessagePart {
         ...(r.tool_output ? { output: r.tool_output } : {}),
       };
     case 'text': {
-      const route = parseJson<{ replyId?: unknown; name?: unknown; skill?: unknown } | null>(r.data, null);
+      const route = parseJson<{ replyId?: unknown; name?: unknown; skill?: unknown; skills?: unknown } | null>(r.data, null);
       const followUp =
         typeof route?.replyId === 'string' && typeof route.name === 'string' ? { replyId: route.replyId, name: route.name } : undefined;
       const skill = skillOf(route?.skill);
-      return { type: 'text', text: r.text ?? '', ...(followUp ? { followUp } : {}), ...(skill ? { skill } : {}) };
+      const skills = skillUsesOf(route?.skills);
+      return {
+        type: 'text',
+        text: r.text ?? '',
+        ...(followUp ? { followUp } : {}),
+        ...(skill ? { skill } : {}),
+        ...(skills ? { skills } : {}),
+      };
     }
     case 'thinking':
       return { type: 'thinking', text: r.text ?? '' };
@@ -672,6 +681,31 @@ function skillOf(v: unknown): SkillInvocation | undefined {
   return { name: s.name, source: s.source, agentId: s.agentId, agentName: s.agentName };
 }
 
+/**
+ * Several skills (`SkillUse`), as a message's text part or an automation keeps them; undefined when there are
+ * none that can be read. One that cannot be read is left out.
+ */
+export function skillUsesOf(v: unknown): SkillUse[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const uses = v.flatMap((x): SkillUse[] => {
+    if (!x || typeof x !== 'object') return [];
+    const s = x as Record<string, unknown>;
+    if (typeof s.name !== 'string' || !(PROVIDERS as readonly unknown[]).includes(s.provider)) return [];
+    if (s.source !== 'builtin' && s.source !== 'library' && s.source !== 'cli') return [];
+    const member = typeof s.agentId === 'string' && typeof s.agentName === 'string';
+    return [
+      {
+        name: s.name,
+        source: s.source,
+        provider: s.provider as Provider,
+        ...(member ? { agentId: s.agentId as string, agentName: s.agentName as string } : {}),
+        ...(!member && s.unused === true ? { unused: true as const } : {}),
+      },
+    ];
+  });
+  return uses.length ? uses : undefined;
+}
+
 /** Columns of one part: text, tool_id, tool_name, tool_detail, tool_status, tool_error, tool_output, data. */
 function partColumns(p: MessagePart): (string | null)[] {
   switch (p.type) {
@@ -684,7 +718,9 @@ function partColumns(p: MessagePart): (string | null)[] {
         null,
         null,
         null,
-        p.followUp || p.skill ? JSON.stringify({ ...p.followUp, ...(p.skill ? { skill: p.skill } : {}) }) : null,
+        p.followUp || p.skill || p.skills?.length
+          ? JSON.stringify({ ...p.followUp, ...(p.skill ? { skill: p.skill } : {}), ...(p.skills?.length ? { skills: p.skills } : {}) })
+          : null,
       ];
     case 'thinking':
       return [p.text, null, null, null, null, null, null, null];
@@ -871,7 +907,14 @@ function toSchedule(r: ScheduleRow): ConversationSchedule | undefined {
     ...(hook ? { hook } : {}),
     ...(watches ? { watches } : {}),
     ...(r.command ? { command: r.command, ...(r.command_only ? { commandOnly: true } : {}) } : {}),
+    ...withSkills(r.command_only ? null : r.skills),
   };
+}
+
+/** An automation's skills as stored (`schedules.skills`), when there are any that can be read. */
+function withSkills(raw: string | null): { skills?: SkillUse[] } {
+  const skills = raw ? skillUsesOf(parseJson<unknown>(raw, null)) : undefined;
+  return skills ? { skills } : {};
 }
 
 /**
@@ -1895,15 +1938,15 @@ export class Store {
       .prepare(
         `INSERT INTO schedules (conversation_id, text, repeat, time_zone, lang, enabled, approvals, missed, new_chat, updated_at,
                                 next_run_at, last_run_at, last_result, last_error, last_chat_id, goal, tracking, hook, watch, command,
-                                command_only)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                command_only, skills)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, repeat = excluded.repeat,
            time_zone = excluded.time_zone, lang = excluded.lang, enabled = excluded.enabled, approvals = excluded.approvals,
            missed = excluded.missed, new_chat = excluded.new_chat, updated_at = excluded.updated_at,
            next_run_at = excluded.next_run_at, last_run_at = excluded.last_run_at, last_result = excluded.last_result,
            last_error = excluded.last_error, last_chat_id = excluded.last_chat_id, goal = excluded.goal,
            tracking = excluded.tracking, hook = excluded.hook, watch = excluded.watch, command = excluded.command,
-           command_only = excluded.command_only`,
+           command_only = excluded.command_only, skills = excluded.skills`,
       )
       .run(
         conv.id,
@@ -1927,6 +1970,7 @@ export class Store {
         s.repeat.kind === 'event' && s.watches?.length ? JSON.stringify(s.watches) : null,
         nul(s.command),
         s.command && s.commandOnly ? 1 : 0,
+        s.skills?.length && !(s.command && s.commandOnly) ? JSON.stringify(s.skills) : null,
       );
     // A schedule without a webhook has no token either.
     if (!s.hook) this.db.prepare('UPDATE schedules SET hook_hash = NULL WHERE conversation_id = ?').run(conv.id);

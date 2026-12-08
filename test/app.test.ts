@@ -191,12 +191,261 @@ describe('creating a chat with its first question', () => {
     const send = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new HttpError(409, 'busy'));
     try {
       expect((await create('  My first task  ')).status).toBe(409);
-      expect(send).toHaveBeenCalledWith(expect.any(String), 'My first task', undefined, false, undefined);
+      expect(send).toHaveBeenCalledWith(expect.any(String), 'My first task', undefined, false, undefined, {});
       expect(await (await get('/api/conversations')).json()).toEqual([]);
       expect((await create('  ')).status).toBe(200);
       expect(send).toHaveBeenCalledTimes(1);
     } finally {
       send.mockRestore();
+    }
+  });
+});
+
+describe('skills picked in New chat, New automation and New project', () => {
+  const create = (b: Record<string, unknown>) =>
+    app.request(
+      '/api/conversations',
+      json('POST', { agents: [], settings: { autoTeam: true, permission: 'read-only', cwd: project }, ...b }),
+    );
+  const alpha = { name: 'alpha', source: 'library', provider: 'claude' };
+
+  it("lists a new chat's menu for its folders and permission, refusing a permission that is none", async () => {
+    const menu = await app.request('/api/new-chat/skills', json('POST', { cwd: project, permission: 'read-only' }));
+    expect(menu.status).toBe(200);
+    expect(Array.isArray(((await menu.json()) as { groups: unknown }).groups)).toBe(true);
+    // A folder the form will create is asked about by no CLI: the menu is still there.
+    const missing = await app.request('/api/new-chat/skills', json('POST', { cwd: join(project, 'not-yet') }));
+    expect(missing.status).toBe(200);
+    expect((await app.request('/api/new-chat/skills', json('POST', { permission: 'root' }))).status).toBe(400);
+  });
+
+  it("asks a new chat's menu in the folders that are there, leaving out one New chat will make, and in the default ones when none is chosen", async () => {
+    const docs = join(project, 'menu-docs');
+    mkdirSync(docs, { recursive: true });
+    const menu = vi.spyOn(orchestrator, 'newChatSkillMenu').mockResolvedValue({ groups: [] });
+    const ask = (b: Record<string, unknown>) => app.request('/api/new-chat/skills', json('POST', b));
+    try {
+      // A missing extra folder: the main one and the other extra one still asked.
+      expect((await ask({ cwd: project, extraCwds: [join(project, 'not-yet'), docs], permission: 'edit' })).status).toBe(200);
+      expect(menu).toHaveBeenLastCalledWith({ cwd: project, extraCwds: [docs], permission: 'edit' });
+      // The main folder missing: the first extra one that is there takes its place.
+      expect((await ask({ cwd: join(project, 'not-yet'), extraCwds: [docs] })).status).toBe(200);
+      expect(menu).toHaveBeenLastCalledWith({ cwd: docs, permission: 'read-only' });
+      // None chosen: the default folders, as the chat would have.
+      expect((await app.request('/api/settings', json('PUT', { defaultCwd: project, defaultExtraCwds: [docs] }))).status).toBe(200);
+      expect((await ask({ cwd: '' })).status).toBe(200);
+      expect(menu).toHaveBeenLastCalledWith({ cwd: project, extraCwds: [docs], permission: 'read-only' });
+    } finally {
+      menu.mockRestore();
+    }
+  });
+
+  it("has the lead member design the team when a chat's automation is saved with several skills it did not have, and refuses it, saving nothing, when it could not now", async () => {
+    const conv = await createConversation({ permission: 'read-only' });
+    const [a, b] = conv.agents;
+    const put = (text: string) =>
+      app.request(
+        `/api/conversations/${conv.id}/schedule`,
+        json('PUT', { text, repeat: { kind: 'manual' }, timeZone: 'UTC', skills: [alpha, { ...alpha, name: 'beta' }] }),
+      );
+    const uses = [
+      { ...alpha, agentId: a!.id, agentName: a!.name },
+      { ...alpha, name: 'beta', agentId: (b ?? a)!.id, agentName: (b ?? a)!.name },
+    ];
+    const check = vi.spyOn(orchestrator, 'scheduleSkills').mockResolvedValue(uses as never);
+    const design = vi.spyOn(orchestrator, 'designForSchedule').mockResolvedValue();
+    try {
+      // Refused while the lead member could not design now: nothing saved, nothing designed.
+      const busy = vi.spyOn(orchestrator, 'checkSkillsDesign').mockImplementationOnce(() => {
+        throw new HttpError(409, 'busy');
+      });
+      expect((await put('/alpha /beta weekly')).status).toBe(409);
+      expect(store.get(conv.id)!.schedule).toBeUndefined();
+      expect(design).not.toHaveBeenCalled();
+      busy.mockRestore();
+      // Saved, then designed for.
+      expect((await put('/alpha /beta weekly')).status).toBe(200);
+      expect(store.get(conv.id)!.schedule!.skills).toEqual(uses);
+      expect(design).toHaveBeenCalledTimes(1);
+      expect(design).toHaveBeenCalledWith(conv.id);
+      // The same skills again (another message): not designed again.
+      expect((await put('/alpha /beta every Monday')).status).toBe(200);
+      expect(design).toHaveBeenCalledTimes(1);
+      // A design that could not start: saved all the same, and the chat says why.
+      check.mockResolvedValueOnce([uses[0], { ...alpha, name: 'gamma', agentId: a!.id, agentName: a!.name }] as never);
+      design.mockRejectedValueOnce(new Error('no lead'));
+      expect((await put('/alpha /gamma weekly')).status).toBe(200);
+      expect(store.get(conv.id)!.schedule!.skills!.map((u) => u.name)).toEqual(['alpha', 'gamma']);
+      expect(JSON.stringify(store.get(conv.id)!.messages.at(-1))).toContain('no lead');
+    } finally {
+      check.mockRestore();
+      design.mockRestore();
+    }
+  });
+
+  it('refuses saving an automation with several new skills while the lead member could not design now, keeping the one saved before; and one whose design waits, until it is answered', async () => {
+    const conv = await createConversation({ permission: 'read-only' });
+    const [a] = conv.agents;
+    const uses = [
+      { ...alpha, agentId: a!.id, agentName: a!.name },
+      { ...alpha, name: 'beta', agentId: a!.id, agentName: a!.name },
+    ];
+    const put = (text: string, skills: unknown[]) =>
+      app.request(`/api/conversations/${conv.id}/schedule`, json('PUT', { text, repeat: { kind: 'manual' }, timeZone: 'UTC', skills }));
+    const check = vi.spyOn(orchestrator, 'scheduleSkills').mockResolvedValue(uses as never);
+    const design = vi.spyOn(orchestrator, 'designForSchedule').mockResolvedValue();
+    const runs = (orchestrator as unknown as { runs: Map<string, unknown> }).runs;
+    try {
+      // One skill first: saved, nothing designed.
+      check.mockResolvedValueOnce([uses[0]] as never);
+      expect((await put('/alpha weekly', [alpha])).status).toBe(200);
+      const before = JSON.stringify(store.get(conv.id)!.schedule);
+      const live = store.get(conv.id)!;
+      // While a member waits for the user's answer, messages wait, or the team replies: 409, the saved one as it was.
+      const holds: [string, () => void, () => void][] = [
+        [
+          'pause',
+          () => (live.pause = { mode: 'roundtable', askers: [a!.id], rest: [], participants: [a!.id], round: 1, rounds: 1 }),
+          () => delete live.pause,
+        ],
+        ['queue', () => (live.queue = [{ ...live.messages[0]!, id: 'waiting' }]), () => delete live.queue],
+        ['busy', () => runs.set(conv.id, {}), () => runs.delete(conv.id)],
+      ];
+      for (const [hold, on, off] of holds) {
+        on();
+        try {
+          const res = await put('/alpha /beta weekly', [alpha, { ...alpha, name: 'beta' }]);
+          expect(res.status, hold).toBe(409);
+        } finally {
+          off();
+        }
+        expect(JSON.stringify(store.get(conv.id)!.schedule), hold).toBe(before);
+      }
+      expect(design).not.toHaveBeenCalled();
+      // Nothing holds it: saved, then designed for.
+      expect((await put('/alpha /beta weekly', [alpha, { ...alpha, name: 'beta' }])).status).toBe(200);
+      expect(design).toHaveBeenCalledTimes(1);
+      // Its design waits for the user: the automation is saved again only once it is answered, as any design's.
+      live.messages.push({
+        id: 'plan',
+        author: { kind: 'system' },
+        parts: [],
+        createdAt: Date.now(),
+        status: 'done',
+        plan: { status: 'ready', awaitingConfirmation: true, forSchedule: true, agents: [] },
+      } as unknown as Conversation['messages'][number]);
+      const waiting = JSON.stringify(store.get(conv.id)!.schedule);
+      const res = await put('/alpha /beta every Monday', [alpha, { ...alpha, name: 'beta' }]);
+      expect(res.status).toBe(409);
+      expect(JSON.stringify(store.get(conv.id)!.schedule)).toBe(waiting);
+      expect(design).toHaveBeenCalledTimes(1);
+    } finally {
+      check.mockRestore();
+      design.mockRestore();
+    }
+  });
+
+  it("checks a new automation's skills in its folders that are there, then makes the missing one and keeps them all", async () => {
+    const fresh = join(project, 'fresh');
+    let asked: Conversation['settings'] | undefined;
+    const member = { id: 'm', name: 'Claude', provider: 'claude' as const, role: '' };
+    const check = vi.spyOn(orchestrator, 'newScheduleSkills').mockImplementationOnce(async (conv) => {
+      asked = { ...conv.settings };
+      return { skills: [{ ...alpha, agentId: member.id, agentName: member.name }] as never, sole: member };
+    });
+    try {
+      const res = await app.request(
+        '/api/schedules',
+        json('POST', {
+          settings: { cwd: project, extraCwds: [fresh] },
+          createCwd: true,
+          schedule: { text: '/alpha go', repeat: { kind: 'manual' }, timeZone: 'UTC', skills: [alpha] },
+        }),
+      );
+      expect(res.status).toBe(200);
+      // Asked in the folder that was there, not the default ones.
+      expect(asked).toMatchObject({ cwd: project });
+      expect(asked!.extraCwds ?? []).toEqual([]);
+      const conv = (await res.json()) as Conversation;
+      expect(conv.settings).toMatchObject({ cwd: project, extraCwds: [fresh] });
+      expect(statSync(fresh).isDirectory()).toBe(true);
+      expect(conv.agents.map((a) => a.id)).toEqual(['m']);
+      await orchestrator.deleteConversation(conv.id);
+    } finally {
+      check.mockRestore();
+    }
+  });
+
+  it('makes no working directory for a new automation whose skill is refused', async () => {
+    const dir = join(project, 'skilled', 'new');
+    const create = (skills: unknown) =>
+      app.request(
+        '/api/schedules',
+        json(
+          'POST',
+          {
+            settings: { cwd: dir },
+            createCwd: true,
+            schedule: { text: '/alpha go', repeat: { kind: 'manual' }, timeZone: 'UTC', skills },
+          },
+          { 'x-relay-lang': 'en' },
+        ),
+      );
+    const check = vi.spyOn(orchestrator, 'newScheduleSkills').mockRejectedValueOnce(new HttpError(409, 'gone'));
+    try {
+      expect((await create([alpha])).status).toBe(409);
+      // Checked in a chat whose folder is not made yet: the default one stands in.
+      expect(check.mock.calls[0]![0].settings.cwd).not.toBe(dir);
+    } finally {
+      check.mockRestore();
+    }
+    expect(existsSync(dir)).toBe(false);
+    expect(store.list(() => false)).toEqual([]);
+  });
+
+  it('sends the first question with its skills, each for a CLI, only in a chat whose lead member designs the team', async () => {
+    for (const bad of [
+      { firstMessage: '/alpha go', skills: [{ ...alpha, provider: undefined, agentId: 'a' }] },
+      { firstMessage: '/alpha go', skills: [alpha], settings: { autoTeam: false, permission: 'read-only', cwd: project } },
+      { skills: [alpha] },
+      { firstMessage: '/alpha /alpha', skills: [alpha, alpha] },
+    ]) {
+      expect((await create(bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(await (await get('/api/conversations')).json()).toEqual([]);
+    const send = vi.spyOn(orchestrator, 'send').mockResolvedValueOnce({ queued: false });
+    try {
+      expect((await create({ firstMessage: '/alpha go', skills: [alpha] })).status).toBe(200);
+      expect(send).toHaveBeenCalledWith(expect.any(String), '/alpha go', undefined, false, undefined, { skills: [alpha] });
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  it("refuses an automation's skills with no CLI or member, or with only its fixed command", async () => {
+    const schedule = { text: '/alpha go', repeat: { kind: 'manual' }, timeZone: 'UTC' };
+    const newOne = (skills: unknown) =>
+      app.request(
+        '/api/schedules',
+        json('POST', { settings: { cwd: project }, schedule: { ...schedule, skills } }, { 'x-relay-lang': 'en' }),
+      );
+    expect((await newOne([{ name: 'alpha', source: 'library', agentId: 'a' }])).status).toBe(400);
+    expect((await newOne([])).status).toBe(400);
+    const conv = await createConversation({ permission: 'read-only' });
+    const put = (b: unknown) => app.request(`/api/conversations/${conv.id}/schedule`, json('PUT', b, { 'x-relay-lang': 'en' }));
+    expect(
+      (await put({ ...schedule, repeat: { kind: 'daily', time: '09:00' }, command: 'c1', commandOnly: true, skills: [alpha] })).status,
+    ).toBe(400);
+    // Each checked for the team's members, and kept as they are given.
+    const given = [{ ...alpha, agentId: conv.agents[0]!.id, agentName: conv.agents[0]!.name }];
+    const check = vi.spyOn(orchestrator, 'scheduleSkills').mockResolvedValueOnce(given as never);
+    try {
+      const saved = await put({ ...schedule, skills: [alpha] });
+      expect(saved.status).toBe(200);
+      expect(check).toHaveBeenCalledWith(expect.objectContaining({ id: conv.id }), [alpha]);
+      expect(((await saved.json()) as ConversationSchedule).skills).toEqual(given);
+    } finally {
+      check.mockRestore();
     }
   });
 });

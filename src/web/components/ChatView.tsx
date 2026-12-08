@@ -1281,17 +1281,17 @@ export function ChatView({
   const selectedAuthor = followUpChoice && conv.messages.find((m) => m.id === followUpChoice.id)?.author;
   const selectedMember = selectedAuthor?.kind === 'agent' ? conv.agents.find((a) => a.id === selectedAuthor.agentId) : undefined;
 
-  const send = async (text: string, attachments: AttachmentUpload[], interrupt = false, followUp?: string, skill?: SkillRequest) => {
+  const send = async (text: string, attachments: AttachmentUpload[], interrupt = false, followUp?: string, skills?: SkillRequest[]) => {
     setError('');
     try {
       stick.current = true;
       try {
-        await api.send(conv.id, text, attachments, interrupt, followUp, skill);
+        await api.send(conv.id, text, attachments, interrupt, followUp, skills);
       } catch (e) {
         // The member who answered last, by default (not a reply the user picked), and the team started
         // something meanwhile (an automation, an automatic fix): sent as an ordinary message, it queues.
-        // Never a skill: it is for its member now, or not at all (the box keeps it).
-        if (!(e instanceof ApiError && e.status === 409 && followUp && followUp !== 'team' && !followUpChoice && !skill)) throw e;
+        // Never skills: they are for their members now, or not at all (the box keeps them).
+        if (!(e instanceof ApiError && e.status === 409 && followUp && followUp !== 'team' && !followUpChoice && !skills)) throw e;
         await api.send(conv.id, text, attachments, interrupt);
       }
       setFollowUpChoice(undefined);

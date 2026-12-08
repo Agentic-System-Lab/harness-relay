@@ -19,7 +19,19 @@ import {
   type PermissionLevel,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages } from '../src/server/approvalReview';
-import { askersGoOn, byUser, exploresSuggestion, Orchestrator, relayHandsOff, runDirect, skillMayStart } from '../src/server/orchestrator';
+import {
+  askersGoOn,
+  byUser,
+  exploresSuggestion,
+  Orchestrator,
+  relayHandsOff,
+  relayHops,
+  relayStarters,
+  runDirect,
+  scheduledSkillSend,
+  newChatSkillSend,
+  skillMayStart,
+} from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
 import { blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
@@ -46,6 +58,7 @@ import { parseWidgetBridgeMessage } from '../src/web/widget';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
+import { scheduleSkillsDesign } from '../src/shared/skills';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -681,6 +694,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
     for (const skipped of bools)
       for (const direct of bools) expect(askersGoOn(skipped, direct)).toBe(orchMod.askers_go_on!(skipped, direct));
+    // Who starts a relay run, for every way three members can be @mentioned or given one of the question's skills.
+    const team = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    const subsets = (bits: number) => team.filter((_, i) => bits & (1 << i));
+    for (let m = 0; m < 8; m++)
+      for (let k = 0; k < 8; k++) {
+        const mentioned = subsets(m);
+        const skilled = subsets(k);
+        const starts = relayStarters(team, mentioned, skilled).map((a) => a.id);
+        for (const [i, a] of team.entries())
+          expect(starts.includes(a.id), JSON.stringify({ m, k, a: a.id })).toBe(
+            orchMod.relay_member_starts!(mentioned.includes(a), skilled.includes(a), m + k > 0, i === 0),
+          );
+        expect(new Set(starts).size).toBe(starts.length);
+      }
 
     // The orchestrator itself: a run that is one member's (a picked skill's `only`) designs no team, and has one round.
     const db = openDatabase(':memory:');
@@ -717,21 +744,175 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   // A fresh question of the user's, or (scheduled) one that is not: a schedule's, a retry, Continue.
                   const opts = { keepTeam, ...(scheduled ? {} : { question: 'new' as const }) };
                   const label = JSON.stringify({ autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions });
-                  // Not one member's: as `should_design_team`.
-                  expect(inner.designs(conv, text, opts), label).toBe(
-                    orchMod.run_designs!(false, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
-                  );
-                  // One member's (a picked skill's `only`, a directed follow-up): never.
-                  for (const one of [{ only: [alice] }, { followUp }])
-                    expect(inner.designs(conv, text, { ...opts, ...one }), label).toBe(
-                      orchMod.run_designs!(true, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
+                  for (const several of bools) {
+                    // A message sent with several skills (`skillsDesign`): with auto team, always designed.
+                    const asked = { ...opts, ...(several ? { skillsDesign: true } : {}) };
+                    // Not one member's: as `should_design_team`.
+                    expect(inner.designs(conv, text, asked), label).toBe(
+                      orchMod.run_designs!(false, several, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
                     );
+                    // One member's (a picked skill's `only`, a directed follow-up): never.
+                    for (const one of [{ only: [alice] }, { followUp }])
+                      expect(inner.designs(conv, text, { ...asked, ...one }), label).toBe(
+                        orchMod.run_designs!(true, several, autoTeam, hasTeam, keepTeam, scheduled, answersPause, hasMentions),
+                      );
+                  }
                 }
       for (const rounds of [1, 3])
         for (const mode of ['roundtable', 'parallel', 'relay'] as const) {
           expect(inner.schedule(chat(true, rounds, mode), [], [alice]).rounds).toBe(Number(orchMod.run_rounds!(true, rounds)));
           expect(inner.schedule(chat(true, rounds, mode), []).rounds).toBe(Number(orchMod.run_rounds!(false, rounds)));
         }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("checks a run of several skills: who takes part and starts, its handoffs, who still answers, and when an automation's save may design", async () => {
+    const orchMod = await load('orchestrator');
+    const autoMod = await load('automations');
+    const bools = [false, true];
+    // A relay run's handoffs: the team's limit, or enough for the last starter given a skill, for every way three
+    // members can be @mentioned or given one.
+    const team = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    const subsets = (bits: number) => team.filter((_, i) => bits & (1 << i));
+    for (let m = 0; m < 8; m++)
+      for (let k = 0; k < 8; k++) {
+        const first = relayStarters(team, subsets(m), subsets(k));
+        const last = first.findLastIndex((a) => subsets(k).includes(a));
+        for (const maxHops of [0, 1, 2, 5])
+          expect(relayHops(maxHops, first, subsets(k)), JSON.stringify({ m, k, maxHops })).toBe(
+            Number(orchMod.relay_hops!(maxHops, last + 1)),
+          );
+      }
+
+    const db = openDatabase(':memory:');
+    try {
+      const orchestrator = new Orchestrator(new Store(db), new Hub(), new SettingsStore(db));
+      const inner = orchestrator as unknown as {
+        schedule(
+          conv: Conversation,
+          posted: ChatMessage[],
+          only?: Conversation['agents'],
+          skilled?: Conversation['agents'],
+        ): { participants: Conversation['agents']; first: { agent: { id: string } }[]; hopsLeft: number };
+        skilledToStart(conv: Conversation, run: { usageQuestionId?: string; direct?: boolean }): Conversation['agents'];
+        runs: Map<string, unknown>;
+      };
+      const members = (['Alice', 'Bob', 'Carol'] as const).map((name) => ({
+        id: name.toLowerCase(),
+        name,
+        provider: 'claude' as const,
+        role: '',
+      }));
+      const chat = (mode: Conversation['settings']['mode'], maxHops = 1): Conversation =>
+        ({
+          id: 'c',
+          title: '',
+          createdAt: 0,
+          updatedAt: 0,
+          agents: members,
+          settings: { mode, rounds: 1, maxHops, permission: 'read-only', cwd: tmpdir(), autoTeam: false },
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        }) as Conversation;
+      const said = (text: string): ChatMessage =>
+        ({ id: 'q', author: { kind: 'user' }, parts: [{ type: 'text', text }], createdAt: 0, status: 'done' }) as ChatMessage;
+      // The orchestrator's own schedule: outside relay mode who takes part (`run_takes_part`), in relay mode its handoffs.
+      for (let m = 0; m < 8; m++)
+        for (let k = 0; k < 8; k++) {
+          const mentioned = members.filter((_, i) => m & (1 << i));
+          const skilled = members.filter((_, i) => k & (1 << i));
+          const posted = [said(mentioned.length ? mentioned.map((a) => `@${a.name}`).join(' ') + ' q' : 'q')];
+          const label = JSON.stringify({ m, k });
+          for (const mode of ['roundtable', 'parallel'] as const) {
+            const ids = inner.schedule(chat(mode), posted, undefined, skilled).participants.map((a) => a.id);
+            for (const a of members)
+              expect(ids.includes(a.id), label).toBe(orchMod.run_takes_part!(mentioned.includes(a), skilled.includes(a), m > 0));
+          }
+          const relay = inner.schedule(chat('relay'), posted, undefined, skilled);
+          const last = relay.first.findLastIndex((f) => skilled.some((a) => a.id === f.agent.id));
+          expect(relay.hopsLeft, label).toBe(Number(orchMod.relay_hops!(1, last + 1)));
+        }
+
+      // Who of the members given a skill is still to answer its question: a reply stopped or failed is no answer.
+      for (const given of bools)
+        for (const unused of bools)
+          for (const status of [undefined, 'done', 'error', 'aborted'] as const) {
+            const conv = chat('relay');
+            const asked = {
+              ...said('/alpha /beta q'),
+              parts: [
+                {
+                  type: 'text',
+                  text: '/alpha /beta q',
+                  skills: [
+                    {
+                      name: 'alpha',
+                      source: 'library',
+                      provider: 'claude',
+                      ...(given ? { agentId: 'alice', agentName: 'Alice' } : { agentId: 'bob', agentName: 'Bob' }),
+                      ...(unused && given ? { unused: true } : {}),
+                    },
+                    { name: 'beta', source: 'library', provider: 'claude', agentId: 'carol', agentName: 'Carol' },
+                  ],
+                },
+              ],
+            } as ChatMessage;
+            conv.messages = [asked];
+            if (status)
+              conv.messages.push({
+                id: 'r',
+                author: { kind: 'agent', agentId: 'alice' },
+                parts: [],
+                createdAt: 1,
+                status,
+                usageQuestionId: 'q',
+              } as ChatMessage);
+            const starts = inner.skilledToStart(conv, { usageQuestionId: 'q' }).some((a) => a.id === 'alice');
+            expect(starts, JSON.stringify({ given, unused, status })).toBe(
+              orchMod.skilled_still_to_answer!(given, unused && given, status === 'done'),
+            );
+          }
+
+      // Whether saving an automation may have the lead member design now, and what the save then does.
+      const store = (orchestrator as unknown as { store: Store }).store;
+      let n = 0;
+      for (const busy of bools)
+        for (const planWaits of bools)
+          for (const paused of bools)
+            for (const queued of bools) {
+              const conv = { ...chat('roundtable'), id: `save-${n++}`, messages: [] as ChatMessage[] };
+              store.create(conv);
+              if (planWaits)
+                conv.messages.push({
+                  id: 'p',
+                  author: { kind: 'system' },
+                  parts: [],
+                  createdAt: 0,
+                  status: 'done',
+                  plan: { status: 'ready', awaitingConfirmation: true, agents: [] },
+                } as unknown as ChatMessage);
+              if (paused) conv.pause = { mode: 'roundtable', askers: ['alice'], rest: [], participants: ['alice'], round: 1, rounds: 1 };
+              if (queued) conv.queue = [said('later')];
+              if (busy) inner.runs.set(conv.id, {});
+              let may = true;
+              try {
+                orchestrator.checkSkillsDesign(conv);
+              } catch (err) {
+                expect((err as { status?: number }).status).toBe(409);
+                may = false;
+              } finally {
+                inner.runs.delete(conv.id);
+              }
+              const label = JSON.stringify({ busy, planWaits, paused, queued });
+              expect(may, label).toBe(orchMod.lead_may_design_on_save!(busy, planWaits, paused, queued));
+              for (const designs of bools) {
+                const outcome = autoMod.schedule_save!(designs, may) as { $: string };
+                expect(outcome.$, label).toBe(designs ? (may ? 'ScheduleSavedDesigning' : 'ScheduleSaveRefused') : 'ScheduleSaved');
+              }
+            }
     } finally {
       db.close();
     }
@@ -857,6 +1038,48 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(projMod.wakes_in_a_row!(alternatingBend)).toBe(2);
     expect(jobWakesInARow(alternatingTs)).toBe(2);
     expect(autoMod.job_wakes_in_a_row!(alternatingBend)).toBe(2);
+  });
+
+  it('never queues an automation message sent with skills', async () => {
+    const model = await load('automations');
+    const bools = [false, true];
+    for (const replying of bools)
+      for (const queued of bools)
+        for (const paused of bools) {
+          const outcome = model.scheduled_skill_send!(replying, queued, paused) as { $: string };
+          const expected = { send: 'SchedSent', busy: 'SchedBusy', skipped: 'SchedSkipped' }[scheduledSkillSend(replying, queued, paused)];
+          expect(outcome.$, JSON.stringify({ replying, queued, paused })).toBe(expected);
+          expect(model.is_queued!(outcome)).toBe(false);
+        }
+    // One that opens a new chat each time: held only while the lead member designs the team for its several skills.
+    for (const skills of [0, 1, 2, 5])
+      for (const designing of bools) {
+        const outcome = model.new_chat_skill_send!(skills > 1, designing) as { $: string };
+        expect(outcome.$, JSON.stringify({ skills, designing })).toBe(
+          { send: 'SchedSent', busy: 'SchedBusy' }[newChatSkillSend(skills, designing)],
+        );
+        expect(model.is_queued!(outcome)).toBe(false);
+      }
+  });
+
+  it('has the lead member design the team when an automation is saved with several skills it did not have, and never for one or the same set', async () => {
+    const model = await load('automations');
+    const set = (...names: string[]) => names.map((name) => ({ name }));
+    const cases: [ReturnType<typeof set> | undefined, ReturnType<typeof set> | undefined][] = [
+      [undefined, undefined],
+      [undefined, set('a')],
+      [set('a', 'b'), set('a')],
+      [undefined, set('a', 'b')],
+      [set('a'), set('a', 'b')],
+      [set('a', 'b'), set('b', 'a')],
+      [set('a', 'b'), set('a', 'c')],
+      [set('a', 'b', 'c'), set('a', 'b')],
+    ];
+    for (const [before, after] of cases) {
+      const several = (after?.length ?? 0) > 1;
+      const adds = (after ?? []).some((u) => !before?.some((b) => b.name === u.name));
+      expect(scheduleSkillsDesign(before, after), JSON.stringify({ before, after })).toBe(model.schedule_save_designs!(several, adds));
+    }
   });
 
   it('retries tracked scheduler ticks after dispatch, including a queued or one-time run', async () => {

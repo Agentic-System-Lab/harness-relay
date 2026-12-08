@@ -3,23 +3,14 @@ import { decisionReminder, followUpRoute } from '../followUpRoute';
 import { LogoSpinner } from './Logo';
 import { addressedFollowUp, asksTeam, inferFollowUp, type FollowUpSource } from '../../shared/followUp';
 import { mentionsInMarkdown } from '../../shared/mentions';
-import { PROVIDER_LABEL, type AgentConfig, type SkillMenu, type SkillRequest } from '../../shared/types';
+import { PROVIDER_LABEL, type AgentConfig, type SkillMenu, type SkillMenuGroup, type SkillRequest } from '../../shared/types';
 import type { AttachmentUpload } from '../api';
 import { enterSends, isTouchScreen, restoredText } from '../chat';
 import { useT } from '../i18n';
 import { PROVIDER_COLOR, initials } from '../util';
 import { insertTranscript } from '../voice';
-import {
-  insertSkill,
-  skillRequest,
-  skillRows,
-  skillsAllowed,
-  skillTyped,
-  slashToken,
-  targetGroups,
-  withoutSkill,
-  type SkillRow,
-} from '../skills';
+import { skillRequests, skillsAllowed, targetGroups, type SkillPick } from '../skills';
+import { SkillLine, useSkillMenu } from './SkillMenu';
 import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
 import { VoiceButton } from './VoiceInput';
 
@@ -48,8 +39,14 @@ interface Props {
   /** Steering is on: while the team replies, what is sent goes into the running turn when it can. */
   steering?: boolean;
   placeholder: string;
-  /** `interrupt`: stop the team and send this now (Cmd/Ctrl+Enter while it replies). `skill`: one picked with `/`. */
-  onSend: (text: string, attachments: AttachmentUpload[], interrupt: boolean, followUp?: string, skill?: SkillRequest) => Promise<boolean>;
+  /** `interrupt`: stop the team and send this now (Cmd/Ctrl+Enter while it replies). `skills`: those picked with `/`. */
+  onSend: (
+    text: string,
+    attachments: AttachmentUpload[],
+    interrupt: boolean,
+    followUp?: string,
+    skills?: SkillRequest[],
+  ) => Promise<boolean>;
   /**
    * The `/` menu's skills (`GET /api/conversations/:id/skills`), asked when the user first types `/` in an idle
    * chat; none: no menu.
@@ -68,7 +65,10 @@ interface Props {
   skipQuestion?: boolean;
   /** Messages wait in the queue: no skill is picked or sent until they are (`skillsAllowed()`). */
   queued?: boolean;
-  /** The lead agent designs a team for each new question: asking the whole team means a new team. */
+  /**
+   * The lead agent designs a team for each new question: asking the whole team means a new team, and several skills
+   * go to the team it designs for them.
+   */
   autoTeam?: boolean;
   /** Cards waiting for the user's decision (sending, an approval, the browser handed over): the reminder above the box. */
   decisions?: number;
@@ -183,88 +183,47 @@ export function Composer({
   const query = token?.[2]?.toLowerCase() ?? '';
   const options = token && !dismissed ? agents.filter((a) => a.name.toLowerCase().startsWith(query)) : [];
 
-  // The `/` menu: only in an idle chat (a skill goes now, to one member), never with a question or the queue waiting.
+  // The `/` menu: only in an idle chat (a skill goes now), never with a question or the queue waiting.
   const skillsOpen =
     Boolean(loadSkills) && skillsAllowed({ running, commandRunning, locked, held, reviewing, waitingAnswer: skipQuestion, queued });
-  const slash = skillsOpen && !dismissed && !options.length ? slashToken(text.slice(0, caret)) : undefined;
   const agentsKey = agents.map((a) => `${a.id}:${a.name}`).join('\0');
-  const [skills, setSkills] = useState<{ key: string; at: number; menu?: SkillMenu; error?: string }>();
-  const [chosen, setChosen] = useState<SkillRow>();
-  const loading = useRef<AbortController>(undefined);
-  const wantsSkills = Boolean(slash);
-  useEffect(() => {
-    if (!wantsSkills || !loadSkills) return;
-    // Asked again when the team changed, or a while after the last time (the library or a CLI may have changed).
-    if (skills?.key === agentsKey && Date.now() - skills.at < 30_000) return;
-    if (loading.current) return;
-    const ctrl = new AbortController();
-    loading.current = ctrl;
-    loadSkills(ctrl.signal)
-      .then((menu) => setSkills({ key: agentsKey, at: Date.now(), menu }))
-      .catch((e: Error) => {
-        if (!ctrl.signal.aborted) setSkills({ key: agentsKey, at: Date.now(), error: e.message });
-      })
-      .finally(() => {
-        if (loading.current === ctrl) loading.current = undefined;
-      });
-  }, [wantsSkills, agentsKey, loadSkills, skills]);
-  useEffect(() => () => loading.current?.abort(), []);
-  // A picked skill lasts while its `/name` stays in the box. When the team starts meanwhile (an automation, a
-  // background job, another browser), it waits: never sent as an ordinary message, queued or steered.
-  useEffect(() => {
-    if (chosen && !skillTyped(text, chosen.skill.name)) setChosen(undefined);
-  }, [text, chosen]);
-  const skillWaits = Boolean(chosen) && !skillsOpen;
-  const menuSkills = skills?.key === agentsKey ? skills.menu : undefined;
-  // Only the skills of the member the message is for: one it @mentions, or the one a follow-up goes to.
-  const mentioned =
-    slash && menuSkills
-      ? mentionsInMarkdown(
-          text,
-          agents.map((a) => a.name),
-        )
-      : [];
-  const forGroups = (routedName?: string) =>
+  const [picked, setPicked] = useState<SkillPick[]>([]);
+  // Only the skills of the members the message is for: those it @mentions, or the one a follow-up goes to.
+  const forGroups = (groups: readonly SkillMenuGroup[]) =>
     targetGroups(
-      menuSkills?.groups ?? [],
-      mentioned.flatMap((n) => agents.find((a) => a.name === n)?.id ?? []),
-      routedName ? agents.find((a) => a.name === routedName)?.id : undefined,
+      groups,
+      mentionsInMarkdown(
+        text,
+        agents.map((a) => a.name),
+      ).flatMap((n) => agents.find((a) => a.name === n)?.id ?? []),
+      route?.to === 'member' ? agents.find((a) => a.name === route.name)?.id : undefined,
     );
   const menuOpen = options.length > 0;
-
-  const groups = slash ? forGroups(route?.to === 'member' ? route.name : undefined) : [];
-  const skillOptions = slash && menuSkills ? skillRows(groups, slash.query) : [];
-  const unknownSkills = groups.filter((g) => g.unknown).map((g) => g.name);
-  // While it loads (or failed), a line in its place; with no skill matching what is typed, nothing.
-  const skillsNote =
-    slash && !menuSkills
-      ? skills?.key === agentsKey && skills.error
-        ? t.composer.skills.failed(skills.error)
-        : t.composer.skills.loading
-      : '';
-  const skillMenuOpen = skillOptions.length > 0;
-  const pickSkill = (row: SkillRow) => {
-    const next = insertSkill(text, caret, row.skill.name);
-    setText(next.text);
-    setChosen(row);
-    setPick(0);
-    requestAnimationFrame(() => {
-      const el = ref.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(next.caret, next.caret);
-      setCaret(next.caret);
-    });
-  };
-  const dropSkill = () => {
-    if (chosen) setText((cur) => withoutSkill(cur, chosen.skill.name));
-    setChosen(undefined);
-    requestAnimationFrame(() => ref.current?.focus());
-  };
-  const skillMenuRef = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    skillMenuRef.current?.querySelector('li.on')?.scrollIntoView({ block: 'nearest' });
-  }, [pick, skillMenuOpen]);
+  const skillMenu = useSkillMenu({
+    // Several skills always go to the team the lead member designs for them, whoever set the team.
+    box: { picks: picked, onPicks: setPicked, load: loadSkills, loadKey: agentsKey, enabled: skillsOpen, design: true },
+    text,
+    caret,
+    blocked: dismissed || menuOpen,
+    target: forGroups,
+    apply: (next, at) => {
+      setText(next);
+      setPick(0);
+      requestAnimationFrame(() => {
+        const el = ref.current;
+        if (!el) return;
+        el.focus();
+        // Only while nothing was typed since: a letter typed meanwhile keeps its place.
+        if (el.value !== next) return;
+        el.setSelectionRange(at, at);
+        setCaret(at);
+      });
+    },
+  });
+  // Picked skills wait while the team cannot take them (it started meanwhile: an automation, a background job,
+  // another browser): never sent as an ordinary message, queued or steered.
+  const skillWaits = skillMenu.waits;
+  const chosen = skillMenu.picks.length > 0;
 
   const insertMention = (a: AgentConfig) => {
     const before = text.slice(0, caret).replace(/@([\p{L}\p{N}_-]*)$/u, `@${a.name} `);
@@ -325,36 +284,21 @@ export function Composer({
         setNotice(t.composer.readFailed);
         return;
       }
-      // A skill goes to its member alone: no follow-up route with it.
-      const skill = chosen && skillTyped(trimmed, chosen.skill.name) ? skillRequest(chosen) : undefined;
-      const ok = await onSend(trimmed, attachments, interrupt && running && !locked, skill ? undefined : route?.send, skill);
+      // Skills go to their members (one alone, several through the team): no follow-up route with them.
+      const skills = skillRequests(trimmed, skillMenu.picks);
+      const ok = await onSend(trimmed, attachments, interrupt && running && !locked, skills ? undefined : route?.send, skills);
       if (ok) {
         setText('');
         setCaret(0);
         setFiles([]);
         setNotice('');
-        setChosen(undefined);
+        setPicked([]);
       }
     });
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return; // IME (注音/拼音) candidate selection
-    if (skillMenuOpen) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        setPick((p) => (p + (e.key === 'ArrowDown' ? 1 : skillOptions.length - 1)) % skillOptions.length);
-        return;
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        pickSkill(skillOptions[Math.min(pick, skillOptions.length - 1)]!);
-        return;
-      }
-      if (e.key === 'Escape') {
-        setDismissed(true);
-        return;
-      }
-    }
+    if (skillMenu.onKeyDown(e)) return;
     if (menuOpen) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -417,15 +361,7 @@ export function Composer({
       {(route || reminder || chosen) && (
         <div className="composer-context">
           {chosen && reminder !== 'full' ? (
-            <div className="follow-up-route">
-              <span role="status">
-                {skillWaits ? t.composer.skills.waits(chosen.skill.name) : t.composer.skills.route(chosen.skill.name, chosen.group.name)}
-              </span>
-              <span aria-hidden>·</span>
-              <button type="button" className="route-choice" disabled={preparing} onClick={dropSkill}>
-                {t.composer.skills.cancel}
-              </button>
-            </div>
+            <SkillLine picks={skillMenu.picks} design waits={skillWaits} disabled={preparing} onCancel={skillMenu.drop} />
           ) : null}
           {/* Idle and empty, the reminder takes the line in full; in use, who answers and its count share it. */}
           {route && !chosen && reminder !== 'full' && (
@@ -488,40 +424,7 @@ export function Composer({
           ))}
         </ul>
       )}
-      {(skillMenuOpen || skillsNote) && (
-        <ul className="mention-menu skill-menu" role="listbox" aria-label={t.composer.skills.menuLabel} ref={skillMenuRef}>
-          {skillsNote ? (
-            <li className="skill-menu-note muted small" aria-disabled>
-              {skillsNote}
-            </li>
-          ) : (
-            skillOptions.map((row, i) => (
-              <li
-                key={row.key}
-                role="option"
-                aria-selected={i === pick}
-                className={i === pick ? 'on' : ''}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  pickSkill(row);
-                }}
-                style={{ ['--accent' as string]: PROVIDER_COLOR[row.group.provider] }}
-                title={row.skill.description}
-              >
-                <strong className="skill-name">/{row.skill.name}</strong>
-                <span className={`skill-source ${row.skill.source}`}>{t.composer.skills.sources[row.skill.source]}</span>
-                <span className="skill-agent muted small">{row.group.agentId ? `@${row.group.name}` : row.group.name}</span>
-                {row.description && <span className="skill-desc muted small">{row.description}</span>}
-              </li>
-            ))
-          )}
-          {skillMenuOpen && unknownSkills.length > 0 && (
-            <li className="skill-menu-note muted small" aria-disabled>
-              {t.composer.skills.unknown(unknownSkills.join(t.common.listSeparator), unknownSkills.length)}
-            </li>
-          )}
-        </ul>
-      )}
+      {skillMenu.list}
       <div className={`composer ${dragging ? 'dragging' : ''}`}>
         <AttachmentTray files={files} removeFile={removeFile} />
         <div className="composer-row">
@@ -542,6 +445,7 @@ export function Composer({
               setCaret(e.target.selectionStart);
               setDismissed(false);
               setPick(0);
+              skillMenu.onInput();
             }}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
             onKeyDown={onKeyDown}

@@ -509,13 +509,30 @@ law idle_member_with_skill_starts_now:
   {Orch.skill_starts_now(False{}, False{}, True{}, False{}, False{}, True{}, True{}) == True{} : Bool}
 
 law one_member_run_never_designs:
+  for sev: Bool
   for auto_t: Bool
   for has_t: Bool
   for keep: Bool
   for sch: Bool
   for ans: Bool
   for ment: Bool
-  {Orch.run_designs(True{}, auto_t, has_t, keep, sch, ans, ment) == False{} : Bool}
+  {Orch.run_designs(True{}, sev, auto_t, has_t, keep, sch, ans, ment) == False{} : Bool}
+
+law several_skills_design_with_auto_team:
+  for has_t: Bool
+  for keep: Bool
+  for sch: Bool
+  for ans: Bool
+  for ment: Bool
+  {Orch.run_designs(False{}, True{}, True{}, has_t, keep, sch, ans, ment) == True{} : Bool}
+
+law several_skills_design_a_team_set_by_hand_too:
+  for has_t: Bool
+  for keep: Bool
+  for sch: Bool
+  for ans: Bool
+  for ment: Bool
+  {Orch.run_designs(False{}, True{}, False{}, has_t, keep, sch, ans, ment) == True{} : Bool}
 
 law one_member_run_has_one_round:
   for n: Nat
@@ -525,6 +542,70 @@ law direct_run_never_hands_off:
   for s: Bool
   for f: Bool
   {Orch.relay_hands_off(s, f, True{}) == False{} : Bool}
+
+law member_given_a_skill_starts_a_relay_run:
+  for m: Bool
+  for any: Bool
+  for l: Bool
+  {Orch.relay_member_starts(m, True{}, any, l) == True{} : Bool}
+
+law relay_with_nobody_named_starts_the_leader_alone:
+  for l: Bool
+  {Orch.relay_member_starts(False{}, False{}, False{}, l) == l : Bool}
+
+law member_given_a_skill_takes_part_in_any_mode:
+  for m: Bool
+  for any: Bool
+  {Orch.run_takes_part(m, True{}, any) == True{} : Bool}
+
+law run_with_nobody_mentioned_is_the_whole_team:
+  for s: Bool
+  {Orch.run_takes_part(False{}, s, False{}) == True{} : Bool}
+
+law relay_hops_reach_the_last_member_given_a_skill:
+  for k: Nat
+  for extra: Nat
+  {Orch.relay_hops(k, Nat.add(k, extra)) == Nat.add(k, extra) : Nat}
+
+law relay_hops_keep_the_team_limit_when_it_is_enough:
+  for k: Nat
+  for extra: Nat
+  {Orch.relay_hops(Nat.add(k, extra), k) == Nat.add(k, extra) : Nat}
+
+law stopped_or_failed_reply_leaves_a_skilled_member_to_answer:
+  {Orch.skilled_still_to_answer(True{}, False{}, False{}) == True{} : Bool}
+
+law finished_reply_answers_for_a_skilled_member:
+  for g: Bool
+  for u: Bool
+  {Orch.skilled_still_to_answer(g, u, True{}) == False{} : Bool}
+
+law lead_never_designs_on_save_while_a_member_waits_for_the_user:
+  for b: Bool
+  for p: Bool
+  for q: Bool
+  {Orch.lead_may_design_on_save(b, p, True{}, q) == False{} : Bool}
+
+law lead_never_designs_on_save_while_messages_wait:
+  for b: Bool
+  for p: Bool
+  for w: Bool
+  {Orch.lead_may_design_on_save(b, p, w, True{}) == False{} : Bool}
+
+law lead_never_designs_on_save_while_the_team_replies:
+  for p: Bool
+  for w: Bool
+  for q: Bool
+  {Orch.lead_may_design_on_save(True{}, p, w, q) == False{} : Bool}
+
+law lead_never_designs_on_save_while_a_design_waits:
+  for b: Bool
+  for w: Bool
+  for q: Bool
+  {Orch.lead_may_design_on_save(b, True{}, w, q) == False{} : Bool}
+
+law lead_designs_on_save_when_nothing_waits:
+  {Orch.lead_may_design_on_save(False{}, False{}, False{}, False{}) == True{} : Bool}
 
 law picked_skill_run_is_direct:
   for r: Bool
@@ -706,6 +787,53 @@ law schedule_without_team_skips:
   for r: Bool
   for b: Bool
   {Auto.schedule_send_decision(Auto.NoConfirmedTeam{}, p, q, d, f, r, b) == Auto.SchedSkipped{} : Auto.ScheduleOutcome}
+
+law scheduled_skill_never_queued:
+  for r: Bool
+  for q: Bool
+  for p: Bool
+  {Auto.is_queued(Auto.scheduled_skill_send(r, q, p)) == False{} : Bool}
+
+law replying_team_holds_scheduled_skill:
+  for q: Bool
+  for p: Bool
+  {Auto.scheduled_skill_send(True{}, q, p) == Auto.SchedBusy{} : Auto.ScheduleOutcome}
+
+law queued_messages_hold_scheduled_skill:
+  {Auto.scheduled_skill_send(False{}, True{}, False{}) == Auto.SchedBusy{} : Auto.ScheduleOutcome}
+
+law idle_team_takes_scheduled_skill:
+  {Auto.scheduled_skill_send(False{}, False{}, False{}) == Auto.SchedSent{} : Auto.ScheduleOutcome}
+
+law new_chat_waits_for_its_skills_design:
+  {Auto.new_chat_skill_send(True{}, True{}) == Auto.SchedBusy{} : Auto.ScheduleOutcome}
+
+law new_chat_with_skills_never_queued:
+  for s: Bool
+  for d: Bool
+  {Auto.is_queued(Auto.new_chat_skill_send(s, d)) == False{} : Bool}
+
+law new_chat_goes_while_no_design_runs:
+  for s: Bool
+  {Auto.new_chat_skill_send(s, False{}) == Auto.SchedSent{} : Auto.ScheduleOutcome}
+
+law automation_saved_with_new_several_skills_designs_the_team:
+  {Auto.schedule_save_designs(True{}, True{}) == True{} : Bool}
+
+law automation_saved_with_one_skill_designs_nothing:
+  for s: Bool
+  {Auto.schedule_save_designs(False{}, s) == False{} : Bool}
+
+law automation_saved_with_its_skills_designs_nothing_again:
+  for v: Bool
+  {Auto.schedule_save_designs(v, False{}) == False{} : Bool}
+
+law automation_save_refused_while_the_lead_may_not_design_writes_nothing:
+  {Auto.schedule_save(True{}, False{}) == Auto.ScheduleSaveRefused{} : Auto.ScheduleSave}
+
+law automation_saved_without_a_design_never_waits_on_the_lead:
+  for m: Bool
+  {Auto.schedule_save(False{}, m) == Auto.ScheduleSaved{} : Auto.ScheduleSave}
 
 law paused_idle_chat_skips_schedule:
   for q: Bool

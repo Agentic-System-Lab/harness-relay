@@ -53,7 +53,7 @@ function restoreProjectSchema54(): void {
            ALTER TABLE task_cards DROP COLUMN source_message_id;
            ALTER TABLE task_cards DROP COLUMN source_thread_id;
            ALTER TABLE messages DROP COLUMN ui_reply;
-           ALTER TABLE messages DROP COLUMN decisions;`);
+           ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills;`);
 }
 
 function sampleConversation(): Conversation {
@@ -236,7 +236,7 @@ describe('Store (SQLite)', () => {
     db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
       ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested;
       ALTER TABLE task_cards DROP COLUMN source_message_id; ALTER TABLE task_cards DROP COLUMN source_thread_id;
-      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; PRAGMA user_version = 57;`);
+      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; PRAGMA user_version = 57;`);
     const read = new Store(reopen());
     for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
       expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
@@ -1124,7 +1124,9 @@ describe('Store (SQLite)', () => {
     const latestVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
     const hasUiReply = () => Boolean(db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'").get());
 
-    db.exec(`ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; PRAGMA user_version = ${version};`);
+    db.exec(
+      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; PRAGMA user_version = ${version};`,
+    );
     expect(hasUiReply()).toBe(false);
 
     reopen();
@@ -2960,6 +2962,28 @@ describe('Store schedules', () => {
     expect(unread.get(conv.id)!.schedule).toBeUndefined();
     expect(unread.watchDue(Number.MAX_SAFE_INTEGER)).toEqual([]);
     expect(unread.mailWatches()).toEqual([]);
+  });
+
+  it('keeps the skills a message was sent with and an automation sends its message with; none with only its command', () => {
+    const store = new Store(db);
+    const skills = [
+      { name: 'alpha', source: 'library' as const, provider: 'claude' as const, agentId: 'a1', agentName: 'Quality' },
+      { name: 'beta', source: 'cli' as const, provider: 'codex' as const, unused: true as const },
+    ];
+    const conv = { ...sampleConversation(), schedule: { ...schedule, text: '/alpha /beta go', skills } };
+    store.create(conv);
+    store.saveSchedule(conv);
+    const sent: ChatMessage = { ...userMsg, id: 'q9', parts: [{ type: 'text', text: '/alpha /beta go', skills }] };
+    conv.messages.push(sent);
+    store.saveMessage(conv.id, sent, true);
+    const reopened = new Store(reopen());
+    const again = reopened.get(conv.id)!;
+    expect(again.schedule!.skills).toEqual(skills);
+    expect(again.messages.find((m) => m.id === 'q9')!.parts).toEqual(sent.parts);
+    // Only its fixed command runs: it keeps no skill.
+    conv.schedule = { ...conv.schedule, command: 'c1', commandOnly: true };
+    reopened.saveSchedule(conv);
+    expect(new Store(reopen()).get(conv.id)!.schedule!.skills).toBeUndefined();
   });
 
   it('keeps whether a schedule opens a new chat each time, and the chat it last opened', () => {
