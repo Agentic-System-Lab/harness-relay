@@ -3872,8 +3872,11 @@ export class Orchestrator {
     const plan = conv.messages.findLast((m) => m.plan?.forSchedule && m.plan.status === 'ready' && m.plan.confirmedAt)?.plan;
     const uses = (s.skills ?? []).map((u) => {
       if (!u.agentId) return assignSkills([u], conv.agents, plan?.skills)[0]!;
+      // Its member renamed, or moved to another CLI (`TeamEditor` keeps its id): still that member's, checked on its CLI now.
       const member = conv.agents.find((a) => a.id === u.agentId);
-      return member && member.name !== u.agentName ? { ...u, agentName: member.name } : u;
+      return member && (member.name !== u.agentName || member.provider !== u.provider)
+        ? { ...u, agentName: member.name, provider: member.provider }
+        : u;
     });
     const members = uses.map((u) => (u.unused ? undefined : conv.agents.find((a) => a.id === u.agentId)));
     const offered = await Promise.all(uses.map((u, i) => (members[i] ? this.offers(conv.settings, members[i], u) : false)));
@@ -4966,17 +4969,34 @@ export class Orchestrator {
   /**
    * Have the lead agent design the team for the conversation's schedule (auto team), for its message,
    * which nobody posts now. Once the team is confirmed (or at once, with `autoConfirm`), it answers
-   * nothing now: it gets the message each time the schedule sends it.
+   * nothing now: it gets the message each time the schedule sends it. A schedule with several skills has it
+   * designed for them whoever set the team, as a message with several does (the planner is told them: `designFor`),
+   * and its confirmed design gives them to the members it names (`applyPlan()`); declined, the team stays and each
+   * skill keeps its member. Its runs never design (nobody may be there to confirm it).
    */
   async designForSchedule(convId: string): Promise<void> {
     const conv = this.getIdle(convId);
     if (!conv.schedule) throw new HttpError(404, t().scheduleNotFound);
-    if (!conv.settings.autoTeam) throw new HttpError(400, t().scheduleNoLead);
+    // Several skills: the lead member designs the team for them, whoever set the team (`skillsDesign`).
+    const forSkills = (conv.schedule.skills?.length ?? 0) > 1;
+    if (forSkills) this.checkSkillsDesign(conv);
+    if (!forSkills && !conv.settings.autoTeam) throw new HttpError(400, t().scheduleNoLead);
     if (pendingPlan(conv.messages)) throw new HttpError(409, t().planAwaitingConfirm);
     // Only for a conversation without a team: one that has a team keeps it (and an agent's question
     // waiting for the user stays as it is).
-    if (conv.agents.length > 0) throw new HttpError(409, t().scheduleHasTeam);
-    await this.start(conv, '', { designSchedule: true });
+    if (!forSkills && conv.agents.length > 0) throw new HttpError(409, t().scheduleHasTeam);
+    await this.start(conv, '', { designSchedule: true, ...(forSkills ? { skillsDesign: true } : {}) });
+  }
+
+  /**
+   * Whether the lead member may design the team for an automation's several skills now (`designForSchedule()`), as
+   * it may for a message's: refused (409) while the team works, a design waits for the user, a member waits for the
+   * user's answer, or messages wait. Checked before the automation is saved (`PUT …/schedule`), which then designs.
+   */
+  checkSkillsDesign(conv: Conversation): void {
+    this.getIdle(conv.id);
+    if (pendingPlan(conv.messages)) throw new HttpError(409, t().planAwaitingConfirm);
+    if (conv.pause || conv.queue?.length) throw new HttpError(409, t().scheduleSkillsDesignLater);
   }
 
   /** Stop the conversation's run, if there is one, and wait until it has wound down. */
@@ -5714,17 +5734,21 @@ export class Orchestrator {
   }
 
   /**
-   * The members a run's question's several skills are for (`MessagePart.skills`) that have not answered it yet: in
-   * relay mode each starts, as an @mentioned member does (`relayStarters()`), so that none given a skill goes
-   * without a turn. None in a direct run, or for a question with one skill or none.
+   * The members a run's question's several skills are for (`MessagePart.skills`) that have not answered it yet: each
+   * takes part as an @mentioned member does (`schedule()`, `relayStarters()`: in relay mode each starts; with members
+   * the message @mentions, it is not left out), so that none given a skill goes without a turn. None in a direct run,
+   * or for a question with one skill or none.
    */
   private skilledToStart(conv: Conversation, run: Pick<Run, 'usageQuestionId' | 'direct'>): AgentConfig[] {
-    if (run.direct || conv.settings.mode !== 'relay') return [];
+    if (run.direct) return [];
     const asked = conv.messages.find((m) => m.id === run.usageQuestionId);
     const uses = skillsOf(asked) ?? [];
     if (!asked || uses.length < 2) return [];
+    // A reply stopped or failed is no answer: that member still gets its turn (Continue).
     const answered = new Set(
-      conv.messages.flatMap((m) => (m.usageQuestionId === asked.id && m.author.kind === 'agent' ? [m.author.agentId] : [])),
+      conv.messages.flatMap((m) =>
+        m.usageQuestionId === asked.id && m.author.kind === 'agent' && m.status === 'done' ? [m.author.agentId] : [],
+      ),
     );
     return conv.agents.filter((a) => !answered.has(a.id) && uses.some((u) => !u.unused && u.agentId === a.id));
   }
@@ -8857,22 +8881,25 @@ export class Orchestrator {
   }
 
   /**
-   * Who speaks in a run the user's `posted` messages (or Continue, or a retry of `only`) start. In relay mode the
-   * mentioned agents start, and each member the question's several skills are for that has not answered it yet
-   * (`skilled`, `skilledToStart()`), as an @mentioned one does, else the leader (`relayStarters()`); of `only`, the
-   * first (a retry).
+   * Who speaks in a run the user's `posted` messages (or Continue, or a retry of `only`) start. Each member the
+   * question's several skills are for that has not answered it yet (`skilled`, `skilledToStart()`) takes part as an
+   * @mentioned one does: with the members a message @mentions (an automation's text may), never left out
+   * (`relayStarters()`). In relay mode those start, else the leader; of `only`, the first (a retry). A relay run whose
+   * starters include such members has a handoff for each of them at least, so that each gets its turn however few
+   * the team's `maxHops` are.
    */
   private schedule(conv: Conversation, posted: ChatMessage[], only?: AgentConfig[], skilled: AgentConfig[] = []): Schedule {
     const mentioned = only ?? mentionsOf(posted, conv.agents);
-    const participants = mentioned.length ? mentioned : conv.agents;
-    const first =
-      conv.settings.mode !== 'relay' ? participants : only ? mentioned.slice(0, 1) : relayStarters(conv.agents, mentioned, skilled);
+    const named = only ?? (mentioned.length ? relayStarters(conv.agents, mentioned, skilled) : []);
+    const participants = named.length ? named : conv.agents;
+    const relay = conv.settings.mode === 'relay';
+    const first = !relay ? participants : only ? mentioned.slice(0, 1) : relayStarters(conv.agents, mentioned, skilled);
     return {
       participants,
       round: 1,
       rounds: only ? 1 : conv.settings.rounds,
       first: first.map((agent) => ({ agent })),
-      hopsLeft: conv.settings.maxHops,
+      hopsLeft: relay && !only && skilled.length ? Math.max(conv.settings.maxHops, first.length) : conv.settings.maxHops,
       answering: new Set(),
     };
   }

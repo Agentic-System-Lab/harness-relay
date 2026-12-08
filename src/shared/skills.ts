@@ -64,6 +64,19 @@ export function assignSkills(
   });
 }
 
+/**
+ * Whether saving an automation with `after` (its skills) has the lead member design the team for them: several, and
+ * not the names it was saved with (`before`), so that an edit of its times or message designs nothing again. Pure.
+ */
+export function scheduleSkillsDesign(
+  before: readonly Pick<SkillUse, 'name'>[] | undefined,
+  after: readonly Pick<SkillUse, 'name'>[] | undefined,
+): boolean {
+  if (!after || after.length < 2) return false;
+  const was = new Set((before ?? []).map((u) => u.name));
+  return was.size !== after.length || after.some((u) => !was.has(u.name));
+}
+
 /** The skills still typed in an edited text (`skillTyped()`), in their order. */
 export const typedSkills = <T extends { name: string }>(text: string, skills: readonly T[]): T[] =>
   skills.filter((s) => skillTyped(text, s.name));

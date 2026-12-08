@@ -997,6 +997,7 @@ const zhTW = {
   scheduleSkillBusy: '團隊正在回覆或還有訊息在佇列中；帶技能的訊息要等團隊空下來才送出',
   scheduleSkillGone: (names: string) => `自動任務的技能 ${names} 現在無法使用：成員已不在團隊，或已不再提供這個技能`,
   scheduleSkillsNeedMembers: '自動任務的技能要給團隊成員使用：請從 / 選單重新選擇',
+  scheduleSkillsDesignLater: '首席成員要為這些技能組隊，但有成員在等你回答或佇列裡還有訊息：處理完後再儲存',
   doctorDescription:
     '逐步引導你拿掉各 agent 不必要載入的設定（MCP 伺服器、指示檔、技能、外掛、hooks、子代理⋯），減少 token 消耗，讓回覆更快、品質更好。',
   busy: '團隊還在回覆中，請先等待或按停止',
@@ -2757,6 +2758,8 @@ const en: ServerMessages = {
   scheduleSkillBusy: 'the team is replying or messages wait in the queue; a message with a skill goes only once the team is free',
   scheduleSkillGone: (names: string) => `the automation's skill ${names} cannot be used now: its member left the team, or no longer has it`,
   scheduleSkillsNeedMembers: "An automation's skills are for the team's members: pick them again from the / menu",
+  scheduleSkillsDesignLater:
+    'The lead member is to design the team for these skills, but a member waits for your answer or messages wait in the queue: save once they are dealt with',
   doctorDescription:
     'Walks you step by step through leaving out what your agents need not load (MCP servers, instruction files, skills, plugins, hooks, subagents…), to spend fewer tokens and get quicker, better replies.',
   busy: 'The team is still replying — wait or press Stop',

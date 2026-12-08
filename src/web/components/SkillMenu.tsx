@@ -32,8 +32,12 @@ export interface SkillBox {
   loadKey: string;
   /** A skill can be picked now (`skillsAllowed()` in a chat; a form always). */
   enabled: boolean;
-  /** Several picks go to the team the lead member designs for them (else, in an existing chat's automation, which keeps its team, to that team, each with the member it is for). */
-  design: boolean;
+  /**
+   * Several picks go to the team the lead member designs for them: now (`true`), or, in an existing chat's automation,
+   * when it is saved with a set it did not have (`'save'`); `false`: the automation's saved set, which goes to the
+   * chat's team, each with its member.
+   */
+  design: boolean | 'save';
 }
 
 interface Options {
@@ -207,8 +211,8 @@ export function useSkillMenu({ box, text, caret, blocked = false, target, apply 
 
 /**
  * The line below (or above) a box with skills picked: where the message goes (one skill straight to its member;
- * several to the team the lead member designs, or to the chat's team, each with its member), or that it waits for the team,
- * and Cancel, which takes the picks out of the text.
+ * several to the team the lead member designs, now or when an automation is saved, or to the chat's team, each with
+ * its member), or that it waits for the team, and Cancel, which takes the picks out of the text.
  */
 export function SkillLine({
   picks,
@@ -219,7 +223,7 @@ export function SkillLine({
   className = 'follow-up-route',
 }: {
   picks: readonly SkillPick[];
-  design: boolean;
+  design: boolean | 'save';
   waits: boolean;
   disabled?: boolean;
   onCancel: () => void;
@@ -227,7 +231,7 @@ export function SkillLine({
 }) {
   const t = useT();
   const s = t.composer.skills;
-  const route = skillRoute(picks, design, t.common.listSeparator);
+  const route = skillRoute(picks, design !== false, t.common.listSeparator);
   if (!route) return null;
   const named = route.kind === 'one' ? `/${route.skill}` : route.skills;
   return (
@@ -238,7 +242,9 @@ export function SkillLine({
           : route.kind === 'one'
             ? s.route(route.skill, route.who)
             : route.kind === 'design'
-              ? s.design(route.skills)
+              ? design === 'save'
+                ? s.designOnSave(route.skills)
+                : s.design(route.skills)
               : s.members(route.skills, route.who.join(t.common.listSeparator))}
       </span>
       <span aria-hidden>·</span>

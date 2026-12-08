@@ -56,6 +56,7 @@ import { parseWidgetBridgeMessage } from '../src/web/widget';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
+import { scheduleSkillsDesign } from '../src/shared/skills';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -898,6 +899,28 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(outcome.$, JSON.stringify({ replying, queued, paused })).toBe(expected);
           expect(model.is_queued!(outcome)).toBe(false);
         }
+  });
+
+  it('has the lead member design the team when an automation is saved with several skills it did not have, and never for one or the same set', async () => {
+    const model = await load('automations');
+    const set = (...names: string[]) => names.map((name) => ({ name }));
+    const cases: [ReturnType<typeof set> | undefined, ReturnType<typeof set> | undefined][] = [
+      [undefined, undefined],
+      [undefined, set('a')],
+      [set('a', 'b'), set('a')],
+      [undefined, set('a', 'b')],
+      [set('a'), set('a', 'b')],
+      [set('a', 'b'), set('b', 'a')],
+      [set('a', 'b'), set('a', 'c')],
+      [set('a', 'b', 'c'), set('a', 'b')],
+    ];
+    for (const [before, after] of cases) {
+      const several = (after?.length ?? 0) > 1;
+      const same =
+        new Set((before ?? []).map((u) => u.name)).size === (after ?? []).length &&
+        (after ?? []).every((u) => before?.some((b) => b.name === u.name));
+      expect(scheduleSkillsDesign(before, after), JSON.stringify({ before, after })).toBe(model.schedule_save_designs!(several, same));
+    }
   });
 
   it('retries tracked scheduler ticks after dispatch, including a queued or one-time run', async () => {

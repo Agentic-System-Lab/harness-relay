@@ -203,7 +203,9 @@ def relay_hands_off(spoke: Bool, follow_up: Bool, direct: Bool) -> Bool:
 
 # Whether a member starts a relay run (`relayStarters()`, `Orchestrator.schedule()`): one the message @mentions, or
 # one its several skills are for that has not answered it yet (`skilledToStart()`), as an @mentioned one does; else,
-# when nobody is named either way, the leader alone. A member given a skill always gets a turn.
+# when nobody is named either way, the leader alone. A member given a skill always gets a turn: the run has a
+# handoff for each starter at least (`schedule()`'s `hopsLeft`), and outside relay mode it takes part beside the
+# members the message @mentions (`schedule()`'s `participants`).
 def relay_member_starts(mentioned: Bool, skilled: Bool, anyone_named: Bool, leader: Bool) -> Bool:
   match mentioned:
     case True{}:

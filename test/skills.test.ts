@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { doctorReport, doctorSection, skillSection, tokensOf, type DoctorCli } from '../src/server/doctor';
 import { cliSkillOptions, isDoctor, skillGroup } from '../src/server/skillMenu';
 import { DOCTOR_SKILL, SKILL_MENU_LIMITS, type SkillMenuGroup } from '../src/shared/types';
-import { assignSkills, skillOf, skillRequestOf, skillsOf, typedSkills } from '../src/shared/skills';
+import { assignSkills, scheduleSkillsDesign, skillOf, skillRequestOf, skillsOf, typedSkills } from '../src/shared/skills';
 import { skillsForPlan } from '../src/server/planner';
 import { validSkillRequests, validateSchedule } from '../src/server/validate';
 import {
@@ -281,6 +281,18 @@ describe('several skills in one message', () => {
     expect(assignSkills([{ ...use('delta', 'grok'), unused: true }], [...team, { id: 'g', name: 'Gus', provider: 'grok' }])).toEqual([
       { ...use('delta', 'grok'), agentId: 'g', agentName: 'Gus' },
     ]);
+  });
+
+  it('has an automation saved with several skills it did not have designed for, never one, nor the same set again', () => {
+    const names = (...n: string[]) => n.map((name) => ({ name }));
+    expect(scheduleSkillsDesign(undefined, names('alpha', 'beta'))).toBe(true);
+    expect(scheduleSkillsDesign(names('alpha'), names('alpha', 'beta'))).toBe(true);
+    expect(scheduleSkillsDesign(names('alpha', 'beta'), names('alpha', 'gamma'))).toBe(true);
+    expect(scheduleSkillsDesign(names('alpha', 'beta', 'gamma'), names('alpha', 'beta'))).toBe(true);
+    // The same set, in another order: an edit of its message or times designs nothing again.
+    expect(scheduleSkillsDesign(names('alpha', 'beta'), names('beta', 'alpha'))).toBe(false);
+    expect(scheduleSkillsDesign(names('alpha', 'beta'), names('alpha'))).toBe(false);
+    expect(scheduleSkillsDesign(undefined, undefined)).toBe(false);
   });
 
   it('keeps the skills still typed in an edited text, and reads a message’s', () => {

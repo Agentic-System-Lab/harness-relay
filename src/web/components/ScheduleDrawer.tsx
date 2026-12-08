@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { scheduleSkillsDesign, typedSkills } from '../../shared/skills';
 import { pendingPlan, permissionLevel, type Conversation, type FixedCommand } from '../../shared/types';
 import { api } from '../api';
 import { savedCommandsKey } from '../chat';
@@ -340,13 +341,15 @@ export function ScheduleDrawer({
             settings={conv.settings}
             team={teamNames}
             convId={conv.id}
-            // Its members' skills (none before the chat has a team): several to the chat's team, each with the member it is for.
+            // Its members' skills (none before the chat has a team): several it did not have have the lead member design
+            // the team for them once it is saved (the server does: `designForSchedule()`); its saved ones go to the
+            // chat's team, each with its member.
             skillMenu={
               conv.agents.length
                 ? {
                     load: (signal) => api.skills(conv.id, signal),
                     loadKey: conv.agents.map((a) => `${a.id}:${a.name}`).join('\0'),
-                    design: false,
+                    design: scheduleSkillsDesign(saved?.skills, typedSkills(draft.text, draft.skills ?? [])) ? 'save' : false,
                   }
                 : undefined
             }

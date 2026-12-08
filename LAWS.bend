@@ -751,6 +751,17 @@ law queued_messages_hold_scheduled_skill:
 law idle_team_takes_scheduled_skill:
   {Auto.scheduled_skill_send(False{}, False{}, False{}) == Auto.SchedSent{} : Auto.ScheduleOutcome}
 
+law automation_saved_with_new_several_skills_designs_the_team:
+  {Auto.schedule_save_designs(True{}, False{}) == True{} : Bool}
+
+law automation_saved_with_one_skill_designs_nothing:
+  for s: Bool
+  {Auto.schedule_save_designs(False{}, s) == False{} : Bool}
+
+law automation_saved_with_its_skills_designs_nothing_again:
+  for v: Bool
+  {Auto.schedule_save_designs(v, True{}) == False{} : Bool}
+
 law paused_idle_chat_skips_schedule:
   for q: Bool
   for d: Bool

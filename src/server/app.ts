@@ -104,6 +104,7 @@ import { DecisionModelManager, detectDecisionHardware } from './decisionSetup';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
 import { dependsGraph, dependsProblem } from '../shared/taskDepends';
+import { scheduleSkillsDesign } from '../shared/skills';
 import { hasRules } from '../shared/checks';
 import { gatewayNode, sandboxAvailable, servingPort } from './relaySandbox';
 import { checksEnvironment } from './checkCommands';
@@ -2380,6 +2381,24 @@ export function createApp({
   // A new schedule (New schedule in the sidebar): a conversation for it, with auto team, whose lead
   // agent designs the team for the schedule's message now. Nothing runs until the schedule sends it;
   // until the team is confirmed, a time that comes due is skipped.
+  /**
+   * The chosen folders that are there, for what is asked before the missing ones (`paths`, as `CWD_MISSING` names
+   * them) are made: New chat's `/` menu, a new automation's skills. The first that is there stands for the working
+   * directory; none, and the default ones are used.
+   */
+  const foldersThere = (
+    chosen: { cwd?: unknown; extraCwds?: unknown },
+    paths: readonly string[] = [],
+  ): { cwd?: string; extraCwds?: string[] } => {
+    const missing = new Set(paths);
+    const extra = Array.isArray(chosen.extraCwds) ? chosen.extraCwds : [];
+    const there = [chosen.cwd, ...extra].filter(
+      (d): d is string => typeof d === 'string' && d.trim() !== '' && !missing.has(expandPath(d)),
+    );
+    const [cwd, ...rest] = there;
+    return cwd ? { cwd, extraCwds: rest } : {};
+  };
+
   app.post('/api/schedules', async (c) => {
     const b = await body<{ title?: unknown; settings?: Record<string, unknown>; createCwd?: unknown; schedule?: unknown; hook?: unknown }>(
       c,
@@ -2396,14 +2415,15 @@ export function createApp({
     refuseMissingTrigger(update, true);
     refuseRelayFolderFirst(b.settings, defaultCwds());
     // Its skills are checked before a missing working directory is made (a side effect), as the form's menu lists
-    // them for it (`POST /api/new-chat/skills`): with the folders that are there, else the default ones.
+    // them for it (`POST /api/new-chat/skills`): with the folders that are there (`foldersThere()`), else the default ones.
     const given = { ...(b.settings ?? {}), autoTeam: true };
     let s: ConversationSettings;
     try {
       s = validateSettings(given, defaultCwds(), false);
     } catch (err) {
       if (!(b.createCwd === true && err instanceof HttpError && err.code === CWD_MISSING)) throw err;
-      s = validateSettings({ ...given, cwd: undefined, extraCwds: undefined }, defaultCwds(), false);
+      const there = foldersThere(b.settings ?? {}, err.paths);
+      s = validateSettings({ ...given, cwd: there.cwd, extraCwds: there.extraCwds }, defaultCwds(), false);
     }
     const conv: Conversation = {
       id: randomUUID(),
@@ -2648,6 +2668,10 @@ export function createApp({
     // Its skills: for the team's members, each checked as a pick is.
     const skills = picked ? await orchestrator.scheduleSkills(conv, picked) : undefined;
     const prev = conv.schedule;
+    // Several it did not have: the lead member designs the team for them once it is saved, as for a message's several
+    // (`designForSchedule()`), so it must be able to now (checked before anything is saved).
+    const designs = scheduleSkillsDesign(prev?.skills, skills);
+    if (designs) orchestrator.checkSkillsDesign(conv);
     // Changing the message or the other choices keeps an interval's cadence; changing the times restarts it.
     const sameTimes = prev && JSON.stringify(prev.repeat) === JSON.stringify(update.repeat) && prev.timeZone === update.timeZone;
     const schedule: ConversationSchedule = {
@@ -2678,6 +2702,10 @@ export function createApp({
     if (next !== undefined) schedule.nextRunAt = next;
     store.setSchedule(conv, schedule, files.add, files.remove);
     orchestrator.emitConversation(conv);
+    // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries again.
+    if (designs) {
+      await orchestrator.designForSchedule(conv.id).catch((err: Error) => orchestrator.systemNote(conv, t().runFailed(err.message)));
+    }
     return scheduleForClient(schedule);
   };
 
@@ -3024,13 +3052,10 @@ export function createApp({
       folders = validDirectories(chosen.cwd, chosen.extraCwds);
     } catch (err) {
       if (!(err instanceof HttpError && err.code === CWD_MISSING)) throw err;
-      const missing = new Set(err.paths ?? []);
-      const extra = Array.isArray(chosen.extraCwds) ? chosen.extraCwds.filter((d): d is string => typeof d === 'string') : [];
-      const there = (d: unknown) => typeof d === 'string' && d.trim() !== '' && !missing.has(expandPath(d));
-      const [first, ...rest] = [chosen.cwd, ...extra].filter(there) as string[];
-      if (first) {
+      const there = foldersThere(chosen, err.paths);
+      if (there.cwd) {
         try {
-          folders = validDirectories(first, rest);
+          folders = validDirectories(there.cwd, there.extraCwds);
         } catch (again) {
           if (!(again instanceof HttpError && again.code === CWD_MISSING)) throw again;
         }

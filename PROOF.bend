@@ -809,6 +809,19 @@ def Laws.queued_messages_hold_scheduled_skill():
 def Laws.idle_team_takes_scheduled_skill():
   {==}
 
+def Laws.automation_saved_with_new_several_skills_designs_the_team():
+  {==}
+
+def Laws.automation_saved_with_one_skill_designs_nothing(s):
+  {==}
+
+def Laws.automation_saved_with_its_skills_designs_nothing_again(v):
+  match v:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.paused_idle_chat_skips_schedule(q, d, f, b):
   {==}
 

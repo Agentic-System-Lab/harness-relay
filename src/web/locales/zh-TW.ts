@@ -2420,8 +2420,10 @@ export const zhTW = {
       route: (skill: string, name: string) => `/${skill} 直接交給 ${name}，不經首席成員組隊`,
       /** Several skills picked for a message (any chat's, a new chat's, a new automation's): the lead member designs the team for them. */
       design: (skills: string) => `${skills} 交給首席成員組隊，由它分配給成員`,
-      /** Several skills picked for an existing chat's automation, which keeps its team: the team answers, each skill with its member. */
-      members: (skills: string, names: string) => `${skills} 交給對話的團隊，各由選取時的成員使用（${names}）`,
+      /** Several skills picked for an existing chat's automation, a set it did not have: the lead member designs the team for them once it is saved. */
+      designOnSave: (skills: string) => `${skills}：儲存後由首席成員為它們組隊，分配給成員`,
+      /** An existing chat's automation's saved skills (its runs keep the team): the team answers, each skill with its member. */
+      members: (skills: string, names: string) => `${skills} 交給對話的團隊，各由它的成員使用（${names}）`,
       /** The team got busy meanwhile (an automation, another browser, a question): the picked skills wait, unsent. */
       waits: (skills: string) => `${skills} 要等團隊閒下來才能送出（回覆完、沒有在等你回答、佇列已送出）`,
       cancel: '取消技能',

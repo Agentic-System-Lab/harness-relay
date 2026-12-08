@@ -69,6 +69,17 @@ def scheduled_skill_send(replying: Bool, queued: Bool, paused: Bool) -> Schedule
         case False{} False{}:
           SchedSent{}
 
+# Whether saving an automation has the lead member design the team for its skills (`scheduleSkillsDesign()` in
+# src/shared/skills.ts, `PUT …/schedule`, `designForSchedule()`): several, as a message's several always are, and not
+# the set it was saved with, whoever set the team. Its runs never design (nobody may be there to confirm it):
+# `schedule_send_decision` sends to the team there is.
+def schedule_save_designs(several: Bool, same_set: Bool) -> Bool:
+  match several:
+    case True{}:
+      Bool.not(same_set)
+    case False{}:
+      False{}
+
 # Whether an outcome queued the message.
 def is_queued(o: ScheduleOutcome) -> Bool:
   match o:
