@@ -1663,7 +1663,8 @@ export function opencodeRunError(err: unknown, o: Pick<RunOptions, 'model' | 'ba
     if (data.service === 'session' && typeof data.errorName === 'string')
       return new AgentRunError(t().opencodeBackendError(label, m[1].trim().replace(/[.。]$/, '')));
   }
-  if (/provider authentication required/i.test(err.message)) return new AgentRunError(t().opencodeAuthRequired(label));
+  if (/provider authentication required/i.test(err.message))
+    return new AgentRunError(t().opencodeAuthRequired(label), false, undefined, 'auth');
   // Another of its errors (a failed resume, say): without the data JSON-RPC appended to its message.
   const plain = err.message.replace(OPENCODE_ERROR_DATA, '');
   return plain === err.message ? err : new AgentRunError(plain);

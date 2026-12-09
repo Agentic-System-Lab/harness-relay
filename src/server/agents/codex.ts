@@ -18,6 +18,7 @@ import { unwrapShell } from '../commands';
 import { t } from '../i18n';
 import { runProcess, tail } from '../process';
 import { patternPath, agentProtectedReads } from '../protect';
+import { codexErrorKind } from '../turnRecovery';
 import { JsonRpcConnection, RpcError } from './acp';
 import { codexBindTeamHooks, codexListTeamHooks, codexTeamHooks, codexVerifyTeamHooks } from './codexHooks';
 import {
@@ -1200,7 +1201,8 @@ const codexTurnRunner: AgentRunner = {
       if (turn.status === 'failed' || turn.status === 'interrupted') {
         const err = turn.error ?? {};
         const message = [err.message, err.additionalDetails].filter(Boolean).join('\n') || failure;
-        throw new AgentRunError(message || t().exitedWithoutTurn('codex', null));
+        // Codex says what kind of failure it was: Harness Relay tries again, or moves the turn, by it.
+        throw new AgentRunError(message || t().exitedWithoutTurn('codex', null), false, undefined, codexErrorKind(err.codexErrorInfo));
       }
       const structured = outputSchema ? updates.structured : undefined;
       return { sessionId: threadId, ...updates.usage, ...(structured !== undefined ? { structured } : {}) };

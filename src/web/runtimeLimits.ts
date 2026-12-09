@@ -8,13 +8,17 @@ import {
   type ServerLimits,
 } from '../shared/types';
 
-export type LimitGroupId = 'team' | 'jobs';
+export type LimitGroupId = 'team' | 'recovery' | 'jobs';
 
 /** Runtime limits grouped as Settings → Advanced → Runtime limits presents them. */
 export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLimitKey[] }[] = [
   {
     id: 'team',
     keys: ['maxTeamAgents', 'maxAutoTeamAgents', 'turnTimeoutMinutes', 'checkAutoFixes', 'maxAccounts'],
+  },
+  {
+    id: 'recovery',
+    keys: ['turnRetries', 'modelSwitches', 'restartResumes'],
   },
   {
     id: 'jobs',

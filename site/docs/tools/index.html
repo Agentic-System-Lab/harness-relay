@@ -1047,7 +1047,7 @@
           <section id="runtime-limits" aria-labelledby="runtime-limits-title">
             <h2 id="runtime-limits-title">Runtime limits</h2>
             <p>
-              Open <b>Settings → Advanced → Runtime limits</b> to customize the limits that shape team size, turn timeouts, automatic check fixes, accounts per CLI and background jobs. Saved values take effect immediately without restarting the server and override any startup environment variables. Each row shows whether its active value comes from <b>Custom</b> (Settings), <b>From env</b> (startup environment), or <b>Default</b>, and lets you reset a single value or reset all back to the environment or built-in defaults.
+              Open <b>Settings → Advanced → Runtime limits</b> to customize the limits that shape team size, turn timeouts, automatic check fixes, accounts per CLI, background jobs, and how a turn whose model fails is tried again or moved and a conversation Harness Relay stopping cut off carries on. Saved values take effect immediately without restarting the server and override any startup environment variables. Each row shows whether its active value comes from <b>Custom</b> (Settings), <b>From env</b> (startup environment), or <b>Default</b>, and lets you reset a single value or reset all back to the environment or built-in defaults.
             </p>
             <table class="doc-table">
               <thead>
@@ -1112,6 +1112,24 @@
                   <td><code>RELAY_JOB_WAKES_IN_A_ROW</code></td>
                   <td>10 (1–100)</td>
                   <td>Finished background jobs that may wake the team in a row without a message from you or a schedule.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Automatic retries of a turn</th>
+                  <td><code>RELAY_TURN_RETRIES</code></td>
+                  <td>2 (0–5)</td>
+                  <td>How many times a member's turn is tried again on the same model after a connection problem, a busy service or a rate limit, waiting a little longer each time. 0 turns it off.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Automatic model switches in a turn</th>
+                  <td><code>RELAY_MODEL_SWITCHES</code></td>
+                  <td>2 (0–5)</td>
+                  <td>How many times a failing turn may move to another model of the same program and maker, or another account you signed in. Never to another program or to an account that runs on an API key; on an API key or your own model connections, where each request is paid for, a turn is only tried again. 0 turns it off.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Continue after a restart</th>
+                  <td><code>RELAY_RESTART_RESUMES</code></td>
+                  <td>2 (0–5)</td>
+                  <td>How many times in a row a conversation Harness Relay stopping cut off carries on by itself when it starts again. 0: it waits for <b>Let the team continue</b>.</td>
                 </tr>
               </tbody>
             </table>

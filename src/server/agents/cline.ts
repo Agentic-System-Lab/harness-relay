@@ -500,17 +500,17 @@ export function clineError(err: unknown, run: Pick<BackendRun, 'kind' | 'backend
     code === -32000 ||
     /api[ _-]?key|unauthori[sz]ed|authenticat|\b401\b|\b403\b|forbidden|permission denied|invalid.*token/i.test(detail)
   ) {
-    return new AgentRunError(t().clineBadKey(where, detail));
+    return new AgentRunError(t().clineBadKey(where, detail), false, undefined, 'auth');
   }
   if (
     /model\b.*(does not exist|not found|not_found|unknown|invalid|not supported|no access)|no such model|unknown model|\b404\b/i.test(
       detail,
     )
   ) {
-    return new AgentRunError(t().clineBadModel(run.model, where, detail));
+    return new AgentRunError(t().clineBadModel(run.model, where, detail), false, undefined, 'model');
   }
   if (/cannot connect|unable to connect|econnrefused|enotfound|fetch failed|getaddrinfo|connection refused|timed? ?out/i.test(detail)) {
-    return new AgentRunError(t().clineUnreachable(run.endpoint ? run.endpoint.baseUrl : where, detail));
+    return new AgentRunError(t().clineUnreachable(run.endpoint ? run.endpoint.baseUrl : where, detail), false, undefined, 'connection');
   }
   return new AgentRunError(t().clineFailed(detail));
 }

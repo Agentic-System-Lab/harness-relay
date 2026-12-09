@@ -2227,6 +2227,10 @@ describe('usage and errors', () => {
     expect(en(() => (opencodeRunError(new AgentRunError('provider authentication required'), {}) as Error).message)).toBe(
       en(() => t().opencodeAuthRequired('OpenCode')),
     );
+    // A sign-in problem whatever the language, so the turn is never tried again on the same key.
+    expect(
+      withLang('zh-TW', () => (opencodeRunError(new AgentRunError('provider authentication required'), o) as AgentRunError).kind),
+    ).toBe('auth');
   });
 });
 

@@ -589,10 +589,14 @@ export const zhTW = {
     toEnd: '捲到最新的訊息',
     teamStatus: '團隊進度',
     stillWorking: '還在處理，可以先去做別的。',
-    memberState: { wait: '等待中', work: '正在工作…', done: '已完成', error: '沒能完成。', stopped: '已停止' } as Record<
-      'wait' | 'work' | 'done' | 'error' | 'stopped',
-      string
-    >,
+    memberState: {
+      wait: '等待中',
+      work: '正在工作…',
+      done: '已完成',
+      error: '沒能完成。',
+      stopped: '已停止',
+      interrupted: '被中斷',
+    } as Record<'wait' | 'work' | 'done' | 'error' | 'stopped' | 'interrupted', string>,
     placeholder: '傳訊息給團隊…',
     placeholderRelay: (name: string) => `傳訊息給團隊（預設由 @${name} 先接）`,
     placeholderAuto: '提出你的問題，首席成員會先為它組隊…',
@@ -1450,6 +1454,7 @@ export const zhTW = {
     passed: '沒有補充（PASS）',
     thinking: '思考中',
     aborted: '（已中斷）',
+    interrupted: '（Harness Relay 停止時中斷）',
     round: (n: number) => `第 ${n} 輪`,
     live: '回覆中',
     edit: '編輯',
@@ -2847,7 +2852,7 @@ export const zhTW = {
     banner: (names: string) => `${names} 給了你要做的步驟`,
   },
 
-  transcript: { user: '使用者', aborted: '（已中斷）' },
+  transcript: { user: '使用者', aborted: '（已中斷）', interrupted: '（Harness Relay 停止時中斷）' },
 
   signIn: {
     title: '在這台裝置繼續',
@@ -4251,7 +4256,7 @@ export const zhTW = {
         sandboxes: '沙箱, 沙盒, 隔離, 安全, 權限, sandbox, bubblewrap, AppArmor',
         env: '環境變數, 變數, 金鑰, env, API key, PATH',
         limits:
-          '執行上限, 客製化, 團隊人數, 成員上限, 自動組隊, 回合逾時, 逾時, 自動修正, 帳號上限, 背景工作, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW',
+          '執行上限, 客製化, 團隊人數, 成員上限, 自動組隊, 回合逾時, 逾時, 自動修正, 帳號上限, 背景工作, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, 重試, 自動重試, 切換模型, 備用模型, 重新啟動, 接續, 繼續, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES',
         handoffs: '密鑰, 密碼, 秘密, 固定指令, 指令, secret, token, password',
         sessions: '工作紀錄, 紀錄, 歷史, CLI 資料夾, 家目錄, session, AgentsView, home',
         publish: '發布, 部署, 上線, 雲端, 資料庫, Render, Neon, PostgreSQL, deploy',
@@ -4650,9 +4655,10 @@ export const zhTW = {
 
   runtimeLimits: {
     title: '執行上限與環境參數',
-    hint: '動態調整影響團隊規模、回合逾時、自動修正與背景工作的上限。儲存後立即生效，不需要重新啟動伺服器；這裡儲存的值優先於啟動時的環境變數。',
+    hint: '動態調整影響團隊規模、回合逾時、自動修正、失敗後的復原與背景工作的上限。儲存後立即生效，不需要重新啟動伺服器；這裡儲存的值優先於啟動時的環境變數。',
     groups: {
       team: '團隊與問答',
+      recovery: '失敗與重新啟動',
       jobs: '背景工作',
     },
     sources: {
@@ -4704,6 +4710,23 @@ export const zhTW = {
       jobWakesInARow: {
         label: '背景工作連續自動喚醒次數',
         description: '中間沒有你或自動任務的訊息時，背景工作結束後最多連續喚醒團隊幾次。',
+        unit: '次',
+      },
+      turnRetries: {
+        label: '回合自動重試次數',
+        description: '連線失敗、服務過載或遇到速率限制時，成員的回合在同一個模型上自動再試幾次。設為 0 就不重試。',
+        unit: '次',
+      },
+      modelSwitches: {
+        label: '回合自動切換模型次數',
+        description:
+          '模型一直失敗、或方案額度用完時，成員的回合最多可以換到同一個 CLI 的其他模型、或另一個帳號的同一個模型幾次。不會換到別的 CLI，也不會離開你自己的端點。設為 0 就不切換。',
+        unit: '次',
+      },
+      restartResumes: {
+        label: '重新啟動後自動接續',
+        description:
+          'Harness Relay 停止時（重新啟動、更新、當掉）被打斷的回覆，在它再次啟動後自動接著做，最多連續幾次。設為 0 就等你按「繼續」。',
         unit: '次',
       },
     },

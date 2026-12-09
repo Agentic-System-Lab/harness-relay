@@ -1057,9 +1057,10 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
   it('says to sign in when agy is not signed in', async () => {
     const r = run('signedout', { prompt: 'hi' });
     delete r.o.env.GEMINI_API_KEY;
-    await expect(withLang('en', () => antigravityRunner.run(r.o))).rejects.toThrow(
-      withLang('en', () => t().antigravitySignIn('Authentication required')),
-    );
+    await expect(withLang('en', () => antigravityRunner.run(r.o))).rejects.toMatchObject({
+      message: withLang('en', () => t().antigravitySignIn('Authentication required')),
+      kind: 'auth',
+    });
   });
 
   it('stops a turn: it cancels the session, and the run ends as stopped', async () => {

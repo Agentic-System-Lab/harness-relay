@@ -679,6 +679,185 @@ law skipped_direct_member_goes_on_alone:
 law skipped_team_askers_wait:
   {Orch.askers_go_on(True{}, False{}) == False{} : Bool}
 
+# A failed turn (`recoveryStep()`, `Orchestrator.turn()`): never tried again once the run was stopped, nor where
+# what the member said would be said twice, nor for an error of no known kind; a retry only for a kind that passes
+# by itself and while retries are left (never with as many as its limit or more), a move only while moves are left,
+# and a move never gives the retries back; a fresh session once a turn: every turn ends after at most
+# 2 + turnRetries + modelSwitches attempts.
+law recovery_never_after_stop:
+  for k: Orch.ErrorKind
+  for s: Bool
+  for c: Bool
+  for r: Nat
+  for rl: Nat
+  for w: Nat
+  for wl: Nat
+  for f: Bool
+  {Orch.recovery_step(k, True{}, s, c, r, rl, w, wl, f) == Orch.StepFail{} : Orch.RecoveryStep}
+
+law recovery_never_says_twice:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for r: Nat
+  for rl: Nat
+  for w: Nat
+  for wl: Nat
+  for f: Bool
+  {Orch.recovery_step(k, a, True{}, False{}, r, rl, w, wl, f) == Orch.StepFail{} : Orch.RecoveryStep}
+
+law recovery_never_for_unknown_errors:
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for r: Nat
+  for rl: Nat
+  for w: Nat
+  for wl: Nat
+  for f: Bool
+  {Orch.recovery_step(Orch.KOther{}, a, s, c, r, rl, w, wl, f) == Orch.StepFail{} : Orch.RecoveryStep}
+
+law recovery_retries_only_what_passes:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for rl: Bool
+  for wl: Bool
+  for f: Bool
+  {Bool.and(Bool.not(Orch.is_retried(k)), Orch.is_retry(Orch.recovery_decision(k, a, s, c, rl, wl, f))) == False{} : Bool}
+
+law recovery_never_retries_past_its_limit:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for n: Nat
+  for d: Nat
+  for w: Nat
+  for wl: Nat
+  for f: Bool
+  {Orch.is_retry(Orch.recovery_step(k, a, s, c, Orch.past_limit(n, d), n, w, wl, f)) == False{} : Bool}
+
+law recovery_never_switches_past_its_limit:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for r: Nat
+  for rl: Nat
+  for n: Nat
+  for d: Nat
+  for f: Bool
+  {Orch.is_switch(Orch.recovery_step(k, a, s, c, r, rl, Orch.past_limit(n, d), n, f)) == False{} : Bool}
+
+law recovery_never_switches_without_a_fallback:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for r: Nat
+  for rl: Nat
+  for w: Nat
+  for wl: Nat
+  {Orch.is_switch(Orch.recovery_step(k, a, s, c, r, rl, w, wl, False{})) == False{} : Bool}
+
+law recovery_retry_counts_one_retry:
+  for r: Nat
+  for w: Nat
+  {Orch.tries_after(Orch.StepRetry{}, r, w) == Orch.Tries{1n+r, w} : Orch.Tries}
+
+law recovery_switch_never_gives_retries_back:
+  for r: Nat
+  for w: Nat
+  {Orch.retries_of(Orch.tries_after(Orch.StepSwitch{}, r, w)) == r : Nat}
+
+law recovery_switch_counts_one_switch:
+  for r: Nat
+  for w: Nat
+  {Orch.switches_of(Orch.tries_after(Orch.StepSwitch{}, r, w)) == 1n+w : Nat}
+
+# A failing turn never moves off one of the user's model connections, never changes model on an account billed by
+# use, never moves onto such an account, and never changes a model of no known maker on a CLI of several makers.
+law recovery_never_moves_off_a_model_connection:
+  for m: Bool
+  for n: Bool
+  for k: Bool
+  for mm: Bool
+  for t: Bool
+  {Bool.or(Orch.moves_models(True{}, m, n, k, mm), Orch.moves_to_account(True{}, t)) == False{} : Bool}
+
+law recovery_never_changes_model_on_a_billed_account:
+  for c: Bool
+  for n: Bool
+  for k: Bool
+  for mm: Bool
+  {Orch.moves_models(c, False{}, n, k, mm) == False{} : Bool}
+
+law recovery_never_moves_to_a_billed_account:
+  for c: Bool
+  {Orch.moves_to_account(c, False{}) == False{} : Bool}
+
+law recovery_never_changes_a_model_of_no_known_maker_on_a_cli_of_several:
+  for c: Bool
+  for m: Bool
+  for n: Bool
+  {Orch.moves_models(c, m, n, False{}, True{}) == False{} : Bool}
+
+law recovery_never_changes_a_model_it_cannot_name:
+  for c: Bool
+  for m: Bool
+  for k: Bool
+  for mm: Bool
+  {Orch.moves_models(c, m, False{}, k, mm) == False{} : Bool}
+
+law fresh_session_retry_once_a_turn:
+  for k: Orch.ErrorKind
+  for r: Bool
+  for s: Bool
+  for b: Bool
+  {Orch.fresh_session_retry(k, r, s, True{}, b) == False{} : Bool}
+
+law fresh_session_retry_never_after_saying_something:
+  for k: Orch.ErrorKind
+  for r: Bool
+  for a: Bool
+  for b: Bool
+  {Orch.fresh_session_retry(k, r, True{}, a, b) == False{} : Bool}
+
+law fresh_session_retry_only_on_a_resumed_session:
+  for k: Orch.ErrorKind
+  for s: Bool
+  for a: Bool
+  for b: Bool
+  {Orch.fresh_session_retry(k, False{}, s, a, b) == False{} : Bool}
+
+# A kind retried gets a fresh session only once a retry of it failed in the session too, as that retry.
+law fresh_session_retry_waits_for_a_failed_retry:
+  for k: Orch.ErrorKind
+  for r: Bool
+  for s: Bool
+  for a: Bool
+  {Bool.and(Orch.is_retried(k), Orch.fresh_session_retry(k, r, s, a, False{})) == False{} : Bool}
+
+# A plan's limit, a model or a sign-in: another session does not help.
+law fresh_session_retry_never_for_a_limit_a_model_or_a_sign_in:
+  for r: Bool
+  for s: Bool
+  for a: Bool
+  for b: Bool
+  {Bool.or(Orch.fresh_session_retry(Orch.KUsageLimit{}, r, s, a, b), Bool.or(Orch.fresh_session_retry(Orch.KModel{}, r, s, a, b), Orch.fresh_session_retry(Orch.KAuth{}, r, s, a, b))) == False{} : Bool}
+
+# A run Harness Relay stopping cut off (`resumeInterrupted()`): carried on by itself only while it carried on fewer
+# times in a row than `restartResumes`, and never with it at 0.
+law restart_resumes_capped:
+  for n: Nat
+  for d: Nat
+  {Orch.resumes_after_restart(Orch.past_limit(n, d), n) == False{} : Bool}
+
+law restart_resumes_off_at_zero:
+  for n: Nat
+  {Orch.resumes_after_restart(n, 0n) == False{} : Bool}
+
 # --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
 
 law sandbox_denial_never_team_failure:

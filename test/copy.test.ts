@@ -319,6 +319,12 @@ describe('copying code and errors', () => {
     expect(md).toContain('still code\n````\n\n*(stopped)*\n\n---\n\n**@Analyst**');
   });
 
+  it('says a reply Harness Relay stopping cut off was cut off, not stopped, in both languages', () => {
+    const cut = { ...conv, messages: [agentMsg('x', { status: 'aborted', interrupted: true, parts: [{ type: 'text', text: 'Half' }] })] };
+    expect(conversationMarkdown(cut, en)).toContain('Half\n\n*(cut off when Harness Relay stopped)*');
+    expect(conversationMarkdown(cut, zhTW)).toContain('Half\n\n*（Harness Relay 停止時中斷）*');
+  });
+
   it('closes backtick and tilde fences of any length, and leaves closed ones alone', () => {
     expect(closeFences('```js\ncode')).toBe('```js\ncode\n```');
     expect(closeFences('~~~~\ncode\n~~~\n')).toBe('~~~~\ncode\n~~~\n~~~~');

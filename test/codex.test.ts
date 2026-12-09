@@ -1011,6 +1011,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       // Its agent messages, the last one the answer (in the shape outputSchema asks for, when it does).
       for (const [i, text] of JSON.parse(process.env.FAKE_CODEX_SAYS || '[]').entries())
         out({ method: 'item/completed', params: { threadId: 'thr-1', item: { type: 'agentMessage', id: 'msg-' + i, text } } });
+      if (process.env.FAKE_CODEX_TURN_FAILS) {
+        const error = JSON.parse(process.env.FAKE_CODEX_TURN_FAILS);
+        return setTimeout(() => out({ method: 'turn/completed', params: { threadId: 'thr-1', turn: { id: 'turn-1', status: 'failed', error } } }), 50);
+      }
       if (process.env.FAKE_CODEX_PROFILE_FAILS && profiled) {
         const error = { message: 'failed to load workspace requirements: invalid input parameter' };
         return setTimeout(() => out({ method: 'turn/completed', params: { threadId: 'thr-1', turn: { id: 'turn-1', status: 'failed', error } } }), 50);
@@ -1197,6 +1201,24 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     } finally {
       resetCodexProfiles();
     }
+  });
+
+  it("says what kind of failure Codex reported, for Harness Relay's retries and model switches", async () => {
+    const limit = run({
+      FAKE_CODEX_TURN_FAILS: JSON.stringify({ message: 'You hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' }),
+    });
+    await expect(limit.result).rejects.toMatchObject({ message: 'You hit your usage limit.', aborted: false, kind: 'usage-limit' });
+    const cut = run({
+      FAKE_CODEX_TURN_FAILS: JSON.stringify({
+        message: 'stream disconnected',
+        additionalDetails: 'idle timeout',
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+      }),
+    });
+    await expect(cut.result).rejects.toMatchObject({ message: 'stream disconnected\nidle timeout', kind: 'connection' });
+    // A kind Codex does not name is left to the message.
+    const plain = run({ FAKE_CODEX_TURN_FAILS: JSON.stringify({ message: 'something else', codexErrorInfo: 'other' }) });
+    await expect(plain.result).rejects.toMatchObject({ message: 'something else', kind: undefined });
   });
 
   it("shows a subagent's commands under the call that started it, and adds its tokens to the turn's", async () => {

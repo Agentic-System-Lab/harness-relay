@@ -1284,6 +1284,16 @@ describe("Goose's failures, said plainly", () => {
     expect(err.message).toContain(expected);
   });
 
+  it('tells the turn what kind of error it was, in Chinese words as in English', () => {
+    const kind = (m: string, model = 'homelab/muse-glimmer-30b-nvfp4') =>
+      withLang('zh-TW', () => (gooseError(new AgentRunError(m), { model, backends: BACKENDS }) as AgentRunError).kind);
+    expect(kind('Authentication required')).toBe('auth');
+    expect(kind('Request failed: Resource not found (404): model `x` not found')).toBe('model');
+    expect(kind('Could not connect to vllm.example:8000 — connection refused')).toBe('connection');
+    expect(kind('Ran into this error: Request failed: Bad request (400): .')).toBe('connection');
+    expect(kind('Something broke: {"reason":"turn_failed"}')).toBeUndefined();
+  });
+
   it("tells a backend that does not answer through the sandbox's proxy from a model API's own 400", () => {
     const err = (m: string, model = 'homelab/muse-glimmer-30b-nvfp4') =>
       withLang('en', () => (gooseError(new AgentRunError(m), { model, backends: BACKENDS }) as Error).message);

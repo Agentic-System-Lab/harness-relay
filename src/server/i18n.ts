@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type { CliInstallBlock, OAuthUse, Permission, FileNameProblem, JobStatus } from '../shared/types';
+import type { CliInstallBlock, OAuthUse, Permission, FileNameProblem, JobStatus, RunErrorKind } from '../shared/types';
 import {
   FIXED_COMMAND_NEWS,
   INTERACTIVE_LIMITS,
@@ -1135,6 +1135,29 @@ const zhTW = {
   cliRetryFailed: (cli: string, why?: string) => `${cli} 重試之後仍然失敗${why ? `：${why}` : '。'}`,
   cliModelSwitched: (cli: string, from: string, to: string) =>
     from ? `${cli} 把模型從 ${from} 換成了 ${to}。` : `${cli} 換成了模型 ${to}。`,
+
+  // Harness Relay's own recovery of a member's failed turn (`turnRecovery.ts`), and of a run a stop cut off
+  runErrorKinds: {
+    connection: '連線錯誤',
+    overloaded: '服務過載或暫停',
+    'rate-limit': '速率限制',
+    'usage-limit': '方案用量上限',
+    model: '模型無法使用',
+    auth: '登入問題',
+    other: '錯誤',
+  } as Record<RunErrorKind, string>,
+  turnRetrying: (kind: string, seconds: number, n: number, of: number) =>
+    `模型失敗了（${kind}），${seconds} 秒後在同一個模型上再試一次（第 ${n} / ${of} 次）。`,
+  turnSwitching: (kind: string, from: string, to: string) => `這一輪在 ${from} 上失敗了（${kind}），改用 ${to} 繼續。`,
+  turnPassedOver: (kind: string, from: string, to: string) => `這一輪先改用 ${to}：${from} 剛才失敗過（${kind}）。`,
+  assignment: (model: string, account?: string) => (account ? `${model}（${account}）` : model),
+  defaultModelLabel: '預設模型',
+  defaultAccountLabel: '預設帳號',
+  resumedAfterRestart: (names: string[]) => `Harness Relay 停止時團隊正在回覆，現在接著做：${names.join('、')}。`,
+  notResumedAfterRestart: (limit: number) =>
+    limit
+      ? `Harness Relay 停止時團隊正在回覆。已經連續自動接續 ${limit} 次，這次不再自動接續；要接著做，請按「繼續」。`
+      : 'Harness Relay 停止時團隊正在回覆。要接著做，請按「繼續」。',
 
   // Approvals
   approvalNotFound: '這個請求已經處理過或已失效',
@@ -2916,6 +2939,28 @@ const en: ServerMessages = {
     `${cli}'s request to its model failed; retrying${attempt ? ` (attempt ${attempt}${max ? ` of ${max}` : ''})` : ''}${why ? `: ${why}` : '.'}`,
   cliRetryFailed: (cli, why) => `${cli} retried and still failed${why ? `: ${why}` : '.'}`,
   cliModelSwitched: (cli, from, to) => (from ? `${cli} switched models from ${from} to ${to}.` : `${cli} switched to the model ${to}.`),
+
+  runErrorKinds: {
+    connection: 'connection error',
+    overloaded: 'service overloaded or down',
+    'rate-limit': 'rate limit',
+    'usage-limit': "the plan's usage limit",
+    model: 'model not available',
+    auth: 'sign-in problem',
+    other: 'error',
+  },
+  turnRetrying: (kind, seconds, n, of) =>
+    `The model failed (${kind}); trying again on the same model in ${seconds} s (retry ${n} of ${of}).`,
+  turnSwitching: (kind, from, to) => `This turn failed on ${from}: ${kind}. It goes on with ${to}.`,
+  turnPassedOver: (kind, from, to) => `This turn uses ${to}: ${from} failed a moment ago (${kind}).`,
+  assignment: (model, account) => (account ? `${model} (${account})` : model),
+  defaultModelLabel: 'the default model',
+  defaultAccountLabel: 'default account',
+  resumedAfterRestart: (names) => `Harness Relay stopped while the team was replying; carrying on now with ${names.join(', ')}.`,
+  notResumedAfterRestart: (limit) =>
+    limit
+      ? `Harness Relay stopped while the team was replying. It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: press Continue to go on.`
+      : 'Harness Relay stopped while the team was replying. Press Continue to go on.',
 
   approvalNotFound: 'This request was already answered or has expired',
   handoverNotFound: 'This hand-over is over or has expired',

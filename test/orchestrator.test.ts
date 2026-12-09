@@ -1260,12 +1260,21 @@ describe('failed turns', () => {
     await finish(conv.id);
     expect(conv.agentState.a!.sessionId).toBe('session-Alice');
 
-    fake.fail = () => new AgentRunError('rate limited', false, { inputTokens: 3 }); // both attempts report usage
+    fake.fail = () => new AgentRunError('the CLI exited with code 1', false, { inputTokens: 3 }); // both attempts report usage
     calls.length = 0;
     await orchestrator.send(conv.id, 'second');
     await finish(conv.id);
     expect(calls.map((c) => c.sessionId)).toEqual(['session-Alice', undefined]);
-    expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'error', error: 'rate limited', meta: { inputTokens: 6 } });
+    expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'error', error: 'the CLI exited with code 1', meta: { inputTokens: 6 } });
+    expect(conv.agentState.a!.sessionId).toBe('session-Alice');
+
+    // A failure on the model's side (a rate limit) is not the session's: no fresh session with the whole history
+    // (Harness Relay's own retries and model switches, off here, are what try it again).
+    fake.fail = () => new AgentRunError('API Error: 429 rate_limit_error', false, { inputTokens: 1 });
+    calls.length = 0;
+    await orchestrator.send(conv.id, 'second, again');
+    await finish(conv.id);
+    expect(calls.map((c) => c.sessionId)).toEqual(['session-Alice']);
     expect(conv.agentState.a!.sessionId).toBe('session-Alice');
 
     fake.fail = undefined;
