@@ -2228,7 +2228,7 @@ export const en: Messages = {
     },
     go: 'Go',
     goTo: (what) => `Go to: ${what}`,
-    conclusion: "Lead member's review",
+    conclusion: 'Review summary',
     readReview: 'Read the review',
     noReview:
       'No lead member\'s review this round. In Team settings, tick "Have the lead member review the team\'s replies" to get one each round.',

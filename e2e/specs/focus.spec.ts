@@ -214,8 +214,8 @@ test.describe('focus reading', () => {
     await expect(first).toHaveClass(/focus-folded/);
 
     await expect(digest(page).locator('.focus-conclusion')).toHaveText('The fake lead agent read 2 replies.');
-    // Its section is the lead member's review, never "conclusion"; and with lead review on, no note on how to get one.
-    await expect(digest(page).locator('h4')).toContainText(["Lead member's review"]);
+    // Its section is the review's summary, never "conclusion"; and with lead review on, no note on how to get one.
+    await expect(digest(page).locator('h4')).toContainText(['Review summary']);
     await expect(digest(page)).not.toContainText(/conclusion/i);
     await expect(digest(page).locator('.focus-hint')).toHaveCount(0);
     // The digest comes first, the review's whole card right under it: the review ends the list.

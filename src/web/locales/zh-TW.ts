@@ -2252,7 +2252,7 @@ export const zhTW = {
     },
     go: '前往',
     goTo: (what: string) => `前往：${what}`,
-    conclusion: '首席成員審閱',
+    conclusion: '審閱摘要',
     readReview: '看完整審閱',
     noReview: '這一輪沒有首席成員審閱。在團隊設定勾選「團隊回答後，請首席成員審閱回覆」，之後每一輪都會有。',
     members: '各成員重點',

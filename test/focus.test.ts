@@ -21,6 +21,7 @@ import {
   revisitSince,
   roundDigest,
   digestBefore,
+  asksForReview,
   saveFocusReading,
   segmentLayer,
   segmentLayers,
@@ -368,13 +369,28 @@ describe('roundDigest', () => {
   });
 });
 
+describe('asksForReview', () => {
+  const at = { running: false, reviewed: false, leadReview: false, lines: 2 };
+  it("asks for the lead member's review once the team stopped, with lines, no review and lead review off", () => {
+    expect(asksForReview(at)).toBe(true);
+  });
+  it('never asks while the team works, without lines, with a review in the round or with lead review on', () => {
+    expect(asksForReview({ ...at, running: true })).toBe(false);
+    expect(asksForReview({ ...at, lines: 0 })).toBe(false);
+    // The round was reviewed, and lead review was turned off since: the summary shows, no note.
+    expect(asksForReview({ ...at, reviewed: true })).toBe(false);
+    // Lead review on, its review skipped or still to come: nothing to turn on.
+    expect(asksForReview({ ...at, leadReview: true })).toBe(false);
+  });
+});
+
 describe('digestBefore', () => {
   it("puts the digest above the lead member's review that ends the list, ready, under way or failed", () => {
     expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1')])).toBe('v1');
     expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'reviewing' })])).toBe('v1');
-    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'error' })])).toBe('v1');
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'failed' })])).toBe('v1');
     // Several reviews at the end (one retried): above the first of them.
-    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'error' }), review('v2')])).toBe('v1');
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'failed' }), review('v2')])).toBe('v1');
   });
 
   it('leaves the digest after the last message when no review ends the list', () => {

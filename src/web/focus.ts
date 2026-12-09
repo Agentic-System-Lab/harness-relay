@@ -298,15 +298,15 @@ export interface DigestLine {
 
 /** What focus reading's digest says of the round the team just answered. */
 export interface RoundDigest {
-  /** The lead agent's review of the round, when it is in: its summary is the round's conclusion. */
+  /** The lead agent's review of the round, when it is in: the digest gives its summary. */
   review?: { id: string; summary: string };
   /** Each member that answered, once, in the order of its latest reply. */
   lines: DigestLine[];
 }
 
 /**
- * The round since the user's latest message, for the digest: the conclusion only the lead agent's review
- * gives (never the last reply's: the member who spoke last is not the team's conclusion), and each
+ * The round since the user's latest message, for the digest: the lead agent's review's summary (never the
+ * last reply's: the member who spoke last does not stand for the team), and each
  * member's latest finished reply that said something, by its first sentence. Replies that failed are in
  * `needsYou`, not here.
  */
@@ -327,6 +327,15 @@ export function roundDigest(messages: readonly ChatMessage[]): RoundDigest {
   }));
   const review = round.findLast((m) => m.review?.status === 'ready' && m.review.summary?.trim());
   return review ? { review: { id: review.id, summary: review.review!.summary!.trim() }, lines } : { lines };
+}
+
+/**
+ * Whether the digest says how to get the lead member's review: the team stopped, members' lines show, the
+ * round has no review and lead review is off for the chat. A review in the round (lead review turned off
+ * since) or lead review on (the round's review may be skipped or still to come) never asks for it.
+ */
+export function asksForReview(p: { running: boolean; reviewed: boolean; leadReview: boolean; lines: number }): boolean {
+  return !p.running && !p.reviewed && !p.leadReview && p.lines > 0;
 }
 
 /**

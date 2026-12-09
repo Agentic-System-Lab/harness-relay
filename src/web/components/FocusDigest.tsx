@@ -1,4 +1,4 @@
-import type { NeedsItem, RoundDigest } from '../focus';
+import { asksForReview, type NeedsItem, type RoundDigest } from '../focus';
 import { useT } from '../i18n';
 import { replyElementId, revealMessage, revealQuote, reviewElementId } from '../review';
 import { Logo } from './Logo';
@@ -28,7 +28,7 @@ export function FocusDigest({
   const review = running ? undefined : digest.review;
   // One member's line says what its reply already shows above: the lines come with two or more.
   const lines = running || digest.lines.length < 2 ? [] : digest.lines;
-  const hint = !running && !review && !leadReview && lines.length > 0;
+  const hint = asksForReview({ running, reviewed: Boolean(review), leadReview, lines: lines.length });
   if (!items.length && !review && !lines.length) return null;
 
   const label = (item: NeedsItem): string => {
