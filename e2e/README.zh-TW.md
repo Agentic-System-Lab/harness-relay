@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 65 個 spec 檔、808 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 65 個 spec 檔、809 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -99,7 +99,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 5 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 42 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 43 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -233,13 +233,13 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 新安裝時就開啟：把完成的回覆收合到答案開頭、隱藏工具呼叫，「顯示完整回覆」可展開，首席成員卡片可以關掉再打開 | Claude Code | 對話標題列沒有開關。回覆收合：工具列隱藏，答案只顯示開頭最多 200px，其餘仍留在頁面中。**Show full reply**（`aria-expanded`）展開它，工具列也回來；**Key points only** 再收合。只有一位成員又沒有審閱時，不顯示本輪重點。在**設定 → 成員 → 首席成員**，**Focus reading** 列（*Fold replies to their conclusions and sum up each round*）的 **Open chats in focus reading** 是勾選的；取消勾選後，要按卡片的 **Save** 才生效。回到對話，回覆完整顯示、沒有按鈕，`localStorage` 記為 `off`；透過 `PUT /api/settings` 打開（像從另一個瀏覽器），重新載入後又收合。 |
 | 短回覆沒有東西可收合；向使用者提問的回覆保持完整，並列在本輪重點的最前面 | Claude Code | 短回覆不收合，也沒有按鈕。一則提問的回覆（`e2e:ask`），帶工具呼叫和長答案，仍保持完整，工具列也看得到；本輪重點寫 **Needs you (1)**、*@Claude is asking you*，它的 **Go** 會從對話最上方把提問捲回畫面中。 |
-| 本輪重點給出首席審閱的結論與每位成員的第一句話、列出標記的風險，審閱的引用會先展開收合的回覆 | Claude Code | 兩位成員、開著首席審閱：審閱的要點是一則**注意**（`e2e:reviewkind=note`），指向回覆開頭以外的文字（`e2e:reviewquote=list`），回覆仍收合；本輪重點的結論是審閱摘要，沒有列出需要使用者處理的事，每位成員那一行是回覆的第一句話。**Read the review** 把審閱卡片捲進畫面；卡片的 **@Claude** 先展開收合的回覆，再標出那段文字（`review-focus`）。之後審閱標成**風險**的回覆保持完整，並連同說明列出。 |
+| 本輪重點給出首席審閱的結論與每位成員的第一句話、列出標記的風險，審閱的引用會先展開收合的回覆 | Claude Code | 兩位成員、開著首席審閱：審閱的要點是一則**注意**（`e2e:reviewkind=note`），指向回覆開頭以外的文字（`e2e:reviewquote=list`），回覆仍收合；本輪重點的結論是審閱摘要，沒有列出需要使用者處理的事，每位成員那一行是回覆的第一句話，在自己一行的成員名稱下面、從同一條左緣開始，成員之間至少隔 16px（比名稱和句子之間寬）；滑鼠懸停時句子加底線。**Read the review** 把審閱卡片捲進畫面；卡片的 **@Claude** 先展開收合的回覆，再標出那段文字（`review-focus`）。之後審閱標成**風險**的回覆保持完整，並連同說明列出。 |
 | 沒有工具呼叫的收合回覆會跟著對話寬度重新截斷，重新載入後仍保有審閱的標示 | Claude Code | 兩位成員、開啟首席審閱，回覆的答案就是整則回覆（沒有工具呼叫，第一段很長）：收合時截在 `leadCut()` 依區塊排版算出的位置；從 1400px 縮到 480px 後，截在區塊新的結束處。審閱備註引用的字在重新載入前後、按 **Show full reply** 後都有標示（`CSS.highlights`）。「顯示完整回覆」出現在答案旁，不會重新掛載答案。 |
 | 失敗的回覆保持完整並列出，收合回覆裡的卡片仍看得到 | Claude Code | 有一次工具呼叫、四十段與提議排程（`e2e:propose`）的回覆會收合，工具列隱藏，排程卡片仍看得到。失敗的回覆（`e2e:fail`）顯示錯誤、不收合，本輪重點列出 *@Claude could not finish its reply*。 |
 | 回到對話時說明之後新增了什麼、標出上次看到的位置，讀過後就不再顯示 | Claude Code | 讀到底後，對話最新的回覆記在 `localStorage`（`relay:readUpTo`）。離開對話期間，透過 API 送出的訊息得到回答；回到對話時，提示寫 *Since you were last here, @Claude sent 1 reply.*，**Read from there**（先捲走）把 **Where you left off** 捲進畫面，提示隨即消失。再讀到底後重新載入，兩者都不會出現。 |
 | 離開分頁期間有新回覆，回到分頁時也會提示，× 可關掉提示 | Claude Code | 讀到底後頁面轉到背景（`visibilityState` 為 hidden），新回覆進來：列表跟著捲動，但閱讀位置不動。回到前景時，提示寫 *Since you were last here, @Claude sent 1 reply.*，並標出上次看到的位置；閱讀位置移到最新回覆，按 **Dismiss this note**（×）提示就消失。 |
 | 在重點閱讀中分享的對話，每則回覆都是完整的，不帶本輪重點 | Claude Code | 兩位成員，畫面上有收合的回覆和本輪重點，分享頁（假 `gh` 的 gist）有回覆的最後一段，沒有本輪重點和它的按鈕。 |
-| 在手機上：收合的回覆與本輪重點都不超出寬度，按鈕手指點得到 | Claude Code | 320px、Pixel 7 的觸控下，收合回覆的 **Show full reply** 與本輪重點的一行都有 44px 高，畫面不會左右捲動，點一下就展開回覆。 |
+| 在手機上：收合的回覆與本輪重點都不超出寬度，按鈕手指點得到 | Claude Code | 320px、Pixel 7 的觸控下，收合回覆的 **Show full reply** 與本輪重點的一行都有 44px 高，每位成員的名稱在句子上面、成員之間有間隔，畫面不會左右捲動，點過本輪重點的一行不會留下底線（觸控沒有懸停），點一下就展開回覆。 |
 
 ## 團隊檢查
 
@@ -1063,6 +1063,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 很長的訊息不會讓頁面左右捲動 | Claude Code | 300 個字元的單字與 Markdown 回答都不會造成左右捲動。 |
 | 回覆裡 Harness Relay 的說明提到很長的路徑時，在回覆內換行，窄手機也一樣 | Claude Code | Claude Code 的假 CLI 回報一次重試的請求，錯誤裡有一段超過一百個字元、沒有空白的路徑（`e2e:retry`），Harness Relay 在回覆裡寫成說明：在 412 與 320px，路徑在行尾斷開，說明沒有任何部分超出回覆（超出的部分會被切掉），頁面也不會左右捲動。 |
 | 回答後的長指令保持一行，點開可看完整指令，頁面不會左右捲動 | Claude Code | 點一下允許之後（`e2e:approve=long`），那一行並排顯示指令的第一行與 **Allowed**；點開後完整指令在框內換行；收起或展開時頁面都不會左右捲動。 |
+| 32 個字母、沒有空格的成員名稱在對話裡顯示它的地方換行，320px 也不會左右捲動 | Claude Code | 320px、開著首席審閱的對話，兩位成員分別叫 `WWWW…`（32 個 W，`NAME_RE` 允許的最長名稱）與 `Senior_Backend_Engineer_Reviewer`：經過每位成員的核准卡（`e2e:approve`，它的標題）、回覆的標題、首席審閱的 @名字、一則提問（`e2e:ask`：提問卡與輸入框上方那一行）和 @ 選單，頁面與訊息列表都不會左右捲動，也沒有名稱超出畫面或自己的框；@ 選單裡名稱占一列的一半以上，角色先讓出位置。這六處都確認過，拿掉各自的規則就會失敗。 |
 | 清單最後一個連結旁的「播放」，觸控時優先於回覆下方的圖示，播放器不超出手機畫面 | Claude Code | 回覆最後是兩個 WAV 檔的清單（`e2e:links`：使用者訊息裡的 Markdown 連結，排成清單）：最後一個旁的**播放**（Play）在回覆的最後一行，落在回覆下方圖示觸控時往上多出的 16px 裡，點它就在連結下方播放（不會被圖示接走）；播放器成為回覆的最後一樣東西，在每個圖示正上方點它的底邊，也由播放器接下；播放器留在回覆裡，頁面不會左右捲動，**收合**（Hide player）把它收起來。 |
 | 以觸控在「檔案」中為 CSV 檔加一列，畫面不會左右捲動 | Claude Code | 從**更多 → 檔案**（More → Files）打開，列表提供**新增檔案**（New file）與**上傳檔案**（Upload files）；打開 `queue.csv`，點**編輯**（Edit），在文字框中加一列，頁面與「檔案」對話框都不會左右捲動（最多一個像素），**儲存**（Save）寫入檔案，**返回列表**（Back to the list）回到列表。 |
 | 從迴紋針的選單附加資料夾，選單項目是手指的大小，資料夾送到 agent；新對話的迴紋針也有 | Claude Code | 用 Pixel 7 的 Chrome（Android 上的 Chrome 從 132 版起能選資料夾），新對話的迴紋針會打開整個在畫面內的選單；在對話裡，點迴紋針會打開它的選單，整個在畫面內，**檔案…**（Files…）與**資料夾…**（Folder…）都至少 44px 高；**資料夾…** 打開資料夾選擇器，選的資料夾（`notes`，一個檔案和子資料夾裡的一個）顯示成寫著 **2 個檔案** 的標籤，送出後 agent 的提示說它是 2 個檔案的資料夾。 |
