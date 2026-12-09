@@ -423,6 +423,88 @@ test.describe('the app the team made', () => {
   });
 });
 
+test('an interactive view expanded beside the chat takes the preview’s width: the chat gives way to it, its divider drags it as far, and on a narrow screen it is a dialog', async ({
+  page,
+  relay,
+}) => {
+  // Wide enough that the chat's 360 pixels leave the panel more than half the window, past the 55vw the
+  // interactive view once stopped at while the chat gave way all the same.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  await send(page, 'Draw it e2e:canvas');
+  const expand = async () => {
+    const reply = await finishedReply(page, 'Claude');
+    await reply.getByRole('region', { name: 'Fake canvas' }).getByRole('button', { name: 'Expand to panel' }).click();
+    await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas');
+  };
+  // The panel, not the reply's card of the same name.
+  const panel = page.locator('aside[aria-label="Fake canvas"]');
+  await expand();
+  await expect(page.getByRole('region', { name: 'Fake canvas' }).and(panel)).toBeVisible();
+  const main = (await page.locator('.main').boundingBox())!;
+  const box = async () => (await panel.boundingBox())!;
+  const width = async () => (await box()).width;
+  // The panel and the chat meet: no gap between them, nothing under the panel.
+  const meets = async () => {
+    const chat = (await page.locator('.chat').boundingBox())!;
+    return Math.round(chat.x + chat.width - (await box()).x);
+  };
+  // The preview's own default width.
+  const initial = await width();
+  expect(Math.abs(initial - Math.min(main.width * 0.43, 760))).toBeLessThan(2);
+  expect(Math.abs(await meets())).toBeLessThan(2);
+  const divider = page.getByRole('separator', { name: 'Resize the preview' });
+  // Along the message box's line: no frame on the way there (WebKit hands a sandboxed frame the moves
+  // over it, the reply card's included, which then selects its text instead).
+  const drag = async (dx: number) => {
+    const handle = (await divider.boundingBox())!;
+    const box = (await composer(page).boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(handle.x + handle.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + handle.width / 2 + dx / 2, y, { steps: 4 });
+    await page.mouse.move(handle.x + handle.width / 2 + dx, y, { steps: 4 });
+    await page.mouse.up();
+  };
+  // Dragged past the chat's 360 pixels: the panel takes all the rest, more than 55vw, and the divider
+  // stays on its edge.
+  await drag(-main.width / 2);
+  await expect.poll(width).toBeCloseTo(main.width - 360, 0);
+  expect(main.width - 360).toBeGreaterThan(1600 * 0.55 + 20);
+  expect(Math.abs(await meets())).toBeLessThan(2);
+  const edge = (await divider.boundingBox())!;
+  expect(Math.abs(edge.x + edge.width / 2 - (await box()).x)).toBeLessThan(3);
+  // Back to the right, from where the divider now is: narrower by as much, the chat following.
+  await drag(300);
+  await expect.poll(async () => Math.abs((await width()) - (main.width - 360 - 300))).toBeLessThan(3);
+  expect(Math.abs(await meets())).toBeLessThan(2);
+  // The arrow keys: left widens.
+  const dragged = await width();
+  await divider.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(width).toBeCloseTo(dragged + 32, 0);
+  expect(Math.abs(await meets())).toBeLessThan(2);
+  // The width is the one this browser keeps for the panels beside the chat: still so after a reload.
+  const kept = await width();
+  await page.reload();
+  await expand();
+  expect(Math.abs((await width()) - kept)).toBeLessThan(2);
+  expect(Math.abs(await meets())).toBeLessThan(2);
+  // A double-click puts the default width back.
+  await divider.dblclick();
+  await expect.poll(width).toBeCloseTo(initial, 0);
+  // Below 1100 pixels it takes the whole window, as the preview does, the chat behind it: a dialog with
+  // no divider, which Escape closes.
+  await page.setViewportSize({ width: 800, height: 900 });
+  const dialog = page.getByRole('dialog', { name: 'Fake canvas' });
+  await expect(dialog).toBeVisible();
+  await expect.poll(async () => JSON.stringify(await box())).toBe(JSON.stringify({ x: 0, y: 0, width: 800, height: 900 }));
+  await expect(divider).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+});
+
 function writeLockfile(folder: string) {
   writeFileSync(join(folder, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {} } }));
 }

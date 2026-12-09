@@ -752,16 +752,9 @@
   font-size: 13px;
 }
 
-.ui-widget-panel {
-  display: flex;
-  flex-direction: column;
-  width: var(--preview-width, 460px);
-  max-width: 55vw;
-  min-width: 300px;
-  border-left: 1px solid var(--border);
-  background: var(--bg);
-  flex-shrink: 0;
-}
+/* The expanded canvas is an .app-preview panel: its width, border and place (beside the chat, or the
+   whole screen below 1100px) are that panel's (styles.css), the width the chat's margin and the divider
+   follow too. A width of its own here would leave a gap beside the chat, or stop the divider's drag. */
 
 .ui-widget-panel-head {
   display: flex;
@@ -780,9 +773,14 @@
   min-height: 0;
 }
 
+/* The frame as in the reply's card: its own border all round and the theme's background, not the
+   preview page's (.app-preview iframe: a top line only, on white), which would leave its rounded
+   corners a curved line with no sides. */
 .ui-widget-panel-body .ui-widget-frame {
   flex: 1;
   height: 100%;
+  border: 1px solid var(--border);
+  background: var(--bg);
 }
 
 @media (max-width: 600px) {
@@ -793,18 +791,6 @@
   .ui-grid.cols-3,
   .ui-choice-grid {
     grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 1100px) {
-  .ui-widget-panel {
-    position: fixed;
-    inset: 0;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    border-left: 0;
-    z-index: 40;
   }
 }
 

@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { mentionsInMarkdown, unknownMentions } from '../src/shared/mentions';
 import type { ChatMessage, MessageChanges } from '../src/shared/types';
@@ -377,6 +379,44 @@ describe('the app the team made', () => {
     expect(previewWidth(400, 500)).toBe(PREVIEW_MIN_WIDTH);
     expect(storedPreviewWidth('640')).toBe(640);
     for (const bad of [null, '', 'wide', '10', 'Infinity', '-700']) expect(storedPreviewWidth(bad)).toBeUndefined();
+  });
+
+  it("gives no panel in the preview's place a width, place or border of its own, in any stylesheet", () => {
+    // The chat's margin and the divider follow .app-preview's width (--preview-w): a panel sized apart from
+    // it leaves a gap beside the chat or stops the divider's drag, whichever stylesheet loads first (the
+    // built app and npm run dev load them in other orders).
+    const own = new Set<string>();
+    for (const file of readdirSync(join('src', 'web', 'components')).filter((f) => f.endsWith('.tsx'))) {
+      const source = readFileSync(join('src', 'web', 'components', file), 'utf8');
+      for (const m of source.matchAll(/className="app-preview ([\w-]+)"/g)) own.add(m[1]!);
+    }
+    expect([...own].sort()).toEqual(['computer-panel', 'meeting-panel', 'ui-widget-panel']);
+    const sizing =
+      /^(?:(?:min-|max-)?(?:width|inline-size)|position|inset(?:-inline(?:-start|-end)?)?|left|right|z-index|margin(?:-inline(?:-start|-end)?|-left|-right)?|border(?:-inline(?:-start|-end)?|-left|-right)?)$/;
+    const found: string[] = [];
+    for (const file of readdirSync(join('src', 'web')).filter((f) => f.endsWith('.css'))) {
+      const css = readFileSync(join('src', 'web', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      // Innermost rules, those inside @media included.
+      for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        // The element each selector styles: its last compound's classes.
+        const subjects = selectors!.split(',').map(
+          (s) =>
+            s
+              .trim()
+              .split(/[\s>+~]+/)
+              .pop()!
+              .match(/\.[\w-]+/g) ?? ([] as string[]),
+        );
+        for (const name of own) {
+          if (!subjects.some((classes) => classes.includes(`.${name}`))) continue;
+          for (const declaration of body!.split(';')) {
+            const property = declaration.split(':')[0]!.trim();
+            if (sizing.test(property)) found.push(`${file}: .${name} { ${property} }`);
+          }
+        }
+      }
+    }
+    expect(found).toEqual([]);
   });
 });
 

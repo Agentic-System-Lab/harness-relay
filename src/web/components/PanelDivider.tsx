@@ -2,7 +2,8 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import { CHAT_MIN_WIDTH, PREVIEW_MIN_WIDTH, previewWidth } from '../appPreview';
 
 /**
- * The divider between the chat and a panel beside it (the app preview, the computer): drag it, or focus
+ * The divider between the chat and a panel beside it (the app preview, the computer, meeting notes, an
+ * expanded interactive view; one width for all, --preview-w): drag it, or focus
  * it and use the arrow keys (left widens the panel; Home or Enter, or a double click, gives back the
  * default width). `onResize` gets each width as it goes, `final` once the drag ends (to keep it).
  */
