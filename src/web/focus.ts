@@ -329,6 +329,18 @@ export function roundDigest(messages: readonly ChatMessage[]): RoundDigest {
   return review ? { review: { id: review.id, summary: review.review!.summary!.trim() }, lines } : { lines };
 }
 
+/**
+ * Where the round's digest goes: the id of the message it comes before, when the list ends with the lead
+ * member's review (its card, ready, under way or failed, and any after it), so that the digest is read first
+ * and the review's whole card under it. Undefined, after the last message: there is no review at the end, or
+ * replies came after it (a review that asked a member to go on), which the digest sums up.
+ */
+export function digestBefore(messages: readonly ChatMessage[]): string | undefined {
+  let at: string | undefined;
+  for (let i = messages.length - 1; i >= 0 && messages[i]!.review; i--) at = messages[i]!.id;
+  return at;
+}
+
 /* --- Coming back to a chat: where the user left it (this browser's localStorage). --- */
 
 /** Each chat's latest message the user saw at the end of the list in this browser, and when. */

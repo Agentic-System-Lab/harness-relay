@@ -7,10 +7,10 @@ import { Logo } from './Logo';
 const REVIEW_KINDS = new Set<NeedsItem['kind']>(['risk', 'decision', 'conflict', 'verify']);
 
 /**
- * Focus reading's digest of the round the team answered, after its last message (src/web/focus.ts): what
- * needs the user, each with a way to it, then the round's conclusion (the lead agent's review alone gives
- * one), then each member's first sentence. While the team works, only what needs the user. Neutral: the
- * colour of a decision stays on its own card (one place on the screen).
+ * Focus reading's digest of the round the team answered, after its last message or above the lead member's
+ * review that ends the list (`digestBefore()` in src/web/focus.ts): what needs the user, each with a way to it,
+ * then the summary of the round's lead review, then each member's first sentence. While the team works, only
+ * what needs the user. Neutral: the colour of a decision stays on its own card (one place on the screen).
  */
 export function FocusDigest({
   items,
@@ -21,7 +21,7 @@ export function FocusDigest({
   items: NeedsItem[];
   digest: RoundDigest;
   running: boolean;
-  /** Lead review is on for the chat: without it, the digest says how to get a conclusion. */
+  /** Lead review is on for the chat: without it, the digest says how to get the lead member's review. */
   leadReview: boolean;
 }) {
   const t = useT();

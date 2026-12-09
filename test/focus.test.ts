@@ -20,6 +20,7 @@ import {
   replyFolds,
   revisitSince,
   roundDigest,
+  digestBefore,
   saveFocusReading,
   segmentLayer,
   segmentLayers,
@@ -364,6 +365,25 @@ describe('roundDigest', () => {
   it("finds a reply's answer as Markdown", () => {
     expect(answerText(reply('r', 'a', [text('Look.'), tool(), text('Answer.')]))).toBe('Answer.');
     expect(answerText(reply('r', 'a', [tool()]))).toBe('');
+  });
+});
+
+describe('digestBefore', () => {
+  it("puts the digest above the lead member's review that ends the list, ready, under way or failed", () => {
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1')])).toBe('v1');
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'reviewing' })])).toBe('v1');
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'error' })])).toBe('v1');
+    // Several reviews at the end (one retried): above the first of them.
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'error' }), review('v2')])).toBe('v1');
+  });
+
+  it('leaves the digest after the last message when no review ends the list', () => {
+    expect(digestBefore([])).toBeUndefined();
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.')])).toBeUndefined();
+    // Replies after the review (it asked a member to go on): the digest sums them up, after them.
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1'), reply('r2', 'a1', 'Fixed.')])).toBeUndefined();
+    // The user wrote after it: a new round.
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1'), user('u2')])).toBeUndefined();
   });
 });
 

@@ -2210,7 +2210,7 @@ export const en: Messages = {
     /** Settings → Members → Lead member: its folded row. */
     title: 'Focus reading',
     summary: 'Fold replies to their conclusions and sum up each round',
-    hint: "When the team says a lot, see the results first: each finished reply shows only its opening, its conclusion, and Show full reply opens the discussion, reasoning and tool steps; after each round, This round at a glance lists what needs you, the lead member's review's conclusion and each member's first sentence. Nothing is deleted, and a shared page always shows every reply whole.",
+    hint: "When the team says a lot, see the results first: each finished reply shows only its opening, its conclusion, and Show full reply opens the discussion, reasoning and tool steps; after each round, This round at a glance lists what needs you, a summary of the lead member's review and each member's first sentence. Nothing is deleted, and a shared page always shows every reply whole.",
     on: 'Open chats in focus reading',
     showFull: 'Show full reply',
     showLead: 'Key points only',
@@ -2228,9 +2228,10 @@ export const en: Messages = {
     },
     go: 'Go',
     goTo: (what) => `Go to: ${what}`,
-    conclusion: "This round's conclusion",
+    conclusion: "Lead member's review",
     readReview: 'Read the review',
-    noReview: 'Turn on lead review to get a conclusion for each round.',
+    noReview:
+      'No lead member\'s review this round. In Team settings, tick "Have the lead member review the team\'s replies" to get one each round.',
     members: 'What each member said',
     goToReply: (name) => `Go to ${name}'s reply`,
     revisit: {

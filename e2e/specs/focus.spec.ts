@@ -21,7 +21,8 @@ import {
  * Focus reading (重點閱讀, src/web/focus.ts): set in Settings → Members → Lead member (on unless turned off), it folds
  * each finished reply to its answer's opening (its tool calls and what it said on the way hidden), never a reply that
  * waits for the user, that the lead review flagged or that failed, and adds a digest after the round: what needs the
- * user, the lead review's conclusion, each member's first sentence. Coming back to a chat says what came in since.
+ * user, a summary of the lead member's review (above whose card it then comes), each member's first sentence. Coming back
+ * to a chat says what came in since.
  * The end-to-end servers turn it off (e2e/support/relay.ts): these tests start one as a new install has it.
  */
 
@@ -189,7 +190,7 @@ test.describe('focus reading', () => {
     await expect(asking.locator('.ask-card')).toBeInViewport();
   });
 
-  test("the digest gives the lead review's conclusion and each member's first sentence, lists a flagged risk, and a review's quote opens a folded reply first", async ({
+  test("the digest comes above the lead review's card with its summary and each member's first sentence, lists a flagged risk, and a review's quote opens a folded reply first", async ({
     page,
     relay,
   }) => {
@@ -213,6 +214,18 @@ test.describe('focus reading', () => {
     await expect(first).toHaveClass(/focus-folded/);
 
     await expect(digest(page).locator('.focus-conclusion')).toHaveText('The fake lead agent read 2 replies.');
+    // Its section is the lead member's review, never "conclusion"; and with lead review on, no note on how to get one.
+    await expect(digest(page).locator('h4')).toContainText(["Lead member's review"]);
+    await expect(digest(page)).not.toContainText(/conclusion/i);
+    await expect(digest(page).locator('.focus-hint')).toHaveCount(0);
+    // The digest comes first, the review's whole card right under it: the review ends the list.
+    expect(
+      await page.locator('.messages').evaluate((list) => {
+        const cards = list.querySelectorAll('.review-card');
+        const card = cards[cards.length - 1]!;
+        return list.querySelector('.focus-digest')!.nextElementSibling === card && card.nextElementSibling === null;
+      }),
+    ).toBe(true);
     // Notes are not something that needs the user.
     await expect(digest(page)).not.toContainText('Needs you');
     const lines = digest(page).locator('.focus-lines li');
@@ -323,6 +336,11 @@ test.describe('focus reading', () => {
     await finishedReply(page, 'Second');
     await expect(replies(page, 'Claude').last()).toHaveClass(/focus-folded/);
     await expect(digest(page)).toBeVisible();
+    // Without lead review, the digest is the list's last thing and says how to get the lead member's review.
+    await expect(digest(page).locator('.focus-hint')).toHaveText(
+      'No lead member\'s review this round. In Team settings, tick "Have the lead member review the team\'s replies" to get one each round.',
+    );
+    expect(await digest(page).evaluate((el) => el.nextElementSibling)).toBeNull();
 
     await chooseChatAction(page, 'Share');
     const dialog = page.getByRole('dialog', { name: 'Share this conversation' });

@@ -78,6 +78,7 @@ import { hashFor } from '../route';
 import { replyElementId, revealMessage } from '../review';
 import {
   browserStorage,
+  digestBefore,
   focusReading,
   needsYou,
   readPositions,
@@ -1347,6 +1348,17 @@ export function ChatView({
   // replies are read then, the others nothing of a next review.
   const usage = questionUsage(conv.messages);
   const nextReview = conv.messages.some((m) => m.review && m.review.status !== 'ready') ? nextReviewStart(conv.messages) : Infinity;
+  // Focus reading's digest of the round: above the lead member's review when the list ends with it, so the
+  // review's whole card comes after it; else after the last message (`digestBefore()`).
+  const digestAt = focusOn ? digestBefore(conv.messages) : undefined;
+  const focusDigest = focusOn ? (
+    <FocusDigest
+      items={needsYou({ messages: conv.messages, pause: conv.pause, running })}
+      digest={roundDigest(conv.messages)}
+      running={running}
+      leadReview={Boolean(conv.settings.leadReview)}
+    />
+  ) : null;
   const latestPlanId = conv.messages.findLast((m) => m.plan?.status === 'ready')?.id;
   const latestChecksId = latestChecks(conv.messages)?.id;
   // Team checks that did not pass hold what the user wrote meanwhile, until they decide.
@@ -1837,6 +1849,7 @@ export function ChatView({
             const stages = usage.get(m.id);
             return (
               <Fragment key={m.id}>
+                {m.id === digestAt && focusDigest}
                 {item}
                 {stages && <QuestionUsage messages={stages} />}
                 {conv.branch?.afterId === m.id && (
@@ -1886,14 +1899,7 @@ export function ChatView({
               </button>
             </section>
           )}
-          {focusOn && (
-            <FocusDigest
-              items={needsYou({ messages: conv.messages, pause: conv.pause, running })}
-              digest={roundDigest(conv.messages)}
-              running={running}
-              leadReview={Boolean(conv.settings.leadReview)}
-            />
-          )}
+          {focusOn && !digestAt && focusDigest}
         </div>
       </div>
 
