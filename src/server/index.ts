@@ -599,6 +599,8 @@ async function shutdown(code = 0): Promise<void> {
   await Promise.race([agentsView.idle(), new Promise((r) => setTimeout(r, 3000))]);
   // SIGTERM, then SIGKILL every agent process group that is still around (including subprocesses).
   await killAll();
+  // Every CLI gone: the runs stopped carry on in their sessions at the next start.
+  orchestrator.stoppedCleanly();
   store.flushAll();
   db.close();
   await exitAfterRunDatabaseReads(code);

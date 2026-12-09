@@ -556,7 +556,7 @@ export const en: Messages = {
     toEnd: 'Scroll to the latest message',
     teamStatus: 'Team progress',
     stillWorking: 'Still working on it. You can do something else meanwhile.',
-    memberState: { wait: 'Waiting', work: 'Working…', done: 'Done', error: "Couldn't finish.", stopped: 'Stopped' },
+    memberState: { wait: 'Waiting', work: 'Working…', done: 'Done', error: "Couldn't finish.", stopped: 'Stopped', interrupted: 'Cut off' },
     placeholder: 'Message the team…',
     placeholderRelay: (name) => `Message the team (@${name} answers first by default)`,
     placeholderAuto: 'Ask your question; the lead member builds a team for it first…',

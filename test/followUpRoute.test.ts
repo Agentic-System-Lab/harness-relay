@@ -169,6 +169,9 @@ describe("the team status row's members", () => {
       [],
     );
     expect(stopped.map((s) => s.state)).toEqual(['error', 'stopped']);
+    // Cut off by Harness Relay stopping, not by the user: said apart.
+    const cut = memberStates([msg('q', 'user'), { ...msg('r', 'agent', 'claude', 'aborted'), interrupted: true }], [claude], []);
+    expect(cut.map((s) => s.state)).toEqual(['interrupted']);
   });
 
   it('brings the first member at work to the start of the row, else once the run is over the first that failed', () => {

@@ -11,6 +11,7 @@ import {
   freshSessionRetry,
   modelMaker,
   movableAccounts,
+  billedSignIn,
   recoveryStep,
   resumesAfterRestart,
   retryDelayMs,
@@ -76,6 +77,11 @@ describe('classifyRunError', () => {
       ['HTTP 401: Unauthorized', 'auth'],
       ['401 Incorrect API key provided', 'auth'],
       ['Error: 503 Service Unavailable', 'overloaded'],
+      // A JSON field's own status, compact or not; never another field's number.
+      ['{"error":{"code":429,"message":"slow down"}}', 'rate-limit'],
+      ['{"status": 529, "error": "busy"}', 'overloaded'],
+      ['{"statusCode":401}', 'auth'],
+      ['{"line":429,"file":"cli.js"}', 'other'],
     ];
     for (const [message, kind] of cases) expect(classifyRunError(message), message).toBe(kind);
   });
@@ -221,27 +227,38 @@ describe('fallbackChoices', () => {
       { account: '', model: 'fable' },
       { account: '', model: 'haiku' },
     ]);
-    // A model of the user's own endpoint stays on it, and one of the CLI's own service never moves to an endpoint.
+    // A model of the user's own model connection never moves (each request is paid for, and another account changes
+    // nothing there), and one of the CLI's own service never moves to a connection.
     const places: Record<string, string> = { 'lab/qwen': 'lab', 'lab/llama': 'lab', 'other/x': 'other' };
     const endpoint = { ids: ['lab/qwen', 'lab/llama', 'other/x', 'sonnet'], defaultModel: 'sonnet' };
     expect(
       choose('overloaded', { current: { account: '', model: 'lab/qwen' }, models: () => endpoint, placeOf: (m) => places[m ?? ''] ?? '' }),
-    ).toEqual([
-      { account: '', model: 'lab/llama' },
-      { account: 'work', model: 'lab/qwen' },
-    ]);
+    ).toEqual([]);
+    expect(
+      choose('usage-limit', { current: { account: '', model: 'lab/qwen' }, models: () => endpoint, placeOf: (m) => places[m ?? ''] ?? '' }),
+    ).toEqual([]);
     expect(choose('overloaded', { models: () => endpoint, placeOf: (m) => places[m ?? ''] ?? '' })).toEqual([
       { account: '', model: 'sonnet' },
       { account: 'work', model: 'opus' },
     ]);
   });
 
-  it("works without the account's models or other accounts", () => {
+  it("works without the account's models or other accounts, and moves between models only where it can tell what costs what", () => {
     expect(choose('overloaded', { accounts: [''], models: () => undefined })).toEqual([]);
-    expect(choose('overloaded', { current: { account: '' }, models: () => ({ ids: ['opus', 'haiku'] }) })[0]).toEqual({
-      account: '',
-      model: 'opus',
-    });
+    // A member on a default its catalog does not name: never another model (it could be the one that ran), but the
+    // same default on another account.
+    expect(choose('overloaded', { current: { account: '' }, models: () => ({ ids: ['opus', 'haiku'] }) })).toEqual([
+      { account: 'work', model: undefined },
+    ]);
+    // An account billed by use (not among those a turn may move to): no other model, which may cost more; a move to a
+    // plan's account still.
+    expect(choose('overloaded', { accounts: ['work'] })).toEqual([{ account: 'work', model: 'opus' }]);
+    expect(choose('overloaded', { current: { account: 'key', model: 'opus' }, accounts: ['', 'work'] })).toEqual([
+      { account: '', model: 'opus' },
+      { account: 'work', model: 'opus' },
+    ]);
+    // Accounts that cannot be told: nowhere.
+    expect(choose('overloaded', { accounts: [] })).toEqual([]);
   });
 
   it('never moves a member left on the default to that same model under its name', () => {
@@ -264,8 +281,15 @@ describe('fallbackChoices', () => {
       choose('overloaded', { provider: 'copilot', current: { account: '', model }, accounts: [''], models: () => copilot });
     expect(on('claude-sonnet-4.5')).toEqual([{ account: '', model: 'claude-haiku-4.5' }]);
     expect(on('gpt-5')).toEqual([]);
-    // A model that names no maker may move to any.
-    expect(on('auto').map((a) => a.model)).toEqual(['gpt-5', 'claude-sonnet-4.5', 'gemini-2.5-pro', 'claude-haiku-4.5']);
+    // A model that names no maker never moves to another model there: any might be another maker's, billed otherwise.
+    expect(on('auto')).toEqual([]);
+    // On a CLI of one maker, a model that does not say it moves within that CLI's models.
+    expect(choose('overloaded', { current: { account: '', model: 'best' }, accounts: [''] }).map((a) => a.model)).toEqual([
+      'sonnet',
+      'fable',
+      'opus',
+      'haiku',
+    ]);
     expect(
       [
         'opus',
@@ -286,7 +310,11 @@ describe('fallbackChoices', () => {
 
 describe('movableAccounts', () => {
   it('moves only to accounts not known to be signed out, never to one on an API key billed by use', () => {
-    const account = (id: string, loggedIn: boolean | null, usingStoredApiKey = false) => ({ id, auth: { loggedIn }, usingStoredApiKey });
+    const account = (id: string, loggedIn: boolean | null, usingStoredApiKey = false, method?: string) => ({
+      id,
+      auth: { loggedIn, ...(method ? { method } : {}) },
+      usingStoredApiKey,
+    });
     expect(
       movableAccounts(
         [
@@ -296,10 +324,23 @@ describe('movableAccounts', () => {
           account('key', true, true),
           account('env', true),
           account('keyOut', false, true),
+          // Codex signed in with a key through Settings (`codex login --with-api-key`), Claude Code on one.
+          account('codexKey', true, false, 'an API key - sk-proj-***'),
+          account('claudeKey', true, false, 'api_key'),
+          account('chatgpt', true, false, 'ChatGPT'),
         ],
         (id) => id === 'env',
       ),
-    ).toEqual(['', 'work']);
+    ).toEqual(['', 'work', 'chatgpt']);
+    expect(['an API key - sk-***', 'api_key', 'apiKey', 'console', 'ChatGPT', 'claude.ai', undefined].map(billedSignIn)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
   });
 });
 

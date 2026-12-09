@@ -12,6 +12,8 @@ export function attemptsOf(kind: RunErrorKind, retryLimit: number, switchLimit: 
   // The first attempt resumes the session of an earlier turn; a fresh one replaces it, once a turn.
   let resumed = true;
   let already = false;
+  // A retry failed in the session it runs in now (`turn()`'s `sessionRetried`).
+  let sessionRetried = false;
   let attempts = 1;
   for (;;) {
     if (freshSessionRetry(kind, resumed, false, already)) {
@@ -33,10 +35,11 @@ export function attemptsOf(kind: RunErrorKind, retryLimit: number, switchLimit: 
     });
     if (step === 'fail') return attempts;
     if (step === 'retry') {
-      if (freshSessionRetry(kind, resumed, false, already, retries >= 1)) {
+      if (freshSessionRetry(kind, resumed, false, already, sessionRetried)) {
         already = true;
         resumed = false;
-      }
+        sessionRetried = false;
+      } else if (resumed) sessionRetried = true;
       retries++;
     } else switches++;
     attempts++;

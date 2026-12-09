@@ -38,12 +38,12 @@ const CATALOG: ProviderModels = {
 };
 
 /** An orchestrator that knows the fake CLI's models and accounts, with retries and moves on (as by default). */
-function recovering(accounts: string[] = ['']): InstanceType<typeof Orchestrator> {
+function recovering(accounts: string[] | (() => Promise<string[]>) = ['']): InstanceType<typeof Orchestrator> {
   settings.setLimits({ turnRetries: 2, modelSwitches: 2 });
   const o = new Orchestrator(store, new Hub(), settings, {
     context: async () => ({ available: ['claude'], catalog: [], presets: store.listPresets() }),
     models: async () => CATALOG,
-    accounts: async () => accounts,
+    accounts: typeof accounts === 'function' ? accounts : async () => accounts,
   });
   o.retryWaitMs = () => 0;
   setOrchestrator(o);
@@ -254,6 +254,57 @@ describe('a turn whose model fails', () => {
     await finish(conv.id);
     expect(calls.map((c) => [c.sessionId, c.home === defaultHome])).toEqual([[undefined, true]]);
     expect(notices(agentMessages(conv).at(-1)!)).toEqual([]);
+
+    // Deleting a chat forgets where its members' turns went meanwhile.
+    const away = (o as unknown as { movedAway: Map<string, unknown> }).movedAway;
+    expect(away.size).toBe(1);
+    await o.deleteConversation(other.id);
+    expect(away.size).toBe(0);
+  });
+
+  it('ends a move to another account once the user changes the member, as the user guide says to', async () => {
+    const work = settings.addAccount('claude', 'Work');
+    const o = recovering(['', work]);
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [{ ...agents[0]!, model: 'opus' }];
+    await o.send(conv.id, 'first');
+    await finish(conv.id);
+    const defaultHome = calls[0]!.home;
+    fake.fail = () =>
+      calls.at(-1)!.home === defaultHome && calls.at(-1)!.model === 'opus'
+        ? new AgentRunError("You've hit your limit · resets 3pm")
+        : undefined;
+    await o.send(conv.id, 'second');
+    await finish(conv.id);
+    expect(calls.at(-1)!.home).not.toBe(defaultHome);
+    // Another model for the member, or another effort: its turns go back to its own account, on what the user chose.
+    conv.agents = [{ ...agents[0]!, model: 'sonnet' }];
+    calls.length = 0;
+    await withLang('en', () => o.send(conv.id, 'third'));
+    await finish(conv.id);
+    expect(calls.map((c) => [c.model, c.home === defaultHome])).toEqual([['sonnet', true]]);
+    expect(notices(agentMessages(conv).at(-1)!)).toEqual([]);
+  });
+
+  it('asks where it may move only once a move comes next, never while retries are left', async () => {
+    let asked = 0;
+    const o = recovering(async () => {
+      asked++;
+      return [''];
+    });
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [{ ...agents[0]!, model: 'opus' }];
+    let failures = 2;
+    fake.fail = () => (failures-- > 0 ? new AgentRunError('read ECONNRESET') : undefined);
+    await o.send(conv.id, 'first');
+    await finish(conv.id);
+    expect(calls).toHaveLength(3);
+    expect(asked).toBe(0);
+    // Every attempt failing: asked once the retries are used up, to move.
+    fake.fail = () => new AgentRunError('read ECONNRESET');
+    await o.send(conv.id, 'second');
+    await finish(conv.id);
+    expect(asked).toBeGreaterThan(0);
   });
 
   it('keeps its account once it said something, so a sign-in problem there fails the turn', async () => {
@@ -438,6 +489,10 @@ describe('a run Harness Relay stopping cut off', () => {
     await orchestrator.settled(10_000);
     const cut = agentMessages(conv).at(-1)!;
     expect(cut).toMatchObject({ agentName: 'Alice', status: 'aborted', interrupted: true });
+    // Clean only once every CLI is gone (`killAll()`, then `stoppedCleanly()`): a server that dies before is a crash.
+    expect(conv.resume).toMatchObject({ active: ['a'] });
+    expect(conv.resume!.clean).toBeUndefined();
+    orchestrator.stoppedCleanly();
     expect(conv.resume).toMatchObject({ active: ['a'], clean: true });
 
     fake.gates = {};
@@ -550,6 +605,36 @@ describe('a run Harness Relay stopping cut off', () => {
       ['Bob', 'session-Bob'],
     ]);
     for (const c of calls) expect(c.prompt).not.toContain(CUT_OFF_NOTE);
+  });
+
+  it('starts nothing while Harness Relay is shutting down again, the record kept as it was', async () => {
+    const conv = conversation({ mode: 'roundtable' });
+    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }] }));
+    calls.length = 0;
+    const next = restart();
+    next.stopAll();
+    await next.resumeInterrupted();
+    const after = new Store(db).get(conv.id)!;
+    expect(after.resume).toMatchObject({ active: ['a'], resumes: 0 });
+    expect(
+      after.messages
+        .filter((m) => m.author.kind === 'system')
+        .map(textOf)
+        .filter((n) => n.includes('Harness Relay')),
+    ).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('drops the record of a conversation taken for something else meanwhile, so that no later start carries it on', async () => {
+    const conv = conversation({ mode: 'roundtable' });
+    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }] }));
+    calls.length = 0;
+    const next = restart();
+    // A request about to change it (or a command holding its folder): no run of its own.
+    (next as unknown as { reserved: Map<string, Promise<void>> }).reserved.set(conv.id, new Promise(() => {}));
+    await next.resumeInterrupted();
+    expect(new Store(db).get(conv.id)!.resume).toBeUndefined();
+    expect(calls).toEqual([]);
   });
 
   it('leaves a run started meanwhile alone, keeping the record until that run ends', async () => {

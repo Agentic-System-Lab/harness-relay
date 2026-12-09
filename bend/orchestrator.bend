@@ -444,6 +444,18 @@ def fresh_for(k: ErrorKind, retried_before: Bool) -> Bool:
     case KOther{}:
       True{}
 
+# Whether a failing turn may move to another model of the account it ran on (`fallbackChoices()`): never from a model
+# on one of the user's model connections (each request paid for), only on an account a turn may move to (never one
+# billed by use, where another model may cost more), only for a model named (a default not named could be the same
+# model), and never from a model of no known maker on a CLI that runs several makers' (`MULTI_MAKER_CLIS`).
+def moves_models(on_connection: Bool, movable: Bool, named: Bool, maker_known: Bool, multi_maker: Bool) -> Bool:
+  Bool.and(Bool.not(on_connection), Bool.and(movable, Bool.and(named, Bool.or(maker_known, Bool.not(multi_maker)))))
+
+# Whether it may move to another account: never from a model connection, where another account changes nothing, and
+# only to one a turn may move to (`movableAccounts()`: never signed out nor billed by use).
+def moves_to_account(on_connection: Bool, target_movable: Bool) -> Bool:
+  Bool.and(Bool.not(on_connection), target_movable)
+
 # Whether a failed attempt is tried once more in a fresh session (`freshSessionRetry()`): on a resumed session that
 # may be what fails, only when the member said nothing yet, once a turn, for the kinds `fresh_for` names.
 def fresh_session_retry(k: ErrorKind, resumed: Bool, said: Bool, already: Bool, retried_before: Bool) -> Bool:

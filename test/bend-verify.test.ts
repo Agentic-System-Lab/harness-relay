@@ -62,6 +62,7 @@ import { validLabs } from '../src/server/validate';
 import { scheduleSkillsDesign } from '../src/shared/skills';
 import {
   RETRIED_KINDS,
+  fallbackChoices,
   freshSessionRetry,
   recoveryStep,
   resumesAfterRestart,
@@ -1155,6 +1156,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           let tries = { retries: 0, switches: 0 };
           let resumed = true;
           let already = false;
+          let sessionRetried = false;
           let attempts = 1;
           for (;;) {
             if (orchMod.fresh_session_retry!({ $: kindTag[kind] }, resumed, false, already, false)) {
@@ -1179,9 +1181,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             ).$;
             expect(next).toBe(stepTag[recoveryStep(i)]);
             if (next === 'StepFail') break;
-            if (next === 'StepRetry' && orchMod.fresh_session_retry!({ $: kindTag[kind] }, resumed, false, already, tries.retries >= 1)) {
-              already = true;
-              resumed = false;
+            if (next === 'StepRetry') {
+              if (orchMod.fresh_session_retry!({ $: kindTag[kind] }, resumed, false, already, sessionRetried)) {
+                already = true;
+                resumed = false;
+                sessionRetried = false;
+              } else if (resumed) sessionRetried = true;
             }
             const after = orchMod.tries_after!({ $: next }, tries.retries, tries.switches);
             tries = { retries: Number(orchMod.retries_of!(after)), switches: Number(orchMod.switches_of!(after)) };
@@ -1190,6 +1195,34 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(attempts, `${kind} ${retryLimit} ${switchLimit}`).toBeLessThanOrEqual(2 + retryLimit + switchLimit);
           expect(attempts, `${kind} ${retryLimit} ${switchLimit}`).toBe(attemptsOf(kind, retryLimit, switchLimit));
         }
+    // Where a failing turn may move, against `fallbackChoices()`: another model of its account, another account.
+    for (const onConnection of bools)
+      for (const movable of bools)
+        for (const named of bools)
+          for (const makerKnown of bools)
+            for (const multiMaker of bools)
+              for (const targetMovable of bools) {
+                const model = !named ? undefined : makerKnown ? 'opus' : multiMaker ? 'auto' : 'best';
+                const choices = fallbackChoices({
+                  provider: multiMaker ? 'copilot' : 'claude',
+                  kind: 'overloaded',
+                  current: { account: '', model },
+                  accounts: [...(movable ? [''] : []), ...(targetMovable ? ['work'] : [])],
+                  // No default named: a member on the default runs a model the catalog does not name.
+                  models: () => ({ ids: ['opus', 'sonnet', 'best', 'auto'] }),
+                  placeOf: () => (onConnection ? 'lab' : ''),
+                  passedOver: new Set(),
+                });
+                const at = JSON.stringify({ onConnection, movable, named, makerKnown, multiMaker, targetMovable });
+                expect(
+                  choices.some((a) => a.account === ''),
+                  at,
+                ).toBe(orchMod.moves_models!(onConnection, movable, named, makerKnown, multiMaker));
+                expect(
+                  choices.some((a) => a.account === 'work'),
+                  at,
+                ).toBe(orchMod.moves_to_account!(onConnection, targetMovable));
+              }
     // The laws' counts at or past a limit: the limit and that many more.
     for (let n = 0; n <= 4; n++) for (let d = 0; d <= 4; d++) expect(Number(orchMod.past_limit!(n, d))).toBe(n + d);
     for (let resumes = 0; resumes <= 6; resumes++)

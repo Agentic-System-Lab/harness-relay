@@ -19,10 +19,12 @@ export const SWITCHED_KINDS: readonly RunErrorKind[] = ['connection', 'overloade
 
 /**
  * An HTTP status in an error's text, never a number of a path, a version or a stack trace's line (`cli.js:429:17`,
- * `1.401.2`, `index.js:401`): not after a word character, a colon, a dot, a slash or a hyphen, nor before a word
- * character, a slash, a hyphen, or a colon or dot followed by a digit.
+ * `1.401.2`, `index.js:401`): not after a word character, a colon, a dot, a slash or a hyphen (but a JSON field's
+ * own, `"code":429` or `"status": 529`), nor before a word character, a slash, a hyphen, or a colon or dot followed by
+ * a digit.
  */
-const status = (codes: string) => `(?<![\\w:./-])(?:${codes})(?![\\w/-]|[:.]\\d)`;
+const status = (codes: string) =>
+  `(?:(?<![\\w:./-])|(?<="(?:code|status|statusCode|status_code|http_status)": ?))(?:${codes})(?![\\w/-]|[:.]\\d)`;
 
 /**
  * What an error's text says it was, most specific first: a sign-in, a plan's usage limit (OpenAI's
@@ -155,6 +157,12 @@ export function modelMaker(id: string | undefined): string | undefined {
 }
 
 /**
+ * The CLIs whose catalog holds several makers' models: a model that does not say its maker is never moved from there
+ * (`fallbackChoices()`), as any other might be another maker's, billed otherwise (Cursor's `auto`, a model of its own).
+ */
+export const MULTI_MAKER_CLIS: readonly string[] = ['copilot', 'cursor'];
+
+/**
  * The model that ran, named: a member left on the default ran its account's default model (`models().defaultModel`),
  * which a move, the turn's notices and the models passed over name as such.
  */
@@ -163,15 +171,18 @@ export function effectiveAssignment(a: Assignment, models: AccountModels | undef
 }
 
 /**
- * Where a turn may move when its model keeps failing, in order: never to another CLI, never to a model that runs
- * somewhere else than the one that failed (`placeOf`: the user's own endpoint, an open agent's backend, or the CLI's
- * own service), never to one tried this turn or passed over now (`passedOver`), never to the model that failed under
- * another name (the default, named: `effectiveAssignment()`). Another model only of the same maker when the one that
- * failed names its maker (`modelMaker()`: an alias that does not, such as Cursor's `auto`, may run any maker's, so it is
- * left out too); another account only among `accounts`, which `movableAccounts()` gives. A sign-in
- * problem moves to the same model on another account only; a plan's limit tries the same model on another account
- * first, then the account's other models; an unavailable model, the service or the connection tries the account's
- * other models first (its default, then as its CLI lists them), then the same model on another account.
+ * Where a turn may move when its model keeps failing, in order: never to another CLI, never to one tried this turn or
+ * passed over now (`passedOver`), never to the model that failed under another name (the default, named:
+ * `effectiveAssignment()`). Nowhere from a model on one of the user's model connections (`placeOf`: their own
+ * endpoint, an open agent's backend), where each request is paid for and another account changes nothing. Another
+ * account only among `accounts`, which `movableAccounts()` gives: never one billed by use. Another model only where
+ * the account that failed is one of those (not billed by use, which a pricier model would cost: `accounts` leaves it
+ * out), the model that failed is named (a member on a default its catalog does not name could be moved onto the same
+ * model) and of the same maker (`modelMaker()`), never from a model that does not say its maker on a CLI that runs
+ * several makers' (`MULTI_MAKER_CLIS`). A sign-in problem moves to the same model on another account only; a plan's
+ * limit tries the same model on another account first, then the account's other models; an unavailable model, the
+ * service or the connection tries the account's other models first (its default, then as its CLI lists them), then
+ * the same model on another account.
  */
 export function fallbackChoices(input: {
   provider: string;
@@ -188,13 +199,17 @@ export function fallbackChoices(input: {
   if (!SWITCHED_KINDS.includes(kind)) return [];
   const own = models(input.current.account);
   const current = effectiveAssignment(input.current, own);
-  const place = placeOf(current.model);
+  if (placeOf(current.model) !== '') return [];
   const maker = modelMaker(current.model);
-  const ok = (a: Assignment) => !passedOver.has(assignmentKey(provider, a)) && placeOf(a.model) === place;
+  const ok = (a: Assignment) => !passedOver.has(assignmentKey(provider, a)) && placeOf(a.model) === '';
   const otherAccounts: Assignment[] = accounts.filter((id) => id !== current.account).map((account) => ({ account, model: current.model }));
-  const otherModels: Assignment[] = [...new Set([own?.defaultModel, ...(own?.ids ?? [])])]
-    .filter((id): id is string => Boolean(id) && id !== current.model && (!maker || modelMaker(id) === maker))
-    .map((model) => ({ account: current.account, model }));
+  const modelsMove =
+    accounts.includes(current.account) && Boolean(current.model) && (maker !== undefined || !MULTI_MAKER_CLIS.includes(provider));
+  const otherModels: Assignment[] = modelsMove
+    ? [...new Set([own?.defaultModel, ...(own?.ids ?? [])])]
+        .filter((id): id is string => Boolean(id) && id !== current.model && (!maker || modelMaker(id) === maker))
+        .map((model) => ({ account: current.account, model }))
+    : [];
   const order =
     kind === 'auth'
       ? otherAccounts
@@ -279,15 +294,26 @@ export const BILLED_BY_USE_ENV: Partial<Record<Provider, readonly string[]>> = {
 };
 
 /**
- * The accounts a turn may move to: those not known to be signed out, and never one that runs on an API key its
- * provider may bill by use (`billed`: a key stored in Harness Relay or given in its environment), which a plan's
- * limit would otherwise move a turn onto without the user's word. The default account ('') first, as Settings lists them.
+ * Whether a CLI says it is signed in with an API key, which its provider bills by use: Codex's `codex login status`
+ * ("Logged in using an API key"), Claude Code's `authMethod` (`api_key`, or a Console account's).
+ */
+export function billedSignIn(method: string | undefined): boolean {
+  return Boolean(method && /api[ _-]?key|console/i.test(method));
+}
+
+/**
+ * The accounts a turn may move to, and move between models on: those not known to be signed out, and never one that
+ * runs on an API key its provider may bill by use (a key stored in Harness Relay, one given in its environment:
+ * `billed`, or its own sign-in with one: `billedSignIn()`), which a plan's limit would otherwise move a turn onto
+ * without the user's word. The default account ('') first, as Settings lists them.
  */
 export function movableAccounts(
-  accounts: readonly { id: string; auth: { loggedIn: boolean | null }; usingStoredApiKey: boolean }[],
+  accounts: readonly { id: string; auth: { loggedIn: boolean | null; method?: string }; usingStoredApiKey: boolean }[],
   billed: (id: string) => boolean,
 ): string[] {
-  return accounts.filter((a) => a.auth.loggedIn !== false && !a.usingStoredApiKey && !billed(a.id)).map((a) => a.id);
+  return accounts
+    .filter((a) => a.auth.loggedIn !== false && !a.usingStoredApiKey && !billedSignIn(a.auth.method) && !billed(a.id))
+    .map((a) => a.id);
 }
 
 /** Whether a run cut off when Harness Relay stopped carries on by itself: while restarts are left. */

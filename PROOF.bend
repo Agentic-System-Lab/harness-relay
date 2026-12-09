@@ -1084,6 +1084,43 @@ def Laws.recovery_switch_never_gives_retries_back(r, w):
 def Laws.recovery_switch_counts_one_switch(r, w):
   {==}
 
+def Laws.recovery_never_moves_off_a_model_connection(m, n, k, mm, t):
+  {==}
+
+def Laws.recovery_never_changes_model_on_a_billed_account(c, n, k, mm):
+  match c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.recovery_never_moves_to_a_billed_account(c):
+  match c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.recovery_never_changes_a_model_of_no_known_maker_on_a_cli_of_several(c, m, n):
+  match c m n:
+    case True{} _ _:
+      {==}
+    case False{} False{} _:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+
+def Laws.recovery_never_changes_a_model_it_cannot_name(c, m, k, mm):
+  match c m:
+    case True{} _:
+      {==}
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+
 def Laws.fresh_session_retry_once_a_turn(k, r, s, b):
   match r s:
     case False{} _:

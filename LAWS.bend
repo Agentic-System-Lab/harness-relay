@@ -776,6 +776,40 @@ law recovery_switch_counts_one_switch:
   for w: Nat
   {Orch.switches_of(Orch.tries_after(Orch.StepSwitch{}, r, w)) == 1n+w : Nat}
 
+# A failing turn never moves off one of the user's model connections, never changes model on an account billed by
+# use, never moves onto such an account, and never changes a model of no known maker on a CLI of several makers.
+law recovery_never_moves_off_a_model_connection:
+  for m: Bool
+  for n: Bool
+  for k: Bool
+  for mm: Bool
+  for t: Bool
+  {Bool.or(Orch.moves_models(True{}, m, n, k, mm), Orch.moves_to_account(True{}, t)) == False{} : Bool}
+
+law recovery_never_changes_model_on_a_billed_account:
+  for c: Bool
+  for n: Bool
+  for k: Bool
+  for mm: Bool
+  {Orch.moves_models(c, False{}, n, k, mm) == False{} : Bool}
+
+law recovery_never_moves_to_a_billed_account:
+  for c: Bool
+  {Orch.moves_to_account(c, False{}) == False{} : Bool}
+
+law recovery_never_changes_a_model_of_no_known_maker_on_a_cli_of_several:
+  for c: Bool
+  for m: Bool
+  for n: Bool
+  {Orch.moves_models(c, m, n, False{}, True{}) == False{} : Bool}
+
+law recovery_never_changes_a_model_it_cannot_name:
+  for c: Bool
+  for m: Bool
+  for k: Bool
+  for mm: Bool
+  {Orch.moves_models(c, m, False{}, k, mm) == False{} : Bool}
+
 law fresh_session_retry_once_a_turn:
   for k: Orch.ErrorKind
   for r: Bool

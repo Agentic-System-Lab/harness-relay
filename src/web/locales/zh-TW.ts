@@ -589,10 +589,14 @@ export const zhTW = {
     toEnd: '捲到最新的訊息',
     teamStatus: '團隊進度',
     stillWorking: '還在處理，可以先去做別的。',
-    memberState: { wait: '等待中', work: '正在工作…', done: '已完成', error: '沒能完成。', stopped: '已停止' } as Record<
-      'wait' | 'work' | 'done' | 'error' | 'stopped',
-      string
-    >,
+    memberState: {
+      wait: '等待中',
+      work: '正在工作…',
+      done: '已完成',
+      error: '沒能完成。',
+      stopped: '已停止',
+      interrupted: '被中斷',
+    } as Record<'wait' | 'work' | 'done' | 'error' | 'stopped' | 'interrupted', string>,
     placeholder: '傳訊息給團隊…',
     placeholderRelay: (name: string) => `傳訊息給團隊（預設由 @${name} 先接）`,
     placeholderAuto: '提出你的問題，首席成員會先為它組隊…',

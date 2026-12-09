@@ -7,7 +7,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { Conversation, ConversationSettings } from '../src/shared/types';
-import { agentMessages, calls, conversation, db, fake, finish, orchestrator, Store, textOf } from './orchestrator-harness';
+import { AgentRunError } from '../src/server/agents/types';
+import { agentMessages, calls, conversation, db, fake, finish, orchestrator, settings, Store, textOf } from './orchestrator-harness';
 
 /** The chat as a list: what the user said (with whose turn it went into), who replied, and notes. */
 const said = (conv: Conversation) =>
@@ -50,6 +51,31 @@ describe('steering', () => {
     await finish(conv.id);
     expect(calls[0]!.steered).toBeUndefined();
     expect(said(conv)).toEqual(['question', '@Alice', 'also check the tests', '@Bob']);
+  });
+
+  it('counts what went into a turn that failed after its member said something as given, when it carries on in its session', async () => {
+    settings.setLimits({ turnRetries: 1 });
+    orchestrator.retryWaitMs = () => 0;
+    fake.steer = new Set(['Alice']);
+    const conv = steering({ mode: 'roundtable' });
+    conv.agents = [conv.agents[0]!];
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    calls.length = 0;
+    const alice = hold('Alice');
+    fake.inTurn = async (_name, run) => run.onEvent({ type: 'text', text: 'Half of it.' });
+    let failures = 1;
+    fake.fail = () => (failures-- > 0 ? new AgentRunError('read ECONNRESET') : undefined);
+    await orchestrator.send(conv.id, 'question');
+    await speaking('Alice');
+    expect(await orchestrator.send(conv.id, 'also check the tests')).toEqual({ queued: false });
+    alice();
+    await finish(conv.id);
+    // The first attempt took it, then failed; the second carries on in the same session, which has it already.
+    expect(calls.map((c) => c.sessionId)).toEqual(['session-Alice', 'session-Alice']);
+    expect(calls[0]!.steered).toHaveLength(1);
+    expect(calls[1]!.prompt).not.toContain(userBlock('also check the tests'));
+    expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'done' });
   });
 
   it('in roundtable mode goes into the speaking member’s turn, which counts it as seen', async () => {

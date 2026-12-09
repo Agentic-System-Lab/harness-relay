@@ -496,6 +496,8 @@ function folderLabels(roots: string[]): Map<string, string> {
 /** A member's turn moved to another account of its CLI (`Orchestrator.movedAway`). */
 interface Away {
   provider: Provider;
+  /** The member's own model and effort as it is set: a change to either ends the move. */
+  member: { model?: string; effort?: string };
   /** The member's own account and the model of it that failed (named, `effectiveAssignment()`): passed over. */
   from: Assignment;
   /** Where the turn went on, and with what effort. */
@@ -1373,6 +1375,8 @@ export class Orchestrator {
    * there while its own account's model is passed over, in the session they have there, rather than a fresh one each.
    */
   private movedAway = new Map<string, Away>();
+  /** The conversations whose run `stopAll()` stopped: marked clean once their CLIs are gone (`stoppedCleanly()`). */
+  private stoppedRuns = new Set<string>();
   /** How long before a failed turn's retry `n` (`retryDelayMs()`); the tests shorten it. */
   retryWaitMs: (n: number) => number = turnRetryDelayMs;
   /**
@@ -1654,6 +1658,22 @@ export class Orchestrator {
     );
   }
 
+  /**
+   * Shutting down, once every CLI process is gone (`killAll()`): a run whose team was taking turns carries on once the
+   * server starts again, its members resuming their sessions (`RunResume.clean`), as no CLI of theirs is left running.
+   * A server that never gets this far leaves them unmarked, and the next start gives them fresh sessions.
+   */
+  stoppedCleanly(): void {
+    for (const id of this.stoppedRuns) {
+      const conv = this.store.get(id);
+      if (conv?.resume && !conv.resume.clean) {
+        conv.resume = { ...conv.resume, clean: true };
+        this.store.saveResume(id, conv.resume);
+      }
+    }
+    this.stoppedRuns.clear();
+  }
+
   /** Running, or reserved by a request that will change it. */
   private isBusy(id: string): boolean {
     // A fixed command, or an interactive command in the working directory, holding the folder (`folderHolds`):
@@ -1723,6 +1743,8 @@ export class Orchestrator {
       }
       await this.grouper.cancel(convId);
       this.told.delete(convId);
+      // Where its members' turns went on meanwhile (`movedAway`), by conversation and member.
+      for (const key of this.movedAway.keys()) if ((JSON.parse(key) as string[])[0] === convId) this.movedAway.delete(key);
       // Stop every one first, then wait: one slow to end must not keep the others going.
       const revisions = [...(this.revisions.get(convId) ?? [])];
       for (const r of revisions) r.abort.abort();
@@ -6603,15 +6625,7 @@ export class Orchestrator {
   /** Shutting down: stop every run, and refuse new runs, applies and settings changes. */
   stopAll(): void {
     this.closing = true;
-    // A run whose team was taking turns carries on once the server starts again; stopped this way, no CLI of its
-    // is left running, so its members resume their sessions (`RunResume.clean`).
-    for (const id of this.runs.keys()) {
-      const conv = this.store.get(id);
-      if (conv?.resume && !conv.resume.clean) {
-        conv.resume = { ...conv.resume, clean: true };
-        this.store.saveResume(id, conv.resume);
-      }
-    }
+    for (const id of this.runs.keys()) this.stoppedRuns.add(id);
     for (const r of this.runs.values()) r.abort.abort();
     for (const c of this.checking.values()) c.abort();
     for (const set of this.revisions.values()) for (const r of set) r.abort.abort();
@@ -9324,12 +9338,20 @@ export class Orchestrator {
 
   /** Carries one run on after a restart, in the language it was asked in (`resumeInterrupted()`). */
   private async resumeOne(id: string): Promise<void> {
+    // Harness Relay stopping again: the record stays, uncounted, for the next start.
+    if (this.closing) return;
     const conv = this.store.get(id);
     const record = conv?.resume;
     if (!conv || !record) return;
     // A run started meanwhile (the user's message, an automation): it is the conversation's now, and its own
     // checkpoints replace this one, which its end clears.
-    if (this.isBusy(id)) return;
+    if (this.runs.has(id)) return;
+    // Taken for something else meanwhile (a request about to change it, a command holding its folder): the user moved
+    // on, so the run is not carried on, now or at a later start; a run that request starts keeps its own record.
+    if (this.isBusy(id)) {
+      this.clearCheckpoint(conv);
+      return;
+    }
     const limit = this.settings.limits().restartResumes;
     const restart = this.restartSchedule(conv, record);
     // Nobody left to speak, or a member asked the user meanwhile (the answer goes on from there): nothing to carry on.
@@ -9375,14 +9397,17 @@ export class Orchestrator {
     }
   }
 
-  /** A CLI's accounts a turn may move to (the signed-in ones, when that can be had), the default one first. */
+  /**
+   * A CLI's accounts a turn may move to and between models on (`movableAccounts()`), the default one first; none when
+   * that cannot be told, as any of them might be billed by use: the turn is then only tried again.
+   */
   private async accountsOf(p: Provider): Promise<string[]> {
     try {
       if (this.planner.accounts) return await this.planner.accounts(p);
     } catch {
-      // Below: every account set up, which a move tries one by one.
+      // Below: none.
     }
-    return ['', ...this.settings.accountIds(p)];
+    return [];
   }
 
   /**
@@ -9402,7 +9427,8 @@ export class Orchestrator {
 
   /**
    * Where a member's turn starts that moved to another account a moment ago (`movedAway`): there, while moves are on,
-   * its CLI and own account are the same and that account's model is still passed over; else at home, forgotten.
+   * its CLI, own account, model and effort are the same (the user changing them ends it) and that account's model is
+   * still passed over; else at home, forgotten.
    */
   private awayFrom(convId: string, agent: AgentConfig, ownAccount: string): Away | undefined {
     const key = JSON.stringify([convId, agent.id]);
@@ -9412,6 +9438,8 @@ export class Orchestrator {
     if (
       away.provider === agent.provider &&
       away.from.account === ownAccount &&
+      (away.member.model ?? '') === (agent.model ?? '') &&
+      (away.member.effort ?? '') === (agent.effort ?? '') &&
       this.settings.limits().modelSwitches > 0 &&
       cooling &&
       cooling.until > this.clock()
@@ -10108,8 +10136,9 @@ export class Orchestrator {
       // signed in themselves get an access token each, good for a while yet; one whose sign-in needs
       // renewing is left out, with a note the agent (its briefing) and the user (the reply) see.
       const tools = await this.settings.mcpOAuth.forTurn(this.settings.tools.forAgent(agent));
-      /** Said in the reply once: an attempt after one that failed does not say it again. */
-      const told = (text: string) => msg.parts.some((p) => p.type === 'notice' && p.text === text);
+      /** Said in the reply by an attempt before this one, which failed: not said again (this attempt's own may repeat). */
+      const earlier = new Set(msg.parts.flatMap((p) => (p.type === 'notice' ? [p.text] : [])));
+      const told = (text: string) => earlier.has(text);
       const leftOut = repair === undefined ? (tools.leftOut ?? []).filter((l) => !told(l.note)) : [];
       if (leftOut.length) {
         for (const l of leftOut) msg.parts.push({ type: 'notice', text: l.note });
@@ -10369,6 +10398,8 @@ export class Orchestrator {
       });
     /** The member's own account and model, as the move away from it named them: what its next turns come back to. */
     let ownModel: Assignment | undefined = away?.from;
+    /** A retry failed in the session the turn runs in now (a new one, after a move to another account or a fresh one, has none). */
+    let sessionRetried = false;
     /**
      * The turn goes on with another model, or the same on another account: a session is kept in the account's home,
      * so another account starts a new one (the whole history from Harness Relay's own record). An effort the new
@@ -10378,6 +10409,7 @@ export class Orchestrator {
     const moveTo = async (from: Assignment, next: Assignment, catalog: ProviderModels | undefined, kind: RunErrorKind) => {
       if (next.account !== account) {
         account = next.account;
+        sessionRetried = false;
         state.sessionId = undefined;
         state.seen = [];
         if (account) state.account = account;
@@ -10394,6 +10426,7 @@ export class Orchestrator {
       else
         this.movedAway.set(key, {
           provider: agent.provider,
+          member: { model: agent.model, effort: agent.effort },
           from: ownModel,
           to: next,
           ...(effortChoice ? { effort: effortChoice } : {}),
@@ -10464,6 +10497,7 @@ export class Orchestrator {
             console.warn(`[orchestrator] resume failed for @${agent.name}, retrying fresh:`, (err as Error).message);
             kept = { sessionId: state.sessionId, seen: state.seen, account };
             fresh = true;
+            sessionRetried = false;
             recovery = undefined;
             continue;
           }
@@ -10472,21 +10506,23 @@ export class Orchestrator {
           // The model's connection, the service or a limit: tried again on the same model, or moved to another
           // (`recoveryStep()`), within the live limits; once the member said something, only where its session goes on.
           const { current, catalog } = await effectiveOf({ account, model: ranModel });
+          const stepOf = (hasFallback: boolean) =>
+            recoveryStep({
+              kind,
+              aborted: false,
+              said,
+              canContinue: Boolean(state.sessionId),
+              retries,
+              retryLimit: limits.turnRetries,
+              switches,
+              switchLimit: limits.modelSwitches,
+              hasFallback,
+            });
+          // Where it may move is asked (its CLI's accounts) only when a move is what comes next: not while retries are left.
+          let step = stepOf(true);
           const choices =
-            SWITCHED_KINDS.includes(kind) && switches < limits.modelSwitches
-              ? (await fallbacksFor(kind, current, catalog)).filter((a) => !said || a.account === account)
-              : [];
-          const step = recoveryStep({
-            kind,
-            aborted: false,
-            said,
-            canContinue: Boolean(state.sessionId),
-            retries,
-            retryLimit: limits.turnRetries,
-            switches,
-            switchLimit: limits.modelSwitches,
-            hasFallback: choices.length > 0,
-          });
+            step === 'switch' ? (await fallbacksFor(kind, current, catalog)).filter((a) => !said || a.account === account) : [];
+          if (step === 'switch' && !choices.length) step = stepOf(false);
           if (step === 'fail') {
             // Passed over for a while once the turn could not get past it: not for a failure of a kind a retry might
             // have helped, while retries were left (the turn failed for another reason: it said something, say).
@@ -10502,10 +10538,11 @@ export class Orchestrator {
           if (step === 'retry') {
             // The same failure again in the session it resumed: the session may be what fails, so this retry starts a
             // fresh one (with the whole chat), once a turn, the old one kept should it fail too.
-            if (freshSessionRetry(kind, resumed, said, Boolean(kept), retries >= 1)) {
+            if (freshSessionRetry(kind, resumed, said, Boolean(kept), sessionRetried)) {
               kept = { sessionId: state.sessionId, seen: state.seen, account };
               fresh = true;
-            }
+              sessionRetried = false;
+            } else if (resumed) sessionRetried = true;
             retries++;
             const wait = this.retryWaitMs(retries);
             recoveryNotice(t().turnRetrying(why, Math.round(wait / 1000), retries, limits.turnRetries));
@@ -10521,7 +10558,8 @@ export class Orchestrator {
           // What it said stays: it carries on in its session, which has what it was given, rather than start over.
           // What it said nothing about is sent again in the same session, which it is told may hold it already.
           if (said) {
-            state.seen = deliveredSeen;
+            // Its session holds what the failed attempt was given, and what the user steered into it.
+            state.seen = [...deliveredSeen, ...steered.filter((id) => !deliveredSeen.includes(id))];
             recovery = { carryOn: kind };
           } else if (!fresh && state.sessionId) recovery = { resent: true };
         }
