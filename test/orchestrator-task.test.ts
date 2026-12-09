@@ -622,15 +622,21 @@ describe('a project’s folder in team runs', () => {
     expect(existsSync(join(own.path, 'Alice.txt'))).toBe(true);
     expect(existsSync(join(root, 'Alice.txt'))).toBe(false);
     const theirs = join(process.env.RELAY_DATA_DIR!, 'worktrees', page.id);
+    const kept = store.getGroup(g)!.task!.root!;
     if (process.platform === 'win32') {
-      // None on Windows, as the runs' other protected paths: no sandbox there reads them.
+      // None on Windows, as the runs' other protected paths: no sandbox there reads them. Nor is the project's
+      // folder read without asking there, where nothing would keep its secret files from Claude Code's Read tool.
       expect(turn.protectedPaths).toBeUndefined();
+      expect(turn.readDirs ?? []).not.toContain(kept);
     } else {
       expect(turn.protectedPaths).toEqual(expect.arrayContaining([theirs, join(root, '.env'), join(root, '.git'), repoStore(root)]));
       expect(turn.protectedPaths!.some((p) => own.path.startsWith(p))).toBe(false);
+      // The project's folder is read without asking, its secret files and git folder still kept from the run.
+      expect(turn.readDirs).toContain(kept);
     }
-    expect(turn.prompt).toContain(`Files: the project's folder is "${root}"`);
+    expect(turn.prompt).toContain(`Files: the project's folder is "${root}"; you may read it, but never write in it.`);
     expect(turn.prompt).toContain("It is this chat's working directory, but your team works in its own git worktree of it");
+    expect(turn.prompt).toContain('so read what the project holds there, in your worktree, rather than in the project');
     expect(turn.systemPrompt).toContain("This chat is one of a project's chats, which never write in the project's folder");
     // Its working directory stays the project's folder: nor changed, nor joined by another.
     await expect(withLang('en', () => orchestrator.applyAgentWork(rules.id, TEAM_WORKTREE))).rejects.toMatchObject({ status: 409 });
@@ -752,6 +758,8 @@ describe('a project’s folder in team runs', () => {
       }
       const run = calls.filter((c) => c.name === 'Alice').at(-1)!;
       expect(run.protectedPaths).toContain(root);
+      // Kept whole, it is never also given to read: a deny rule and an allow rule for the same folder.
+      expect(run.readDirs ?? []).not.toContain(store.getGroup(g)!.task!.root!);
       expect(run.protectedPaths).not.toContain(join(root, 'a'));
       expect(
         agentMessages(store.get(chat.id)!)

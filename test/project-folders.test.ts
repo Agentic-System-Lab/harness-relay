@@ -13,6 +13,7 @@ import { withLang } from '../src/server/i18n';
 import {
   copyChatFiles,
   projectHead,
+  projectReadDirs,
   projectRoot,
   secretFile,
   secretFilesIn,
@@ -256,6 +257,29 @@ describe('a project’s folder', () => {
 function covered(scan: SecretScan): string[] {
   return coverPaths(root, secretScanPaths(scan), protectedPathsMax().secrets).paths;
 }
+
+describe('the project’s folder to read', () => {
+  it('is read only once its run is told what to keep from it, and never while that keeps it whole', () => {
+    const root = join(tmpdir(), 'relay-read', 'game');
+    const others = join(tmpdir(), 'relay-read-data', 'worktrees', 'c2');
+    // Its secret files and git folder kept from the run (their deny rules win): the folder itself is read.
+    expect(projectReadDirs(root, [others, join(root, '.env'), join(root, '.git')])).toEqual([root]);
+    expect(projectReadDirs(join(root, '.'), [])).toEqual([root]);
+    // Nothing told to keep (full access, or Windows), or no folder: none.
+    expect(projectReadDirs(root, undefined)).toEqual([]);
+    expect(projectReadDirs(undefined, [others])).toEqual([]);
+    // The folder kept whole, or a folder above it: never also given to read.
+    expect(projectReadDirs(root, [others, root])).toEqual([]);
+    expect(projectReadDirs(root, [join(root, '..')])).toEqual([]);
+    expect(projectReadDirs(root, [`${root}${sep}`])).toEqual([]);
+    // A sibling whose name starts the same holds nothing of it.
+    expect(projectReadDirs(root, [`${root}-old`])).toEqual([root]);
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      // Where names fold case, the folder kept whole under another case is the same folder.
+      expect(projectReadDirs(root, [root.toUpperCase()])).toEqual([]);
+    }
+  });
+});
 
 describe('names', () => {
   it('knows a secret file by its name, narrower than every dotfile', () => {

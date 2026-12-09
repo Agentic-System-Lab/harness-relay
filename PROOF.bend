@@ -88,6 +88,29 @@ def Laws.suggested_never_authorizes():
 def Laws.agent_task_wake_never_authorizes():
   {==}
 
+def Laws.message_words_follow_origin(o):
+  match o:
+    case Perm.OriginHuman{}:
+      {==}
+    case Perm.OriginScheduled{}:
+      {==}
+    case Perm.OriginJobWake{}:
+      {==}
+    case Perm.OriginAutoFix{}:
+      {==}
+    case Perm.OriginAgentTaskWake{}:
+      {==}
+    case Perm.OriginUserTaskWake{}:
+      {==}
+    case Perm.OriginSuggested{}:
+      {==}
+
+def Laws.project_goal_reads_as_user():
+  {==}
+
+def Laws.suggested_words_never_authorize():
+  {==}
+
 def Laws.user_task_wake_never_authorizes():
   {==}
 
@@ -296,6 +319,34 @@ def Laws.plain_group_drops_depends(a, b):
 
 def Laws.project_chat_never_writes_root():
   {==}
+
+def Laws.lead_never_writes_project_goal():
+  {==}
+
+def Laws.agent_reply_never_writes_project_goal():
+  {==}
+
+def Laws.project_folder_unreadable_unprotected(r, w):
+  match r w:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_folder_unreadable_when_kept_whole(r, p):
+  match r p:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
 
 def Laws.project_chat_cwd_fixed(extra):
   match extra:

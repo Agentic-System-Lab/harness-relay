@@ -272,6 +272,32 @@ describe('Approve for me', () => {
     expect(approverCalls()[0]!.prompt).toContain(`The working directory is ${where}.`);
   });
 
+  it("reads the project's goal as the user's words in a project's chat, also one the lead member opened, and no other chat's", async () => {
+    store.createGroup({ id: 'pg', name: 'Plan editing' });
+    store.setTaskGroup('pg', true, 'Let me adjust the lead’s plan by hand');
+    const conv = solo();
+    store.moveToGroup(conv.id, 'pg');
+    // The opening a plan's start sends: the lead member's words, not the user's.
+    await orchestrator.send(conv.id, 'Read the board, then please install what the editor needs', undefined, false, undefined, {
+      openingSource: 'project',
+    });
+    await finish(conv.id);
+    const prompt = approverCalls()[0]!.prompt;
+    expect(prompt).toContain('This conversation is one chat of the user\'s project "Plan editing"');
+    expect(prompt).toContain('<project_goal>\nLet me adjust the lead’s plan by hand\n</project_goal>');
+    expect(prompt).toContain('The user has written nothing in this conversation yet.');
+    expect(prompt).toContain('<suggested_message>\nRead the board, then please install what the editor needs\n</suggested_message>');
+    // No folder of its own: none is named.
+    expect(prompt).not.toContain("project's folder is");
+
+    // Out of the project, its goal is no longer read.
+    store.moveToGroup(conv.id, null);
+    await orchestrator.send(conv.id, 'please install again');
+    await finish(conv.id);
+    expect(approverCalls()).toHaveLength(2);
+    expect(approverCalls().at(-1)!.prompt).not.toContain('<project_goal>');
+  });
+
   it('reviews a request again once a message of the user reached the run, in its light', async () => {
     const reviewedFor = () => approverCalls().map((c) => /@(\w+), a team member/.exec(c.prompt)![1]);
     const team = (settings: Partial<ConversationSettings> = {}) => {

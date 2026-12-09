@@ -290,6 +290,7 @@ import {
   projectBroughtNote,
   projectConflictNote,
   projectHead,
+  projectReadDirs,
   projectRebaseHead,
   secretScan,
   secretScanPaths,
@@ -3436,19 +3437,19 @@ export class Orchestrator {
   ): Promise<ApprovalVerdict | { failed: string }> {
     const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
     const both = AbortSignal.any([signal, timeout]);
+    // The project the chat is in: its goal is the user's own words, for every chat of it (the lead's openings too).
+    const group = this.store.taskGroupOf(conv.id);
+    const input = {
+      request: req,
+      messages: conv.messages,
+      agent: { name: agent.name, provider: agent.provider },
+      permission: conv.settings.permission,
+      cwds: dirs,
+      ...(group ? { project: { name: group.name, goal: group.task.goal, ...(group.task.root ? { root: group.task.root } : {}) } } : {}),
+    };
     // Fast fail-closed triage runs before taking a slow CLI review slot so ~30ms decisions never queue behind CLI turns.
-    const fastVerdict = await decideApproval(
-      this.settings.decisionModel(),
-      {
-        request: req,
-        messages: conv.messages,
-        agent: { name: agent.name, provider: agent.provider },
-        permission: conv.settings.permission,
-        cwds: dirs,
-      },
-      both,
-      undefined,
-      (trace) => this.recordDecision(conv, msg, trace),
+    const fastVerdict = await decideApproval(this.settings.decisionModel(), input, both, undefined, (trace) =>
+      this.recordDecision(conv, msg, trace),
     );
     if (fastVerdict) return fastVerdict;
     if (both.aborted)
@@ -3469,13 +3470,7 @@ export class Orchestrator {
         backends: this.settings.backendsFor(lead.provider),
         ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildApprovalPrompt({
-          request: req,
-          messages: conv.messages,
-          agent: { name: agent.name, provider: agent.provider },
-          permission: conv.settings.permission,
-          cwds: dirs,
-        }),
+        prompt: buildApprovalPrompt(input),
         systemPrompt: APPROVAL_REVIEWER_BRIEFING,
         outputSchema: APPROVAL_SCHEMA,
         cwd: dirs[0] ?? conv.settings.cwd,
@@ -9945,7 +9940,12 @@ export class Orchestrator {
           images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
           attachmentsDir: files.length ? attachmentsDir(conv.id) : undefined,
           mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
-          readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : [])],
+          // The project's folder too, read as part of the project (never written: the team works in its worktree).
+          readDirs: [
+            ...tools.skills.map((s) => s.dir),
+            ...(inputs ? [inputs.cwd] : []),
+            ...projectReadDirs(this.store.taskGroupOf(conv.id)?.task.root, denial?.paths),
+          ],
           ...(denied.length || inputs
             ? {
                 protectedPaths: [

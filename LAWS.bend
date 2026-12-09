@@ -61,6 +61,16 @@ law auto_fix_never_authorizes:
 law job_wake_never_authorizes:
   {Perm.is_user_message_for_approval(Perm.OriginJobWake{}) == False{} : Bool}
 
+law message_words_follow_origin:
+  for o: Perm.MessageOrigin
+  {Perm.is_user_words_for_approval(Perm.WordsMessage{o}) == Perm.is_user_message_for_approval(o) : Bool}
+
+law project_goal_reads_as_user:
+  {Perm.is_user_words_for_approval(Perm.WordsProjectGoal{}) == True{} : Bool}
+
+law suggested_words_never_authorize:
+  {Perm.is_user_words_for_approval(Perm.WordsMessage{Perm.OriginSuggested{}}) == False{} : Bool}
+
 law flagged_never_adds_allow_rule:
   for c: Bool
   for a: Bool
@@ -216,6 +226,22 @@ law plain_group_drops_depends:
 
 law project_chat_never_writes_root:
   {Proj.project_writes_in_root(True{}) == False{} : Bool}
+
+law lead_never_writes_project_goal:
+  {Proj.may_write_project_goal(Proj.GoalByLead{}) == False{} : Bool}
+
+law agent_reply_never_writes_project_goal:
+  {Proj.may_write_project_goal(Proj.GoalByAgentReply{}) == False{} : Bool}
+
+law project_folder_unreadable_unprotected:
+  for r: Bool
+  for w: Bool
+  {Proj.project_folder_readable(r, False{}, w) == False{} : Bool}
+
+law project_folder_unreadable_when_kept_whole:
+  for r: Bool
+  for p: Bool
+  {Proj.project_folder_readable(r, p, True{}) == False{} : Bool}
 
 law project_chat_cwd_fixed:
   for extra: Bool

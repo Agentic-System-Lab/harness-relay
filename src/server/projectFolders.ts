@@ -310,6 +310,24 @@ export function secretScanPaths(scan: TreeScan): string[] {
 }
 
 /**
+ * The project's folder as one a project chat's member may read below full access without asking (`RunOptions.readDirs`:
+ * Claude Code's `Read` allow rule, Copilot's read-only paths): never a place to write. Only once the run is told what
+ * to keep from it (`denied`, `projectDenials()`: its secret files, its git folders, the other chats' worktrees), whose
+ * deny rules win over it, and never while they keep the folder itself whole, which an allow rule would contradict.
+ * Without them (full access, which needs none, or Windows, where Claude Code has no sandbox to deny anything) none.
+ */
+export function projectReadDirs(root: string | undefined, denied: readonly string[] | undefined): string[] {
+  if (!root || !denied) return [];
+  const folder = resolve(root);
+  const key = foldCase(folder);
+  const holdsIt = (path: string) => {
+    const dir = foldCase(resolve(path));
+    return key === dir || key.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+  };
+  return denied.some(holdsIt) ? [] : [folder];
+}
+
+/**
  * The same walk's protected paths (`coverPaths()`, at most as many as a run is told), holding the event loop while
  * it reads: for scripts and tests, never for a turn.
  */
