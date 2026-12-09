@@ -2007,16 +2007,24 @@ export function createApp({
     if (
       !Array.isArray(dependsOn) ||
       dependsOn.length > PROJECT_PLAN_LIMITS.threads ||
-      !dependsOn.every((title) => typeof title === 'string' && title.length <= PROJECT_PLAN_LIMITS.title)
+      !dependsOn.every((title) => typeof title === 'string' && [...title].length <= PROJECT_PLAN_LIMITS.title)
     ) {
       throw new HttpError(400, t().invalidField('dependsOn'));
     }
     if (b.renameMentions !== undefined && typeof b.renameMentions !== 'boolean')
       throw new HttpError(400, t().invalidField('renameMentions'));
+    // Counted by characters (code points), as a plan's chats are cut (`plannedThreads()`): a title the lead member
+    // wrote with emoji at the limit is saved again as it is.
+    const text = {
+      title: taskText(b.title, 'title', Infinity, true),
+      purpose: taskText(b.purpose, 'purpose', Infinity),
+      message: taskText(b.message, 'message', Infinity, true),
+    };
+    const limits = { title: PROJECT_PLAN_LIMITS.title, purpose: TASK_LIMITS.purposeChars, message: PROJECT_PLAN_LIMITS.message };
+    for (const field of ['title', 'purpose', 'message'] as const)
+      if ([...text[field]].length > limits[field]) throw new HttpError(400, t().taskTooLong(limits[field]));
     orchestrator.editProjectPlan(group.id, b.version, Number(index), {
-      title: taskText(b.title, 'title', PROJECT_PLAN_LIMITS.title, true),
-      purpose: taskText(b.purpose, 'purpose', TASK_LIMITS.purposeChars),
-      message: taskText(b.message, 'message', PROJECT_PLAN_LIMITS.message, true),
+      ...text,
       dependsOn: dependsOn as string[],
       renameMentions: b.renameMentions === true,
     });

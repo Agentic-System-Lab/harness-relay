@@ -130,7 +130,7 @@ import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
 import { AdjustmentReviews } from './adjustmentReviews';
-import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
+import { editPlannedThread, needsPlanOpening, planEditable, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
 import { cliSkillOptions, isDoctor, leadSkillGroup, skillGroup } from './skillMenu';
@@ -4705,14 +4705,15 @@ export class Orchestrator {
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
     const plan = this.store.storedTaskPlan(groupId);
     if (!plan || !planEditable(plan, version)) throw new HttpError(409, t().projectPlanChanged);
-    const taken = new Set(this.store.taskThreads(groupId).map((thread) => projectTitleKey(thread.title)));
-    const threads = editPlannedThread(plan.threads ?? [], index, edit, taken);
+    const projectTitles = this.store.taskThreads(groupId).map((thread) => thread.title);
+    const threads = editPlannedThread(plan.threads ?? [], index, edit, projectTitles);
     if (typeof threads === 'string') {
       const title = edit.title.replace(/\s+/g, ' ').trim();
       if (threads === 'titleInPlan') throw new HttpError(409, t().projectPlanTitleInPlan(title));
       if (threads === 'titleInProject') throw new HttpError(409, t().projectPlanTitleTaken(title));
       throw new HttpError(400, t().invalidField(threads === 'index' ? 'index' : threads));
     }
+    if (!Array.isArray(threads)) throw new HttpError(400, t().projectPlanMentionTooLong(threads.tooLong));
     this.store.setTaskPlan(groupId, { ...plan, threads, version: randomUUID() });
   }
 

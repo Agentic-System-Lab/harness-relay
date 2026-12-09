@@ -1,6 +1,6 @@
 import { PROJECT_PLAN_LIMITS, TASK_LIMITS, type PlannedThread, type ProjectPlan } from '../shared/types';
 import type { OutputSchema } from './agents/types';
-import { dependsProblem, keptDepends, projectTitleKey } from '../shared/taskDepends';
+import { dependsProblem, keptDepends, projectTitleKey, renameTitleMentions } from '../shared/taskDepends';
 import { dataAttr, dataBody } from './gateway';
 import { strictObject } from './planner';
 
@@ -162,18 +162,28 @@ export interface PlannedThreadEdit {
 export type PlanEditProblem = 'index' | 'title' | 'message' | 'titleInPlan' | 'titleInProject' | 'dependsOn';
 
 /**
+ * A rename refused because carrying it into another chat's words (`renameMentions`) would make them longer than a
+ * plan's chat may be (`PROJECT_PLAN_LIMITS.message`, `TASK_LIMITS.purposeChars`): `title`, that chat's. Refused rather
+ * than cut, which would lose the end of what the user sees.
+ */
+export interface PlanEditTooLong {
+  tooLong: string;
+}
+
+/**
  * A plan's chats with chat `index` changed as the user wrote it (`edit`), checked as `plannedThreads()` checks a
- * plan, but refused rather than left out (see `PlanEditProblem`). `taken`: the project's tasks' titles
- * (`projectTitleKey()`), which a renamed chat may not take. A renamed chat stays what the others depend on, by its
- * new title; with `renameMentions`, its old title in the others' first messages and what they handle is replaced
- * too, every time it appears, since a chat tells another its result by name.
+ * plan, but refused rather than left out (see `PlanEditProblem`, `PlanEditTooLong`). `projectTitles`: the project's
+ * tasks' titles, which a renamed chat may not take (`projectTitleKey()`). A renamed chat stays what the others depend
+ * on, by its new title; with `renameMentions`, its old title is replaced too in the others' first messages and what
+ * they handle wherever it names that chat (`renameTitleMentions()`: never inside another chat's or task's title that
+ * holds it, nor inside a longer word), since a chat tells another its result by name.
  */
 export function editPlannedThread(
   threads: readonly PlannedThread[],
   index: number,
   edit: PlannedThreadEdit,
-  taken: ReadonlySet<string> = new Set(),
-): PlannedThread[] | PlanEditProblem {
+  projectTitles: readonly string[] = [],
+): PlannedThread[] | PlanEditProblem | PlanEditTooLong {
   const old = Number.isInteger(index) ? threads[index] : undefined;
   if (!old) return 'index';
   const title = cut(edit.title.replace(/\s+/g, ' ').trim(), PROJECT_PLAN_LIMITS.title);
@@ -183,7 +193,7 @@ export function editPlannedThread(
   if (!message) return 'message';
   const key = projectTitleKey(title);
   if (threads.some((thread, i) => i !== index && projectTitleKey(thread.title) === key)) return 'titleInPlan';
-  if (key !== projectTitleKey(old.title) && taken.has(key)) return 'titleInProject';
+  if (key !== projectTitleKey(old.title) && projectTitles.some((other) => projectTitleKey(other) === key)) return 'titleInProject';
   // What it depends on, by the plan's chats' keys: the others as they are, its own replaced.
   const keys = new Set(threads.map((thread, i) => (i === index ? key : projectTitleKey(thread.title))));
   const oldKey = projectTitleKey(old.title);
@@ -197,13 +207,22 @@ export function editPlannedThread(
     threads.map((thread, i) => [i === index ? key : projectTitleKey(thread.title), i === index ? title : thread.title]),
   );
   const follow = edit.renameMentions === true && title !== old.title;
-  // `split()` and `join()`: every time the old title appears, never only the first.
-  const mention = (text: string) => (follow ? text.split(old.title).join(title) : text);
+  // The titles its old one may be part of, whose words are theirs: the plan's other chats' and the project's tasks'.
+  const others = [...threads.filter((_, i) => i !== index).map((thread) => thread.title), ...projectTitles];
+  const mention = (text: string) => (follow ? renameTitleMentions(text, old.title, title, others) : text);
   const next = threads.map((thread, i): PlannedThread => {
     if (i === index) return { title, purpose, message, ...(on.length ? { dependsOn: on.map((k) => byKey.get(k)!) } : {}) };
     const dependsOn = (thread.dependsOn ?? []).map((name) => (projectTitleKey(name) === oldKey ? title : name));
     return { ...thread, purpose: mention(thread.purpose), message: mention(thread.message), ...(dependsOn.length ? { dependsOn } : {}) };
   });
+  const grew = (now: string, was: string, max: number) => now !== was && [...now].length > max;
+  const long = next.find(
+    (thread, i) =>
+      i !== index &&
+      (grew(thread.message, threads[i]!.message, PROJECT_PLAN_LIMITS.message) ||
+        grew(thread.purpose, threads[i]!.purpose, TASK_LIMITS.purposeChars)),
+  );
+  if (long) return { tooLong: long.title };
   // Cut and checked as any plan is: nothing is left out, since every chat passed the checks above.
   return plannedThreads(next);
 }

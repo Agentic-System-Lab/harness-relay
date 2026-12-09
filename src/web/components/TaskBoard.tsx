@@ -193,6 +193,22 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
     };
   }, [shown]);
 
+  // The plan's card with a chat being changed: a new plan, its start or Not now from elsewhere closes the editors,
+  // and the board says that what they held was not kept (from this page, Plan again and Not now close them first).
+  const planEditing = useRef(false);
+  const onPlanEditing = useCallback((on: boolean) => {
+    planEditing.current = on;
+  }, []);
+  const planKey = board?.plan?.state === 'proposed' ? `${board.plan.at}|${board.plan.retryStart ? 1 : 0}` : undefined;
+  const shownPlan = useRef(planKey);
+  useEffect(() => {
+    if (planKey === shownPlan.current) return;
+    shownPlan.current = planKey;
+    if (!planEditing.current) return;
+    planEditing.current = false;
+    setError(k.plan.editLost);
+  }, [planKey, k]);
+
   /** Runs a change, shows its error, and loads the board again; resolves with whether the change was made. */
   const act = async (change: () => Promise<unknown>): Promise<boolean> => {
     setError('');
@@ -398,6 +414,7 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
               onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
               onDismiss={() => act(() => api.dropProjectPlan(id))}
               projectTitles={board.threads.map((thread) => thread.title)}
+              onEditing={onPlanEditing}
               onEdit={async (index, thread, renameMentions, version) => {
                 // Said in the editor, which stays open with what was typed; the board shows the plan as it is now.
                 try {
@@ -526,6 +543,7 @@ function PlanCard({
   onPlan,
   onDismiss,
   onEdit,
+  onEditing,
 }: {
   plan: ProjectPlan;
   /** The project's tasks' titles, which a planned chat renamed may not take. */
@@ -535,6 +553,8 @@ function PlanCard({
   onDismiss: () => Promise<boolean>;
   /** Saves a chat as edited; answers why it was refused, or nothing once saved. */
   onEdit: (index: number, thread: PlannedThread, renameMentions: boolean, version: string) => Promise<string | undefined>;
+  /** Told whether any chat is being changed, so the board can say so if the plan closes the editors. */
+  onEditing: (editing: boolean) => void;
 }) {
   const t = useT();
   const k = t.taskGroup.plan;
@@ -552,6 +572,11 @@ function PlanCard({
     setLeft(new Set());
     setEditing(new Set());
   }, [plan.at, plan.retryStart]);
+  // Its chats starting (from another page) close the editors too: what they held was not saved.
+  useEffect(() => {
+    if (plan.state !== 'proposed') setEditing(new Set());
+  }, [plan.state]);
+  useEffect(() => onEditing(editing.size > 0), [editing.size, onEditing]);
   const edit = (index: number, on: boolean) =>
     setEditing((was) => {
       const next = new Set(was);
@@ -570,6 +595,12 @@ function PlanCard({
     setBusy(true);
     void f().finally(() => setBusy(false));
   };
+  /** Plan again or Not now from this page: the editors close first, as the user asked for another plan or none. */
+  const replace = (f: () => Promise<boolean>) => {
+    setEditing(new Set());
+    onEditing(false);
+    run(f);
+  };
   const kept = plan.retryStart ? threads : threads.filter((_, i) => !left.has(i));
 
   if (plan.state === 'planning' || plan.state === 'starting') {
@@ -578,7 +609,7 @@ function PlanCard({
         <LogoSpinner size={18} />
         <p>{plan.state === 'starting' ? k.starting : plan.mode === 'auto' ? k.planningAuto : k.planning}</p>
         {plan.state === 'planning' && (
-          <button type="button" className="ghost small-button" disabled={busy} onClick={() => run(onDismiss)}>
+          <button type="button" className="ghost small-button" disabled={busy} onClick={() => replace(onDismiss)}>
             {k.stop}
           </button>
         )}
@@ -592,7 +623,7 @@ function PlanCard({
         type="button"
         className="ghost small-button"
         disabled={busy}
-        onClick={() => run(() => onPlan(ask.trim()).then((ok) => (setAsk(''), ok)))}
+        onClick={() => replace(() => onPlan(ask.trim()).then((ok) => (setAsk(''), ok)))}
       >
         {k.again}
       </button>
@@ -607,7 +638,7 @@ function PlanCard({
         </p>
         {again}
         <div className="task-plan-actions">
-          <button type="button" className="ghost" disabled={busy} onClick={() => run(onDismiss)}>
+          <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
             {k.dismiss}
           </button>
         </div>
@@ -631,7 +662,8 @@ function PlanCard({
                 threads={threads}
                 index={i}
                 projectTitles={projectTitles}
-                onSave={(thread, renameMentions) => onEdit(i, thread, renameMentions, plan.version ?? String(plan.at))}
+                version={plan.version ?? String(plan.at)}
+                onSave={(thread, renameMentions, version) => onEdit(i, thread, renameMentions, version)}
                 onClose={() => closeEditor(i)}
               />
             </li>
@@ -693,7 +725,7 @@ function PlanCard({
       {/* What starts is the plan as saved: a chat still being changed would start as it was. */}
       {editing.size > 0 && <p className="muted small task-plan-note">{k.finishEditing}</p>}
       <div className="task-plan-actions">
-        <button type="button" className="ghost" disabled={busy} onClick={() => run(onDismiss)}>
+        <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
           {k.dismiss}
         </button>
         <button

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { readZip } from './zipReader';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TASK_LIMITS } from '../src/shared/types';
+import { PROJECT_PLAN_LIMITS, TASK_LIMITS } from '../src/shared/types';
 import type {
   ChatMessage,
   Conversation,
@@ -394,6 +394,55 @@ describe('task groups API', () => {
     // A plain group has no plan to change.
     const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
     await json(await send('PUT', `/api/groups/${plain.id}/task/plan/threads/0`, body), 409);
+  });
+
+  it('counts a planned chat’s words by characters, carries a rename only where it names the chat, and refuses one that would cut', async () => {
+    const group = await taskGroup();
+    const path = (index: number) => `/api/groups/${group.id}/task/plan/threads/${index}`;
+    // A title the lead member wrote with emoji, 80 characters but more UTF-16 units: saved again as it is.
+    const emoji = `${'🚀'.repeat(40)}${'a'.repeat(40)}`;
+    const threads = [
+      { title: 'API', purpose: '', message: 'Build the API.' },
+      { title: 'API docs', purpose: 'Documents the API', message: 'Wait for API, then write API docs.' },
+      { title: emoji, purpose: '', message: `Wait for API docs and the API, then ship. ${'x'.repeat(PROJECT_PLAN_LIMITS.message - 80)}` },
+    ];
+    store.setTaskPlan(group.id, { state: 'proposed', mode: 'review', version: 'v1', at: 1, threads });
+    const kept = await json<TaskBoard>(await send('PUT', path(2), { version: 'v1', title: emoji, message: 'Ship it.' }));
+    expect(kept.plan!.threads![2]).toMatchObject({ title: emoji, message: 'Ship it.' });
+    let version = kept.plan!.version!;
+    expect(
+      (await json<{ error: string }>(await send('PUT', path(2), { version, title: `${emoji}b`, message: 'Ship it.' }), 400)).error,
+    ).toContain('80');
+    // Renamed with its mentions: never inside "API docs".
+    const renamed = await json<TaskBoard>(
+      await send('PUT', path(0), { version, title: 'Backend', message: 'Build the API.', renameMentions: true }),
+    );
+    expect(renamed.plan!.threads![1]).toMatchObject({
+      title: 'API docs',
+      purpose: 'Documents the Backend',
+      message: 'Wait for Backend, then write API docs.',
+    });
+    version = renamed.plan!.version!;
+    // Carried into words near their limit, a longer title is refused, naming the chat, and nothing changes.
+    store.setTaskPlan(group.id, {
+      ...store.storedTaskPlan(group.id)!,
+      threads: [
+        renamed.plan!.threads![0]!,
+        renamed.plan!.threads![1]!,
+        { title: 'Ship', purpose: '', message: `${'x'.repeat(PROJECT_PLAN_LIMITS.message - 20)} Backend END` },
+      ],
+    });
+    const before = store.storedTaskPlan(group.id);
+    const refused = await json<{ error: string }>(
+      await send('PUT', path(0), { version, title: 'A much longer backend title', message: 'Build the API.', renameMentions: true }),
+      400,
+    );
+    expect(refused.error).toContain('Ship');
+    expect(store.storedTaskPlan(group.id)).toEqual(before);
+    // Not carried along, the rename is saved.
+    await json(
+      await send('PUT', path(0), { version, title: 'A much longer backend title', message: 'Build the API.', renameMentions: false }),
+    );
   });
 
   it('makes interrupted planning and pre-receipt starts recoverable on server startup without creating chats', async () => {

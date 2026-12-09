@@ -921,6 +921,113 @@ test.describe('projects', () => {
     expect(left).not.toContain('Write the rules');
   });
 
+  test('a planned task’s editor left open takes in what changed meanwhile, keeps what the user changed, says why a save was refused, and closes saying so when the plan is replaced', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(60_000);
+    const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Minesweeper' } });
+    const board = `/api/groups/${group.id}/task`;
+    await relay.api(board, { method: 'PUT', body: { task: true, goal: 'Build a minesweeper web game' } });
+    await relay.api(`${board}/plan`, { body: { mode: 'review' } });
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+    const plan = page.getByRole('region', { name: 'The lead member’s plan' });
+    await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the page']);
+    type Planned = { title: string; purpose: string; message: string; dependsOn?: string[] };
+    const stored = async () => (await relay.api<{ plan: { version: string; threads: Planned[] } }>(board)).plan;
+
+    // "Build the page" open, what it handles changed by the user.
+    await plan.getByRole('button', { name: 'Edit “Build the page”' }).click();
+    const build = plan.getByRole('form', { name: 'Edit “Build the page”' });
+    const purpose = build.getByRole('textbox', { name: 'What it handles (optional)' });
+    const message = build.getByRole('textbox', { name: 'First message' });
+    await purpose.fill('Builds the board, the timer and the flags');
+    // Another page changes its first message: the board's next look brings it into the field the user left alone.
+    const first = await stored();
+    const named = 'Build the game page from what Write the rules wrote e2e:team=claude';
+    await relay.api(`${board}/plan/threads/1`, {
+      method: 'PUT',
+      body: { ...first.threads[1], version: first.version, message: named },
+    });
+    await expect(build).toContainText('This task changed while you were editing it', { timeout: 10_000 });
+    await expect(message).toHaveValue(named);
+    await expect(purpose).toHaveValue('Builds the board, the timer and the flags');
+
+    // Another editor on this page renames the task it names: its words follow into the open one too.
+    await plan.getByRole('button', { name: 'Edit “Write the rules”' }).click();
+    const rules = plan.getByRole('form', { name: 'Edit “Write the rules”' });
+    await rules.getByRole('textbox', { name: 'Title' }).fill('Rules');
+    await rules.getByRole('button', { name: 'Save' }).click();
+    await expect(rules).toHaveCount(0);
+    await expect(message).toHaveValue('Build the game page from what Rules wrote e2e:team=claude');
+    await expect(build.getByRole('checkbox', { name: 'Rules' })).toBeChecked();
+    await expect(purpose).toHaveValue('Builds the board, the timer and the flags');
+    await build.getByRole('button', { name: 'Save' }).click();
+    await expect(build).toHaveCount(0);
+    expect((await stored()).threads[1]).toEqual({
+      title: 'Build the page',
+      purpose: 'Builds the board, the timer and the flags',
+      message: 'Build the game page from what Rules wrote e2e:team=claude',
+      dependsOn: ['Rules'],
+    });
+
+    // A save on a plan that moved before the page saw it: refused, merged, and Save again.
+    let held: string | undefined;
+    await page.route(`**${board}`, async (route) =>
+      held !== undefined && route.request().method() === 'GET'
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: held })
+        : route.continue(),
+    );
+    await page.route(`**${board}/plan/threads/*`, async (route) => {
+      held = undefined;
+      await route.continue();
+    });
+    held = JSON.stringify(await relay.api(board));
+    await plan.getByRole('button', { name: 'Edit “Build the page”' }).click();
+    await message.fill('Build the page from what Rules wrote e2e:team=claude');
+    const moved = await stored();
+    await relay.api(`${board}/plan/threads/0`, {
+      method: 'PUT',
+      body: { ...moved.threads[0], version: moved.version, purpose: 'Writes the rules down' },
+    });
+    await build.getByRole('button', { name: 'Save' }).click();
+    await expect(build).toContainText('The plan was just updated; this task didn’t change. Save again.');
+    await expect(message).toHaveValue('Build the page from what Rules wrote e2e:team=claude');
+    await build.getByRole('button', { name: 'Save' }).click();
+    await expect(build).toHaveCount(0);
+    expect((await stored()).threads.map((thread) => thread.purpose)).toEqual([
+      'Writes the rules down',
+      'Builds the board, the timer and the flags',
+    ]);
+
+    // Refused by the server: said in the editor, which stays open with what was typed.
+    await page.route(`**${board}/plan/threads/*`, (route) =>
+      route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'Refused for the test.' }) }),
+    );
+    await plan.getByRole('button', { name: 'Edit “Build the page”' }).click();
+    await message.fill('Kept while refused');
+    await build.getByRole('button', { name: 'Save' }).click();
+    await expect(build.getByRole('alert')).toHaveText('Refused for the test.');
+    await expect(message).toHaveValue('Kept while refused');
+    await page.unroute(`**${board}/plan/threads/*`);
+
+    // Planned again from elsewhere while it is open: the editor closes and the board says what was not kept.
+    await relay.api(`${board}/plan`, { body: { mode: 'review', request: 'Smaller steps' } });
+    await expect(build).toHaveCount(0, { timeout: 10_000 });
+    await expect(
+      page
+        .getByRole('alert')
+        .filter({ hasText: 'While you were editing, the plan was replaced, started or set aside, so your unsaved changes weren’t kept.' }),
+    ).toBeVisible({ timeout: 10_000 });
+    // Planned again from this page, nothing is said: the user asked for it.
+    await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the page'], { timeout: 10_000 });
+    await plan.getByRole('button', { name: 'Edit “Write the rules”' }).click();
+    await plan.getByRole('button', { name: 'Plan again' }).click();
+    await expect(plan.getByRole('form')).toHaveCount(0);
+    await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the page'], { timeout: 10_000 });
+    await expect(page.getByText('While you were editing')).toHaveCount(0);
+  });
+
   test("a project's folder: New project suggests one, the board shows it with its Files, and a chat started in it works in it on Approve for me, its team in its own worktree, which its Files panel lists, and shares its work from a reply or its card", async ({
     page,
     relay,
@@ -1580,6 +1687,25 @@ test.describe('projects', () => {
       expect(wrapped.lines).toBeGreaterThan(1);
       for (const off of [wrapped.middle, wrapped.tick]) expect(Math.abs(off)).toBeLessThanOrEqual(1);
       expect(wrapped.rowHeight).toBeLessThanOrEqual(0.5);
+      expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+      // The narrowest phone: the editor, its long choices included, fits inside its box, nothing sideways.
+      await page.setViewportSize({ width: 320, height: 740 });
+      await plan.getByRole('button', { name: '編輯「Write the rules」' }).tap();
+      const narrow = plan.getByRole('form', { name: '編輯「Write the rules」' });
+      await expect(narrow.getByRole('checkbox', { name: new RegExp(long) })).toBeVisible();
+      const fits = await narrow.evaluate((form) => {
+        const box = form.getBoundingClientRect();
+        return {
+          inside: box.left >= 0 && box.right <= innerWidth,
+          over: [...form.querySelectorAll('*')]
+            .filter((el) => el.getBoundingClientRect().right > box.right + 0.5)
+            .map((el) => el.outerHTML.slice(0, 80)),
+        };
+      });
+      expect(fits).toEqual({ inside: true, over: [] });
+      for (const button of [narrow.getByRole('button', { name: '取消' }), narrow.getByRole('button', { name: '儲存' })])
+        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     });
 

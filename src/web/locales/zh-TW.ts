@@ -844,6 +844,10 @@ export const zhTW = {
       titleInPlan: (title: string) => `規劃裡已經有另一個任務叫「${title}」。`,
       titleInProject: (title: string) => `專案裡已經有任務叫「${title}」。`,
       finishEditing: '儲存或取消正在編輯的任務後，才能開始。',
+      mentionTooLong: (title: string) => `把新標題寫進「${title}」會讓它的內容超過長度上限。請取消上面的勾選，或先縮短「${title}」的內容。`,
+      updatedWhileEditing: '這個任務在你編輯時有了新的內容：你沒改的欄位已換成新的，你改過的保留你寫的。',
+      saveAgain: '規劃剛剛更新了，這個任務沒有變。請再按一次儲存。',
+      editLost: '你編輯時，規劃換成了新的、已經開始或被放下了，還沒儲存的修改沒有留下來。',
     },
     adjustments: {
       toggle: '調整任務',

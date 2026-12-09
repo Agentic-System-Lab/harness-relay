@@ -116,9 +116,9 @@ describe('the lead agent’s plan for a project’s chats', () => {
       },
       { title: 'Test the game', purpose: '', message: 'Test what Build the page made.', dependsOn: ['Build the page'] },
     ];
-    const edit = (index: number, change: Partial<PlannedThread> & { renameMentions?: boolean }, taken?: Set<string>) => {
+    const edit = (index: number, change: Partial<PlannedThread> & { renameMentions?: boolean }, projectTitles?: string[]) => {
       const { dependsOn, ...rest } = { ...plan[index]!, ...change };
-      return editPlannedThread(plan, index, { ...rest, dependsOn: dependsOn ?? [] }, taken);
+      return editPlannedThread(plan, index, { ...rest, dependsOn: dependsOn ?? [] }, projectTitles);
     };
 
     it('keeps its new words, cut and trimmed as a plan’s are, and the other chats as they were', () => {
@@ -159,6 +159,54 @@ describe('the lead agent’s plan for a project’s chats', () => {
       expect(edit(0, { message: 'Write them', renameMentions: true })).toEqual([{ ...plan[0], message: 'Write them' }, plan[1], plan[2]]);
     });
 
+    it('carries a rename only where the words name that chat: never inside a longer title, nor inside a word', () => {
+      const api: PlannedThread[] = [
+        { title: 'API', purpose: '', message: 'Build the API.' },
+        { title: 'API docs', purpose: 'Documents the API and the APIs it calls', message: 'Wait for API, then write API docs.' },
+        { title: 'Release', purpose: '', message: 'Wait for API docs and the API (v2), then ship.' },
+      ];
+      const renamed = editPlannedThread(api, 0, { ...api[0]!, title: 'Backend', dependsOn: [], renameMentions: true }) as PlannedThread[];
+      expect(renamed[1]).toMatchObject({
+        purpose: 'Documents the Backend and the APIs it calls',
+        message: 'Wait for Backend, then write API docs.',
+      });
+      expect(renamed[2]!.message).toBe('Wait for API docs and the Backend (v2), then ship.');
+      // Written without spaces: only the other titles are told apart, and every other place still follows.
+      const zh: PlannedThread[] = [
+        { title: '前端', purpose: '', message: '做前端。' },
+        { title: '前端測試', purpose: '測前端', message: '等「前端」完成後寫前端測試。' },
+        { title: '發布', purpose: '', message: '等前端測試通過、前端上線後發布。' },
+      ];
+      const zhRenamed = editPlannedThread(zh, 0, { ...zh[0]!, title: '介面', dependsOn: [], renameMentions: true }) as PlannedThread[];
+      expect(zhRenamed[1]).toMatchObject({ purpose: '測介面', message: '等「介面」完成後寫前端測試。' });
+      expect(zhRenamed[2]!.message).toBe('等前端測試通過、介面上線後發布。');
+      // A task of the project's that holds the old title keeps its words too.
+      const withTask = editPlannedThread(
+        api.slice(0, 1).concat({ title: 'Ship', purpose: '', message: 'After API and API gateway.' }),
+        0,
+        {
+          ...api[0]!,
+          title: 'Backend',
+          dependsOn: [],
+          renameMentions: true,
+        },
+        ['API gateway'],
+      ) as PlannedThread[];
+      expect(withTask[1]!.message).toBe('After Backend and API gateway.');
+    });
+
+    it('refuses a rename that would make another chat’s words too long, rather than cutting them', () => {
+      const long: PlannedThread[] = [
+        { title: 'A', purpose: '', message: 'Do A.' },
+        { title: 'B', purpose: 'After A '.repeat(37).trim(), message: `${'x'.repeat(PROJECT_PLAN_LIMITS.message - 20)} after A END` },
+      ];
+      const rename = (renameMentions: boolean) =>
+        editPlannedThread(long, 0, { ...long[0]!, title: 'A much longer title', dependsOn: [], renameMentions });
+      expect(rename(true)).toEqual({ tooLong: 'B' });
+      // Not carried along, nothing grows.
+      expect(rename(false)).toMatchObject([{ title: 'A much longer title' }, { message: long[1]!.message }]);
+    });
+
     it('is refused, never left out, for an empty title or message, a title taken, a chat not there or a loop', () => {
       expect(edit(0, { title: '   ' })).toBe('title');
       expect(edit(0, { message: ' \n ' })).toBe('message');
@@ -166,7 +214,7 @@ describe('the lead agent’s plan for a project’s chats', () => {
       expect(edit(3, {})).toBe('index');
       expect(editPlannedThread(plan, 1.5, { ...plan[1]!, dependsOn: [] })).toBe('index');
       // The project's tasks' titles: a new one may not take one, a chat keeping its title may (Start says so).
-      const taken = new Set(['writetherules', 'shipit']);
+      const taken = ['Write the rules', 'SHIP  it'];
       expect(edit(0, { title: 'Ship it' }, taken)).toBe('titleInProject');
       expect(edit(0, { message: 'Again' }, taken)).not.toBe('titleInProject');
       // Depending on itself, a chat not in the plan, or one that depends on it already (directly or not).

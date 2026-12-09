@@ -1,12 +1,25 @@
 /**
  * The board's editor for one chat of the lead member's plan (`src/web/planEdit.ts`): the plan's chats as the
- * dependency picker takes them, the title checks Save makes before asking the server, and the other chats whose
- * words a rename can carry along.
+ * dependency picker takes them, the title checks Save makes before asking the server, the other chats whose words a
+ * rename can carry along (and whether they would grow too long), and a newer plan merged into an open editor.
  */
 import { describe, expect, it } from 'vitest';
 import { closesLoop } from '../src/shared/taskDepends';
 import type { PlannedThread } from '../src/shared/types';
-import { cleanTitle, mentioning, planGraph, planTasks, planTitleProblem, planTitles, samePlanned } from '../src/web/planEdit';
+import { PROJECT_PLAN_LIMITS } from '../src/shared/types';
+import {
+  cleanTitle,
+  mentioning,
+  mentionTooLong,
+  planDraft,
+  planGraph,
+  planTasks,
+  planTitleProblem,
+  planTitles,
+  rebaseDraft,
+  sameDraft,
+  samePlanned,
+} from '../src/web/planEdit';
 
 const plan: PlannedThread[] = [
   { title: 'Write the rules', purpose: 'Writes the rules', message: 'Write them, then tell Build the page.' },
@@ -45,11 +58,66 @@ describe('the plan editor', () => {
     expect(cleanTitle('  Write\n the   rules ')).toBe('Write the rules');
   });
 
-  it('counts the other chats that name it in their first message or what they handle', () => {
-    expect(mentioning(plan, 0, 'Write the rules')).toBe(1);
-    expect(mentioning(plan, 1, 'Build the page')).toBe(1);
-    expect(mentioning(plan, 2, 'Test the game')).toBe(0);
-    expect(mentioning(plan, 0, '')).toBe(0);
+  it('counts the other chats that name it in their first message or what they handle, as the server reads them', () => {
+    expect(mentioning(plan, 0)).toBe(1);
+    expect(mentioning(plan, 1)).toBe(1);
+    expect(mentioning(plan, 2)).toBe(0);
+    expect(mentioning(plan, 3)).toBe(0);
+    // Not inside another chat's or a project task's title that holds it, nor inside a word.
+    const api: PlannedThread[] = [
+      { title: 'API', purpose: '', message: 'Build it.' },
+      { title: 'API docs', purpose: 'Documents APIs', message: 'Write API docs.' },
+      { title: 'Release', purpose: '', message: 'Ship once API gateway is up.' },
+    ];
+    expect(mentioning(api, 0)).toBe(1);
+    expect(mentioning(api, 0, ['API gateway'])).toBe(0);
+  });
+
+  it('names the chat whose words a carried rename would make too long', () => {
+    const long: PlannedThread[] = [
+      { title: 'A', purpose: '', message: 'Do A.' },
+      { title: 'B', purpose: '', message: `${'x'.repeat(PROJECT_PLAN_LIMITS.message - 20)} after A END` },
+      { title: 'C', purpose: 'After A', message: 'Then C.' },
+    ];
+    expect(mentionTooLong(long, 0, 'A much longer title')).toBe('B');
+    expect(mentionTooLong(long, 0, 'A2')).toBeUndefined();
+    expect(mentionTooLong(long, 2, 'A much longer title')).toBeUndefined();
+  });
+
+  it('merges a newer plan into an open editor: fields the user changed stay theirs, the others take the new words', () => {
+    const base = planDraft(plan, 1);
+    expect(base).toEqual({
+      title: 'Build the page',
+      purpose: 'Builds from Write the rules',
+      message: 'Wait for Write the rules.',
+      depends: ['0'],
+    });
+    // Another editor renamed the first chat, its words carried along; this one had changed its purpose only.
+    const renamed = plan.map((thread, i) =>
+      i === 1
+        ? { ...thread, purpose: 'Builds from Rules', message: 'Wait for Rules.', dependsOn: ['Rules'] }
+        : i === 0
+          ? { ...thread, title: 'Rules' }
+          : thread,
+    );
+    const next = planDraft(renamed, 1);
+    expect(next.depends).toEqual(['0']);
+    const draft = { ...base, purpose: 'Builds the game page' };
+    expect(rebaseDraft(base, next, draft)).toEqual({
+      draft: { ...next, purpose: 'Builds the game page' },
+      changed: true,
+    });
+    // What it depends on is merged as a whole: the user's choice stays.
+    expect(rebaseDraft(base, { ...next, depends: [] }, { ...base, depends: ['0', '2'] }).draft.depends).toEqual(['0', '2']);
+    expect(rebaseDraft(base, { ...base, depends: [] }, base).draft.depends).toEqual([]);
+    // Another chat changed only: nothing here moves, and the chat is not said to have changed (Save again).
+    const other = planDraft(
+      plan.map((thread, i) => (i === 2 ? { ...thread, message: 'Other' } : thread)),
+      1,
+    );
+    expect(rebaseDraft(base, other, draft)).toEqual({ draft, changed: false });
+    expect(sameDraft(base, { ...base, depends: [...base.depends] })).toBe(true);
+    expect(sameDraft(base, { ...base, message: 'x' })).toBe(false);
   });
 
   it('knows an edit that changes nothing, what it depends on in any order and case', () => {

@@ -3,7 +3,7 @@
  * refuses, and how a plan's or the lead member's new tasks keep the dependencies they name.
  */
 import { describe, expect, it } from 'vitest';
-import { closesLoop, dependsGraph, dependsProblem, keptDepends } from '../src/shared/taskDepends';
+import { closesLoop, dependsGraph, dependsProblem, keptDepends, renameTitleMentions, titleMentions } from '../src/shared/taskDepends';
 import { TASK_LIMITS } from '../src/shared/types';
 
 const graph = dependsGraph([{ id: 'a' }, { id: 'b', dependsOn: ['a'] }, { id: 'c', dependsOn: ['b'] }, { id: 'd' }]);
@@ -52,5 +52,39 @@ describe('what tasks depend on', () => {
     expect(kept).toEqual([['Old'], ['One', 'Three'], ['One']]);
     const names = Array.from({ length: TASK_LIMITS.dependsOn + 2 }, (_, i) => `n${i}`);
     expect(keptDepends([{ key: 'k', dependsOn: names }], (name) => name)[0]).toEqual(names.slice(0, TASK_LIMITS.dependsOn));
+  });
+});
+
+describe('a task named in another’s words', () => {
+  it('is every place its title is written, but inside another task’s title that holds it', () => {
+    expect(titleMentions('API, then API docs, then the API.', 'API', ['API docs'])).toEqual([0, 29]);
+    expect(titleMentions('等前端測試，再看前端。', '前端', ['前端測試'])).toEqual([8]);
+    // Without the longer title among the others, it is a place like any other.
+    expect(titleMentions('等前端測試，再看前端。', '前端', [])).toEqual([1, 8]);
+    expect(titleMentions('anything', '', ['x'])).toEqual([]);
+  });
+
+  it('is never part of a longer word written with spaces, but may be glued to a script written without them', () => {
+    expect(titleMentions('APIs, the API, (API), API-first, _API', 'API', [])).toEqual([10, 16, 22]);
+    expect(titleMentions('Rules2 and Rules', 'Rules', [])).toEqual([11]);
+    expect(titleMentions('Пишем Правила и Правилами', 'Правила', [])).toEqual([6]);
+    // Korean's particles and Chinese around a Latin name still name it.
+    expect(titleMentions('API를 만들고 API로 배포', 'API', [])).toEqual([0, 9]);
+    expect(titleMentions('先做API再發布', 'API', [])).toEqual([2]);
+    // A title that ends or starts with a mark has no word edge there.
+    expect(titleMentions('Step 1: go, Step 1:go', 'Step 1:', [])).toEqual([0, 12]);
+  });
+
+  it('counts a whole character around it, emoji included', () => {
+    expect(titleMentions('🚀Launch and 🚀Launchpad', '🚀Launch', [])).toEqual([0]);
+    expect(titleMentions('x🚀 Launch', 'Launch', [])).toEqual([4]);
+  });
+
+  it('is renamed in each of those places only, the rest as written', () => {
+    expect(renameTitleMentions('Build the API, then API docs, then the APIs.', 'API', 'Backend', ['API docs'])).toBe(
+      'Build the Backend, then API docs, then the APIs.',
+    );
+    expect(renameTitleMentions('前端；前端測試；前端', '前端', '介面', ['前端測試'])).toBe('介面；前端測試；介面');
+    expect(renameTitleMentions('nothing here', 'API', 'Backend', [])).toBe('nothing here');
   });
 });

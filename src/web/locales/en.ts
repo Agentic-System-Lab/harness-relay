@@ -816,6 +816,12 @@ export const en: Messages = {
       titleInPlan: (title) => `Another task in the plan is already called “${title}”.`,
       titleInProject: (title) => `The project already has a task called “${title}”.`,
       finishEditing: 'Save or cancel the task you’re editing to start.',
+      mentionTooLong: (title: string) =>
+        `Writing the new title into “${title}” would make its text longer than allowed. Untick the box above, or shorten “${title}” first.`,
+      updatedWhileEditing:
+        'This task changed while you were editing it: fields you hadn’t changed now show the new content, and yours are kept.',
+      saveAgain: 'The plan was just updated; this task didn’t change. Save again.',
+      editLost: 'While you were editing, the plan was replaced, started or set aside, so your unsaved changes weren’t kept.',
     },
     adjustments: {
       toggle: 'Review tasks',
