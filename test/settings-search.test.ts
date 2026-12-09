@@ -149,6 +149,9 @@ describe('settings search: ranking', () => {
     expect(memories.slice(0, 2).sort()).toEqual(['lead#longTerm', 'memory']);
     expect(first('en', 'name new chats')).toBe('lead#chatTitles');
     expect(first('zh-TW', '探索')).toBe('lead#suggestions');
+    expect(first('en', 'focus reading')).toBe('lead#focus');
+    expect(first('zh-TW', '重點閱讀')).toBe('lead#focus');
+    expect(first('en', 'key points')).toBe('lead#focus');
   });
 
   it('keeps page order among results that match alike, and lists every member for what each card has', () => {
@@ -219,7 +222,7 @@ describe('settings search: what the page shows', () => {
   const all = { settings: true, env: true };
 
   it('lists what comes with the settings only once they came', () => {
-    for (const id of ['lead', 'lead#longTerm', 'lead#suggestions', 'lead#chatTitles', 'sessions', 'hooks', 'checks']) {
+    for (const id of ['lead', 'lead#longTerm', 'lead#suggestions', 'lead#chatTitles', 'lead#focus', 'sessions', 'hooks', 'checks']) {
       expect(entryShown(entry(id), none), id).toBe(false);
       expect(entryShown(entry(id), loaded), id).toBe(true);
     }

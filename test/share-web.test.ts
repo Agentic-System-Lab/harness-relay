@@ -89,11 +89,22 @@ describe('what a shared page holds', () => {
       'msg-system with-card',
       'plan-card',
       'msg-agent passed',
+      'msg-agent focus-folded',
       'plan-card review-card',
       'plan-card checks-card',
     ];
     for (const preview of ['preview-ready', 'preview-ready not-ready']) {
-      const items = [messages[0]!, 'question-usage', ...messages.slice(1, 3), 'branch-divider', ...messages.slice(3), preview];
+      // Nor focus reading's line where the user left off, nor its digest after the round (src/web/focus.ts).
+      const items = [
+        messages[0]!,
+        'question-usage',
+        ...messages.slice(1, 3),
+        'branch-divider',
+        'revisit-divider',
+        ...messages.slice(3),
+        preview,
+        'focus-digest',
+      ];
       expect(messageElements(items.map(el)).map((x) => x.cls)).toEqual(messages);
     }
   });

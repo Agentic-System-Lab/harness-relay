@@ -852,6 +852,20 @@ export class SettingsStore {
     this.saveAppSetting('chat_titles', on ? 'on' : 'off');
   }
 
+  /**
+   * Chats open in focus reading (重點閱讀, `src/web/focus.ts`): each finished reply folded to its answer's opening,
+   * the round's digest after it. As Settings says, else as the environment does (`CONFIG.focusReading`, on unless
+   * `RELAY_FOCUS_READING=off`). A reading choice only: nothing an agent sees or does depends on it.
+   */
+  get focusReading(): boolean {
+    const v = this.appSetting('focus_reading');
+    return v === undefined ? CONFIG.focusReading : v !== 'off';
+  }
+
+  setFocusReading(on: boolean): void {
+    this.saveAppSetting('focus_reading', on ? 'on' : 'off');
+  }
+
   /** The team checks new chats and automations start with (validated by the caller); none: undefined. */
   get checksDefault(): CheckList | undefined {
     const list = parseJson(this.appSetting('checks_default') ?? 'null') as CheckList | null;
@@ -1323,6 +1337,7 @@ export class SettingsStore {
       agentsViewUrl: this.agentsView,
       agentsViewLink: this.agentsViewLinkValue,
       chatTitles: this.chatTitles,
+      focusReading: this.focusReading,
       ...(this.checksDefault ? { checksDefault: this.checksDefault } : {}),
       providers: PROVIDERS.map((p) => {
         const accounts = this.accountViews(p);

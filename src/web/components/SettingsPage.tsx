@@ -55,6 +55,7 @@ import {
 } from '../route';
 import { hasNativePanel, hasSubagents } from '../native';
 import { LEAD_ROWS, entryHref, entryShown, searchSettings, settingsEntries, type SettingsEntry } from '../settingsSearch';
+import { browserStorage, saveFocusReading } from '../focus';
 import { SettingsSearchField, SettingsSearchResults } from './SettingsSearch';
 import { CliFeatures } from './CliFeatures';
 import { AgentEnvSettings } from './AgentEnvSettings';
@@ -473,6 +474,7 @@ export function SettingsPage({
                 <LeadCard
                   lead={settings.lead}
                   chatTitles={settings.chatTitles}
+                  focusReading={settings.focusReading}
                   providers={providers}
                   catalog={catalog}
                   onSettings={setSettings}
@@ -818,13 +820,14 @@ function EnvCard({ settings, onSettings }: { settings: SettingsView; onSettings:
 
 /**
  * The agent that designs the team in auto-team conversations, and what it does besides, each on unless turned off
- * here, a folded row each: naming new chats (`ChatTitlesSection`), long-term memory (`LongTermMemorySection`) and
- * suggestions to explore (`SuggestionsSection`). One Save, at the card's bottom right, saves all of it together:
+ * here, a folded row each: naming new chats (`ChatTitlesSection`), long-term memory (`LongTermMemorySection`),
+ * suggestions to explore (`SuggestionsSection`) and focus reading (`FocusReadingSection`). One Save, at the card's bottom right, saves all of it together:
  * until then the choice and the rows' switches are drafts (`src/web/leadCard.ts`).
  */
 function LeadCard({
   lead: saved,
   chatTitles,
+  focusReading,
   providers,
   catalog,
   onSettings,
@@ -832,6 +835,8 @@ function LeadCard({
   lead: LeadAgentSettings;
   /** Whether the lead agent names new chats, as saved (its row's draft until the card's Save). */
   chatTitles: boolean;
+  /** Whether chats open in focus reading, as saved (its row's draft until the card's Save). */
+  focusReading: boolean;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
   onSettings: (s: SettingsView) => void;
@@ -844,6 +849,8 @@ function LeadCard({
   // The rows' drafts, and the views their parts were saved as (handed back to them).
   const [titles, setTitles] = useState(chatTitles);
   useEffect(() => setTitles(chatTitles), [chatTitles]);
+  const [focus, setFocus] = useState(focusReading);
+  useEffect(() => setFocus(focusReading), [focusReading]);
   const [memoryDraft, setMemoryDraft] = useState<Partial<MemorySettings>>({});
   const [memorySaved, setMemorySaved] = useState<MemoryView>();
   const [suggestionsDraft, setSuggestionsDraft] = useState<Partial<SuggestionSettings>>({});
@@ -862,7 +869,7 @@ function LeadCard({
     (lead.model ?? '') === (saved.model ?? '') &&
     (lead.effort ?? '') === (saved.effort ?? '') &&
     (lead.account ?? '') === (saved.account ?? '');
-  const unchanged = leadUnchanged && titles === chatTitles && !changes(memoryDraft) && !changes(suggestionsDraft);
+  const unchanged = leadUnchanged && titles === chatTitles && focus === focusReading && !changes(memoryDraft) && !changes(suggestionsDraft);
 
   const [savedShown, flashSaved] = useSavedNote();
 
@@ -871,10 +878,16 @@ function LeadCard({
     setBusy(true);
     setError('');
     try {
-      if (!leadUnchanged || titles !== chatTitles)
-        onSettings(
-          await api.updateSettings({ ...(leadUnchanged ? {} : { lead }), ...(titles !== chatTitles ? { chatTitles: titles } : {}) }),
-        );
+      if (!leadUnchanged || titles !== chatTitles || focus !== focusReading) {
+        const view = await api.updateSettings({
+          ...(leadUnchanged ? {} : { lead }),
+          ...(titles !== chatTitles ? { chatTitles: titles } : {}),
+          ...(focus !== focusReading ? { focusReading: focus } : {}),
+        });
+        // The next chat this browser opens opens as it will stay (`focusReading()`).
+        saveFocusReading(browserStorage(), view.focusReading);
+        onSettings(view);
+      }
       // A draft changed again while it was saved stays, to be saved next.
       if (changes(memoryDraft)) {
         const sent = memoryDraft;
@@ -963,6 +976,9 @@ function LeadCard({
         <LibraryCategory id={LEAD_ROWS.suggestions} title={t.suggestions.title} hint={t.suggestions.summary}>
           <SuggestionsSection settingsDraft={suggestionsDraft} onDraft={setSuggestionsDraft} saved={suggestionsSaved} />
         </LibraryCategory>
+        <LibraryCategory id={LEAD_ROWS.focus} title={t.focus.title} hint={t.focus.summary}>
+          <FocusReadingSection on={focus} onChange={setFocus} />
+        </LibraryCategory>
       </div>
       {/* One Save for the whole card, at its bottom right, its "Saved" beside it. */}
       <div className="button-row end">
@@ -988,6 +1004,23 @@ function ChatTitlesSection({ on, onChange }: { on: boolean; onChange: (on: boole
       <label className="check-row">
         <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
         <span>{t.settings.chatTitlesOn}</span>
+      </label>
+    </div>
+  );
+}
+
+/**
+ * Settings → Members → Lead member → Focus reading: whether chats open in focus reading (`src/web/focus.ts`: each
+ * finished reply folded to its conclusion, the round's digest after it), a draft of the card's until its Save.
+ */
+function FocusReadingSection({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  const t = useT();
+  return (
+    <div className="chat-titles">
+      <p className="muted small">{t.focus.hint}</p>
+      <label className="check-row">
+        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
+        <span>{t.focus.on}</span>
       </label>
     </div>
   );

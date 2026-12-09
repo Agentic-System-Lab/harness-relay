@@ -3,6 +3,7 @@ import { TEAM_WORKTREE, type AgentConfig, type ChatMessage, type CheckFinding, t
 import { checksFailed } from '../../shared/checks';
 import { applyAnyway, cardActions, fixCandidates, gatedFiles } from '../checks';
 import { useT } from '../i18n';
+import { checksElementId } from '../review';
 import { useLimits } from '../limits';
 import { formatDuration } from '../util';
 
@@ -104,7 +105,12 @@ export function ChecksCard({ msg, latest, agents, running, onRecheck, onSkip, on
   const candidates = actions.fix ? fixCandidates(msg, agents) : [];
 
   return (
-    <section className={`plan-card checks-card ${c.status}${c.stale ? ' stale' : ''}`} aria-label={t.checks.title}>
+    <section
+      className={`plan-card checks-card ${c.status}${c.stale ? ' stale' : ''}`}
+      aria-label={t.checks.title}
+      // Focus reading's digest links the result that holds the queue.
+      id={checksElementId(msg.id)}
+    >
       <header className="plan-head">
         <strong>{t.checks.title}</strong>
         <span className={`checks-status ${c.status}`}>{t.checks.status[c.status]}</span>

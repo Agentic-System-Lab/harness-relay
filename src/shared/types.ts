@@ -5145,6 +5145,11 @@ export interface SettingsView {
   /** The lead agent names each new conversation after its first message, in a few words (on unless turned off). */
   chatTitles: boolean;
   /**
+   * Chats open in focus reading (重點閱讀): each finished reply folded to its answer's opening, the round's digest
+   * after it (on unless turned off; `src/web/focus.ts`).
+   */
+  focusReading: boolean;
+  /**
    * The team checks a new chat or automation starts with (Settings → Tool library), there to change or
    * remove; absent: none. Chats and automations made before keep their own.
    */
@@ -5161,6 +5166,8 @@ export interface SettingsUpdate {
   lead?: LeadAgentSettings;
   /** Whether the lead agent names new conversations (`SettingsView.chatTitles`). */
   chatTitles?: boolean;
+  /** Whether chats open in focus reading (`SettingsView.focusReading`). */
+  focusReading?: boolean;
   /** Empty = the CLIs use their usual homes again. */
   agentHome?: string;
   /** Empty = off. */
