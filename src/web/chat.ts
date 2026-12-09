@@ -697,9 +697,15 @@ export function savedCommandsKey(messages: readonly { parts: readonly MessagePar
 export interface WaitingDecision {
   anchor: string;
   agent: string;
+  /** Whose: the lead member's own turn (named without @). */
+  lead?: boolean;
   /** The browser handed over to the user (`browser_hand_over`), not a question to answer. */
   handover: boolean;
 }
+
+/** `{ lead: true }` for the lead member's own turn (a built-in skill's), else nothing. */
+const leadOf = (m: ChatMessage): { lead?: true } =>
+  m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID ? { lead: true } : {};
 
 /**
  * The cards waiting for the user's decision, approvals first: approval requests and browser hand-overs
@@ -711,16 +717,18 @@ export function waitingDecisions(messages: ChatMessage[]): WaitingDecision[] {
     m.status === 'streaming'
       ? m.parts.flatMap((p) =>
           p.type === 'approval' && p.status === 'pending' && p.review?.status !== 'reviewing'
-            ? [{ anchor: `approval-${p.id}`, agent: m.agentName ?? 'agent', handover: false }]
+            ? [{ anchor: `approval-${p.id}`, agent: m.agentName ?? 'agent', handover: false, ...leadOf(m) }]
             : p.type === 'handover' && p.status === 'pending'
-              ? [{ anchor: `handover-${p.id}`, agent: m.agentName ?? 'agent', handover: true }]
+              ? [{ anchor: `handover-${p.id}`, agent: m.agentName ?? 'agent', handover: true, ...leadOf(m) }]
               : [],
         )
       : [],
   );
   const outbox = messages.flatMap((m) =>
     m.parts.flatMap((p) =>
-      p.type === 'outbox' && p.status === 'pending' ? [{ anchor: `outbox-${p.id}`, agent: m.agentName ?? 'agent', handover: false }] : [],
+      p.type === 'outbox' && p.status === 'pending'
+        ? [{ anchor: `outbox-${p.id}`, agent: m.agentName ?? 'agent', handover: false, ...leadOf(m) }]
+        : [],
     ),
   );
   return [...live, ...outbox];

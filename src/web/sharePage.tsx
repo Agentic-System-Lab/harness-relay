@@ -483,7 +483,15 @@ export async function sharePage(o: {
   const list = document.createElement('div');
   list.className = 'messages-inner';
   const copies = items.slice(0, end).map((el) => el.cloneNode(true) as Element);
-  markLongMath(items, copies);
+  // Focus reading hides a folded reply's parts (display: none), where a formula measures nothing: measured
+  // with every part shown, then folded again, in the same task (nothing is painted in between).
+  const folded = o.chat.classList.contains('focus-reading');
+  if (folded) o.chat.classList.remove('focus-reading');
+  try {
+    markLongMath(items, copies);
+  } finally {
+    if (folded) o.chat.classList.add('focus-reading');
+  }
   list.append(...copies);
   scroller.append(list);
   page.append(head.cloneNode(true), scroller);

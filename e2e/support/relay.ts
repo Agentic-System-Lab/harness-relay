@@ -368,8 +368,10 @@ export async function startRelay(o: StartOptions): Promise<RelayServer> {
     // memory and suggestions to explore, on by default too, are off as well, so that briefings stay as the
     // fakes expect and no lead run looks through the chats after a turn; their specs turn them on. Background
     // jobs, on by default, are off too, so that a member of a chat that may edit files is given Harness Relay's
-    // tools only where a spec asks; the jobs' specs turn them on.
+    // tools only where a spec asks; the jobs' specs turn them on. Focus reading, on by default, is off as well, so
+    // that a finished reply shows whole, as most specs read it; its spec turns it on.
     RELAY_CHAT_TITLES: 'off',
+    RELAY_FOCUS_READING: 'off',
     RELAY_LONG_TERM_MEMORY: 'off',
     RELAY_SUGGESTIONS: 'off',
     RELAY_BACKGROUND_JOBS: 'off',

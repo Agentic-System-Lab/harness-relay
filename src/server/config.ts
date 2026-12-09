@@ -64,6 +64,12 @@ export interface ServerConfig extends ServerLimits {
    */
   chatTitles: boolean;
   /**
+   * Whether chats open in focus reading (重點閱讀: each finished reply folded to its answer's opening, the round's
+   * digest after it; `src/web/focus.ts`), until it is changed in Settings → Members → Lead member
+   * (`SettingsStore.focusReading`): on unless `RELAY_FOCUS_READING=off`.
+   */
+  focusReading: boolean;
+  /**
    * Whether long-term memory is on (`LongTermMemory.config`), until it is changed in Settings → Members → Lead
    * member: on unless `RELAY_LONG_TERM_MEMORY=off`.
    */
@@ -263,6 +269,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   // On unless set to off.
   const onUnlessOff = (name: string): boolean => (env[name]?.trim() ? onOff(name) : true);
   const chatTitles = onUnlessOff('RELAY_CHAT_TITLES');
+  const focusReading = onUnlessOff('RELAY_FOCUS_READING');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
@@ -322,6 +329,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     microsoftSmtp: mailServer('RELAY_MICROSOFT_SMTP', 'smtp'),
     runCode: runCode || Boolean(rlmModel),
     chatTitles,
+    focusReading,
     longTermMemory,
     suggestions,
     backgroundJobs,

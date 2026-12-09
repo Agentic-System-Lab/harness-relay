@@ -2205,6 +2205,45 @@ export const en: Messages = {
     abortedSchedule: 'The team design was stopped; "Have the lead member design the team" in the automation window designs it again.',
   },
 
+  // Focus reading: the chat read for its results, set in Settings → Members → Lead member (src/web/focus.ts).
+  focus: {
+    /** Settings → Members → Lead member: its folded row. */
+    title: 'Focus reading',
+    summary: 'Fold replies to their conclusions and sum up each round',
+    hint: "When the team says a lot, see the results first: each finished reply shows only its opening, its conclusion, and Show full reply opens the discussion, reasoning and tool steps; after each round, This round at a glance lists what needs you, the lead member's review's conclusion and each member's first sentence. Nothing is deleted, and a shared page always shows every reply whole.",
+    on: 'Open chats in focus reading',
+    showFull: 'Show full reply',
+    showLead: 'Key points only',
+    digest: 'This round at a glance',
+    needs: (n) => `Needs you (${n})`,
+    item: {
+      approval: (name) => `${name} is waiting for your approval`,
+      handover: (name) => `${name} handed you the browser`,
+      outbox: (name) => `${name} has something to send that waits for you`,
+      question: (name) => `${name} is asking you`,
+      steps: (name) => `${name} gave you steps to take`,
+      design: "The lead member's team design waits for you to confirm it",
+      checks: 'Team checks did not pass and wait for your decision',
+      failed: (name) => `${name} could not finish its reply`,
+    },
+    go: 'Go',
+    goTo: (what) => `Go to: ${what}`,
+    conclusion: "This round's conclusion",
+    readReview: 'Read the review',
+    noReview: 'Turn on lead review to get a conclusion for each round.',
+    members: 'What each member said',
+    goToReply: (name) => `Go to ${name}'s reply`,
+    revisit: {
+      since: (members, n, reviewed) =>
+        n > 0
+          ? `Since you were last here, ${members} sent ${n} ${n === 1 ? 'reply' : 'replies'}${reviewed ? ', and the lead member reviewed them' : ''}.`
+          : 'Since you were last here, the lead member reviewed the replies.',
+      read: 'Read from there',
+      dismiss: 'Dismiss this note',
+      divider: 'Where you left off',
+    },
+  },
+
   review: {
     title: "Lead member's review",
     by: (lead) => `Lead member: ${lead}`,
@@ -4170,7 +4209,7 @@ export const en: Messages = {
     themes: { system: 'Follow system', light: 'Light', dark: 'Dark' },
     lead: 'Lead member',
     leadHint:
-      'For each new question, this member reads the question and the conversation so far, then keeps the current team, picks a template, adapts one, or designs a new team. It also names new chats, keeps long-term memory and suggests topics to explore: each is on unless you turn it off here.',
+      'For each new question, this member reads the question and the conversation so far, then keeps the current team, picks a template, adapts one, or designs a new team. It also names new chats, keeps long-term memory, suggests topics to explore and sums up each round in focus reading: each is on unless you turn it off here.',
     chatTitles: 'Name new chats',
     chatTitlesHint:
       'The lead member gives each new chat a short title from its first message, in the background; a title you changed yourself stays. With groups, this is the same request as sorting.',
@@ -4222,6 +4261,7 @@ export const en: Messages = {
         chatTitles: 'titles, rename, chat names, auto name',
         longTerm: 'memory, remember, forget, notes',
         suggestions: 'suggest, explore, ideas, topics, inbox, auto explore',
+        focus: 'key points, conclusion, summary, digest, fold, collapse, full reply, reading, TL;DR',
         member:
           'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, install, update, roll back, usage, plan, quota, credits, limits, subagents',
         openAgent: 'open source, open agent, model connection, endpoint, install, update, model, steps',

@@ -50,6 +50,7 @@ export const LEAD_ROWS = {
   chatTitles: 'settings-lead-titles',
   longTerm: 'settings-lead-memory',
   suggestions: 'settings-lead-suggestions',
+  focus: 'settings-lead-focus',
 } as const;
 
 /** Names a member's CLI also goes by (its program, its maker), the same in every language. */
@@ -103,6 +104,7 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   leadRow('chatTitles', s.chatTitles, s.chatTitlesSummary);
   leadRow('longTerm', t.longTerm.title, t.longTerm.summary);
   leadRow('suggestions', t.suggestions.title, t.suggestions.summary);
+  leadRow('focus', t.focus.title, t.focus.summary);
   for (const p of [...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS]) {
     const open = isOpenProvider(p);
     entries.push({

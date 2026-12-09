@@ -1,0 +1,139 @@
+import Base
+
+# Formal model of focus reading (重點閱讀, src/web/focus.ts): the chat read for its results.
+# - Which replies fold to their answer's opening (`replyFolds`): never one still written, one the team
+#   waits on the user's answer to (`waitsOnUser`: stopped for it, or due once the team has replied to
+#   another card's answer), one the lead review flagged, one that failed, or one the user opened.
+# - What a folded reply hides (`segmentLayer`, `foldsAway`): only the detail layer (what it said on the
+#   way, its tool calls, its to-do list); never its answer, a card that asks the user or one that tells
+#   them something.
+# - What the digest lists as needing the user (`needsYou`): what decides a turn (approvals, a browser
+#   handed over, the outbox) always; the rest (questions, steps, a design, checks, failures, flagged
+#   review points) once the team stops.
+# - Where the digest's conclusion comes from (`roundDigest`): the lead agent's finished review alone,
+#   never the member who spoke last; and where its round starts (`startsRound`): never at a message that
+#   joined a discussion under way (queued, steered), as the review reads it.
+# - When the chat counts as read (`recordsRead`): in front, at the end of the list, and only forward.
+
+type Layer is Data:
+  LayerAct{}
+  LayerKnow{}
+  LayerDetail{}
+
+# A reply's segments, as focus reading sorts them.
+type SegKind is Data:
+  # Words of the reply (its answer, or what it said on the way).
+  SegText{}
+  # Its tool calls and thinking.
+  SegActivity{}
+  # Its to-do list.
+  SegTodo{}
+  # A card that asks the user or hands them something to do (approval, outbox, handover, secrets,
+  # command, steps, interactive, ui, schedule).
+  SegAsk{}
+  # What a reply shows for itself (progress, memory, task, notice, job, canvas).
+  SegNote{}
+
+def text_layer(answer: Bool) -> Layer:
+  match answer:
+    case True{}:
+      LayerKnow{}
+    case False{}:
+      LayerDetail{}
+
+# Which layer a segment is in: `answer` says it is the reply's answer (`answerIndex`).
+def segment_layer(kind: SegKind, answer: Bool) -> Layer:
+  match kind:
+    case SegText{}:
+      text_layer(answer)
+    case SegActivity{}:
+      LayerDetail{}
+    case SegTodo{}:
+      LayerDetail{}
+    case SegAsk{}:
+      LayerAct{}
+    case SegNote{}:
+      LayerKnow{}
+
+# Only the detail layer folds away.
+def folds_away(layer: Layer) -> Bool:
+  match layer:
+    case LayerAct{}:
+      False{}
+    case LayerKnow{}:
+      False{}
+    case LayerDetail{}:
+      True{}
+
+# Whether the team waits for the user's answer to a reply (`waitsOnUser`): it stopped for it
+# (`waiting_answer`), or the answer is still due once the team has replied to another card's answer
+# (`answer_later`).
+def waits_on_user(waiting_answer: Bool, answer_later: Bool) -> Bool:
+  Bool.or(waiting_answer, answer_later)
+
+# Whether a reply folds in focus reading (`replyFolds`).
+def replies_fold(
+  focus: Bool,
+  live: Bool,
+  waiting: Bool,
+  flagged: Bool,
+  failed: Bool,
+  opened: Bool,
+  more: Bool
+) -> Bool:
+  Bool.and(focus,
+    Bool.and(Bool.not(live),
+      Bool.and(Bool.not(waiting),
+        Bool.and(Bool.not(flagged),
+          Bool.and(Bool.not(failed),
+            Bool.and(Bool.not(opened), more))))))
+
+# Whether a segment is hidden: its reply folds, and the segment is in the layer that folds away.
+def segment_hidden(folds: Bool, kind: SegKind, answer: Bool) -> Bool:
+  Bool.and(folds, folds_away(segment_layer(kind, answer)))
+
+# What the digest lists as needing the user.
+type NeedKind is Data:
+  # What decides a turn under way: an approval, a browser handed over, a message in the outbox.
+  NeedDecision{}
+  # What waits once the team stops: a question, steps, a design, checks, a failure, a flagged point.
+  NeedAnswer{}
+
+def needs_listed(kind: NeedKind, running: Bool, pending: Bool) -> Bool:
+  match kind:
+    case NeedDecision{}:
+      pending
+    case NeedAnswer{}:
+      Bool.and(Bool.not(running), pending)
+
+# Whether the digest gives a conclusion: only from the lead agent's review of the round, once it is
+# finished and says something; the last reply's member is never taken for the team's conclusion.
+def digest_has_conclusion(review_ready: Bool, has_summary: Bool) -> Bool:
+  Bool.and(review_ready, has_summary)
+
+# A message of the chat, as the round's start sees it (`startsRound`).
+type MsgKind is Data:
+  # The user's, sent while the team was not replying.
+  MsgAsked{}
+  # The user's, sent while the team replied: it waited in the queue, or went into running turns (steered).
+  MsgJoined{}
+  # A member's reply.
+  MsgReply{}
+  # Harness Relay's own (a design, a review, team checks).
+  MsgSystem{}
+
+# Whether a message starts the round the digest reads: only one the user asked while nobody replied.
+def starts_round(kind: MsgKind) -> Bool:
+  match kind:
+    case MsgAsked{}:
+      True{}
+    case MsgJoined{}:
+      False{}
+    case MsgReply{}:
+      False{}
+    case MsgSystem{}:
+      False{}
+
+# Whether the chat is now read up to its latest message (`recordsRead`).
+def records_read(visible: Bool, at_end: Bool, newer: Bool) -> Bool:
+  Bool.and(visible, Bool.and(at_end, newer))

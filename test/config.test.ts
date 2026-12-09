@@ -27,6 +27,7 @@ describe('server configuration from the environment', () => {
       voiceDir: undefined,
       runCode: false,
       chatTitles: true,
+      focusReading: true,
       longTermMemory: true,
       suggestions: true,
       backgroundJobs: true,
@@ -51,6 +52,7 @@ describe('server configuration from the environment', () => {
       RELAY_VOICE_MODEL_BASE_URL: '',
       RELAY_RUN_CODE: ' ',
       RELAY_CHAT_TITLES: ' ',
+      RELAY_FOCUS_READING: '',
       RELAY_LONG_TERM_MEMORY: '',
       RELAY_SUGGESTIONS: ' ',
       RELAY_BACKGROUND_JOBS: ' ',
@@ -64,6 +66,13 @@ describe('server configuration from the environment', () => {
     expect(readConfig({ RELAY_CHAT_TITLES: 'on' }).config.chatTitles).toBe(true);
     expect(readConfig({ RELAY_CHAT_TITLES: ' OFF ' })).toMatchObject({ config: { chatTitles: false }, problems: [] });
     expect(readConfig({ RELAY_CHAT_TITLES: 'sometimes' }).problems).toEqual(['RELAY_CHAT_TITLES=sometimes is neither on nor off.']);
+  });
+
+  it('opens chats in focus reading unless RELAY_FOCUS_READING is off, and refuses a value that is neither', () => {
+    expect(readConfig({}).config.focusReading).toBe(true);
+    expect(readConfig({ RELAY_FOCUS_READING: 'on' }).config.focusReading).toBe(true);
+    expect(readConfig({ RELAY_FOCUS_READING: ' Off ' })).toMatchObject({ config: { focusReading: false }, problems: [] });
+    expect(readConfig({ RELAY_FOCUS_READING: 'maybe' }).problems).toEqual(['RELAY_FOCUS_READING=maybe is neither on nor off.']);
   });
 
   it('keeps long-term memory and suggestions to explore on unless each is set to off, and refuses a value that is neither', () => {

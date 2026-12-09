@@ -728,9 +728,11 @@ export function createApp({
       agentsViewUrl?: unknown;
       agentsViewLink?: unknown;
       chatTitles?: unknown;
+      focusReading?: unknown;
       checksDefault?: unknown;
     }>(c);
     if (b.chatTitles !== undefined && typeof b.chatTitles !== 'boolean') throw new HttpError(400, t().invalidField('chatTitles'));
+    if (b.focusReading !== undefined && typeof b.focusReading !== 'boolean') throw new HttpError(400, t().invalidField('focusReading'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
     // The team checks new chats start with: `null`, or a list without rules, for none.
@@ -757,6 +759,7 @@ export function createApp({
     if (viewLink !== undefined) settings.setAgentsViewLink(viewLink);
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);
     if (typeof b.chatTitles === 'boolean') settings.setChatTitles(b.chatTitles);
+    if (typeof b.focusReading === 'boolean') settings.setFocusReading(b.focusReading);
     if (home !== undefined && home !== settings.agentHome) {
       settings.setAgentHome(home);
       // Another home (for every account): another sign-in, other models and other parts of its own.

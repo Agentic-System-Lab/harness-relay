@@ -2229,6 +2229,45 @@ export const zhTW = {
     abortedSchedule: '團隊設計已中斷；在自動任務視窗按「請首席成員組隊」可以重新組隊。',
   },
 
+  // Focus reading (重點閱讀): the chat read for its results, set in Settings → Members → Lead member (src/web/focus.ts).
+  focus: {
+    /** Settings → Members → Lead member: its folded row. */
+    title: '重點閱讀',
+    summary: '回覆收合到結論，每輪整理出重點',
+    hint: '團隊說了很多時，先讓你看到結果：每則完成的回覆只顯示開頭的結論，按「顯示完整回覆」才展開討論、推理與工具步驟；每一輪結束後，「本輪重點」列出需要你處理的事、首席成員審閱的結論和每位成員的第一句話。不會刪掉任何內容，分享頁也一律顯示完整的回覆。',
+    on: '對話以重點閱讀顯示',
+    showFull: '顯示完整回覆',
+    showLead: '只看重點',
+    digest: '本輪重點',
+    needs: (n: number) => `需要你處理（${n}）`,
+    item: {
+      approval: (name: string) => `${name} 在等你核准`,
+      handover: (name: string) => `${name} 把瀏覽器交給你`,
+      outbox: (name: string) => `${name} 有一項寄件等你確認`,
+      question: (name: string) => `${name} 在問你`,
+      steps: (name: string) => `${name} 請你完成幾個步驟`,
+      design: '首席成員設計的團隊等你確認',
+      checks: '團隊檢查沒有通過，等你決定',
+      failed: (name: string) => `${name} 沒能完成回覆`,
+    },
+    go: '前往',
+    goTo: (what: string) => `前往：${what}`,
+    conclusion: '本輪結論',
+    readReview: '看完整審閱',
+    noReview: '開啟首席成員審閱，每一輪就會有一段結論。',
+    members: '各成員重點',
+    goToReply: (name: string) => `前往 ${name} 的回覆`,
+    revisit: {
+      since: (members: string, n: number, reviewed: boolean) =>
+        n > 0
+          ? `你上次看到這裡之後，${members} 回覆了 ${n} 則${reviewed ? '，首席成員也審閱好了' : ''}。`
+          : '你上次看到這裡之後，首席成員審閱好了。',
+      read: '從那裡讀',
+      dismiss: '關掉這則提示',
+      divider: '上次看到這裡',
+    },
+  },
+
   review: {
     title: '首席成員的審閱',
     by: (lead: string) => `首席成員：${lead}`,
@@ -4169,7 +4208,7 @@ export const zhTW = {
     themes: { system: '跟隨系統', light: '淺色', dark: '深色' } as Record<ThemeChoice, string>,
     lead: '首席成員',
     leadHint:
-      '收到新問題時，首席成員會參考先前的對話，決定要沿用目前的團隊、使用或調整範本，還是組建新團隊。它也會替新對話命名、保存長期記憶、主動提議探索的主題：這些都預設開啟，可以在這裡關掉。',
+      '收到新問題時，首席成員會參考先前的對話，決定要沿用目前的團隊、使用或調整範本，還是組建新團隊。它也會替新對話命名、保存長期記憶、主動提議探索的主題，並在重點閱讀中整理每一輪的重點：這些都預設開啟，可以在這裡關掉。',
     chatTitles: '自動為新對話命名',
     chatTitlesHint: '首席成員會在背景依第一則訊息替新對話取個簡短的標題；你自己改過的標題不會被蓋掉。有群組時，這跟分類是同一次呼叫。',
     chatTitlesSummary: '依第一則訊息替新對話取標題',
@@ -4221,6 +4260,7 @@ export const zhTW = {
         chatTitles: '標題, 命名, 對話名稱, 自動命名, 重新命名, title',
         longTerm: '記憶, 長期記憶, 記住, 忘記, 筆記, memory',
         suggestions: '提議, 建議, 探索, 推薦, 探索主題, 收件匣, suggestion, explore',
+        focus: '重點, 本輪重點, 結論, 摘要, 收合, 展開, 完整回覆, 閱讀, focus, summary',
         member:
           '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login',
         openAgent: '開源, 模型連線, 端點, 安裝, 更新, 模型, 步數, open source, endpoint, model',
