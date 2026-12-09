@@ -4077,6 +4077,9 @@ a.branch-source:hover {
   border-radius: 999px;
   padding: 1px 10px;
   font-family: var(--mono);
+  /* Its branch names the member: a long name wraps within the card (design language, a member's name). */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .changes-where.isolated {
@@ -4160,6 +4163,13 @@ a.branch-source:hover {
   gap: 8px;
   flex-wrap: wrap;
   align-items: center;
+}
+
+/* "View @X's full result": a long name wraps within the button, which keeps the card's width. */
+.changes-actions .changes-result {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .link-button {
@@ -4682,6 +4692,11 @@ video.chat-media {
   display: flex;
   gap: 10px;
   align-items: center;
+}
+
+.intro-head > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .intro-role,
@@ -5273,6 +5288,9 @@ video.chat-media {
   border-radius: 999px;
   padding: 1px 8px;
   cursor: help;
+  /* "Answered by @X", "/skill · @X": a long name wraps within the tag. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* A chip's words in its middle as the eye sees them, whatever the font (design language, section 3): its line
@@ -5342,12 +5360,12 @@ video.chat-media {
 
 /* The program keeps its words on one line, and the role takes only the room left (cut with "…"): a long name
    gives way last, wrapping within itself across what the row has. */
-.mention-menu li > .muted.small:not(.ellipsis) {
+.mention-menu:not(.skill-menu) li > .muted.small:not(.ellipsis) {
   flex-shrink: 0;
   white-space: nowrap;
 }
 
-.mention-menu li > .ellipsis {
+.mention-menu:not(.skill-menu) li > .ellipsis {
   flex: 1 1 0;
 }
 
@@ -7031,6 +7049,11 @@ details.sub summary {
   gap: 8px;
   flex-wrap: wrap;
   min-width: 0;
+}
+
+.plan-member-head > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* A skill the lead member gave the member, as the message's skill tags show it: nothing to hover for. */
@@ -12142,6 +12165,7 @@ a.share-action {
 
 .inbox-line {
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .inbox-item:not(.unread) .inbox-line {
@@ -13864,6 +13888,10 @@ summary:focus-visible,
 .route-choice {
   display: inline-flex;
   align-items: center;
+  /* "Ask @X instead": a long name wraps, each line from the left as the line's words before it. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
   background: none;
   border: none;
   padding: 0 2px;

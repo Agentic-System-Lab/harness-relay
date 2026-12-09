@@ -92,7 +92,7 @@ export function ChangesCard({ changes, agentName, team, shares, applyState, onDi
         </button>
         {applyState === 'available' && (
           <>
-            <button className="ghost small-button" onClick={() => onDiff('agent')}>
+            <button className="ghost small-button changes-result" onClick={() => onDiff('agent')}>
               {team ? t.changes.teamResult : t.changes.agentResult(agentName)}
             </button>
             <button className="primary small-button" onClick={apply} disabled={busy}>

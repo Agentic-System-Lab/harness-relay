@@ -98,6 +98,11 @@
   overflow-wrap: anywhere;
 }
 
+/* A flex item keeps its longest word whole unless it may shrink below it (WebKit): the @name too. */
+.focus-digest .focus-need-text > * {
+  min-width: 0;
+}
+
 .focus-digest .focus-need > .focus-go,
 .focus-digest .focus-read-review {
   flex-shrink: 0;
