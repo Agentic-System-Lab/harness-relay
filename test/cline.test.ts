@@ -717,6 +717,16 @@ describe('its errors and usage', () => {
     expect(clineError(rpc('x'), run)).toBeInstanceOf(AgentRunError);
   });
 
+  it('tells the turn what kind of error it was, in Chinese words as in English', () => {
+    withLang('zh-TW', () => {
+      expect(clineError(rpc('Incorrect API key provided: sk-inval****0000.'), run).kind).toBe('auth');
+      expect(clineError(rpc('Call authenticate before starting a session', -32000), run).kind).toBe('auth');
+      expect(clineError(rpc('The model `gpt-nonexistent-9` does not exist.'), run).kind).toBe('model');
+      expect(clineError(rpc('Cannot connect to API: Unable to connect.'), endpoint).kind).toBe('connection');
+      expect(clineError(rpc('something odd'), run).kind).toBeUndefined();
+    });
+  });
+
   it('reads a session’s usage from its record, and the turn’s part of it', () => {
     const dir = mkdtempSync(join(root, 'usage-'));
     const file = clineSessionFile(dir, 's1');

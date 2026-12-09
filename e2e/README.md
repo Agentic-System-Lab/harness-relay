@@ -96,7 +96,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Reporting a problem](#reporting-a-problem) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [User guide → Reporting a problem](../docs/user-guide.md#reporting-a-problem), [Architecture → Reporting a problem](../docs/architecture.md#reporting-a-problem) |
 | [The guided tour and the theme](#the-guided-tour-and-the-theme) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 13 | [User guide → Language and the guided tour](../docs/user-guide.md#language-and-the-guided-tour) |
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 6 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
-| [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
+| [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 5 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
 | [On a phone](#on-a-phone) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 42 | [Use it from your phone](../docs/remote-access.md) |
 
@@ -985,14 +985,15 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 
 ## Limits the environment sets
 
-[`limits.spec.ts`](specs/limits.spec.ts): a server started with `RELAY_MAX_TEAM_AGENTS=2`, `RELAY_MAX_ACCOUNTS=2`, `RELAY_TURN_TIMEOUT_MIN=90`, and background jobs' `RELAY_JOBS_PER_CHAT=1`, `RELAY_JOBS_RUNNING=3`, `RELAY_JOB_MAX_HOURS=48` and `RELAY_JOB_WAKES_IN_A_ROW=5`.
+[`limits.spec.ts`](specs/limits.spec.ts): a server started with `RELAY_MAX_TEAM_AGENTS=2`, `RELAY_MAX_ACCOUNTS=2`, `RELAY_TURN_TIMEOUT_MIN=90`, and background jobs' `RELAY_JOBS_PER_CHAT=1`, `RELAY_JOBS_RUNNING=3`, `RELAY_JOB_MAX_HOURS=48` and `RELAY_JOB_WAKES_IN_A_ROW=5`, and a failed turn's `RELAY_TURN_RETRIES=1`.
 
 | Scenario | What is checked |
 | --- | --- |
-| The team editor stops adding members at the limit, and the server refuses more | `GET /api/limits` gives the seven values; after a second member the **＋** buttons are disabled; a template of three is refused with 400. |
+| The team editor stops adding members at the limit, and the server refuses more | `GET /api/limits` gives the twelve values (a failed turn's retries from the environment, its model switches and the restarts a run carries on by default); after a second member the **＋** buttons are disabled; a template of three is refused with 400. |
 | A template larger than the limit says why it cannot be used, and the lead agent does not pick one | "Three-way debate" says a team may have at most two members; when the lead agent picks it, the card says why and uses "General-question panel" cut to two (Analyst and Critic). |
 | A schedule's hint gives the turn timeout | With **Ask me**, under the summary's **More settings**, the New automation page says the agent waits up to 90 minutes per turn. |
 | Settings stops adding accounts at the limit, and the tool library gives background jobs' limits | After the second account, **Add an account** is disabled and says so; Settings → Advanced → Tool library → **Background jobs** says one at once per chat and three on the computer, 48 hours each at most, and five wakes in a row. |
+| Settings → Advanced → Runtime limits overrides the environment's limits live, refuses conflicting values, and resets | The card marks a limit the environment set and one at its default; a per-chat job limit above the server's, or an auto-team cap above the team's, shows why and disables **Save**; saved new values take effect without a restart (`GET /api/limits`, a three-member template accepted, the tool library's and New automation's words); resetting one limit keeps another's unsaved edit, and **Reset all** puts back the environment's and default values. |
 
 ## Languages
 

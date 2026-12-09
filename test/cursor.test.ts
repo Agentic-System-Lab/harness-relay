@@ -1044,6 +1044,8 @@ rl.on('line', async (line) => {
       expect((t.error as Error).message).toBe(
         'Cursor is not signed in (Failed to open browser for login). Sign in under Cursor in Settings, or set an API key.',
       );
+      // A sign-in problem, whatever the language: the turn never tries it again on the same account.
+      expect((t.error as AgentRunError).kind).toBe('auth');
       expect(t.methods).toEqual(['initialize', 'authenticate']);
     },
   );

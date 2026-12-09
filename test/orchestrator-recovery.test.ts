@@ -24,9 +24,10 @@ import {
   textOf,
   withLang,
 } from './orchestrator-harness';
-import type { ChatMessage, Conversation, RunResume } from '../src/shared/types';
+import type { ChatMessage, Conversation, RunErrorKind, RunResume } from '../src/shared/types';
+import { attemptsOf } from './turnAttempts';
 
-const { CUT_OFF_NOTE } = await import('../src/server/prompt');
+const { CUT_OFF_NOTE, RESENT_NOTE, carryOnNote } = await import('../src/server/prompt');
 
 const CATALOG: ProviderModels = {
   provider: 'claude',
@@ -67,8 +68,10 @@ describe('a turn whose model fails', () => {
       ['opus', 'session-Alice'],
       ['opus', 'session-Alice'],
     ]);
-    // What it missed is given again (the failed attempt was never taken), not the carry-on prompt.
+    // What it missed is given again (the failed attempt was never taken), told it may be in the session already.
     expect(calls[1]!.prompt).toContain('second');
+    expect(calls[0]!.prompt).not.toContain(RESENT_NOTE);
+    expect(calls[1]!.prompt).toContain(`Note from Harness Relay: ${RESENT_NOTE}`);
     const reply = agentMessages(conv).at(-1)!;
     expect(reply).toMatchObject({ status: 'done' });
     expect(textOf(reply)).toBe('Alice done');
@@ -90,7 +93,7 @@ describe('a turn whose model fails', () => {
     expect(notices(reply)).toEqual([
       expect.stringContaining('retry 1 of 2'),
       expect.stringContaining('retry 2 of 2'),
-      'opus failed (service overloaded or down); this turn goes on with sonnet.',
+      'This turn failed on opus: service overloaded or down. It goes on with sonnet.',
     ]);
     // The member keeps its own model; the next turn moves at once, for a while.
     expect(conv.agents[0]!.model).toBe('opus');
@@ -98,9 +101,103 @@ describe('a turn whose model fails', () => {
     await withLang('en', () => o.send(conv.id, 'again'));
     await finish(conv.id);
     expect(calls.map((c) => c.model)).toEqual(['sonnet']);
+    expect(notices(agentMessages(conv).at(-1)!)).toEqual(['This turn uses sonnet: opus failed a moment ago (service overloaded or down).']);
+  });
+
+  it('names the default model that failed, and never moves a member left on it to that same model', async () => {
+    const o = recovering();
+    settings.setLimits({ turnRetries: 0, modelSwitches: 2 });
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [agents[0]!];
+    fake.fail = () => new AgentRunError('API Error: 529 Overloaded');
+    await withLang('en', () => o.send(conv.id, 'go'));
+    await finish(conv.id);
+    // The default (sonnet) ran first; then the other models of its maker, never sonnet again.
+    expect(calls.map((c) => c.model)).toEqual([undefined, 'fable', 'opus']);
     expect(notices(agentMessages(conv).at(-1)!)).toEqual([
-      'opus failed a moment ago (service overloaded or down); this turn uses sonnet instead.',
+      'This turn failed on sonnet: service overloaded or down. It goes on with fable.',
+      'This turn failed on fable: service overloaded or down. It goes on with opus.',
     ]);
+  });
+
+  it('tries a fresh session once a retry failed again in the session it resumed', async () => {
+    const o = recovering();
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [{ ...agents[0]!, model: 'opus' }];
+    await o.send(conv.id, 'first');
+    await finish(conv.id);
+    let failures = 2;
+    fake.fail = () => (failures-- > 0 ? new AgentRunError('read ECONNRESET') : undefined);
+    calls.length = 0;
+    await withLang('en', () => o.send(conv.id, 'second'));
+    await finish(conv.id);
+    expect(calls.map((c) => [c.model, c.sessionId])).toEqual([
+      ['opus', 'session-Alice'],
+      ['opus', 'session-Alice'],
+      ['opus', undefined],
+    ]);
+    expect(calls[2]!.prompt).toContain('Here is the group chat so far');
+    expect(calls[2]!.prompt).not.toContain(RESENT_NOTE);
+    expect(notices(agentMessages(conv).at(-1)!)).toEqual([
+      expect.stringContaining('retry 1 of 2'),
+      expect.stringContaining('retry 2 of 2'),
+    ]);
+    expect(agentMessages(conv).at(-1)!.status).toBe('done');
+  });
+
+  it('makes exactly the attempts the recovery rules allow when every one fails, whatever the limits', async () => {
+    const texts: Partial<Record<RunErrorKind, string>> = {
+      connection: 'read ECONNRESET',
+      'usage-limit': "You've hit your limit · resets 3pm",
+      other: 'the CLI exited with code 1',
+    };
+    for (const [kind, text] of Object.entries(texts) as [RunErrorKind, string][])
+      for (const [retries, switches] of [
+        [0, 0],
+        [2, 0],
+        [0, 2],
+        [2, 2],
+      ] as const) {
+        const o = recovering();
+        settings.setLimits({ turnRetries: retries, modelSwitches: switches });
+        const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+        conv.agents = [{ ...agents[0]!, model: 'opus' }];
+        fake.fail = undefined;
+        await o.send(conv.id, 'first');
+        await finish(conv.id);
+        fake.fail = () => new AgentRunError(text);
+        calls.length = 0;
+        await o.send(conv.id, 'second');
+        await finish(conv.id);
+        expect(calls.length, `${kind} ${retries} ${switches}`).toBe(attemptsOf(kind, retries, switches));
+        expect(agentMessages(conv).at(-1)!.status).toBe('error');
+      }
+  });
+
+  it('expires at once what its CLI asked and no longer waits for, when an attempt fails', async () => {
+    const o = recovering();
+    o.retryWaitMs = () => 60_000;
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [agents[0]!];
+    await o.send(conv.id, 'first');
+    await finish(conv.id);
+    // It asked (which counts as doing something): it carries on in its session.
+    let asked = false;
+    fake.inTurn = async (_name, run) => {
+      if (!asked) void run.requestApproval?.({ kind: 'command', detail: 'npm test' });
+      asked = true;
+    };
+    fake.fail = () => new AgentRunError('read ECONNRESET');
+    await o.send(conv.id, 'second');
+    await vi.waitFor(() => expect(notices(agentMessages(conv).at(-1) ?? { parts: [] })).toHaveLength(1));
+    // Waiting for its retry: the card its CLI asked with is over already.
+    expect(
+      agentMessages(conv)
+        .at(-1)!
+        .parts.find((p) => p.type === 'approval'),
+    ).toMatchObject({ status: 'expired' });
+    o.stop(conv.id);
+    await finish(conv.id);
   });
 
   it('moves at once, without a retry, for a usage limit: to the same model on another account, with a new session', async () => {
@@ -123,9 +220,56 @@ describe('a turn whose model fails', () => {
     // A new session in the other account's home: the whole chat.
     expect(calls[1]!.prompt).toContain('Here is the group chat so far');
     expect(notices(agentMessages(conv).at(-1)!)).toEqual([
-      "opus (default account) failed (the plan's usage limit); this turn goes on with opus (Work).",
+      "This turn failed on opus (default account): the plan's usage limit. It goes on with opus (Work).",
     ]);
     expect(conv.agentState.a).toMatchObject({ sessionId: 'session-Alice', account: work });
+
+    // While its own account's model is passed over, its turns start on the other account, in the session it has there.
+    calls.length = 0;
+    await withLang('en', () => o.send(conv.id, 'third'));
+    await finish(conv.id);
+    expect(calls.map((c) => [c.model, c.sessionId, c.home === defaultHome])).toEqual([['opus', 'session-Alice', false]]);
+    expect(calls[0]!.prompt).not.toContain('Here is the group chat so far');
+    expect(notices(agentMessages(conv).at(-1)!)).toEqual([
+      "This turn uses opus (Work): opus (default account) failed a moment ago (the plan's usage limit).",
+    ]);
+
+    // A chat of its own with the same member: moved off the model passed over at once too.
+    const other = conversation({ mode: 'roundtable', permission: 'read-only' });
+    other.agents = [{ ...agents[0]!, model: 'opus' }];
+    calls.length = 0;
+    await withLang('en', () => o.send(other.id, 'hello'));
+    await finish(other.id);
+    expect(calls.map((c) => c.home === defaultHome)).toEqual([false]);
+    expect(notices(agentMessages(other).at(-1)!)).toEqual([
+      "This turn uses opus (Work): opus (default account) failed a moment ago (the plan's usage limit).",
+    ]);
+
+    // Once that is over, back on its own account, in a new session there.
+    const now = Date.now();
+    o.clock = () => now + 11 * 60_000;
+    fake.fail = undefined;
+    calls.length = 0;
+    await withLang('en', () => o.send(conv.id, 'fourth'));
+    await finish(conv.id);
+    expect(calls.map((c) => [c.sessionId, c.home === defaultHome])).toEqual([[undefined, true]]);
+    expect(notices(agentMessages(conv).at(-1)!)).toEqual([]);
+  });
+
+  it('keeps its account once it said something, so a sign-in problem there fails the turn', async () => {
+    const work = settings.addAccount('claude', 'Work');
+    const o = recovering(['', work]);
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [{ ...agents[0]!, model: 'opus' }];
+    await o.send(conv.id, 'first');
+    await finish(conv.id);
+    fake.inTurn = async (_name, run) => run.onEvent({ type: 'text', text: 'Half of it.' });
+    fake.fail = () => new AgentRunError('Invalid API key · Please run /login');
+    calls.length = 0;
+    await o.send(conv.id, 'second');
+    await finish(conv.id);
+    expect(calls).toHaveLength(1);
+    expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'error' });
   });
 
   it('carries on in its session when it fails after saying something, keeping what it said', async () => {
@@ -143,7 +287,10 @@ describe('a turn whose model fails', () => {
     await o.send(conv.id, 'second');
     await finish(conv.id);
     expect(calls.map((c) => c.sessionId)).toEqual(['session-Alice', 'session-Alice']);
-    expect(calls[1]!.prompt).toMatch(/^Your reply was cut off by a connection error/);
+    // Its turn's own prompt, with nothing new since the attempt that failed, and told to carry on.
+    expect(calls[1]!.prompt).toContain('There are no new chat messages since your last turn.');
+    expect(calls[1]!.prompt).toContain(`Note from Harness Relay: ${carryOnNote('connection')}`);
+    expect(calls[1]!.prompt).not.toContain(RESENT_NOTE);
     expect(calls[1]!.prompt).not.toContain('second');
     const reply = agentMessages(conv).at(-1)!;
     expect(reply.status).toBe('done');
@@ -381,6 +528,49 @@ describe('a run Harness Relay stopping cut off', () => {
     await restart().resumeInterrupted();
     expect(calls).toEqual([]);
     expect(new Store(db).get(conv.id)!.resume).toBeUndefined();
+  });
+
+  it('tells only the member it cut off, and keeps the sessions of those that had finished, in every round', async () => {
+    const { orchestrator } = await import('./orchestrator-harness');
+    const conv = conversation({ mode: 'roundtable', rounds: 2 });
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    await later();
+    const at = Date.now();
+    // A crash after Alice's turn ended and before Bob's began: the record still names Alice.
+    leave(conv, { id: 'alice-done', agentId: 'a', agentName: 'Alice', createdAt: at + 1, status: 'done', text: 'ok' });
+    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }], rounds: 2, at }));
+    calls.length = 0;
+    const next = restart();
+    await next.resumeInterrupted();
+    await until(next, conv.id);
+    expect(calls.map((c) => [c.name, c.sessionId])).toEqual([
+      ['Bob', 'session-Bob'],
+      ['Alice', 'session-Alice'],
+      ['Bob', 'session-Bob'],
+    ]);
+    for (const c of calls) expect(c.prompt).not.toContain(CUT_OFF_NOTE);
+  });
+
+  it('leaves a run started meanwhile alone, keeping the record until that run ends', async () => {
+    const conv = conversation({ mode: 'roundtable' });
+    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }] }));
+    const next = restart();
+    let open!: () => void;
+    fake.gates.Alice = new Promise((r) => (open = r));
+    await next.send(conv.id, 'new question');
+    await next.resumeInterrupted();
+    expect(new Store(db).get(conv.id)!.resume).toBeDefined();
+    // Nothing said about carrying on (only git's own note, the folder made a repository).
+    const notes = new Store(db)
+      .get(conv.id)!
+      .messages.filter((m) => m.author.kind === 'system')
+      .map(textOf);
+    expect(notes.filter((n) => n.includes('Harness Relay'))).toEqual([]);
+    open();
+    await until(next, conv.id);
+    expect(new Store(db).get(conv.id)!.resume).toBeUndefined();
+    expect(calls.map((c) => c.name)).toEqual(['Alice', 'Bob']);
   });
 
   it('counts each restart it carries on, and leaves a parallel member that finished alone', async () => {

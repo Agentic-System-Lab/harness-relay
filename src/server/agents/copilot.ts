@@ -1912,7 +1912,7 @@ async function copilotTurn(o: RunOptions, args: string[], env: NodeJS.ProcessEnv
     const signIn = (err: unknown): never => {
       const message = err instanceof Error ? err.message : String(err);
       if (copilotEffortRefusal(message)) throw new CopilotEffortRefused(message);
-      if (!onEndpoint && copilotSignedOut(message)) throw new AgentRunError(t().copilotSignIn(message));
+      if (!onEndpoint && copilotSignedOut(message)) throw new AgentRunError(t().copilotSignIn(message), false, undefined, 'auth');
       throw err instanceof AgentRunError ? err : new AgentRunError(message);
     };
     let opened: any;

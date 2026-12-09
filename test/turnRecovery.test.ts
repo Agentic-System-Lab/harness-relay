@@ -6,8 +6,11 @@ import {
   assignmentKey,
   classifyRunError,
   codexErrorKind,
+  effectiveAssignment,
   fallbackChoices,
   freshSessionRetry,
+  modelMaker,
+  movableAccounts,
   recoveryStep,
   resumesAfterRestart,
   retryDelayMs,
@@ -52,6 +55,31 @@ describe('classifyRunError', () => {
     for (const [message, kind] of cases) expect(classifyRunError(message), message).toBe(kind);
   });
 
+  it("reads a plan's limit only in a plan's words, and a status only as a status", () => {
+    const cases: [string, RunErrorKind][] = [
+      // OpenAI's transient rate limit, not a plan's: tried again.
+      ['Rate limit reached for gpt-4o in organization org-x on tokens per min (TPM): Limit 30000, Used 30000.', 'rate-limit'],
+      ['You have reached your usage limit for this week.', 'usage-limit'],
+      ['usage_limit_reached', 'usage-limit'],
+      // Limits that are no plan's, which no retry or move helps.
+      ['Context limit reached', 'other'],
+      ['max output tokens limit reached', 'other'],
+      ['Spending limit reached', 'other'],
+      // A stack trace's lines, a path, a version: no status.
+      ['TypeError: cannot read x\n    at run (/usr/lib/node_modules/cli/cli.js:429:17)', 'other'],
+      ['Error: boom\n    at index.js:401:3', 'other'],
+      ['failed with cli 1.529.0', 'other'],
+      ['wrote /tmp/run-401/out.txt', 'other'],
+      ['request id req_429abc failed', 'other'],
+      // Statuses as the CLIs write them.
+      ['status 429.', 'rate-limit'],
+      ['HTTP 401: Unauthorized', 'auth'],
+      ['401 Incorrect API key provided', 'auth'],
+      ['Error: 503 Service Unavailable', 'overloaded'],
+    ];
+    for (const [message, kind] of cases) expect(classifyRunError(message), message).toBe(kind);
+  });
+
   it("takes the CLI's own kind first", () => {
     expect(classifyRunError('Timed out', 'connection')).toBe('connection');
     expect(classifyRunError('API Error: 529 overloaded', 'usage-limit')).toBe('usage-limit');
@@ -69,7 +97,15 @@ describe('classifyRunError', () => {
 describe('codexErrorKind', () => {
   it("maps codex's codexErrorInfo, a name or an object keyed by one", () => {
     expect(codexErrorKind('usageLimitExceeded')).toBe('usage-limit');
-    expect(codexErrorKind({ httpConnectionFailed: { httpStatusCode: 502 } })).toBe('connection');
+    expect(codexErrorKind({ httpConnectionFailed: {} })).toBe('connection');
+    expect(codexErrorKind({ httpConnectionFailed: { httpStatusCode: null } })).toBe('connection');
+    // A status says what it was: a 401 is no connection to try again, a 404 leaves the text to tell.
+    expect(codexErrorKind({ httpConnectionFailed: { httpStatusCode: 502 } })).toBe('overloaded');
+    expect(codexErrorKind({ responseStreamConnectionFailed: { httpStatusCode: 401 } })).toBe('auth');
+    expect(codexErrorKind({ responseTooManyFailedAttempts: { httpStatusCode: 429 } })).toBe('rate-limit');
+    expect(codexErrorKind({ httpConnectionFailed: { httpStatusCode: 404 } })).toBeUndefined();
+    expect(codexErrorKind('rateLimitExceeded')).toBe('rate-limit');
+    expect(codexErrorKind('modelNotFound')).toBe('model');
     expect(codexErrorKind('responseStreamDisconnected')).toBe('connection');
     expect(codexErrorKind('internalServerError')).toBe('overloaded');
     expect(codexErrorKind('unauthorized')).toBe('auth');
@@ -202,7 +238,68 @@ describe('fallbackChoices', () => {
 
   it("works without the account's models or other accounts", () => {
     expect(choose('overloaded', { accounts: [''], models: () => undefined })).toEqual([]);
-    expect(choose('overloaded', { current: { account: '' } })[0]).toEqual({ account: '', model: 'sonnet' });
+    expect(choose('overloaded', { current: { account: '' }, models: () => ({ ids: ['opus', 'haiku'] }) })[0]).toEqual({
+      account: '',
+      model: 'opus',
+    });
+  });
+
+  it('never moves a member left on the default to that same model under its name', () => {
+    // The default ran: sonnet, named, is what failed.
+    expect(effectiveAssignment({ account: '' }, catalog)).toEqual({ account: '', model: 'sonnet' });
+    expect(effectiveAssignment({ account: '', model: 'opus' }, catalog)).toEqual({ account: '', model: 'opus' });
+    expect(effectiveAssignment({ account: '' }, undefined)).toEqual({ account: '' });
+    expect(choose('overloaded', { current: { account: '' } })).toEqual([
+      { account: '', model: 'fable' },
+      { account: '', model: 'opus' },
+      { account: '', model: 'haiku' },
+      { account: 'work', model: 'sonnet' },
+    ]);
+    expect(choose('usage-limit', { current: { account: '' } })[0]).toEqual({ account: 'work', model: 'sonnet' });
+  });
+
+  it("keeps to the failed model's maker on a CLI that runs several makers' models", () => {
+    const copilot = { ids: ['claude-sonnet-4.5', 'gpt-5', 'gemini-2.5-pro', 'auto', 'claude-haiku-4.5'], defaultModel: 'gpt-5' };
+    const on = (model: string) =>
+      choose('overloaded', { provider: 'copilot', current: { account: '', model }, accounts: [''], models: () => copilot });
+    expect(on('claude-sonnet-4.5')).toEqual([{ account: '', model: 'claude-haiku-4.5' }]);
+    expect(on('gpt-5')).toEqual([]);
+    // A model that names no maker may move to any.
+    expect(on('auto').map((a) => a.model)).toEqual(['gpt-5', 'claude-sonnet-4.5', 'gemini-2.5-pro', 'claude-haiku-4.5']);
+    expect(
+      [
+        'opus',
+        'claude-opus-4-1',
+        'gpt-5.1-codex',
+        'o3',
+        'gemini-3-pro',
+        'grok-4',
+        'muse-1',
+        'lab/llama-3',
+        'auto',
+        'default',
+        undefined,
+      ].map(modelMaker),
+    ).toEqual(['anthropic', 'anthropic', 'openai', 'openai', 'google', 'xai', 'meta', 'meta', undefined, undefined, undefined]);
+  });
+});
+
+describe('movableAccounts', () => {
+  it('moves only to accounts not known to be signed out, never to one on an API key billed by use', () => {
+    const account = (id: string, loggedIn: boolean | null, usingStoredApiKey = false) => ({ id, auth: { loggedIn }, usingStoredApiKey });
+    expect(
+      movableAccounts(
+        [
+          account('', true),
+          account('work', null),
+          account('out', false),
+          account('key', true, true),
+          account('env', true),
+          account('keyOut', false, true),
+        ],
+        (id) => id === 'env',
+      ),
+    ).toEqual(['', 'work']);
   });
 });
 
@@ -213,6 +310,17 @@ describe('freshSessionRetry', () => {
     expect(freshSessionRetry('other', true, true, false)).toBe(false);
     expect(freshSessionRetry('other', false, false, false)).toBe(false);
     for (const kind of SWITCHED_KINDS) expect(freshSessionRetry(kind, true, false, false)).toBe(false);
+  });
+
+  it('starts a fresh session for a kind retried once a retry of it in the resumed session failed too', () => {
+    for (const kind of RETRIED_KINDS) {
+      expect(freshSessionRetry(kind, true, false, false, true)).toBe(true);
+      expect(freshSessionRetry(kind, true, false, true, true)).toBe(false);
+      expect(freshSessionRetry(kind, true, true, false, true)).toBe(false);
+      expect(freshSessionRetry(kind, false, false, false, true)).toBe(false);
+    }
+    for (const kind of SWITCHED_KINDS.filter((k) => !RETRIED_KINDS.includes(k)))
+      expect(freshSessionRetry(kind, true, false, false, true)).toBe(false);
   });
 });
 

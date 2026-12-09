@@ -2813,7 +2813,7 @@ export const en: Messages = {
     banner: (names) => `Steps waiting for you: ${names}`,
   },
 
-  transcript: { user: 'User', aborted: '(stopped)' },
+  transcript: { user: 'User', aborted: '(stopped)', interrupted: '(cut off when Harness Relay stopped)' },
 
   signIn: {
     title: 'Continue on this device',

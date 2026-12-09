@@ -1110,6 +1110,17 @@ export function piErrorText(message: string | undefined, run: BackendRun): strin
   }
 }
 
+/** A turn Pi ended with an error: its words made clear, with the kind of error they are, for the retry and model rules. */
+export function piRunError(message: string | undefined, run: BackendRun): AgentRunError {
+  const kind = piErrorKind(clip(message?.trim() || 'unknown error', 400));
+  return new AgentRunError(
+    piErrorText(message, run),
+    false,
+    undefined,
+    kind === 'key' ? 'auth' : kind === 'model' ? 'model' : kind === 'connection' ? 'connection' : undefined,
+  );
+}
+
 /** The gate is among Pi's commands, from Harness Relay's own file. */
 export function piGateLoaded(data: any): boolean {
   const commands: any[] = Array.isArray(data?.commands) ? data.commands : [];
@@ -1326,7 +1337,7 @@ async function piSession(
     over = true;
     if (userAborted) throw new AgentRunError(t().stopped, true);
     const last = events.last;
-    if (last?.stopReason === 'error') throw new AgentRunError(piErrorText(last.errorMessage, run));
+    if (last?.stopReason === 'error') throw piRunError(last.errorMessage, run);
     if (last?.stopReason === 'aborted') throw new AgentRunError(t().openCancelledNoReason(CLI));
     ended = true;
     return { sessionId, ...piRunUsage(events.usage, run) };

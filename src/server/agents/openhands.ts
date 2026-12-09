@@ -30,7 +30,7 @@ import {
 } from '../../shared/types';
 import { backendLabel, type BackendRun } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
-import type { TokenLimits } from '../../shared/types';
+import type { RunErrorKind, TokenLimits } from '../../shared/types';
 import { commandLine, isPublishCommand } from '../commands';
 import { commandPaths, overlaps, protectedReads } from '../protect';
 import { t } from '../i18n';
@@ -1247,25 +1247,31 @@ export function openhandsError(err: unknown, o: Pick<RunOptions, 'model' | 'back
     : CLI;
   const model = parsed?.model ?? o.model ?? '';
   let message: string | undefined;
+  let kind: RunErrorKind | undefined;
   if (/does not support parameter reasoning|reasoning_?effort.{0,40}(not supported|unsupported|unrecognized|unknown)/i.test(detail))
     message = t().openhandsNoEffort(backend, model);
-  else if (/litellm\.AuthenticationError|Error code: 401|invalid x-api-key|Incorrect API key/i.test(detail))
+  else if (/litellm\.AuthenticationError|Error code: 401|invalid x-api-key|Incorrect API key/i.test(detail)) {
     message = t().openhandsBadKey(backend);
-  else if (/litellm\.NotFoundError|model_not_found|does not exist|not_found_error|Model .* not found/i.test(detail))
+    kind = 'auth';
+  } else if (/litellm\.NotFoundError|model_not_found|does not exist|not_found_error|Model .* not found/i.test(detail)) {
     message = t().openhandsBadModel(backend, model);
-  else if (/litellm\.RateLimitError|Error code: 429|insufficient_quota/i.test(detail))
+    kind = 'model';
+  } else if (/litellm\.RateLimitError|Error code: 429|insufficient_quota/i.test(detail)) {
     message = t().openhandsRateLimited(backend, short(detail));
+    kind = /insufficient_quota/i.test(detail) ? 'usage-limit' : 'rate-limit';
+  }
   // Below full access the relay sandbox's proxy answers a backend it cannot reach with 502 Bad Gateway
   // (LiteLLM: `BadGatewayError`; a tunnel it could not open, `Tunnel connection failed`).
   else if (
     /litellm\.(APIConnectionError|Timeout|BadGatewayError)|Connection error|ConnectError|nodename nor servname|Name or service not known|Connection refused|ProxyError|Error code: 502|Bad Gateway|Tunnel connection failed/i.test(
       detail,
     )
-  )
+  ) {
     message = t().openhandsUnreachable(backend, short(detail));
-  else if (/^new-session: |fork failed|tmux/i.test(detail)) message = t().openhandsTerminal(short(detail));
+    kind = 'connection';
+  } else if (/^new-session: |fork failed|tmux/i.test(detail)) message = t().openhandsTerminal(short(detail));
   else if (detail !== err.message) message = t().openhandsFailed(short(detail));
-  return message ? new AgentRunError(message) : err;
+  return message ? new AgentRunError(message, false, undefined, kind) : err;
 }
 
 /** The first lines of a long detail. */

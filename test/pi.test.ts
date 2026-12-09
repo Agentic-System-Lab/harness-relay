@@ -35,6 +35,7 @@ import {
   piDecide,
   piErrorKind,
   piErrorText,
+  piRunError,
   piGateAnswer,
   piGateLoaded,
   piGateRequest,
@@ -1019,6 +1020,14 @@ describe('Pi: events from recorded runs', () => {
       );
       expect(piErrorText(proxied, backendRunOf('xai/grok-4.3'))).toBe('Could not reach xAI: HTTP 502');
       expect(piErrorText(undefined, backendRunOf('openai/gpt-5.4-nano'))).toBe('The model reported an error: unknown error');
+      // The error the turn ends with: those words, and their kind, for the retry and model rules.
+      expect(piRunError(errorOf('xai-bad-key'), backendRunOf('xai/grok-4.3'))).toMatchObject({ kind: 'auth' });
+      expect(piRunError(errorOf('bad-model-flag'), backendRunOf('homelab/no-such-model'))).toMatchObject({ kind: 'model' });
+      expect(piRunError('ECONNREFUSED', backendRunOf('openai/gpt-5.4-nano'))).toMatchObject({
+        message: 'Could not reach OpenAI: ECONNREFUSED',
+        kind: 'connection',
+      });
+      expect(piRunError('something else', backendRunOf('openai/gpt-5.4-nano')).kind).toBeUndefined();
     });
   });
 });

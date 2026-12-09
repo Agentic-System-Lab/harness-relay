@@ -1211,7 +1211,8 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
     const dirs = caps.sessionCapabilities?.additionalDirectories && o.addDirs?.length ? { additionalDirectories: o.addDirs } : {};
     const signIn = (err: unknown): never => {
       const message = err instanceof Error ? err.message : String(err);
-      if (/authenticat|sign in|log in|login/i.test(message)) throw new AgentRunError(t().antigravitySignIn(message));
+      if (/authenticat|sign in|log in|login/i.test(message))
+        throw new AgentRunError(t().antigravitySignIn(message), false, undefined, 'auth');
       throw err instanceof AgentRunError ? err : new AgentRunError(message);
     };
     let opened: any;

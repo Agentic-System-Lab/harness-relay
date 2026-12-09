@@ -1904,9 +1904,10 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
 
   it('says to sign in when Copilot is not signed in', async () => {
     const r = run('signedout');
-    await expect(withLang('en', () => copilotRunner.run(r.o))).rejects.toThrow(
-      withLang('en', () => t().copilotSignIn('Authentication required')),
-    );
+    await expect(withLang('en', () => copilotRunner.run(r.o))).rejects.toMatchObject({
+      message: withLang('en', () => t().copilotSignIn('Authentication required')),
+      kind: 'auth',
+    });
   });
 
   it('stops a turn: it cancels the session, and the run ends as stopped', async () => {

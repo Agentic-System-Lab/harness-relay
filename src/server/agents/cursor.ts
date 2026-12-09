@@ -832,7 +832,12 @@ async function cursorTurn(o: RunOptions, configDir: string): Promise<RunResult> 
         // Cursor's own words are in the error's data. Its sign-in link would lead nowhere: this
         // process, which would finish that sign-in, ends with the turn.
         const data = err instanceof RpcError ? (err.data as { message?: unknown } | undefined) : undefined;
-        throw new AgentRunError(t().cursorSignIn(cursorSignInError(typeof data?.message === 'string' ? data.message : err.message)));
+        throw new AgentRunError(
+          t().cursorSignIn(cursorSignInError(typeof data?.message === 'string' ? data.message : err.message)),
+          false,
+          undefined,
+          'auth',
+        );
       });
     }
     const mcpServers = acpMcpServers(o.mcpServers ?? [], Boolean(init?.agentCapabilities?.mcpCapabilities?.http), 'cursor');

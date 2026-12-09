@@ -391,8 +391,17 @@ def recovery_step(
 ) -> RecoveryStep:
   recovery_decision(k, aborted, said, can_continue, Nat.is_lt(retries, retry_limit), Nat.is_lt(switches, switch_limit), has_fallback)
 
+# A count at or past a limit, as the laws say it: the limit and `over` more (`limit + over`).
+def past_limit(limit: Nat, over: Nat) -> Nat:
+  match limit:
+    case 0n:
+      over
+    case 1n+p:
+      1n+past_limit(p, over)
+
 # The retries and moves a turn made, after a step (`Orchestrator.turn()`'s loop): a retry counts one more retry, a
-# move one more move and never gives the retries back, so at most 1 + turnRetries + modelSwitches attempts.
+# move one more move and never gives the retries back, so at most 1 + turnRetries + modelSwitches attempts, and one
+# more in a fresh session for an error of no known kind (`fresh_session_retry`).
 type Tries is Data:
   Tries{retries: Nat, switches: Nat}
 
@@ -415,10 +424,30 @@ def switches_of(t: Tries) -> Nat:
     case Tries{_, s}:
       s
 
-# Whether a failed attempt is tried once more in a fresh session (`freshSessionRetry()`): an error of no known
-# kind on a resumed session that may be stale, only when the member said nothing yet, once a turn.
-def fresh_session_retry(other: Bool, resumed: Bool, said: Bool, already: Bool) -> Bool:
-  Bool.and(other, Bool.and(resumed, Bool.and(Bool.not(said), Bool.not(already))))
+# For which kinds a fresh session is tried: at once for an error of no known kind (never retried otherwise), and for
+# a kind retried once a retry of it in the session failed too (`retried_before`), as that retry; never for a plan's
+# limit, a model or a sign-in, which another session does not help.
+def fresh_for(k: ErrorKind, retried_before: Bool) -> Bool:
+  match k:
+    case KConnection{}:
+      retried_before
+    case KOverloaded{}:
+      retried_before
+    case KRateLimit{}:
+      retried_before
+    case KUsageLimit{}:
+      False{}
+    case KModel{}:
+      False{}
+    case KAuth{}:
+      False{}
+    case KOther{}:
+      True{}
+
+# Whether a failed attempt is tried once more in a fresh session (`freshSessionRetry()`): on a resumed session that
+# may be what fails, only when the member said nothing yet, once a turn, for the kinds `fresh_for` names.
+def fresh_session_retry(k: ErrorKind, resumed: Bool, said: Bool, already: Bool, retried_before: Bool) -> Bool:
+  Bool.and(resumed, Bool.and(Bool.not(said), Bool.and(Bool.not(already), fresh_for(k, retried_before))))
 
 # Whether a run a stop of Harness Relay cut off carries on by itself at the next start (`resumesAfterRestart()`):
 # while it carried on fewer times in a row than `restartResumes`.

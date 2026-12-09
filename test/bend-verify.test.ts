@@ -46,6 +46,7 @@ import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
 import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
 import { checkRandomScans } from './scanTrees';
+import { attemptsOf } from './turnAttempts';
 import { messageTarget, splitTask } from '../src/shared/task';
 import { applyTaskOps, wakesInARow } from '../src/server/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
@@ -1137,13 +1138,60 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(attempts, `${kind} ${retryLimit} ${switchLimit}`).toBe(expected);
         }
     }
-    for (const other of bools)
+    for (const kind of kinds)
       for (const resumed of bools)
         for (const said of bools)
           for (const already of bools)
-            expect(orchMod.fresh_session_retry!(other, resumed, said, already)).toBe(
-              freshSessionRetry(other ? 'other' : 'overloaded', resumed, said, already),
-            );
+            for (const retriedBefore of bools)
+              expect(orchMod.fresh_session_retry!({ $: kindTag[kind] }, resumed, said, already, retriedBefore), kind).toBe(
+                freshSessionRetry(kind, resumed, said, already, retriedBefore),
+              );
+    // Every attempt failing, on a session it resumed, another model always left: the loop as `turn()` runs it
+    // (`test/orchestrator-recovery.test.ts` checks `turn()` against the same counts), in Bend's steps and counts,
+    // the fresh session once a turn, ends after at most 2 + its retries + its moves.
+    for (const kind of kinds)
+      for (let retryLimit = 0; retryLimit <= 3; retryLimit++)
+        for (let switchLimit = 0; switchLimit <= 3; switchLimit++) {
+          let tries = { retries: 0, switches: 0 };
+          let resumed = true;
+          let already = false;
+          let attempts = 1;
+          for (;;) {
+            if (orchMod.fresh_session_retry!({ $: kindTag[kind] }, resumed, false, already, false)) {
+              already = true;
+              resumed = false;
+              attempts++;
+              continue;
+            }
+            const i = { kind, aborted: false, said: false, canContinue: true, ...tries, retryLimit, switchLimit, hasFallback: true };
+            const next = (
+              orchMod.recovery_step!(
+                { $: kindTag[kind] },
+                false,
+                false,
+                true,
+                tries.retries,
+                retryLimit,
+                tries.switches,
+                switchLimit,
+                true,
+              ) as { $: string }
+            ).$;
+            expect(next).toBe(stepTag[recoveryStep(i)]);
+            if (next === 'StepFail') break;
+            if (next === 'StepRetry' && orchMod.fresh_session_retry!({ $: kindTag[kind] }, resumed, false, already, tries.retries >= 1)) {
+              already = true;
+              resumed = false;
+            }
+            const after = orchMod.tries_after!({ $: next }, tries.retries, tries.switches);
+            tries = { retries: Number(orchMod.retries_of!(after)), switches: Number(orchMod.switches_of!(after)) };
+            attempts++;
+          }
+          expect(attempts, `${kind} ${retryLimit} ${switchLimit}`).toBeLessThanOrEqual(2 + retryLimit + switchLimit);
+          expect(attempts, `${kind} ${retryLimit} ${switchLimit}`).toBe(attemptsOf(kind, retryLimit, switchLimit));
+        }
+    // The laws' counts at or past a limit: the limit and that many more.
+    for (let n = 0; n <= 4; n++) for (let d = 0; d <= 4; d++) expect(Number(orchMod.past_limit!(n, d))).toBe(n + d);
     for (let resumes = 0; resumes <= 6; resumes++)
       for (let limit = 0; limit <= 5; limit++)
         expect(orchMod.resumes_after_restart!(resumes, limit)).toBe(resumesAfterRestart(resumes, limit));

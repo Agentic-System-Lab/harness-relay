@@ -1413,6 +1413,17 @@ describe('its errors', () => {
     expect(msg(rpc('x'.repeat(900)))).toMatch(/…$/);
   });
 
+  it('tells the turn what kind of error it was, in Chinese words as in English', () => {
+    const kind = (err: AgentRunError, opts: Pick<RunOptions, 'model' | 'backends'> = o) =>
+      withLang('zh-TW', () => (openhandsError(err, opts) as AgentRunError).kind);
+    expect(kind(rpc('litellm.AuthenticationError: Error code: 401'))).toBe('auth');
+    expect(kind(rpc('litellm.NotFoundError: The model `no-such` does not exist.'))).toBe('model');
+    expect(kind(rpc('litellm.RateLimitError: Error code: 429'))).toBe('rate-limit');
+    expect(kind(rpc('litellm.RateLimitError: Error code: 429 insufficient_quota'))).toBe('usage-limit');
+    expect(kind(rpc('litellm.APIConnectionError: Connection error.'))).toBe('connection');
+    expect(kind(rpc('ValueError: something else'))).toBeUndefined();
+  });
+
   it('leaves other errors as they are', () => {
     const plain = new AgentRunError('The turn timed out.');
     expect(openhandsError(plain, o)).toBe(plain);

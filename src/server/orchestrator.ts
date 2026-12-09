@@ -210,7 +210,6 @@ import {
 import {
   buildBriefing,
   buildSteerPrompt,
-  carryOnPrompt,
   buildTurnPrompt,
   canReadFiles,
   handoffRepairPrompt,
@@ -234,11 +233,13 @@ import {
   SWITCHED_KINDS,
   assignmentKey as recoveryKey,
   classifyRunError,
+  effectiveAssignment,
   fallbackChoices,
   freshSessionRetry,
   recoveryStep,
   resumesAfterRestart,
   retryDelayMs as turnRetryDelayMs,
+  type AccountModels,
   type Assignment,
 } from './turnRecovery';
 import { REVIEWER_BRIEFING, REVIEW_SCHEMA, buildReviewPrompt, hasNewReplies, parseReviewReply, reviewMaterial } from './reviewer';
@@ -492,6 +493,17 @@ function folderLabels(roots: string[]): Map<string, string> {
   return labels;
 }
 
+/** A member's turn moved to another account of its CLI (`Orchestrator.movedAway`). */
+interface Away {
+  provider: Provider;
+  /** The member's own account and the model of it that failed (named, `effectiveAssignment()`): passed over. */
+  from: Assignment;
+  /** Where the turn went on, and with what effort. */
+  to: Assignment;
+  effort?: string;
+  kind: RunErrorKind;
+}
+
 interface Run {
   followUp?: string; // Excerpt of the source reply; empty when resuming a directed exchange.
   /** A skill the user picked (`/name`): its member alone, one turn, no relay handoff; kept through a pause. */
@@ -587,7 +599,7 @@ interface TurnSteer {
 
 interface StartOptions {
   /** Carry on a run Harness Relay stopping cut off: where its turns stood, and who speaks now (`resumeInterrupted()`). */
-  restart?: { record: RunResume; schedule: Schedule };
+  restart?: { record: RunResume; schedule: Schedule; cutOff: string[] };
   openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
   /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
@@ -1356,6 +1368,11 @@ export class Orchestrator {
    * until `until` (`COOLDOWN_MS`), moving to another at once rather than failing on them again. In memory only.
    */
   private passedOver = new Map<string, { until: number; kind: RunErrorKind }>();
+  /**
+   * A member's turn moved to another account of its CLI (`moveTo`), by conversation and member: its next turns start
+   * there while its own account's model is passed over, in the session they have there, rather than a fresh one each.
+   */
+  private movedAway = new Map<string, Away>();
   /** How long before a failed turn's retry `n` (`retryDelayMs()`); the tests shorten it. */
   retryWaitMs: (n: number) => number = turnRetryDelayMs;
   /**
@@ -6367,7 +6384,7 @@ export class Orchestrator {
               ...(restarted.fixChecks ? { fixChecks: restarted.fixChecks } : {}),
               ...(restarted.autoFix ? { autoFix: restarted.autoFix } : {}),
               resumes: restarted.resumes + 1,
-              cutOff: new Set(restarted.active),
+              cutOff: new Set(opts.restart!.cutOff),
             }
           : {}),
         done: Promise.resolve(),
@@ -9265,28 +9282,30 @@ export class Orchestrator {
   /**
    * Who speaks when a run a stop cut off carries on: the members it cut off first (not one that finished its turn
    * since the record was written, nor one whose turn failed: as without the stop), then those still to speak, in the
-   * round it stood at; later rounds with its participants. None when nobody is left.
+   * round it stood at; later rounds with its participants. None when nobody is left. `cutOff`: the members whose turn
+   * the stop cut off, each told so on its next turn (never one that had finished it).
    */
-  private restartSchedule(conv: Conversation, r: RunResume): Schedule | undefined {
+  private restartSchedule(conv: Conversation, r: RunResume): { schedule: Schedule; cutOff: string[] } | undefined {
     const byId = (id: string) => this.agentById(conv, id);
     const answered = (id: string) =>
       conv.messages.some((m) => m.author.kind === 'agent' && m.author.agentId === id && m.createdAt >= r.at && m.status !== 'aborted');
-    const first = [
-      ...r.active.filter((id) => !answered(id)).map((agentId) => ({ agentId, handedBy: r.handedBy?.[agentId] })),
-      ...r.rest,
-    ].flatMap((f) => {
+    const cutOff = r.active.filter((id) => !answered(id) && byId(id));
+    const first = [...cutOff.map((agentId) => ({ agentId, handedBy: r.handedBy?.[agentId] })), ...r.rest].flatMap((f) => {
       const agent = byId(f.agentId);
       return agent ? [{ agent, ...(f.handedBy ? { handedBy: f.handedBy } : {}) }] : [];
     });
     if (!first.length && (r.mode === 'relay' || r.round >= r.rounds)) return undefined;
     const participants = r.participants.flatMap((id) => byId(id) ?? []);
     return {
-      participants: participants.length ? participants : conv.agents,
-      round: r.round,
-      rounds: r.rounds,
-      first,
-      hopsLeft: r.hopsLeft ?? conv.settings.maxHops,
-      answering: new Set(),
+      schedule: {
+        participants: participants.length ? participants : conv.agents,
+        round: r.round,
+        rounds: r.rounds,
+        first,
+        hopsLeft: r.hopsLeft ?? conv.settings.maxHops,
+        answering: new Set(),
+      },
+      cutOff,
     };
   }
 
@@ -9308,20 +9327,24 @@ export class Orchestrator {
     const conv = this.store.get(id);
     const record = conv?.resume;
     if (!conv || !record) return;
+    // A run started meanwhile (the user's message, an automation): it is the conversation's now, and its own
+    // checkpoints replace this one, which its end clears.
+    if (this.isBusy(id)) return;
     const limit = this.settings.limits().restartResumes;
-    const schedule = this.restartSchedule(conv, record);
+    const restart = this.restartSchedule(conv, record);
     // Nobody left to speak, or a member asked the user meanwhile (the answer goes on from there): nothing to carry on.
-    if (!schedule || conv.pause || record.mode !== conv.settings.mode || this.isBusy(id)) {
+    if (!restart || conv.pause || record.mode !== conv.settings.mode) {
       this.clearCheckpoint(conv);
       return;
     }
+    const { schedule, cutOff } = restart;
     if (!resumesAfterRestart(record.resumes, limit)) {
       this.clearCheckpoint(conv);
       this.systemNote(conv, t().notResumedAfterRestart(limit && record.resumes >= limit ? limit : 0));
       return;
     }
     if (!record.clean) {
-      for (const agentId of record.active) {
+      for (const agentId of cutOff) {
         const state = conv.agentState[agentId];
         if (!state?.sessionId) continue;
         state.sessionId = undefined;
@@ -9333,8 +9356,10 @@ export class Orchestrator {
     this.store.saveResume(id, conv.resume);
     this.systemNote(conv, t().resumedAfterRestart(schedule.first.map((f) => `@${f.agent.name}`)));
     try {
-      await this.start(conv, '', { restart: { record, schedule } });
+      await this.start(conv, '', { restart: { record, schedule, cutOff } });
     } catch (err) {
+      // Harness Relay stopping again: the record stays (counted), for the next start.
+      if (this.closing) return;
       this.clearCheckpoint(conv);
       console.warn('[orchestrator] could not carry on a run after a restart:', (err as Error).message);
       this.systemNote(conv, t().runFailed((err as Error).message));
@@ -9373,6 +9398,27 @@ export class Orchestrator {
   /** A turn gave up on this model (on this account): the next turns pass it over for a while. */
   private passOver(p: Provider, a: Assignment, kind: RunErrorKind): void {
     this.passedOver.set(recoveryKey(p, a), { until: this.clock() + COOLDOWN_MS, kind });
+  }
+
+  /**
+   * Where a member's turn starts that moved to another account a moment ago (`movedAway`): there, while moves are on,
+   * its CLI and own account are the same and that account's model is still passed over; else at home, forgotten.
+   */
+  private awayFrom(convId: string, agent: AgentConfig, ownAccount: string): Away | undefined {
+    const key = JSON.stringify([convId, agent.id]);
+    const away = this.movedAway.get(key);
+    if (!away) return undefined;
+    const cooling = this.passedOver.get(recoveryKey(away.provider, away.from));
+    if (
+      away.provider === agent.provider &&
+      away.from.account === ownAccount &&
+      this.settings.limits().modelSwitches > 0 &&
+      cooling &&
+      cooling.until > this.clock()
+    )
+      return away;
+    this.movedAway.delete(key);
+    return undefined;
   }
 
   private passedOverKeys(): string[] {
@@ -9471,8 +9517,11 @@ export class Orchestrator {
     const lastProvider = state.provider;
     // The account it runs as: one that was removed is the default account. A session is kept in its
     // CLI's home, which is the account's, so another CLI or another account starts a new one. Another account
-    // of its CLI may take over the turn when this one's model keeps failing (`moveTo`).
-    let account = this.settings.resolveAccount(agent.provider, agent.account);
+    // of its CLI may take over the turn when this one's model keeps failing (`moveTo`), and the next turns stay
+    // there while its own is passed over (`awayFrom()`), in the session they have there.
+    const ownAccount = this.settings.resolveAccount(agent.provider, agent.account);
+    const away = this.awayFrom(conv.id, agent, ownAccount);
+    let account = away?.to.account ?? ownAccount;
     if (state.provider && (state.provider !== agent.provider || (state.account ?? '') !== account)) {
       state.sessionId = undefined;
       state.seen = [];
@@ -9694,8 +9743,8 @@ export class Orchestrator {
      * The model and effort this turn runs on: the member's own, until its model keeps failing and the turn moves to
      * another (`moveTo`); `ranModel` the one its latest attempt ran (the effective one, the CLI's default named).
      */
-    let modelChoice = agent.model;
-    let effortChoice = agent.effort;
+    let modelChoice = away ? away.to.model : agent.model;
+    let effortChoice = away ? away.effort : agent.effort;
     let ranModel: string | undefined;
     /** What the failed attempt had been delivered (`state.seen` before its roll-back): kept when the next carries on. */
     let deliveredSeen = state.seen;
@@ -9961,7 +10010,8 @@ export class Orchestrator {
     let spent: ReportedUsage = {};
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
-    const attempt = async (fresh: boolean, repair?: string): Promise<void> => {
+    // `recovery`: an attempt after one that failed (`turn()`'s loop), told it carries on or is sent again.
+    const attempt = async (fresh: boolean, repair?: string, recovery?: Pick<TurnInfo, 'carryOn' | 'resent'>): Promise<void> => {
       if (fresh) {
         state.sessionId = undefined;
         state.seen = [];
@@ -10024,6 +10074,7 @@ export class Orchestrator {
           !state.sessionId,
           {
             ...info,
+            ...recovery,
             notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
             ...(handoffs ? { handoffs: handoffs.text } : {}),
             ...(scheduled ? { schedule: scheduled.text } : {}),
@@ -10057,14 +10108,18 @@ export class Orchestrator {
       // signed in themselves get an access token each, good for a while yet; one whose sign-in needs
       // renewing is left out, with a note the agent (its briefing) and the user (the reply) see.
       const tools = await this.settings.mcpOAuth.forTurn(this.settings.tools.forAgent(agent));
-      if (tools.leftOut?.length && repair === undefined) {
-        for (const l of tools.leftOut) msg.parts.push({ type: 'notice', text: l.note });
+      /** Said in the reply once: an attempt after one that failed does not say it again. */
+      const told = (text: string) => msg.parts.some((p) => p.type === 'notice' && p.text === text);
+      const leftOut = repair === undefined ? (tools.leftOut ?? []).filter((l) => !told(l.note)) : [];
+      if (leftOut.length) {
+        for (const l of leftOut) msg.parts.push({ type: 'notice', text: l.note });
         this.hub.emit(conv.id, { type: 'message', message: msg });
         this.store.saveMessage(conv.id, msg, true);
       }
       // The team's hooks, for a CLI whose adapter can run them around its calls; a member on another is
       // told about in the reply, as its calls go without them.
       const notice = (text: string) => {
+        if (told(text)) return;
         textOpen = false;
         msg.parts.push({ type: 'notice', text });
         this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -10272,6 +10327,8 @@ export class Orchestrator {
         if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
         deliveredSeen = state.seen;
         state.seen = seenBefore; // not delivered; offer it again next turn
+        // What its CLI asked and no longer waits for (the CLI is gone): expired now, not when the turn ends.
+        for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });
         throw err;
       } finally {
         turnEnd.abort();
@@ -10291,27 +10348,34 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'message', message: msg });
       this.store.saveMessage(conv.id, msg, true);
     };
+    /** One account's models as a move reads them (`fallbackChoices()`); none when they cannot be had. */
+    const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+      catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+    /** What ran, its model named when the member left it on the default (`effectiveAssignment()`), and its catalog. */
+    const effectiveOf = async (a: Assignment) => {
+      const catalog = await this.catalogOf(agent.provider, a.account);
+      return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+    };
     /** Where the turn may move from `current` for a failure of this kind, in order (`fallbackChoices()`). */
-    const fallbacksFor = async (kind: RunErrorKind, current: Assignment) => {
-      const catalog = await this.catalogOf(agent.provider, current.account);
-      const choices = fallbackChoices({
+    const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+      fallbackChoices({
         provider: agent.provider,
         kind,
         current,
         accounts: await this.accountsOf(agent.provider),
-        models: (a) =>
-          a === current.account && catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined,
+        models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
         placeOf: (m) => this.placeOf(agent.provider, m),
         passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
       });
-      return { choices, catalog };
-    };
+    /** The member's own account and model, as the move away from it named them: what its next turns come back to. */
+    let ownModel: Assignment | undefined = away?.from;
     /**
      * The turn goes on with another model, or the same on another account: a session is kept in the account's home,
      * so another account starts a new one (the whole history from Harness Relay's own record). An effort the new
-     * model does not take becomes the account's default.
+     * model does not take becomes the account's default. Off its own account, the member's next turns start where
+     * it went while its own model is passed over (`awayFrom()`), in the session they have there.
      */
-    const moveTo = (next: Assignment, catalog: ProviderModels | undefined) => {
+    const moveTo = async (from: Assignment, next: Assignment, catalog: ProviderModels | undefined, kind: RunErrorKind) => {
       if (next.account !== account) {
         account = next.account;
         state.sessionId = undefined;
@@ -10321,8 +10385,20 @@ export class Orchestrator {
         this.store.saveAgentState(conv.id, agent.id, state);
       }
       modelChoice = next.model;
-      const efforts = catalog?.models.find((m) => m.id === next.model)?.efforts ?? catalog?.efforts ?? [];
+      const nextCatalog = next.account === from.account ? catalog : await this.catalogOf(agent.provider, next.account);
+      const efforts = nextCatalog?.models.find((m) => m.id === next.model)?.efforts ?? nextCatalog?.efforts ?? [];
       if (effortChoice && efforts.length && !efforts.includes(effortChoice)) effortChoice = undefined;
+      if (from.account === ownAccount) ownModel ??= from;
+      const key = JSON.stringify([conv.id, agent.id]);
+      if (next.account === ownAccount || !ownModel) this.movedAway.delete(key);
+      else
+        this.movedAway.set(key, {
+          provider: agent.provider,
+          from: ownModel,
+          to: next,
+          ...(effortChoice ? { effort: effortChoice } : {}),
+          kind,
+        });
     };
     const named = (a: Assignment, withAccount: boolean) =>
       t().assignment(
@@ -10336,43 +10412,48 @@ export class Orchestrator {
       const limits = this.settings.limits();
       let retries = 0;
       let switches = 0;
-      // A model this member's turns gave up on a moment ago (`passedOver`): moved from at once, which counts as a move.
       if (limits.modelSwitches > 0) {
-        const current = { account, model: await this.modelFor(agent.provider, modelChoice, account) };
+        // Moved off its own account a moment ago: it starts where it went, which counts as a move, and says so.
+        if (away) {
+          switches++;
+          recoveryNotice(t().turnPassedOver(t().runErrorKinds[away.kind], named(away.from, true), named(away.to, true)));
+        }
+        // A model this member's turns gave up on a moment ago (`passedOver`): moved from at once, which counts as a move.
+        const { current, catalog } = await effectiveOf({ account, model: await this.modelFor(agent.provider, modelChoice, account) });
         const cooling = this.passedOver.get(recoveryKey(agent.provider, current));
-        if (cooling && cooling.until > this.clock()) {
-          const { choices, catalog } = await fallbacksFor(cooling.kind, current);
+        if (cooling && cooling.until > this.clock() && switches < limits.modelSwitches) {
+          const choices = await fallbacksFor(cooling.kind, current, catalog);
           if (choices[0]) {
             switches++;
+            const withAccount = choices[0].account !== account;
             recoveryNotice(
-              t().turnPassedOver(
-                t().runErrorKinds[cooling.kind],
-                named(current, choices[0].account !== account),
-                named(choices[0], choices[0].account !== account),
-              ),
+              t().turnPassedOver(t().runErrorKinds[cooling.kind], named(current, withAccount), named(choices[0], withAccount)),
             );
-            moveTo(choices[0], catalog);
+            await moveTo(current, choices[0], catalog, cooling.kind);
           }
         }
       }
-      /** The session a fresh attempt replaced, while it said nothing: kept for the next turn if the turn fails. */
-      let kept: Pick<AgentSessionState, 'sessionId' | 'seen'> | undefined;
+      /**
+       * The session a fresh attempt replaced, while it said nothing, and the account it is in: kept for the next turn
+       * if the turn fails there.
+       */
+      let kept: (Pick<AgentSessionState, 'sessionId' | 'seen'> & { account: string }) | undefined;
       const giveUp = (err: unknown): never => {
         // The fresh session failed too before saying anything (rate limit, sign-in, network…): the
-        // problem was not the session, so keep it for the next turn.
-        if (kept && !agentSaid(msg)) {
-          Object.assign(state, kept);
+        // problem was not the session, so keep it for the next turn (never in another account's home).
+        if (kept && kept.account === account && !agentSaid(msg)) {
+          Object.assign(state, { sessionId: kept.sessionId, seen: kept.seen });
           keptOldSession = true;
         }
         throw err;
       };
       let fresh = false;
-      let carryOn: string | undefined;
+      let recovery: Pick<TurnInfo, 'carryOn' | 'resent'> | undefined;
       for (;;) {
         // It resumed a session of an earlier turn, with what it had not been given yet (not carrying on in this one).
-        const resumed = Boolean(state.sessionId) && !fresh && carryOn === undefined;
+        const resumed = Boolean(state.sessionId) && !fresh && !recovery?.carryOn;
         try {
-          await attempt(fresh, carryOn);
+          await attempt(fresh, undefined, recovery);
           break;
         } catch (err) {
           if ((err instanceof AgentRunError && err.aborted) || run.abort.signal.aborted) throw err;
@@ -10381,17 +10462,20 @@ export class Orchestrator {
           // A stale or missing CLI session (e.g. the working directory changed): start over with full history, once.
           if (freshSessionRetry(kind, resumed, said, Boolean(kept))) {
             console.warn(`[orchestrator] resume failed for @${agent.name}, retrying fresh:`, (err as Error).message);
-            kept = { sessionId: state.sessionId, seen: state.seen };
+            kept = { sessionId: state.sessionId, seen: state.seen, account };
             fresh = true;
+            recovery = undefined;
             continue;
           }
           fresh = false;
-          carryOn = undefined;
+          recovery = undefined;
           // The model's connection, the service or a limit: tried again on the same model, or moved to another
           // (`recoveryStep()`), within the live limits; once the member said something, only where its session goes on.
-          const current = { account, model: ranModel };
-          const found = SWITCHED_KINDS.includes(kind) && switches < limits.modelSwitches ? await fallbacksFor(kind, current) : undefined;
-          const choices = (found?.choices ?? []).filter((a) => !said || a.account === account);
+          const { current, catalog } = await effectiveOf({ account, model: ranModel });
+          const choices =
+            SWITCHED_KINDS.includes(kind) && switches < limits.modelSwitches
+              ? (await fallbacksFor(kind, current, catalog)).filter((a) => !said || a.account === account)
+              : [];
           const step = recoveryStep({
             kind,
             aborted: false,
@@ -10416,6 +10500,12 @@ export class Orchestrator {
             (err as Error).message,
           );
           if (step === 'retry') {
+            // The same failure again in the session it resumed: the session may be what fails, so this retry starts a
+            // fresh one (with the whole chat), once a turn, the old one kept should it fail too.
+            if (freshSessionRetry(kind, resumed, said, Boolean(kept), retries >= 1)) {
+              kept = { sessionId: state.sessionId, seen: state.seen, account };
+              fresh = true;
+            }
             retries++;
             const wait = this.retryWaitMs(retries);
             recoveryNotice(t().turnRetrying(why, Math.round(wait / 1000), retries, limits.turnRetries));
@@ -10424,14 +10514,16 @@ export class Orchestrator {
             switches++;
             this.passOver(agent.provider, current, kind);
             const next = choices[0]!;
-            recoveryNotice(t().turnSwitching(why, named(current, next.account !== account), named(next, next.account !== account)));
-            moveTo(next, found?.catalog);
+            const withAccount = next.account !== account;
+            recoveryNotice(t().turnSwitching(why, named(current, withAccount), named(next, withAccount)));
+            await moveTo(current, next, catalog, kind);
           }
           // What it said stays: it carries on in its session, which has what it was given, rather than start over.
+          // What it said nothing about is sent again in the same session, which it is told may hold it already.
           if (said) {
             state.seen = deliveredSeen;
-            carryOn = carryOnPrompt(kind);
-          }
+            recovery = { carryOn: kind };
+          } else if (!fresh && state.sessionId) recovery = { resent: true };
         }
       }
       // Long-term memory's blocks and a proposed schedule, anywhere in the reply, come out first: the

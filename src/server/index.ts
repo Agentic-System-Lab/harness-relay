@@ -60,6 +60,8 @@ import { OPEN_PROVIDERS, type Lang } from '../shared/types';
 import { runners, sessionLog } from './agents/index';
 import { RUN_TMP_DIR, clearOpenRunLeftovers, privateRoots } from './agents/open';
 import { runCodeTool, sandboxedRunner } from './runCode';
+import { BILLED_BY_USE_ENV, movableAccounts } from './turnRecovery';
+import { BILLED_KEY_ENV } from './usage';
 import { llmComplete, llmTarget } from './llmQuery';
 import { subModelAsker } from './cliSubModel';
 import { endpointModelLimits } from './contextWindow';
@@ -176,12 +178,13 @@ const orchestrator = new Orchestrator(
     // What a CLI loads by itself, for the message box's `/` menu and the doctor's report: the last answer,
     // never asked again in the background (`known()`).
     native: (p, dir, account, dirs) => native.known(p, dir, account || undefined, dirs),
-    // Where a member's turn may move when its model keeps failing: an account's models, and the signed-in accounts.
+    // Where a member's turn may move when its model keeps failing: an account's models, and the accounts it may move
+    // to: signed in (or it could not be told), never one on an API key its provider may bill by use.
     models: (p, account) => providers.models(p, false, account),
     async accounts(p) {
       const status = await providers.status(p);
-      // Not known to be signed out (`null`: could not tell) may take a turn.
-      return (status.accounts ?? []).filter((a) => a.auth.loggedIn !== false).map((a) => a.id);
+      const keys = [...(BILLED_KEY_ENV[p] ?? []), ...(BILLED_BY_USE_ENV[p] ?? [])];
+      return movableAccounts(status.accounts ?? [], (id) => keys.some((k) => settings.env(p, id)[k]?.trim()));
     },
   },
   agentsView,

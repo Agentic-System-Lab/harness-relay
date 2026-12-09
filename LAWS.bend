@@ -681,8 +681,9 @@ law skipped_team_askers_wait:
 
 # A failed turn (`recoveryStep()`, `Orchestrator.turn()`): never tried again once the run was stopped, nor where
 # what the member said would be said twice, nor for an error of no known kind; a retry only for a kind that passes
-# by itself and while retries are left, a move only while moves are left, and a move never gives the retries back:
-# every turn ends after at most 1 + turnRetries + modelSwitches attempts.
+# by itself and while retries are left (never with as many as its limit or more), a move only while moves are left,
+# and a move never gives the retries back; a fresh session once a turn: every turn ends after at most
+# 2 + turnRetries + modelSwitches attempts.
 law recovery_never_after_stop:
   for k: Orch.ErrorKind
   for s: Bool
@@ -731,10 +732,11 @@ law recovery_never_retries_past_its_limit:
   for s: Bool
   for c: Bool
   for n: Nat
+  for d: Nat
   for w: Nat
   for wl: Nat
   for f: Bool
-  {Orch.is_retry(Orch.recovery_step(k, a, s, c, n, n, w, wl, f)) == False{} : Bool}
+  {Orch.is_retry(Orch.recovery_step(k, a, s, c, Orch.past_limit(n, d), n, w, wl, f)) == False{} : Bool}
 
 law recovery_never_switches_past_its_limit:
   for k: Orch.ErrorKind
@@ -744,8 +746,9 @@ law recovery_never_switches_past_its_limit:
   for r: Nat
   for rl: Nat
   for n: Nat
+  for d: Nat
   for f: Bool
-  {Orch.is_switch(Orch.recovery_step(k, a, s, c, r, rl, n, n, f)) == False{} : Bool}
+  {Orch.is_switch(Orch.recovery_step(k, a, s, c, r, rl, Orch.past_limit(n, d), n, f)) == False{} : Bool}
 
 law recovery_never_switches_without_a_fallback:
   for k: Orch.ErrorKind
@@ -774,22 +777,48 @@ law recovery_switch_counts_one_switch:
   {Orch.switches_of(Orch.tries_after(Orch.StepSwitch{}, r, w)) == 1n+w : Nat}
 
 law fresh_session_retry_once_a_turn:
-  for o: Bool
+  for k: Orch.ErrorKind
   for r: Bool
   for s: Bool
-  {Orch.fresh_session_retry(o, r, s, True{}) == False{} : Bool}
+  for b: Bool
+  {Orch.fresh_session_retry(k, r, s, True{}, b) == False{} : Bool}
 
 law fresh_session_retry_never_after_saying_something:
-  for o: Bool
+  for k: Orch.ErrorKind
   for r: Bool
   for a: Bool
-  {Orch.fresh_session_retry(o, r, True{}, a) == False{} : Bool}
+  for b: Bool
+  {Orch.fresh_session_retry(k, r, True{}, a, b) == False{} : Bool}
+
+law fresh_session_retry_only_on_a_resumed_session:
+  for k: Orch.ErrorKind
+  for s: Bool
+  for a: Bool
+  for b: Bool
+  {Orch.fresh_session_retry(k, False{}, s, a, b) == False{} : Bool}
+
+# A kind retried gets a fresh session only once a retry of it failed in the session too, as that retry.
+law fresh_session_retry_waits_for_a_failed_retry:
+  for k: Orch.ErrorKind
+  for r: Bool
+  for s: Bool
+  for a: Bool
+  {Bool.and(Orch.is_retried(k), Orch.fresh_session_retry(k, r, s, a, False{})) == False{} : Bool}
+
+# A plan's limit, a model or a sign-in: another session does not help.
+law fresh_session_retry_never_for_a_limit_a_model_or_a_sign_in:
+  for r: Bool
+  for s: Bool
+  for a: Bool
+  for b: Bool
+  {Bool.or(Orch.fresh_session_retry(Orch.KUsageLimit{}, r, s, a, b), Bool.or(Orch.fresh_session_retry(Orch.KModel{}, r, s, a, b), Orch.fresh_session_retry(Orch.KAuth{}, r, s, a, b))) == False{} : Bool}
 
 # A run Harness Relay stopping cut off (`resumeInterrupted()`): carried on by itself only while it carried on fewer
 # times in a row than `restartResumes`, and never with it at 0.
 law restart_resumes_capped:
   for n: Nat
-  {Orch.resumes_after_restart(n, n) == False{} : Bool}
+  for d: Nat
+  {Orch.resumes_after_restart(Orch.past_limit(n, d), n) == False{} : Bool}
 
 law restart_resumes_off_at_zero:
   for n: Nat

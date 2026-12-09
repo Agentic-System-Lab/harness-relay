@@ -2848,7 +2848,7 @@ export const zhTW = {
     banner: (names: string) => `${names} 給了你要做的步驟`,
   },
 
-  transcript: { user: '使用者', aborted: '（已中斷）' },
+  transcript: { user: '使用者', aborted: '（已中斷）', interrupted: '（Harness Relay 停止時中斷）' },
 
   signIn: {
     title: '在這台裝置繼續',
