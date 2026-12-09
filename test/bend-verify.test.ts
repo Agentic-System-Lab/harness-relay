@@ -37,7 +37,8 @@ import { SettingsStore } from '../src/server/settings';
 import { blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
-import { alertFor } from '../src/shared/notify';
+import { alertFor, needsOf } from '../src/shared/notify';
+import { handedBack } from '../src/shared/handBack';
 import { jobWakesInARow } from '../src/server/jobs';
 
 import { checkReorganize } from '../src/server/grouping';
@@ -1161,11 +1162,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['API', 'ToThread'],
     ] as const) {
       for (const byUser of [true, false]) {
-        expect(projMod.can_wake_thread!({ $: tag }, byUser, 0, false, false, false, false, true)).toBe(messageTarget(to) === 'thread');
+        expect(projMod.can_wake_thread!({ $: tag }, byUser, 0, false, false, false, false, false, true)).toBe(
+          messageTarget(to) === 'thread',
+        );
       }
     }
     for (const count of [0, TASK_LIMITS.wakes, TASK_LIMITS.wakes + 1]) {
-      const idle = [false, false, false, false, true];
+      const idle = [false, false, false, false, false, true];
       expect(projMod.can_wake_thread!({ $: 'ToThread' }, true, count, ...idle)).toBe(true);
       expect(projMod.can_wake_thread!({ $: 'ToThread' }, false, count, ...idle)).toBe(count < TASK_LIMITS.wakes);
     }
@@ -1189,6 +1192,103 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(projMod.wakes_in_a_row!(alternatingBend)).toBe(2);
     expect(jobWakesInARow(alternatingTs)).toBe(2);
     expect(autoMod.job_wakes_in_a_row!(alternatingBend)).toBe(2);
+  });
+
+  it('cross-checks a hand-back at a limit: the chat waiting for the user, the needs order, and the real project wake', async () => {
+    const featMod = await load('features');
+    const projMod = await load('projects');
+    const list = (items: { $: string }[]): unknown => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+    const note = (handBack?: 'relay' | 'job-wakes'): ChatMessage => ({
+      id: 'n',
+      author: { kind: 'system' },
+      createdAt: 1,
+      parts: [{ type: 'text', text: 'note', ...(handBack ? { handBack } : {}) }],
+      status: 'done',
+    });
+    const reply: ChatMessage = { ...mkUser(), author: { kind: 'agent', agentId: 'a' } };
+    // Every chat of up to four entries, oldest first: the model reads them newest first.
+    const kinds = ['EntryHandBack', 'EntryNote', 'EntryMessage'] as const;
+    const asMessage = (k: (typeof kinds)[number], i: number) =>
+      k === 'EntryHandBack' ? note(i % 2 ? 'job-wakes' : 'relay') : k === 'EntryNote' ? note() : i % 2 ? reply : mkUser();
+    let chats: (typeof kinds)[number][][] = [[]];
+    for (let len = 0; len <= 4; len++) {
+      for (const chat of chats) {
+        const model = featMod.handed_back!(list([...chat].reverse().map((k) => ({ $: k }))));
+        expect(handedBack(chat.map(asMessage)), chat.join(',')).toBe(model);
+      }
+      chats = chats.flatMap((chat) => kinds.map((k) => [...chat, k]));
+    }
+    // The needs in the order the sidebar, the alerts and a project's For me to handle use them.
+    const NEED: Record<string, string> = {
+      approval: 'NeedApproval',
+      confirm: 'NeedConfirm',
+      answer: 'NeedAnswer',
+      blocked: 'NeedBlocked',
+      handback: 'NeedHandBack',
+    };
+    const bools = [false, true];
+    for (const waiting of bools)
+      for (const confirmTeam of bools)
+        for (const running of bools)
+          for (const asking of bools)
+            for (const blocked of bools)
+              for (const handedBack of bools) {
+                const model = featMod.needs_of!(waiting, confirmTeam, running, asking, blocked, handedBack) as { $: string };
+                const need = needsOf({ waiting, confirmTeam, running, asking, blocked, handedBack });
+                expect(need ? NEED[need] : 'NeedNone').toBe(model.$);
+              }
+
+    // The real project wake: Relay's own wake never starts a chat handed back; the user's own request from the board does.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      // The production guard runs against the real store. Stop at the point where it would launch a team.
+      const start = vi.spyOn(orchestrator as unknown as { start: () => Promise<void> }, 'start').mockResolvedValue(undefined);
+      store.createGroup({ id: 'project', name: 'Release' });
+      store.setTaskGroup('project', true);
+      for (const handed of bools) {
+        for (const byUser of bools) {
+          const id = `task-${handed}-${byUser}`;
+          const to = { threadId: id, title: id };
+          store.create({
+            id,
+            title: id,
+            createdAt: 1,
+            updatedAt: 1,
+            agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+            messages: [mkUser(), reply, ...(handed ? [note('relay'), note()] : [])],
+            agentState: {},
+            worktrees: {},
+            settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmpdir() },
+          });
+          store.moveToGroup(id, 'project');
+          store.addTaskMessage(
+            'project',
+            byUser ? { to, text: 'Go on' } : { from: { threadId: 'w', title: 'Writer', name: 'Writer' }, to, text: 'Ready' },
+          );
+          const conv = store.get(id)!;
+          expect(handedBack(conv.messages)).toBe(handed);
+          const allowed = projMod.can_wake_thread!(
+            { $: 'ToThread' },
+            byUser,
+            wakesInARow(conv.messages),
+            false,
+            false,
+            false,
+            false,
+            handed,
+            true,
+          );
+          start.mockClear();
+          expect(orchestrator.wakeThread(id), `${handed} ${byUser}`).toBe(allowed);
+          expect(start).toHaveBeenCalledTimes(allowed ? 1 : 0);
+          expect(allowed).toBe(byUser || !handed);
+        }
+      }
+    } finally {
+      db.close();
+    }
   });
 
   it('never queues an automation message sent with skills', async () => {

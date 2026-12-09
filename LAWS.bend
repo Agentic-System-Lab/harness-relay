@@ -303,8 +303,9 @@ law broadcast_never_wakes:
   for p: Bool
   for q: Bool
   for s: Bool
+  for h: Bool
   for t: Bool
-  {Proj.can_wake_thread(Proj.ToAllThreads{}, by_user, w, r, p, q, s, t) == False{} : Bool}
+  {Proj.can_wake_thread(Proj.ToAllThreads{}, by_user, w, r, p, q, s, h, t) == False{} : Bool}
 
 law pending_user_request_survives_history_pruning:
   for within: Bool
@@ -321,15 +322,18 @@ law user_address_never_wakes_a_thread:
   for p: Bool
   for q: Bool
   for s: Bool
+  for h: Bool
   for t: Bool
-  {Proj.can_wake_thread(Proj.ToProjectUser{}, by_user, w, r, p, q, s, t) == False{} : Bool}
+  {Proj.can_wake_thread(Proj.ToProjectUser{}, by_user, w, r, p, q, s, h, t) == False{} : Bool}
 
 law consumed_user_wake_cannot_bypass_the_cap:
   {Proj.fresh_user_wake(True{}, True{}) == False{} : Bool}
 
+# Also a task Relay handed back to the user at one of its limits (`h`): the user's own request is their say.
 law fresh_user_message_wakes_an_idle_task_at_any_count:
   for w: Nat
-  {Proj.can_wake_thread(Proj.ToThread{}, Proj.fresh_user_wake(True{}, False{}), w, False{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+  for h: Bool
+  {Proj.can_wake_thread(Proj.ToThread{}, Proj.fresh_user_wake(True{}, False{}), w, False{}, False{}, False{}, False{}, h, True{}) == True{} : Bool}
 
 law agent_wake_bounded_at_three:
   for extra: Nat
@@ -337,8 +341,20 @@ law agent_wake_bounded_at_three:
   for p: Bool
   for q: Bool
   for s: Bool
+  for h: Bool
   for t: Bool
-  {Proj.can_wake_thread(Proj.ToThread{}, False{}, 3n+extra, r, p, q, s, t) == False{} : Bool}
+  {Proj.can_wake_thread(Proj.ToThread{}, False{}, 3n+extra, r, p, q, s, h, t) == False{} : Bool}
+
+# A task Relay handed back to the user at one of its limits waits for them: Relay's own wake never
+# starts it, whatever the count, so no autonomous trigger undoes a hand-back.
+law handed_back_task_never_wakes_by_itself:
+  for w: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for t: Bool
+  {Proj.can_wake_thread(Proj.ToThread{}, False{}, w, r, p, q, s, True{}, t) == False{} : Bool}
 
 law job_wake_never_resets_task_wakes:
   for rest: List<&2, Proj.WakeMsg>
@@ -1025,6 +1041,46 @@ law initial_snapshot_without_need_never_alerts:
   for nr: Bool
   for re: Feat.RunEndKind
   {Feat.alert_transition(True{}, False{}, nr, re) == Feat.AlertNone{} : Feat.AlertKind}
+
+# A chat Relay handed back at one of its limits waits for the user until a message or a reply comes;
+# Relay's other notes (a review, a stop) leave it waiting.
+law hand_back_note_waits_for_the_user:
+  for rest: List<&2, Feat.ChatEntry>
+  {Feat.handed_back(Con{Feat.EntryHandBack{}, rest}) == True{} : Bool}
+
+law message_or_reply_ends_the_hand_back:
+  for rest: List<&2, Feat.ChatEntry>
+  {Feat.handed_back(Con{Feat.EntryMessage{}, rest}) == False{} : Bool}
+
+law relay_note_keeps_the_hand_back:
+  for rest: List<&2, Feat.ChatEntry>
+  {Feat.handed_back(Con{Feat.EntryNote{}, rest}) == Feat.handed_back(rest) : Bool}
+
+law no_hand_back_without_its_note:
+  {Feat.handed_back(Nil{}) == False{} : Bool}
+
+# The hand-back needs the user once no run goes on, and never hides an approval or a team to confirm.
+law idle_hand_back_needs_the_user:
+  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, True{}) == Feat.NeedHandBack{} : Feat.NeedKind}
+
+law hand_back_needs_nothing_while_the_team_works:
+  for a: Bool
+  for b: Bool
+  for h: Bool
+  {Feat.needs_of(False{}, False{}, True{}, a, b, h) == Feat.NeedNone{} : Feat.NeedKind}
+
+law approval_comes_before_a_hand_back:
+  for c: Bool
+  for a: Bool
+  for b: Bool
+  for h: Bool
+  for r: Bool
+  {Feat.needs_of(True{}, c, r, a, b, h) == Feat.NeedApproval{} : Feat.NeedKind}
+
+law question_comes_before_a_hand_back:
+  for b: Bool
+  for h: Bool
+  {Feat.needs_of(False{}, False{}, False{}, True{}, b, h) == Feat.NeedAnswer{} : Feat.NeedKind}
 
 law publish_requires_confirmation:
   for sess: Bool

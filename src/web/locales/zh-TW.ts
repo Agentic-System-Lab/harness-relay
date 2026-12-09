@@ -35,7 +35,7 @@ import type { ReportKind } from '../report';
 import type { ThemeChoice } from '../theme';
 
 /** A conversation's state as the sidebar shows it. */
-export type ConvStatus = 'waiting' | 'confirm' | 'answer' | 'blocked' | 'running' | 'error' | 'unread';
+export type ConvStatus = 'waiting' | 'confirm' | 'answer' | 'blocked' | 'handback' | 'running' | 'error' | 'unread';
 
 const EFFORT: Record<string, string> = {
   none: '無',
@@ -187,6 +187,7 @@ export const zhTW = {
       confirm: '等你確認團隊',
       answer: '等你回答',
       blocked: '目標卡住了',
+      handback: '交還給你',
       running: '回覆中',
       error: '出錯了',
       unread: '新回覆',
@@ -960,7 +961,7 @@ export const zhTW = {
     noPurpose: '還沒說明負責什麼',
     waiting: (n: number) => `${n} 則訊息等它讀`,
     readNow: '立即處理待讀訊息',
-    taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務' },
+    taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務', handback: '前往接手' },
     /** The link in For me to handle, for a screen reader: the action and the task it opens. */
     decideIn: (action: string, task: string) => `${action}：${task}`,
     unshared: '有尚未分享的修改',
@@ -2870,7 +2871,7 @@ export const zhTW = {
 
   notifications: {
     title: '通知與提示音',
-    hint: '成員回覆完，或需要你（核准、確認團隊、回答問題）的時候告訴你，就像側邊欄的標記。這些設定只對這個瀏覽器有效：每台電腦、每支手機各自設定。',
+    hint: '成員回覆完，或需要你（核准、確認團隊、回答問題、團隊到了上限交還給你）的時候告訴你，就像側邊欄的標記。這些設定只對這個瀏覽器有效：每台電腦、每支手機各自設定。',
     notify: '顯示系統通知',
     notifyPush:
       '這個瀏覽器也會收到推播通知：沒有打開 Harness Relay 的頁面、手機鎖定時也會通知你，只要執行它的電腦開著、連得上網路。通知經由瀏覽器的推播服務（Google、Apple、Mozilla 或 Microsoft 的）送達，內容加密，只有這個瀏覽器讀得到。',
@@ -2880,7 +2881,7 @@ export const zhTW = {
     soundHint: '頁面開著時播放；回覆完是兩個音，需要你是三個音。手機鎖定時的推播通知使用系統的通知音。',
     when: '通知我',
     done: '回覆完成（或出錯）',
-    needs: '需要你：核准、確認團隊、回答問題',
+    needs: '需要你：核准、確認團隊、回答問題、團隊到了上限交還給你',
     test: '傳送測試通知',
     testSent: '已送出測試通知，可能要稍等片刻才會出現。如果一直沒收到，請確認瀏覽器與系統都允許這個網站的通知。',
     testLocal: '已顯示測試通知。',
@@ -2900,6 +2901,7 @@ export const zhTW = {
       confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
       answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
       blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
+      handback: (_agent?: string) => '團隊到了上限，交還給你',
     },
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
@@ -4517,7 +4519,7 @@ export const zhTW = {
     /** The bell's name (and tooltip), with how many are unread. */
     open: (unread: number) => (unread ? `通知收件匣（${unread} 則未讀）` : '通知收件匣'),
     title: '通知收件匣',
-    hint: '團隊回覆完成、出錯，或需要你核准、確認團隊、回答問題時，都會記在這裡，每個登入的瀏覽器都看得到同一份。開啟該對話就會標為已讀。首席成員主動提議探索的主題也會在這裡等你，除非你在「設定 → 成員 → 首席成員」關掉了。',
+    hint: '團隊回覆完成、出錯，或需要你核准、確認團隊、回答問題，或團隊到了上限交還給你時，都會記在這裡，每個登入的瀏覽器都看得到同一份。開啟該對話就會標為已讀。首席成員主動提議探索的主題也會在這裡等你，除非你在「設定 → 成員 → 首席成員」關掉了。',
     empty: '團隊做完，或需要你決定時，會出現在這裡。',
     unread: (n: number) => `${n} 則未讀`,
     unreadMark: '未讀',

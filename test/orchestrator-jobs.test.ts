@@ -319,6 +319,9 @@ describe('background jobs in a conversation', () => {
       runs.at(-1)!.end({ code: 0 });
       await vi.waitFor(() => expect(card!.woke).toBe('limit'));
       expect(textOf(busy.messages.at(-1)!)).toContain('background jobs woke it 10 times in a row');
+      // The note hands the chat back to the user: it needs them (the sidebar, the alerts, a project's For me to handle).
+      expect(busy.messages.at(-1)!.parts[0]).toMatchObject({ type: 'text', handBack: 'job-wakes' });
+      expect(store.list(() => false).find((c) => c.id === busy.id)!.handedBack).toBe(true);
       expect(calls).toHaveLength(3);
     }));
 

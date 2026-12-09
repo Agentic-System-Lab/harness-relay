@@ -443,7 +443,7 @@ def Laws.agent_share_never_bypasses_secret(force, busy, conflict):
 def Laws.user_share_without_force_refuses_secret(busy, conflict):
   {==}
 
-def Laws.broadcast_never_wakes(by_user, w, r, p, q, s, t):
+def Laws.broadcast_never_wakes(by_user, w, r, p, q, s, h, t):
   {==}
 
 def Laws.pending_user_request_survives_history_pruning(within):
@@ -452,21 +452,26 @@ def Laws.pending_user_request_survives_history_pruning(within):
 def Laws.handled_user_request_follows_history_limit(within):
   {==}
 
-def Laws.user_address_never_wakes_a_thread(by_user, w, r, p, q, s, t):
+def Laws.user_address_never_wakes_a_thread(by_user, w, r, p, q, s, h, t):
   {==}
 
 def Laws.consumed_user_wake_cannot_bypass_the_cap():
   {==}
 
-def Laws.fresh_user_message_wakes_an_idle_task_at_any_count(w):
+def Laws.fresh_user_message_wakes_an_idle_task_at_any_count(w, h):
   {==}
 
-def Laws.agent_wake_bounded_at_three(extra, r, p, q, s, t):
-  match extra:
-    case 0n:
+def Laws.agent_wake_bounded_at_three(extra, r, p, q, s, h, t):
+  match extra h:
+    case _ True{}:
       {==}
-    case 1n+_:
+    case 0n False{}:
       {==}
+    case 1n+_ False{}:
+      {==}
+
+def Laws.handed_back_task_never_wakes_by_itself(w, r, p, q, s, t):
+  {==}
 
 def Laws.job_wake_never_resets_task_wakes(rest):
   {==}
@@ -1168,6 +1173,30 @@ def Laws.stopped_reply_without_new_need_never_alerts(init, nr):
       {==}
 
 def Laws.initial_snapshot_without_need_never_alerts(nr, re):
+  {==}
+
+def Laws.hand_back_note_waits_for_the_user(rest):
+  {==}
+
+def Laws.message_or_reply_ends_the_hand_back(rest):
+  {==}
+
+def Laws.relay_note_keeps_the_hand_back(rest):
+  {==}
+
+def Laws.no_hand_back_without_its_note():
+  {==}
+
+def Laws.idle_hand_back_needs_the_user():
+  {==}
+
+def Laws.hand_back_needs_nothing_while_the_team_works(a, b, h):
+  {==}
+
+def Laws.approval_comes_before_a_hand_back(c, r, a, b, h):
+  {==}
+
+def Laws.question_comes_before_a_hand_back(b, h):
   {==}
 
 def Laws.publish_requires_confirmation(sess, snap):

@@ -702,6 +702,7 @@ const zhTW = {
     confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
+    handback: (_agent?: string) => '團隊到了上限，交還給你',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
   },
@@ -1027,7 +1028,7 @@ const zhTW = {
   appliedTeamNote: (files: number) =>
     `已把團隊在這個對話 worktree 裡的修改套用到資料夾（${files} 個檔案，尚未 commit）。之後團隊會回到資料夾裡工作，除非那時有別的對話正在修改它。`,
   noChanges: '這則訊息沒有檔案修改',
-  relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給使用者。可按「讓團隊繼續」接著做。`,
+  relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給你。可按「讓團隊繼續」接著做。`,
 
   // Team checks
   checksTooManyFiles: (max: number) =>
@@ -2464,6 +2465,7 @@ const en: ServerMessages = {
     answer: (agent?: string) => (agent ? `${agent} asked you something` : 'A member asked you something'),
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
+    handback: (_agent?: string) => 'The team reached a limit and handed the chat back to you',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
   },

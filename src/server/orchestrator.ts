@@ -66,7 +66,7 @@ import {
   levelSettings,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
-import type { GatewayGroup, JobPart, JobWake } from '../shared/types';
+import type { GatewayGroup, HandBackReason, JobPart, JobWake } from '../shared/types';
 import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
@@ -142,6 +142,7 @@ import { splitMemory, type MemoryOp } from '../shared/memory';
 import { reviewStart } from '../shared/review';
 import { splitTask, type TaskOp } from '../shared/task';
 import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, projectFolderOf, stoppedLast, taskNow, wakesInARow } from './taskGroups';
+import { handedBack } from '../shared/handBack';
 import { knownSecrets } from './projectSecrets';
 import {
   defaultFixedCommandDeps,
@@ -2468,7 +2469,7 @@ export class Orchestrator {
     const limit = this.jobs.limits.jobWakesInARow;
     if (jobWakesInARow(conv.messages, conv.queue) >= limit) {
       woke('limit');
-      this.systemNote(conv, t().jobs.wakeLimit(job.part.name, limit));
+      this.handBack(conv, 'job-wakes', t().jobs.wakeLimit(job.part.name, limit));
       return;
     }
     const agent = conv.agents.find((a) => a.id === job.agentId);
@@ -8177,8 +8178,10 @@ export class Orchestrator {
    * answering, the project's messages in each member's turn prompt. Not while anything else holds the chat:
    * a run, a question or a team design waiting for the user, the user's messages in the queue, a run the
    * user stopped last; and at most `TASK_LIMITS.wakes` in a row with no message of the user's between them
-   * (one the user sends from the board always starts it). Messages to every chat never start one: they
-   * wait for each chat's next turn. Whether it started.
+   * (one the user sends from the board always starts it). Nor, but for a message the user sends from the board,
+   * while Harness Relay has handed the chat back to the user at one of its limits (`handedBack()`): the team
+   * goes on when they say so. Messages to every chat never start one: they wait for each chat's next turn.
+   * Whether it started.
    */
   wakeThread(convId: string): boolean {
     const conv = this.store.get(convId);
@@ -8189,6 +8192,7 @@ export class Orchestrator {
     const byUser = Boolean(pending.request);
     if (this.projectNeedsUser(conv) || conv.queue?.length || conv.agents.length === 0 || !this.mayStart(conv) || stoppedLast(conv.messages))
       return false;
+    if (!byUser && handedBack(conv.messages)) return false;
     const attempt = wakesInARow(conv.messages) + 1;
     if (!byUser && attempt > TASK_LIMITS.wakes) return false;
     void this.start(conv, t().taskWakeMessage(group.name), {
@@ -8974,8 +8978,9 @@ export class Orchestrator {
       let hopsLeft = s.hopsLeft;
       while (queue.length && !aborted()) {
         if (hopsLeft <= 0) {
-          // The run's own limit: the team's, or more for the members given a skill (`relayHops()`).
-          this.systemNote(conv, t().relayLimit(Math.max(maxHops, s.hopsLeft)));
+          // The run's own limit: the team's, or more for the members given a skill (`relayHops()`). The chat
+          // waits for the user then (`handBack()`).
+          this.handBack(conv, 'relay', t().relayLimit(Math.max(maxHops, s.hopsLeft)));
           break;
         }
         const { agent, handedBy } = queue.shift()!;
@@ -10274,12 +10279,23 @@ export class Orchestrator {
     return { root, base: before.commit, head: after.commit, files, isolated: false };
   }
 
-  systemNote(conv: Conversation, text: string, more: MessagePart[] = []): ChatMessage {
+  /**
+   * Harness Relay stopped the team at one of its limits (`reason`) and hands the chat back to the user: its note
+   * says so (`text`) and is marked with the reason, so that the chat needs the user until a message or a reply
+   * comes after it (`handBackNote()`: the sidebar's summary, the alerts, the project's For me to handle), and
+   * Relay's own project wakes wait for the user meanwhile (`wakeThread()`).
+   */
+  private handBack(conv: Conversation, reason: HandBackReason, text: string): ChatMessage {
+    return this.systemNote(conv, text, [], reason);
+  }
+
+  /** A note of Harness Relay's in the chat (`handBack`: one that hands the chat back to the user, `handBack()`). */
+  systemNote(conv: Conversation, text: string, more: MessagePart[] = [], handBack?: HandBackReason): ChatMessage {
     const msg: ChatMessage = {
       id: randomUUID(),
       author: { kind: 'system' },
       createdAt: Date.now(),
-      parts: [{ type: 'text', text }, ...more],
+      parts: [{ type: 'text', text, ...(handBack ? { handBack } : {}) }, ...more],
       status: 'done',
     };
     conv.messages.push(msg);

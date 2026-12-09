@@ -367,6 +367,8 @@ def fresh_user_wake(sent_by_user: Bool, already_started: Bool) -> Bool:
 
 # by_user is the result of fresh_user_wake for the newest unread named request.
 # is_paused includes an outstanding user decision or a blocked tracked goal.
+# handed_back: Relay stopped the team at one of its limits and handed the chat back to the user
+# (`handedBack()`): only the user's own request starts it then, never Relay's own wake.
 # Agent wakes are capped at 3 in a row (`wakes < 3n`).
 def can_wake_thread(
   target: MessageTarget,
@@ -376,6 +378,7 @@ def can_wake_thread(
   is_paused: Bool,
   has_queue: Bool,
   stopped_last: Bool,
+  handed_back: Bool,
   has_team: Bool
 ) -> Bool:
   match target:
@@ -388,7 +391,7 @@ def can_wake_thread(
         case True{}:
           Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))
         case False{}:
-          Bool.and(Nat.is_lt(wakes, 3n), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team)))))
+          Bool.and(Bool.not(handed_back), Bool.and(Nat.is_lt(wakes, 3n), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))))
 
 
 # The protected parent hides every goal copy from ordinary sandbox profiles. A reader's

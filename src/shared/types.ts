@@ -1619,12 +1619,24 @@ export interface AuthSessionView {
 }
 
 /**
+ * Why Harness Relay stopped the team and handed the chat back to the user, in a note of its own: the relay's
+ * handoffs ran out (`relay`, `ConversationSettings.maxHops`), or a background job ended after jobs had woken
+ * the team too many times in a row (`job-wakes`, the runtime limit `jobWakesInARow`). The team goes on only
+ * when the user says so (a message, or Let the team continue): the chat needs the user until then
+ * (`ConversationSummary.handedBack`, the alert `handback`).
+ */
+export const HAND_BACK_REASONS = ['relay', 'job-wakes'] as const;
+export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
+
+/**
  * What a browser is alerted to (`src/shared/notify.ts`): the team's reply ended (`done`) or ended with
  * an error (`error`); an agent asks to do something its permission does not cover (`approval`), the
- * lead agent's team waits to be confirmed (`confirm`), an agent asked the user something (`answer`), or a
- * tracked goal is held up and needs the user (`blocked`). The notification inbox keeps these kinds alone.
+ * lead agent's team waits to be confirmed (`confirm`), an agent asked the user something (`answer`), a
+ * tracked goal is held up and needs the user (`blocked`), or Harness Relay stopped the team at one of its
+ * limits and handed the chat back to the user (`handback`, `HandBackReason`). The notification inbox keeps
+ * these kinds alone.
  */
-export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked'] as const;
+export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /**
@@ -2859,6 +2871,8 @@ export type MessagePart =
        * with auto team, the one the lead member designed for it), each skill to the member that uses it.
        */
       skills?: SkillUse[];
+      /** A note of Harness Relay's (a system message) that hands the chat back to the user at one of its limits: which. */
+      handBack?: HandBackReason;
     }
   /** The agent's reasoning, as far as its CLI shares it. Never forwarded to other agents. */
   | { type: 'thinking'; text: string }
@@ -4016,6 +4030,12 @@ export interface ConversationSummary {
    * user until a later reply (to the user's answer, or the automation's next run) says otherwise.
    */
   blocked?: boolean;
+  /**
+   * Harness Relay stopped the team at one of its limits and handed the chat back to the user (a note of its
+   * own, `HandBackReason`), and no message or reply came since (`handBackNote()` in `src/shared/handBack.ts`):
+   * it needs the user to let the team continue or say what next.
+   */
+  handedBack?: boolean;
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**

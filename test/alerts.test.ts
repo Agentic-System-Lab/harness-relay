@@ -365,6 +365,29 @@ describe('AlertWatcher', () => {
       title: 'Harness Relay',
       body: 'A member needs your decision',
     });
+    // A team handed back at a limit: the line, then Relay's own note (no agent's name).
+    const handedBack = {
+      agents: [],
+      messages: [
+        {
+          id: 'note',
+          author: { kind: 'system' as const },
+          createdAt: 0,
+          parts: [
+            { type: 'text' as const, text: '已達接力上限（8 棒），交還給你。可按「讓團隊繼續」接著做。', handBack: 'relay' as const },
+          ],
+          status: 'done' as const,
+        },
+      ],
+    } as unknown as Conversation;
+    expect(alertPayload({ id: 'c9', title: 'Launch' }, 'handback', handedBack, { lang: 'zh-TW', prefs })).toMatchObject({
+      title: 'Launch',
+      body: '團隊到了上限，交還給你\n已達接力上限（8 棒），交還給你。可按「讓團隊繼續」接著做。',
+      kind: 'handback',
+    });
+    expect(alertPayload({ id: 'c9', title: 'Launch' }, 'handback', undefined, { lang: 'en', prefs }).body).toBe(
+      'The team reached a limit and handed the chat back to you',
+    );
     expect(testPayload({ lang: 'zh-TW', prefs: { ...prefs, sound: false } })).toMatchObject({
       kind: 'test',
       silent: true,

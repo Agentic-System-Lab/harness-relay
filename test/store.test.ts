@@ -2700,6 +2700,50 @@ describe('Store schedules', () => {
     expect(listed(new Store(reopen())).blocked).toBeUndefined();
   });
 
+  it('lists a conversation Relay handed back at one of its limits as needing the user, from memory and after a restart, until a message or a reply', () => {
+    // Each step on the latest store: reopening the database closes the one before.
+    let store = new Store(db);
+    const conv = sampleConversation();
+    store.create(conv);
+    const add = (id: string, m: ChatMessage) => {
+      store.get(id)!.messages.push(m);
+      store.saveMessage(id, m, true);
+    };
+    const note = (id: string, text: string, handBack?: string): ChatMessage => ({
+      id,
+      author: { kind: 'system' },
+      createdAt: 1,
+      parts: [{ type: 'text', text, ...(handBack ? { handBack: handBack as 'relay' } : {}) }],
+      status: 'done',
+    });
+    /** Its summary from memory, then read again from the database (as after a restart). */
+    const listed = (id = conv.id) => {
+      const live = store.list(() => false).find((c) => c.id === id)!.handedBack;
+      store = new Store(reopen());
+      return [live, store.list(() => false).find((c) => c.id === id)!.handedBack];
+    };
+    add(conv.id, { ...agentMsg, id: 'reply', parts: [{ type: 'text', text: '@Bob over to you.' }] });
+    add(conv.id, note('limit', 'Reached the relay limit (8 hand-offs); back to you.', 'relay'));
+    expect(listed()).toEqual([true, true]);
+    // Kept with the note, which nothing else shows.
+    expect(store.get(conv.id)!.messages.at(-1)!.parts).toEqual([
+      { type: 'text', text: 'Reached the relay limit (8 hand-offs); back to you.', handBack: 'relay' },
+    ]);
+    // Another note of Relay's after it (the lead agent's review): still.
+    add(conv.id, note('review', 'The lead member reviewed the replies.'));
+    expect(listed()).toEqual([true, true]);
+    // A reason a newer Harness Relay wrote, which this one does not know: an ordinary note, in memory and in the database alike.
+    const other = { ...sampleConversation(), id: 'other' };
+    store.create(other);
+    add(other.id, { ...agentMsg, id: 'other-reply' });
+    add(other.id, note('unknown', 'Stopped at a limit this server does not know.', 'rounds'));
+    expect(listed(other.id)).toEqual([undefined, undefined]);
+    expect(store.get(other.id)!.messages.at(-1)!.parts).toEqual([{ type: 'text', text: 'Stopped at a limit this server does not know.' }]);
+    // The user's message after it: no longer.
+    add(conv.id, { id: 'go-on', author: { kind: 'user' }, createdAt: 2, parts: [{ type: 'text', text: 'Go on' }], status: 'done' });
+    expect(listed()).toEqual([undefined, undefined]);
+  });
+
   it('finds the schedules that are on and due, and forgets one that is removed or whose conversation is deleted', () => {
     const store = new Store(db);
     const a = { ...sampleConversation(), id: 'a', schedule: { ...schedule, nextRunAt: 200 } };

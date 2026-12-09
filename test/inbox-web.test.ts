@@ -53,10 +53,18 @@ describe('the notification inbox in the page', () => {
     expect(inboxLine({ kind: 'approval' }, en.notifications)).toBe('A member needs your decision');
     expect(inboxLine({ kind: 'answer', agent: 'Codex' }, zhTW.notifications)).toBe('Codex 問了你一個問題');
     expect(inboxLine({ kind: 'confirm' }, zhTW.notifications)).toBe(zhTW.notifications.alert.confirm());
+    expect(inboxLine({ kind: 'handback' }, en.notifications)).toBe('The team reached a limit and handed the chat back to you');
+    expect(inboxLine({ kind: 'handback' }, zhTW.notifications)).toBe('團隊到了上限，交還給你');
   });
 
   it('marks what needs the user apart from errors and replies done', () => {
-    expect(['approval', 'confirm', 'answer'].map((k) => inboxTone(k as InboxItem['kind']))).toEqual(['needs', 'needs', 'needs']);
+    expect(['approval', 'confirm', 'answer', 'blocked', 'handback'].map((k) => inboxTone(k as InboxItem['kind']))).toEqual([
+      'needs',
+      'needs',
+      'needs',
+      'needs',
+      'needs',
+    ]);
     expect(inboxTone('error')).toBe('error');
     expect(inboxTone('done')).toBe('done');
   });

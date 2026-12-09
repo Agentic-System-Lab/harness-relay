@@ -3,11 +3,12 @@
 // (`src/server/push.ts`). Both decide what happened the same way, here, from the sidebar's summaries.
 
 import { splitAsk } from './ask';
+import { handBackNote } from './handBack';
 import { stepsOfMessage } from './steps';
 import type { AlertKind, AlertPrefs, ChatMessage, Conversation, ConversationSummary } from './types';
 
 /** The kinds that need the user, in the order the sidebar puts them. */
-export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked'];
+export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback'];
 
 /** Whether `kind` is one `prefs` asks for. */
 export function wanted(kind: AlertKind, prefs: Pick<AlertPrefs, 'done' | 'needs'>): boolean {
@@ -15,18 +16,21 @@ export function wanted(kind: AlertKind, prefs: Pick<AlertPrefs, 'done' | 'needs'
 }
 
 /** What a conversation needs from the user now, the most urgent first (as `convStatus` in the sidebar). */
-export function needsOf(c: Pick<ConversationSummary, 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'running'>): AlertKind | undefined {
+export function needsOf(
+  c: Pick<ConversationSummary, 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'handedBack' | 'running'>,
+): AlertKind | undefined {
   if (c.waiting) return 'approval';
   if (c.confirmTeam) return 'confirm';
   if (c.asking && !c.running) return 'answer';
   if (c.blocked && !c.running) return 'blocked';
+  if (c.handedBack && !c.running) return 'handback';
   return undefined;
 }
 
 /** The parts of a summary the alerts read (`branchFrom`: only whether it is a branch). */
 export type AlertState = Pick<
   ConversationSummary,
-  'running' | 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'lastStatus' | 'lastReplyId' | 'branchFrom'
+  'running' | 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'handedBack' | 'lastStatus' | 'lastReplyId' | 'branchFrom'
 >;
 
 /**
@@ -45,6 +49,7 @@ const stateOf = (c: AlertState): AlertState => ({
   ...(c.confirmTeam ? { confirmTeam: true } : {}),
   ...(c.asking ? { asking: true } : {}),
   ...(c.blocked ? { blocked: true } : {}),
+  ...(c.handedBack ? { handedBack: true } : {}),
   ...(c.lastStatus ? { lastStatus: c.lastStatus } : {}),
   ...(c.lastReplyId ? { lastReplyId: c.lastReplyId } : {}),
 });
@@ -158,11 +163,16 @@ const agentName = (conv: Pick<Conversation, 'agents'>, m: ChatMessage) =>
  * The agent an alert is about and what it said: the latest agent reply (its error, for `error`); the
  * approval waiting (its command, file or address), or what waits in the outbox (its card's title); the question asked
  * (the steps it gave, when it said nothing else);
- * what holds a tracked goal up (the reply's progress block). Nothing for a team to confirm
- * (the lead agent designed it).
+ * what holds a tracked goal up (the reply's progress block); the note that handed the chat back (Harness Relay's
+ * own words: no agent). Nothing for a team to confirm (the lead agent designed it).
  */
 export function alertDetail(conv: Pick<Conversation, 'agents' | 'messages'>, kind: AlertKind): AlertDetail {
   if (kind === 'confirm') return {};
+  if (kind === 'handback') {
+    const note = handBackNote(conv.messages);
+    const text = note ? snippet(textOf(note)) : '';
+    return text ? { text } : {};
+  }
   for (let i = conv.messages.length - 1; i >= 0; i--) {
     const m = conv.messages[i]!;
     if (m.author.kind !== 'agent') continue;
