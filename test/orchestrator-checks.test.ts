@@ -1406,6 +1406,10 @@ describe('the app in the preview, and fixing by itself', () => {
       // Handed back at the relay's limit, not for the checks: one note, which the card's result does not settle.
       expect(conv.messages.filter((m) => handBackOf(m)).map(handBackOf)).toEqual(['relay']);
       expect(handedBack(conv.messages)).toBe(true);
+      // Skipping the checks settles only theirs: the relay's still waits for the user.
+      orchestrator.skipChecks(conv.id, lastCard(conv).id);
+      expect(conv.messages.filter((m) => handBackOf(m)).map(handBackOf)).toEqual(['relay']);
+      expect(handedBack(conv.messages)).toBe(true);
     }));
 
   it('keeps a failing app failing when a later turn touches none of its files, Check again too', async () => {

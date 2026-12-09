@@ -3032,6 +3032,12 @@ export type MessagePart =
       /** Whether the agent asked to be woken when it ends. */
       wake: boolean;
       woke?: JobWake;
+      /**
+       * Refused at the wakes in a row while the team worked (`woke: 'limit'`): the chat is handed back once that run
+       * ends, unless the user stopped it or spoke since (`pendingJobHandBack()`); kept here, not in memory, so that a
+       * run carried on after a restart ends it too. Taken off once decided, and off a branch's copy.
+       */
+      handBackPending?: true;
       /** The language of the turn that started it: what Harness Relay writes on its card later (after a restart too) is in it. */
       lang?: Lang;
     }

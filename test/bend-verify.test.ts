@@ -38,7 +38,7 @@ import { autoFixStep, blocking, compilePattern, isProtected, needsFix } from '..
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import { alertFor, needsOf } from '../src/shared/notify';
-import { handBackOf, handedBack, relayMade } from '../src/shared/handBack';
+import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
 import { jobWakesInARow } from '../src/server/jobs';
 
 import { checkReorganize } from '../src/server/grouping';
@@ -1405,31 +1405,43 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(orchMod.goes_on_after_hand_back!({ $: tag }), tag).toBe(!relayMade(mkUser(extra)));
       for (const back of bools) expect(orchMod.may_start_while!({ $: tag }, back)).toBe(!back || !relayMade(mkUser(extra)));
     }
-    // The end of a run with team checks to fix (`autoFixStep()`): sent back, or handed back once the fixes ran out.
+    // The end of a run with team checks to fix (`autoFixStep()`): sent back, or handed back once the fixes ran out, at
+    // the live limit.
     const chkMod = await load('checks');
-    for (const status of ['CheckFailed', 'CheckError', 'CheckPassed', 'CheckNA', 'CheckNotRun'])
-      for (let attempts = 0; attempts <= 5; attempts++)
-        for (const on of bools)
-          for (const paused of bools)
-            for (const userWaits of bools)
-              for (const stopped of bools)
-                for (const unattended of bools)
-                  for (const back of bools) {
-                    const step = autoFixStep({
-                      on,
-                      needsFix: status === 'CheckFailed',
-                      userWaits,
-                      paused,
-                      stopped,
-                      unattended,
-                      handedBack: back,
-                      attempts,
-                      limit: 3,
-                    });
-                    const args = [on, { $: status }, attempts, paused, userWaits, stopped, unattended, back] as const;
-                    expect(chkMod.auto_fix_starts!(...args)).toBe(step === 'fix');
-                    expect(chkMod.auto_fix_gives_up!(...args)).toBe(step === 'give-up');
-                  }
+    for (const limit of [1, 2, 3, 4])
+      for (const status of ['CheckFailed', 'CheckError', 'CheckPassed', 'CheckNA', 'CheckNotRun'])
+        for (let attempts = 0; attempts <= 5; attempts++)
+          for (const on of bools)
+            for (const paused of bools)
+              for (const userWaits of bools)
+                for (const stopped of bools)
+                  for (const unattended of bools)
+                    for (const back of bools) {
+                      const step = autoFixStep({
+                        on,
+                        needsFix: status === 'CheckFailed',
+                        userWaits,
+                        paused,
+                        stopped,
+                        unattended,
+                        handedBack: back,
+                        attempts,
+                        limit,
+                      });
+                      const args = [on, { $: status }, attempts, limit, paused, userWaits, stopped, unattended, back] as const;
+                      expect(chkMod.auto_fix_starts!(...args)).toBe(step === 'fix');
+                      expect(chkMod.auto_fix_gives_up!(...args)).toBe(step === 'give-up');
+                    }
+    // A job's end refused while the team worked, at that run's end (`pendingJobHandBack()`).
+    const steps = { write: 'PendingWrite', keep: 'PendingKeep', drop: 'PendingDrop' } as const;
+    for (const closing of bools)
+      for (const stopped of bools)
+        for (const back of bools)
+          for (let wakes = 0; wakes <= 5; wakes++)
+            for (const limit of [1, 2, 3, 4]) {
+              const step = pendingJobHandBack({ closing, stopped, handedBack: back, wakes, limit });
+              expect((orchMod.pending_job_hand_back!(closing, stopped, back, wakes, limit) as { $: string }).$).toBe(steps[step]);
+            }
 
     // The real project wake: Relay's own wake never starts a chat handed back; the user's own request from the board does.
     const db = openDatabase(':memory:');

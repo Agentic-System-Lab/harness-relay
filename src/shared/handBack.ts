@@ -50,3 +50,22 @@ export function withoutHandBack<M extends Pick<ChatMessage, 'parts'>>(m: M): M {
     }),
   };
 }
+
+/**
+ * At the end of a run, a job's end Harness Relay refused at the jobs' wakes in a row while the team worked (its card's
+ * `handBackPending`): `write` the hand-back now; `keep` the mark while Harness Relay stops, for the run it carries on
+ * after the restart (or for its next start, when it carries none on); `drop` it when the user stopped the run, spoke
+ * since (`wakes`, the jobs' wakes in a row, start again with their message, queued or steered) or the chat is handed
+ * back already.
+ */
+export function pendingJobHandBack(o: {
+  closing: boolean;
+  stopped: boolean;
+  handedBack: boolean;
+  wakes: number;
+  limit: number;
+}): 'write' | 'keep' | 'drop' {
+  if (o.closing) return 'keep';
+  if (o.stopped || o.handedBack || o.wakes < o.limit) return 'drop';
+  return 'write';
+}

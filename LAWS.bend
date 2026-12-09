@@ -1286,21 +1286,23 @@ law auto_fix_never_starts_after_hand_back:
   for on: Bool
   for s: Chk.CheckStatus
   for att: Nat
+  for lim: Nat
   for p: Bool
   for uw: Bool
   for st: Bool
   for un: Bool
-  {Chk.auto_fix_starts(on, s, att, p, uw, st, un, True{}) == False{} : Bool}
+  {Chk.auto_fix_starts(on, s, att, lim, p, uw, st, un, True{}) == False{} : Bool}
 
 law auto_fix_gives_up_once:
   for on: Bool
   for s: Chk.CheckStatus
   for att: Nat
+  for lim: Nat
   for p: Bool
   for uw: Bool
   for st: Bool
   for un: Bool
-  {Chk.auto_fix_gives_up(on, s, att, p, uw, st, un, True{}) == False{} : Bool}
+  {Chk.auto_fix_gives_up(on, s, att, lim, p, uw, st, un, True{}) == False{} : Bool}
 
 law auto_fix_never_gives_up_below_the_cap:
   for on: Bool
@@ -1310,10 +1312,23 @@ law auto_fix_never_gives_up_below_the_cap:
   for st: Bool
   for un: Bool
   for h: Bool
-  {Chk.auto_fix_gives_up(on, s, 2n, p, uw, st, un, h) == False{} : Bool}
+  {Chk.auto_fix_gives_up(on, s, 2n, 3n, p, uw, st, un, h) == False{} : Bool}
+
+law auto_fix_never_starts_at_the_cap:
+  for on: Bool
+  for s: Chk.CheckStatus
+  for p: Bool
+  for uw: Bool
+  for st: Bool
+  for un: Bool
+  for h: Bool
+  {Chk.auto_fix_starts(on, s, 20n, 20n, p, uw, st, un, h) == False{} : Bool}
+
+law auto_fix_starts_below_the_cap:
+  {Chk.auto_fix_starts(True{}, Chk.CheckFailed{}, 0n, 1n, False{}, False{}, False{}, False{}, False{}) == True{} : Bool}
 
 law auto_fix_gives_up_at_the_cap:
-  {Chk.auto_fix_gives_up(True{}, Chk.CheckFailed{}, 3n, False{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+  {Chk.auto_fix_gives_up(True{}, Chk.CheckFailed{}, 3n, 3n, False{}, False{}, False{}, False{}, False{}) == True{} : Bool}
 
 law error_never_gives_up:
   for h: Bool
@@ -1322,7 +1337,33 @@ law error_never_gives_up:
   for uw: Bool
   for st: Bool
   for un: Bool
-  {Chk.auto_fix_gives_up(on, Chk.CheckError{}, 3n, p, uw, st, un, h) == False{} : Bool}
+  {Chk.auto_fix_gives_up(on, Chk.CheckError{}, 3n, 3n, p, uw, st, un, h) == False{} : Bool}
+
+# A job's end refused while the team worked hands the chat back at the run's end only when the user neither stopped
+# the run nor spoke since, once; Harness Relay stopping keeps it for the run carried on after the restart.
+law pending_hand_back_kept_while_stopping:
+  for s: Bool
+  for h: Bool
+  for w: Nat
+  for l: Nat
+  {Orch.pending_job_hand_back(True{}, s, h, w, l) == Orch.PendingKeep{} : Orch.PendingStep}
+
+law pending_hand_back_dropped_when_the_user_stops:
+  for h: Bool
+  for w: Nat
+  for l: Nat
+  {Orch.pending_job_hand_back(False{}, True{}, h, w, l) == Orch.PendingDrop{} : Orch.PendingStep}
+
+law pending_hand_back_never_twice:
+  for w: Nat
+  for l: Nat
+  {Orch.pending_job_hand_back(False{}, False{}, True{}, w, l) == Orch.PendingDrop{} : Orch.PendingStep}
+
+law pending_hand_back_dropped_once_the_user_spoke:
+  {Orch.pending_job_hand_back(False{}, False{}, False{}, 0n, 10n) == Orch.PendingDrop{} : Orch.PendingStep}
+
+law pending_hand_back_written_at_the_limit:
+  {Orch.pending_job_hand_back(False{}, False{}, False{}, 10n, 10n) == Orch.PendingWrite{} : Orch.PendingStep}
 
 # A project's wakes running out hand the chat back once, only at the cap, never for the user's own message.
 law wake_cap_hands_back_once:

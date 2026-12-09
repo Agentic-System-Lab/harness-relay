@@ -146,7 +146,7 @@ import { splitMemory, type MemoryOp } from '../shared/memory';
 import { reviewStart } from '../shared/review';
 import { splitTask, type TaskOp } from '../shared/task';
 import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, projectFolderOf, stoppedLast, taskNow, wakesInARow } from './taskGroups';
-import { handBackNote, handBackOf, handedBack, relayMade, withoutHandBack } from '../shared/handBack';
+import { handBackNote, handBackOf, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../shared/handBack';
 import { knownSecrets } from './projectSecrets';
 import {
   defaultFixedCommandDeps,
@@ -823,6 +823,8 @@ function copyMessages(messages: readonly ChatMessage[]): ChatMessage[] {
         p.reason = t().jobs.inOriginal;
         p.woke = 'none';
       }
+      // Its hand-back waits for the run of the conversation it was started in.
+      if (p.type === 'job') delete p.handBackPending;
       if (p.type !== 'interactive' || p.session?.state !== 'running') continue;
       const { asking: _asking, ...session } = p.session;
       p.session = { ...session, state: 'stopped' };
@@ -1505,11 +1507,6 @@ export class Orchestrator {
   meetings?: MeetingService;
   /** Conversations whose job wake waits in the queue while something holds them: tried again a little later. */
   private jobWakeRetries = new Map<string, NodeJS.Timeout>();
-  /**
-   * A hand-back that came while the team was at work (a job's end past the wakes in a row): its note is written
-   * once that run ends (`takeHandBack()`), so that a later turn of the same run does not end it unseen.
-   */
-  private handBackAfterRun = new Map<string, { reason: HandBackReason; text: string }>();
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
   gateway?: ToolGateway;
   outbox?: Outbox;
@@ -2570,10 +2567,10 @@ export class Orchestrator {
     const replying = this.runs.has(conv.id) || this.starting.has(conv.id);
     if (jobWakesInARow(conv.messages, conv.queue) >= limit) {
       woke('limit');
-      const text = t().jobs.wakeLimit(job.part.name, limit);
-      // While the team works, once its run ends: a later turn of the run would end the hand-back unseen.
-      if (replying) this.handBackAfterRun.set(conv.id, { reason: 'job-wakes', text });
-      else if (!handedBack(conv.messages)) this.handBack(conv, 'job-wakes', text);
+      // While the team works, once its run ends (`takeHandBack()`): a later turn of the run would end the hand-back
+      // unseen. Marked on the job's card, so that a run carried on after a restart ends it too.
+      if (replying && this.markHandBackPending(conv, job)) return;
+      if (!handedBack(conv.messages)) this.handBack(conv, 'job-wakes', t().jobs.wakeLimit(job.part.name, limit));
       return;
     }
     const agent = conv.agents.find((a) => a.id === job.agentId);
@@ -8214,7 +8211,7 @@ export class Orchestrator {
     if (step === 'fix') {
       const fixer = this.fixer(conv, result, replies);
       if (fixer) run.autoFixNext = { messageId: msg.id, agentId: fixer.id, attempt: before + 1 };
-    } else if (step === 'give-up') this.handBack(conv, 'checks', t().checksAutoFixLimit(limit));
+    } else if (step === 'give-up') this.handBack(conv, 'checks', t().checksAutoFixLimit(before));
   }
 
   /** One of the user's own messages waits in the queue: they are here, and decide what comes next. */
@@ -9390,19 +9387,23 @@ export class Orchestrator {
     // on, so the run is not carried on, now or at a later start; a run that request starts keeps its own record.
     if (this.isBusy(id)) {
       this.clearCheckpoint(conv);
+      this.takeHandBack(conv, false);
       return;
     }
     const limit = this.settings.limits().restartResumes;
     const restart = this.restartSchedule(conv, record);
     // Nobody left to speak, or a member asked the user meanwhile (the answer goes on from there): nothing to carry on.
+    // In each case none is carried on: a job's end refused at the wakes in a row before the stop is decided now.
     if (!restart || conv.pause || record.mode !== conv.settings.mode) {
       this.clearCheckpoint(conv);
+      this.takeHandBack(conv, false);
       return;
     }
     const { schedule, cutOff } = restart;
     if (!resumesAfterRestart(record.resumes, limit)) {
       this.clearCheckpoint(conv);
       this.systemNote(conv, t().notResumedAfterRestart(limit && record.resumes >= limit ? limit : 0));
+      this.takeHandBack(conv, false);
       return;
     }
     if (!record.clean) {
@@ -10864,11 +10865,43 @@ export class Orchestrator {
     return this.systemNote(conv, text, [], reason);
   }
 
-  /** The hand-back that waited for the conversation's run to end (`handBackAfterRun`): its note now, unless stopped. */
+  /** A job's end refused at the wakes in a row while the team works: its card waits for the run's end (`takeHandBack()`). */
+  private markHandBackPending(conv: Conversation, job: Job): boolean {
+    const msg = conv.messages.find((m) => m.id === job.messageId);
+    const part = msg?.parts.find((p): p is JobPart => p.type === 'job' && p.id === job.part.id);
+    if (!msg || !part) return false;
+    part.handBackPending = true;
+    this.saveCard(conv, msg);
+    return true;
+  }
+
+  /**
+   * At a run's end (and when none starts after all, or none is carried on after a restart): the jobs' ends refused at
+   * the wakes in a row while the team worked (`handBackPending`) hand the chat back now, unless the user stopped the run
+   * or spoke since; kept while Harness Relay stops (`pendingJobHandBack()`).
+   */
   private takeHandBack(conv: Conversation, stopped: boolean): void {
-    const after = this.handBackAfterRun.get(conv.id);
-    this.handBackAfterRun.delete(conv.id);
-    if (after && !stopped && !handedBack(conv.messages)) this.handBack(conv, after.reason, after.text);
+    const cards = conv.messages.filter((m) => m.parts.some((p) => p.type === 'job' && p.handBackPending));
+    if (!cards.length) return;
+    const limit = this.jobs?.limits.jobWakesInARow ?? this.settings.limits().jobWakesInARow;
+    const step = pendingJobHandBack({
+      closing: this.closing,
+      stopped,
+      handedBack: handedBack(conv.messages),
+      wakes: jobWakesInARow(conv.messages, conv.queue),
+      limit,
+    });
+    if (step === 'keep') return;
+    let name = '';
+    for (const m of cards) {
+      for (const p of m.parts) {
+        if (p.type !== 'job' || !p.handBackPending) continue;
+        name = p.name;
+        delete p.handBackPending;
+      }
+      this.saveCard(conv, m);
+    }
+    if (step === 'write') this.handBack(conv, 'job-wakes', t().jobs.wakeLimit(name, limit));
   }
 
   /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { handBackNote, handBackOf, handedBack, relayMade, withoutHandBack } from '../src/shared/handBack';
+import { handBackNote, handBackOf, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../src/shared/handBack';
 import type { ChatMessage, HandBackReason } from '../src/shared/types';
 
 const message = (kind: 'user' | 'agent' | 'system', more: Partial<ChatMessage> = {}, handBack?: string): ChatMessage => ({
@@ -80,5 +80,24 @@ describe('withoutHandBack', () => {
     expect(handedBack([message('agent'), settled])).toBe(false);
     expect(handBackOf(note)).toBe('checks');
     expect(withoutHandBack(message('system')).parts).toEqual(message('system').parts);
+  });
+});
+
+describe('pendingJobHandBack', () => {
+  const at = (o: Partial<Parameters<typeof pendingJobHandBack>[0]>) =>
+    pendingJobHandBack({ closing: false, stopped: false, handedBack: false, wakes: 10, limit: 10, ...o });
+  it('hands the chat back at the run’s end while the jobs’ wakes are still at the limit', () => {
+    expect(at({})).toBe('write');
+    expect(at({ wakes: 11 })).toBe('write');
+  });
+  it('keeps it while Harness Relay stops, whatever else holds, for the run it carries on after the restart', () => {
+    for (const stopped of [false, true])
+      for (const handedBack of [false, true]) expect(at({ closing: true, stopped, handedBack, wakes: 0 })).toBe('keep');
+  });
+  it('drops it when the user stopped the run, spoke since (the count started again), or the chat is handed back already', () => {
+    expect(at({ stopped: true })).toBe('drop');
+    expect(at({ wakes: 0 })).toBe('drop');
+    expect(at({ wakes: 9 })).toBe('drop');
+    expect(at({ handedBack: true })).toBe('drop');
   });
 });

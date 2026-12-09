@@ -1607,10 +1607,10 @@ def Laws.nothing_waits_without_a_hand_back(o):
     case Perm.OriginSuggested{}:
       {==}
 
-def Laws.auto_fix_never_starts_after_hand_back(on, s, att, p, uw, st, un):
+def Laws.auto_fix_never_starts_after_hand_back(on, s, att, lim, p, uw, st, un):
   {==}
 
-def Laws.auto_fix_gives_up_once(on, s, att, p, uw, st, un):
+def Laws.auto_fix_gives_up_once(on, s, att, lim, p, uw, st, un):
   {==}
 
 def Laws.auto_fix_never_gives_up_below_the_cap(on, s, p, uw, st, un, h):
@@ -1619,6 +1619,16 @@ def Laws.auto_fix_never_gives_up_below_the_cap(on, s, p, uw, st, un, h):
       {==}
     case False{}:
       {==}
+
+def Laws.auto_fix_never_starts_at_the_cap(on, s, p, uw, st, un, h):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.auto_fix_starts_below_the_cap():
+  {==}
 
 def Laws.auto_fix_gives_up_at_the_cap():
   {==}
@@ -1639,6 +1649,21 @@ def Laws.error_never_gives_up(h, on, p, uw, st, un):
       {==}
     case False{} True{} False{} False{} False{} False{}:
       {==}
+
+def Laws.pending_hand_back_kept_while_stopping(s, h, w, l):
+  {==}
+
+def Laws.pending_hand_back_dropped_when_the_user_stops(h, w, l):
+  {==}
+
+def Laws.pending_hand_back_never_twice(w, l):
+  {==}
+
+def Laws.pending_hand_back_dropped_once_the_user_spoke():
+  {==}
+
+def Laws.pending_hand_back_written_at_the_limit():
+  {==}
 
 def Laws.wake_cap_hands_back_once(t, b, w, r, p, q, s, team):
   match t b:

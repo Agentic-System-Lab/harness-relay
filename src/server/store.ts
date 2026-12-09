@@ -845,6 +845,7 @@ function jobData(json: string | null): Omit<JobPart, 'type'> {
     status,
     startedAt: num(d.startedAt) ?? 0,
     ...(num(d.endedAt) !== undefined ? { endedAt: num(d.endedAt)! } : {}),
+    ...(d.handBackPending === true ? { handBackPending: true as const } : {}),
     timeoutMin: num(d.timeoutMin) ?? 0,
     ...(num(d.exitCode) !== undefined ? { exitCode: num(d.exitCode)! } : {}),
     ...(typeof d.reason === 'string' ? { reason: d.reason } : {}),

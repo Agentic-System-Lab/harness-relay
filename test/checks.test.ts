@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  autoFixStep,
   checksFailed,
   checksHold,
   commitPatternError,
@@ -160,6 +161,46 @@ describe('check list and results', () => {
     const both = { ...stopped, outcomes: [...stopped.outcomes, { rule: 'paths' as const, status: 'failed' as const }] };
     expect(checksHold([msg('a', both)])?.id).toBe('a');
     expect(latestChecks([msg('a', failed), msg('b', passed), msg('c')])?.id).toBe('b');
+  });
+});
+
+describe('autoFixStep', () => {
+  const step = (o: Partial<Parameters<typeof autoFixStep>[0]>) =>
+    autoFixStep({
+      on: true,
+      needsFix: true,
+      userWaits: false,
+      paused: false,
+      stopped: false,
+      unattended: false,
+      handedBack: false,
+      attempts: 0,
+      limit: 3,
+      ...o,
+    });
+  it('sends a failure back to the team below the limit, and hands the chat back at it', () => {
+    expect(step({})).toBe('fix');
+    expect(step({ attempts: 2 })).toBe('fix');
+    expect(step({ attempts: 3 })).toBe('give-up');
+    expect(step({ attempts: 7 })).toBe('give-up');
+    // The limit is the live setting's, 1 to 20.
+    expect(step({ attempts: 0, limit: 1 })).toBe('fix');
+    expect(step({ attempts: 1, limit: 1 })).toBe('give-up');
+    expect(step({ attempts: 19, limit: 20 })).toBe('fix');
+  });
+  it('does neither when it is off, nothing needs a fix, the user is there or the chat is handed back already', () => {
+    for (const o of [
+      { on: false },
+      { needsFix: false },
+      { userWaits: true },
+      { paused: true },
+      { stopped: true },
+      { unattended: true },
+      { handedBack: true },
+    ]) {
+      expect(step(o), JSON.stringify(o)).toBeUndefined();
+      expect(step({ ...o, attempts: 3 }), JSON.stringify(o)).toBeUndefined();
+    }
   });
 });
 

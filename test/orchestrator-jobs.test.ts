@@ -27,11 +27,15 @@ import {
   db,
   fake,
   finish,
+  Hub,
+  Orchestrator,
   orchestrator,
   project,
   root,
   settings,
+  SettingsStore,
   store,
+  Store,
   textOf,
   withLang,
 } from './orchestrator-harness';
@@ -401,6 +405,178 @@ describe('background jobs in a conversation', () => {
       expect(textOf(note)).toContain('background jobs woke it 1 times in a row');
       expect(handedBack(conv.messages)).toBe(true);
       expect(store.list(() => false).find((c) => c.id === conv.id)!.handedBack).toBe(true);
+    }));
+
+  /**
+   * A job's end refused at the wakes in a row (one, here) while Alice's turn is held: its card marked to hand the chat back
+   * once the run ends. `release` lets the turn go on.
+   */
+  async function refusedWhileWorking(more: Partial<Conversation['settings']> = {}) {
+    const grants = fakeGateway();
+    const { runs } = standInJobs({ jobWakesInARow: 1 });
+    settings.setJobs(true);
+    const conv = conversation({ mode: 'roundtable', permission: 'edit', ...more });
+    startsJob(grants);
+    await orchestrator.send(conv.id, 'train it');
+    await finish(conv.id);
+    const woke: ChatMessage = {
+      id: `woke-${conv.id}`,
+      author: { kind: 'user' },
+      createdAt: Date.now(),
+      parts: [{ type: 'text', text: 'ended' }],
+      status: 'done',
+      event: 'x',
+      eventSource: 'job',
+    };
+    conv.messages.push(woke);
+    store.saveMessage(conv.id, woke, true);
+    let release!: () => void;
+    fake.gates.Alice = new Promise((r) => (release = r));
+    const before = calls.length;
+    await orchestrator.send(conv.id, '');
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    runs.at(-1)!.end({ code: 0 });
+    const reply = conv.messages.find((m) => cardOf(m))!;
+    await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('limit'));
+    // Marked on its card, in the database too: no note while the team works.
+    expect(cardOf(reply)!.handBackPending).toBe(true);
+    expect(cardOf(new Store(db).get(conv.id)!.messages.find((m) => m.id === reply.id))!.handBackPending).toBe(true);
+    expect(conv.messages.some((m) => handBackOf(m))).toBe(false);
+    return { conv, reply, release };
+  }
+  const settled = (conv: Conversation, reply: ChatMessage) => {
+    expect(cardOf(reply)!.handBackPending).toBeUndefined();
+    expect(cardOf(new Store(db).get(conv.id)!.messages.find((m) => m.id === reply.id))!.handBackPending).toBeUndefined();
+  };
+
+  it('writes no hand-back at the run’s end when the user spoke meanwhile, queued or steered into the turn, or stopped the run', () =>
+    withLang('en', async () => {
+      // A message the user sends while Alice works waits in the queue, and goes on after the run: the count started again.
+      const queued = await refusedWhileWorking();
+      // A branch's copy of the card hands nothing back: the job's end belongs to the chat it was started in.
+      const copy = await orchestrator.branch(queued.conv.id, queued.reply.id);
+      expect(cardOf(copy.messages.find((m) => cardOf(m)))!.handBackPending).toBeUndefined();
+      expect((await orchestrator.send(queued.conv.id, 'I am here: also do Y')).queued).toBe(true);
+      queued.release();
+      await finish(queued.conv.id);
+      expect(queued.conv.messages.some((m) => handBackOf(m))).toBe(false);
+      expect(textOf(queued.conv.messages.find((m) => m.author.kind === 'user' && textOf(m).includes('I am here'))!)).toBe(
+        'I am here: also do Y',
+      );
+      settled(queued.conv, queued.reply);
+
+      // Steered into Alice's running turn.
+      fake.steer.add('Alice');
+      const steered = await refusedWhileWorking({ steer: true });
+      await orchestrator.send(steered.conv.id, 'I am here, steering');
+      expect(steered.conv.messages.some((m) => m.steered)).toBe(true);
+      steered.release();
+      await finish(steered.conv.id);
+      expect(steered.conv.messages.some((m) => handBackOf(m))).toBe(false);
+      settled(steered.conv, steered.reply);
+      fake.steer.clear();
+
+      // Stop: the user is there, and knows.
+      const stopped = await refusedWhileWorking();
+      orchestrator.stop(stopped.conv.id);
+      stopped.release();
+      await finish(stopped.conv.id);
+      expect(stopped.conv.messages.some((m) => handBackOf(m))).toBe(false);
+      settled(stopped.conv, stopped.reply);
+    }));
+
+  it('keeps the hand-back through a restart: the run carried on after it ends with the note', () =>
+    withLang('en', async () => {
+      const { conv, reply } = await refusedWhileWorking();
+      orchestrator.stopAll();
+      await orchestrator.settled(10_000);
+      orchestrator.stoppedCleanly();
+      // Harness Relay stopped: no note, the mark kept for the run it carries on.
+      expect(conv.messages.some((m) => handBackOf(m))).toBe(false);
+      expect(cardOf(new Store(db).get(conv.id)!.messages.find((m) => m.id === reply.id))!.handBackPending).toBe(true);
+      fake.gates = {};
+      const kept = new Store(db);
+      const next = new Orchestrator(kept, new Hub(), new SettingsStore(db), {
+        context: async () => ({ available: ['claude'], catalog: [], presets: [] }),
+      } as never);
+      try {
+        next.useJobs(standInJobs({ jobWakesInARow: 1 }).manager);
+        await next.resumeInterrupted();
+        await vi.waitFor(() => expect(next.isRunning(conv.id)).toBe(false), { timeout: 20_000, interval: 50 });
+        const after = kept.get(conv.id)!;
+        expect(after.messages.filter((m) => handBackOf(m)).map(handBackOf)).toEqual(['job-wakes']);
+        expect(handedBack(after.messages)).toBe(true);
+        expect(after.messages.at(-1)!.author.kind).toBe('system');
+        expect(cardOf(after.messages.find((m) => m.id === reply.id))!.handBackPending).toBeUndefined();
+      } finally {
+        next.stopAll();
+        await next.settled(10_000);
+      }
+    }));
+
+  it('hands the chat back at the next start when Harness Relay carries no run on after the restart', () =>
+    withLang('en', async () => {
+      const { conv } = await refusedWhileWorking();
+      orchestrator.stopAll();
+      await orchestrator.settled(10_000);
+      orchestrator.stoppedCleanly();
+      fake.gates = {};
+      const saved = new SettingsStore(db);
+      expect(saved.setLimits({ restartResumes: 0 })).not.toHaveProperty('error');
+      const kept = new Store(db);
+      const next = new Orchestrator(kept, new Hub(), saved, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: [] }),
+      } as never);
+      try {
+        next.useJobs(standInJobs({ jobWakesInARow: 1 }).manager);
+        await next.resumeInterrupted();
+        const after = kept.get(conv.id)!;
+        expect(next.isRunning(conv.id)).toBe(false);
+        // Not carried on (its note says so), and handed back: the job's end past the limit waits for the user.
+        expect(handBackOf(after.messages.at(-1)!)).toBe('job-wakes');
+        expect(after.messages.filter((m) => handBackOf(m))).toHaveLength(1);
+      } finally {
+        saved.setLimits({ restartResumes: null });
+        next.stopAll();
+        await next.settled(10_000);
+      }
+    }));
+
+  it('writes no second note: a relay that ran out of handoffs in the same run, or a job’s end past the limit once handed back', () =>
+    withLang('en', async () => {
+      // The relay's handoffs run out in the run that held the job's end: one note, the relay's.
+      const relay = await refusedWhileWorking({ mode: 'relay', maxHops: 1 });
+      fake.reply = (name) => (name === 'Alice' ? '@Bob over to you.' : '@Alice back to you.');
+      relay.release();
+      await finish(relay.conv.id);
+      expect(relay.conv.messages.filter((m) => handBackOf(m)).map(handBackOf)).toEqual(['relay']);
+      settled(relay.conv, relay.reply);
+
+      // Idle, handed back already: the next job's end past the limit writes nothing more.
+      fake.reply = () => undefined;
+      const grants = fakeGateway();
+      const { runs } = standInJobs({ jobWakesInARow: 1 });
+      const idle = solo();
+      startsJob(grants);
+      await orchestrator.send(idle.id, 'go');
+      await finish(idle.id);
+      const woke: ChatMessage = {
+        id: `woke-${idle.id}`,
+        author: { kind: 'user' },
+        createdAt: Date.now(),
+        parts: [{ type: 'text', text: 'ended' }],
+        status: 'done',
+        event: 'x',
+        eventSource: 'job',
+      };
+      idle.messages.push(woke);
+      store.saveMessage(idle.id, woke, true);
+      orchestrator.systemNote(idle, 'Reached the relay limit (1 hand-offs); back to you.', [], 'relay');
+      runs.at(-1)!.end({ code: 0 });
+      const card = cardOf(idle.messages.find((m) => cardOf(m)));
+      await vi.waitFor(() => expect(card!.woke).toBe('limit'));
+      expect(idle.messages.filter((m) => handBackOf(m)).map(handBackOf)).toEqual(['relay']);
+      expect(card!.handBackPending).toBeUndefined();
     }));
 
   it("stops a deleted chat's jobs and removes their folders, and every job when the server stops", () =>
