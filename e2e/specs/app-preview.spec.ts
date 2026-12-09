@@ -421,6 +421,60 @@ test.describe('the app the team made', () => {
     await divider.dblclick();
     await expect.poll(width).toBeCloseTo(initial, 0);
   });
+
+  test('an interactive view expanded beside the chat takes the preview’s width: the chat gives way to it and its divider drags it as far', async ({
+    page,
+    relay,
+  }) => {
+    // Wide enough that the chat's 360 pixels leave the panel more than half the window, past the 55vw the
+    // interactive view once stopped at while the chat gave way all the same.
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'Draw it e2e:canvas');
+    const reply = await finishedReply(page, 'Claude');
+    await reply.getByRole('region', { name: 'Fake canvas' }).getByRole('button', { name: 'Expand to panel' }).click();
+    const panel = page.getByRole('complementary', { name: 'Fake canvas' });
+    await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas');
+    const main = (await page.locator('.main').boundingBox())!;
+    const box = async () => (await panel.boundingBox())!;
+    const width = async () => (await box()).width;
+    // The panel and the chat meet: no gap between them, nothing under the panel.
+    const meets = async () => {
+      const chat = (await page.locator('.chat').boundingBox())!;
+      return Math.round(chat.x + chat.width - (await box()).x);
+    };
+    // The preview's own default width.
+    const initial = await width();
+    expect(Math.abs(initial - Math.min(main.width * 0.43, 760))).toBeLessThan(2);
+    expect(Math.abs(await meets())).toBeLessThan(2);
+    const divider = page.getByRole('separator', { name: 'Resize the preview' });
+    const drag = async (dx: number) => {
+      const handle = (await divider.boundingBox())!;
+      await page.mouse.move(handle.x + handle.width / 2, handle.y + 400);
+      await page.mouse.down();
+      await page.mouse.move(handle.x + handle.width / 2 + dx / 2, handle.y + 400, { steps: 4 });
+      await page.mouse.move(handle.x + handle.width / 2 + dx, handle.y + 400, { steps: 4 });
+      await page.mouse.up();
+    };
+    // Dragged past the chat's 360 pixels: the panel takes all the rest, more than 55vw, and the divider
+    // stays on its edge.
+    await drag(-main.width / 2);
+    await expect.poll(width).toBeCloseTo(main.width - 360, 0);
+    expect(main.width - 360).toBeGreaterThan(1600 * 0.55 + 20);
+    expect(Math.abs(await meets())).toBeLessThan(2);
+    const edge = (await divider.boundingBox())!;
+    expect(Math.abs(edge.x + edge.width / 2 - (await box()).x)).toBeLessThan(3);
+    // Back to the right, from where the divider now is: narrower by as much, the chat following.
+    await drag(300);
+    await expect.poll(async () => Math.abs((await width()) - (main.width - 360 - 300))).toBeLessThan(3);
+    expect(Math.abs(await meets())).toBeLessThan(2);
+    // Below 1100 pixels it takes the whole window, as the preview does, the chat behind it.
+    await page.setViewportSize({ width: 800, height: 900 });
+    await expect.poll(async () => JSON.stringify(await box())).toBe(JSON.stringify({ x: 0, y: 0, width: 800, height: 900 }));
+    await expect(panel.getByRole('button', { name: 'Close' })).toBeInViewport();
+    await panel.getByRole('button', { name: 'Close' }).click();
+    await expect(panel).toHaveCount(0);
+  });
 });
 
 function writeLockfile(folder: string) {
