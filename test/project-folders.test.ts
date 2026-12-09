@@ -13,6 +13,7 @@ import { withLang } from '../src/server/i18n';
 import {
   copyChatFiles,
   projectHead,
+  projectReadDirs,
   projectRoot,
   secretFile,
   secretFilesIn,
@@ -165,6 +166,17 @@ describe('a project’s folder', () => {
     expect(secretFilesIn(root).sort()).toEqual([join(root, '.env'), join(root, 'src', 'server.pem')].sort());
   });
 
+  it('names a repository’s .git deeper in the root, never going into it, and passes the root’s own', () => {
+    mkdirSync(join(root, '.git'), { recursive: true });
+    // A repository cloned inside the project, its remote's address holding a token; a submodule's link file.
+    mkdirSync(join(root, 'vendor', 'lib', '.git'), { recursive: true });
+    writeFileSync(join(root, 'vendor', 'lib', '.git', 'config'), '[remote "origin"]\n\turl = https://x:token@example.com/r\n');
+    writeFileSync(join(root, 'vendor', 'lib', '.git', 'secrets.txt'), '');
+    mkdirSync(join(root, 'mods', 'ui'), { recursive: true });
+    writeFileSync(join(root, 'mods', 'ui', '.git'), 'gitdir: ../../.git/modules/ui\n');
+    expect(secretFilesIn(root).sort()).toEqual([join(root, 'mods', 'ui', '.git'), join(root, 'vendor', 'lib', '.git')].sort());
+  });
+
   it(
     'finds them at any depth and past any number of entries, none a rule would read as a pattern, and in one walk for callers at once',
     async () => {
@@ -256,6 +268,41 @@ describe('a project’s folder', () => {
 function covered(scan: SecretScan): string[] {
   return coverPaths(root, secretScanPaths(scan), protectedPathsMax().secrets).paths;
 }
+
+describe('the project’s folder to read', () => {
+  it('is read only once its run is told what to keep from it, and never while that keeps it whole', () => {
+    const root = join(tmpdir(), 'relay-read', 'game');
+    const others = join(tmpdir(), 'relay-read-data', 'worktrees', 'c2');
+    // Its secret files and git folder kept from the run (their deny rules win): the folder itself is read.
+    expect(projectReadDirs(root, [others, join(root, '.env'), join(root, '.git')])).toEqual([root]);
+    expect(projectReadDirs(join(root, '.'), [])).toEqual([root]);
+    // Nothing told to keep (full access, or Windows), or no folder: none.
+    expect(projectReadDirs(root, undefined)).toEqual([]);
+    expect(projectReadDirs(undefined, [others])).toEqual([]);
+    // The folder kept whole, or a folder above it: never also given to read.
+    expect(projectReadDirs(root, [others, root])).toEqual([]);
+    expect(projectReadDirs(root, [join(root, '..')])).toEqual([]);
+    expect(projectReadDirs(root, [`${root}${sep}`])).toEqual([]);
+    // A sibling whose name starts the same holds nothing of it.
+    expect(projectReadDirs(root, [`${root}-old`])).toEqual([root]);
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      // Where names fold case, the folder kept whole under another case is the same folder.
+      expect(projectReadDirs(root, [root.toUpperCase()])).toEqual([]);
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'is never read without asking on a Windows drive in WSL, whose rules hold only as spelled',
+    () => {
+      const denied = ['/mnt/c/Users/me/game/.env'];
+      expect(projectReadDirs('/mnt/c/Users/me/game', denied, ['/mnt/c', '/mnt/d'])).toEqual([]);
+      expect(projectReadDirs('/mnt/d', [], ['/mnt/c', '/mnt/d'])).toEqual([]);
+      // Linux's own folders, and a folder whose name only starts like a drive, are read.
+      expect(projectReadDirs('/home/me/game', ['/home/me/game/.env'], ['/mnt/c'])).toEqual(['/home/me/game']);
+      expect(projectReadDirs('/mnt/cache/game', [], ['/mnt/c'])).toEqual(['/mnt/cache/game']);
+    },
+  );
+});
 
 describe('names', () => {
   it('knows a secret file by its name, narrower than every dotfile', () => {

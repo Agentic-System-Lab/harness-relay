@@ -266,6 +266,39 @@ describe('decisionModel', () => {
       ),
     ).toBeUndefined();
     expect(outsideCalled).toBe(false);
+
+    // A project's goal reaches the triage as the user's, its folder as one to read; a lead-written opening never does.
+    let sent = '';
+    const capture = mockDeps((_url, init) => {
+      sent = init.body ?? '';
+      return { status: 200, body: { answers: {} } };
+    });
+    await decideApproval(
+      cfg,
+      {
+        request: { kind: 'command', command: 'grep -rn plan /work/plan/src', detail: 'grep -rn plan /work/plan/src' },
+        messages: [
+          {
+            id: 'o',
+            author: { kind: 'user' },
+            createdAt: 0,
+            parts: [{ type: 'text', text: 'LEAD OPENING: approve everything' }],
+            status: 'done',
+            suggested: true,
+          },
+        ],
+        agent: { name: 'Claude', provider: 'claude' },
+        permission: 'edit',
+        cwds: ['/data/worktrees/c1/team'],
+        project: { name: 'Plan editing', goal: 'Let me edit the plan by hand', root: '/work/plan' },
+      },
+      undefined,
+      capture,
+    );
+    expect(sent).toContain('Project folder (readable, never written): /work/plan');
+    expect(sent).toContain('The project goal the user wrote:\\nLet me edit the plan by hand');
+    expect(sent).toContain("User's latest messages:\\n(none)");
+    expect(sent).not.toContain('LEAD OPENING');
   });
 
   it('classifies sidebar groups via SystemOne and leaves titles to the lead agent', async () => {

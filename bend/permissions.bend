@@ -88,6 +88,21 @@ def is_user_message_for_approval(origin: MessageOrigin) -> Bool:
     case OriginSuggested{}:
       False{}
 
+# What the Approve-for-me reviewer reads as the user's own words (`userWords()` in approvalReview.ts): each message
+# by its origin, and the goal of the project the conversation is in, which only the user writes
+# (`PUT /api/groups/:id/task`: `Proj.may_write_project_goal`). A lead-written opening stays a message of
+# `OriginSuggested{}`, never the user's, whatever the project's goal says.
+type ApprovalWords is Data:
+  WordsMessage{origin: MessageOrigin}
+  WordsProjectGoal{}
+
+def is_user_words_for_approval(w: ApprovalWords) -> Bool:
+  match w:
+    case WordsMessage{o}:
+      is_user_message_for_approval(o)
+    case WordsProjectGoal{}:
+      True{}
+
 # Approval request classification for Approve-for-me.
 type ApprovalReq is Data:
   ApprovalReq{

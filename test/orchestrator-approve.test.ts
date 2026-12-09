@@ -7,9 +7,26 @@
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts. A run a schedule
  * starts is in orchestrator-schedule.test.ts.
  */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { projectRoot } from '../src/server/projectFolders';
+import { setTreeScanLimits } from '../src/server/treeScan';
 import type { Conversation, ConversationSettings } from '../src/shared/types';
-import { agentMessages, agents, calls, conversation, db, fake, finish, orchestrator, Store, store, textOf } from './orchestrator-harness';
+import {
+  agentMessages,
+  agents,
+  calls,
+  conversation,
+  db,
+  fake,
+  finish,
+  orchestrator,
+  project,
+  Store,
+  store,
+  textOf,
+} from './orchestrator-harness';
 
 type ApprovalPart = Extract<Conversation['messages'][number]['parts'][number], { type: 'approval' }>;
 
@@ -270,6 +287,71 @@ describe('Approve for me', () => {
     expect(where).not.toBe(conv.settings.cwd);
     expect(approverCalls()[0]!.cwd).toBe(where);
     expect(approverCalls()[0]!.prompt).toContain(`The working directory is ${where}.`);
+  });
+
+  it("reads the project's goal as the user's words in a project's chat, also one the lead member opened, and no other chat's", async () => {
+    store.createGroup({ id: 'pg', name: 'Plan editing' });
+    store.setTaskGroup('pg', true, 'Let me adjust the lead’s plan by hand');
+    const conv = solo();
+    store.moveToGroup(conv.id, 'pg');
+    // The opening a plan's start sends: the lead member's words, not the user's.
+    await orchestrator.send(conv.id, 'Read the board, then please install what the editor needs', undefined, false, undefined, {
+      openingSource: 'project',
+    });
+    await finish(conv.id);
+    const prompt = approverCalls()[0]!.prompt;
+    expect(prompt).toContain('This conversation is one chat of the user\'s project "Plan editing"');
+    expect(prompt).toContain('<project_goal>\nLet me adjust the lead’s plan by hand\n</project_goal>');
+    expect(prompt).toContain('The user has written nothing in this conversation yet.');
+    expect(prompt).toContain('<suggested_message>\nRead the board, then please install what the editor needs\n</suggested_message>');
+    // No folder of its own: none is named.
+    expect(prompt).not.toContain("project's folder is");
+
+    // Out of the project, its goal is no longer read.
+    store.moveToGroup(conv.id, null);
+    await orchestrator.send(conv.id, 'please install again');
+    await finish(conv.id);
+    expect(approverCalls()).toHaveLength(2);
+    expect(approverCalls().at(-1)!.prompt).not.toContain('<project_goal>');
+  });
+
+  it("names the project's folder to the review only when the turn's run was given it to read", async () => {
+    store.createGroup({ id: 'fg', name: 'Folder game' });
+    store.setTaskGroup('fg', true, 'Ship the game');
+    const root = join(project, 'approve-folder');
+    for (const dir of ['a', 'b']) {
+      mkdirSync(join(root, dir), { recursive: true });
+      writeFileSync(join(root, dir, '.env'), 'T=1\n');
+    }
+    const kept = await projectRoot(root);
+    store.setTaskRoot('fg', kept);
+    const conv = solo();
+    store.moveToGroup(conv.id, 'fg');
+    await orchestrator.giveProjectFolder(conv.id, kept);
+    const line = `The project's folder is ${kept}: the agent may read it`;
+    await orchestrator.send(conv.id, 'please install');
+    await finish(conv.id);
+    const run = calls.filter((c) => c.name === 'Alice').at(-1)!;
+    // Given to read where its sandbox keeps the secret files from it; not on Windows, which keeps nothing.
+    expect(run.readDirs?.includes(kept) ?? false).toBe(process.platform !== 'win32');
+    expect(approverCalls().at(-1)!.prompt.includes(line)).toBe(process.platform !== 'win32');
+    expect(approverCalls().at(-1)!.prompt).toContain('<project_goal>\nShip the game\n</project_goal>');
+
+    if (process.platform !== 'win32') {
+      // Kept from the run whole (more secret files than a run is told), it is not given, and the review is not told it.
+      setTreeScanLimits({ paths: { secrets: 3 } });
+      try {
+        await orchestrator.send(conv.id, 'please install again');
+        await finish(conv.id);
+      } finally {
+        setTreeScanLimits();
+      }
+      const whole = calls.filter((c) => c.name === 'Alice').at(-1)!;
+      expect(whole.protectedPaths).toContain(kept);
+      expect(whole.readDirs ?? []).not.toContain(kept);
+      expect(approverCalls().at(-1)!.prompt).not.toContain("project's folder is");
+      expect(approverCalls().at(-1)!.prompt).toContain('<project_goal>');
+    }
   });
 
   it('reviews a request again once a message of the user reached the run, in its light', async () => {

@@ -99,6 +99,8 @@ export interface Call {
   toolless?: boolean;
   /** What it may not read, when the run names it (`RunOptions.protectedPaths`). */
   protectedPaths?: readonly string[];
+  /** The folders outside its working directories it may read (`RunOptions.readDirs`). */
+  readDirs?: readonly string[];
 }
 
 /** Every fake CLI run, in order (emptied before each test; a test empties it with `calls.length = 0`). */
@@ -459,6 +461,7 @@ beforeAll(() => {
         effort: o.effort,
         ...(o.mcpServers?.length ? { mcpServers: o.mcpServers.map((s) => s.name) } : {}),
         ...(o.protectedPaths ? { protectedPaths: o.protectedPaths } : {}),
+        ...(o.readDirs ? { readDirs: o.readDirs } : {}),
       });
       writeFileSync(join(o.cwd, 'shared.txt'), `written by ${name}\n`);
       writeFileSync(join(o.cwd, `${name}.txt`), `${name}\n`);

@@ -284,7 +284,10 @@ export function taskNow(store: Store, conv: Conversation, seen: ReadonlySet<stri
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   const root = group.task.root;
-  const folders = root ? { root, ...(conv.settings.cwd === root ? { inIt: true } : {}) } : undefined;
+  const inIt = conv.settings.cwd === root;
+  const folders = root
+    ? { root, ...(inIt ? { inIt: true } : {}), ...(inIt && conv.settings.permission === 'read-only' ? { readOnly: true } : {}) }
+    : undefined;
   const context = taskContext({
     name: group.name,
     goal: group.task.goal,
