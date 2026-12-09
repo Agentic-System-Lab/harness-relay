@@ -27,6 +27,35 @@ import {
 
 const digest = (page: Page) => page.locator('.focus-digest');
 
+/**
+ * The digest's member lines as they lay out: each member's name on a line of its own with its first sentence under
+ * it, from the same left edge, and the members set apart, more space between two of them than inside one.
+ */
+async function expectMembersStacked(page: Page): Promise<void> {
+  const lines = await digest(page)
+    .locator('.focus-line')
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const name = el.querySelector('strong')!.getBoundingClientRect();
+        const sentence = el.querySelector('span')!.getBoundingClientRect();
+        return {
+          name: { left: name.left, top: name.top, bottom: name.bottom },
+          sentence: { left: sentence.left, top: sentence.top, bottom: sentence.bottom },
+        };
+      }),
+    );
+  expect(lines.length).toBeGreaterThanOrEqual(2);
+  lines.forEach(({ name, sentence }, i) => {
+    expect(sentence.top).toBeGreaterThanOrEqual(name.bottom);
+    expect(Math.abs(sentence.left - name.left)).toBeLessThanOrEqual(1);
+    if (i === 0) return;
+    const before = lines[i - 1];
+    const between = name.top - before.sentence.bottom;
+    expect(between).toBeGreaterThanOrEqual(16);
+    expect(between).toBeGreaterThanOrEqual(before.sentence.top - before.name.bottom + 12);
+  });
+}
+
 /** The height of a reply's answer as it shows (cut to its opening while folded). */
 const answerHeight = (page: Page) =>
   replies(page, 'Claude')
@@ -191,6 +220,10 @@ test.describe('focus reading', () => {
     await expect(lines.first()).toContainText('@Claude');
     await expect(lines.first()).toContainText('Hello from Claude (Claude Code).');
     await expect(lines.last()).toContainText('@Second');
+    await expectMembersStacked(page);
+    // A pointer that hovers underlines the line's sentence.
+    await lines.first().locator('.focus-line').hover();
+    await expect(lines.first().locator('.focus-line span')).toHaveCSS('text-decoration-line', 'underline');
     // Read the review goes to the review's card.
     await page.locator('.messages').evaluate((el) => el.scrollTo(0, 0));
     await digest(page).getByRole('button', { name: 'Read the review' }).click();
@@ -400,6 +433,10 @@ test.describe('focus reading on a phone', () => {
     await expect(digest(page)).toBeVisible();
     const go = digest(page).locator('.focus-line').first();
     expect((await go.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expectMembersStacked(page);
+    // A finger's tap goes to the reply and leaves no underline behind (no hover on touch).
+    await go.tap();
+    await expect(go.locator('span')).toHaveCSS('text-decoration-line', 'none');
     // Nothing scrolls sideways.
     expect(await page.locator('.messages').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     await full.tap();

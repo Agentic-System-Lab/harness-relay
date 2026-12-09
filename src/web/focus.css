@@ -112,11 +112,16 @@
   overflow-wrap: anywhere;
 }
 
-/* A member's line: its name, then its reply's first sentence; the whole line goes to the reply. */
+/* The members set apart: 16 between one's sentence and the next one's name (this 8 and each line's 4 of padding), 2 inside one. */
+.focus-digest .focus-lines {
+  gap: 8px;
+}
+
+/* A member's line: its name on a line of its own, its reply's first sentence under it; the whole line goes to the reply. */
 .focus-digest .focus-line {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
   width: 100%;
   padding: 4px 0;
   border: 0;
@@ -129,19 +134,19 @@
   cursor: pointer;
 }
 
-.focus-digest .focus-line strong {
-  flex-shrink: 0;
-}
-
+.focus-digest .focus-line strong,
 .focus-digest .focus-line span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.focus-digest .focus-line:hover span {
-  text-decoration: underline;
-  text-decoration-color: var(--border);
-  text-underline-offset: 3px;
+/* Only where a pointer hovers: a finger's tap would leave the line underlined. */
+@media (hover: hover) {
+  .focus-digest .focus-line:hover span {
+    text-decoration: underline;
+    text-decoration-color: var(--border);
+    text-underline-offset: 3px;
+  }
 }
 
 .focus-digest .focus-hint {
@@ -155,7 +160,7 @@
 
   .focus-digest .focus-line {
     min-height: 44px;
-    align-items: center;
+    justify-content: center;
   }
 }
 
