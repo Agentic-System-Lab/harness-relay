@@ -4,6 +4,7 @@ import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import type { SettingsView } from '../../src/shared/types';
 import {
+  TURN_MS,
   chooseChatAction,
   composer,
   finishedReply,
@@ -62,6 +63,17 @@ const cutNow = (page: Page, name: string) =>
 /** The words the lead review's notes mark in the replies (the CSS Custom Highlight API's ranges). */
 const noteMarks = (page: Page) =>
   page.evaluate(() => [...(CSS.highlights.get('review-note') ?? [])].map((r) => (r as Range).toString()).join(' '));
+
+/**
+ * Waits for the `round`th lead review of a chat with @Claude and @Second to show, once both have answered.
+ * The review starts only after both members' turns, each of which takes seconds on a busy Windows runner
+ * (`TURN_MS`), so each step gets a turn's time rather than one 15-second wait for the lot.
+ */
+async function reviewShows(page: Page, round: number): Promise<void> {
+  await expect(replies(page, 'Second')).toHaveCount(round, { timeout: TURN_MS });
+  await finishedReply(page, 'Second');
+  await expect(reviewCards(page)).toHaveCount(round, { timeout: TURN_MS });
+}
 
 test.describe('focus reading', () => {
   test.use({ serverEnv: { RELAY_FOCUS_READING: 'on' } });
@@ -131,6 +143,8 @@ test.describe('focus reading', () => {
     await expect(short.getByRole('button', { name: 'Show full reply' })).toHaveCount(0);
 
     await send(page, 'Which one e2e:tool e2e:long e2e:ask');
+    // The new reply, not the short one before it: a turn's time for it to show.
+    await expect(replies(page, 'Claude')).toHaveCount(2, { timeout: TURN_MS });
     const asking = await finishedReply(page, 'Claude');
     await expect(asking.locator('.ask-card')).toBeVisible();
     // What waits for the user is never folded: the tool calls show too.
@@ -150,6 +164,8 @@ test.describe('focus reading', () => {
     page,
     relay,
   }) => {
+    // Two rounds, each two members' turns and a review: a turn's time for each round, and one for the rest.
+    test.setTimeout(TURN_MS * 3);
     const id = await openTeamChat(
       page,
       relay,
@@ -161,8 +177,9 @@ test.describe('focus reading', () => {
     );
     // A note only: the reply is not flagged, so it folds; the words the review quotes are past its opening.
     await send(page, 'Report e2e:long e2e:markdown e2e:reviewquote=list e2e:reviewkind=note');
-    await expect(reviewCards(page)).toContainText('The fake lead agent read 2 replies.');
-    await settled(relay, id);
+    await reviewShows(page, 1);
+    await expect(reviewCards(page)).toContainText('The fake lead agent read 2 replies.', { timeout: TURN_MS });
+    await settled(relay, id, TURN_MS);
     const first = replies(page, 'Claude').last();
     await expect(first).toHaveClass(/focus-folded/);
 
@@ -188,8 +205,8 @@ test.describe('focus reading', () => {
 
     // A risk the review flags: its reply stays whole, and the digest lists it with its note.
     await send(page, 'Again e2e:long');
-    await expect(reviewCards(page)).toHaveCount(2);
-    await settled(relay, id);
+    await reviewShows(page, 2);
+    await settled(relay, id, TURN_MS);
     const flagged = replies(page, 'Claude').last();
     await expect(flagged).not.toHaveClass(/focus-folded/);
     await expect(digest(page)).toContainText('Needs you (1)');
@@ -201,6 +218,8 @@ test.describe('focus reading', () => {
     page,
     relay,
   }) => {
+    // A round of two members' turns and a review, then a reload: a turn's time for each.
+    test.setTimeout(TURN_MS * 2);
     await page.setViewportSize({ width: 1400, height: 900 });
     const id = await openTeamChat(
       page,
@@ -214,8 +233,9 @@ test.describe('focus reading', () => {
     // Its answer is the whole reply: Show full reply comes beside it once it is measured, and must not mount it anew.
     const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa '.repeat(5);
     await send(page, `${words} e2e:long e2e:markdown e2e:reviewquote=list e2e:reviewkind=note`);
-    await expect(reviewCards(page)).toContainText('The fake lead agent read 2 replies.');
-    await settled(relay, id);
+    await reviewShows(page, 1);
+    await expect(reviewCards(page)).toContainText('The fake lead agent read 2 replies.', { timeout: TURN_MS });
+    await settled(relay, id, TURN_MS);
     const first = replies(page, 'Claude').last();
     await expect(first).toHaveClass(/focus-folded/);
     await expect(first.locator('.tool-group')).toHaveCount(0);
@@ -248,8 +268,9 @@ test.describe('focus reading', () => {
     await expect(carded.locator('.schedule-proposal')).toBeVisible();
 
     await send(page, 'Again e2e:tool e2e:long e2e:fail');
+    await expect(replies(page, 'Claude')).toHaveCount(2, { timeout: TURN_MS });
     const failed = replies(page, 'Claude').last();
-    await expect(failed.locator('.msg-error')).toBeVisible();
+    await expect(failed.locator('.msg-error')).toBeVisible({ timeout: TURN_MS });
     await expect(failed).not.toHaveClass(/focus-folded/);
     await expect(digest(page).locator('.focus-need')).toHaveText(/@Claude could not finish its reply/);
   });
