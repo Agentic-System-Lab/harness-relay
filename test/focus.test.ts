@@ -17,6 +17,7 @@ import {
   READ_LIMIT,
   readPositions,
   recordsRead,
+  atReadingEnd,
   replyFolds,
   revisitSince,
   roundDigest,
@@ -355,7 +356,7 @@ describe('roundDigest', () => {
     });
   });
 
-  it("takes the conclusion from the lead agent's review only, never from the last reply", () => {
+  it("takes the review summary from the lead agent's review only, never from the last reply", () => {
     const messages = [user('u1'), reply('r1', 'a1', 'A.'), reply('r2', LEAD_SKILL_AGENT_ID, 'Lead says C.'), review('v1')];
     const d = roundDigest(messages);
     expect(d.review).toEqual({ id: 'v1', summary: 'The team agrees on B.' });
@@ -382,6 +383,20 @@ describe("the digest's review note", () => {
     expect(roundDigest([...base, review('v1', { status: 'failed' }), review('v2')])).toMatchObject({ review: { id: 'v2' } });
     // A review of an earlier round says nothing of this one.
     expect(roundDigest([...base, review('v1', { status: 'failed' }), user('u2'), reply('r3', 'a1', 'C.')]).reviewNote).toBeUndefined();
+  });
+});
+
+describe('where the list counts as at its end for reading', () => {
+  it("at its end, or still where it stopped at the digest for the round's review when that is the latest message", () => {
+    const base = { distance: 300, slack: 8, scrollTop: 884, lastId: 'v1' };
+    expect(atReadingEnd({ ...base, distance: 4 })).toBe(true);
+    expect(atReadingEnd(base)).toBe(false);
+    expect(atReadingEnd({ ...base, landed: { id: 'v1', top: 884 } })).toBe(true);
+    // A browser's rounding, but not a scroll of the reader's.
+    expect(atReadingEnd({ ...base, scrollTop: 885, landed: { id: 'v1', top: 884 } })).toBe(true);
+    expect(atReadingEnd({ ...base, scrollTop: 600, landed: { id: 'v1', top: 884 } })).toBe(false);
+    // Another message came since it stopped there.
+    expect(atReadingEnd({ ...base, lastId: 'r9', landed: { id: 'v1', top: 884 } })).toBe(false);
   });
 });
 

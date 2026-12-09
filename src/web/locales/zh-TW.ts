@@ -4764,7 +4764,7 @@ export const zhTW = {
       },
       turnRetries: {
         label: '回合自動重試次數',
-        description: '連線失敗、服務過載或遇到速率限制時，成員的回合在同一個模型上自動再試幾次。設為 0 就不重試。',
+        description: '連線失敗、服務過載或遇到速率限制時，成員的回合或首席成員的審閱在同一個模型上自動再試幾次。設為 0 就不重試。',
         unit: '次',
       },
       modelSwitches: {

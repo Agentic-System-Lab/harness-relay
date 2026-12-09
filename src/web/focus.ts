@@ -368,7 +368,8 @@ export function digestLanding(p: { digestTop: number; scrollHeight: number; clie
 
 /**
  * The lead member's review that a settled round ends with, under the digest, for the list to stop at the
- * digest once (`digestLanding()`): focus reading on, the team stopped, the review written (ready or failed).
+ * digest once (`digestLanding()`): focus reading on, the team stopped, the review's card done (ready, failed,
+ * skipped or stopped), whatever it says.
  */
 export function landingReview(messages: readonly ChatMessage[], p: { focus: boolean; running: boolean }): string | undefined {
   if (!p.focus || p.running || digestBefore(messages) === undefined) return undefined;
@@ -420,6 +421,22 @@ export function withReadPosition(map: ReadPositions, convId: string, id: string,
  */
 export function recordsRead(o: { visible: boolean; atEnd: boolean; newer: boolean }): boolean {
   return o.visible && o.atEnd && o.newer;
+}
+
+/**
+ * Whether the list counts as at its end for reading (`recordsRead`'s `atEnd`): at its end (within `slack`), or
+ * still where it stopped at the digest's top for the round's lead review (`landed`, `digestLanding()`), when that
+ * review is the latest finished message: the digest above it sums the round up, and the list stopped there for
+ * the reader. A pixel either way, as a browser rounds the scroll.
+ */
+export function atReadingEnd(p: {
+  distance: number;
+  slack: number;
+  scrollTop: number;
+  lastId: string;
+  landed?: { id: string; top: number };
+}): boolean {
+  return p.distance <= p.slack || (p.landed?.id === p.lastId && Math.abs(p.scrollTop - p.landed.top) <= 1);
 }
 
 /** What came in since the user last read a chat to its end: shown once, as they open it. */

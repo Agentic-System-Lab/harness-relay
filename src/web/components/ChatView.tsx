@@ -86,6 +86,7 @@ import {
   readPositions,
   READ_KEY,
   recordsRead,
+  atReadingEnd,
   revisitSince,
   roundDigest,
   saveFocusReading,
@@ -740,6 +741,8 @@ export function ChatView({
   readConv.current = state.conv;
   /** The message this chat is kept as read up to (''), once the note was worked out; undefined before. */
   const readUpTo = useRef<string | undefined>(undefined);
+  /** Where the list stopped at the digest, for which review: there, the round counts as read (`atReadingEnd()`). */
+  const landed = useRef<{ id: string; top: number }>(undefined);
   /** Keep the chat read up to its latest finished message while the list is at its end and the page is in front. */
   const recordRead = (el: HTMLElement) => {
     const conv = readConv.current;
@@ -748,7 +751,13 @@ export function ChatView({
     const last = conv.messages.findLast((m) => m.status !== 'streaming');
     if (!last || last.id === readUpTo.current) return;
     const known = conv.messages.findIndex((m) => m.id === readUpTo.current);
-    const atEnd = scrollSpot(el).distance <= BOTTOM_SLACK;
+    const atEnd = atReadingEnd({
+      distance: scrollSpot(el).distance,
+      slack: BOTTOM_SLACK,
+      scrollTop: el.scrollTop,
+      lastId: last.id,
+      ...(landed.current ? { landed: landed.current } : {}),
+    });
     const visible = document.visibilityState === 'visible';
     if (!recordsRead({ visible, atEnd, newer: conv.messages.indexOf(last) > known })) return;
     readUpTo.current = last.id;
@@ -943,6 +952,16 @@ export function ChatView({
       if (land !== undefined) {
         el.scrollTop = land;
         stick.current = false;
+        landed.current = { id: at.review!, top: el.scrollTop };
+        recordRead(el);
+      } else if (at.review && landed.current?.id === at.review && el.scrollTop === landed.current.top) {
+        // Still where it stopped, and something came above the digest (the line where the reader left off): a
+        // browser without scroll anchoring (WebKit) moved the digest down with it, so the list stops at it again.
+        const again = digestLandingIn(el);
+        if (again !== undefined && Math.abs(again - el.scrollTop) > 1) {
+          el.scrollTop = again;
+          landed.current = { id: at.review, top: el.scrollTop };
+        }
       } else if (stick.current) el.scrollTop = el.scrollHeight;
       settle(el);
     };

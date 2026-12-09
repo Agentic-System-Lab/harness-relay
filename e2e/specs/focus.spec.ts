@@ -502,9 +502,20 @@ test.describe('focus reading on a phone', () => {
       .poll(() => page.locator('.messages').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
       .toBeLessThanOrEqual(1);
 
-    // The chat opens there too.
+    // The chat opens there too, and stopping there reads the round: kept as read only up to the question, the chat
+    // says what came since as it opens, lands at the digest, and opened again has nothing more to say.
+    const question = (await settled(relay, id)).messages.find((m) => m.author.kind === 'user')!.id;
+    await page.evaluate(
+      ([conv, msg]) => localStorage.setItem('relay:readUpTo', JSON.stringify({ [conv!]: { id: msg, at: Date.now() } })),
+      [id, question],
+    );
+    await page.reload();
+    await expect(digest(page)).toBeVisible();
+    await expect(page.locator('.revisit-text')).toBeVisible();
+    await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
     await page.reload();
     await expect(digest(page)).toBeVisible();
     await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
+    await expect(page.locator('.revisit-text')).toHaveCount(0);
   });
 });

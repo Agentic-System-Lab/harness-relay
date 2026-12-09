@@ -2189,7 +2189,7 @@ def Laws.focus_lists_only_what_waits(kind, running):
     case Focus.NeedAnswer{} True{}:
       {==}
 
-def Laws.focus_conclusion_only_from_lead_review(s):
+def Laws.focus_review_summary_only_from_lead_review(s):
   {==}
 
 def Laws.focus_joined_message_never_starts_round():

@@ -1789,7 +1789,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(uiMod.can_serve_widget_file!(true, true, false)).toBe(false);
   });
 
-  it('matches focus reading: which replies fold, what a fold hides, what needs the user, the conclusion, and reading', async () => {
+  it('matches focus reading: which replies fold, what a fold hides, what needs the user, the review summary, and reading', async () => {
     const focus = await load('focus');
     const bools = [false, true];
     // Which replies fold: every combination of what decides it.
@@ -1955,7 +1955,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             pending,
             focus.needs_listed!({ $: tag }, running, pending),
           ]);
-    // The conclusion: the lead agent's finished review with a summary, never the last reply.
+    // The review summary: the lead agent's finished review with a summary, never the last reply.
     for (const ready of bools) {
       for (const summary of bools) {
         const review = {
@@ -1974,7 +1974,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           parts: [{ type: 'text', text: 'A.' }],
         };
         const digest = roundDigest([user, last as ChatMessage, review]);
-        expect(focus.digest_has_conclusion!(ready, summary)).toBe(digest.review !== undefined);
+        expect(focus.digest_has_review_summary!(ready, summary)).toBe(digest.review !== undefined);
       }
     }
     // Reading: in front, at the end of the list, and only forward.

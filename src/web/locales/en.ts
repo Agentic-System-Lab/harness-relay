@@ -4765,7 +4765,7 @@ export const en: Messages = {
       turnRetries: {
         label: 'Automatic retries of a turn',
         description:
-          "How many times a member's turn is tried again on the same model when the connection fails, the service is overloaded or a rate limit holds it. 0 turns retries off.",
+          "How many times a member's turn, or the lead member's review, is tried again on the same model when the connection fails, the service is overloaded or a rate limit holds it. 0 turns retries off.",
         unit: 'times',
       },
       modelSwitches: {

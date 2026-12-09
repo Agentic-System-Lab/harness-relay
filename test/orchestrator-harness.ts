@@ -153,6 +153,8 @@ export interface Fake {
   reviewFail: string | undefined;
   /** With `reviewFail`: how many reviews fail before the next ones answer (undefined: every one fails). */
   reviewFailTimes: number | undefined;
+  /** With `reviewFail`: what each failed review had spent, as its CLI said. */
+  reviewFailCost: number | undefined;
   /** What the fake lead agent replies when asked to tidy the long-term memory. */
   tidyReply: string;
   /** When set, the fake lead agent waits for it before tidying (or until it is stopped). */
@@ -217,6 +219,7 @@ const fresh = (): Fake => ({
   reviewGate: undefined,
   reviewFail: undefined,
   reviewFailTimes: undefined,
+  reviewFailCost: undefined,
   tidyReply: '{"changes": []}',
   tidyGate: undefined,
   suggestReply: '{"suggestions": []}',
@@ -346,7 +349,11 @@ beforeAll(() => {
           await Promise.race([fake.reviewGate, new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }))]);
         }
         if (o.signal?.aborted) throw new AgentRunError('stopped', true);
-        if (fake.reviewFail && (fake.reviewFailTimes === undefined || fake.reviewFailTimes-- > 0)) throw new Error(fake.reviewFail);
+        if (fake.reviewFail && (fake.reviewFailTimes === undefined || fake.reviewFailTimes-- > 0)) {
+          throw fake.reviewFailCost === undefined
+            ? new Error(fake.reviewFail)
+            : new AgentRunError(fake.reviewFail, false, { costUsd: fake.reviewFailCost });
+        }
         fake.schemas.reviewer = o.outputSchema;
         o.onEvent({ type: 'text', text: fake.reviewReply });
         o.onEvent({ type: 'text_end' });

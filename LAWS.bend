@@ -1808,9 +1808,9 @@ law focus_lists_only_what_waits:
   for running: Bool
   {Focus.needs_listed(kind, running, False{}) == False{} : Bool}
 
-law focus_conclusion_only_from_lead_review:
+law focus_review_summary_only_from_lead_review:
   for s: Bool
-  {Focus.digest_has_conclusion(False{}, s) == False{} : Bool}
+  {Focus.digest_has_review_summary(False{}, s) == False{} : Bool}
 
 law focus_joined_message_never_starts_round:
   {Focus.starts_round(Focus.MsgJoined{}) == False{} : Bool}
