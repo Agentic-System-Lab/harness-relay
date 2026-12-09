@@ -115,6 +115,14 @@ describe('findBendBinary cross-platform lookup', () => {
 
 const bendBin = findBendBinary();
 
+describe('Bend 2 where it is required', () => {
+  // CI installs Bend and sets BEND_REQUIRED, so that a bend it cannot find fails there instead of
+  // skipping every proof and cross-check below.
+  it.runIf(!!process.env.BEND_REQUIRED)('finds bend when BEND_REQUIRED is set', () => {
+    expect(bendBin, 'BEND_REQUIRED is set, but no bend was found (BEND_BIN, $BEND_HOME/bin or ~/.bend/bin, PATH)').toBeTruthy();
+  });
+});
+
 describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks', () => {
   it('checks all formal laws in LAWS.bend / PROOF.bend with ALL PROOFS CHECK', () => {
     const out = checkBendProofs(bendBin!);
