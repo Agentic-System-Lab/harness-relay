@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import type { SettingsView } from '../../src/shared/types';
+import type { RelayServer } from '../support/relay';
 import {
   TURN_MS,
   chooseChatAction,
@@ -27,6 +29,27 @@ import {
  */
 
 const digest = (page: Page) => page.locator('.focus-digest');
+
+/** A stand-in decision model in Labs that judges every lead review not needed (96%): each round's review is skipped. */
+async function skippingDecisionModel(relay: RelayServer): Promise<() => Promise<void>> {
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { questions?: Record<string, unknown> };
+      const answers = 'needs_review' in (body.questions ?? {}) ? { needs_review: { value: false, probability: 0.96, abstain: false } } : {};
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ answers }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  await relay.api('/api/labs', {
+    method: 'PUT',
+    body: { mode: 'off', decision: { backend: 'systemone', presetId: 'custom', url: `http://127.0.0.1:${port}`, minConfidence: 0.85 } },
+  });
+  return () => new Promise<void>((resolve) => server.close(() => resolve()));
+}
 
 /**
  * The digest's member lines as they lay out: each member's name on a line of its own with its first sentence under
@@ -213,7 +236,7 @@ test.describe('focus reading', () => {
     const first = replies(page, 'Claude').last();
     await expect(first).toHaveClass(/focus-folded/);
 
-    await expect(digest(page).locator('.focus-conclusion')).toHaveText('The fake lead agent read 2 replies.');
+    await expect(digest(page).locator('.focus-review-summary')).toHaveText('The fake lead agent read 2 replies.');
     // Its section is the review's summary, never "conclusion"; and with lead review on, no note on how to get one.
     await expect(digest(page).locator('h4')).toContainText(['Review summary']);
     await expect(digest(page)).not.toContainText(/conclusion/i);
@@ -517,5 +540,48 @@ test.describe('focus reading on a phone', () => {
     await expect(digest(page)).toBeVisible();
     await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
     await expect(page.locator('.revisit-text')).toHaveCount(0);
+  });
+  test('the same card reviewed again from its button stops the list at the digest again, once its review is written', async ({
+    browserName,
+    page,
+    relay,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    // Two members' turns, then the review asked for again.
+    test.setTimeout(TURN_MS * 3);
+    const stop = await skippingDecisionModel(relay);
+    try {
+      const id = await openTeamChat(
+        page,
+        relay,
+        [
+          { name: 'Claude', provider: 'claude' },
+          { name: 'Second', provider: 'claude' },
+        ],
+        { leadReview: true },
+      );
+      await composer(page).fill('Report');
+      await page.getByRole('button', { name: 'Send' }).tap();
+      const card = reviewCards(page).last();
+      const anyway = card.getByRole('button', { name: 'Review anyway' });
+      await expect(anyway).toBeVisible({ timeout: TURN_MS });
+      await settled(relay, id, TURN_MS);
+      const cardId = await card.getAttribute('id');
+      await anyway.tap();
+      await expect(card).toContainText('The fake lead agent read 2 replies.', { timeout: TURN_MS });
+      await settled(relay, id, TURN_MS);
+      await expect(card).toHaveAttribute('id', cardId!);
+      // The review written on the same card is taller than the screen with the digest: the list stops at the
+      // digest's top again rather than following to the card's end.
+      expect(await page.locator('.messages').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+      const digestTop = () =>
+        page.evaluate(() => {
+          const list = document.querySelector('.messages')!;
+          return Math.round(document.querySelector('.focus-digest')!.getBoundingClientRect().top - list.getBoundingClientRect().top);
+        });
+      await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
+    } finally {
+      await stop();
+    }
   });
 });

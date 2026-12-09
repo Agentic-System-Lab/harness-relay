@@ -18,6 +18,8 @@ import {
   readPositions,
   recordsRead,
   atReadingEnd,
+  landingStep,
+  readUpToNow,
   replyFolds,
   revisitSince,
   roundDigest,
@@ -391,12 +393,51 @@ describe('where the list counts as at its end for reading', () => {
     const base = { distance: 300, slack: 8, scrollTop: 884, lastId: 'v1' };
     expect(atReadingEnd({ ...base, distance: 4 })).toBe(true);
     expect(atReadingEnd(base)).toBe(false);
-    expect(atReadingEnd({ ...base, landed: { id: 'v1', top: 884 } })).toBe(true);
+    expect(atReadingEnd({ ...base, landedId: 'v1', landing: 884 })).toBe(true);
     // A browser's rounding, but not a scroll of the reader's.
-    expect(atReadingEnd({ ...base, scrollTop: 885, landed: { id: 'v1', top: 884 } })).toBe(true);
-    expect(atReadingEnd({ ...base, scrollTop: 600, landed: { id: 'v1', top: 884 } })).toBe(false);
-    // Another message came since it stopped there.
-    expect(atReadingEnd({ ...base, lastId: 'r9', landed: { id: 'v1', top: 884 } })).toBe(false);
+    expect(atReadingEnd({ ...base, scrollTop: 885, landedId: 'v1', landing: 884 })).toBe(true);
+    expect(atReadingEnd({ ...base, scrollTop: 600, landedId: 'v1', landing: 884 })).toBe(false);
+    // Where the digest is now, not where it was: the line where the reader left off came in above it.
+    expect(atReadingEnd({ ...base, scrollTop: 884, landedId: 'v1', landing: 927 })).toBe(false);
+    // Another message came since it stopped there; or the digest no longer needs a stop (it fits at the end).
+    expect(atReadingEnd({ ...base, lastId: 'r9', landedId: 'v1', landing: 884 })).toBe(false);
+    expect(atReadingEnd({ ...base, landedId: 'v1' })).toBe(false);
+  });
+});
+
+describe('when the list stops at the digest', () => {
+  it('once for each review, and again for the same card reviewed again', () => {
+    // The chat opens, or the round settles: it stops.
+    let s = landingStep(undefined, 'v1');
+    expect(s).toEqual({ decided: 'v1', land: true });
+    // Resized afterwards (a reply unfolded, the window turned): not again.
+    s = landingStep(s.decided, 'v1');
+    expect(s).toEqual({ decided: 'v1', land: false });
+    // Review again: the card is written again, then done.
+    s = landingStep(s.decided, undefined);
+    expect(s).toEqual({ decided: undefined, land: false });
+    expect(landingStep(s.decided, 'v1')).toEqual({ decided: 'v1', land: true });
+    // A new round's review.
+    expect(landingStep('v1', 'v2')).toEqual({ decided: 'v2', land: true });
+  });
+});
+
+describe('the message a chat is read up to now', () => {
+  it('the one kept, or the finished one before it while it is written again', () => {
+    const card = review('v1', { status: 'reviewing' });
+    const messages = [user('u1'), reply('r1', 'a1', 'A.'), reply('r2', 'a2', 'B.'), { ...card, status: 'streaming' as const }];
+    expect(readUpToNow(messages, 'v1')).toBe('r2');
+    expect(readUpToNow(messages, 'r1')).toBe('r1');
+    // Done again: kept as it was.
+    expect(readUpToNow([...messages.slice(0, 3), review('v1')], 'v1')).toBe('v1');
+    // Unknown, or nothing kept yet.
+    expect(readUpToNow(messages, 'gone')).toBe('gone');
+    expect(readUpToNow(messages, '')).toBe('');
+    expect(readUpToNow(messages, undefined)).toBeUndefined();
+    // Nothing finished before it.
+    expect(readUpToNow([{ ...card, status: 'streaming' as const }], 'v1')).toBe('');
+    // A read position stepped back counts the review as new: what it says has not been read.
+    expect(revisitSince([...messages.slice(0, 3), review('v1')], readUpToNow(messages, 'v1'))?.reviewed).toBe(true);
   });
 });
 

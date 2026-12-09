@@ -2228,7 +2228,7 @@ export const en: Messages = {
     },
     go: 'Go',
     goTo: (what) => `Go to: ${what}`,
-    conclusion: 'Review summary',
+    reviewSummary: 'Review summary',
     readReview: 'Read the review',
     reviewNote: {
       skipped: 'Skipped this round: the decision model judged the replies simple.',

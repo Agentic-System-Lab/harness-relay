@@ -13,7 +13,9 @@ import Base
 # - Where the digest's review summary comes from (`roundDigest`): the lead agent's finished review alone,
 #   never the member who spoke last; and where its round starts (`startsRound`): never at a message that
 #   joined a discussion under way (queued, steered), as the review reads it.
-# - When the chat counts as read (`recordsRead`): in front, at the end of the list, and only forward.
+# - When the chat counts as read (`recordsRead`): in front, at the end of the list, and only forward; the end
+#   of the list being its bottom, or the digest where the list stopped for the review that is the latest
+#   message (`atReadingEnd`), and nowhere else.
 
 type Layer is Data:
   LayerAct{}
@@ -137,3 +139,9 @@ def starts_round(kind: MsgKind) -> Bool:
 # Whether the chat is now read up to its latest message (`recordsRead`).
 def records_read(visible: Bool, at_end: Bool, newer: Bool) -> Bool:
   Bool.and(visible, Bool.and(at_end, newer))
+
+# Whether the list counts as at its end for reading (`atReadingEnd`): at its bottom, or stopped at the digest
+# for the review that is the latest finished message (`landed_on_last`) with the digest still where it stops
+# (`at_landing`).
+def at_reading_end(at_bottom: Bool, landed_on_last: Bool, at_landing: Bool) -> Bool:
+  Bool.or(at_bottom, Bool.and(landed_on_last, at_landing))

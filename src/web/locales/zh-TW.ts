@@ -2252,7 +2252,7 @@ export const zhTW = {
     },
     go: '前往',
     goTo: (what: string) => `前往：${what}`,
-    conclusion: '審閱摘要',
+    reviewSummary: '審閱摘要',
     readReview: '看完整審閱',
     // The round's review, when it is not ready: skipped by the decision model, or failed.
     reviewNote: {

@@ -87,6 +87,8 @@ import {
   READ_KEY,
   recordsRead,
   atReadingEnd,
+  landingStep,
+  readUpToNow,
   revisitSince,
   roundDigest,
   saveFocusReading,
@@ -741,12 +743,29 @@ export function ChatView({
   readConv.current = state.conv;
   /** The message this chat is kept as read up to (''), once the note was worked out; undefined before. */
   const readUpTo = useRef<string | undefined>(undefined);
-  /** Where the list stopped at the digest, for which review: there, the round counts as read (`atReadingEnd()`). */
+  /**
+   * Where the list stopped at the digest, for which review, and its scroll then: while the digest stays there, the
+   * round counts as read (`atReadingEnd()`).
+   */
   const landed = useRef<{ id: string; top: number }>(undefined);
+  /** Keep the chat read up to this message in this browser. */
+  const keepRead = (convId: string, id: string) => {
+    readUpTo.current = id;
+    const storage = browserStorage();
+    try {
+      storage?.setItem(READ_KEY, JSON.stringify(withReadPosition(readPositions(storage.getItem(READ_KEY)), convId, id, Date.now())));
+    } catch {
+      // Not kept (storage full or refused): the next visit has no note.
+    }
+  };
   /** Keep the chat read up to its latest finished message while the list is at its end and the page is in front. */
   const recordRead = (el: HTMLElement) => {
     const conv = readConv.current;
     if (!conv || readUpTo.current === undefined) return;
+    // The message it was read up to is being written again (a review's card reviewed again): read up to the one
+    // before it, so that what it says comes back as new to a reader who was away.
+    const now = readUpToNow(conv.messages, readUpTo.current)!;
+    if (now !== readUpTo.current) keepRead(conv.id, now);
     // A reply still being written is read once it is done, at the end of the list.
     const last = conv.messages.findLast((m) => m.status !== 'streaming');
     if (!last || last.id === readUpTo.current) return;
@@ -756,17 +775,12 @@ export function ChatView({
       slack: BOTTOM_SLACK,
       scrollTop: el.scrollTop,
       lastId: last.id,
-      ...(landed.current ? { landed: landed.current } : {}),
+      landedId: landed.current?.id,
+      landing: landed.current ? digestLandingIn(el) : undefined,
     });
     const visible = document.visibilityState === 'visible';
     if (!recordsRead({ visible, atEnd, newer: conv.messages.indexOf(last) > known })) return;
-    readUpTo.current = last.id;
-    const storage = browserStorage();
-    try {
-      storage?.setItem(READ_KEY, JSON.stringify(withReadPosition(readPositions(storage.getItem(READ_KEY)), conv.id, last.id, Date.now())));
-    } catch {
-      // Not kept (storage full or refused): the next visit has no note.
-    }
+    keepRead(conv.id, last.id);
   };
 
   /** The messages follow new output (see `followsAfterScroll`). */
@@ -946,22 +960,14 @@ export function ChatView({
       // A round that settled with the lead member's review under the digest: once, the list that follows
       // stops at the digest's top rather than the review's end, and follows no more (the reader reads on).
       const at = landing.current;
-      const decide = at.review !== undefined && at.decided !== at.review;
-      if (decide) at.decided = at.review;
-      const land = decide && stick.current ? digestLandingIn(el) : undefined;
+      const step = landingStep(at.decided, at.review);
+      at.decided = step.decided;
+      if (step.decided === undefined) landed.current = undefined;
+      const land = step.land && stick.current ? digestLandingIn(el) : undefined;
       if (land !== undefined) {
         el.scrollTop = land;
         stick.current = false;
         landed.current = { id: at.review!, top: el.scrollTop };
-        recordRead(el);
-      } else if (at.review && landed.current?.id === at.review && el.scrollTop === landed.current.top) {
-        // Still where it stopped, and something came above the digest (the line where the reader left off): a
-        // browser without scroll anchoring (WebKit) moved the digest down with it, so the list stops at it again.
-        const again = digestLandingIn(el);
-        if (again !== undefined && Math.abs(again - el.scrollTop) > 1) {
-          el.scrollTop = again;
-          landed.current = { id: at.review, top: el.scrollTop };
-        }
       } else if (stick.current) el.scrollTop = el.scrollHeight;
       settle(el);
     };
@@ -979,8 +985,21 @@ export function ChatView({
   const landReview = state.conv ? landingReview(state.conv.messages, { focus: Boolean(focusOn), running: state.running }) : undefined;
   landing.current.review = landReview;
   useLayoutEffect(() => {
-    if (landReview) followRef.current?.();
+    followRef.current?.();
   }, [landReview]);
+  // The line where the reader left off came in above the digest the list stopped at: a browser without scroll
+  // anchoring (WebKit) moved the digest down with it, so the list stops at it again, unless the reader scrolled.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const at = landed.current;
+    if (!revisit || !el || !at || Math.abs(el.scrollTop - at.top) > 1) return;
+    const again = digestLandingIn(el);
+    if (again === undefined || Math.abs(again - el.scrollTop) <= 1) return;
+    el.scrollTop = again;
+    landed.current = { id: at.id, top: el.scrollTop };
+    settle(el);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- settle reads refs only
+  }, [revisit]);
 
   // As the chat opens: what came in since it was last read to its end here, before reading it now.
   useEffect(() => {

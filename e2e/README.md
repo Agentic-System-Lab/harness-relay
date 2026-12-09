@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 810 tests in 65 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 811 tests in 65 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -45,7 +45,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Templates](#templates) | [`templates.spec.ts`](specs/templates.spec.ts) | 8 | [User guide → Templates](../docs/user-guide.md#templates) |
 | [Changing a chat's team](#changing-a-chats-team) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [User guide → Editing the team mid-chat](../docs/user-guide.md#editing-the-team-mid-chat) |
 | [The lead agent's review](#the-lead-agents-review) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [User guide → Lead review](../docs/user-guide.md#lead-review), [Architecture → Lead review](../docs/architecture.md#lead-review) |
-| [Focus reading](#focus-reading) | [`focus.spec.ts`](specs/focus.spec.ts) | 10 | [User guide → Focus reading](../docs/user-guide.md#focus-reading), [Architecture → Focus reading](../docs/architecture.md#focus-reading) |
+| [Focus reading](#focus-reading) | [`focus.spec.ts`](specs/focus.spec.ts) | 11 | [User guide → Focus reading](../docs/user-guide.md#focus-reading), [Architecture → Focus reading](../docs/architecture.md#focus-reading) |
 | [Team checks](#team-checks) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [User guide → Team checks](../docs/user-guide.md#team-checks), [Architecture → Team checks](../docs/architecture.md#team-checks) |
 | [A member's model and reasoning effort](#a-members-model-and-reasoning-effort) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [User guide → Default model and reasoning effort](../docs/user-guide.md#default-model-and-reasoning-effort), [Team members](../docs/user-guide.md#team-members) |
 | [How members take turns](#how-members-take-turns) | [`turns.spec.ts`](specs/turns.spec.ts) | 63 | [Architecture → Turn scheduling](../docs/architecture.md#turn-scheduling-modes), [How agents share context](../docs/architecture.md#how-agents-share-context) |
@@ -239,6 +239,7 @@ The three examples stay on one line on the landing pages and the first-chat guid
 | A chat shared in focus reading shares every reply whole, without the digest | Claude Code | With two members and no lead review, a folded reply and the digest on screen, the digest last in the list with its note on which box turns lead review on; the shared page (the fake `gh`'s gist) has the reply's last paragraph and neither the digest nor its button. |
 | On a phone: a folded reply and the digest fit the width, and their buttons take a finger | Claude Code | At 320px with Pixel 7's touch, a folded reply's **Show full reply** and a digest line are 44px tall, each member's name sits above its sentence with the members set apart, nothing scrolls sideways, a tap on a digest line leaves its sentence without an underline (no hover on touch), and a tap opens the reply. |
 | On a phone: a round that ends with the lead member's review stops at the digest's top, the review under it, as it settles and as the chat opens | Claude Code | At 320px with Pixel 7's touch and a long reply, once the round and its review settle the list stands with the digest's top 16px below its own (±1 for WebKit's rounding) rather than at the end, **Scroll to the latest message** shows and takes it to the end; reloaded, the chat opens the same way, and stopping there reads the round: kept as read only up to the question, it opens with the note on what came since, stops at the digest under it, and opened again has no note. |
+| On a phone: the same card reviewed again from its button stops the list at the digest again, once its review is written | Claude Code | With a stand-in decision model that skips every review, the round ends with a skipped card; **Review anyway** writes a ready review on the same card (the same id), taller than the screen with the digest, and the list stands with the digest's top 16px below its own again (±1) rather than following to the card's end. |
 
 ## Team checks
 

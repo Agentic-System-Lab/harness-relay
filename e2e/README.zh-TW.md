@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 65 個 spec 檔、810 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 65 個 spec 檔、811 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -45,7 +45,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [範本](#範本) | [`templates.spec.ts`](specs/templates.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本) |
 | [修改對話的團隊](#修改對話的團隊) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [使用者說明 → 對話中修改團隊](../docs/user-guide.zh-TW.md#對話中修改團隊) |
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
-| [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 10 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
+| [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 11 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 63 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
@@ -241,6 +241,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 在重點閱讀中分享的對話，每則回覆都是完整的，不帶本輪重點 | Claude Code | 兩位成員、沒開首席審閱，畫面上有收合的回覆和本輪重點，本輪重點在對話最後，帶著說明勾哪一項能開啟審閱的小字；分享頁（假 `gh` 的 gist）有回覆的最後一段，沒有本輪重點和它的按鈕。 |
 | 在手機上：收合的回覆與本輪重點都不超出寬度，按鈕手指點得到 | Claude Code | 320px、Pixel 7 的觸控下，收合回覆的 **Show full reply** 與本輪重點的一行都有 44px 高，每位成員的名稱在句子上面、成員之間有間隔，畫面不會左右捲動，點過本輪重點的一行不會留下底線（觸控沒有懸停），點一下就展開回覆。 |
 | 在手機上：一輪以首席成員的審閱結束時，停在本輪重點頂端，審閱在它下面，一輪結束時與打開對話時都一樣 | Claude Code | 320px、Pixel 7 的觸控、回覆很長時，一輪與審閱結束後，列表停在本輪重點頂端距列表頂端 16px 的地方（WebKit 的進位誤差容許 ±1），而不是最底部；**捲到最新的訊息**出現，按下會捲到底；重新載入後打開對話也一樣，而且停在那裡就算讀過這一輪：只記到提問為止時，打開對話會先出現「之後新增了什麼」的提示，列表停在它下方的本輪重點，再打開一次就沒有提示。 |
+| 在手機上：從按鈕再審閱同一張卡片，審閱寫好後列表會再停到本輪重點 | Claude Code | 用一個每次都略過審閱的假決策模型，一輪以略過的卡片結束；按**仍要審閱**後，同一張卡片（同一個 id）寫出已完成的審閱，連同本輪重點比螢幕高，列表再次停在本輪重點頂端距列表頂端 16px 的地方（±1），而不是跟著捲到卡片底部。 |
 
 ## 團隊檢查
 

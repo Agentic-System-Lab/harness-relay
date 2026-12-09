@@ -1835,3 +1835,11 @@ law focus_read_never_moves_back:
   for v: Bool
   for e: Bool
   {Focus.records_read(v, e, False{}) == False{} : Bool}
+
+law focus_reading_end_only_for_the_latest_review:
+  for a: Bool
+  {Focus.at_reading_end(False{}, False{}, a) == False{} : Bool}
+
+law focus_reading_end_only_where_the_digest_is:
+  for l: Bool
+  {Focus.at_reading_end(False{}, l, False{}) == False{} : Bool}

@@ -62,6 +62,7 @@ import {
   foldsAway,
   needsYou,
   recordsRead,
+  atReadingEnd,
   replyFolds,
   roundDigest,
   segmentLayer,
@@ -1981,6 +1982,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const visible of bools)
       for (const atEnd of bools)
         for (const newer of bools) expect(focus.records_read!(visible, atEnd, newer)).toBe(recordsRead({ visible, atEnd, newer }));
+    // The end of the list for reading: its bottom, or the digest where it stopped for the latest review.
+    for (const atBottom of bools)
+      for (const landedOnLast of bools)
+        for (const atLanding of bools) {
+          const p = {
+            distance: atBottom ? 0 : 300,
+            slack: 8,
+            scrollTop: 884,
+            lastId: 'v1',
+            landedId: landedOnLast ? 'v1' : 'v0',
+            landing: atLanding ? 884 : 934,
+          };
+          expect(focus.at_reading_end!(atBottom, landedOnLast, atLanding)).toBe(atReadingEnd(p));
+        }
   });
 
   it('matches Labs CodeAct/RLM and Decision model fail-closed invariants', async () => {

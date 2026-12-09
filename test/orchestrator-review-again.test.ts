@@ -5,9 +5,11 @@
  *
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
  */
+import { existsSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TEAM_WORKTREE, type Conversation } from '../src/shared/types';
-import { agentMessages, calls, conversation, fake, finish, orchestrator, settings, textOf, withLang } from './orchestrator-harness';
+import { agentMessages, calls, conversation, fake, finish, orchestrator, root, settings, textOf, withLang } from './orchestrator-harness';
 
 // The decision model's pre-filter, as each test sets it: `skip` skips the review, undefined has it done.
 const gate = vi.hoisted(() => ({ answer: undefined as 'skip' | 'review' | undefined, asked: 0 }));
@@ -180,12 +182,13 @@ describe('a lead review that failed', () => {
     await finish(other.id);
   });
 
-  it('stopped while it reviews again, leaves its card stopped in place, with no other note', async () => {
+  it('stopped while it reviews again, leaves its card as it was, its reason and its button with it, and no other note', async () => {
     const conv = conversation({ mode: 'parallel', leadReview: true });
     fake.reviewFail = 'the lead could not start';
     await orchestrator.send(conv.id, 'one');
     await finish(conv.id);
     const card = reviews(conv)[0]!;
+    const notes = conv.messages.length;
     fake.reviewFail = undefined;
     fake.reviewGate = new Promise(() => {});
     await orchestrator.reviewAgain(conv.id, card.id);
@@ -193,8 +196,64 @@ describe('a lead review that failed', () => {
     expect(card.review!.status).toBe('reviewing');
     orchestrator.stop(conv.id);
     await finish(conv.id);
+    expect(conv.messages).toHaveLength(notes);
     expect(conv.messages.at(-1)).toBe(card);
-    expect(card.status).toBe('aborted');
+    expect(card.status).toBe('done');
+    expect(card.review).toMatchObject({ status: 'failed', error: 'the lead could not start' });
+    // And it may be reviewed again.
+    fake.reviewGate = Promise.resolve();
+    await orchestrator.reviewAgain(conv.id, card.id);
+    await finish(conv.id);
+    expect(card.review!.status).toBe('ready');
+  });
+
+  it("adds what it spends to what the card's earlier review spent", async () => {
+    const conv = conversation({ mode: 'parallel', leadReview: true });
+    fake.reviewFail = 'the lead could not start';
+    fake.reviewFailCost = 0.01;
+    await orchestrator.send(conv.id, 'one');
+    await finish(conv.id);
+    const card = reviews(conv)[0]!;
+    expect(card.meta!.costUsd).toBeCloseTo(0.01);
+    const took = card.meta!.durationMs!;
+    fake.reviewFail = undefined;
+    await orchestrator.reviewAgain(conv.id, card.id);
+    await finish(conv.id);
+    expect(card.review!.status).toBe('ready');
+    expect(card.meta!.costUsd).toBeCloseTo(0.04);
+    expect(card.meta!.durationMs!).toBeGreaterThanOrEqual(took);
+  });
+
+  it('makes no repository in a working directory that is not one yet, and says nothing of it', async () => {
+    const conv = conversation({ mode: 'roundtable', permission: 'edit', leadReview: true });
+    fake.reviewFail = 'the lead could not start';
+    await orchestrator.send(conv.id, 'one');
+    await finish(conv.id);
+    const card = reviews(conv)[0]!;
+    // The working directory changed since, to a folder that is no repository.
+    const plain = join(root, `plain-${conv.id}`);
+    mkdirSync(plain, { recursive: true });
+    conv.settings.cwd = plain;
+    fake.reviewFail = undefined;
+    await orchestrator.reviewAgain(conv.id, card.id);
+    await finish(conv.id);
+    expect(conv.messages.at(-1)).toBe(card);
+    expect(card.review!.status).toBe('ready');
+    expect(existsSync(join(plain, '.git'))).toBe(false);
+  });
+
+  it('is offered in a chat with no team, as its lead member reviews alone', async () => {
+    const conv = conversation({ mode: 'roundtable', leadReview: true });
+    fake.reviewFail = 'the lead could not start';
+    await orchestrator.send(conv.id, 'one');
+    await finish(conv.id);
+    const card = reviews(conv)[0]!;
+    conv.agents = [];
+    conv.settings.autoTeam = false;
+    fake.reviewFail = undefined;
+    await orchestrator.reviewAgain(conv.id, card.id);
+    await finish(conv.id);
+    expect(card.review!.status).toBe('ready');
   });
 
   it("lets a message sent while it starts go first: the card stays, and the message's run reviews these replies too", async () => {
@@ -208,6 +267,9 @@ describe('a lead review that failed', () => {
     expect(await orchestrator.send(conv.id, 'two')).toEqual({ queued: true });
     await again;
     await finish(conv.id);
+    // It joined no reply: a question of its own, starting a round.
+    const two = conv.messages.find((m) => m.author.kind === 'user' && textOf(m) === 'two')!;
+    expect(two.queued).toBeUndefined();
     // The review-only run left the card as it was; the message's run was reviewed, from the first question.
     expect(card.review!.status).toBe('failed');
     expect(reviewerCalls()).toHaveLength(2);

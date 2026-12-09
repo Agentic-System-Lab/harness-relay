@@ -89,8 +89,8 @@ export function FocusDigest({
       )}
       {review && (
         <div className="focus-section">
-          <h4>{t.focus.conclusion}</h4>
-          <p className="focus-conclusion">{review.summary}</p>
+          <h4>{t.focus.reviewSummary}</h4>
+          <p className="focus-review-summary">{review.summary}</p>
           <button
             type="button"
             className="ghost small-button focus-go focus-read-review"
@@ -102,7 +102,7 @@ export function FocusDigest({
       )}
       {note && (
         <div className="focus-section">
-          <h4>{t.focus.conclusion}</h4>
+          <h4>{t.focus.reviewSummary}</h4>
           <p className="muted focus-review-note">{t.focus.reviewNote[note]}</p>
         </div>
       )}

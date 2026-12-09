@@ -2219,3 +2219,13 @@ def Laws.focus_read_never_moves_back(v, e):
       {==}
     case True{} True{}:
       {==}
+
+def Laws.focus_reading_end_only_for_the_latest_review(a):
+  {==}
+
+def Laws.focus_reading_end_only_where_the_digest_is(l):
+  match l:
+    case False{}:
+      {==}
+    case True{}:
+      {==}

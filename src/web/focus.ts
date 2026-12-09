@@ -424,19 +424,43 @@ export function recordsRead(o: { visible: boolean; atEnd: boolean; newer: boolea
 }
 
 /**
- * Whether the list counts as at its end for reading (`recordsRead`'s `atEnd`): at its end (within `slack`), or
- * still where it stopped at the digest's top for the round's lead review (`landed`, `digestLanding()`), when that
- * review is the latest finished message: the digest above it sums the round up, and the list stopped there for
- * the reader. A pixel either way, as a browser rounds the scroll.
+ * Whether the list counts as at its end for reading (`recordsRead`'s `atEnd`): at its end (within `slack`), or,
+ * once it stopped at the digest for the round's lead review (`landedId`) and that review is the latest finished
+ * message, still with the digest where it stops (`landing`, `digestLanding()`, from where the digest is now): the
+ * digest above the review sums the round up, and the list stopped there for the reader. A pixel either way, as a
+ * browser rounds the scroll. Mirrors `at_reading_end` in bend/focus.bend.
  */
 export function atReadingEnd(p: {
   distance: number;
   slack: number;
   scrollTop: number;
   lastId: string;
-  landed?: { id: string; top: number };
+  landedId?: string | undefined;
+  landing?: number | undefined;
 }): boolean {
-  return p.distance <= p.slack || (p.landed?.id === p.lastId && Math.abs(p.scrollTop - p.landed.top) <= 1);
+  return p.distance <= p.slack || (p.landedId === p.lastId && p.landing !== undefined && Math.abs(p.scrollTop - p.landing) <= 1);
+}
+
+/**
+ * Whether the list stops at the digest now, once for each review (`landingReview()`): `decided` is the review it
+ * last decided for, `review` the one that ends the settled round now. No review there now (the round going, the
+ * review being written again from its card) forgets it, so the same card, reviewed again, stops the list again.
+ */
+export function landingStep(decided: string | undefined, review: string | undefined): { decided: string | undefined; land: boolean } {
+  if (review === undefined) return { decided: undefined, land: false };
+  return review === decided ? { decided, land: false } : { decided: review, land: true };
+}
+
+/**
+ * The message the chat counts as read up to, now: the one kept (`readId`), unless it is being written again (a lead
+ * review's card reviewed again, a reply carried on after a restart), when the chat is read up to the finished message
+ * before it ('' for none): what it will say has not been read. Undefined while nothing is known yet.
+ */
+export function readUpToNow(messages: readonly ChatMessage[], readId: string | undefined): string | undefined {
+  if (!readId) return readId;
+  const at = messages.findIndex((m) => m.id === readId);
+  if (at < 0 || messages[at]!.status !== 'streaming') return readId;
+  return messages.slice(0, at).findLast((m) => m.status !== 'streaming')?.id ?? '';
 }
 
 /** What came in since the user last read a chat to its end: shown once, as they open it. */
