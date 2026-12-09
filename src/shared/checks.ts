@@ -389,6 +389,29 @@ export function needsFix(o: Pick<CheckOutcome, 'status' | 'notRun' | 'configChan
   return blocking(o) && !o.configChanged?.length;
 }
 
+/**
+ * What the end of a run does with team checks the team is to fix (`needsFix`, `CheckList.autoFix` on): sends
+ * them back to the team by itself (`fix`), as the card's button would, until it has done so `limit` times in
+ * a row; then hands the chat back to the user (`give-up`, a note of `handBack: 'checks'`). Neither while the
+ * user's own message waits in the queue or an agent's question waits for them, after a stop, in a run nobody
+ * watches (an automation's), or once Harness Relay has handed the chat back to the user (`handedBack()`):
+ * they decide.
+ */
+export function autoFixStep(o: {
+  on: boolean;
+  needsFix: boolean;
+  userWaits: boolean;
+  paused: boolean;
+  stopped: boolean;
+  unattended: boolean;
+  handedBack: boolean;
+  attempts: number;
+  limit: number;
+}): 'fix' | 'give-up' | undefined {
+  if (!o.on || !o.needsFix || o.userWaits || o.paused || o.stopped || o.unattended || o.handedBack) return undefined;
+  return o.attempts < o.limit ? 'fix' : 'give-up';
+}
+
 /** The conversation's latest own team checks result (its message), if any. */
 export function latestChecks(messages: readonly ChatMessage[]): ChatMessage | undefined {
   return messages.findLast((m) => m.checks && !m.checks.historical);

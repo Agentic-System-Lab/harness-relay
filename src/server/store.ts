@@ -86,6 +86,7 @@ import type {
 import {
   ALERT_KINDS,
   ATTACHMENT_LIMITS,
+  HAND_BACK_REASONS,
   FOLDER_MIME_TYPE,
   JOB_STATUSES,
   LANGS,
@@ -119,6 +120,7 @@ import { reviewText } from '../shared/review';
 import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
 import { replyBlocksGoal } from '../shared/tracking';
+import { handedBack } from '../shared/handBack';
 import { builtinPresets } from './presets';
 
 /** Fixed SQL identifiers for the two kinds of uploads whose private originals survive a run. */
@@ -524,17 +526,22 @@ function toPart(r: PartRow): MessagePart {
         ...(r.tool_output ? { output: r.tool_output } : {}),
       };
     case 'text': {
-      const route = parseJson<{ replyId?: unknown; name?: unknown; skill?: unknown; skills?: unknown } | null>(r.data, null);
+      const route = parseJson<{ replyId?: unknown; name?: unknown; skill?: unknown; skills?: unknown; handBack?: unknown } | null>(
+        r.data,
+        null,
+      );
       const followUp =
         typeof route?.replyId === 'string' && typeof route.name === 'string' ? { replyId: route.replyId, name: route.name } : undefined;
       const skill = skillOf(route?.skill);
       const skills = skillUsesOf(route?.skills);
+      const handBack = HAND_BACK_REASONS.find((reason) => reason === route?.handBack);
       return {
         type: 'text',
         text: r.text ?? '',
         ...(followUp ? { followUp } : {}),
         ...(skill ? { skill } : {}),
         ...(skills ? { skills } : {}),
+        ...(handBack ? { handBack } : {}),
       };
     }
     case 'thinking':
@@ -721,8 +728,13 @@ function partColumns(p: MessagePart): (string | null)[] {
         null,
         null,
         null,
-        p.followUp || p.skill || p.skills?.length
-          ? JSON.stringify({ ...p.followUp, ...(p.skill ? { skill: p.skill } : {}), ...(p.skills?.length ? { skills: p.skills } : {}) })
+        p.followUp || p.skill || p.skills?.length || p.handBack
+          ? JSON.stringify({
+              ...p.followUp,
+              ...(p.skill ? { skill: p.skill } : {}),
+              ...(p.skills?.length ? { skills: p.skills } : {}),
+              ...(p.handBack ? { handBack: p.handBack } : {}),
+            })
           : null,
       ];
     case 'thinking':
@@ -833,6 +845,7 @@ function jobData(json: string | null): Omit<JobPart, 'type'> {
     status,
     startedAt: num(d.startedAt) ?? 0,
     ...(num(d.endedAt) !== undefined ? { endedAt: num(d.endedAt)! } : {}),
+    ...(d.handBackPending === true ? { handBackPending: true as const } : {}),
     timeoutMin: num(d.timeoutMin) ?? 0,
     ...(num(d.exitCode) !== undefined ? { exitCode: num(d.exitCode)! } : {}),
     ...(typeof d.reason === 'string' ? { reason: d.reason } : {}),
@@ -1480,6 +1493,25 @@ export class Store {
           .all() as { conversation_id: string; id: string; status: MessageStatus; blocked: number }[]
       ).map((r) => [r.conversation_id, { id: r.id, status: r.status, ...(r.blocked ? { blocked: true } : {}) }]),
     );
+    // Chats Harness Relay handed back to the user at one of its limits: a note of its own that says so, with a
+    // reason this server knows (as `handBackOf()` reads it), after the latest message or reply (`handBackNote()`).
+    // Only the notes after each chat's latest message or reply are looked at; the LIKE only skips the parse of
+    // the others.
+    const handedBackIds = new Set(
+      (
+        this.db
+          .prepare(
+            `SELECT DISTINCT m.conversation_id
+             FROM (SELECT conversation_id, MAX(CASE WHEN author_kind <> 'system' THEN seq END) AS l, MAX(seq) AS s
+                   FROM messages GROUP BY conversation_id) c
+             JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.l, -1)
+             WHERE (c.l IS NULL OR c.s > c.l) AND m.author_kind = 'system'
+               AND EXISTS (SELECT 1 FROM message_parts p WHERE p.message_id = m.id AND p.type = 'text' AND p.data LIKE '%"handBack":%'
+                           AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?)))`,
+          )
+          .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string }[]
+      ).map((r) => r.conversation_id),
+    );
     // Team designs waiting for the user's confirmation (JSON.stringify writes the flag this way).
     const confirming = new Set(
       (
@@ -1530,6 +1562,7 @@ export class Store {
           ...(waiting(r.id) ? { waiting: true } : {}),
           ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
+          ...((live ? handedBack(live.messages) : handedBackIds.has(r.id)) ? { handedBack: true } : {}),
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),

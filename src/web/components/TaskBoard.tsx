@@ -26,6 +26,7 @@ import {
   cardsByThread,
   decisionThreads,
   previewCardCount,
+  offersReadNow,
   taskDecision,
   taskThreads,
   type CardSort,
@@ -892,7 +893,7 @@ function ThreadRow({
     }
   };
   const actions: MenuItem[] = [];
-  if (waiting > 0 && !conv.running && !conv.hasQueuedMessages && !decision) {
+  if (offersReadNow(conv, waiting, decided)) {
     actions.push({
       key: 'process',
       label: k.readNow,

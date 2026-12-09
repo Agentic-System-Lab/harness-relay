@@ -92,6 +92,7 @@ describe('notification inbox storage', () => {
     expect(store.notifications().map((x) => x.kind)).toEqual([...ALERT_KINDS].reverse());
     expect(store.notificationSummary().unread).toBe(ALERT_KINDS.length);
     expect(ALERT_KINDS).toContain('blocked');
+    expect(ALERT_KINDS).toContain('handback');
   });
 
   it('sums up how many are unread, where (the latest first), and the newest one', () => {

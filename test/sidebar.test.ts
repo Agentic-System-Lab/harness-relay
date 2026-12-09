@@ -45,6 +45,10 @@ describe('sidebar status', () => {
     expect(convStatus(conv({ blocked: true, lastStatus: 'done' }), 100)).toBe('blocked');
     expect(convStatus(conv({ blocked: true, asking: true, lastStatus: 'done' }), 100)).toBe('answer');
     expect(convStatus(conv({ blocked: true, running: true }), 100)).toBe('running');
+    // A team Relay stopped at one of its limits and handed back: after the other needs, before a new reply; not while it runs.
+    expect(convStatus(conv({ handedBack: true, lastStatus: 'done' }), 0)).toBe('handback');
+    expect(convStatus(conv({ handedBack: true, blocked: true, lastStatus: 'done' }), 0)).toBe('blocked');
+    expect(convStatus(conv({ handedBack: true, running: true }), 0)).toBe('running');
     expect(convStatus(conv({ asking: true, lastStatus: 'done' }), 100)).toBe('answer');
     expect(convStatus(conv({ asking: true, waiting: true }), 0)).toBe('waiting');
   });
@@ -97,6 +101,8 @@ describe('sidebar groups', () => {
     expect(groupStatus([conv({ lastStatus: 'done' }), conv({ running: true }), conv({ waiting: true })], {})).toBe('waiting');
     expect(groupStatus([conv({ lastStatus: 'done' }), conv({ lastStatus: 'error' })], { c: 0 })).toBe('error');
     expect(groupStatus([conv({ running: true }), conv({ blocked: true, lastStatus: 'done' })], {})).toBe('blocked');
+    expect(groupStatus([conv({ running: true }), conv({ handedBack: true, lastStatus: 'done' })], {})).toBe('handback');
+    expect(groupStatus([conv({ handedBack: true, lastStatus: 'done' }), conv({ blocked: true, lastStatus: 'done' })], {})).toBe('blocked');
     expect(groupStatus([conv({ lastStatus: 'done' })], { c: 100 })).toBeUndefined();
     expect(groupStatus([], {})).toBeUndefined();
   });

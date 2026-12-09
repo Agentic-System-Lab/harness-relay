@@ -24,6 +24,62 @@ def is_by_user(origin: P.MessageOrigin) -> Bool:
     case P.OriginSuggested{}:
       False{}
 
+# What may start the team while Harness Relay has handed the chat back to the user at one of its limits
+# (`handedBack()` in src/shared/handBack.ts): the user's own messages and their automation's, never what
+# Relay sends by itself (`relayMade()`: a job's end, an automatic team-check fix, an agent's project wake, a
+# lead-written exploration prompt). Mirrors the gates in `jobEnded()`, `startQueued()`, `startAutoFix()` and
+# `wakeThread()`.
+def goes_on_after_hand_back(origin: P.MessageOrigin) -> Bool:
+  match origin:
+    case P.OriginHuman{}:
+      True{}
+    case P.OriginUserTaskWake{}:
+      True{}
+    case P.OriginScheduled{}:
+      True{}
+    case P.OriginJobWake{}:
+      False{}
+    case P.OriginAutoFix{}:
+      False{}
+    case P.OriginAgentTaskWake{}:
+      False{}
+    case P.OriginSuggested{}:
+      False{}
+
+def may_start_while(origin: P.MessageOrigin, handed_back: Bool) -> Bool:
+  Bool.or(Bool.not(handed_back), goes_on_after_hand_back(origin))
+
+# A job's end refused at the jobs' wakes in a row while the team worked (`JobPart.handBackPending`), at the end of
+# that run (`pendingJobHandBack()` in src/shared/handBack.ts): kept while Harness Relay stops, for the run it carries
+# on after the restart; dropped when the user stopped the run, spoke since (the wakes in a row start again with their
+# message) or the chat is handed back already; else the chat is handed back now.
+type PendingStep is Data:
+  PendingWrite{}
+  PendingKeep{}
+  PendingDrop{}
+
+def pending_below_limit(below: Bool) -> PendingStep:
+  match below:
+    case True{}:
+      PendingDrop{}
+    case False{}:
+      PendingWrite{}
+
+def pending_job_hand_back(closing: Bool, stopped: Bool, handed_back: Bool, wakes: Nat, limit: Nat) -> PendingStep:
+  match closing:
+    case True{}:
+      PendingKeep{}
+    case False{}:
+      match stopped:
+        case True{}:
+          PendingDrop{}
+        case False{}:
+          match handed_back:
+            case True{}:
+              PendingDrop{}
+            case False{}:
+              pending_below_limit(Nat.is_lt(wakes, limit))
+
 # Reply pass detection: a reply with meaningful structured parts (task, steps, progress,
 # outbox, memory, secrets, command, or tool calls) counts unless the text explicitly passes.
 type ReplyParts is Data:

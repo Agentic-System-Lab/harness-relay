@@ -702,6 +702,7 @@ const zhTW = {
     confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
+    handback: (_agent?: string) => '團隊到了上限，交還給你',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
   },
@@ -1027,7 +1028,7 @@ const zhTW = {
   appliedTeamNote: (files: number) =>
     `已把團隊在這個對話 worktree 裡的修改套用到資料夾（${files} 個檔案，尚未 commit）。之後團隊會回到資料夾裡工作，除非那時有別的對話正在修改它。`,
   noChanges: '這則訊息沒有檔案修改',
-  relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給使用者。可按「讓團隊繼續」接著做。`,
+  relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給你。可按「讓團隊繼續」接著做。`,
 
   // Team checks
   checksTooManyFiles: (max: number) =>
@@ -1054,6 +1055,9 @@ const zhTW = {
   taskReadEmpty: '這個任務已經讀過所有專案訊息。',
   taskReadDecision: '請先到任務中處理待決事項。',
   taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
+  taskWakeLimit: (n: number) =>
+    `專案的其他任務已經連續 ${n} 次叫醒這個任務，中間沒有你的訊息，交還給你。傳給它的新訊息會等你：可在專案頁按「立即處理待讀訊息」，或傳一則訊息讓團隊繼續。`,
+  checksAutoFixLimit: (n: number) => `團隊檢查自動修正 ${n} 次後仍未通過，交還給你。可在檢查卡片上請成員修正或略過，或傳一則訊息給團隊。`,
   checksPreviewNoApp: '這次沒有任何一輪做出或修改應用程式。',
   checksScheduleFailed: '團隊檢查未通過',
   checksScheduleError: '團隊檢查無法執行',
@@ -2487,6 +2491,7 @@ const en: ServerMessages = {
     answer: (agent?: string) => (agent ? `${agent} asked you something` : 'A member asked you something'),
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
+    handback: (_agent?: string) => 'The team reached a limit and handed the chat back to you',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
   },
@@ -2851,6 +2856,10 @@ const en: ServerMessages = {
   taskReadEmpty: 'This task has read all its project messages.',
   taskReadDecision: 'Open the task to resolve its pending decision first.',
   taskWakeMessage: (name) => `The project "${name}" has new messages for this chat: read them first, then carry on.`,
+  taskWakeLimit: (n) =>
+    `The project's other tasks woke this task ${n} times in a row without a message from you; back to you. New messages to it wait for you: press "Process pending messages now" on the project's page, or send a message to let the team go on.`,
+  checksAutoFixLimit: (n) =>
+    `The team checks still fail after ${n} automatic fixes; back to you. Ask a member to fix them or skip them on the checks card, or send the team a message.`,
   checksPreviewNoApp: 'No turn of this run made or changed an app.',
   checksScheduleFailed: 'The team checks did not pass',
   checksScheduleError: 'The team checks could not run',

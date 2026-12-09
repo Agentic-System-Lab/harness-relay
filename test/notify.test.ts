@@ -57,6 +57,27 @@ describe('alertFor', () => {
     expect(alertFor(seen({ running: true, blocked: true, lastReplyId: 'm2' }, { reply: 'm2' }), idle('m3'))).toBe('done');
   });
 
+  it('tells once of a team Relay stopped at a limit and handed back, not of its reply done, until the team goes on', () => {
+    const back = { running: false, handedBack: true, lastStatus: 'done' as const, lastReplyId: 'm2' };
+    // The run that ran into the limit ended with a reply: the hand-back is the news, once.
+    expect(alertFor(running('m1'), back)).toBe('handback');
+    expect(alertFor(seen(back), back)).toBeUndefined();
+    // Not while the team works (the note comes as its run ends).
+    expect(alertFor(running('m1'), { ...back, running: true })).toBeUndefined();
+    // A question, a goal held up, a team to confirm or an approval come first.
+    expect(alertFor(running('m1'), { ...back, asking: true })).toBe('answer');
+    expect(alertFor(running('m1'), { ...back, blocked: true })).toBe('blocked');
+    expect(alertFor(running('m1'), { ...back, waiting: true })).toBe('approval');
+    // Let the team continue: a run seen beginning remembers the need, and its new reply ends it: that reply's end is the news.
+    const going = seenAfter(seen(back), { running: true, lastReplyId: 'm2' });
+    expect(going.runFrom).toEqual({ reply: 'm2', need: 'handback' });
+    expect(alertFor(going, idle('m3'))).toBe('done');
+    // A Continue stopped before anyone answered: still handed back, nothing new.
+    expect(alertFor(going, back)).toBeUndefined();
+    // Handed back again by the next run's own limit: news again.
+    expect(alertFor(going, { ...back, lastReplyId: 'm3' })).toBe('handback');
+  });
+
   it('remembers the reply a run began after, through the looks while it runs', () => {
     const begun = seenAfter(seen(idle('m1')), { running: true, lastReplyId: 'm2' });
     expect(begun.runFrom).toEqual({ reply: 'm1' });
@@ -90,6 +111,12 @@ describe('alertFor', () => {
     expect(needsOf({ running: true, waiting: true, confirmTeam: true })).toBe('approval');
     expect(needsOf({ running: false, blocked: true })).toBe('blocked');
     expect(needsOf({ running: true, blocked: true })).toBeUndefined();
+    expect(needsOf({ running: false, handedBack: true })).toBe('handback');
+    expect(needsOf({ running: true, handedBack: true })).toBeUndefined();
+    expect(needsOf({ running: false, handedBack: true, blocked: true })).toBe('blocked');
+    expect(needsOf({ running: false, handedBack: true, asking: true })).toBe('answer');
+    expect(wanted('handback', { done: false, needs: true })).toBe(true);
+    expect(wanted('handback', { done: true, needs: false })).toBe(false);
     expect(wanted('blocked', { done: false, needs: true })).toBe(true);
     expect(wanted('blocked', { done: true, needs: false })).toBe(false);
     expect(wanted('done', { done: true, needs: false })).toBe(true);
@@ -251,6 +278,23 @@ describe('alertDetail', () => {
     const sent: ChatMessage = { ...outbox, parts: outbox.parts.map((p) => (p.type === 'outbox' ? { ...p, status: 'sent' as const } : p)) };
     expect(alertDetail({ agents, messages: [sent] }, 'approval')).toEqual({});
     expect(alertDetail({ agents, messages: [] }, 'done')).toEqual({});
+  });
+
+  it("gives Relay's note that handed the chat back, with no agent, while nothing came after it but its own notes", () => {
+    const note = (text: string, handBack?: 'relay' | 'job-wakes'): ChatMessage => ({
+      id: `note-${text.length}`,
+      author: { kind: 'system' },
+      createdAt: 0,
+      parts: [{ type: 'text', text, ...(handBack ? { handBack } : {}) }],
+      status: 'done',
+    });
+    const limit = note('Reached the relay limit (10 hand-offs); back to you. Press "Let the team continue" to keep going.', 'relay');
+    const messages = [reply('a1', 'Over to @Codex'), limit, note('The lead member reviewed the replies.')];
+    expect(alertDetail({ agents, messages }, 'handback')).toEqual({
+      text: 'Reached the relay limit (10 hand-offs); back to you. Press "Let the team continue" to keep going.',
+    });
+    // A reply after it: the chat went on, nothing to tell.
+    expect(alertDetail({ agents, messages: [...messages, reply('a2', 'Done')] }, 'handback')).toEqual({});
   });
 
   it('cuts a long reply short', () => {

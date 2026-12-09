@@ -15,7 +15,7 @@ import type { ConvStatus } from './locales/zh-TW';
 
 /**
  * What the sidebar says about a conversation: needs you (an approval, a team to confirm, a question, a
- * tracked goal held up) >
+ * tracked goal held up, a team Harness Relay stopped at a limit and handed back) >
  * replying > error > new reply > nothing.
  * `seenAt` is the conversation's updatedAt when the user last had it open.
  */
@@ -24,6 +24,7 @@ export function convStatus(c: ConversationSummary, seenAt: number | undefined): 
   if (c.confirmTeam) return 'confirm';
   if (c.asking && !c.running) return 'answer';
   if (c.blocked && !c.running) return 'blocked';
+  if (c.handedBack && !c.running) return 'handback';
   if (c.running) return 'running';
   if (!c.lastStatus || (seenAt ?? 0) >= c.updatedAt) return undefined;
   if (c.lastStatus === 'error') return 'error';

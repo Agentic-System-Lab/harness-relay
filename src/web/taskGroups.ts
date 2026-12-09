@@ -80,12 +80,30 @@ export function taskThreads(conversations: readonly ConversationSummary[], group
   return conversations.filter((c) => c.groupId === groupId).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
-/** What a thread waits for the user to do: an approval, a team to confirm, a question, a tracked goal held up. */
-export type TaskDecision = Extract<ConvStatus, 'waiting' | 'confirm' | 'answer' | 'blocked'>;
+/**
+ * What a thread waits for the user to do: an approval, a team to confirm, a question, a tracked goal held up,
+ * a team Harness Relay stopped at one of its limits and handed back.
+ */
+export type TaskDecision = Extract<ConvStatus, 'waiting' | 'confirm' | 'answer' | 'blocked' | 'handback'>;
 
 /** The decision a thread waits for, as its row and the sidebar say it (`convStatus()`), or none. */
 export function taskDecision(status: ConvStatus | undefined): TaskDecision | undefined {
-  return status === 'waiting' || status === 'confirm' || status === 'answer' || status === 'blocked' ? status : undefined;
+  return status === 'waiting' || status === 'confirm' || status === 'answer' || status === 'blocked' || status === 'handback'
+    ? status
+    : undefined;
+}
+
+/**
+ * Whether a thread's row offers to read its waiting project messages now: idle, with nothing queued, and no
+ * decision of the user's outstanding but a team handed back at a limit, which reading them goes on from (the
+ * user starting it, as Let the team continue would).
+ */
+export function offersReadNow(
+  conv: Pick<ConversationSummary, 'running' | 'hasQueuedMessages'>,
+  waiting: number,
+  decision: TaskDecision | undefined,
+): boolean {
+  return waiting > 0 && !conv.running && !conv.hasQueuedMessages && (!decision || decision === 'handback');
 }
 
 /** The threads that wait for the user's decision, in the threads' order: listed first in the board's For me to handle. */

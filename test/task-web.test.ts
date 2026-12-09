@@ -14,6 +14,7 @@ import {
   columnCardsHeight,
   decisionThreads,
   previewCardCount,
+  offersReadNow,
   taskDecision,
   taskGroupName,
   taskMove,
@@ -106,12 +107,16 @@ describe('moves that warn', () => {
       conv('c6', { asking: true, running: true }),
       conv('c7', { blocked: true }),
       conv('c8', { blocked: true, running: true }),
+      // A team Relay stopped at one of its limits and handed back: the user's, once it no longer runs.
+      conv('c9', { handedBack: true, lastStatus: 'done' }),
+      conv('c10', { handedBack: true, running: true }),
     ];
     expect(decisionThreads(threads).map(({ conv, status }) => [conv.id, status])).toEqual([
       ['c2', 'waiting'],
       ['c4', 'confirm'],
       ['c5', 'answer'],
       ['c7', 'blocked'],
+      ['c9', 'handback'],
     ]);
     expect(decisionThreads([])).toEqual([]);
     expect([taskDecision('running'), taskDecision('unread'), taskDecision('error'), taskDecision(undefined)]).toEqual([
@@ -120,6 +125,17 @@ describe('moves that warn', () => {
       undefined,
       undefined,
     ]);
+  });
+
+  it('offers to read waiting project messages now only from an idle task with no decision of the user’s but a hand-back', () => {
+    const idle = { running: false };
+    expect(offersReadNow(idle, 2, undefined)).toBe(true);
+    // Reading them is the user going on from where Relay handed the team back, as Let the team continue would.
+    expect(offersReadNow(idle, 2, 'handback')).toBe(true);
+    for (const decision of ['waiting', 'confirm', 'answer', 'blocked'] as const) expect(offersReadNow(idle, 2, decision)).toBe(false);
+    expect(offersReadNow(idle, 0, undefined)).toBe(false);
+    expect(offersReadNow({ running: true }, 2, undefined)).toBe(false);
+    expect(offersReadNow({ running: false, hasQueuedMessages: true }, 2, 'handback')).toBe(false);
   });
 });
 
