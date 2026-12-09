@@ -102,6 +102,18 @@ def applies_adjustment(current_version: Bool, selected: Bool, targets_current: B
     case True{} True{}:
       targets_current
 
+# The user changes a chat of the lead member's plan by hand only on the version the
+# page shows, while the plan is proposed and none of its chats is reserved (a start
+# under way or one to retry has made them): never a newer plan, never chats that exist.
+def edits_plan(current_version: Bool, proposed: Bool, reserved: Bool) -> Bool:
+  match current_version proposed:
+    case False{} _:
+      False{}
+    case True{} False{}:
+      False{}
+    case True{} True{}:
+      Bool.not(reserved)
+
 # The manual board action can start an idle task for unread project messages.
 # A stale row cannot submit a generic reply to an outstanding user decision.
 def can_process_pending(needs_user: Bool, in_project: Bool, unread: Bool, idle: Bool) -> Bool:

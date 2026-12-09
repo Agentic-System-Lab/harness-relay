@@ -209,6 +209,30 @@ def Laws.stale_adjustment_target_blocks_the_batch(chosen):
 def Laws.chosen_current_adjustment_applies():
   {==}
 
+def Laws.stale_plan_version_is_never_edited(proposed, reserved):
+  {==}
+
+def Laws.plan_not_proposed_is_never_edited(version, reserved):
+  match version:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.plan_with_reserved_chats_is_never_edited(version, proposed):
+  match version:
+    case False{}:
+      {==}
+    case True{}:
+      match proposed:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.current_proposed_plan_is_edited():
+  {==}
+
 def Laws.manual_processing_never_answers_a_pending_decision(member, unread, idle):
   {==}
 

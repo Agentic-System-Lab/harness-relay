@@ -140,6 +140,24 @@ law stale_adjustment_target_blocks_the_batch:
 law chosen_current_adjustment_applies:
   {Proj.applies_adjustment(True{}, True{}, True{}) == True{} : Bool}
 
+law stale_plan_version_is_never_edited:
+  for proposed: Bool
+  for reserved: Bool
+  {Proj.edits_plan(False{}, proposed, reserved) == False{} : Bool}
+
+law plan_not_proposed_is_never_edited:
+  for version: Bool
+  for reserved: Bool
+  {Proj.edits_plan(version, False{}, reserved) == False{} : Bool}
+
+law plan_with_reserved_chats_is_never_edited:
+  for version: Bool
+  for proposed: Bool
+  {Proj.edits_plan(version, proposed, True{}) == False{} : Bool}
+
+law current_proposed_plan_is_edited:
+  {Proj.edits_plan(True{}, True{}, False{}) == True{} : Bool}
+
 law manual_processing_never_answers_a_pending_decision:
   for member: Bool
   for unread: Bool

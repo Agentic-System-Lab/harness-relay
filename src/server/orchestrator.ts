@@ -130,7 +130,7 @@ import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
 import { AdjustmentReviews } from './adjustmentReviews';
-import { needsPlanOpening } from './projectPlan';
+import { editPlannedThread, needsPlanOpening, planEditable, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
 import { cliSkillOptions, isDoctor, leadSkillGroup, skillGroup } from './skillMenu';
@@ -4686,6 +4686,30 @@ export class Orchestrator {
     this.planning.delete(groupId);
     // A delayed dismissal of the already-closed card must leave its completed start receipt intact.
     if (this.store.taskPlan(groupId)) this.store.setTaskPlan(groupId, null);
+  }
+
+  /**
+   * Changes one chat of a proposed plan as the user wrote it (the board's pencil): only the version the user saw,
+   * before any of its chats is reserved (`planEditable()`), checked as `editPlannedThread()` says. The plan gets a
+   * new version, so that a Start from a page that still shows the old one is refused rather than starting it.
+   */
+  editProjectPlan(groupId: string, version: string, index: number, edit: PlannedThreadEdit): void {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    const plan = this.store.storedTaskPlan(groupId);
+    if (!plan || !planEditable(plan, version)) throw new HttpError(409, t().projectPlanChanged);
+    const projectTitles = this.store.taskThreads(groupId).map((thread) => thread.title);
+    const threads = editPlannedThread(plan.threads ?? [], index, edit, projectTitles);
+    if (typeof threads === 'string') {
+      const title = edit.title.replace(/\s+/g, ' ').trim();
+      if (threads === 'titleInPlan') throw new HttpError(409, t().projectPlanTitleInPlan(title));
+      if (threads === 'titleInProject') throw new HttpError(409, t().projectPlanTitleTaken(title));
+      throw new HttpError(400, t().invalidField(threads === 'index' ? 'index' : threads));
+    }
+    if (!Array.isArray(threads)) throw new HttpError(400, t().projectPlanMentionTooLong(threads.tooLong));
+    this.store.setTaskPlan(groupId, { ...plan, threads, version: randomUUID() });
   }
 
   /** The project a chat is in, for the lead's team design (`PlanConversation.project`); undefined outside one. */

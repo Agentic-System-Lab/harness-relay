@@ -49,7 +49,7 @@ import { checkRandomScans } from './scanTrees';
 import { messageTarget, splitTask } from '../src/shared/task';
 import { applyTaskOps, wakesInARow } from '../src/server/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
-import { needsPlanOpening } from '../src/server/projectPlan';
+import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import { adjustmentTarget } from '../src/server/projectAdjustments';
 import { MeetingService } from '../src/server/meetings';
 import { resolveCloudApi, VoiceService } from '../src/server/voice';
@@ -231,6 +231,47 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const made = store.taskThreads(group).find((th) => th.title === 'Receipt test');
         expect(Boolean(made)).toBe(projects.applies_adjustment!(true, true, targetsCurrent));
         if (made) expect(made.dependsOn).toEqual([payment.id]);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks a plan changed by hand against the version the page shows, its state and its reserved chats', async () => {
+    const projects = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      const threads = [{ title: 'Write', purpose: '', message: 'Write the notes' }];
+      for (const currentVersion of [true, false]) {
+        for (const state of ['proposed', 'planning', 'starting', 'failed'] as const) {
+          for (const reserved of [false, true]) {
+            const group = ['plan', currentVersion, state, reserved].join('-');
+            store.createGroup({ id: group, name: group });
+            store.setTaskGroup(group, true, 'Write the notes', 1);
+            const plan = {
+              state,
+              mode: 'review' as const,
+              version: 'v1',
+              at: 1,
+              threads,
+              ...(reserved ? { launch: { ids: ['made'], suggested: false } } : {}),
+            };
+            store.setTaskPlan(group, plan);
+            const version = currentVersion ? 'v1' : 'old';
+            const edits = projects.edits_plan!(currentVersion, state === 'proposed', reserved);
+            expect(planEditable(plan, version)).toBe(edits);
+            const edit = () =>
+              orchestrator.editProjectPlan(group, version, 0, { title: 'Draft', purpose: '', message: 'Draft the notes', dependsOn: [] });
+            if (edits) edit();
+            else expect(edit).toThrow();
+            const kept = store.storedTaskPlan(group)!;
+            expect(kept.threads![0]!.title).toBe(edits ? 'Draft' : 'Write');
+            // Changed, it is another version: a page that saw the old one starts nothing.
+            expect(kept.version !== 'v1').toBe(edits);
+          }
+        }
       }
     } finally {
       db.close();
