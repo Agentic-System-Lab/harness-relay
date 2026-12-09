@@ -1256,7 +1256,8 @@ async function museTurn(o: RunOptions, runDir: string, protectedPaths: readonly 
     const dirs = caps.sessionCapabilities?.additionalDirectories && o.addDirs?.length ? { additionalDirectories: o.addDirs } : {};
     const signIn = (err: unknown): never => {
       const message = err instanceof Error ? err.message : String(err);
-      if (/log ?in to muse|not logged in|authenticat|credential/i.test(message)) throw new AgentRunError(t().museSignIn(message));
+      if (/log ?in to muse|not logged in|authenticat|credential/i.test(message))
+        throw new AgentRunError(t().museSignIn(message), false, undefined, 'auth');
       throw err instanceof AgentRunError ? err : new AgentRunError(message);
     };
     if (o.sessionId) {

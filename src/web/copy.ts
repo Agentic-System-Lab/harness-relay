@@ -279,7 +279,7 @@ export function conversationMarkdown(conv: Conversation, t: Messages): string {
     const body = [
       text,
       m.status === 'error' && m.error ? quote(`⚠ ${m.error.trim()}`) : '',
-      m.status === 'aborted' ? `*${t.transcript.aborted}*` : '',
+      m.status === 'aborted' ? `*${m.interrupted ? t.transcript.interrupted : t.transcript.aborted}*` : '',
     ]
       .filter(Boolean)
       .join('\n\n');

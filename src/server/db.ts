@@ -851,6 +851,11 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE messages ADD COLUMN decisions TEXT;`,
   // 66: the skills an automation sends its message with (`ConversationSchedule.skills`, JSON), picked with `/`.
   `ALTER TABLE schedules ADD COLUMN skills TEXT;`,
+  // 67: where the team's turns stood while a run was under way (`Conversation.resume`, JSON), so that a run Harness
+  // Relay stopping cut off carries on once it starts again; and a reply `aborted` that way, not by the user's Stop
+  // (`ChatMessage.interrupted`).
+  `ALTER TABLE conversations ADD COLUMN resume TEXT;
+  ALTER TABLE messages ADD COLUMN interrupted INTEGER;`,
 ];
 
 /**

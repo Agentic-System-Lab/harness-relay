@@ -29,7 +29,14 @@ import {
   type LimitsSettingsView,
 } from '../src/shared/types';
 import { limitsStore } from '../src/web/limits';
-import { evaluateLimitsDraft, hasSavedLimits, inheritedLimit, limitsDraftFrom, resetAllLimitsPatch } from '../src/web/runtimeLimits';
+import {
+  LIMIT_GROUPS,
+  evaluateLimitsDraft,
+  hasSavedLimits,
+  inheritedLimit,
+  limitsDraftFrom,
+  resetAllLimitsPatch,
+} from '../src/web/runtimeLimits';
 
 const dirs: string[] = [];
 function tempDb() {
@@ -141,7 +148,15 @@ describe('SettingsStore runtime limits', () => {
       expect(settings.setLimits({ maxTeamAgents: 4, maxAutoTeamAgents: 5 })).toEqual({
         error: expect.stringContaining('Auto-team member limit (5)'),
       });
+      expect(settings.setLimits({ turnRetries: 6 })).toEqual({ error: expect.stringContaining('RELAY_TURN_RETRIES') });
+      expect(settings.setLimits({ modelSwitches: -1 })).toEqual({ error: expect.stringContaining('RELAY_MODEL_SWITCHES') });
+      expect(settings.setLimits({ restartResumes: 0.5 })).toEqual({ error: expect.stringContaining('RELAY_RESTART_RESUMES') });
     });
+    // Retries, model switches and restarts carried on may be turned off (0).
+    const off = settings.setLimits({ turnRetries: 0, modelSwitches: 0, restartResumes: 0 }) as LimitsSettingsView;
+    expect(off.effective).toMatchObject({ turnRetries: 0, modelSwitches: 0, restartResumes: 0 });
+    expect(settings.limits()).toMatchObject({ turnRetries: 0, modelSwitches: 0, restartResumes: 0 });
+    settings.setLimits({ turnRetries: null, modelSwitches: null, restartResumes: null });
 
     // Lowering maxTeamAgents alone below default maxAutoTeamAgents (5) is allowed when maxAutoTeamAgents is not saved.
     const lowered = settings.setLimits({ maxTeamAgents: 3 });
@@ -257,6 +272,13 @@ describe('HTTP API /api/settings/limits and live enforcement', () => {
 });
 
 describe('dynamic runtime consumers', () => {
+  it('shows every limit in Settings once, in its group, the recovery ones together', () => {
+    const keys = LIMIT_GROUPS.flatMap((g) => g.keys);
+    expect([...keys].sort()).toEqual([...SERVER_LIMIT_KEYS].sort());
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(LIMIT_GROUPS.find((g) => g.id === 'recovery')!.keys).toEqual(['turnRetries', 'modelSwitches', 'restartResumes']);
+  });
+
   it('caps auto-designed teams at min(maxAutoTeamAgents, maxTeamAgents)', () => {
     const baseCtx: PlannerContext = {
       available: ['claude'],

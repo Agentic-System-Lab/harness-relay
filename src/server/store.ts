@@ -38,6 +38,7 @@ import type {
   ProjectAdjustmentPlan,
   Provider,
   RunPause,
+  RunResume,
   TrackedRun,
   ScheduleHook,
   ScheduleRepeat,
@@ -212,6 +213,7 @@ interface ConversationRow {
   allow_rules: string | null;
   queue: string | null;
   pause: string | null;
+  resume: string | null;
   branch: string | null;
 }
 
@@ -258,6 +260,7 @@ interface MessageRow {
   task_wake: string | null;
   suggested: number | null;
   asked: number | null;
+  interrupted: number | null;
   scheduled: number | null;
   tracked: string | null;
   event: string | null;
@@ -884,6 +887,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...(r.suggested ? { suggested: true, openingSource: r.suggested === 2 ? ('project' as const) : ('exploration' as const) } : {}),
     ...(r.usage_question_id ? { usageQuestionId: r.usage_question_id } : {}),
     asked: r.asked ? true : undefined,
+    ...(r.interrupted ? { interrupted: true } : {}),
     scheduled: r.scheduled ? true : undefined,
     ...(r.event ? { event: r.event } : {}),
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
@@ -1071,6 +1075,12 @@ function pauseOf(json: string | null): Pick<Conversation, 'pause'> {
   return pause ? { pause } : {};
 }
 
+/** Where the team's turns stood when the server stopped (`RunResume`); one that cannot be read is dropped. */
+function resumeOf(json: string | null): Pick<Conversation, 'resume'> {
+  const resume = parseJson<RunResume | null>(json, null);
+  return resume && typeof resume === 'object' && Array.isArray(resume.active) && Array.isArray(resume.rest) ? { resume } : {};
+}
+
 /** Copied messages of a branch and where they were written (`BranchPart`); undefined when unreadable. */
 function partOf(b: Partial<BranchPart> | null | undefined): BranchPart | undefined {
   if (typeof b?.fromId !== 'string' || typeof b.afterId !== 'string') return undefined;
@@ -1231,8 +1241,9 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
+                       interrupted)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1243,7 +1254,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
-   ui_reply = excluded.ui_reply, decisions = excluded.decisions`;
+   ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted`;
 
 const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -1365,7 +1376,8 @@ export class Store {
         `UPDATE message_parts SET tool_status = 'error' WHERE type = 'tool' AND tool_status = 'running'
            AND message_id IN (SELECT id FROM messages WHERE status IN ('streaming', 'aborted'))`,
       ).run();
-      db.prepare("UPDATE messages SET status = 'aborted' WHERE status = 'streaming'").run();
+      // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`Conversation.resume`).
+      db.prepare("UPDATE messages SET status = 'aborted', interrupted = 1 WHERE status = 'streaming'").run();
       // A team checks command it was still running did not finish: the card can be checked again.
       const checking = db.prepare(`SELECT id, checks FROM messages WHERE checks LIKE '%"running"%'`).all() as {
         id: string;
@@ -1703,6 +1715,7 @@ export class Store {
       ...(c.allow_rules ? { allowRules: parseJson(c.allow_rules, []) } : {}),
       ...queueOf(c.queue, messages),
       ...pauseOf(c.pause),
+      ...resumeOf(c.resume),
       ...(schedule ? { schedule } : {}),
       ...branchOf(c.branch),
     };
@@ -1733,8 +1746,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, resume)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -1756,10 +1769,22 @@ export class Store {
         conv.branch ? JSON.stringify(conv.branch) : null,
         s.checks ? JSON.stringify(s.checks) : null,
         s.steer ? 1 : 0,
+        conv.resume ? JSON.stringify(conv.resume) : null,
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
     if (conv.messages.length) this.insertMessages(conv.id, conv, new Set(conv.messages.map((m) => m.id)));
+  }
+
+  /** Where the team's turns stand now (`Conversation.resume`), or none: written alone, before and after each turn. */
+  saveResume(convId: string, resume: RunResume | undefined): void {
+    if (this.deleted.has(convId)) return;
+    this.db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(resume ? JSON.stringify(resume) : null, convId);
+  }
+
+  /** The conversations whose run Harness Relay stopping cut off while the team was taking turns (`Conversation.resume`). */
+  resumable(): string[] {
+    return (this.db.prepare('SELECT id FROM conversations WHERE resume IS NOT NULL').all() as { id: string }[]).map((r) => r.id);
   }
 
   /** Persist title, timestamps, settings, the team, where the team waits for the user's answer, and where a branch's copied messages end. */
@@ -1771,7 +1796,7 @@ export class Store {
         .prepare(
           `UPDATE conversations SET title = ?, updated_at = ?, mode = ?, rounds = ?, max_hops = ?, permission = ?, cwd = ?,
              extra_cwds = ?, auto_team = ?, auto_confirm = ?, lead_review = ?, approvals = ?, allow_rules = ?, pause = ?, branch = ?,
-             checks = ?, steer = ?
+             checks = ?, steer = ?, resume = ?
            WHERE id = ?`,
         )
         .run(
@@ -1792,6 +1817,7 @@ export class Store {
           conv.branch ? JSON.stringify(conv.branch) : null,
           s.checks ? JSON.stringify(s.checks) : null,
           s.steer ? 1 : 0,
+          conv.resume ? JSON.stringify(conv.resume) : null,
           conv.id,
         );
       this.writeAgents(conv);
@@ -2200,6 +2226,7 @@ export class Store {
         m.suggested ? (m.openingSource === 'project' ? 2 : 1) : null,
         m.uiReply ? JSON.stringify(m.uiReply) : null,
         m.decisions?.length ? JSON.stringify(m.decisions) : null,
+        m.interrupted ? 1 : null,
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));

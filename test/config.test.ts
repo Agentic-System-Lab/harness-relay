@@ -19,6 +19,9 @@ describe('server configuration from the environment', () => {
       jobsRunning: 4,
       jobMaxHours: 24,
       jobWakesInARow: 10,
+      turnRetries: 2,
+      modelSwitches: 2,
+      restartResumes: 2,
       voiceModelBaseUrl: undefined,
       voiceEngineBaseUrl: undefined,
       voiceDir: undefined,
@@ -41,6 +44,9 @@ describe('server configuration from the environment', () => {
       RELAY_JOBS_RUNNING: '',
       RELAY_JOB_MAX_HOURS: ' ',
       RELAY_JOB_WAKES_IN_A_ROW: '',
+      RELAY_TURN_RETRIES: ' ',
+      RELAY_MODEL_SWITCHES: '',
+      RELAY_RESTART_RESUMES: ' ',
       RELAY_VOICE_DIR: '  ',
       RELAY_VOICE_MODEL_BASE_URL: '',
       RELAY_RUN_CODE: ' ',
@@ -269,6 +275,25 @@ describe('server configuration from the environment', () => {
       'RELAY_JOBS_PER_CHAT=6 is more than the background jobs this server runs at once (RELAY_JOBS_RUNNING=4): raise that too, or lower it.',
     ]);
     expect(readConfig({ RELAY_JOBS_PER_CHAT: '3', RELAY_JOBS_RUNNING: '2' }).problems).toHaveLength(1);
+  });
+
+  it('reads the automatic retries, model switches and restarts carried on from 0 (off) to 5', () => {
+    const set = readConfig({ RELAY_TURN_RETRIES: '0', RELAY_MODEL_SWITCHES: ' 5 ', RELAY_RESTART_RESUMES: '1' });
+    expect(set.problems).toEqual([]);
+    expect(limitsOf(set.config)).toEqual({ ...DEFAULT_LIMITS, turnRetries: 0, modelSwitches: 5, restartResumes: 1 });
+    for (const [name, value] of [
+      ['RELAY_TURN_RETRIES', '6'],
+      ['RELAY_TURN_RETRIES', '-1'],
+      ['RELAY_MODEL_SWITCHES', 'two'],
+      ['RELAY_RESTART_RESUMES', '1.5'],
+    ] as const) {
+      const { config, problems } = readConfig({ [name]: value });
+      expect(problems, `${name}=${value}`).toEqual([
+        expect.stringMatching(new RegExp(`^${name}=${value.replace('.', '\\.')} is not a whole number from 0 to 5\\.$`)),
+      ]);
+      expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
+    }
+    expect(readEnvLimits({ RELAY_TURN_RETRIES: '0', RELAY_RESTART_RESUMES: '9' })).toEqual({ turnRetries: 0 });
   });
 
   it('reports a value that is not valid, and keeps the default for it', () => {

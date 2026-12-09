@@ -26,6 +26,7 @@ test.describe('limits the environment sets', () => {
       RELAY_JOBS_RUNNING: '3',
       RELAY_JOB_MAX_HOURS: '48',
       RELAY_JOB_WAKES_IN_A_ROW: '5',
+      RELAY_TURN_RETRIES: '1',
     },
   });
 
@@ -40,6 +41,9 @@ test.describe('limits the environment sets', () => {
       jobsRunning: 3,
       jobMaxHours: 48,
       jobWakesInARow: 5,
+      turnRetries: 1,
+      modelSwitches: 2,
+      restartResumes: 2,
     });
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Team settings');
@@ -152,6 +156,9 @@ test.describe('limits the environment sets', () => {
       jobsRunning: 6,
       jobMaxHours: 48,
       jobWakesInARow: 5,
+      turnRetries: 1,
+      modelSwitches: 2,
+      restartResumes: 2,
     });
 
     // Live effect: a 3-member preset is now accepted immediately without restarting the server.
@@ -195,6 +202,9 @@ test.describe('limits the environment sets', () => {
       jobsRunning: 3,
       jobMaxHours: 48,
       jobWakesInARow: 5,
+      turnRetries: 1,
+      modelSwitches: 2,
+      restartResumes: 2,
     });
   });
 });

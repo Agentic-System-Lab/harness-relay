@@ -42,6 +42,9 @@ import type {
   ScheduleProposalStatus,
   LeadAgentSettings,
   RunPause,
+  RunResume,
+  RunErrorKind,
+  ProviderModels,
   TrackedRun,
   TeamPreset,
   TeamRevision,
@@ -94,6 +97,7 @@ import {
   cwdsOf,
   isEndpointCli,
   isOpenProvider,
+  parseBackendModel,
   pendingPlan,
   permissionAbove,
   planSavable,
@@ -224,6 +228,21 @@ import {
 } from './prompt';
 import { endpointModel } from './backends';
 import { checkModel } from './modelCheck';
+import {
+  COOLDOWN_MS,
+  RETRIED_KINDS,
+  SWITCHED_KINDS,
+  assignmentKey as recoveryKey,
+  classifyRunError,
+  effectiveAssignment,
+  fallbackChoices,
+  freshSessionRetry,
+  recoveryStep,
+  resumesAfterRestart,
+  retryDelayMs as turnRetryDelayMs,
+  type AccountModels,
+  type Assignment,
+} from './turnRecovery';
 import { REVIEWER_BRIEFING, REVIEW_SCHEMA, buildReviewPrompt, hasNewReplies, parseReviewReply, reviewMaterial } from './reviewer';
 import {
   decideApproval,
@@ -476,6 +495,19 @@ function folderLabels(roots: string[]): Map<string, string> {
   return labels;
 }
 
+/** A member's turn moved to another account of its CLI (`Orchestrator.movedAway`). */
+interface Away {
+  provider: Provider;
+  /** The member's own model and effort as it is set: a change to either ends the move. */
+  member: { model?: string; effort?: string };
+  /** The member's own account and the model of it that failed (named, `effectiveAssignment()`): passed over. */
+  from: Assignment;
+  /** Where the turn went on, and with what effort. */
+  to: Assignment;
+  effort?: string;
+  kind: RunErrorKind;
+}
+
 interface Run {
   followUp?: string; // Excerpt of the source reply; empty when resuming a directed exchange.
   /** A skill the user picked (`/name`): its member alone, one turn, no relay handoff; kept through a pause. */
@@ -550,6 +582,12 @@ interface Run {
   steers?: Map<string, TurnSteer>;
   /** The members of the parallel round under way: a message is steered into all of them, or none. */
   round?: string[];
+  /**
+   * This run carries on one that Harness Relay stopping cut off (`RunResume`): how many times in a row it did, and
+   * the members cut off then, each told so on its next turn (`TurnInfo.cutOff`).
+   */
+  resumes?: number;
+  cutOff?: Set<string>;
   /** Meeting notes prompt cursor per agent during this run (so every speaker sees the run's delta once). */
   meetingPromptedBy?: Map<string, number>;
   /** Highest meeting segment seq delivered to at least one speaker in this run (committed at run end). */
@@ -564,6 +602,8 @@ interface TurnSteer {
 }
 
 interface StartOptions {
+  /** Carry on a run Harness Relay stopping cut off: where its turns stood, and who speaks now (`resumeInterrupted()`). */
+  restart?: { record: RunResume; schedule: Schedule; cutOff: string[] };
   openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
   /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
@@ -878,6 +918,28 @@ export interface PlannerSource {
    * since), never again in the background. For the `/` menu and the doctor's report.
    */
   native?(p: Provider, cwd: string, account?: string, addDirs?: readonly string[]): Promise<NativeProbe>;
+  /**
+   * The models one account of a CLI runs (its catalog, as its model picker shows it), and the accounts of a CLI
+   * that are signed in: where a member's turn may move when its model keeps failing (`fallbackChoices()`).
+   */
+  models?(p: Provider, account: string): Promise<ProviderModels>;
+  accounts?(p: Provider): Promise<string[]>;
+}
+
+/** Waits `ms`, or fails as a stopped turn does once `signal` aborts (the user's Stop, the server stopping). */
+function waitOrStop(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new AgentRunError(t().stopped, true));
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new AgentRunError(t().stopped, true));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function textOf(m: ChatMessage): string {
@@ -1305,6 +1367,20 @@ interface Schedule {
 export class Orchestrator {
   private runs = new Map<string, Run>();
   /**
+   * The models (on an account) a member's turn gave up on lately, by `recoveryKey()`: the next turns pass them over
+   * until `until` (`COOLDOWN_MS`), moving to another at once rather than failing on them again. In memory only.
+   */
+  private passedOver = new Map<string, { until: number; kind: RunErrorKind }>();
+  /**
+   * A member's turn moved to another account of its CLI (`moveTo`), by conversation and member: its next turns start
+   * there while its own account's model is passed over, in the session they have there, rather than a fresh one each.
+   */
+  private movedAway = new Map<string, Away>();
+  /** The conversations whose run `stopAll()` stopped: marked clean once their CLIs are gone (`stoppedCleanly()`). */
+  private stoppedRuns = new Set<string>();
+  /** How long before a failed turn's retry `n` (`retryDelayMs()`); the tests shorten it. */
+  retryWaitMs: (n: number) => number = turnRetryDelayMs;
+  /**
    * Conversations between a request's check and its effect: a run being set up, a result being
    * applied, settings being changed. Nothing else may start on them meanwhile.
    */
@@ -1588,6 +1664,22 @@ export class Orchestrator {
     );
   }
 
+  /**
+   * Shutting down, once every CLI process is gone (`killAll()`): a run whose team was taking turns carries on once the
+   * server starts again, its members resuming their sessions (`RunResume.clean`), as no CLI of theirs is left running.
+   * A server that never gets this far leaves them unmarked, and the next start gives them fresh sessions.
+   */
+  stoppedCleanly(): void {
+    for (const id of this.stoppedRuns) {
+      const conv = this.store.get(id);
+      if (conv?.resume && !conv.resume.clean) {
+        conv.resume = { ...conv.resume, clean: true };
+        this.store.saveResume(id, conv.resume);
+      }
+    }
+    this.stoppedRuns.clear();
+  }
+
   /** Running, or reserved by a request that will change it. */
   private isBusy(id: string): boolean {
     // A fixed command, or an interactive command in the working directory, holding the folder (`folderHolds`):
@@ -1657,6 +1749,8 @@ export class Orchestrator {
       }
       await this.grouper.cancel(convId);
       this.told.delete(convId);
+      // Where its members' turns went on meanwhile (`movedAway`), by conversation and member.
+      for (const key of this.movedAway.keys()) if ((JSON.parse(key) as string[])[0] === convId) this.movedAway.delete(key);
       // Stop every one first, then wait: one slow to end must not keep the others going.
       const revisions = [...(this.revisions.get(convId) ?? [])];
       for (const r of revisions) r.abort.abort();
@@ -6138,7 +6232,7 @@ export class Orchestrator {
     const convId = conv.id;
     // A run that designs the team writes nothing (the lead agent is read-only and nobody else
     // speaks), so it locks nothing.
-    let planning = Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts));
+    let planning = !opts.restart && (Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts)));
     // Reserved until the run is registered, so a settings change or an apply cannot slip in while the
     // workspace (or the optional keep-team gate) is prepared, and a delete waits for it; a message sent
     // meanwhile waits in the queue.
@@ -6285,12 +6379,13 @@ export class Orchestrator {
       const pausedFollowUp = conv.pause?.followUp;
       const pausedDirect = conv.pause?.direct;
       const resumed = this.takePause(conv, posted, only, planning, opts.answers);
-      resume = resumed?.schedule;
+      resume = resumed?.schedule ?? opts.restart?.schedule;
+      const restarted = opts.restart?.record;
       const pausedChecks = resumed ? this.pendingPauseChecks(conv) : undefined;
       tracking = opts.tracking ?? this.carriedTracking(conv, posted, opts, pausedTracked, planning);
       run = {
-        followUp: opts.followUp?.text.slice(0, 600) ?? (resume && pausedFollowUp ? '' : undefined),
-        ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) ? { direct: true as const } : {}),
+        followUp: opts.followUp?.text.slice(0, 600) ?? ((resume && pausedFollowUp) || restarted?.followUp ? '' : undefined),
+        ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) || restarted?.direct ? { direct: true as const } : {}),
         usageQuestionId: opts.usageQuestionId ?? (resumed || opts.autoFix ? previousQuestion : posted[0]?.id) ?? previousQuestion,
         abort: new AbortController(),
         active: new Set(),
@@ -6317,6 +6412,18 @@ export class Orchestrator {
         ...(opts.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(opts.fixChecks ? { fixChecks: opts.fixChecks } : {}),
         ...(opts.autoFix ? { autoFix: opts.autoFix } : {}),
+        // Carrying on a run a stop cut off: what it could do and whom it was for, as it was, and one more restart.
+        ...(restarted
+          ? {
+              ...(restarted.refuseApprovals ? { refuseApprovals: true } : {}),
+              ...(restarted.unattended ? { unattended: restarted.unattended } : {}),
+              ...(restarted.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
+              ...(restarted.fixChecks ? { fixChecks: restarted.fixChecks } : {}),
+              ...(restarted.autoFix ? { autoFix: restarted.autoFix } : {}),
+              resumes: restarted.resumes + 1,
+              cutOff: new Set(opts.restart!.cutOff),
+            }
+          : {}),
         done: Promise.resolve(),
       };
       this.runs.set(convId, run);
@@ -6360,6 +6467,8 @@ export class Orchestrator {
         } catch (err) {
           console.error('[orchestrator] could not save the end of a run:', err);
         } finally {
+          // Kept only when the server stopping ended the run: it carries on once the server starts again.
+          if (!this.closing) this.clearCheckpoint(conv);
           if (run.lockRoots) this.unlockDirs(run.lockRoots, conv.id);
           this.runs.delete(convId);
           this.designing.delete(convId);
@@ -6535,6 +6644,7 @@ export class Orchestrator {
   /** Shutting down: stop every run, and refuse new runs, applies and settings changes. */
   stopAll(): void {
     this.closing = true;
+    for (const id of this.runs.keys()) this.stoppedRuns.add(id);
     for (const r of this.runs.values()) r.abort.abort();
     for (const c of this.checking.values()) c.abort();
     for (const set of this.revisions.values()) for (const r of set) r.abort.abort();
@@ -8932,6 +9042,9 @@ export class Orchestrator {
     this.assignSkillsFor(conv, run);
     await this.startChecks(conv, run);
     await this.teamTurns(conv, posted, run, only, resume);
+    // The turns are over (or stopped, or waiting for the user's answer): nothing to carry on after a restart, unless
+    // the server stopping cut them off.
+    if (!this.closing) this.clearCheckpoint(conv);
     // Before the review, and while the folders are still locked: the review reads the result too.
     await this.finishChecks(conv, run);
     if (!this.reviewsNow(conv, run)) return;
@@ -9019,6 +9132,18 @@ export class Orchestrator {
           break;
         }
         const { agent, handedBy } = queue.shift()!;
+        const relayStand = (active: { agent: AgentConfig; handedBy?: string }[], left: number) => ({
+          mode,
+          active: active.map((q) => q.agent.id),
+          ...(active[0]?.handedBy ? { handedBy: { [active[0].agent.id]: active[0].handedBy } } : {}),
+          rest: queue.map((q) => ({ agentId: q.agent.id, ...(q.handedBy ? { handedBy: q.handedBy } : {}) })),
+          participants: [],
+          round: 1,
+          rounds: 1,
+          hopsLeft: left,
+        });
+        // Where the relay stands, its handoff for this turn still to make, should Harness Relay stop meanwhile.
+        this.checkpoint(conv, run, relayStand([{ agent, handedBy }], hopsLeft));
         hopsLeft--;
         this.deliverBefore(conv, run, [agent]);
         const msg = await this.turn(conv, agent, run, { mode, round: 1, rounds: 1, handedBy, hopsLeft, answered: answered(agent) });
@@ -9028,6 +9153,8 @@ export class Orchestrator {
             if (!queue.some((q) => q.agent.id === next.id)) queue.push({ agent: next, handedBy: agent.name });
           }
         }
+        // Its turn over, with the teammates it handed to: a stop now loses neither.
+        this.checkpoint(conv, run, relayStand([], hopsLeft));
         // A reply that asks the user (a question, steps, a secret) and hands off too: the teammates it
         // named wait with the rest of the queue, and speak once it has had the user's answer.
         if (msg.asked) {
@@ -9089,6 +9216,7 @@ export class Orchestrator {
         if (!speakers.length) continue; // the user let the team go on without answering
         // The round's turns run side by side: they all see what was sent before it starts.
         this.deliverBefore(conv, run, speakers);
+        this.checkpoint(conv, run, { mode, active: ids(speakers), rest: [], participants: ids(s.participants), round, rounds: s.rounds });
         // A message steered into the round goes into all of its turns, or into none (`steerTargets`).
         run.round = ids(speakers);
         // Every turn settles before the run can end, even when one of them fails.
@@ -9106,6 +9234,14 @@ export class Orchestrator {
       } else {
         for (const [i, a] of speakers.entries()) {
           if (aborted()) break;
+          this.checkpoint(conv, run, {
+            mode,
+            active: [a.id],
+            rest: speakers.slice(i + 1).map((r) => ({ agentId: r.id })),
+            participants: ids(s.participants),
+            round,
+            rounds: s.rounds,
+          });
           this.deliverBefore(conv, run, [a]);
           const msg = await this.turn(conv, a, run, info(a));
           await run.checks?.checkpoint(a.name);
@@ -9161,6 +9297,202 @@ export class Orchestrator {
       hopsLeft: relay && !only ? relayHops(conv.settings.maxHops, first, skilled) : conv.settings.maxHops,
       answering: new Set(),
     };
+  }
+
+  /**
+   * Where the team's turns stand now (`RunResume`), with what the run may do and how many restarts it carried on
+   * already: written before each turn (and after a relay turn, with its handoffs), so that Harness Relay stopping
+   * cuts nothing off for good. None for a run that tracks a goal (its schedule tries it again by itself, `recover()`),
+   * nor once the server is stopping (what it stood at then is what carries on).
+   */
+  private checkpoint(
+    conv: Conversation,
+    run: Run,
+    at: Pick<RunResume, 'mode' | 'active' | 'rest' | 'handedBy' | 'participants' | 'round' | 'rounds' | 'hopsLeft'>,
+  ): void {
+    if (run.tracking || run.designs || this.closing) return;
+    conv.resume = {
+      ...at,
+      ...(run.followUp !== undefined ? { followUp: true } : {}),
+      ...(run.direct ? { direct: true } : {}),
+      ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+      ...(run.unattended ? { unattended: run.unattended } : {}),
+      ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
+      ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
+      ...(run.autoFix ? { autoFix: run.autoFix } : {}),
+      resumes: run.resumes ?? 0,
+      lang: currentLang(),
+      at: Date.now(),
+    };
+    this.store.saveResume(conv.id, conv.resume);
+  }
+
+  private clearCheckpoint(conv: Conversation): void {
+    if (!conv.resume) return;
+    conv.resume = undefined;
+    this.store.saveResume(conv.id, undefined);
+  }
+
+  /**
+   * Who speaks when a run a stop cut off carries on: the members it cut off first (not one that finished its turn
+   * since the record was written, nor one whose turn failed: as without the stop), then those still to speak, in the
+   * round it stood at; later rounds with its participants. None when nobody is left. `cutOff`: the members whose turn
+   * the stop cut off, each told so on its next turn (never one that had finished it).
+   */
+  private restartSchedule(conv: Conversation, r: RunResume): { schedule: Schedule; cutOff: string[] } | undefined {
+    const byId = (id: string) => this.agentById(conv, id);
+    const answered = (id: string) =>
+      conv.messages.some((m) => m.author.kind === 'agent' && m.author.agentId === id && m.createdAt >= r.at && m.status !== 'aborted');
+    const cutOff = r.active.filter((id) => !answered(id) && byId(id));
+    const first = [...cutOff.map((agentId) => ({ agentId, handedBy: r.handedBy?.[agentId] })), ...r.rest].flatMap((f) => {
+      const agent = byId(f.agentId);
+      return agent ? [{ agent, ...(f.handedBy ? { handedBy: f.handedBy } : {}) }] : [];
+    });
+    if (!first.length && (r.mode === 'relay' || r.round >= r.rounds)) return undefined;
+    const participants = r.participants.flatMap((id) => byId(id) ?? []);
+    return {
+      schedule: {
+        participants: participants.length ? participants : conv.agents,
+        round: r.round,
+        rounds: r.rounds,
+        first,
+        hopsLeft: r.hopsLeft ?? conv.settings.maxHops,
+        answering: new Set(),
+      },
+      cutOff,
+    };
+  }
+
+  /**
+   * At startup: carry on the runs Harness Relay stopping cut off while their teams were taking turns (`RunResume`),
+   * while `restartResumes` allows (counted before each starts, so a stop meanwhile counts too); else a note says to
+   * Continue. The members cut off speak again first, in their sessions after a shutdown (no CLI of theirs is left
+   * running) and in fresh ones, with the whole history, after a crash (one may be), then those still to speak.
+   */
+  async resumeInterrupted(): Promise<void> {
+    for (const id of this.store.resumable()) {
+      const record = this.store.get(id)?.resume;
+      if (record) await withLang(record.lang === 'en' ? 'en' : 'zh-TW', () => this.resumeOne(id));
+    }
+  }
+
+  /** Carries one run on after a restart, in the language it was asked in (`resumeInterrupted()`). */
+  private async resumeOne(id: string): Promise<void> {
+    // Harness Relay stopping again: the record stays, uncounted, for the next start.
+    if (this.closing) return;
+    const conv = this.store.get(id);
+    const record = conv?.resume;
+    if (!conv || !record) return;
+    // A run started meanwhile (the user's message, an automation): it is the conversation's now, and its own
+    // checkpoints replace this one, which its end clears.
+    if (this.runs.has(id)) return;
+    // Taken for something else meanwhile (a request about to change it, a command holding its folder): the user moved
+    // on, so the run is not carried on, now or at a later start; a run that request starts keeps its own record.
+    if (this.isBusy(id)) {
+      this.clearCheckpoint(conv);
+      return;
+    }
+    const limit = this.settings.limits().restartResumes;
+    const restart = this.restartSchedule(conv, record);
+    // Nobody left to speak, or a member asked the user meanwhile (the answer goes on from there): nothing to carry on.
+    if (!restart || conv.pause || record.mode !== conv.settings.mode) {
+      this.clearCheckpoint(conv);
+      return;
+    }
+    const { schedule, cutOff } = restart;
+    if (!resumesAfterRestart(record.resumes, limit)) {
+      this.clearCheckpoint(conv);
+      this.systemNote(conv, t().notResumedAfterRestart(limit && record.resumes >= limit ? limit : 0));
+      return;
+    }
+    if (!record.clean) {
+      for (const agentId of cutOff) {
+        const state = conv.agentState[agentId];
+        if (!state?.sessionId) continue;
+        state.sessionId = undefined;
+        state.seen = [];
+        this.store.saveAgentState(conv.id, agentId, state);
+      }
+    }
+    conv.resume = { ...record, resumes: record.resumes + 1 };
+    this.store.saveResume(id, conv.resume);
+    this.systemNote(conv, t().resumedAfterRestart(schedule.first.map((f) => `@${f.agent.name}`)));
+    try {
+      await this.start(conv, '', { restart: { record, schedule, cutOff } });
+    } catch (err) {
+      // Harness Relay stopping again: the record stays (counted), for the next start.
+      if (this.closing) return;
+      this.clearCheckpoint(conv);
+      console.warn('[orchestrator] could not carry on a run after a restart:', (err as Error).message);
+      this.systemNote(conv, t().runFailed((err as Error).message));
+    }
+  }
+
+  /** The models an account of a CLI runs, as its picker lists them; none when they cannot be had. */
+  private async catalogOf(p: Provider, account: string): Promise<ProviderModels | undefined> {
+    try {
+      return await this.planner.models?.(p, account);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * A CLI's accounts a turn may move to and between models on (`movableAccounts()`), the default one first; none when
+   * that cannot be told, as any of them might be billed by use: the turn is then only tried again.
+   */
+  private async accountsOf(p: Provider): Promise<string[]> {
+    try {
+      if (this.planner.accounts) return await this.planner.accounts(p);
+    } catch {
+      // Below: none.
+    }
+    return [];
+  }
+
+  /**
+   * Where a model runs: the user's own endpoint (Claude Code, Codex, Grok), an open agent's backend, or '' for the CLI's
+   * own service. A turn never moves to a model that runs elsewhere (`fallbackChoices()`): its prompt stays where it was.
+   */
+  private placeOf(p: Provider, model: string | undefined): string {
+    if (isEndpointCli(p)) return endpointModel(this.settings.backendsFor(p), model)?.endpoint.id ?? '';
+    if (isOpenProvider(p)) return (model && parseBackendModel(model)?.backend) || '';
+    return '';
+  }
+
+  /** A turn gave up on this model (on this account): the next turns pass it over for a while. */
+  private passOver(p: Provider, a: Assignment, kind: RunErrorKind): void {
+    this.passedOver.set(recoveryKey(p, a), { until: this.clock() + COOLDOWN_MS, kind });
+  }
+
+  /**
+   * Where a member's turn starts that moved to another account a moment ago (`movedAway`): there, while moves are on,
+   * its CLI, own account, model and effort are the same (the user changing them ends it) and that account's model is
+   * still passed over; else at home, forgotten.
+   */
+  private awayFrom(convId: string, agent: AgentConfig, ownAccount: string): Away | undefined {
+    const key = JSON.stringify([convId, agent.id]);
+    const away = this.movedAway.get(key);
+    if (!away) return undefined;
+    const cooling = this.passedOver.get(recoveryKey(away.provider, away.from));
+    if (
+      away.provider === agent.provider &&
+      away.from.account === ownAccount &&
+      (away.member.model ?? '') === (agent.model ?? '') &&
+      (away.member.effort ?? '') === (agent.effort ?? '') &&
+      this.settings.limits().modelSwitches > 0 &&
+      cooling &&
+      cooling.until > this.clock()
+    )
+      return away;
+    this.movedAway.delete(key);
+    return undefined;
+  }
+
+  private passedOverKeys(): string[] {
+    const now = this.clock();
+    for (const [key, v] of this.passedOver) if (v.until <= now) this.passedOver.delete(key);
+    return [...this.passedOver.keys()];
   }
 
   /** An agent asked the user something: the run stops here, and the team waits for the answer. */
@@ -9247,11 +9579,17 @@ export class Orchestrator {
   private async turn(conv: Conversation, agent: AgentConfig, run: Run, info: TurnInfo): Promise<ChatMessage> {
     info.followUp = run.followUp;
     if (run.direct) info.direct = true;
+    // Harness Relay stopping cut its last turn off: it carries on, told so once.
+    if (run.cutOff?.delete(agent.id)) info.cutOff = true;
     const state: AgentSessionState = (conv.agentState[agent.id] ??= { seen: [] });
     const lastProvider = state.provider;
     // The account it runs as: one that was removed is the default account. A session is kept in its
-    // CLI's home, which is the account's, so another CLI or another account starts a new one.
-    const account = this.settings.resolveAccount(agent.provider, agent.account);
+    // CLI's home, which is the account's, so another CLI or another account starts a new one. Another account
+    // of its CLI may take over the turn when this one's model keeps failing (`moveTo`), and the next turns stay
+    // there while its own is passed over (`awayFrom()`), in the session they have there.
+    const ownAccount = this.settings.resolveAccount(agent.provider, agent.account);
+    const away = this.awayFrom(conv.id, agent, ownAccount);
+    let account = away?.to.account ?? ownAccount;
     if (state.provider && (state.provider !== agent.provider || (state.account ?? '') !== account)) {
       state.sessionId = undefined;
       state.seen = [];
@@ -9469,6 +9807,19 @@ export class Orchestrator {
     let readRoot: string | undefined;
     /** The session was rolled back to the one before this turn (a fresh retry failed too). */
     let keptOldSession = false;
+    /**
+     * The model and effort this turn runs on: the member's own, until its model keeps failing and the turn moves to
+     * another (`moveTo`); `ranModel` the one its latest attempt ran (the effective one, the CLI's default named).
+     */
+    let modelChoice = away ? away.to.model : agent.model;
+    let effortChoice = away ? away.effort : agent.effort;
+    let ranModel: string | undefined;
+    /** What the failed attempt had been delivered (`state.seen` before its roll-back): kept when the next carries on. */
+    let deliveredSeen = state.seen;
+    /** Every model (on an account) this turn ran on: never moved back to. */
+    const triedAssignments = new Set<string>();
+    /** Harness Relay's own notes about trying the turn again or moving it, kept through a fresh attempt. */
+    const recoveryNotes: MessagePart[] = [];
     /** Messages the user sent into this attempt's running turn (steering): seen once the turn ends well. */
     let steered: string[] = [];
     /** How the turn ended, for a message its CLI took as it was ending (`took` comes after it then). */
@@ -9727,11 +10078,12 @@ export class Orchestrator {
     let spent: ReportedUsage = {};
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
-    const attempt = async (fresh: boolean, repair?: string): Promise<void> => {
+    // `recovery`: an attempt after one that failed (`turn()`'s loop), told it carries on or is sent again.
+    const attempt = async (fresh: boolean, repair?: string, recovery?: Pick<TurnInfo, 'carryOn' | 'resent'>): Promise<void> => {
       if (fresh) {
         state.sessionId = undefined;
         state.seen = [];
-        msg.parts = [];
+        msg.parts = [...recoveryNotes];
         textOpen = false;
         this.hub.emit(conv.id, { type: 'message', message: msg });
       }
@@ -9790,6 +10142,7 @@ export class Orchestrator {
           !state.sessionId,
           {
             ...info,
+            ...recovery,
             notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
             ...(handoffs ? { handoffs: handoffs.text } : {}),
             ...(scheduled ? { schedule: scheduled.text } : {}),
@@ -9823,14 +10176,19 @@ export class Orchestrator {
       // signed in themselves get an access token each, good for a while yet; one whose sign-in needs
       // renewing is left out, with a note the agent (its briefing) and the user (the reply) see.
       const tools = await this.settings.mcpOAuth.forTurn(this.settings.tools.forAgent(agent));
-      if (tools.leftOut?.length && repair === undefined) {
-        for (const l of tools.leftOut) msg.parts.push({ type: 'notice', text: l.note });
+      /** Said in the reply by an attempt before this one, which failed: not said again (this attempt's own may repeat). */
+      const earlier = new Set(msg.parts.flatMap((p) => (p.type === 'notice' ? [p.text] : [])));
+      const told = (text: string) => earlier.has(text);
+      const leftOut = repair === undefined ? (tools.leftOut ?? []).filter((l) => !told(l.note)) : [];
+      if (leftOut.length) {
+        for (const l of leftOut) msg.parts.push({ type: 'notice', text: l.note });
         this.hub.emit(conv.id, { type: 'message', message: msg });
         this.store.saveMessage(conv.id, msg, true);
       }
       // The team's hooks, for a CLI whose adapter can run them around its calls; a member on another is
       // told about in the reply, as its calls go without them.
       const notice = (text: string) => {
+        if (told(text)) return;
         textOpen = false;
         msg.parts.push({ type: 'notice', text });
         this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -9840,7 +10198,9 @@ export class Orchestrator {
       const { nativeOff, nativeItems, nativeOn } = this.settings.runNative(agent.provider, account, conv.settings.permission);
       const freshState = emptyState;
       emptyState = false;
-      const model = await this.modelFor(agent.provider, agent.model, account);
+      const model = await this.modelFor(agent.provider, modelChoice, account);
+      ranModel = model;
+      triedAssignments.add(recoveryKey(agent.provider, { account, model }));
       // The member's own limit, the one its CLI has.
       const limits = agentLimitsFor(agent.provider, agent.limits);
       // The other chats' folders in projects, and the project's secret files, kept from it (below full access).
@@ -10007,7 +10367,7 @@ export class Orchestrator {
           stateKey: stateKeys.member(conv.id, agent.id),
           freshState,
           model,
-          effort: agent.effort?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined,
+          effort: effortChoice?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined,
           ...(limits ? { limits } : {}),
           signal: run.abort.signal,
           onEvent,
@@ -10034,7 +10394,10 @@ export class Orchestrator {
         if (result.sessionId) state.sessionId = result.sessionId;
       } catch (err) {
         if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
+        deliveredSeen = state.seen;
         state.seen = seenBefore; // not delivered; offer it again next turn
+        // What its CLI asked and no longer waits for (the CLI is gone): expired now, not when the turn ends.
+        for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });
         throw err;
       } finally {
         turnEnd.abort();
@@ -10045,28 +10408,200 @@ export class Orchestrator {
       }
     };
 
+    /** Harness Relay's own note in the reply about trying it again or moving it: kept through a fresh attempt. */
+    const recoveryNotice = (text: string) => {
+      const part: MessagePart = { type: 'notice', text };
+      recoveryNotes.push(part);
+      textOpen = false;
+      msg.parts.push(part);
+      this.hub.emit(conv.id, { type: 'message', message: msg });
+      this.store.saveMessage(conv.id, msg, true);
+    };
+    /** One account's models as a move reads them (`fallbackChoices()`); none when they cannot be had. */
+    const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
+      catalog ? { ids: catalog.models.map((m) => m.id), defaultModel: catalog.defaultModel } : undefined;
+    /** What ran, its model named when the member left it on the default (`effectiveAssignment()`), and its catalog. */
+    const effectiveOf = async (a: Assignment) => {
+      const catalog = await this.catalogOf(agent.provider, a.account);
+      return { current: effectiveAssignment(a, modelsOf(catalog)), catalog };
+    };
+    /** Where the turn may move from `current` for a failure of this kind, in order (`fallbackChoices()`). */
+    const fallbacksFor = async (kind: RunErrorKind, current: Assignment, catalog: ProviderModels | undefined) =>
+      fallbackChoices({
+        provider: agent.provider,
+        kind,
+        current,
+        accounts: await this.accountsOf(agent.provider),
+        models: (a) => (a === current.account ? modelsOf(catalog) : undefined),
+        placeOf: (m) => this.placeOf(agent.provider, m),
+        passedOver: new Set([...triedAssignments, ...this.passedOverKeys()]),
+      });
+    /** The member's own account and model, as the move away from it named them: what its next turns come back to. */
+    let ownModel: Assignment | undefined = away?.from;
+    /** A retry failed in the session the turn runs in now (a new one, after a move to another account or a fresh one, has none). */
+    let sessionRetried = false;
+    /**
+     * The turn goes on with another model, or the same on another account: a session is kept in the account's home,
+     * so another account starts a new one (the whole history from Harness Relay's own record). An effort the new
+     * model does not take becomes the account's default. Off its own account, the member's next turns start where
+     * it went while its own model is passed over (`awayFrom()`), in the session they have there.
+     */
+    const moveTo = async (from: Assignment, next: Assignment, catalog: ProviderModels | undefined, kind: RunErrorKind) => {
+      if (next.account !== account) {
+        account = next.account;
+        sessionRetried = false;
+        state.sessionId = undefined;
+        state.seen = [];
+        if (account) state.account = account;
+        else delete state.account;
+        this.store.saveAgentState(conv.id, agent.id, state);
+      }
+      modelChoice = next.model;
+      const nextCatalog = next.account === from.account ? catalog : await this.catalogOf(agent.provider, next.account);
+      const efforts = nextCatalog?.models.find((m) => m.id === next.model)?.efforts ?? nextCatalog?.efforts ?? [];
+      if (effortChoice && efforts.length && !efforts.includes(effortChoice)) effortChoice = undefined;
+      if (from.account === ownAccount) ownModel ??= from;
+      const key = JSON.stringify([conv.id, agent.id]);
+      if (next.account === ownAccount || !ownModel) this.movedAway.delete(key);
+      else
+        this.movedAway.set(key, {
+          provider: agent.provider,
+          member: { model: agent.model, effort: agent.effort },
+          from: ownModel,
+          to: next,
+          ...(effortChoice ? { effort: effortChoice } : {}),
+          kind,
+        });
+    };
+    const named = (a: Assignment, withAccount: boolean) =>
+      t().assignment(
+        a.model || t().defaultModelLabel,
+        withAccount ? this.settings.accountLabel(agent.provider, a.account) || t().defaultAccountLabel : undefined,
+      );
+
     const started = Date.now();
     try {
       if (setupError) throw setupError;
-      const hadSession = Boolean(state.sessionId);
-      try {
-        await attempt(false);
-      } catch (err) {
-        // A stale or missing CLI session (e.g. the working directory changed): start over with full history.
-        const aborted = err instanceof AgentRunError && err.aborted;
-        if (!hadSession || aborted || agentSaid(msg)) throw err;
-        console.warn(`[orchestrator] resume failed for @${agent.name}, retrying fresh:`, (err as Error).message);
-        const kept = { sessionId: state.sessionId, seen: state.seen };
-        try {
-          await attempt(true);
-        } catch (freshErr) {
-          // The fresh session failed too before saying anything (rate limit, sign-in, network…): the
-          // problem was not the session, so keep it for the next turn.
-          if (!agentSaid(msg)) {
-            Object.assign(state, kept);
-            keptOldSession = true;
+      const limits = this.settings.limits();
+      let retries = 0;
+      let switches = 0;
+      if (limits.modelSwitches > 0) {
+        // Moved off its own account a moment ago: it starts where it went, which counts as a move, and says so.
+        if (away) {
+          switches++;
+          recoveryNotice(t().turnPassedOver(t().runErrorKinds[away.kind], named(away.from, true), named(away.to, true)));
+        }
+        // A model this member's turns gave up on a moment ago (`passedOver`): moved from at once, which counts as a move.
+        const { current, catalog } = await effectiveOf({ account, model: await this.modelFor(agent.provider, modelChoice, account) });
+        const cooling = this.passedOver.get(recoveryKey(agent.provider, current));
+        if (cooling && cooling.until > this.clock() && switches < limits.modelSwitches) {
+          const choices = await fallbacksFor(cooling.kind, current, catalog);
+          if (choices[0]) {
+            switches++;
+            const withAccount = choices[0].account !== account;
+            recoveryNotice(
+              t().turnPassedOver(t().runErrorKinds[cooling.kind], named(current, withAccount), named(choices[0], withAccount)),
+            );
+            await moveTo(current, choices[0], catalog, cooling.kind);
           }
-          throw freshErr;
+        }
+      }
+      /**
+       * The session a fresh attempt replaced, while it said nothing, and the account it is in: kept for the next turn
+       * if the turn fails there.
+       */
+      let kept: (Pick<AgentSessionState, 'sessionId' | 'seen'> & { account: string }) | undefined;
+      const giveUp = (err: unknown): never => {
+        // The fresh session failed too before saying anything (rate limit, sign-in, network…): the
+        // problem was not the session, so keep it for the next turn (never in another account's home).
+        if (kept && kept.account === account && !agentSaid(msg)) {
+          Object.assign(state, { sessionId: kept.sessionId, seen: kept.seen });
+          keptOldSession = true;
+        }
+        throw err;
+      };
+      let fresh = false;
+      let recovery: Pick<TurnInfo, 'carryOn' | 'resent'> | undefined;
+      for (;;) {
+        // It resumed a session of an earlier turn, with what it had not been given yet (not carrying on in this one).
+        const resumed = Boolean(state.sessionId) && !fresh && !recovery?.carryOn;
+        try {
+          await attempt(fresh, undefined, recovery);
+          break;
+        } catch (err) {
+          if ((err instanceof AgentRunError && err.aborted) || run.abort.signal.aborted) throw err;
+          const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
+          const said = agentSaid(msg);
+          // A stale or missing CLI session (e.g. the working directory changed): start over with full history, once.
+          if (freshSessionRetry(kind, resumed, said, Boolean(kept))) {
+            console.warn(`[orchestrator] resume failed for @${agent.name}, retrying fresh:`, (err as Error).message);
+            kept = { sessionId: state.sessionId, seen: state.seen, account };
+            fresh = true;
+            sessionRetried = false;
+            recovery = undefined;
+            continue;
+          }
+          fresh = false;
+          recovery = undefined;
+          // The model's connection, the service or a limit: tried again on the same model, or moved to another
+          // (`recoveryStep()`), within the live limits; once the member said something, only where its session goes on.
+          const { current, catalog } = await effectiveOf({ account, model: ranModel });
+          const stepOf = (hasFallback: boolean) =>
+            recoveryStep({
+              kind,
+              aborted: false,
+              said,
+              canContinue: Boolean(state.sessionId),
+              retries,
+              retryLimit: limits.turnRetries,
+              switches,
+              switchLimit: limits.modelSwitches,
+              hasFallback,
+            });
+          // Where it may move is asked (its CLI's accounts) only when a move is what comes next: not while retries are left.
+          let step = stepOf(true);
+          const choices =
+            step === 'switch' ? (await fallbacksFor(kind, current, catalog)).filter((a) => !said || a.account === account) : [];
+          if (step === 'switch' && !choices.length) step = stepOf(false);
+          if (step === 'fail') {
+            // Passed over for a while once the turn could not get past it: not for a failure of a kind a retry might
+            // have helped, while retries were left (the turn failed for another reason: it said something, say).
+            if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= limits.turnRetries))
+              this.passOver(agent.provider, current, kind);
+            giveUp(err);
+          }
+          const why = t().runErrorKinds[kind];
+          console.warn(
+            `[orchestrator] @${agent.name}'s turn failed (${kind}), ${step === 'retry' ? 'trying again' : 'moving it'}:`,
+            (err as Error).message,
+          );
+          if (step === 'retry') {
+            // The same failure again in the session it resumed: the session may be what fails, so this retry starts a
+            // fresh one (with the whole chat), once a turn, the old one kept should it fail too.
+            if (freshSessionRetry(kind, resumed, said, Boolean(kept), sessionRetried)) {
+              kept = { sessionId: state.sessionId, seen: state.seen, account };
+              fresh = true;
+              sessionRetried = false;
+            } else if (resumed) sessionRetried = true;
+            retries++;
+            const wait = this.retryWaitMs(retries);
+            recoveryNotice(t().turnRetrying(why, Math.round(wait / 1000), retries, limits.turnRetries));
+            await waitOrStop(wait, run.abort.signal);
+          } else {
+            switches++;
+            this.passOver(agent.provider, current, kind);
+            const next = choices[0]!;
+            const withAccount = next.account !== account;
+            recoveryNotice(t().turnSwitching(why, named(current, withAccount), named(next, withAccount)));
+            await moveTo(current, next, catalog, kind);
+          }
+          // What it said stays: it carries on in its session, which has what it was given, rather than start over.
+          // What it said nothing about is sent again in the same session, which it is told may hold it already.
+          if (said) {
+            // Its session holds what the failed attempt was given, and what the user steered into it.
+            state.seen = [...deliveredSeen, ...steered.filter((id) => !deliveredSeen.includes(id))];
+            recovery = { carryOn: kind };
+          } else if (!fresh && state.sessionId) recovery = { resent: true };
         }
       }
       // Long-term memory's blocks and a proposed schedule, anywhere in the reply, come out first: the
@@ -10196,6 +10731,8 @@ export class Orchestrator {
       if (state.sessionId && !keptOldSession) state.seen.push(msg.id);
       msg.status = aborted ? 'aborted' : 'error';
       msg.error = aborted ? undefined : (err as Error).message;
+      // Harness Relay stopping cut it off, not the user's Stop: the team carries on once it starts again.
+      if (aborted && this.closing) msg.interrupted = true;
       // Notes the reply finished writing before it stopped are kept too, and so is a schedule it proposed
       // (its card is the user's to take or leave; its block never shows as text).
       try {

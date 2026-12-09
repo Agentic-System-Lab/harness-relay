@@ -2256,7 +2256,7 @@ function AgentMessage({
           </div>
         )}
         {msg.status === 'error' && <div className="msg-error">⚠ {msg.error}</div>}
-        {msg.status === 'aborted' && <p className="muted small">{t.message.aborted}</p>}
+        {msg.status === 'aborted' && <p className="muted small">{msg.interrupted ? t.message.interrupted : t.message.aborted}</p>}
 
         {!live && (
           <div className="msg-actions">

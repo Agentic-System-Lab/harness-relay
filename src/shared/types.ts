@@ -3523,6 +3523,11 @@ export interface ChatMessage {
   steered?: string[];
   /** An agent reply that asks the user something (it ended with `ASK_TOKEN`, or with steps for them to take): the team waited for the answer. */
   asked?: boolean;
+  /**
+   * An agent reply `aborted` because Harness Relay stopped while it was written (a shutdown, a restart, a crash),
+   * not by the user's Stop: the team carries on by itself once it starts again (`Conversation.resume`).
+   */
+  interrupted?: boolean;
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */
   scheduled?: boolean;
   /**
@@ -3908,6 +3913,53 @@ export interface RunPause {
   tracked?: TrackedRun;
 }
 
+/**
+ * Where the team's turns stood while a run was under way (`Orchestrator.teamTurns()`), kept so that a run Harness
+ * Relay stopping cut off (a shutdown, a restart, a crash) carries on once it starts again: the members speaking
+ * then speak again first, then those still to speak. Written before each turn, and cleared once the turns end, the
+ * run stops, or a member asks the user (`RunPause` takes over). A run that tracks a goal keeps none: its schedule
+ * tries it again by itself (`Scheduler.recover()`).
+ */
+export interface RunResume {
+  mode: Mode;
+  /** The members whose turns were under way, by id: they speak again first. */
+  active: string[];
+  /** Who was still to speak after them: the rest of the round, or the relay queue with who handed each the floor. */
+  rest: { agentId: string; handedBy?: string }[];
+  /** Relay: who handed the floor to each of `active` (the user, when absent). */
+  handedBy?: Record<string, string>;
+  /** The run's participants by id: later rounds go on with them. */
+  participants: string[];
+  round: number;
+  rounds: number;
+  /** Relay: the handoffs left, the active members' own included. */
+  hopsLeft?: number;
+  /** The run's flags that change what its turns are told or may do (`Run`). */
+  followUp?: boolean;
+  direct?: boolean;
+  refuseApprovals?: boolean;
+  unattended?: string;
+  scheduledQueueOnly?: boolean;
+  fixChecks?: string;
+  autoFix?: number;
+  /** How many times this run already carried on after Harness Relay stopped: at most `ServerLimits.restartResumes`. */
+  resumes: number;
+  /**
+   * Harness Relay stopped on its own (a shutdown or a restart), so no CLI it started is left running: the cut-off
+   * members resume their sessions. After a crash they start fresh ones.
+   */
+  clean?: boolean;
+  /** The language the run was asked in: its notes after a restart, and its own, are in it. */
+  lang?: Lang;
+  at: number;
+}
+
+/**
+ * The kind of a failed turn's error (`src/server/turnRecovery.ts`): the connection, the service being overloaded
+ * or down (5xx), a rate limit, the plan's usage limit, a model that is not available, a sign-in, or anything else.
+ */
+export type RunErrorKind = 'connection' | 'overloaded' | 'rate-limit' | 'usage-limit' | 'model' | 'auth' | 'other';
+
 export interface AgentSessionState {
   /** CLI-native session / thread id used to resume the agent's own context. */
   sessionId?: string;
@@ -3961,6 +4013,8 @@ export interface Conversation {
   queue?: ChatMessage[];
   /** An agent asked the user something and the team waits for the answer. */
   pause?: RunPause;
+  /** The team was taking turns: where they stood, so that a run Harness Relay stopping cut off carries on (`RunResume`). */
+  resume?: RunResume;
   /** A message the team is sent at set times. */
   schedule?: ConversationSchedule;
   /** It was branched from another conversation (see `ConversationBranch`). */
@@ -4725,6 +4779,18 @@ export interface ServerLimits {
    * it, a job's end only updates its card.
    */
   jobWakesInARow: number;
+  /**
+   * Automatic retries of a member's turn on the same model after its connection failed, the service was
+   * overloaded or a rate limit held it (`RELAY_TURN_RETRIES`; 0: none).
+   */
+  turnRetries: number;
+  /**
+   * How many times a member's turn may move to another model of its CLI, or the same model on another account,
+   * when its model keeps failing or is not available (`RELAY_MODEL_SWITCHES`; 0: never).
+   */
+  modelSwitches: number;
+  /** How many times in a row a run Harness Relay stopping cut off carries on by itself once it starts again (`RELAY_RESTART_RESUMES`; 0: never). */
+  restartResumes: number;
 }
 
 export type ServerLimitKey = keyof ServerLimits;
@@ -4740,6 +4806,9 @@ export const DEFAULT_LIMITS: ServerLimits = {
   jobsRunning: 4,
   jobMaxHours: 24,
   jobWakesInARow: 10,
+  turnRetries: 2,
+  modelSwitches: 2,
+  restartResumes: 2,
 };
 
 /** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
@@ -4762,6 +4831,9 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'jobsRunning',
   'jobMaxHours',
   'jobWakesInARow',
+  'turnRetries',
+  'modelSwitches',
+  'restartResumes',
 ];
 
 /** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
@@ -4828,6 +4900,27 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: 1,
     max: 100,
     defaultValue: DEFAULT_LIMITS.jobWakesInARow,
+  },
+  turnRetries: {
+    key: 'turnRetries',
+    env: 'RELAY_TURN_RETRIES',
+    min: 0,
+    max: 5,
+    defaultValue: DEFAULT_LIMITS.turnRetries,
+  },
+  modelSwitches: {
+    key: 'modelSwitches',
+    env: 'RELAY_MODEL_SWITCHES',
+    min: 0,
+    max: 5,
+    defaultValue: DEFAULT_LIMITS.modelSwitches,
+  },
+  restartResumes: {
+    key: 'restartResumes',
+    env: 'RELAY_RESTART_RESUMES',
+    min: 0,
+    max: 5,
+    defaultValue: DEFAULT_LIMITS.restartResumes,
   },
 };
 

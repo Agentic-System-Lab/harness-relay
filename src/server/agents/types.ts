@@ -13,7 +13,7 @@ import {
   type Provider,
   type ToolCallKind,
 } from '../../shared/types';
-import type { TokenLimits } from '../../shared/types';
+import type { RunErrorKind, TokenLimits } from '../../shared/types';
 import { CONFIG } from '../config';
 import type { TurnHooks } from '../hooks';
 import type { WriteGuard } from '../writeGuard';
@@ -345,6 +345,11 @@ export class AgentRunError extends Error {
     public aborted = false,
     /** What the turn had spent when it failed or was stopped, as far as its CLI said (kept with the reply). */
     public usage?: RunUsage,
+    /**
+     * What kind of failure it was, when the CLI said so itself (Codex's `codexErrorInfo`): else the orchestrator
+     * reads it from the message (`classifyRunError()`), to try the turn again or move it to another model.
+     */
+    public kind?: RunErrorKind,
   ) {
     super(message);
   }

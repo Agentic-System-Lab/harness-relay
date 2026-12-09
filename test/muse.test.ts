@@ -2023,9 +2023,10 @@ describe.skipIf(process.platform === 'win32')(
     it('says to sign in when Muse is not signed in', async () => {
       const r = run('signedout', { prompt: 'hi' });
       delete r.o.env.META_API_KEY;
-      await expect(withLang('en', () => museRunner.run(r.o))).rejects.toThrow(
-        withLang('en', () => t().museSignIn('log in to Muse before opening a session')),
-      );
+      await expect(withLang('en', () => museRunner.run(r.o))).rejects.toMatchObject({
+        message: withLang('en', () => t().museSignIn('log in to Muse before opening a session')),
+        kind: 'auth',
+      });
       expect(r.log()[0]!.env.META_API_KEY).toBe(false);
     });
 

@@ -1922,16 +1922,22 @@ export function gooseError(err: unknown, o: Pick<RunOptions, 'model' | 'backends
     /^Authentication required\b/.test(message) ||
     /Authentication (failed|error)|Incorrect API key|invalid x-api-key|\(401\)/i.test(message)
   )
-    return new AgentRunError(t().gooseAuthFailed(label));
+    return new AgentRunError(t().gooseAuthFailed(label), false, undefined, 'auth');
   if (/\(404\)/.test(message) && /model/i.test(message))
-    return new AgentRunError(t().gooseModelNotFound(label, parsed?.model ?? o.model ?? ''));
+    return new AgentRunError(t().gooseModelNotFound(label, parsed?.model ?? o.model ?? ''), false, undefined, 'model');
   const unreachable = message.match(/Could not connect to ([^\s—]+)/);
-  if (unreachable) return new AgentRunError(t().gooseUnreachable(label, unreachable[1]!));
+  if (unreachable) return new AgentRunError(t().gooseUnreachable(label, unreachable[1]!), false, undefined, 'connection');
   // Through the relay sandbox's proxy, a backend that does not answer (a wrong port, a server that is
   // down) comes back as the proxy's own error, with no body: "Bad request (400): ." or "Server error
   // (502 Bad Gateway) at <url>: .". A model API's own 400 or 5xx always says something.
   const proxied = message.match(/\((400|502|503|504)\b[^)]*\)(?: at (\S+?))?:\s*\.?\s*(?:$|\n)/);
-  if (proxied) return new AgentRunError(t().gooseUnreachable(label, (proxied[2] && urlHost(proxied[2])) || gooseBackendHost(o) || label));
+  if (proxied)
+    return new AgentRunError(
+      t().gooseUnreachable(label, (proxied[2] && urlHost(proxied[2])) || gooseBackendHost(o) || label),
+      false,
+      undefined,
+      'connection',
+    );
   return message === err.message ? err : new AgentRunError(message);
 }
 

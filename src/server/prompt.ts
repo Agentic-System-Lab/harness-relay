@@ -28,6 +28,7 @@ import {
   type NativePart,
   type Permission,
   type Provider,
+  type RunErrorKind,
   type TaskCard,
   type TaskCardStatus,
   type TaskMessage,
@@ -1142,7 +1143,45 @@ export interface TurnInfo {
   jobs?: string;
   /** The skill the user picked for this member in their latest message (`skillSection()`, `doctorSection()`). */
   skill?: string;
+  /** Harness Relay stopping cut this member's last turn off (a restart, an update, a crash): it carries on now. */
+  cutOff?: boolean;
+  /**
+   * This attempt carries on in the member's session after its turn failed midway, for this kind of failure
+   * (`carryOnNote()`): what it said and did stays in the reply. Its prompt is the turn's own, with only what
+   * came since the failed attempt.
+   */
+  carryOn?: RunErrorKind;
+  /** This attempt sends again, in the same session, what an attempt that failed before saying anything was sent. */
+  resent?: boolean;
 }
+
+/** Told to a member whose turn Harness Relay stopping cut off, when the run carries on (`TurnInfo.cutOff`). */
+export const CUT_OFF_NOTE =
+  'Harness Relay stopped while you were taking your last turn (a restart, an update or a crash) and cut it off before you finished. Carry on from where it stopped: what you already did, such as files you changed or commands you ran, is done, so check the current state before doing it again.';
+
+const KIND_WORDS: Record<RunErrorKind, string> = {
+  connection: 'a connection error',
+  overloaded: 'the service being overloaded or down',
+  'rate-limit': 'a rate limit',
+  'usage-limit': "the plan's usage limit",
+  model: 'the model not being available',
+  auth: 'a sign-in problem',
+  other: 'an error',
+};
+
+/**
+ * Told to an attempt that carries on in the member's session after its turn failed midway (`recoveryStep()`,
+ * `TurnInfo.carryOn`): what it said and did stays in the reply, so it goes on rather than starts over.
+ */
+export function carryOnNote(kind: RunErrorKind): string {
+  return `Your reply was cut off by ${KIND_WORDS[kind]} on your model's side before you finished. Harness Relay tried again${
+    kind === 'other' ? '' : ' (possibly on another model)'
+  }: carry on from exactly where you stopped. Do not repeat what you already wrote or did; what you already did, such as files you changed or commands you ran, is done.`;
+}
+
+/** Told to an attempt that sends again what a failed one was sent, in the same session (`TurnInfo.resent`). */
+export const RESENT_NOTE =
+  'Your model failed before you answered, and Harness Relay is sending this turn again: if your session already holds these messages, they are the same ones, not new.';
 
 function taskTurnSection(now: string | undefined): string {
   if (now === undefined) return '';
@@ -1215,7 +1254,12 @@ export function buildTurnPrompt(
     cue = `${label}${roundText}: it's your turn, ${address}.`;
     if (turn.round > 1) cue += ` Reply with ${PASS_TOKEN} if you have nothing new to add.`;
   }
-  const notes = turn.notes?.length ? `\n\n${turn.notes.map((n) => `Note from Harness Relay: ${n}`).join('\n')}` : '';
+  const told = [
+    ...(turn.carryOn ? [carryOnNote(turn.carryOn)] : turn.cutOff ? [CUT_OFF_NOTE] : []),
+    ...(turn.resent && !turn.carryOn ? [RESENT_NOTE] : []),
+    ...(turn.notes ?? []),
+  ];
+  const notes = told.length ? `\n\n${told.map((n) => `Note from Harness Relay: ${n}`).join('\n')}` : '';
   const skill = turn.skill ? `\n\n${turn.skill}` : '';
   return `${header}${chat}${recalledSection(recalled)}${handoffsTurnSection(turn.handoffs)}${scheduleTurnSection(turn.schedule)}${jobsTurnSection(turn.jobs)}${taskTurnSection(turn.task)}${turn.taskMessages ?? ''}${notes}${skill}\n\n${cue}`;
 }

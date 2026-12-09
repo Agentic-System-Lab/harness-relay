@@ -96,7 +96,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 13 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
-| [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 4 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
+| [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 5 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
 | [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 42 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
@@ -990,14 +990,15 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 環境變數設定的上限
 
-[`limits.spec.ts`](specs/limits.spec.ts)：用 `RELAY_MAX_TEAM_AGENTS=2`、`RELAY_MAX_ACCOUNTS=2`、`RELAY_TURN_TIMEOUT_MIN=90`，以及背景工作的 `RELAY_JOBS_PER_CHAT=1`、`RELAY_JOBS_RUNNING=3`、`RELAY_JOB_MAX_HOURS=48` 與 `RELAY_JOB_WAKES_IN_A_ROW=5` 啟動的伺服器。
+[`limits.spec.ts`](specs/limits.spec.ts)：用 `RELAY_MAX_TEAM_AGENTS=2`、`RELAY_MAX_ACCOUNTS=2`、`RELAY_TURN_TIMEOUT_MIN=90`，以及背景工作的 `RELAY_JOBS_PER_CHAT=1`、`RELAY_JOBS_RUNNING=3`、`RELAY_JOB_MAX_HOURS=48` 與 `RELAY_JOB_WAKES_IN_A_ROW=5`，以及失敗回合的 `RELAY_TURN_RETRIES=1` 啟動的伺服器。
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 團隊編輯器到上限就不能再加成員，伺服器也拒絕更多 | `GET /api/limits` 回傳這七個值；第二位成員之後 **＋** 按鈕都停用；三位成員的範本以 400 拒絕。 |
+| 團隊編輯器到上限就不能再加成員，伺服器也拒絕更多 | `GET /api/limits` 回傳這十二個值（失敗回合的重試次數來自環境變數，切換模型次數與重新啟動後接續的次數用預設值）；第二位成員之後 **＋** 按鈕都停用；三位成員的範本以 400 拒絕。 |
 | 人數超過上限的範本說明它為何不能用，首席 agent 也不會選它 | 「三方辯論」說明一個團隊最多兩位成員；首席 agent 選它時，卡片說明原因，改用截成兩位的「一般問題智囊團」（Analyst 與 Critic）。 |
 | 排程的說明顯示回合逾時 | 在摘要的**更多設定**選**詢問我**（Ask me）時，新自動任務頁說明 agent 每回合最多等 90 分鐘。 |
 | 設定到上限就不能再加帳號，工具庫顯示背景工作的上限 | 第二個帳號之後，**新增帳號**（Add an account）停用並說明原因；設定 → 進階 → 工具庫 → **背景工作**說明每個對話同時一個、整台電腦三個、每個最多 48 小時，以及連續叫醒五次。 |
+| 設定 → 進階 → 執行上限即時覆寫環境變數的上限、拒絕互相衝突的值，也能重設 | 卡片標出由環境變數設定的上限與用預設值的上限；每個對話的背景工作上限大於伺服器的、或自動組隊上限大於團隊上限時，說明原因並停用**儲存**；儲存的新值不必重新啟動就生效（`GET /api/limits`、接受三位成員的範本、工具庫與新自動任務頁的說明）；重設一個上限時另一個未儲存的修改保留，**全部重設**恢復環境變數與預設值。 |
 
 ## 語言
 
