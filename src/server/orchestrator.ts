@@ -143,7 +143,7 @@ import type { SkillInfo } from './tools';
 import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
-import { reviewStart } from '../shared/review';
+import { mayReviewAgain, reviewStart, unfinishedReview } from '../shared/review';
 import { splitTask, type TaskOp } from '../shared/task';
 import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, projectFolderOf, stoppedLast, taskNow, wakesInARow } from './taskGroups';
 import { handBackNote, handBackOf, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../shared/handBack';
@@ -541,6 +541,11 @@ interface Run {
    * always allows them. Cleared once one of the user's own messages reaches the run: they are here.
    */
   refuseApprovals?: boolean;
+  /**
+   * The lead review alone, which the user asked for again (`reviewAgain()`): no turns, no checks, no pre-filter, no
+   * folder taken. The id of the card whose replies it reviews, which it turns back to reviewing in place.
+   */
+  reviewOnly?: string;
   /** Auto team: the lead agent designs the team for the question, and that is all this run does. */
   designs?: boolean;
   /** Verify an approved full-access design before applying its team. */
@@ -622,6 +627,8 @@ interface StartOptions {
   beforePost?: () => void;
   /** Run just these agents, for one round (retrying replies). */
   only?: AgentConfig[];
+  /** The user asked for the round's lead review again (`reviewAgain()`): no turns, the review alone, on this card. */
+  reviewOnly?: string;
   /**
    * The lead member alone, for a meeting summary in a chat with no team yet (`leadAlone()`): it becomes
    * the chat's team of one as the run starts, and answers alone, with no team designed. Undone when the
@@ -1393,6 +1400,8 @@ export class Orchestrator {
   private designing = new Set<string>();
   /** Conversations whose run has the lead agent review the team's replies: the team has answered. */
   private reviewing = new Set<string>();
+  /** Conversations whose run (running or being set up) is the lead agent's review alone (Review again). */
+  private reviewOnly = new Set<string>();
   /** Conversations being deleted. */
   private deleting = new Set<string>();
   /** The server is shutting down: nothing new starts. */
@@ -5227,7 +5236,12 @@ export class Orchestrator {
     const files = scheduled ? writeAttachments(conv.id, this.store.scheduleFileData(conv.id)) : saveAttachments(conv.id, uploads);
     // Marked only when it joins a team's discussion: not a question written while the lead agent
     // designs the team, its design waits for confirmation, or the lead reviews the team's replies.
-    const midReply = (this.runs.has(conv.id) || this.starting.has(conv.id)) && !this.designing.has(conv.id) && !this.reviewing.has(conv.id);
+    // Nor while a run of the review alone starts or goes (Review again): no member answers in it.
+    const midReply =
+      (this.runs.has(conv.id) || this.starting.has(conv.id)) &&
+      !this.designing.has(conv.id) &&
+      !this.reviewing.has(conv.id) &&
+      !this.reviewOnly.has(conv.id);
     queue.push({
       id: randomUUID(),
       author: { kind: 'user' },
@@ -6229,12 +6243,13 @@ export class Orchestrator {
     const convId = conv.id;
     // A run that designs the team writes nothing (the lead agent is read-only and nobody else
     // speaks), so it locks nothing.
-    let planning = !opts.restart && (Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts)));
+    let planning = !opts.restart && !opts.reviewOnly && (Boolean(opts.checkPlan) || (!sole && this.designs(conv, text, opts)));
     // Reserved until the run is registered, so a settings change or an apply cannot slip in while the
     // workspace (or the optional keep-team gate) is prepared, and a delete waits for it; a message sent
     // meanwhile waits in the queue.
     const release = this.reserve(convId);
     this.starting.add(convId);
+    if (opts.reviewOnly) this.reviewOnly.add(convId);
     if (sole) this.setSoleMember(conv, sole);
     // Messages queued from now on were sent after this one: they wait for the first turn. When the
     // user answers an agent's question, scheduled messages stay queued too: the run picks up where
@@ -6299,7 +6314,8 @@ export class Orchestrator {
         }
       }
       if (planning) this.designing.add(convId);
-      const ws = await this.prepareWorkspace(conv);
+      // The review alone writes nothing: it reads the folders as they are, making no repository (and no note).
+      const ws = opts.reviewOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
       // The repositories the team would write in, taking turns there (not in parallel mode's worktrees).
       const writes = ws.folders && !ws.isolated && !planning ? rootsOf(ws) : undefined;
       // Its own worktrees still hold work that is not applied: it goes on there, whoever writes in the folders.
@@ -6337,7 +6353,9 @@ export class Orchestrator {
       // project's chat working in its folder never writes there either: its team works in its own worktree of
       // it, which it shares back (`shareWork()`).
       const ownWorktree = exploresSuggestion(conv) || projectFolderOf(this.store, conv) !== undefined;
-      if (writes) decide(writes, pending || ownWorktree);
+      // The review alone writes nothing: it takes no folder, and reads the team's work where it is.
+      if (writes && opts.reviewOnly) ws.isolated = ws.team = pending || ownWorktree;
+      else if (writes) decide(writes, pending || ownWorktree);
       beforePost?.();
       // A rewind (a resend or a retry) dropped what the team's worktrees held, marking them for a reset:
       // it writes in the folders again, unless another conversation does (or it never writes there, above).
@@ -6393,6 +6411,7 @@ export class Orchestrator {
         // Only while nothing the user wrote starts it: when they write, they are here.
         ...(opts.refuseApprovals && posted.every((m) => !byUser(m)) ? { refuseApprovals: true } : {}),
         ...(planning ? { designs: true } : {}),
+        ...(opts.reviewOnly ? { reviewOnly: opts.reviewOnly } : {}),
         ...(opts.checkPlan ? { checkPlan: opts.checkPlan } : {}),
         ...(planning && opts.designSchedule && conv.schedule ? { designFor: conv.schedule.text } : {}),
         ...(tracking ? { tracking: { ...tracking, from: conv.messages.length } } : {}),
@@ -6430,6 +6449,7 @@ export class Orchestrator {
     } catch (err) {
       if (lockRoots && !this.runs.has(convId)) this.unlockDirs(lockRoots, convId);
       this.designing.delete(convId);
+      this.reviewOnly.delete(convId);
       // The lead member alone answered nothing: the chat has no team again.
       if (sole && !this.runs.has(convId) && conv.agents.length === 1 && conv.agents[0] === sole) this.setSoleMember(conv, undefined);
       throw err;
@@ -6448,8 +6468,9 @@ export class Orchestrator {
       })
       .finally(() => {
         try {
-          // A review stopped says so on its card.
-          if (run.abort.signal.aborted && !run.reviewing) this.systemNote(conv, t().stoppedNote);
+          // A review stopped says so on its card; one asked for again and stopped left its card as it was, its button
+          // still there.
+          if (run.abort.signal.aborted && !run.reviewing && !run.reviewOnly) this.systemNote(conv, t().stoppedNote);
           // A hand-back that came while the team worked: now, before anything that waits may start.
           this.takeHandBack(conv, run.abort.signal.aborted);
           if (run.meetingPromptedSeq !== undefined && run.meetingPromptedSeq >= 0) {
@@ -6469,6 +6490,7 @@ export class Orchestrator {
           if (run.lockRoots) this.unlockDirs(run.lockRoots, conv.id);
           this.runs.delete(convId);
           this.designing.delete(convId);
+          this.reviewOnly.delete(convId);
           // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
           for (const id of run.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
           if (run.tracking) this.trackedRunEnded(conv, run);
@@ -6669,6 +6691,12 @@ export class Orchestrator {
   }
 
   // Workspace ---------------------------------------------------------------
+
+  /** The workspace a run that writes nothing reads (a review alone): the folders' repositories as they are. */
+  private async readWorkspace(conv: Conversation): Promise<RunWorkspace> {
+    if (conv.settings.permission === 'read-only') return { isolated: false };
+    return { folders: await this.foldersNow(conv), isolated: conv.settings.mode === 'parallel' };
+  }
 
   /**
    * Agents that may write need git repositories (created automatically) to track and isolate changes:
@@ -7623,8 +7651,9 @@ export class Orchestrator {
    * meanwhile, which goes at once. A review that fails or is stopped says so on its card; the next one
    * reads these replies again.
    */
-  private async reviewReplies(conv: Conversation, run: Run): Promise<void> {
-    const material = reviewMaterial(conv.messages);
+  private async reviewReplies(conv: Conversation, run: Run, again?: ChatMessage): Promise<void> {
+    // Reviewed again: what came before its card, which reads as it did when the card was made.
+    const material = reviewMaterial(again ? conv.messages.slice(0, conv.messages.indexOf(again)) : conv.messages);
     if (!material.replies.length) return;
     const lead = this.settings.lead;
     const replyIds = material.replies.map((m) => m.id);
@@ -7634,71 +7663,112 @@ export class Orchestrator {
     const worktrees = run.ws.isolated && !run.ws.team ? this.reviewWorktrees(conv, run, material.replies) : [];
     const team = run.ws.team ? this.teamDirs(conv, run.ws.folders ?? []).map((f) => f.cwd) : [];
     const addDirs = [...(conv.settings.extraCwds ?? []), ...worktrees.flatMap((w) => w.dirs), ...team];
-    const msg: ChatMessage = {
+    const reviewing: LeadReview = { status: 'reviewing', lead, replyIds, ...(material.fromId ? { fromId: material.fromId } : {}) };
+    // Reviewed again: the same card, reviewing once more in its place, its question's usage kept. What it was
+    // comes back when this review is stopped, and what it spent before is added to what this one spends.
+    const before = again ? { status: again.status, review: again.review } : undefined;
+    const earlier = { durationMs: again?.meta?.durationMs ?? 0, spent: reportedUsage(again?.meta) };
+    const msg: ChatMessage = again ?? {
       id: randomUUID(),
       author: { kind: 'system' },
       createdAt: Date.now(),
       parts: [],
       status: 'streaming',
       usageQuestionId: run.usageQuestionId,
-      review: { status: 'reviewing', lead, replyIds, ...(material.fromId ? { fromId: material.fromId } : {}) },
+      review: reviewing,
     };
-    conv.messages.push(msg);
+    if (again) {
+      again.status = 'streaming';
+      again.review = reviewing;
+      delete again.meta;
+    } else conv.messages.push(msg);
     this.hub.emit(conv.id, { type: 'message', message: msg });
-    this.store.saveMessage(conv.id, msg, true);
+    // Reviewed again, the card is saved only once this review ends: a server killed meanwhile finds it as it was.
+    if (!again) this.store.saveMessage(conv.id, msg, true);
 
     this.reviewing.add(conv.id);
     // Stop stops it with the run; switching lead review off stops it alone.
     run.reviewAbort = new AbortController();
     const signal = AbortSignal.any([run.abort.signal, run.reviewAbort.signal]);
     const started = Date.now();
-    let result: RunResult | undefined;
+    // What every try took, the ones that failed included (and the card's earlier reviews).
+    let spent: ReportedUsage = earlier.spent;
     let review: Pick<LeadReview, 'summary' | 'highlights' | 'nextSteps'> | undefined;
     let failure = '';
+    // Tries again on the same model when its connection, the service or a rate limit failed it, as a member's turn
+    // does (`recoveryStep()`), within the live limit of retries; never on another model: the lead member's is the
+    // user's choice. A reply it could not read is not tried again.
+    const retryLimit = this.settings.limits().turnRetries;
+    let retries = 0;
     try {
-      let reply = '';
-      result = await runners[lead.provider].run({
-        bin: this.settings.bin(lead.provider),
-        env: this.settings.env(lead.provider, lead.account),
-        backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
-        sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
-        systemPrompt: REVIEWER_BRIEFING,
-        outputSchema: REVIEW_SCHEMA,
-        cwd: conv.settings.cwd,
-        ...(addDirs.length ? { addDirs } : {}),
-        permission: 'read-only',
-        timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-        stateKey: stateKeys.review(conv.id),
-        model: await this.modelFor(lead.provider, lead.model, lead.account),
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
-        signal,
-        onEvent: (e) => {
-          if (e.type === 'text') reply += e.text;
-          else if (e.type === 'text_end') reply += '\n';
-        },
-      });
-      // The lead agent's session belongs to this conversation too.
-      if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
-      review = parseReviewReply(reply, material.replies, result.structured);
-    } catch (err) {
-      if (err instanceof AgentRunError && err.usage) result = err.usage;
-      if (!signal.aborted) {
-        console.warn('[orchestrator] lead review failed:', (err as Error).message);
-        failure = (err as Error).message.trim().slice(0, 500);
+      for (;;) {
+        try {
+          let reply = '';
+          const result = await runners[lead.provider].run({
+            bin: this.settings.bin(lead.provider),
+            env: this.settings.env(lead.provider, lead.account),
+            backends: this.settings.backendsFor(lead.provider),
+            ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+            sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+            prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
+            systemPrompt: REVIEWER_BRIEFING,
+            outputSchema: REVIEW_SCHEMA,
+            cwd: conv.settings.cwd,
+            ...(addDirs.length ? { addDirs } : {}),
+            permission: 'read-only',
+            timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+            stateKey: stateKeys.review(conv.id),
+            model: await this.modelFor(lead.provider, lead.model, lead.account),
+            effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+            signal,
+            onEvent: (e) => {
+              if (e.type === 'text') reply += e.text;
+              else if (e.type === 'text_end') reply += '\n';
+            },
+          });
+          spent = addUsage(spent, result);
+          // The lead agent's session belongs to this conversation too.
+          if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
+          review = parseReviewReply(reply, material.replies, result.structured);
+          break;
+        } catch (err) {
+          if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
+          if (signal.aborted || (err instanceof AgentRunError && err.aborted)) break;
+          const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
+          const step = recoveryStep({
+            kind,
+            aborted: false,
+            said: false,
+            canContinue: false,
+            retries,
+            retryLimit,
+            switches: 0,
+            switchLimit: 0,
+            hasFallback: false,
+          });
+          if (step !== 'retry') {
+            console.warn('[orchestrator] lead review failed:', (err as Error).message);
+            failure = (err as Error).message.trim().slice(0, 500);
+            break;
+          }
+          retries++;
+          console.warn(`[orchestrator] lead review failed (${kind}), trying again (${retries}/${retryLimit}):`, (err as Error).message);
+          // Stopped while it waits: its card says so, as for a review stopped under way.
+          await waitOrStop(this.retryWaitMs(retries), signal).catch(() => undefined);
+          if (signal.aborted) break;
+        }
       }
     } finally {
       this.reviewing.delete(conv.id);
     }
 
-    msg.meta = {
-      durationMs: Date.now() - started,
-      costUsd: result?.costUsd,
-      inputTokens: result?.inputTokens,
-      outputTokens: result?.outputTokens,
-    };
-    if (signal.aborted) {
+    msg.meta = { durationMs: earlier.durationMs + Date.now() - started, ...spent };
+    if (signal.aborted && before) {
+      // Reviewed again and stopped (Stop, a message sent, lead review switched off, the server stopping): the
+      // card is as it was, its reason and its button with it, and what the stopped review spent added to it.
+      msg.status = before.status;
+      if (before.review) msg.review = before.review;
+    } else if (signal.aborted) {
       msg.status = 'aborted';
     } else {
       const read = { replyIds, ...(material.fromId ? { fromId: material.fromId } : {}) };
@@ -9028,6 +9098,27 @@ export class Orchestrator {
       else await this.designTeam(conv, run);
       return;
     }
+    if (run.reviewOnly) {
+      // The user asked for the round's review again, from the card of one that failed or was skipped: the
+      // review alone, whatever the pre-filter would say, and whether lead review is on now or not.
+      if (run.abort.signal.aborted || this.closing || this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return;
+      // Its card must still end the chat, and nothing wait, by the route's own rule (`mayReviewAgain()`; this run is
+      // what the chat is busy with): a message sent while this run was set up goes first, its run's review reading
+      // these replies too, and the card stays for later.
+      const card = conv.messages.at(-1);
+      const may = mayReviewAgain({
+        busy: false,
+        paused: Boolean(conv.pause),
+        queued: Boolean(conv.queue?.length),
+        unfinished: unfinishedReview(card?.review),
+        last: card?.id === run.reviewOnly,
+      });
+      if (!card || !may) return;
+      if (!hasNewReplies(conv.messages.slice(0, -1))) return;
+      run.reviewing = true;
+      await this.reviewReplies(conv, run, card);
+      return;
+    }
     // Before the checks, which look in the team's own worktrees when it works there.
     if (run.ws.team) await this.prepareTeamWorktrees(conv, rootsOf(run.ws));
     else if (run.dropTeamWorktrees) {
@@ -9064,7 +9155,8 @@ export class Orchestrator {
       undefined,
       (trace) => this.recordDecision(conv, reviewTarget, trace),
     );
-    if (reviewSkip === 'skip') return;
+    // Skipped: a card says so, with a way to have it reviewed all the same (`reviewAgain()`).
+    if (reviewSkip === 'skip') return this.skippedReview(conv, run);
     run.reviewing = true;
     // The review writes nothing: other conversations may write in these folders meanwhile.
     if (run.lockRoots) {
@@ -9072,6 +9164,59 @@ export class Orchestrator {
       run.lockRoots = undefined;
     }
     await this.reviewReplies(conv, run);
+  }
+
+  /** The card of a review the decision model's pre-filter skipped, for the replies the review would have read. */
+  private skippedReview(conv: Conversation, run: Run): void {
+    if (run.abort.signal.aborted || this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return;
+    const material = reviewMaterial(conv.messages);
+    if (!material.replies.length) return;
+    const msg: ChatMessage = {
+      id: randomUUID(),
+      author: { kind: 'system' },
+      createdAt: Date.now(),
+      parts: [],
+      status: 'done',
+      usageQuestionId: run.usageQuestionId,
+      review: {
+        status: 'skipped',
+        lead: this.settings.lead,
+        replyIds: material.replies.map((m) => m.id),
+        ...(material.fromId ? { fromId: material.fromId } : {}),
+      },
+    };
+    conv.messages.push(msg);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+    this.store.saveMessage(conv.id, msg, true);
+  }
+
+  /**
+   * The user asks for the lead review again, from the card of the review that failed or was skipped, which ends
+   * the chat: a run of the review alone reads the same replies, and the card turns back to reviewing in its place
+   * (`StartOptions.reviewOnly`). Stopped, the card is as it was.
+   */
+  async reviewAgain(convId: string, messageId: string): Promise<void> {
+    // The lead member reviews alone: a chat with no team (its lead member's skill answered) may have it too.
+    const conv = this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+    this.checkAvailable(convId, t().busy);
+    const target = conv.messages.find((m) => m.id === messageId);
+    if (!target?.review) throw new HttpError(404, t().messageNotFound);
+    const may = mayReviewAgain({
+      busy: this.isBusy(convId),
+      paused: Boolean(conv.pause),
+      queued: Boolean(conv.queue?.length),
+      unfinished: unfinishedReview(target.review),
+      last: conv.messages.at(-1) === target,
+    });
+    if (!may) throw new HttpError(409, t().reviewAgainNotNow);
+    // The card turns back to reviewing in place: nothing else of the chat changes, not the members' sessions nor
+    // their results waiting to be applied.
+    await this.start(conv, '', {
+      reviewOnly: messageId,
+      keepTeam: true,
+      ...(target.usageQuestionId ? { usageQuestionId: target.usageQuestionId } : {}),
+    });
   }
 
   /**

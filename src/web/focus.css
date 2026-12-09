@@ -112,7 +112,7 @@
   align-self: flex-start;
 }
 
-.focus-digest .focus-conclusion {
+.focus-digest .focus-review-summary {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -154,7 +154,8 @@
   }
 }
 
-.focus-digest .focus-hint {
+.focus-digest .focus-hint,
+.focus-digest .focus-review-note {
   margin: 0;
 }
 

@@ -506,6 +506,44 @@ law busy_refuses_steps_answer:
   for ans: Bool
   {Orch.can_answer_steps_card(True{}, rev, wait, ans) == False{} : Bool}
 
+law busy_refuses_review_again:
+  for p: Bool
+  for q: Bool
+  for u: Bool
+  for l: Bool
+  {Orch.review_again_allowed(True{}, p, q, u, l) == False{} : Bool}
+
+law paused_refuses_review_again:
+  for b: Bool
+  for q: Bool
+  for u: Bool
+  for l: Bool
+  {Orch.review_again_allowed(b, True{}, q, u, l) == False{} : Bool}
+
+law queued_messages_refuse_review_again:
+  for b: Bool
+  for p: Bool
+  for u: Bool
+  for l: Bool
+  {Orch.review_again_allowed(b, p, False{}, u, l) == False{} : Bool}
+
+law ready_review_is_never_reviewed_again:
+  for b: Bool
+  for p: Bool
+  for q: Bool
+  for l: Bool
+  {Orch.review_again_allowed(b, p, q, False{}, l) == False{} : Bool}
+
+law review_the_chat_went_on_from_is_never_reviewed_again:
+  for b: Bool
+  for p: Bool
+  for q: Bool
+  for u: Bool
+  {Orch.review_again_allowed(b, p, q, u, False{}) == False{} : Bool}
+
+law idle_unfinished_last_review_may_be_reviewed_again:
+  {Orch.review_again_allowed(False{}, False{}, True{}, True{}, True{}) == True{} : Bool}
+
 law auto_team_never_designs_for_schedule:
   for auto_t: Bool
   for keep: Bool
@@ -1770,9 +1808,9 @@ law focus_lists_only_what_waits:
   for running: Bool
   {Focus.needs_listed(kind, running, False{}) == False{} : Bool}
 
-law focus_conclusion_only_from_lead_review:
+law focus_review_summary_only_from_lead_review:
   for s: Bool
-  {Focus.digest_has_conclusion(False{}, s) == False{} : Bool}
+  {Focus.digest_has_review_summary(False{}, s) == False{} : Bool}
 
 law focus_joined_message_never_starts_round:
   {Focus.starts_round(Focus.MsgJoined{}) == False{} : Bool}
@@ -1797,3 +1835,11 @@ law focus_read_never_moves_back:
   for v: Bool
   for e: Bool
   {Focus.records_read(v, e, False{}) == False{} : Bool}
+
+law focus_reading_end_only_for_the_latest_review:
+  for a: Bool
+  {Focus.at_reading_end(False{}, False{}, a) == False{} : Bool}
+
+law focus_reading_end_only_where_the_digest_is:
+  for l: Bool
+  {Focus.at_reading_end(False{}, l, False{}) == False{} : Bool}

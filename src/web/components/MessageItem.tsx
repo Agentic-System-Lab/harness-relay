@@ -1028,6 +1028,8 @@ interface Props {
   onApproval: ((approvalId: string, answer: ApprovalAnswer) => Promise<void>) | undefined;
   /** Let the agent answer again (drops this reply and what follows). */
   onRetry: (messageId: string) => Promise<void>;
+  /** Have the replies reviewed again (a failed or skipped review's card that ends the chat, the team not working). */
+  onReviewAgain?: (messageId: string) => void;
   /** This reply's question waits for the user's answer (the team stopped for it). */
   waitingAnswer?: boolean;
   /** The other agents that wait for the user's answer too, as `@name`s (its steps card says an answer there is this reply's alone). */
@@ -1421,7 +1423,13 @@ function PlanActivity({ msg }: { msg: ChatMessage }) {
 }
 
 /** The lead agent's review of the team's replies (lead review): what to look at closely, and what to do next. */
-function ReviewCard({ msg, onUseStep, leadReview, readNext }: Pick<Props, 'msg' | 'onUseStep' | 'leadReview' | 'readNext'>) {
+function ReviewCard({
+  msg,
+  onUseStep,
+  leadReview,
+  readNext,
+  onReviewAgain,
+}: Pick<Props, 'msg' | 'onUseStep' | 'leadReview' | 'readNext' | 'onReviewAgain'>) {
   const t = useT();
   const review = msg.review!;
   const lead = leadLabel(review.lead);
@@ -1454,16 +1462,26 @@ function ReviewCard({ msg, onUseStep, leadReview, readNext }: Pick<Props, 'msg' 
     );
   }
 
-  if (review.status === 'failed') {
+  if (review.status === 'failed' || review.status === 'skipped') {
+    // A review that failed (its retries used up) or that the decision model skipped: why, and, on the card that
+    // ends the chat while the team is not working, a way to have the replies reviewed all the same.
+    const failed = review.status === 'failed';
     return (
-      <div className="plan-card planning review-card failed" id={reviewElementId(msg.id)}>
+      <div className={`plan-card planning review-card ${review.status}${onReviewAgain ? ' with-action' : ''}`} id={reviewElementId(msg.id)}>
         <span className="tool-icon plan-logo-stopped" aria-hidden>
           ✦
         </span>
-        <span>
-          {review.error ? t.review.failed(review.error) : t.review.failedNoReason}
-          {later}
-        </span>
+        <div className="review-card-note">
+          <span>
+            {failed ? (review.error ? t.review.failed(review.error) : t.review.failedNoReason) : t.review.skipped}
+            {failed && later}
+          </span>
+          {onReviewAgain && (
+            <button type="button" className="ghost small-button review-again" onClick={() => onReviewAgain(msg.id)}>
+              {failed ? t.review.reviewAgain : t.review.reviewAnyway}
+            </button>
+          )}
+        </div>
         {hasMeta(msg.meta) && <MetaText m={msg.meta} />}
       </div>
     );
@@ -1883,11 +1901,13 @@ export const MessageItem = memo(function MessageItem({
   onEditProposal,
   hasSchedule,
   commandsKey,
+  onReviewAgain,
 }: Props) {
   const t = useT();
 
   if (msg.author.kind === 'system') {
-    if (msg.review) return <ReviewCard msg={msg} onUseStep={onUseStep} leadReview={leadReview} readNext={readNext} />;
+    if (msg.review)
+      return <ReviewCard msg={msg} onUseStep={onUseStep} leadReview={leadReview} readNext={readNext} onReviewAgain={onReviewAgain} />;
     if (msg.checks) {
       const none = async () => undefined;
       return (

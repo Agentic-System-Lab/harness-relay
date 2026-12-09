@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import type { SettingsView } from '../../src/shared/types';
+import type { RelayServer } from '../support/relay';
 import {
   TURN_MS,
   chooseChatAction,
@@ -21,11 +23,33 @@ import {
  * Focus reading (重點閱讀, src/web/focus.ts): set in Settings → Members → Lead member (on unless turned off), it folds
  * each finished reply to its answer's opening (its tool calls and what it said on the way hidden), never a reply that
  * waits for the user, that the lead review flagged or that failed, and adds a digest after the round: what needs the
- * user, the lead review's conclusion, each member's first sentence. Coming back to a chat says what came in since.
+ * user, a summary of the lead member's review (above whose card it then comes), each member's first sentence. Coming back
+ * to a chat says what came in since.
  * The end-to-end servers turn it off (e2e/support/relay.ts): these tests start one as a new install has it.
  */
 
 const digest = (page: Page) => page.locator('.focus-digest');
+
+/** A stand-in decision model in Labs that judges every lead review not needed (96%): each round's review is skipped. */
+async function skippingDecisionModel(relay: RelayServer): Promise<() => Promise<void>> {
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { questions?: Record<string, unknown> };
+      const answers = 'needs_review' in (body.questions ?? {}) ? { needs_review: { value: false, probability: 0.96, abstain: false } } : {};
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ answers }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  await relay.api('/api/labs', {
+    method: 'PUT',
+    body: { mode: 'off', decision: { backend: 'systemone', presetId: 'custom', url: `http://127.0.0.1:${port}`, minConfidence: 0.85 } },
+  });
+  return () => new Promise<void>((resolve) => server.close(() => resolve()));
+}
 
 /**
  * The digest's member lines as they lay out: each member's name on a line of its own with its first sentence under
@@ -189,7 +213,7 @@ test.describe('focus reading', () => {
     await expect(asking.locator('.ask-card')).toBeInViewport();
   });
 
-  test("the digest gives the lead review's conclusion and each member's first sentence, lists a flagged risk, and a review's quote opens a folded reply first", async ({
+  test("the digest comes above the lead review's card with its summary and each member's first sentence, lists a flagged risk, and a review's quote opens a folded reply first", async ({
     page,
     relay,
   }) => {
@@ -212,7 +236,19 @@ test.describe('focus reading', () => {
     const first = replies(page, 'Claude').last();
     await expect(first).toHaveClass(/focus-folded/);
 
-    await expect(digest(page).locator('.focus-conclusion')).toHaveText('The fake lead agent read 2 replies.');
+    await expect(digest(page).locator('.focus-review-summary')).toHaveText('The fake lead agent read 2 replies.');
+    // Its section is the review's summary, never "conclusion"; and with lead review on, no note on how to get one.
+    await expect(digest(page).locator('h4')).toContainText(['Review summary']);
+    await expect(digest(page)).not.toContainText(/conclusion/i);
+    await expect(digest(page).locator('.focus-hint')).toHaveCount(0);
+    // The digest comes first, the review's whole card right under it: the review ends the list.
+    expect(
+      await page.locator('.messages').evaluate((list) => {
+        const cards = list.querySelectorAll('.review-card');
+        const card = cards[cards.length - 1]!;
+        return list.querySelector('.focus-digest')!.nextElementSibling === card && card.nextElementSibling === null;
+      }),
+    ).toBe(true);
     // Notes are not something that needs the user.
     await expect(digest(page)).not.toContainText('Needs you');
     const lines = digest(page).locator('.focus-lines li');
@@ -323,6 +359,11 @@ test.describe('focus reading', () => {
     await finishedReply(page, 'Second');
     await expect(replies(page, 'Claude').last()).toHaveClass(/focus-folded/);
     await expect(digest(page)).toBeVisible();
+    // Without lead review, the digest is the list's last thing and says how to get the lead member's review.
+    await expect(digest(page).locator('.focus-hint')).toHaveText(
+      'No lead member\'s review this round. In Team settings, tick "Have the lead member review the team\'s replies" to get one each round.',
+    );
+    expect(await digest(page).evaluate((el) => el.nextElementSibling)).toBeNull();
 
     await chooseChatAction(page, 'Share');
     const dialog = page.getByRole('dialog', { name: 'Share this conversation' });
@@ -443,5 +484,104 @@ test.describe('focus reading on a phone', () => {
     expect(await page.locator('.messages').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     await full.tap();
     await expect(reply).not.toHaveClass(/focus-folded/);
+  });
+
+  test("a round that ends with the lead member's review stops at the digest's top, the review under it, as it settles and as the chat opens", async ({
+    browserName,
+    page,
+    relay,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    // Two members' turns and a review, then a reload: a turn's time for each.
+    test.setTimeout(TURN_MS * 3);
+    const id = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Claude', provider: 'claude' },
+        { name: 'Second', provider: 'claude' },
+      ],
+      { leadReview: true },
+    );
+    await composer(page).fill('Report');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    await reviewShows(page, 1);
+    await settled(relay, id, TURN_MS);
+    // Where the digest's top is in the list's view: 16px down when the list stopped at it (a pixel either way: WebKit
+    // rounds the scroll on a phone's pixel ratio).
+    const digestTop = () =>
+      page.evaluate(() => {
+        const list = document.querySelector('.messages')!;
+        return Math.round(document.querySelector('.focus-digest')!.getBoundingClientRect().top - list.getBoundingClientRect().top);
+      });
+    const toEnd = page.getByRole('button', { name: 'Scroll to the latest message' });
+    // The digest and the review under it are taller than the screen: going to the end would scroll the digest away.
+    expect(await page.locator('.messages').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
+    await expect(toEnd).toBeVisible();
+    // The reader reads on: the list stays where they are, and the button takes them to the review's end.
+    await toEnd.tap();
+    await expect
+      .poll(() => page.locator('.messages').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+      .toBeLessThanOrEqual(1);
+
+    // The chat opens there too, and stopping there reads the round: kept as read only up to the question, the chat
+    // says what came since as it opens, lands at the digest, and opened again has nothing more to say.
+    const question = (await settled(relay, id)).messages.find((m) => m.author.kind === 'user')!.id;
+    await page.evaluate(
+      ([conv, msg]) => localStorage.setItem('relay:readUpTo', JSON.stringify({ [conv!]: { id: msg, at: Date.now() } })),
+      [id, question],
+    );
+    await page.reload();
+    await expect(digest(page)).toBeVisible();
+    await expect(page.locator('.revisit-text')).toBeVisible();
+    await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
+    await page.reload();
+    await expect(digest(page)).toBeVisible();
+    await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
+    await expect(page.locator('.revisit-text')).toHaveCount(0);
+  });
+  test('the same card reviewed again from its button stops the list at the digest again, once its review is written', async ({
+    browserName,
+    page,
+    relay,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    // Two members' turns, then the review asked for again.
+    test.setTimeout(TURN_MS * 3);
+    const stop = await skippingDecisionModel(relay);
+    try {
+      const id = await openTeamChat(
+        page,
+        relay,
+        [
+          { name: 'Claude', provider: 'claude' },
+          { name: 'Second', provider: 'claude' },
+        ],
+        { leadReview: true },
+      );
+      await composer(page).fill('Report');
+      await page.getByRole('button', { name: 'Send' }).tap();
+      const card = reviewCards(page).last();
+      const anyway = card.getByRole('button', { name: 'Review anyway' });
+      await expect(anyway).toBeVisible({ timeout: TURN_MS });
+      await settled(relay, id, TURN_MS);
+      const cardId = await card.getAttribute('id');
+      await anyway.tap();
+      await expect(card).toContainText('The fake lead agent read 2 replies.', { timeout: TURN_MS });
+      await settled(relay, id, TURN_MS);
+      await expect(card).toHaveAttribute('id', cardId!);
+      // The review written on the same card is taller than the screen with the digest: the list stops at the
+      // digest's top again rather than following to the card's end.
+      expect(await page.locator('.messages').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+      const digestTop = () =>
+        page.evaluate(() => {
+          const list = document.querySelector('.messages')!;
+          return Math.round(document.querySelector('.focus-digest')!.getBoundingClientRect().top - list.getBoundingClientRect().top);
+        });
+      await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
+    } finally {
+      await stop();
+    }
   });
 });

@@ -2234,7 +2234,7 @@ export const zhTW = {
     /** Settings → Members → Lead member: its folded row. */
     title: '重點閱讀',
     summary: '回覆收合到結論，每輪整理出重點',
-    hint: '團隊說了很多時，先讓你看到結果：每則完成的回覆只顯示開頭的結論，按「顯示完整回覆」才展開討論、推理與工具步驟；每一輪結束後，「本輪重點」列出需要你處理的事、首席成員審閱的結論和每位成員的第一句話。不會刪掉任何內容，分享頁也一律顯示完整的回覆。',
+    hint: '團隊說了很多時，先讓你看到結果：每則完成的回覆只顯示開頭的結論，按「顯示完整回覆」才展開討論、推理與工具步驟；每一輪結束後，「本輪重點」列出需要你處理的事、首席成員審閱的摘要和每位成員的第一句話。不會刪掉任何內容，分享頁也一律顯示完整的回覆。',
     on: '對話以重點閱讀顯示',
     showFull: '顯示完整回覆',
     showLead: '只看重點',
@@ -2252,9 +2252,14 @@ export const zhTW = {
     },
     go: '前往',
     goTo: (what: string) => `前往：${what}`,
-    conclusion: '本輪結論',
+    reviewSummary: '審閱摘要',
     readReview: '看完整審閱',
-    noReview: '開啟首席成員審閱，每一輪就會有一段結論。',
+    // The round's review, when it is not ready: skipped by the decision model, or failed.
+    reviewNote: {
+      skipped: '這一輪略過了審閱：決策模型判斷回覆很單純。',
+      failed: '首席成員的審閱沒有完成。',
+    },
+    noReview: '這一輪沒有首席成員審閱。在團隊設定勾選「團隊回答後，請首席成員審閱回覆」，之後每一輪都會有。',
     members: '各成員重點',
     goToReply: (name: string) => `前往 ${name} 的回覆`,
     revisit: {
@@ -2275,6 +2280,9 @@ export const zhTW = {
     aborted: '審閱已中斷。',
     failed: (why: string) => `首席成員無法審閱這些回覆（${why}）。`,
     failedNoReason: '首席成員無法審閱這些回覆。',
+    skipped: '決策模型判斷這一輪的回覆很單純，略過了審閱。',
+    reviewAgain: '再審閱一次',
+    reviewAnyway: '仍要審閱',
     // On a stopped or failed card the next review will read: on, it will; off (switched off since), only once it is on again.
     later: {
       on: '團隊下次回答後，首席成員會把這些回覆一起審閱。',
@@ -4756,7 +4764,7 @@ export const zhTW = {
       },
       turnRetries: {
         label: '回合自動重試次數',
-        description: '連線失敗、服務過載或遇到速率限制時，成員的回合在同一個模型上自動再試幾次。設為 0 就不重試。',
+        description: '連線失敗、服務過載或遇到速率限制時，成員的回合或首席成員的審閱在同一個模型上自動再試幾次。設為 0 就不重試。',
         unit: '次',
       },
       modelSwitches: {

@@ -164,7 +164,10 @@ test.describe('lead review', () => {
     expect(prompt).toContain('<recent>\n<message from="user">\nSecond\n</message>');
   });
 
-  test("is stopped by Stop, and says so when it cannot read the lead agent's answer", async ({ page, relay }) => {
+  test("is stopped by Stop, says so when it cannot read the lead agent's answer, and Review again has it read the replies again", async ({
+    page,
+    relay,
+  }) => {
     const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { leadReview: true });
     await send(page, 'Go e2e:slowreview');
     await finishedReply(page, 'Claude');
@@ -188,6 +191,27 @@ test.describe('lead review', () => {
     const prompt = relay.fakeLog().findLast((e) => e.prompt?.includes('with your review'))!.prompt!;
     expect(prompt).toContain('<message from="user">\nGo e2e:slowreview\n</message>');
     expect(prompt).toContain('<reply n="2" from="@Claude (Claude Code)">');
+
+    // The failed card that ends the chat has the replies reviewed again (the stopped one before it does not): the
+    // review alone, reading the same replies, on the same card.
+    await settled(relay, id);
+    const again = reviewCards(page).last().getByRole('button', { name: 'Review again' });
+    await expect(again).toBeVisible();
+    await expect(reviewCards(page).first().getByRole('button')).toHaveCount(0);
+    const reviewsBefore = relay.fakeLog().filter((e) => e.prompt?.includes('with your review')).length;
+    const failedId = await reviewCards(page).last().getAttribute('id');
+    await again.click();
+    await expect.poll(() => relay.fakeLog().filter((e) => e.prompt?.includes('with your review')).length).toBe(reviewsBefore + 1);
+    await settled(relay, id);
+    await expect(reviewCards(page)).toHaveCount(2);
+    await expect(reviewCards(page).last()).toHaveAttribute('id', failedId!);
+    await expect(reviewCards(page).last()).toContainText('could not review these replies (no JSON review found in the reply)');
+    const reviewsAfter = relay.fakeLog().filter((e) => e.prompt?.includes('with your review'));
+    expect(reviewsAfter).toHaveLength(reviewsBefore + 1);
+    expect(reviewsAfter.at(-1)!.prompt).toContain('<message from="user">\nAgain e2e:badreview\n</message>');
+    // Nobody else answered, and no message of the user's was posted.
+    await expect(page.locator('.msg-user')).toHaveCount(2);
+    await expect(reviewCards(page).last().getByRole('button', { name: 'Review again' })).toBeVisible();
   });
 
   test('a message sent during a review stops it and goes at once, the next review reads from where the stopped one started, and Team settings can switch it off mid-review', async ({
@@ -582,6 +606,26 @@ test.describe('lead review', () => {
         'Decision model · Keep team · 93% · Passed · keep team (threshold 85%)',
         /@Claude/,
         'Decision model · Lead review · 96% · Passed · skip review (threshold 85%)',
+      ]);
+
+      // Each skipped review left a card saying so; the one that ends the chat has it reviewed all the same, whatever
+      // the pre-filter says: the review alone, on the same card, its row in the question's usage.
+      await expect(reviewCards(page)).toHaveCount(2);
+      await expect(reviewCards(page).first()).toHaveText(/The decision model judged these replies simple, so the review was skipped\./);
+      await expect(reviewCards(page).first().getByRole('button')).toHaveCount(0);
+      const skippedId = await reviewCards(page).last().getAttribute('id');
+      await reviewCards(page).last().getByRole('button', { name: 'Review anyway' }).click();
+      await settled(relay, id);
+      await expect(reviewCards(page).last()).toContainText('The fake lead agent read 1 reply.');
+      await expect(reviewCards(page).last()).toHaveAttribute('id', skippedId!);
+      await expect(reviewCards(page)).toHaveCount(2);
+      await expect(page.locator('.msg-user')).toHaveCount(2);
+      // The pre-filter's decision stays: it did skip the review, before the user asked for it.
+      await expect(secondTable.locator('tbody th')).toHaveText([
+        'Decision model · Keep team · 93% · Passed · keep team (threshold 85%)',
+        /@Claude/,
+        'Decision model · Lead review · 96% · Passed · skip review (threshold 85%)',
+        'Lead review',
       ]);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));

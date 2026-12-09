@@ -1,4 +1,4 @@
-import type { NeedsItem, RoundDigest } from '../focus';
+import { asksForReview, type NeedsItem, type RoundDigest } from '../focus';
 import { useT } from '../i18n';
 import { replyElementId, revealMessage, revealQuote, reviewElementId } from '../review';
 import { Logo } from './Logo';
@@ -7,10 +7,10 @@ import { Logo } from './Logo';
 const REVIEW_KINDS = new Set<NeedsItem['kind']>(['risk', 'decision', 'conflict', 'verify']);
 
 /**
- * Focus reading's digest of the round the team answered, after its last message (src/web/focus.ts): what
- * needs the user, each with a way to it, then the round's conclusion (the lead agent's review alone gives
- * one), then each member's first sentence. While the team works, only what needs the user. Neutral: the
- * colour of a decision stays on its own card (one place on the screen).
+ * Focus reading's digest of the round the team answered, after its last message or above the lead member's
+ * review that ends the list (`digestBefore()` in src/web/focus.ts): what needs the user, each with a way to it,
+ * then the summary of the round's lead review, then each member's first sentence. While the team works, only
+ * what needs the user. Neutral: the colour of a decision stays on its own card (one place on the screen).
  */
 export function FocusDigest({
   items,
@@ -21,15 +21,17 @@ export function FocusDigest({
   items: NeedsItem[];
   digest: RoundDigest;
   running: boolean;
-  /** Lead review is on for the chat: without it, the digest says how to get a conclusion. */
+  /** Lead review is on for the chat: without it, the digest says how to get the lead member's review. */
   leadReview: boolean;
 }) {
   const t = useT();
   const review = running ? undefined : digest.review;
   // One member's line says what its reply already shows above: the lines come with two or more.
   const lines = running || digest.lines.length < 2 ? [] : digest.lines;
-  const hint = !running && !review && !leadReview && lines.length > 0;
-  if (!items.length && !review && !lines.length) return null;
+  // The round's review skipped or failed: said where its summary would be (its card, under the digest, can have it done).
+  const note = running || review ? undefined : digest.reviewNote;
+  const hint = asksForReview({ running, reviewed: Boolean(review || note), leadReview, lines: lines.length });
+  if (!items.length && !review && !note && !lines.length) return null;
 
   const label = (item: NeedsItem): string => {
     // A member by its @name, as in the chat; the lead member by its name alone.
@@ -87,8 +89,8 @@ export function FocusDigest({
       )}
       {review && (
         <div className="focus-section">
-          <h4>{t.focus.conclusion}</h4>
-          <p className="focus-conclusion">{review.summary}</p>
+          <h4>{t.focus.reviewSummary}</h4>
+          <p className="focus-review-summary">{review.summary}</p>
           <button
             type="button"
             className="ghost small-button focus-go focus-read-review"
@@ -96,6 +98,12 @@ export function FocusDigest({
           >
             {t.focus.readReview}
           </button>
+        </div>
+      )}
+      {note && (
+        <div className="focus-section">
+          <h4>{t.focus.reviewSummary}</h4>
+          <p className="muted focus-review-note">{t.focus.reviewNote[note]}</p>
         </div>
       )}
       {lines.length > 0 && (

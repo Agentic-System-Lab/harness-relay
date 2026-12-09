@@ -200,10 +200,11 @@ describe('lead review', () => {
 
   it('says why on its card when it fails, and reads those replies again next time', async () => {
     const conv = conversation({ mode: 'parallel', leadReview: true });
-    fake.reviewFail = 'model overloaded';
+    // A failure no retry helps (a retried one: orchestrator-review-again.test.ts).
+    fake.reviewFail = 'the lead could not start';
     await orchestrator.send(conv.id, 'one');
     await finish(conv.id);
-    expect(reviews(conv)[0]!.review).toMatchObject({ status: 'failed', error: 'model overloaded' });
+    expect(reviews(conv)[0]!.review).toMatchObject({ status: 'failed', error: 'the lead could not start' });
     expect(reviews(conv)[0]!.status).toBe('done');
 
     fake.reviewFail = undefined;

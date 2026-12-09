@@ -17,9 +17,16 @@ import {
   READ_LIMIT,
   readPositions,
   recordsRead,
+  atReadingEnd,
+  landingStep,
+  readUpToNow,
   replyFolds,
   revisitSince,
   roundDigest,
+  digestBefore,
+  asksForReview,
+  digestLanding,
+  landingReview,
   saveFocusReading,
   segmentLayer,
   segmentLayers,
@@ -351,7 +358,7 @@ describe('roundDigest', () => {
     });
   });
 
-  it("takes the conclusion from the lead agent's review only, never from the last reply", () => {
+  it("takes the review summary from the lead agent's review only, never from the last reply", () => {
     const messages = [user('u1'), reply('r1', 'a1', 'A.'), reply('r2', LEAD_SKILL_AGENT_ID, 'Lead says C.'), review('v1')];
     const d = roundDigest(messages);
     expect(d.review).toEqual({ id: 'v1', summary: 'The team agrees on B.' });
@@ -364,6 +371,144 @@ describe('roundDigest', () => {
   it("finds a reply's answer as Markdown", () => {
     expect(answerText(reply('r', 'a', [text('Look.'), tool(), text('Answer.')]))).toBe('Answer.');
     expect(answerText(reply('r', 'a', [tool()]))).toBe('');
+  });
+});
+
+describe("the digest's review note", () => {
+  it('says the round was skipped or failed when its last review is, and nothing of a review stopped or ready', () => {
+    const base = [user('u1'), reply('r1', 'a1', 'A.'), reply('r2', 'a2', 'B.')];
+    expect(roundDigest([...base, review('v1', { status: 'skipped' })]).reviewNote).toBe('skipped');
+    expect(roundDigest([...base, review('v1', { status: 'failed' })]).reviewNote).toBe('failed');
+    expect(roundDigest([...base, { ...review('v1', { status: 'reviewing' }), status: 'aborted' }]).reviewNote).toBeUndefined();
+    expect(roundDigest([...base, review('v1')]).reviewNote).toBeUndefined();
+    // Reviewed again: the ready review is the round's.
+    expect(roundDigest([...base, review('v1', { status: 'failed' }), review('v2')])).toMatchObject({ review: { id: 'v2' } });
+    // A review of an earlier round says nothing of this one.
+    expect(roundDigest([...base, review('v1', { status: 'failed' }), user('u2'), reply('r3', 'a1', 'C.')]).reviewNote).toBeUndefined();
+  });
+});
+
+describe('where the list counts as at its end for reading', () => {
+  it("at its end, or still where it stopped at the digest for the round's review when that is the latest message", () => {
+    const base = { distance: 300, slack: 8, scrollTop: 884, lastId: 'v1' };
+    expect(atReadingEnd({ ...base, distance: 4 })).toBe(true);
+    expect(atReadingEnd(base)).toBe(false);
+    expect(atReadingEnd({ ...base, landedId: 'v1', landing: 884 })).toBe(true);
+    // A browser's rounding, but not a scroll of the reader's.
+    expect(atReadingEnd({ ...base, scrollTop: 885, landedId: 'v1', landing: 884 })).toBe(true);
+    expect(atReadingEnd({ ...base, scrollTop: 600, landedId: 'v1', landing: 884 })).toBe(false);
+    // Where the digest is now, not where it was: the line where the reader left off came in above it.
+    expect(atReadingEnd({ ...base, scrollTop: 884, landedId: 'v1', landing: 927 })).toBe(false);
+    // Another message came since it stopped there; or the digest no longer needs a stop (it fits at the end).
+    expect(atReadingEnd({ ...base, lastId: 'r9', landedId: 'v1', landing: 884 })).toBe(false);
+    expect(atReadingEnd({ ...base, landedId: 'v1' })).toBe(false);
+  });
+});
+
+describe('when the list stops at the digest', () => {
+  it('once for each review, and again for the same card reviewed again', () => {
+    // The chat opens, or the round settles: it stops.
+    let s = landingStep(undefined, 'v1');
+    expect(s).toEqual({ decided: 'v1', land: true });
+    // Resized afterwards (a reply unfolded, the window turned): not again.
+    s = landingStep(s.decided, 'v1');
+    expect(s).toEqual({ decided: 'v1', land: false });
+    // Review again: the card is written again, then done.
+    s = landingStep(s.decided, undefined, 'v1');
+    expect(s).toEqual({ decided: undefined, land: false });
+    expect(landingStep(s.decided, 'v1')).toEqual({ decided: 'v1', land: true });
+    // A new round's review, written and then done.
+    expect(landingStep('v1', undefined, 'v2')).toEqual({ decided: 'v1', land: false });
+    expect(landingStep('v1', 'v2')).toEqual({ decided: 'v2', land: true });
+  });
+
+  it('not again when a run adds nothing, or a check command was tried, with the same review still last', () => {
+    // Running meanwhile: no review settles the round, and none is written.
+    let s = landingStep('v1', undefined);
+    expect(s).toEqual({ decided: 'v1', land: false });
+    s = landingStep(s.decided, 'v1');
+    expect(s).toEqual({ decided: 'v1', land: false });
+  });
+});
+
+describe('the message a chat is read up to now', () => {
+  it('the one kept, or the finished one before it while it is written again', () => {
+    const card = review('v1', { status: 'reviewing' });
+    const messages = [user('u1'), reply('r1', 'a1', 'A.'), reply('r2', 'a2', 'B.'), { ...card, status: 'streaming' as const }];
+    expect(readUpToNow(messages, 'v1')).toBe('r2');
+    expect(readUpToNow(messages, 'r1')).toBe('r1');
+    // Done again: kept as it was.
+    expect(readUpToNow([...messages.slice(0, 3), review('v1')], 'v1')).toBe('v1');
+    // Unknown, or nothing kept yet.
+    expect(readUpToNow(messages, 'gone')).toBe('gone');
+    expect(readUpToNow(messages, '')).toBe('');
+    expect(readUpToNow(messages, undefined)).toBeUndefined();
+    // Nothing finished before it.
+    expect(readUpToNow([{ ...card, status: 'streaming' as const }], 'v1')).toBe('');
+    // A read position stepped back counts the review as new: what it says has not been read.
+    expect(revisitSince([...messages.slice(0, 3), review('v1')], readUpToNow(messages, 'v1'))?.reviewed).toBe(true);
+  });
+});
+
+describe('where the list stops at the digest', () => {
+  it('stops at its top, the margin above it, when the end would scroll it out of view', () => {
+    // The digest at 900 in a list 2,000 high shown 600 at a time: the end (1,400) is past it.
+    expect(digestLanding({ digestTop: 900, scrollHeight: 2000, clientHeight: 600, margin: 16 })).toBe(884);
+    // The end shows it whole (1,400 + 600 > 1,500): the list goes to its end.
+    expect(digestLanding({ digestTop: 1500, scrollHeight: 2000, clientHeight: 600, margin: 16 })).toBeUndefined();
+    // At the list's top: never above it.
+    expect(digestLanding({ digestTop: 8, scrollHeight: 2000, clientHeight: 600, margin: 16 })).toBe(0);
+  });
+
+  it('for a settled round that ends with a review under the digest, in focus reading', () => {
+    const ended = [user('u1'), reply('r1', 'a1', 'A.'), review('v1')];
+    expect(landingReview(ended, { focus: true, running: false })).toBe('v1');
+    expect(landingReview([...ended.slice(0, 2), review('v1', { status: 'failed' })], { focus: true, running: false })).toBe('v1');
+    expect(landingReview(ended, { focus: false, running: false })).toBeUndefined();
+    expect(landingReview(ended, { focus: true, running: true })).toBeUndefined();
+    // Still being written.
+    expect(
+      landingReview([...ended.slice(0, 2), { ...review('v1', { status: 'reviewing' }), status: 'streaming' }], {
+        focus: true,
+        running: false,
+      }),
+    ).toBeUndefined();
+    // Not at the end: the digest is last.
+    expect(landingReview([...ended, reply('r2', 'a1', 'B.')], { focus: true, running: false })).toBeUndefined();
+  });
+});
+
+describe('asksForReview', () => {
+  const at = { running: false, reviewed: false, leadReview: false, lines: 2 };
+  it("asks for the lead member's review once the team stopped, with lines, no review and lead review off", () => {
+    expect(asksForReview(at)).toBe(true);
+  });
+  it('never asks while the team works, without lines, with a review in the round or with lead review on', () => {
+    expect(asksForReview({ ...at, running: true })).toBe(false);
+    expect(asksForReview({ ...at, lines: 0 })).toBe(false);
+    // The round was reviewed, and lead review was turned off since: the summary shows, no note.
+    expect(asksForReview({ ...at, reviewed: true })).toBe(false);
+    // Lead review on, its review skipped or still to come: nothing to turn on.
+    expect(asksForReview({ ...at, leadReview: true })).toBe(false);
+  });
+});
+
+describe('digestBefore', () => {
+  it("puts the digest above the lead member's review that ends the list, ready, under way or failed", () => {
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1')])).toBe('v1');
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'reviewing' })])).toBe('v1');
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'failed' })])).toBe('v1');
+    // Several reviews at the end (one retried): above the first of them.
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1', { status: 'failed' }), review('v2')])).toBe('v1');
+  });
+
+  it('leaves the digest after the last message when no review ends the list', () => {
+    expect(digestBefore([])).toBeUndefined();
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.')])).toBeUndefined();
+    // Replies after the review (it asked a member to go on): the digest sums them up, after them.
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1'), reply('r2', 'a1', 'Fixed.')])).toBeUndefined();
+    // The user wrote after it: a new round.
+    expect(digestBefore([user('u1'), reply('r1', 'a1', 'A.'), review('v1'), user('u2')])).toBeUndefined();
   });
 });
 

@@ -158,6 +158,31 @@ def can_answer_steps_card(
     Bool.and(Bool.not(is_reviewing),
       Bool.and(is_waiting_on_card, Bool.not(already_answered))))
 
+# Reviewing a lead review's replies again from its card (`mayReviewAgain()` in src/shared/review.ts,
+# `Orchestrator.reviewAgain()`): the user's click, never Relay's own. Only for a review that failed or was
+# skipped (`unfinished`) and ends the chat (`last`), while the team does not work, waits for no answer of the
+# user's and has no message queued: never a review-only run beside or ahead of a run of the team's own.
+def review_again_allowed(
+  busy: Bool,
+  paused: Bool,
+  queue_empty: Bool,
+  unfinished: Bool,
+  last: Bool
+) -> Bool:
+  match busy:
+    case True{}:
+      False{}
+    case False{}:
+      match paused:
+        case True{}:
+          False{}
+        case False{}:
+          match queue_empty:
+            case False{}:
+              False{}
+            case True{}:
+              Bool.and(unfinished, last)
+
 # Auto-team design trigger (`Orchestrator.designs()`).
 # Designs when auto_team is on AND either there is no team yet, or it's a fresh human
 # question (not a retry, schedule, queued follow-up, confirmation, pause answer, or @mention).

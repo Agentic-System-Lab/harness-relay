@@ -25,7 +25,10 @@ export function usageRows(messages: readonly ChatMessage[]): UsageRow[] {
   return messages.flatMap((m): UsageRow[] => {
     const decisions: UsageRow[] = m.decisions ?? [];
     if (m.plan) return [...(m.plan.usage ?? [{ kind: 'combined', ...m.meta }]), ...decisions];
-    if (m.review) return [{ kind: 'review', ...m.meta }, ...decisions];
+    // A skipped review ran nothing: its card has no row of its own, but for what a Review anyway on it spent before it
+    // was stopped, when the card shows it (`hasMeta()`).
+    const spent = Boolean(m.meta && (m.meta.durationMs || m.meta.costUsd || m.meta.outputTokens));
+    if (m.review) return m.review.status === 'skipped' && !spent ? decisions : [{ kind: 'review', ...m.meta }, ...decisions];
     if (m.author.kind === 'agent') {
       return [{ kind: 'member', name: m.agentName ?? m.author.agentId, ...m.meta }, ...decisions];
     }

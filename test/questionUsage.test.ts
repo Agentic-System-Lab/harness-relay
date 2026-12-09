@@ -51,6 +51,28 @@ describe('question usage', () => {
     expect(groups.get('setup')).toEqual([setup]);
   });
 
+  it('gives a skipped review no row of its own, as it ran nothing, but for what a stopped Review anyway spent', () => {
+    const skip: DecisionUsage = { kind: 'decision', gate: 'leadReview', probability: 0.96, threshold: 0.85, passed: true, outcome: 'skip' };
+    const review = (status: 'skipped' | 'ready', meta?: ChatMessage['meta']): ChatMessage => ({
+      ...user(`review-${status}`),
+      author: { kind: 'system' },
+      usageQuestionId: 'q',
+      review: { status, lead: { provider: 'claude' } },
+      ...(meta ? { meta } : {}),
+    });
+    expect(usageRows([{ ...reply('a', 'q'), decisions: [skip] }, review('skipped')])).toEqual([
+      { kind: 'member', name: 'Sam', round: 2, inputTokens: 0 },
+      skip,
+    ]);
+    expect(usageRows([review('ready', { costUsd: 0.01 })])).toEqual([{ kind: 'review', costUsd: 0.01 }]);
+    // Nothing the card would show: still no row.
+    expect(usageRows([review('skipped', { durationMs: 0, inputTokens: 0 })])).toEqual([]);
+    // Review anyway ran on it and was stopped: what it spent is the card's row.
+    expect(usageRows([review('skipped', { durationMs: 900, costUsd: 0.02 })])).toEqual([
+      { kind: 'review', durationMs: 900, costUsd: 0.02 },
+    ]);
+  });
+
   it('uses only the split planning stages for a new plan and retains unreported checks', () => {
     const stages = [
       { kind: 'planning', inputTokens: 12 },

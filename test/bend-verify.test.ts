@@ -6,6 +6,7 @@ import { prepareProjectInputs, ProjectInputReaders } from '../src/server/project
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
+import { mayReviewAgain } from '../src/shared/review';
 import {
   CHECK_LIMITS,
   MEETING_LIMITS,
@@ -61,6 +62,7 @@ import {
   foldsAway,
   needsYou,
   recordsRead,
+  atReadingEnd,
   replyFolds,
   roundDigest,
   segmentLayer,
@@ -851,6 +853,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         has_other_action_part: false,
       }),
     ).toBe(true);
+  });
+
+  it("checks reviewing a lead review's replies again against the orchestrator: every combination", async () => {
+    const orchMod = await load('orchestrator');
+    const bools = [false, true] as const;
+    for (const busy of bools)
+      for (const paused of bools)
+        for (const queued of bools)
+          for (const unfinished of bools)
+            for (const last of bools)
+              expect(
+                mayReviewAgain({ busy, paused, queued, unfinished, last }),
+                JSON.stringify({ busy, paused, queued, unfinished, last }),
+              ).toBe(orchMod.review_again_allowed!(busy, paused, !queued, unfinished, last));
   });
 
   it('checks a skill picked with / against the orchestrator: when it starts, one member, one round, no design, no handoff', async () => {
@@ -1774,7 +1790,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(uiMod.can_serve_widget_file!(true, true, false)).toBe(false);
   });
 
-  it('matches focus reading: which replies fold, what a fold hides, what needs the user, the conclusion, and reading', async () => {
+  it('matches focus reading: which replies fold, what a fold hides, what needs the user, the review summary, and reading', async () => {
     const focus = await load('focus');
     const bools = [false, true];
     // Which replies fold: every combination of what decides it.
@@ -1940,7 +1956,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             pending,
             focus.needs_listed!({ $: tag }, running, pending),
           ]);
-    // The conclusion: the lead agent's finished review with a summary, never the last reply.
+    // The review summary: the lead agent's finished review with a summary, never the last reply.
     for (const ready of bools) {
       for (const summary of bools) {
         const review = {
@@ -1959,13 +1975,27 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           parts: [{ type: 'text', text: 'A.' }],
         };
         const digest = roundDigest([user, last as ChatMessage, review]);
-        expect(focus.digest_has_conclusion!(ready, summary)).toBe(digest.review !== undefined);
+        expect(focus.digest_has_review_summary!(ready, summary)).toBe(digest.review !== undefined);
       }
     }
     // Reading: in front, at the end of the list, and only forward.
     for (const visible of bools)
       for (const atEnd of bools)
         for (const newer of bools) expect(focus.records_read!(visible, atEnd, newer)).toBe(recordsRead({ visible, atEnd, newer }));
+    // The end of the list for reading: its bottom, or the digest where it stopped for the latest review.
+    for (const atBottom of bools)
+      for (const landedOnLast of bools)
+        for (const atLanding of bools) {
+          const p = {
+            distance: atBottom ? 0 : 300,
+            slack: 8,
+            scrollTop: 884,
+            lastId: 'v1',
+            landedId: landedOnLast ? 'v1' : 'v0',
+            landing: atLanding ? 884 : 934,
+          };
+          expect(focus.at_reading_end!(atBottom, landedOnLast, atLanding)).toBe(atReadingEnd(p));
+        }
   });
 
   it('matches Labs CodeAct/RLM and Decision model fail-closed invariants', async () => {

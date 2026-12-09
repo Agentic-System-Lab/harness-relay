@@ -2210,7 +2210,7 @@ export const en: Messages = {
     /** Settings → Members → Lead member: its folded row. */
     title: 'Focus reading',
     summary: 'Fold replies to their conclusions and sum up each round',
-    hint: "When the team says a lot, see the results first: each finished reply shows only its opening, its conclusion, and Show full reply opens the discussion, reasoning and tool steps; after each round, This round at a glance lists what needs you, the lead member's review's conclusion and each member's first sentence. Nothing is deleted, and a shared page always shows every reply whole.",
+    hint: "When the team says a lot, see the results first: each finished reply shows only its opening, its conclusion, and Show full reply opens the discussion, reasoning and tool steps; after each round, This round at a glance lists what needs you, a summary of the lead member's review and each member's first sentence. Nothing is deleted, and a shared page always shows every reply whole.",
     on: 'Open chats in focus reading',
     showFull: 'Show full reply',
     showLead: 'Key points only',
@@ -2228,9 +2228,14 @@ export const en: Messages = {
     },
     go: 'Go',
     goTo: (what) => `Go to: ${what}`,
-    conclusion: "This round's conclusion",
+    reviewSummary: 'Review summary',
     readReview: 'Read the review',
-    noReview: 'Turn on lead review to get a conclusion for each round.',
+    reviewNote: {
+      skipped: 'Skipped this round: the decision model judged the replies simple.',
+      failed: "The lead member's review did not finish.",
+    },
+    noReview:
+      'No lead member\'s review this round. In Team settings, tick "Have the lead member review the team\'s replies" to get one each round.',
     members: 'What each member said',
     goToReply: (name) => `Go to ${name}'s reply`,
     revisit: {
@@ -2251,6 +2256,9 @@ export const en: Messages = {
     aborted: 'The review was stopped.',
     failed: (why) => `The lead member could not review these replies (${why}).`,
     failedNoReason: 'The lead member could not review these replies.',
+    skipped: 'The decision model judged these replies simple, so the review was skipped.',
+    reviewAgain: 'Review again',
+    reviewAnyway: 'Review anyway',
     later: {
       on: 'The lead member reviews them together with the next ones.',
       off: 'Lead review is off now: turn it on to have them reviewed with the next ones.',
@@ -4757,7 +4765,7 @@ export const en: Messages = {
       turnRetries: {
         label: 'Automatic retries of a turn',
         description:
-          "How many times a member's turn is tried again on the same model when the connection fails, the service is overloaded or a rate limit holds it. 0 turns retries off.",
+          "How many times a member's turn, or the lead member's review, is tried again on the same model when the connection fails, the service is overloaded or a rate limit holds it. 0 turns retries off.",
         unit: 'times',
       },
       modelSwitches: {

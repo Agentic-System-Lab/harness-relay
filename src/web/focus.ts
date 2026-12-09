@@ -298,15 +298,17 @@ export interface DigestLine {
 
 /** What focus reading's digest says of the round the team just answered. */
 export interface RoundDigest {
-  /** The lead agent's review of the round, when it is in: its summary is the round's conclusion. */
+  /** The lead agent's review of the round, when it is in: the digest gives its summary. */
   review?: { id: string; summary: string };
+  /** The round's last review, when it is not ready: the decision model skipped it, or it failed. */
+  reviewNote?: 'skipped' | 'failed';
   /** Each member that answered, once, in the order of its latest reply. */
   lines: DigestLine[];
 }
 
 /**
- * The round since the user's latest message, for the digest: the conclusion only the lead agent's review
- * gives (never the last reply's: the member who spoke last is not the team's conclusion), and each
+ * The round since the user's latest message, for the digest: the lead agent's review's summary (never the
+ * last reply's: the member who spoke last does not stand for the team), and each
  * member's latest finished reply that said something, by its first sentence. Replies that failed are in
  * `needsYou`, not here.
  */
@@ -326,7 +328,53 @@ export function roundDigest(messages: readonly ChatMessage[]): RoundDigest {
     text: firstSentence(answerText(m)),
   }));
   const review = round.findLast((m) => m.review?.status === 'ready' && m.review.summary?.trim());
-  return review ? { review: { id: review.id, summary: review.review!.summary!.trim() }, lines } : { lines };
+  if (review) return { review: { id: review.id, summary: review.review!.summary!.trim() }, lines };
+  // A stopped review (its message aborted) was the user's doing: nothing to say of it.
+  const last = round.findLast((m) => m.review && m.status === 'done')?.review?.status;
+  return last === 'skipped' || last === 'failed' ? { reviewNote: last, lines } : { lines };
+}
+
+/**
+ * Whether the digest says how to get the lead member's review: the team stopped, members' lines show, the
+ * round has no review and lead review is off for the chat. A review in the round (lead review turned off
+ * since) or lead review on (the round's review may be skipped or still to come) never asks for it.
+ */
+export function asksForReview(p: { running: boolean; reviewed: boolean; leadReview: boolean; lines: number }): boolean {
+  return !p.running && !p.reviewed && !p.leadReview && p.lines > 0;
+}
+
+/**
+ * Where the round's digest goes: the id of the message it comes before, when the list ends with the lead
+ * member's review (its card, ready, under way or failed, and any after it), so that the digest is read first
+ * and the review's whole card under it. Undefined, after the last message: there is no review at the end, or
+ * replies came after it (a review that asked a member to go on), which the digest sums up.
+ */
+export function digestBefore(messages: readonly ChatMessage[]): string | undefined {
+  let at: string | undefined;
+  for (let i = messages.length - 1; i >= 0 && messages[i]!.review; i--) at = messages[i]!.id;
+  return at;
+}
+
+/**
+ * Where the list stops as a round ends with the lead member's review under the digest: the digest's top
+ * `margin` below the list's top, when going to the end would scroll it out of view, so the round is read
+ * from the digest down, the review under it. Undefined when the end shows the digest's top: the list goes
+ * to its end as always. `digestTop` is the digest's top in the list's scrolled content.
+ */
+export function digestLanding(p: { digestTop: number; scrollHeight: number; clientHeight: number; margin: number }): number | undefined {
+  const top = Math.max(0, p.digestTop - p.margin);
+  return p.scrollHeight - top > p.clientHeight ? top : undefined;
+}
+
+/**
+ * The lead member's review that a settled round ends with, under the digest, for the list to stop at the
+ * digest once (`digestLanding()`): focus reading on, the team stopped, the review's card done (ready, failed,
+ * skipped or stopped), whatever it says.
+ */
+export function landingReview(messages: readonly ChatMessage[], p: { focus: boolean; running: boolean }): string | undefined {
+  if (!p.focus || p.running || digestBefore(messages) === undefined) return undefined;
+  const last = messages.at(-1);
+  return last?.review && last.status !== 'streaming' ? last.id : undefined;
 }
 
 /* --- Coming back to a chat: where the user left it (this browser's localStorage). --- */
@@ -373,6 +421,52 @@ export function withReadPosition(map: ReadPositions, convId: string, id: string,
  */
 export function recordsRead(o: { visible: boolean; atEnd: boolean; newer: boolean }): boolean {
   return o.visible && o.atEnd && o.newer;
+}
+
+/**
+ * Whether the list counts as at its end for reading (`recordsRead`'s `atEnd`): at its end (within `slack`), or,
+ * once it stopped at the digest for the round's lead review (`landedId`) and that review is the latest finished
+ * message, still with the digest where it stops (`landing`, `digestLanding()`, from where the digest is now): the
+ * digest above the review sums the round up, and the list stopped there for the reader. A pixel either way, as a
+ * browser rounds the scroll. Mirrors `at_reading_end` in bend/focus.bend.
+ */
+export function atReadingEnd(p: {
+  distance: number;
+  slack: number;
+  scrollTop: number;
+  lastId: string;
+  landedId?: string | undefined;
+  landing?: number | undefined;
+}): boolean {
+  return p.distance <= p.slack || (p.landedId === p.lastId && p.landing !== undefined && Math.abs(p.scrollTop - p.landing) <= 1);
+}
+
+/**
+ * Whether the list stops at the digest now, once for each review (`landingReview()`): `decided` is the review it
+ * last decided for, `review` the one that ends the settled round now (none while the team works), `writing` a
+ * review's card being written. That card written again (reviewed again from its button) forgets it, so the list stops
+ * again once its review is done; nothing else does (a run that adds nothing, a check command tried).
+ */
+export function landingStep(
+  decided: string | undefined,
+  review: string | undefined,
+  writing?: string,
+): { decided: string | undefined; land: boolean } {
+  if (writing !== undefined && writing === decided) return { decided: undefined, land: false };
+  if (review === undefined || review === decided) return { decided, land: false };
+  return { decided: review, land: true };
+}
+
+/**
+ * The message the chat counts as read up to, now: the one kept (`readId`), unless it is being written again (a lead
+ * review's card reviewed again, a reply carried on after a restart), when the chat is read up to the finished message
+ * before it ('' for none): what it will say has not been read. Undefined while nothing is known yet.
+ */
+export function readUpToNow(messages: readonly ChatMessage[], readId: string | undefined): string | undefined {
+  if (!readId) return readId;
+  const at = messages.findIndex((m) => m.id === readId);
+  if (at < 0 || messages[at]!.status !== 'streaming') return readId;
+  return messages.slice(0, at).findLast((m) => m.status !== 'streaming')?.id ?? '';
 }
 
 /** What came in since the user last read a chat to its end: shown once, as they open it. */

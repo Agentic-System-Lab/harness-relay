@@ -7373,12 +7373,52 @@ summary + .checks-editor-body {
 }
 
 /* Lead review: the lead agent's card after the team's replies, what it points out and the next steps. */
-.review-card.failed {
+.review-card.failed,
+.review-card.skipped {
   flex-wrap: wrap;
 }
 
-.review-card.failed .msg-meta {
+.review-card.failed .msg-meta,
+.review-card.skipped .msg-meta {
   margin-left: auto;
+}
+
+/* The why takes the rest of the ✦'s line; its time and cost (a skipped card has them once a Review anyway on it was
+   stopped) go on a line of their own. */
+.review-card.failed .review-card-note,
+.review-card.skipped .review-card-note {
+  flex: 1 1 0;
+}
+
+.review-card.failed .review-card-note + .msg-meta,
+.review-card.skipped .review-card-note + .msg-meta {
+  flex-basis: 100%;
+  text-align: right;
+}
+
+/* A failed or skipped review's why, and under it the button that has the replies reviewed again. */
+.review-card-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The card's sentence is muted; its button is not, as no button looks disabled when it is not. */
+.review-card .review-again {
+  color: var(--text);
+}
+
+/* With its button, the ✦ stays by the first line rather than between the line and the button. */
+.review-card.planning.with-action {
+  align-items: flex-start;
+}
+
+@media (pointer: coarse) {
+  .review-card .review-again {
+    min-height: 44px;
+  }
 }
 
 .review-section {
