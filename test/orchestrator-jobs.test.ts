@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { handBackOf, handedBack } from '../src/shared/handBack';
 import { CONFIG } from '../src/server/config';
 import { JOB_LIMITS, TEAM_WORKTREE, type ChatMessage, type Conversation, type GatewayGroup, type JobPart } from '../src/shared/types';
 import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/gateway';
@@ -323,6 +324,83 @@ describe('background jobs in a conversation', () => {
       expect(busy.messages.at(-1)!.parts[0]).toMatchObject({ type: 'text', handBack: 'job-wakes' });
       expect(store.list(() => false).find((c) => c.id === busy.id)!.handedBack).toBe(true);
       expect(calls).toHaveLength(3);
+    }));
+
+  it("holds a job's end in the queue while Relay has handed the chat back to the user, until the user goes on", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      // The chat waits for the user (the relay's handoffs ran out, say).
+      orchestrator.systemNote(conv, 'Reached the relay limit (1 hand-offs); back to you.', [], 'relay');
+      runs[0]!.end({ code: 0 });
+      const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+      await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
+      // Not started, nor startable by itself: it waits for the user, and the chat still does.
+      expect(conv.queue?.map((m) => m.eventSource)).toEqual(['job']);
+      expect(orchestrator.startQueued(conv)).toBe(false);
+      expect(orchestrator.isRunning(conv.id)).toBe(false);
+      expect(calls).toHaveLength(1);
+      expect(handedBack(conv.messages)).toBe(true);
+      // Let the team continue: the job's end goes along, and the chat is no longer handed back.
+      await orchestrator.send(conv.id, '');
+      await finish(conv.id);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.prompt).toContain('<event source="job">');
+      expect(conv.queue ?? []).toEqual([]);
+      expect(handedBack(conv.messages)).toBe(false);
+    }));
+
+  it('hands the chat back past the wakes in a row only once the run at work ends, so a later turn of it does not end that unseen', () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs({ jobWakesInARow: 1 });
+      settings.setJobs(true);
+      // With team checks that send a failure back by themselves: not once the chat is handed back.
+      writeFileSync(join(project, '.gitignore'), '.env\n');
+      writeFileSync(join(project, '.env'), 'A=1\n');
+      const conv = conversation({ mode: 'roundtable', permission: 'edit', checks: { protectedPaths: ['.env'], autoFix: true } });
+      startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      // A job's end already woke the team once since the user's message: the next one is past the limit.
+      const woke: ChatMessage = {
+        id: 'woke-once',
+        author: { kind: 'user' },
+        createdAt: Date.now(),
+        parts: [{ type: 'text', text: 'ended' }],
+        status: 'done',
+        event: 'x',
+        eventSource: 'job',
+      };
+      conv.messages.push(woke);
+      store.saveMessage(conv.id, woke, true);
+      // The team goes on (Let the team continue: no message of the user's), Alice's turn held.
+      let release!: () => void;
+      fake.gates.Alice = new Promise((r) => (release = r));
+      fake.during = (name) => name === 'Bob' && writeFileSync(join(project, '.env'), 'A=2\n');
+      await orchestrator.send(conv.id, '');
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+      runs[0]!.end({ code: 0 });
+      const card = cardOf(conv.messages.find((m) => cardOf(m)));
+      await vi.waitFor(() => expect(card!.woke).toBe('limit'));
+      // Not while the team works: Bob's turn, after Alice's, would come after the note and end it.
+      expect(conv.messages.some((m) => handBackOf(m))).toBe(false);
+      release();
+      await finish(conv.id);
+      // The checks failed and would have gone back to Bob by themselves: the hand-back came first.
+      expect(calls.slice(2).map((c) => c.name)).toEqual(['Alice', 'Bob']);
+      expect(conv.messages.filter((m) => m.checks).at(-1)!.checks!.status).toBe('failed');
+      expect(conv.messages.some((m) => m.autoFix)).toBe(false);
+      const note = conv.messages.at(-1)!;
+      expect(handBackOf(note)).toBe('job-wakes');
+      expect(textOf(note)).toContain('background jobs woke it 1 times in a row');
+      expect(handedBack(conv.messages)).toBe(true);
+      expect(store.list(() => false).find((c) => c.id === conv.id)!.handedBack).toBe(true);
     }));
 
   it("stops a deleted chat's jobs and removes their folders, and every job when the server stops", () =>

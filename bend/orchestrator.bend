@@ -24,6 +24,31 @@ def is_by_user(origin: P.MessageOrigin) -> Bool:
     case P.OriginSuggested{}:
       False{}
 
+# What may start the team while Harness Relay has handed the chat back to the user at one of its limits
+# (`handedBack()` in src/shared/handBack.ts): the user's own messages and their automation's, never what
+# Relay sends by itself (`relayMade()`: a job's end, an automatic team-check fix, an agent's project wake, a
+# lead-written exploration prompt). Mirrors the gates in `jobEnded()`, `startQueued()`, `startAutoFix()` and
+# `wakeThread()`.
+def goes_on_after_hand_back(origin: P.MessageOrigin) -> Bool:
+  match origin:
+    case P.OriginHuman{}:
+      True{}
+    case P.OriginUserTaskWake{}:
+      True{}
+    case P.OriginScheduled{}:
+      True{}
+    case P.OriginJobWake{}:
+      False{}
+    case P.OriginAutoFix{}:
+      False{}
+    case P.OriginAgentTaskWake{}:
+      False{}
+    case P.OriginSuggested{}:
+      False{}
+
+def may_start_while(origin: P.MessageOrigin, handed_back: Bool) -> Bool:
+  Bool.or(Bool.not(handed_back), goes_on_after_hand_back(origin))
+
 # Reply pass detection: a reply with meaningful structured parts (task, steps, progress,
 # outbox, memory, secrets, command, or tool calls) counts unless the text explicitly passes.
 type ReplyParts is Data:

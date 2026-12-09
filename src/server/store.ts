@@ -1489,10 +1489,10 @@ export class Store {
         this.db
           .prepare(
             `SELECT DISTINCT m.conversation_id
-             FROM messages m
-             LEFT JOIN (SELECT conversation_id, MAX(seq) AS seq FROM messages WHERE author_kind <> 'system' GROUP BY conversation_id) l
-               ON l.conversation_id = m.conversation_id
-             WHERE m.author_kind = 'system' AND (l.seq IS NULL OR m.seq > l.seq)
+             FROM (SELECT conversation_id, MAX(CASE WHEN author_kind <> 'system' THEN seq END) AS l, MAX(seq) AS s
+                   FROM messages GROUP BY conversation_id) c
+             JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.l, -1)
+             WHERE (c.l IS NULL OR c.s > c.l) AND m.author_kind = 'system'
                AND EXISTS (SELECT 1 FROM message_parts p WHERE p.message_id = m.id AND p.type = 'text' AND p.data LIKE '%"handBack":%'
                            AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?)))`,
           )

@@ -1199,6 +1199,115 @@ def Laws.approval_comes_before_a_hand_back(c, r, a, b, h):
 def Laws.question_comes_before_a_hand_back(b, h):
   {==}
 
+def Laws.job_end_waits_after_hand_back():
+  {==}
+
+def Laws.auto_fix_message_waits_after_hand_back():
+  {==}
+
+def Laws.agent_wake_waits_after_hand_back():
+  {==}
+
+def Laws.user_message_goes_on_after_hand_back(h):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.nothing_waits_without_a_hand_back(o):
+  match o:
+    case Perm.OriginHuman{}:
+      {==}
+    case Perm.OriginScheduled{}:
+      {==}
+    case Perm.OriginJobWake{}:
+      {==}
+    case Perm.OriginAutoFix{}:
+      {==}
+    case Perm.OriginAgentTaskWake{}:
+      {==}
+    case Perm.OriginUserTaskWake{}:
+      {==}
+    case Perm.OriginSuggested{}:
+      {==}
+
+def Laws.auto_fix_never_starts_after_hand_back(on, s, att, p, uw, st, un):
+  {==}
+
+def Laws.auto_fix_gives_up_once(on, s, att, p, uw, st, un):
+  {==}
+
+def Laws.auto_fix_never_gives_up_below_the_cap(on, s, p, uw, st, un, h):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.auto_fix_gives_up_at_the_cap():
+  {==}
+
+def Laws.error_never_gives_up(h, on, p, uw, st, un):
+  match h on p uw st un:
+    case True{} _ _ _ _ _:
+      {==}
+    case False{} False{} _ _ _ _:
+      {==}
+    case False{} True{} True{} _ _ _:
+      {==}
+    case False{} True{} False{} True{} _ _:
+      {==}
+    case False{} True{} False{} False{} True{} _:
+      {==}
+    case False{} True{} False{} False{} False{} True{}:
+      {==}
+    case False{} True{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.wake_cap_hands_back_once(t, b, w, r, p, q, s, team):
+  match t b:
+    case Proj.ToAllThreads{} _:
+      {==}
+    case Proj.ToProjectUser{} _:
+      {==}
+    case Proj.ToThread{} True{}:
+      {==}
+    case Proj.ToThread{} False{}:
+      {==}
+
+def Laws.user_message_never_hands_back_at_the_cap(t, w, r, p, q, s, h, team):
+  match t:
+    case Proj.ToAllThreads{}:
+      {==}
+    case Proj.ToProjectUser{}:
+      {==}
+    case Proj.ToThread{}:
+      {==}
+
+def Laws.no_hand_back_below_the_wake_cap(t, b, r, p, q, s, h, team):
+  match t b h:
+    case Proj.ToAllThreads{} _ _:
+      {==}
+    case Proj.ToProjectUser{} _ _:
+      {==}
+    case Proj.ToThread{} True{} _:
+      {==}
+    case Proj.ToThread{} False{} True{}:
+      {==}
+    case Proj.ToThread{} False{} False{}:
+      {==}
+
+def Laws.wake_cap_hands_back_an_idle_task():
+  {==}
+
+def Laws.wake_cap_never_wakes(r, p, q, s, h, team):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.publish_requires_confirmation(sess, snap):
   {==}
 

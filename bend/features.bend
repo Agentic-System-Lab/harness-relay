@@ -82,7 +82,9 @@ def alert_transition(
       AlertNone{}
 
 # Harness Relay handing a chat back to the user at one of its limits (`handBackNote()` in
-# src/shared/handBack.ts): the relay's handoffs ran out, or jobs woke the team too often in a row.
+# src/shared/handBack.ts): the relay's handoffs ran out, jobs or a project's other tasks woke the team too
+# often in a row, or the team checks' automatic fixes ran out. A note the user settled another way (checks
+# skipped, or passing when checked again) is an ordinary note again.
 # A chat's messages, newest first: Relay's note that hands the chat back, another note of Relay's
 # (the lead agent's review, a stop, a skipped time), or anything else (a message of the user's, an
 # automation's, a job's or a project's; an agent reply).

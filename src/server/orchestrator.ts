@@ -142,7 +142,7 @@ import { splitMemory, type MemoryOp } from '../shared/memory';
 import { reviewStart } from '../shared/review';
 import { splitTask, type TaskOp } from '../shared/task';
 import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, projectFolderOf, stoppedLast, taskNow, wakesInARow } from './taskGroups';
-import { handedBack } from '../shared/handBack';
+import { handBackNote, handBackOf, handedBack, relayMade, withoutHandBack } from '../shared/handBack';
 import { knownSecrets } from './projectSecrets';
 import {
   defaultFixedCommandDeps,
@@ -267,6 +267,7 @@ import {
   isProtected,
   latestChecks,
   needsFix,
+  autoFixStep,
   overallStatus,
   protectedPatterns,
 } from '../shared/checks';
@@ -662,8 +663,7 @@ type ScheduledEvent = Pick<ChatMessage, 'event' | 'eventSource' | 'job'>;
  * fix, an agent-initiated project wake, or a lead-written exploration prompt). One of these reaching a
  * run says they are here.
  */
-export const byUser = (m: ChatMessage): boolean =>
-  !m.scheduled && m.eventSource !== 'job' && !m.autoFix && !m.suggested && !(m.taskWake && !('byUser' in m.taskWake));
+export const byUser = (m: ChatMessage): boolean => !m.scheduled && !relayMade(m);
 
 /**
  * Whether a message may go with a skill the user picked (`/name`, `Orchestrator.send()`), which is for one
@@ -1429,6 +1429,11 @@ export class Orchestrator {
   meetings?: MeetingService;
   /** Conversations whose job wake waits in the queue while something holds them: tried again a little later. */
   private jobWakeRetries = new Map<string, NodeJS.Timeout>();
+  /**
+   * A hand-back that came while the team was at work (a job's end past the wakes in a row): its note is written
+   * once that run ends (`takeHandBack()`), so that a later turn of the same run does not end it unseen.
+   */
+  private handBackAfterRun = new Map<string, { reason: HandBackReason; text: string }>();
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
   gateway?: ToolGateway;
   outbox?: Outbox;
@@ -2452,9 +2457,10 @@ export class Orchestrator {
   /**
    * A job ended (its card final): the member that started it is woken with a message of Harness
    * Relay's (`@` it, the job's end as the message's event), unless it asked not to be, the conversation is
-   * going, or jobs woke the team `jobWakesInARow` times in a row without the user (`RELAY_JOB_WAKES_IN_A_ROW`; a note says
-   * so). A team at work, waiting for the user, held by failed team checks or by something else, gets the
-   * message in its queue, as a message the user sends meanwhile would wait.
+   * going, or jobs woke the team `jobWakesInARow` times in a row without the user (`RELAY_JOB_WAKES_IN_A_ROW`): then
+   * Relay hands the chat back to the user (`handBack()`, `job-wakes`), once the team's run ends if it is at work.
+   * A team at work, waiting for the user, handed back to them, held by failed team checks or by something else,
+   * gets the message in its queue, as a message the user sends meanwhile would wait.
    */
   private jobEnded(job: Job): void {
     const woke = (w: JobWake) => {
@@ -2467,9 +2473,13 @@ export class Orchestrator {
     // Stopped by the user or by a member: whoever stopped it knows.
     if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) return woke('off');
     const limit = this.jobs.limits.jobWakesInARow;
+    const replying = this.runs.has(conv.id) || this.starting.has(conv.id);
     if (jobWakesInARow(conv.messages, conv.queue) >= limit) {
       woke('limit');
-      this.handBack(conv, 'job-wakes', t().jobs.wakeLimit(job.part.name, limit));
+      const text = t().jobs.wakeLimit(job.part.name, limit);
+      // While the team works, once its run ends: a later turn of the run would end the hand-back unseen.
+      if (replying) this.handBackAfterRun.set(conv.id, { reason: 'job-wakes', text });
+      else if (!handedBack(conv.messages)) this.handBack(conv, 'job-wakes', text);
       return;
     }
     const agent = conv.agents.find((a) => a.id === job.agentId);
@@ -2480,12 +2490,13 @@ export class Orchestrator {
       ...(job.unattended ? { unattended: true as const } : {}),
       ...(job.automation ? { automation: job.automation } : {}),
     };
-    const replying = this.runs.has(conv.id) || this.starting.has(conv.id);
-    if (replying || conv.pause || checksHold(conv.messages) || !this.mayStart(conv)) {
+    // Handed back to the user at one of Relay's limits: the job's end waits for them too (`startQueued()`).
+    const back = handedBack(conv.messages);
+    if (replying || conv.pause || checksHold(conv.messages) || back || !this.mayStart(conv)) {
       if ((conv.queue?.length ?? 0) >= MAX_QUEUE) return woke('none');
       this.enqueue(conv, text, undefined, { job: { event, wake } });
       // Held by something that lets go by itself (a settings change, an apply, a fixed command): looked at again.
-      if (!replying && !conv.pause && !checksHold(conv.messages)) this.retryJobWake(conv.id);
+      if (!replying && !conv.pause && !checksHold(conv.messages) && !back) this.retryJobWake(conv.id);
       return woke('queued');
     }
     woke('woke');
@@ -5209,6 +5220,9 @@ export class Orchestrator {
     const scheduledQueueOnly = Boolean(checksHold(conv.messages));
     const eligible = scheduledQueueOnly ? conv.queue.filter((m) => m.scheduled) : conv.queue;
     if (!eligible.length) return false;
+    // Handed back to the user at one of Relay's limits: what Relay sent by itself (a job's end) waits for them;
+    // their own messages, and their automation's, go on, and take it along.
+    if (handedBack(conv.messages) && eligible.every(relayMade)) return false;
     // Only the schedule's message waits: nobody may be watching this run either.
     // So does a job's end that a run nobody watched started (an automation's).
     const unattended = eligible.every((m) => (m.scheduled ? conv.schedule?.approvals !== 'ask' : Boolean(m.job?.unattended)));
@@ -6318,6 +6332,8 @@ export class Orchestrator {
     } finally {
       this.starting.delete(convId);
       release();
+      // No run after all: a hand-back that came meanwhile is written now (the run's end would have).
+      if (!this.runs.has(convId)) this.takeHandBack(conv, false);
     }
     this.emitStatus(conv.id);
 
@@ -6330,6 +6346,8 @@ export class Orchestrator {
         try {
           // A review stopped says so on its card.
           if (run.abort.signal.aborted && !run.reviewing) this.systemNote(conv, t().stoppedNote);
+          // A hand-back that came while the team worked: now, before anything that waits may start.
+          this.takeHandBack(conv, run.abort.signal.aborted);
           if (run.meetingPromptedSeq !== undefined && run.meetingPromptedSeq >= 0) {
             this.meetings?.markPrompted(conv.id, run.meetingPromptedSeq);
           }
@@ -8068,20 +8086,25 @@ export class Orchestrator {
     if (run.unattended && msg.checks!.outcomes.some(blocking)) this.scheduleChecksFailed(run.unattended, conv, msg.checks!);
     // It goes back to the team by itself, as the card's button would send it (not to ask the user, not
     // in a run nobody watches, not once stopped), until it has been sent back too many times in a row.
+    // Past the fixes in a row, or never once Relay handed the chat back (the relay's limit, say): the user decides.
     const result = msg.checks!;
     const before = run.autoFix ?? 0;
-    if (
-      conv.settings.checks?.autoFix &&
-      result.outcomes.some((o) => o.status === 'failed' && needsFix(o)) &&
-      !this.userWaits(conv) &&
-      !conv.pause &&
-      !run.unattended &&
-      !run.abort.signal.aborted &&
-      before < this.settings.limits().checkAutoFixes
-    ) {
+    const limit = this.settings.limits().checkAutoFixes;
+    const step = autoFixStep({
+      on: Boolean(conv.settings.checks?.autoFix),
+      needsFix: result.outcomes.some((o) => o.status === 'failed' && needsFix(o)),
+      userWaits: this.userWaits(conv),
+      paused: Boolean(conv.pause),
+      stopped: run.abort.signal.aborted,
+      unattended: Boolean(run.unattended),
+      handedBack: handedBack(conv.messages),
+      attempts: before,
+      limit,
+    });
+    if (step === 'fix') {
       const fixer = this.fixer(conv, result, replies);
       if (fixer) run.autoFixNext = { messageId: msg.id, agentId: fixer.id, attempt: before + 1 };
-    }
+    } else if (step === 'give-up') this.handBack(conv, 'checks', t().checksAutoFixLimit(limit));
   }
 
   /** One of the user's own messages waits in the queue: they are here, and decide what comes next. */
@@ -8178,7 +8201,8 @@ export class Orchestrator {
    * answering, the project's messages in each member's turn prompt. Not while anything else holds the chat:
    * a run, a question or a team design waiting for the user, the user's messages in the queue, a run the
    * user stopped last; and at most `TASK_LIMITS.wakes` in a row with no message of the user's between them
-   * (one the user sends from the board always starts it). Nor, but for a message the user sends from the board,
+   * (one the user sends from the board always starts it): the one past them hands the chat back to the user
+   * instead (`handBack()`, `task-wakes`), its messages waiting for them. Nor, but for a message the user sends from the board,
    * while Harness Relay has handed the chat back to the user at one of its limits (`handedBack()`): the team
    * goes on when they say so. Messages to every chat never start one: they wait for each chat's next turn.
    * Whether it started.
@@ -8194,7 +8218,12 @@ export class Orchestrator {
       return false;
     if (!byUser && handedBack(conv.messages)) return false;
     const attempt = wakesInARow(conv.messages) + 1;
-    if (!byUser && attempt > TASK_LIMITS.wakes) return false;
+    // The wakes in a row ran out: Relay hands the chat back (once; the messages wait for the user).
+    if (!byUser && attempt > TASK_LIMITS.wakes) {
+      this.handBack(conv, 'task-wakes', t().taskWakeLimit(TASK_LIMITS.wakes));
+      this.emitStatus(conv.id);
+      return false;
+    }
     void this.start(conv, t().taskWakeMessage(group.name), {
       keepTeam: true,
       request: pending.request,
@@ -8216,7 +8245,8 @@ export class Orchestrator {
   /**
    * The team checks did not pass, and fix themselves (`CheckList.autoFix`): the member is asked as the
    * card's button asks, its message marked as Relay's. Not when the result is no longer the latest, was
-   * skipped or passes now, or a design waits: what waits in the queue starts instead.
+   * skipped or passes now, a design waits, or Relay handed the chat back to the user meanwhile (a job's end
+   * past its wakes in a row): what waits in the queue starts instead, if the user's.
    */
   private startAutoFix(conv: Conversation, next: NonNullable<Run['autoFixNext']>): boolean {
     const msg = conv.messages.find((m) => m.id === next.messageId);
@@ -8229,6 +8259,7 @@ export class Orchestrator {
       latestChecks(conv.messages) !== msg ||
       conv.pause ||
       this.userWaits(conv) ||
+      handedBack(conv.messages) ||
       !this.mayStart(conv)
     )
       return this.startQueued(conv);
@@ -8409,6 +8440,8 @@ export class Orchestrator {
           if (roots.length) this.unlockDirs(roots, conv.id);
           this.checking.delete(convId);
           release();
+          // Passing now (or no longer holding anything): a hand-back for their auto-fixes running out is settled.
+          this.settleChecksHandBack(conv);
           this.emitStatus(convId);
           if (!abort.signal.aborted) this.startQueued(conv);
         }
@@ -8477,6 +8510,8 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'message', message: msg });
       this.store.saveMessage(conv.id, msg, true);
     }
+    // Going on without them settles their hand-back, if the auto-fixes had run out.
+    this.settleChecksHandBack(conv);
     this.startQueued(conv);
     return msg;
   }
@@ -10283,10 +10318,39 @@ export class Orchestrator {
    * Harness Relay stopped the team at one of its limits (`reason`) and hands the chat back to the user: its note
    * says so (`text`) and is marked with the reason, so that the chat needs the user until a message or a reply
    * comes after it (`handBackNote()`: the sidebar's summary, the alerts, the project's For me to handle), and
-   * Relay's own project wakes wait for the user meanwhile (`wakeThread()`).
+   * nothing Relay sends by itself starts the team meanwhile (`relayMade()`): a job's end waits in the queue
+   * (`jobEnded()`, `startQueued()`), the team checks are not sent back (`autoFixStep()`, `startAutoFix()`), and
+   * a project's wake by another task's member waits (`wakeThread()`). The user's own messages, and their
+   * automation's, go on.
    */
   private handBack(conv: Conversation, reason: HandBackReason, text: string): ChatMessage {
     return this.systemNote(conv, text, [], reason);
+  }
+
+  /** The hand-back that waited for the conversation's run to end (`handBackAfterRun`): its note now, unless stopped. */
+  private takeHandBack(conv: Conversation, stopped: boolean): void {
+    const after = this.handBackAfterRun.get(conv.id);
+    this.handBackAfterRun.delete(conv.id);
+    if (after && !stopped && !handedBack(conv.messages)) this.handBack(conv, after.reason, after.text);
+  }
+
+  /**
+   * The user settled a hand-back without a message (`reason`'s, when it is the one the chat waits on): its
+   * note stays as it reads, without its mark, so the chat no longer waits for them. The team checks' once
+   * the latest result no longer holds the queue (skipped, or passing when checked again).
+   */
+  private settleHandBack(conv: Conversation, reason: HandBackReason): void {
+    const note = handBackNote(conv.messages);
+    if (!note || handBackOf(note) !== reason) return;
+    note.parts = withoutHandBack(note).parts;
+    this.hub.emit(conv.id, { type: 'message', message: note });
+    this.store.saveMessage(conv.id, note, true);
+    this.emitStatus(conv.id);
+  }
+
+  /** The team checks' hand-back ends once the latest result no longer holds what waits (`checksHold()`). */
+  private settleChecksHandBack(conv: Conversation): void {
+    if (!checksHold(conv.messages)) this.settleHandBack(conv, 'checks');
   }
 
   /** A note of Harness Relay's in the chat (`handBack`: one that hands the chat back to the user, `handBack()`). */

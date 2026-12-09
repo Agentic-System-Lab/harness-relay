@@ -105,6 +105,35 @@ def can_auto_fix(
         Bool.and(Bool.not(was_stopped),
           Bool.and(Bool.not(unattended), auto_fix_for_status(is_check_failed(status), attempts))))))
 
+# The end of a run with team checks to fix (`autoFixStep()` in src/shared/checks.ts): sent back to the team by
+# itself while `can_auto_fix`, never once Harness Relay has handed the chat back to the user (`handedBack()`).
+def auto_fix_starts(
+  auto_fix_on: Bool,
+  status: CheckStatus,
+  attempts: Nat,
+  is_paused: Bool,
+  user_waits: Bool,
+  was_stopped: Bool,
+  unattended: Bool,
+  handed_back: Bool
+) -> Bool:
+  Bool.and(Bool.not(handed_back), can_auto_fix(auto_fix_on, status, attempts, is_paused, user_waits, was_stopped, unattended))
+
+# The fixes ran out: what would be sent back but for the cap hands the chat back to the user instead, once
+# (not when it is handed back already), with a note of `handBack: 'checks'`.
+def auto_fix_gives_up(
+  auto_fix_on: Bool,
+  status: CheckStatus,
+  attempts: Nat,
+  is_paused: Bool,
+  user_waits: Bool,
+  was_stopped: Bool,
+  unattended: Bool,
+  handed_back: Bool
+) -> Bool:
+  Bool.and(Bool.not(handed_back),
+    Bool.and(Bool.not(Nat.is_lt(attempts, 3n)), can_auto_fix(auto_fix_on, status, 0n, is_paused, user_waits, was_stopped, unattended)))
+
 # Before-hook evaluation (`TurnHooks` in src/server/hooks.ts): strictly fail-closed.
 type HookExec is Data:
   HookExitZero{}

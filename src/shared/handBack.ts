@@ -29,3 +29,24 @@ export function handBackNote<M extends Pick<ChatMessage, 'author' | 'parts'>>(me
 export function handedBack(messages: readonly Pick<ChatMessage, 'author' | 'parts'>[]): boolean {
   return handBackNote(messages) !== undefined;
 }
+
+/**
+ * Whether Harness Relay sent this message by itself, not the user nor their automation: a background job's
+ * end, an automatic team-check fix, a project's wake by another task's member, a lead-written exploration
+ * prompt. None starts the team while the chat is handed back (`handedBack()`): they wait for the user.
+ */
+export function relayMade(m: Pick<ChatMessage, 'eventSource' | 'autoFix' | 'suggested' | 'taskWake'>): boolean {
+  return m.eventSource === 'job' || Boolean(m.autoFix) || Boolean(m.suggested) || Boolean(m.taskWake && !('byUser' in m.taskWake));
+}
+
+/** The note without its hand-back (`handBack` taken off its text parts): the user settled it another way. */
+export function withoutHandBack<M extends Pick<ChatMessage, 'parts'>>(m: M): M {
+  return {
+    ...m,
+    parts: m.parts.map((p) => {
+      if (p.type !== 'text' || !p.handBack) return p;
+      const { handBack: _settled, ...rest } = p;
+      return rest;
+    }),
+  };
+}

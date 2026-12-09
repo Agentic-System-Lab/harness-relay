@@ -457,7 +457,8 @@ function RelayApp() {
       });
   }, [route, inbox, conversations, refreshConversations]);
 
-  // The tab title tells you when a conversation needs you: an approval, a team to confirm, a question, a goal held up.
+  // The tab title tells you when a conversation needs you: an approval, a team to confirm, a question, a goal held up,
+  // a team Relay handed back at one of its limits.
   const waiting = conversations.filter((c) => needsOf(c)).length;
   useEffect(() => {
     document.title = waiting ? t.approval.pageTitle(waiting) : 'Harness Relay';

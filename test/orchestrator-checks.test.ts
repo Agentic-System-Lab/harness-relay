@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { TEAM_WORKTREE, type ChatMessage, type Conversation } from '../src/shared/types';
 import { checksHold, latestChecks } from '../src/shared/checks';
+import { handBackOf, handedBack } from '../src/shared/handBack';
 import {
   agentMessages,
   calls,
@@ -1331,6 +1332,11 @@ describe('the app in the preview, and fixing by itself', () => {
     expect(lastCard(conv).checks!.status).toBe('failed');
     expect(lastCard(conv).checks!.fixBy).toBeUndefined();
     expect(checksHold(conv.messages)).toBe(lastCard(conv));
+    // Relay gave up: its note hands the chat back to the user, once, after the card.
+    const note = conv.messages.at(-1)!;
+    expect(handBackOf(note)).toBe('checks');
+    expect(conv.messages.filter((m) => handBackOf(m))).toEqual([note]);
+    expect(store.list(() => false).find((c) => c.id === conv.id)!.handedBack).toBe(true);
 
     // The user's own ask starts the count again.
     calls.length = 0;
@@ -1340,7 +1346,67 @@ describe('the app in the preview, and fixing by itself', () => {
     expect(calls.map((c) => c.name)).toEqual(['Alice']);
     expect(lastCard(conv).checks).toMatchObject({ status: 'passed' });
     expect(lastCard(conv).checks!.autoFixes).toBeUndefined();
+    expect(handedBack(conv.messages)).toBe(false);
   });
+
+  it('settles the hand-back of automatic fixes run out when the user skips the checks, or they pass when checked again', () =>
+    withLang('en', async () => {
+      // Bob changes the protected file at each of his turns, the fixes Relay sends him included.
+      const gaveUp = async () => {
+        const conv = checked({ checks: { protectedPaths: ['.env'], autoFix: true } });
+        fake.during = (name) => name === 'Bob' && writeFileSync(join(project, '.env'), `A=${calls.length + 2}\n`);
+        await orchestrator.send(conv.id, 'go');
+        await vi.waitFor(() => expect(cards(conv)).toHaveLength(4), { timeout: 20_000 });
+        await finish(conv.id);
+        fake.during = undefined;
+        const note = conv.messages.at(-1)!;
+        expect(note.parts).toEqual([
+          {
+            type: 'text',
+            text: 'The team checks still fail after 3 automatic fixes; back to you. Ask a member to fix them or skip them on the checks card, or send the team a message.',
+            handBack: 'checks',
+          },
+        ]);
+        return { conv, note };
+      };
+      const settled = (conv: Conversation, note: ChatMessage) => {
+        // The note stays as it reads, without its mark, in memory and in the database.
+        expect(note.parts).toEqual([{ type: 'text', text: textOf(note) }]);
+        expect(handedBack(conv.messages)).toBe(false);
+        const stored = new Store(db);
+        expect(stored.get(conv.id)!.messages.find((m) => m.id === note.id)!.parts).toEqual(note.parts);
+        expect(stored.list(() => false).find((c) => c.id === conv.id)!.handedBack).toBeUndefined();
+      };
+
+      const skipped = await gaveUp();
+      orchestrator.skipChecks(skipped.conv.id, lastCard(skipped.conv).id);
+      settled(skipped.conv, skipped.note);
+
+      const fixed = await gaveUp();
+      // Checked again while it still fails: still the user's.
+      await orchestrator.recheckChecks(fixed.conv.id, lastCard(fixed.conv).id);
+      expect(handBackOf(fixed.note)).toBe('checks');
+      // The user puts the file back: it passes, and the chat no longer waits for them.
+      writeFileSync(join(project, '.env'), 'A=1\n');
+      await orchestrator.recheckChecks(fixed.conv.id, lastCard(fixed.conv).id);
+      expect(lastCard(fixed.conv).checks!.status).toBe('passed');
+      settled(fixed.conv, fixed.note);
+    }));
+
+  it('sends nothing back by itself once the relay ran out of handoffs: the chat is the user’s', () =>
+    withLang('en', async () => {
+      const conv = checked({ mode: 'relay', maxHops: 1, checks: { protectedPaths: ['.env'], autoFix: true } });
+      fake.reply = (name) => (name === 'Alice' ? '@Bob over to you.' : undefined);
+      fake.during = (name) => name === 'Alice' && writeFileSync(join(project, '.env'), 'A=2\n');
+      await orchestrator.send(conv.id, 'go');
+      await finish(conv.id);
+      expect(calls.map((c) => c.name)).toEqual(['Alice']);
+      expect(lastCard(conv).checks!.status).toBe('failed');
+      expect(conv.messages.some((m) => m.autoFix)).toBe(false);
+      // Handed back at the relay's limit, not for the checks: one note, which the card's result does not settle.
+      expect(conv.messages.filter((m) => handBackOf(m)).map(handBackOf)).toEqual(['relay']);
+      expect(handedBack(conv.messages)).toBe(true);
+    }));
 
   it('keeps a failing app failing when a later turn touches none of its files, Check again too', async () => {
     const conv = previewing();

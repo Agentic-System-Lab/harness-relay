@@ -394,6 +394,32 @@ def can_wake_thread(
           Bool.and(Bool.not(handed_back), Bool.and(Nat.is_lt(wakes, 3n), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))))
 
 
+# Relay's own wakes ran out (`TASK_LIMITS.wakes` in a row without the user): the wake that would have started
+# the chat but for the cap hands it back to the user instead (`wakeThread()`, a note of `handBack: 'task-wakes'`),
+# once: not when it is handed back already, and never for the user's own message from the board.
+def wake_cap_hands_back(
+  target: MessageTarget,
+  by_user: Bool,
+  wakes: Nat,
+  is_running: Bool,
+  is_paused: Bool,
+  has_queue: Bool,
+  stopped_last: Bool,
+  handed_back: Bool,
+  has_team: Bool
+) -> Bool:
+  match target:
+    case ToAllThreads{}:
+      False{}
+    case ToProjectUser{}:
+      False{}
+    case ToThread{}:
+      match by_user:
+        case True{}:
+          False{}
+        case False{}:
+          Bool.and(Bool.not(handed_back), Bool.and(Bool.not(Nat.is_lt(wakes, 3n)), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))))
+
 # The protected parent hides every goal copy from ordinary sandbox profiles. A reader's
 # sibling boundaries instead grant the uniquely numbered node that holds that run's files.
 def may_read_goal_copy(has_reader_slot: Bool, same_slot: Bool) -> Bool:

@@ -2742,6 +2742,12 @@ describe('Store schedules', () => {
     // The user's message after it: no longer.
     add(conv.id, { id: 'go-on', author: { kind: 'user' }, createdAt: 2, parts: [{ type: 'text', text: 'Go on' }], status: 'done' });
     expect(listed()).toEqual([undefined, undefined]);
+    // A chat that holds nothing but Relay's notes: handed back all the same, in memory and in the database alike.
+    const notes = { ...sampleConversation(), id: 'notes-only', messages: [] };
+    store.create(notes);
+    add(notes.id, note('first', 'Reached the relay limit (1 hand-offs); back to you.', 'relay'));
+    add(notes.id, note('second', 'Stopped.'));
+    expect(listed(notes.id)).toEqual([true, true]);
   });
 
   it('finds the schedules that are on and due, and forgets one that is removed or whose conversation is deleted', () => {

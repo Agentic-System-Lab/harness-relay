@@ -1620,12 +1620,15 @@ export interface AuthSessionView {
 
 /**
  * Why Harness Relay stopped the team and handed the chat back to the user, in a note of its own: the relay's
- * handoffs ran out (`relay`, `ConversationSettings.maxHops`), or a background job ended after jobs had woken
- * the team too many times in a row (`job-wakes`, the runtime limit `jobWakesInARow`). The team goes on only
- * when the user says so (a message, or Let the team continue): the chat needs the user until then
- * (`ConversationSummary.handedBack`, the alert `handback`).
+ * handoffs ran out (`relay`, `ConversationSettings.maxHops`), a background job ended after jobs had woken the
+ * team too many times in a row (`job-wakes`, the runtime limit `jobWakesInARow`), the team checks still failed
+ * after their automatic fixes (`checks`, the runtime limit `checkAutoFixes`), or a project's other tasks woke
+ * this one too many times in a row (`task-wakes`, `TASK_LIMITS.wakes`). The team goes on only when the user
+ * says so (a message, Let the team continue, a project's Read now, or a check result they skip or that passes
+ * for `checks`): the chat needs the user until then (`ConversationSummary.handedBack`, the alert `handback`),
+ * and nothing Harness Relay sends by itself starts it meanwhile (`relayMade()` in `src/shared/handBack.ts`).
  */
-export const HAND_BACK_REASONS = ['relay', 'job-wakes'] as const;
+export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes'] as const;
 export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
 
 /**
