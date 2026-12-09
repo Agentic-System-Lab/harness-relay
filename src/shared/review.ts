@@ -360,6 +360,22 @@ function firstReviewStart(messages: readonly ChatMessage[]): number {
 }
 
 /**
+ * Whether a lead review's card may have its replies reviewed again now (`Orchestrator.reviewAgain()`, and its card's
+ * **Review again** / **Review anyway**): only a review that failed or was skipped (`unfinished`), whose card ends the
+ * chat (`last`: a chat that went on has a review of its own to come), while the team does not work (`busy`: a run, a
+ * review or an apply under way), waits for no answer of the user's (`paused`) and has no message queued (`queued`),
+ * which would each start a run of their own. Modelled as `review_again_allowed` in `bend/orchestrator.bend`.
+ */
+export function mayReviewAgain(p: { busy: boolean; paused: boolean; queued: boolean; unfinished: boolean; last: boolean }): boolean {
+  return !p.busy && !p.paused && !p.queued && p.unfinished && p.last;
+}
+
+/** A review that did not come back: it failed, or the decision model's pre-filter skipped it. */
+export function unfinishedReview(review: LeadReview | undefined): boolean {
+  return review?.status === 'failed' || review?.status === 'skipped';
+}
+
+/**
  * Where the lead agent's next review starts reading: at the question the latest run answers
  * (`firstReviewStart`); or earlier, where the review of the run just before that one started, when it
  * failed or was stopped (it left those replies to this one, and its own start reaches back over the
@@ -368,7 +384,8 @@ function firstReviewStart(messages: readonly ChatMessage[]): number {
  * other questions, included), reads the latest question, not everything since.
  */
 export function reviewStart(messages: readonly ChatMessage[]): number {
-  const after = messages.findLastIndex((m) => m.review?.status === 'ready') + 1;
+  // A skipped review read its replies as a ready one did: they were judged simple, and are not read again.
+  const after = messages.findLastIndex((m) => m.review?.status === 'ready' || m.review?.status === 'skipped') + 1;
   const start = Math.max(after, firstReviewStart(messages));
   // The latest review that is not ready, if it comes right before the latest question (no other
   // question of the user's between them).

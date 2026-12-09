@@ -2365,11 +2365,14 @@ export interface ReviewStep {
 
 /**
  * The lead agent's review of the team's replies since its last review (`ConversationSettings.leadReview`),
- * shown as a card after them. `failed`: it could not review them (`error` says why); stopped, the
- * message is `aborted`. Only a `ready` review counts as read: the next one reads from there on.
+ * shown as a card after them. `failed`: it could not review them (`error` says why), once its retries
+ * were used up; stopped, the message is `aborted`. `skipped`: the decision model's pre-filter judged the
+ * replies simple, and the lead agent did not review them. A `ready` or `skipped` review counts as read:
+ * the next one reads from there on. A `failed` or `skipped` one that ends the chat can be asked for
+ * again (`Orchestrator.reviewAgain()`).
  */
 export interface LeadReview {
-  status: 'reviewing' | 'ready' | 'failed';
+  status: 'reviewing' | 'ready' | 'failed' | 'skipped';
   lead: LeadAgentSettings;
   /** Where the team got to, in a sentence or two. */
   summary?: string;

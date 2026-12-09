@@ -28,8 +28,10 @@ export function FocusDigest({
   const review = running ? undefined : digest.review;
   // One member's line says what its reply already shows above: the lines come with two or more.
   const lines = running || digest.lines.length < 2 ? [] : digest.lines;
-  const hint = asksForReview({ running, reviewed: Boolean(review), leadReview, lines: lines.length });
-  if (!items.length && !review && !lines.length) return null;
+  // The round's review skipped or failed: said where its summary would be (its card, under the digest, can have it done).
+  const note = running || review ? undefined : digest.reviewNote;
+  const hint = asksForReview({ running, reviewed: Boolean(review || note), leadReview, lines: lines.length });
+  if (!items.length && !review && !note && !lines.length) return null;
 
   const label = (item: NeedsItem): string => {
     // A member by its @name, as in the chat; the lead member by its name alone.
@@ -96,6 +98,12 @@ export function FocusDigest({
           >
             {t.focus.readReview}
           </button>
+        </div>
+      )}
+      {note && (
+        <div className="focus-section">
+          <h4>{t.focus.conclusion}</h4>
+          <p className="muted focus-review-note">{t.focus.reviewNote[note]}</p>
         </div>
       )}
       {lines.length > 0 && (

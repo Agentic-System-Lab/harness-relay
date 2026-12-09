@@ -462,4 +462,49 @@ test.describe('focus reading on a phone', () => {
     await full.tap();
     await expect(reply).not.toHaveClass(/focus-folded/);
   });
+
+  test("a round that ends with the lead member's review stops at the digest's top, the review under it, as it settles and as the chat opens", async ({
+    browserName,
+    page,
+    relay,
+  }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    // Two members' turns and a review, then a reload: a turn's time for each.
+    test.setTimeout(TURN_MS * 3);
+    const id = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Claude', provider: 'claude' },
+        { name: 'Second', provider: 'claude' },
+      ],
+      { leadReview: true },
+    );
+    await composer(page).fill('Report');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    await reviewShows(page, 1);
+    await settled(relay, id, TURN_MS);
+    // Where the digest's top is in the list's view: 16px down when the list stopped at it (a pixel either way: WebKit
+    // rounds the scroll on a phone's pixel ratio).
+    const digestTop = () =>
+      page.evaluate(() => {
+        const list = document.querySelector('.messages')!;
+        return Math.round(document.querySelector('.focus-digest')!.getBoundingClientRect().top - list.getBoundingClientRect().top);
+      });
+    const toEnd = page.getByRole('button', { name: 'Scroll to the latest message' });
+    // The digest and the review under it are taller than the screen: going to the end would scroll the digest away.
+    expect(await page.locator('.messages').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
+    await expect(toEnd).toBeVisible();
+    // The reader reads on: the list stays where they are, and the button takes them to the review's end.
+    await toEnd.tap();
+    await expect
+      .poll(() => page.locator('.messages').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+      .toBeLessThanOrEqual(1);
+
+    // The chat opens there too.
+    await page.reload();
+    await expect(digest(page)).toBeVisible();
+    await expect.poll(async () => Math.abs((await digestTop()) - 16)).toBeLessThanOrEqual(1);
+  });
 });

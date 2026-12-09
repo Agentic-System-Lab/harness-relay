@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 65 個 spec 檔、809 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 65 個 spec 檔、810 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -44,8 +44,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [新對話與首席 agent 的團隊](#新對話與首席-agent-的團隊) | [`chat.spec.ts`](specs/chat.spec.ts) | 20 | [使用者說明 → 自動組隊](../docs/user-guide.zh-TW.md#自動組隊)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [範本](#範本) | [`templates.spec.ts`](specs/templates.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本) |
 | [修改對話的團隊](#修改對話的團隊) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [使用者說明 → 對話中修改團隊](../docs/user-guide.zh-TW.md#對話中修改團隊) |
-| [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 14 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
-| [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 9 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
+| [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 16 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
+| [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 10 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 63 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
@@ -210,7 +210,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 首席 agent 審閱團隊的回覆，把它引用的文字標在回覆中，給團隊的下一步可以放進輸入框 | Claude Code | 勾選後開始的新對話，回覆之後出現**首席成員的審閱**（Lead member's review）卡片：摘要、一個**風險**（Risk）及回覆的原文與說明，以及下一步（**你**，與附上**交給團隊**的**團隊**）。引用的文字標在回覆中（`CSS.highlights` 的 `review-risk` 裡有一個範圍），回覆標頭顯示 **⚑ 1 處注意**（1 to note）：點它跳到卡片（卡片會閃一下），點卡片上的 **@Claude** 跳到引用的那段話，那段話會在標記上短暫加強顯示（`review-focus`），焦點移到那則回覆。**交給團隊**（Ask the team）會把那一步的訊息放進輸入框；送出後團隊回答並再次被審閱，每則回覆各有一個標記範圍（第一則回覆不會重複標記）。首席 agent 拿到了編號的回覆；設定有保存，以勾選開始一個對話之後，新對話頁面又會是未勾選的。 也驗證問題用量明細含組隊、模型檢查、成員回合和審閱；重新載入後，點名追問只列成員回合與審閱。 |
 | 對話沒要求就不審閱；在團隊設定開啟後，讀的是最新一個問題的回覆 | Claude Code | 透過 API 建立、沒開啟的對話沒有卡片；在**團隊設定**勾選並儲存後，下一次回答的卡片只讀了那次的回答（**讀了 1 則回覆**，Read 1 reply），第一個問題則作為背景放在首席 agent 的 prompt 中。 |
-| 「停止」會停止它，讀不懂首席 agent 的回答時也會說明 | Claude Code | 審閱很慢時，卡片顯示首席 agent 正在審閱，並有團隊設計卡片那個旋轉中的標誌（`.plan-logo.turning`），輸入框也這樣說明；**■ 停止**讓卡片顯示已中斷，標誌消失，原處換成 ✦。下一次回答的審閱會再讀那些回覆（prompt 中有被停止的那次審閱的問題，並編了兩則回覆），回答不是 JSON 時卡片會說明無法審閱，以及原因。 |
+| 「停止」會停止它，讀不懂首席 agent 的回答時也會說明，「再審閱一次」會讓它再讀那些回覆 | Claude Code | 審閱很慢時，卡片顯示首席 agent 正在審閱，並有團隊設計卡片那個旋轉中的標誌（`.plan-logo.turning`），輸入框也這樣說明；**■ 停止**讓卡片顯示已中斷，標誌消失，原處換成 ✦。下一次回答的審閱會再讀那些回覆（prompt 中有被停止的那次審閱的問題，並編了兩則回覆），回答不是 JSON 時卡片會說明無法審閱，以及原因。這張結束對話的失敗卡片有**再審閱一次**（前面那張被停止的沒有按鈕）：只跑審閱，多一次讀同一個問題的審閱，新卡片取代失敗的那張，沒有新的使用者訊息。 |
 | 審閱期間送出的訊息會停止審閱並立刻送出，下一次審閱從被停止的那次開始讀的地方讀起，團隊設定也能在審閱途中關閉它 | Claude Code | 審閱很慢時，輸入框的提示說明按 Enter 會停止審閱並立刻送出（Enter to stop the review and send it now），提示文字也說明送出訊息會停止審閱。這時按 Enter 送出的訊息讓卡片顯示已中斷，並立刻送出：佇列區從頭到尾都不會出現。它的回答有第二次審閱，同樣很慢，因為它從被停止的那次開始讀的地方讀起（prompt 中有第一個問題和新的訊息）。這段期間 **團隊設定** 會說明只改首席 agent 審閱或插話方式的話現在就能儲存（lead review and steering alone can be saved now）：**儲存**（Save）在取消勾選之前是停用的，之後就能儲存，那次審閱也隨之停止。之後兩張被停止的卡片都說明 *審閱已中斷。首席成員審閱目前已關閉…*（The review was stopped. Lead review is off now…），對話的審閱是關閉的、沒有等待中的訊息，也沒有多出 *已停止*（Stopped.）的說明。 |
 | 審閱期間到期的排程訊息會在佇列區等審閱，「略過審閱並立即送出」會立刻送出它 | Claude Code | 對話裡有排程（透過 API 設定），審閱很慢時執行排程（`POST …/schedule/run`，和到期時一樣）：佇列區顯示 **1 則等待送出**（1 waiting）與 *首席成員審閱完回覆後送出*（Sent once the lead member has reviewed the replies）。**略過審閱並立即送出**（Skip the review and send now）讓卡片顯示已中斷，佇列區消失，由團隊回答排程訊息。 |
 | 團隊設計卡片上有勾選框，首席 agent 不會去動它：在卡片上勾選後，正在回答的問題與之後的問題都會被審閱 | Claude Code | 在以未勾選開始的新對話中，設計卡片顯示未勾選的勾選框與說明，首席 agent 組隊的 prompt 完全不提它。在卡片上勾選後對話就開啟審閱；確認團隊後，回答會被審閱。下一個問題改問全隊（**Ask the whole team**：Claude 單獨回答過）後，它的設計卡片上勾選框仍是勾選的（第一張卡片已經沒有勾選框），它的回答也會被審閱；在最新的卡片上取消勾選後，下一個回答就不審閱。 |
@@ -221,7 +221,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 標出回覆中跨越數學式的引用，每個數學式整個標出，在聊天室與分享頁都是 | Claude Code | 用 `e2e:math` 與 `e2e:reviewquote=math`，卡片照回覆原本的寫法引用 *rate is $r$ over \(n\) periods*：伺服器在回覆的 Markdown 裡找到它，聊天畫面在排版好的數學式的 TeX 裡找到。`CSS.highlights` 中（`review-risk`）有一個範圍從 *rate is* 延伸到 *periods*，中間的兩個數學式整個在範圍裡，後面第三個不在。在分享頁上，每一段文字與每個數學式外面各有一個標記，數學式的 MathML（含 TeX 註記）原封不動，任何數學式裡面都沒有標記。 |
 | 針對回覆但沒有引用文字的重點會跳到回覆，在分享頁上它的 @名稱 連到回覆 | Claude Code | 用 `e2e:reviewquote=none`，那一點不引用任何文字：它的 **@Claude** 讓回覆閃一下並取得焦點，不加強顯示任何文字；在分享頁上它連到回覆（`#msg-…`），也沒有任何標記。 |
 | 伺服器拒絕變更時，設計卡片的勾選框會恢復原狀並說明原因 | Claude Code | 變更被拒絕時（以替代的回應模擬），勾選框恢復為未勾選，錯誤列說明原因。 |
-| 開啟決策模型時，問題用量明細顯示機率、通過/未過與目前閾值 | Claude Code | 在實驗室設定本機假 SystemOne 伺服器（門檻 `0.85`）後，第一題未過 `firstQuestion`（72% → `Not passed (threshold 85%)`，退回組隊規劃）而 `leadReview` 通過略過審閱（96%）；追問通過 `keepTeam`（93%，略過組隊規劃），重新載入後所有決策列皆保留且 token/費用欄顯示 `—`。 |
+| 開啟決策模型時，問題用量明細顯示機率、通過/未過與目前閾值 | Claude Code | 在實驗室設定本機假 SystemOne 伺服器（門檻 `0.85`）後，第一題未過 `firstQuestion`（72% → `Not passed (threshold 85%)`，退回組隊規劃）而 `leadReview` 通過略過審閱（96%）；追問通過 `keepTeam`（93%，略過組隊規劃），重新載入後所有決策列皆保留且 token/費用欄顯示 `—`。每次略過的審閱都留下一張說明的卡片，只有結束對話的那張有**仍要審閱**（Review anyway）；按下後審閱會跑（新卡片已完成，取代略過的那張），問題用量在預篩那列之後多一列**首席審閱**（Lead review）。 |
 | 中文、窄手機上的審閱卡片 | Claude Code | 在 320px、中文介面下，卡片有標題、類型（風險）、下一步、讀了幾則回覆與 **交給團隊**，頁面不會左右捲動。 |
 | 中文：問題用量明細在開啟決策模型時顯示機率、通過/未過與目前閾值 | Claude Code | 在 `zh-TW` 介面搭配假 SystemOne 伺服器，驗證 `決策模型 · 首題分流 · 72% · 未過（閾值 85%）`（退回組隊規劃）與 `決策模型 · 沿用團隊 · 93% · 通過 · 沿用團隊（閾值 85%）`（略過組隊），並於重新載入後保留。 |
 
@@ -240,6 +240,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 離開分頁期間有新回覆，回到分頁時也會提示，× 可關掉提示 | Claude Code | 讀到底後頁面轉到背景（`visibilityState` 為 hidden），新回覆進來：列表跟著捲動，但閱讀位置不動。回到前景時，提示寫 *Since you were last here, @Claude sent 1 reply.*，並標出上次看到的位置；閱讀位置移到最新回覆，按 **Dismiss this note**（×）提示就消失。 |
 | 在重點閱讀中分享的對話，每則回覆都是完整的，不帶本輪重點 | Claude Code | 兩位成員、沒開首席審閱，畫面上有收合的回覆和本輪重點，本輪重點在對話最後，帶著說明勾哪一項能開啟審閱的小字；分享頁（假 `gh` 的 gist）有回覆的最後一段，沒有本輪重點和它的按鈕。 |
 | 在手機上：收合的回覆與本輪重點都不超出寬度，按鈕手指點得到 | Claude Code | 320px、Pixel 7 的觸控下，收合回覆的 **Show full reply** 與本輪重點的一行都有 44px 高，每位成員的名稱在句子上面、成員之間有間隔，畫面不會左右捲動，點過本輪重點的一行不會留下底線（觸控沒有懸停），點一下就展開回覆。 |
+| 在手機上：一輪以首席成員的審閱結束時，停在本輪重點頂端，審閱在它下面，一輪結束時與打開對話時都一樣 | Claude Code | 320px、Pixel 7 的觸控、回覆很長時，一輪與審閱結束後，列表停在本輪重點頂端距列表頂端 16px 的地方（WebKit 的進位誤差容許 ±1），而不是最底部；**捲到最新的訊息**出現，按下會捲到底；重新載入後打開對話也一樣。 |
 
 ## 團隊檢查
 

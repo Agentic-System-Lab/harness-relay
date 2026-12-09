@@ -2254,6 +2254,11 @@ export const zhTW = {
     goTo: (what: string) => `前往：${what}`,
     conclusion: '審閱摘要',
     readReview: '看完整審閱',
+    // The round's review, when it is not ready: skipped by the decision model, or failed.
+    reviewNote: {
+      skipped: '這一輪略過了審閱：決策模型判斷回覆很單純。',
+      failed: '首席成員的審閱沒有完成。',
+    },
     noReview: '這一輪沒有首席成員審閱。在團隊設定勾選「團隊回答後，請首席成員審閱回覆」，之後每一輪都會有。',
     members: '各成員重點',
     goToReply: (name: string) => `前往 ${name} 的回覆`,
@@ -2275,6 +2280,9 @@ export const zhTW = {
     aborted: '審閱已中斷。',
     failed: (why: string) => `首席成員無法審閱這些回覆（${why}）。`,
     failedNoReason: '首席成員無法審閱這些回覆。',
+    skipped: '決策模型判斷這一輪的回覆很單純，略過了審閱。',
+    reviewAgain: '再審閱一次',
+    reviewAnyway: '仍要審閱',
     // On a stopped or failed card the next review will read: on, it will; off (switched off since), only once it is on again.
     later: {
       on: '團隊下次回答後，首席成員會把這些回覆一起審閱。',

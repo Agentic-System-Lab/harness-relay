@@ -601,6 +601,50 @@ def Laws.checks_hold_blocks_user_queue(stopped, waiting, paused):
 def Laws.busy_refuses_steps_answer(rev, wait, ans):
   {==}
 
+def Laws.busy_refuses_review_again(p, q, u, l):
+  {==}
+
+def Laws.paused_refuses_review_again(b, q, u, l):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.queued_messages_refuse_review_again(b, p, u, l):
+  match b p:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.ready_review_is_never_reviewed_again(b, p, q, l):
+  match b p q:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+
+def Laws.review_the_chat_went_on_from_is_never_reviewed_again(b, p, q, u):
+  match b p q:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      and_false_r(u)
+
+def Laws.idle_unfinished_last_review_may_be_reviewed_again():
+  {==}
+
 def Laws.auto_team_never_designs_for_schedule(auto_t, keep, ans, ment):
   match auto_t keep:
     case False{} _:

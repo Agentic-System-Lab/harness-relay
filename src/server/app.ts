@@ -4097,6 +4097,12 @@ export function createApp({
     return c.json({ ok: true }, 202);
   });
 
+  // Have the replies reviewed again: the lead review that failed or was skipped, its card ending the chat.
+  app.post('/api/conversations/:id/messages/:messageId/review', async (c) => {
+    await orchestrator.reviewAgain(c.req.param('id'), c.req.param('messageId'));
+    return c.json({ ok: true }, 202);
+  });
+
   // Team checks: the latest result's card. Check it again (a new result after it), go on without it
   // passing (what waits in the queue goes), or ask a member to fix it (a turn of its own).
   // `confirm`: run the commands the run's changes kept from running (it changed what they read).

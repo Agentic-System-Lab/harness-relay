@@ -6,6 +6,7 @@ import { prepareProjectInputs, ProjectInputReaders } from '../src/server/project
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
+import { mayReviewAgain } from '../src/shared/review';
 import {
   CHECK_LIMITS,
   MEETING_LIMITS,
@@ -851,6 +852,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         has_other_action_part: false,
       }),
     ).toBe(true);
+  });
+
+  it("checks reviewing a lead review's replies again against the orchestrator: every combination", async () => {
+    const orchMod = await load('orchestrator');
+    const bools = [false, true] as const;
+    for (const busy of bools)
+      for (const paused of bools)
+        for (const queued of bools)
+          for (const unfinished of bools)
+            for (const last of bools)
+              expect(
+                mayReviewAgain({ busy, paused, queued, unfinished, last }),
+                JSON.stringify({ busy, paused, queued, unfinished, last }),
+              ).toBe(orchMod.review_again_allowed!(busy, paused, !queued, unfinished, last));
   });
 
   it('checks a skill picked with / against the orchestrator: when it starts, one member, one round, no design, no handoff', async () => {

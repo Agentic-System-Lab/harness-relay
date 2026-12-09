@@ -22,6 +22,8 @@ import {
   roundDigest,
   digestBefore,
   asksForReview,
+  digestLanding,
+  landingReview,
   saveFocusReading,
   segmentLayer,
   segmentLayers,
@@ -366,6 +368,48 @@ describe('roundDigest', () => {
   it("finds a reply's answer as Markdown", () => {
     expect(answerText(reply('r', 'a', [text('Look.'), tool(), text('Answer.')]))).toBe('Answer.');
     expect(answerText(reply('r', 'a', [tool()]))).toBe('');
+  });
+});
+
+describe("the digest's review note", () => {
+  it('says the round was skipped or failed when its last review is, and nothing of a review stopped or ready', () => {
+    const base = [user('u1'), reply('r1', 'a1', 'A.'), reply('r2', 'a2', 'B.')];
+    expect(roundDigest([...base, review('v1', { status: 'skipped' })]).reviewNote).toBe('skipped');
+    expect(roundDigest([...base, review('v1', { status: 'failed' })]).reviewNote).toBe('failed');
+    expect(roundDigest([...base, { ...review('v1', { status: 'reviewing' }), status: 'aborted' }]).reviewNote).toBeUndefined();
+    expect(roundDigest([...base, review('v1')]).reviewNote).toBeUndefined();
+    // Reviewed again: the ready review is the round's.
+    expect(roundDigest([...base, review('v1', { status: 'failed' }), review('v2')])).toMatchObject({ review: { id: 'v2' } });
+    // A review of an earlier round says nothing of this one.
+    expect(roundDigest([...base, review('v1', { status: 'failed' }), user('u2'), reply('r3', 'a1', 'C.')]).reviewNote).toBeUndefined();
+  });
+});
+
+describe('where the list stops at the digest', () => {
+  it('stops at its top, the margin above it, when the end would scroll it out of view', () => {
+    // The digest at 900 in a list 2,000 high shown 600 at a time: the end (1,400) is past it.
+    expect(digestLanding({ digestTop: 900, scrollHeight: 2000, clientHeight: 600, margin: 16 })).toBe(884);
+    // The end shows it whole (1,400 + 600 > 1,500): the list goes to its end.
+    expect(digestLanding({ digestTop: 1500, scrollHeight: 2000, clientHeight: 600, margin: 16 })).toBeUndefined();
+    // At the list's top: never above it.
+    expect(digestLanding({ digestTop: 8, scrollHeight: 2000, clientHeight: 600, margin: 16 })).toBe(0);
+  });
+
+  it('for a settled round that ends with a review under the digest, in focus reading', () => {
+    const ended = [user('u1'), reply('r1', 'a1', 'A.'), review('v1')];
+    expect(landingReview(ended, { focus: true, running: false })).toBe('v1');
+    expect(landingReview([...ended.slice(0, 2), review('v1', { status: 'failed' })], { focus: true, running: false })).toBe('v1');
+    expect(landingReview(ended, { focus: false, running: false })).toBeUndefined();
+    expect(landingReview(ended, { focus: true, running: true })).toBeUndefined();
+    // Still being written.
+    expect(
+      landingReview([...ended.slice(0, 2), { ...review('v1', { status: 'reviewing' }), status: 'streaming' }], {
+        focus: true,
+        running: false,
+      }),
+    ).toBeUndefined();
+    // Not at the end: the digest is last.
+    expect(landingReview([...ended, reply('r2', 'a1', 'B.')], { focus: true, running: false })).toBeUndefined();
   });
 });
 

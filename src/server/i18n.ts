@@ -1169,6 +1169,7 @@ const zhTW = {
   handoverNotNow: '這次交接現在不能這樣做（可能已經有人回覆，或還沒開始）',
   approvalDeclined: '使用者拒絕了這個操作。',
   retryAgentGone: (name: string) => `@${name} 已不在團隊中，無法重試這則回覆`,
+  reviewAgainNotNow: '只有對話最後一張沒完成或略過的審閱卡片，在團隊沒有工作、也沒有訊息在等時，才能再審閱一次。',
 
   // Auto team
   planNotFound: '找不到這份團隊設計',
@@ -2976,6 +2977,8 @@ const en: ServerMessages = {
   handoverNotNow: 'This hand-over cannot do that now (someone may have answered it already, or it has not started)',
   approvalDeclined: 'The user declined this action.',
   retryAgentGone: (name) => `@${name} is no longer on the team, so this reply cannot be retried`,
+  reviewAgainNotNow:
+    'Only the review card that ends the chat, one that did not finish or was skipped, can be reviewed again, while the team is not working and no message waits.',
 
   planNotFound: 'Team design not found',
   planNotSavable: 'Only a team the lead member designed or adapted can be saved as a template',

@@ -2230,6 +2230,10 @@ export const en: Messages = {
     goTo: (what) => `Go to: ${what}`,
     conclusion: 'Review summary',
     readReview: 'Read the review',
+    reviewNote: {
+      skipped: 'Skipped this round: the decision model judged the replies simple.',
+      failed: "The lead member's review did not finish.",
+    },
     noReview:
       'No lead member\'s review this round. In Team settings, tick "Have the lead member review the team\'s replies" to get one each round.',
     members: 'What each member said',
@@ -2252,6 +2256,9 @@ export const en: Messages = {
     aborted: 'The review was stopped.',
     failed: (why) => `The lead member could not review these replies (${why}).`,
     failedNoReason: 'The lead member could not review these replies.',
+    skipped: 'The decision model judged these replies simple, so the review was skipped.',
+    reviewAgain: 'Review again',
+    reviewAnyway: 'Review anyway',
     later: {
       on: 'The lead member reviews them together with the next ones.',
       off: 'Lead review is off now: turn it on to have them reviewed with the next ones.',

@@ -300,6 +300,8 @@ export interface DigestLine {
 export interface RoundDigest {
   /** The lead agent's review of the round, when it is in: the digest gives its summary. */
   review?: { id: string; summary: string };
+  /** The round's last review, when it is not ready: the decision model skipped it, or it failed. */
+  reviewNote?: 'skipped' | 'failed';
   /** Each member that answered, once, in the order of its latest reply. */
   lines: DigestLine[];
 }
@@ -326,7 +328,10 @@ export function roundDigest(messages: readonly ChatMessage[]): RoundDigest {
     text: firstSentence(answerText(m)),
   }));
   const review = round.findLast((m) => m.review?.status === 'ready' && m.review.summary?.trim());
-  return review ? { review: { id: review.id, summary: review.review!.summary!.trim() }, lines } : { lines };
+  if (review) return { review: { id: review.id, summary: review.review!.summary!.trim() }, lines };
+  // A stopped review (its message aborted) was the user's doing: nothing to say of it.
+  const last = round.findLast((m) => m.review && m.status === 'done')?.review?.status;
+  return last === 'skipped' || last === 'failed' ? { reviewNote: last, lines } : { lines };
 }
 
 /**
@@ -348,6 +353,27 @@ export function digestBefore(messages: readonly ChatMessage[]): string | undefin
   let at: string | undefined;
   for (let i = messages.length - 1; i >= 0 && messages[i]!.review; i--) at = messages[i]!.id;
   return at;
+}
+
+/**
+ * Where the list stops as a round ends with the lead member's review under the digest: the digest's top
+ * `margin` below the list's top, when going to the end would scroll it out of view, so the round is read
+ * from the digest down, the review under it. Undefined when the end shows the digest's top: the list goes
+ * to its end as always. `digestTop` is the digest's top in the list's scrolled content.
+ */
+export function digestLanding(p: { digestTop: number; scrollHeight: number; clientHeight: number; margin: number }): number | undefined {
+  const top = Math.max(0, p.digestTop - p.margin);
+  return p.scrollHeight - top > p.clientHeight ? top : undefined;
+}
+
+/**
+ * The lead member's review that a settled round ends with, under the digest, for the list to stop at the
+ * digest once (`digestLanding()`): focus reading on, the team stopped, the review written (ready or failed).
+ */
+export function landingReview(messages: readonly ChatMessage[], p: { focus: boolean; running: boolean }): string | undefined {
+  if (!p.focus || p.running || digestBefore(messages) === undefined) return undefined;
+  const last = messages.at(-1);
+  return last?.review && last.status !== 'streaming' ? last.id : undefined;
 }
 
 /* --- Coming back to a chat: where the user left it (this browser's localStorage). --- */

@@ -46,7 +46,11 @@ const reply = (id: string, name: string, text: string, more: Partial<ChatMessage
   parts: [{ type: 'text', text }],
   ...more,
 });
-const review = (id: string, status: 'ready' | 'failed' = 'ready', more: Partial<NonNullable<ChatMessage['review']>> = {}): ChatMessage => ({
+const review = (
+  id: string,
+  status: 'ready' | 'failed' | 'skipped' = 'ready',
+  more: Partial<NonNullable<ChatMessage['review']>> = {},
+): ChatMessage => ({
   id,
   author: { kind: 'system' },
   createdAt: 0,
@@ -113,6 +117,17 @@ describe('what a review reads', () => {
     expect(hasNewReplies(msgs.slice(0, 3))).toBe(false);
     expect(hasNewReplies([...msgs.slice(0, 3), reply('p', 'Bob', '[PASS]', { passed: true })])).toBe(false);
     expect(hasNewReplies([...msgs.slice(0, 3), reply('e', 'Bob', '', { status: 'error', error: 'boom' })])).toBe(false);
+    // A skipped review read its replies as a ready one: the next reads after it, never back from where it started,
+    // and nothing is new until a member answers.
+    const skipped = [
+      user('u1', 'q'),
+      reply('r1', 'Alice', 'a'),
+      review('v1', 'skipped', { fromId: 'u1' }),
+      user('u2', 'q2'),
+      reply('r2', 'Bob', 'b'),
+    ];
+    expect(reviewStart(skipped)).toBe(3);
+    expect(hasNewReplies(skipped.slice(0, 3))).toBe(false);
   });
 
   it('numbers the replies since the last review, says how a failed one ended and what each turn changed, and keeps the rest as context', () => {

@@ -40,7 +40,7 @@ import {
 } from '../appPreview';
 import { OPEN_COMPUTER } from '../computer';
 import { folderName } from '../memory';
-import { highlightsByReply, nextReviewStart } from '../../shared/review';
+import { highlightsByReply, mayReviewAgain, nextReviewStart, unfinishedReview } from '../../shared/review';
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
 import { checksHold, latestChecks } from '../../shared/checks';
@@ -79,7 +79,9 @@ import { replyElementId, revealMessage } from '../review';
 import {
   browserStorage,
   digestBefore,
+  digestLanding,
   focusReading,
+  landingReview,
   needsYou,
   readPositions,
   READ_KEY,
@@ -455,6 +457,17 @@ function useSlow(busy: boolean): boolean {
   return slow;
 }
 
+/** How far below the list's top it stops at the digest (`digestLanding()`): its border and some air in sight. */
+const DIGEST_MARGIN = 16;
+
+/** Where the list `el` stops at the digest above the lead member's review (`digestLanding()`), if it does. */
+function digestLandingIn(el: HTMLElement): number | undefined {
+  const digest = el.querySelector<HTMLElement>('.messages-inner > .focus-digest');
+  if (!digest) return undefined;
+  const top = digest.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+  return digestLanding({ digestTop: top, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, margin: DIGEST_MARGIN });
+}
+
 /** Whether any of the elements with these ids (space-separated) shows in the viewport. */
 function useAnyInView(ids: string): boolean {
   const [inView, setInView] = useState(false);
@@ -749,6 +762,13 @@ export function ChatView({
 
   /** The messages follow new output (see `followsAfterScroll`). */
   const stick = useRef(true);
+  /**
+   * The lead member's review a settled round ends with (`landingReview()`), and the last one the list
+   * decided for: once for each, as it settles, it stops at the digest above it (`digestLanding()`).
+   */
+  const landing = useRef<{ review?: string; decided?: string }>({});
+  /** The list's follow step while it is mounted, for a round settling with nothing resized. */
+  const followRef = useRef<(() => void) | undefined>(undefined);
   /** Where the messages stood last, to tell the reader scrolling up or down from more coming in. */
   const lastSpot = useRef({ top: 0, distance: 0 });
   /** The button above the message box that takes the messages to their end shows (see `showsToEnd`). */
@@ -914,15 +934,34 @@ export function ChatView({
     const follow = () => {
       // A scroll whose event has not come yet (the reader's, or a message scrolled into view) counts first.
       stick.current = followsAfterScroll(stick.current, lastSpot.current, el);
-      if (stick.current) el.scrollTop = el.scrollHeight;
+      // A round that settled with the lead member's review under the digest: once, the list that follows
+      // stops at the digest's top rather than the review's end, and follows no more (the reader reads on).
+      const at = landing.current;
+      const decide = at.review !== undefined && at.decided !== at.review;
+      if (decide) at.decided = at.review;
+      const land = decide && stick.current ? digestLandingIn(el) : undefined;
+      if (land !== undefined) {
+        el.scrollTop = land;
+        stick.current = false;
+      } else if (stick.current) el.scrollTop = el.scrollHeight;
       settle(el);
     };
+    followRef.current = follow;
     follow();
     const observer = new ResizeObserver(follow);
     observer.observe(el);
     observer.observe(inner);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      followRef.current = undefined;
+    };
   }, [loaded]);
+  // The round settling may resize nothing: the list decides then too.
+  const landReview = state.conv ? landingReview(state.conv.messages, { focus: Boolean(focusOn), running: state.running }) : undefined;
+  landing.current.review = landReview;
+  useLayoutEffect(() => {
+    if (landReview) followRef.current?.();
+  }, [landReview]);
 
   // As the chat opens: what came in since it was last read to its end here, before reading it now.
   useEffect(() => {
@@ -1092,6 +1131,22 @@ export function ChatView({
       setError('');
       stick.current = true;
       await api.retry(c.id, messageId);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      retrying.current = false;
+    }
+  }, []);
+
+  /** Have the replies reviewed again, from the card of a review that failed or was skipped (`reviewAgain()`). */
+  const onReviewAgain = useCallback(async (messageId: string) => {
+    const c = convRef.current;
+    if (!c || retrying.current) return;
+    retrying.current = true;
+    try {
+      setError('');
+      stick.current = true;
+      await api.reviewAgain(c.id, messageId);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1833,6 +1888,18 @@ export function ChatView({
                 onUseStep={onUseStep}
                 leadReview={m.plan || m.review ? Boolean(conv.settings.leadReview) : undefined}
                 readNext={m.review && m.review.status !== 'ready' ? i > nextReview : undefined}
+                onReviewAgain={
+                  connected &&
+                  mayReviewAgain({
+                    busy: running,
+                    paused: Boolean(conv.pause),
+                    queued: Boolean(conv.queue?.length),
+                    unfinished: unfinishedReview(m.review),
+                    last: i === conv.messages.length - 1,
+                  })
+                    ? onReviewAgain
+                    : undefined
+                }
                 onLeadReview={onLeadReview}
                 latestChecks={m.checks ? m.id === latestChecksId : undefined}
                 onRecheckChecks={onRecheckChecks}

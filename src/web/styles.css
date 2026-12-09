@@ -7342,6 +7342,26 @@ summary + .checks-editor-body {
   margin-left: auto;
 }
 
+/* A failed or skipped review's why, and under it the button that has the replies reviewed again. */
+.review-card-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* With its button, the ✦ stays by the first line rather than between the line and the button. */
+.review-card.planning.with-action {
+  align-items: flex-start;
+}
+
+@media (pointer: coarse) {
+  .review-card .review-again {
+    min-height: 44px;
+  }
+}
+
 .review-section {
   display: flex;
   flex-direction: column;

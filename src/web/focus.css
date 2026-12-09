@@ -149,7 +149,8 @@
   }
 }
 
-.focus-digest .focus-hint {
+.focus-digest .focus-hint,
+.focus-digest .focus-review-note {
   margin: 0;
 }
 
