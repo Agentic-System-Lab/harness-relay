@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { readZip } from './zipReader';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TASK_LIMITS } from '../src/shared/types';
+import { PROJECT_PLAN_LIMITS, TASK_LIMITS } from '../src/shared/types';
 import type {
   ChatMessage,
   Conversation,
@@ -300,6 +300,149 @@ describe('task groups API', () => {
     expect(direct.ids).toHaveLength(1);
     expect(direct.ids).not.toEqual(result.ids);
     await json(await start('current'), 409);
+  });
+
+  it('changes a proposed plan’s chat by hand on the version the page shows, gives it a new one, and starts it as changed', async () => {
+    const group = await taskGroup();
+    const path = `/api/groups/${group.id}/task/plan`;
+    const threads = [
+      { title: 'Write', purpose: 'Writes the notes', message: 'Write the notes, then tell Read.' },
+      { title: 'Read', purpose: 'Reads what Write wrote', message: 'Wait for Write, then read it.', dependsOn: ['Write'] },
+    ];
+    store.setTaskPlan(group.id, { state: 'proposed', mode: 'review', version: 'v1', at: 7, direction: 'Write, then read.', threads });
+    const put = (index: number | string, body: Record<string, unknown>) => send('PUT', `${path}/threads/${index}`, body);
+    const edit = {
+      version: 'v1',
+      title: 'Draft',
+      purpose: 'Drafts the notes',
+      message: 'Draft the notes, then tell Read.',
+      renameMentions: true,
+    };
+    // What the route takes.
+    for (const bad of [
+      { ...edit, version: undefined },
+      { ...edit, version: '' },
+      { ...edit, title: '  ' },
+      { ...edit, message: 5 },
+      { ...edit, purpose: 'x'.repeat(TASK_LIMITS.purposeChars + 1) },
+      { ...edit, dependsOn: 'Read' },
+      { ...edit, dependsOn: [7] },
+      { ...edit, renameMentions: 'yes' },
+      // Write may not depend on Read, which depends on it; nor on a chat the plan does not have.
+      { ...edit, dependsOn: ['Read'] },
+      { ...edit, dependsOn: ['Ship'] },
+    ]) {
+      await json(await put(0, bad), 400);
+    }
+    for (const index of ['x', '-1', '1.5', '2']) await json(await put(index, edit), 400);
+    // Another chat of the plan has that title; the plan the page shows is not the one kept.
+    expect((await json<{ error: string }>(await put(0, { ...edit, title: 'read' }), 409)).error).toContain('read');
+    await json(await put(0, { ...edit, version: 'old' }), 409);
+    // A task the project has already: its start would be refused.
+    store.moveToGroup(conv('shipping', 'Ship').id, group.id);
+    expect((await json<{ error: string }>(await put(0, { ...edit, title: 'ship' }), 409)).error).toContain('ship');
+    expect(store.storedTaskPlan(group.id)).toMatchObject({ version: 'v1', threads });
+
+    const board = await json<TaskBoard>(await put(0, edit));
+    expect(board.plan).toMatchObject({ state: 'proposed', mode: 'review', at: 7, direction: 'Write, then read.' });
+    expect(board.plan!.threads).toEqual([
+      { title: 'Draft', purpose: 'Drafts the notes', message: 'Draft the notes, then tell Read.' },
+      { title: 'Read', purpose: 'Reads what Draft wrote', message: 'Wait for Draft, then read it.', dependsOn: ['Draft'] },
+    ]);
+    const version = board.plan!.version!;
+    expect(version).not.toBe('v1');
+    // A page that still shows the old plan: neither its start nor its edit lands.
+    await json(await send('POST', `${path}/start`, { threads, version: 'v1' }), 409);
+    await json(await put(1, { ...edit, title: 'Read', message: 'Read it' }), 409);
+    // Without `renameMentions`, only what depends on it follows a new title.
+    const renamed = await json<TaskBoard>(await put(0, { ...edit, version, title: 'Notes', renameMentions: false }));
+    expect(renamed.plan!.threads![1]).toEqual({ ...board.plan!.threads![1], dependsOn: ['Notes'] });
+
+    // Started as changed: the chats with their new titles, what they handle and depend on.
+    vi.spyOn(orchestrator, 'send').mockImplementation(async (id, _text, _uploads, _interrupt, request) => {
+      store.recordTask(request!, id, false);
+      return { queued: false };
+    });
+    const now = renamed.plan!;
+    const { ids } = await json<{ ids: string[] }>(await send('POST', `${path}/start`, { threads: now.threads, version: now.version }));
+    const made = store.taskThreads(group.id).filter((thread) => ids.includes(thread.id));
+    expect(made.map((thread) => [thread.title, thread.purpose])).toEqual([
+      ['Notes', 'Drafts the notes'],
+      ['Read', 'Reads what Draft wrote'],
+    ]);
+    expect(made[1]!.dependsOn).toEqual([made[0]!.id]);
+    // Its chats made: nothing of the plan changes any more.
+    await json(await put(0, { ...edit, version: now.version }), 409);
+  });
+
+  it('leaves a plan alone by hand while it is made, starting, failed or has chats to retry', async () => {
+    const group = await taskGroup();
+    const path = `/api/groups/${group.id}/task/plan/threads/0`;
+    const threads = [{ title: 'Write', purpose: '', message: 'Write the notes' }];
+    const body = { version: 'v1', title: 'Draft', message: 'Draft the notes' };
+    await json(await send('PUT', path, body), 409);
+    for (const plan of [
+      { state: 'planning' as const, mode: 'review' as const, version: 'v1', at: 1 },
+      { state: 'starting' as const, mode: 'review' as const, version: 'v1', at: 1, threads },
+      { state: 'failed' as const, mode: 'review' as const, version: 'v1', at: 1, error: 'No lead' },
+      { state: 'proposed' as const, mode: 'review' as const, version: 'v1', at: 1, threads, launch: { ids: ['made'], suggested: false } },
+    ]) {
+      store.setTaskPlan(group.id, plan);
+      await json(await send('PUT', path, body), 409);
+      expect(store.storedTaskPlan(group.id)).toEqual(plan);
+    }
+    // A plain group has no plan to change.
+    const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
+    await json(await send('PUT', `/api/groups/${plain.id}/task/plan/threads/0`, body), 409);
+  });
+
+  it('counts a planned chat’s words by characters, carries a rename only where it names the chat, and refuses one that would cut', async () => {
+    const group = await taskGroup();
+    const path = (index: number) => `/api/groups/${group.id}/task/plan/threads/${index}`;
+    // A title the lead member wrote with emoji, 80 characters but more UTF-16 units: saved again as it is.
+    const emoji = `${'🚀'.repeat(40)}${'a'.repeat(40)}`;
+    const threads = [
+      { title: 'API', purpose: '', message: 'Build the API.' },
+      { title: 'API docs', purpose: 'Documents the API', message: 'Wait for API, then write API docs.' },
+      { title: emoji, purpose: '', message: `Wait for API docs and the API, then ship. ${'x'.repeat(PROJECT_PLAN_LIMITS.message - 80)}` },
+    ];
+    store.setTaskPlan(group.id, { state: 'proposed', mode: 'review', version: 'v1', at: 1, threads });
+    const kept = await json<TaskBoard>(await send('PUT', path(2), { version: 'v1', title: emoji, message: 'Ship it.' }));
+    expect(kept.plan!.threads![2]).toMatchObject({ title: emoji, message: 'Ship it.' });
+    let version = kept.plan!.version!;
+    expect(
+      (await json<{ error: string }>(await send('PUT', path(2), { version, title: `${emoji}b`, message: 'Ship it.' }), 400)).error,
+    ).toContain('80');
+    // Renamed with its mentions: never inside "API docs".
+    const renamed = await json<TaskBoard>(
+      await send('PUT', path(0), { version, title: 'Backend', message: 'Build the API.', renameMentions: true }),
+    );
+    expect(renamed.plan!.threads![1]).toMatchObject({
+      title: 'API docs',
+      purpose: 'Documents the Backend',
+      message: 'Wait for Backend, then write API docs.',
+    });
+    version = renamed.plan!.version!;
+    // Carried into words near their limit, a longer title is refused, naming the chat, and nothing changes.
+    store.setTaskPlan(group.id, {
+      ...store.storedTaskPlan(group.id)!,
+      threads: [
+        renamed.plan!.threads![0]!,
+        renamed.plan!.threads![1]!,
+        { title: 'Ship', purpose: '', message: `${'x'.repeat(PROJECT_PLAN_LIMITS.message - 20)} Backend END` },
+      ],
+    });
+    const before = store.storedTaskPlan(group.id);
+    const refused = await json<{ error: string }>(
+      await send('PUT', path(0), { version, title: 'A much longer backend title', message: 'Build the API.', renameMentions: true }),
+      400,
+    );
+    expect(refused.error).toContain('Ship');
+    expect(store.storedTaskPlan(group.id)).toEqual(before);
+    // Not carried along, the rename is saved.
+    await json(
+      await send('PUT', path(0), { version, title: 'A much longer backend title', message: 'Build the API.', renameMentions: false }),
+    );
   });
 
   it('makes interrupted planning and pre-receipt starts recoverable on server startup without creating chats', async () => {

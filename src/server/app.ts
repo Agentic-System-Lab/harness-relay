@@ -42,6 +42,7 @@ import {
   type FileUploadRequest,
   keyOnlyAccount,
   GROUP_LIMITS,
+  PROJECT_PLAN_LIMITS,
   TASK_LIMITS,
   LANGS,
   PROVIDER_LABEL,
@@ -1984,6 +1985,50 @@ export function createApp({
     }
     const ids = await orchestrator.startPlannedThreads(group.id, threads, false, b.version);
     return c.json({ ids });
+  });
+
+  // Changes one chat of the proposed plan as the user wrote it (the board's pencil): `version`, the plan the page
+  // shows (409 once it changed, started or is starting); the chat's title, what it handles, its first message and
+  // the titles of the plan's chats it depends on; `renameMentions`, its old title in the others' words follows it.
+  app.put('/api/groups/:id/task/plan/threads/:index', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const index = c.req.param('index');
+    if (!/^\d{1,2}$/.test(index)) throw new HttpError(400, t().invalidField('index'));
+    const b = await body<{
+      version?: unknown;
+      title?: unknown;
+      purpose?: unknown;
+      message?: unknown;
+      dependsOn?: unknown;
+      renameMentions?: unknown;
+    }>(c);
+    if (typeof b.version !== 'string' || !b.version) throw new HttpError(400, t().invalidField('version'));
+    const dependsOn = b.dependsOn ?? [];
+    if (
+      !Array.isArray(dependsOn) ||
+      dependsOn.length > PROJECT_PLAN_LIMITS.threads ||
+      !dependsOn.every((title) => typeof title === 'string' && [...title].length <= PROJECT_PLAN_LIMITS.title)
+    ) {
+      throw new HttpError(400, t().invalidField('dependsOn'));
+    }
+    if (b.renameMentions !== undefined && typeof b.renameMentions !== 'boolean')
+      throw new HttpError(400, t().invalidField('renameMentions'));
+    // Counted by characters (code points), as a plan's chats are cut (`plannedThreads()`): a title the lead member
+    // wrote with emoji at the limit is saved again as it is.
+    const text = {
+      title: taskText(b.title, 'title', Infinity, true),
+      purpose: taskText(b.purpose, 'purpose', Infinity),
+      message: taskText(b.message, 'message', Infinity, true),
+    };
+    const limits = { title: PROJECT_PLAN_LIMITS.title, purpose: TASK_LIMITS.purposeChars, message: PROJECT_PLAN_LIMITS.message };
+    for (const field of ['title', 'purpose', 'message'] as const)
+      if ([...text[field]].length > limits[field]) throw new HttpError(400, t().taskTooLong(limits[field]));
+    orchestrator.editProjectPlan(group.id, b.version, Number(index), {
+      ...text,
+      dependsOn: dependsOn as string[],
+      renameMentions: b.renameMentions === true,
+    });
+    return c.json(store.taskBoard(group.id));
   });
 
   // Sets the plan aside: stopped while it is being made.
