@@ -32,7 +32,8 @@ export function FocusDigest({
   if (!items.length && !review && !lines.length) return null;
 
   const label = (item: NeedsItem): string => {
-    const who = item.agent ?? '';
+    // A member by its @name, as in the chat; the lead member by its name alone.
+    const who = item.agent ? (item.lead ? item.agent : `@${item.agent}`) : '';
     switch (item.kind) {
       case 'approval':
       case 'handover':

@@ -247,6 +247,8 @@ describe('buildBriefing', () => {
     for (const agent of team) {
       const briefing = buildBriefing(conv, agent);
       expect(briefing).toContain('Lead with the result: open your reply with its conclusion in a sentence or two');
+      // Focus reading keeps the text after the last tool call (`answerIndex`): the conclusion must be there.
+      expect(briefing).toContain('the reply the user reads is the text you write after your last tool call: open that with the conclusion');
       expect(briefing).toContain('anything the user must decide, approve or watch out for');
       expect(briefing).toContain('never leave a risk or a decision for later in the reply');
       expect(briefing).toContain('add only what is new (what you add, correct or disagree with)');

@@ -1,4 +1,16 @@
-import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { flushSync } from 'react-dom';
 import {
   LEAD_SKILL_AGENT_ID,
@@ -91,7 +103,7 @@ import { CommandCard, CommandChanges, InteractiveCard, SecretsCard } from './Han
 import { NotePreview } from './NotePreview';
 import { RoleText } from './RoleText';
 import { markQuotes, planElementId, replyElementId, revealMessage, revealQuote, reviewElementId, UNFOLD_EVENT } from '../review';
-import { answerIndex, flagged, foldsAway, leadCut, replyFolds, segmentLayers } from '../focus';
+import { answerIndex, flagged, foldsAway, leadCut, replyFolds, segmentLayers, waitsOnUser } from '../focus';
 import { browserTimeZone, describeRepeat, shownEvent } from '../schedule';
 import { proposalGaps, proposalUpdate, withoutScheduleBlocks } from '../../shared/scheduleProposal';
 import { ResultCards, type FilePlace } from './ResultCard';
@@ -1029,8 +1041,8 @@ interface Props {
   /** What the lead agent's reviews point out in this reply (lead review): marked in it. */
   marks?: ReplyMarks;
   /**
-   * Focus reading is on (the chat's header): a finished reply folds to its answer's opening, its cards
-   * always shown (`replyFolds` in src/web/focus.ts). A shared page never has it.
+   * Focus reading is on (Settings → Members → Lead member): a finished reply folds to its answer's opening,
+   * its cards always shown (`replyFolds` in src/web/focus.ts). A shared page never has it.
    */
   focus?: boolean;
   /** Put a next step the lead agent suggests in the message box (lead review). */
@@ -2079,7 +2091,7 @@ function AgentMessage({
   const foldable = replyFolds({
     focus: Boolean(focus),
     live,
-    waiting: Boolean(waitingAnswer),
+    waiting: waitsOnUser({ waitingAnswer, answerLater }),
     flagged: flagged(marks?.highlights),
     failed: msg.status === 'error',
     opened: false,
@@ -2089,7 +2101,7 @@ function AgentMessage({
   const folds = replyFolds({
     focus: Boolean(focus),
     live,
-    waiting: Boolean(waitingAnswer),
+    waiting: waitsOnUser({ waitingAnswer, answerLater }),
     flagged: flagged(marks?.highlights),
     failed: msg.status === 'error',
     opened,
@@ -2141,6 +2153,15 @@ function AgentMessage({
     el.addEventListener(UNFOLD_EVENT, open);
     return () => el.removeEventListener(UNFOLD_EVENT, open);
   }, []);
+  // A link or a button past the cut, reached with Tab: the reply opens, rather than its answer scrolling inside itself.
+  const focusPastCut = (e: FocusEvent<HTMLDivElement>) => {
+    const box = e.currentTarget;
+    if (!folds || !lead || e.target === box) return;
+    const bottom = (e.target as Element).getBoundingClientRect().bottom - box.getBoundingClientRect().top + box.scrollTop;
+    if (bottom <= lead.cut) return;
+    box.scrollTop = 0;
+    setOpened(true);
+  };
   const toggleFold = () => {
     // Folding it back: keep its start in view instead of leaving the reader far below it.
     if (opened) requestAnimationFrame(() => root.current?.scrollIntoView({ block: 'nearest' }));
@@ -2198,6 +2219,7 @@ function AgentMessage({
                   <div
                     key={s.key}
                     ref={answer ? answerBox : undefined}
+                    onFocus={answer ? focusPastCut : undefined}
                     className={answer ? `focus-answer${lead ? ' focus-cut' : ''}${lead?.masked ? ' masked' : ''}` : segClass(i)}
                     style={answer && lead ? { ['--focus-cut' as string]: `${lead.cut}px` } : undefined}
                   >
@@ -2334,14 +2356,13 @@ function AgentMessage({
                 );
             }
           })();
-          // Show full reply goes right under the answer's opening it opens.
-          return i === answerAt && foldButton ? (
+          // Show full reply goes right under the answer's opening it opens. Always in the same Fragment, so
+          // that the button coming or going never mounts the answer anew (its measure and marks would be lost).
+          return (
             <Fragment key={s.key}>
               {card}
-              {foldButton}
+              {i === answerAt && foldButton}
             </Fragment>
-          ) : (
-            card
           );
         })}
         {answerAt < 0 && foldButton}

@@ -56,7 +56,17 @@ import { MeetingService } from '../src/server/meetings';
 import { resolveCloudApi, VoiceService } from '../src/server/voice';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
-import { foldsAway, needsYou, recordsRead, replyFolds, roundDigest, segmentLayer } from '../src/web/focus';
+import {
+  foldsAway,
+  needsYou,
+  recordsRead,
+  replyFolds,
+  roundDigest,
+  segmentLayer,
+  startsRound,
+  waitsOnUser,
+  type NeedsItem,
+} from '../src/web/focus';
 import type { Segment } from '../src/web/chat';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
@@ -1600,6 +1610,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         replyFolds({ focus: f!, live: live!, waiting: waiting!, flagged: flagged!, failed: failed!, opened: opened!, more: more! }),
       );
     }
+    // Whether the team waits on a reply: stopped for it, or due once the team has replied to another card.
+    for (const waitingAnswer of bools)
+      for (const answerLater of bools)
+        expect(focus.waits_on_user!(waitingAnswer, answerLater)).toBe(waitsOnUser({ waitingAnswer, answerLater }));
+    // Where the round starts: each kind of message, in the model's terms.
+    const at = (m: Partial<ChatMessage>) => ({ id: 'm', createdAt: 1, parts: [], status: 'done', ...m }) as ChatMessage;
+    const messageKinds: [ChatMessage, string][] = [
+      [at({ author: { kind: 'user' } }), 'MsgAsked'],
+      [at({ author: { kind: 'user' }, queued: true }), 'MsgJoined'],
+      [at({ author: { kind: 'user' }, queued: true, steered: ['a'] }), 'MsgJoined'],
+      [at({ author: { kind: 'agent', agentId: 'a' } }), 'MsgReply'],
+      [at({ author: { kind: 'system' } }), 'MsgSystem'],
+    ];
+    for (const [m, tag] of messageKinds) expect(focus.starts_round!({ $: tag })).toBe(startsRound(m));
     // Each kind of segment a reply has, in the model's terms: a kind added to `Segment` must be sorted here.
     const kinds: Record<Segment['kind'], string> = {
       text: 'SegText',
@@ -1667,6 +1691,81 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(focus.needs_listed!({ $: 'NeedAnswer' }, running, pending)).toBe(answers);
       }
     }
+    // Every kind the digest lists, in the model's terms (a kind added to `NeedsItem` must be sorted here),
+    // each with what waits and what no longer does: listed as the model says, running or not.
+    const part = (p: Record<string, unknown>) => p as unknown as ChatMessage['parts'][number];
+    const agentMsg = (id: string, parts: ChatMessage['parts'], more: Partial<ChatMessage> = {}) =>
+      ({ id, author: { kind: 'agent', agentId: 'a' }, agentName: 'a', createdAt: 2, status: 'done', parts, ...more }) as ChatMessage;
+    const system = (id: string, more: Record<string, unknown>) =>
+      ({ id, author: { kind: 'system' }, createdAt: 3, parts: [], status: 'done', ...more }) as unknown as ChatMessage;
+    const scenarios: Record<
+      NeedsItem['kind'],
+      { tag: string; make: (pending: boolean) => { messages: ChatMessage[]; pause?: { askers: string[] } } }
+    > = {
+      approval: { tag: 'NeedDecision', make: (p) => ({ messages: asking(p) }) },
+      handover: {
+        tag: 'NeedDecision',
+        make: (p) => ({
+          messages: [user, agentMsg('h', [part({ type: 'handover', id: 'h1', status: p ? 'pending' : 'done' })], { status: 'streaming' })],
+        }),
+      },
+      outbox: {
+        tag: 'NeedDecision',
+        make: (p) => ({ messages: [user, agentMsg('o', [part({ type: 'outbox', id: 'o1', status: p ? 'pending' : 'sent' })])] }),
+      },
+      question: { tag: 'NeedAnswer', make: (p) => question(p) },
+      steps: {
+        tag: 'NeedAnswer',
+        make: (p) => ({
+          messages: [user, agentMsg('s', [part({ type: 'steps', id: 's1', steps: [{ text: 'Do it' }] })], { asked: true })],
+          pause: { askers: p ? ['a'] : [] },
+        }),
+      },
+      design: {
+        tag: 'NeedAnswer',
+        make: (p) => ({ messages: [user, system('d', { plan: { status: 'ready', awaitingConfirmation: p } })] }),
+      },
+      checks: {
+        tag: 'NeedAnswer',
+        make: (p) => ({
+          messages: [user, system('c', { checks: { status: p ? 'failed' : 'passed', outcomes: [{ status: p ? 'failed' : 'passed' }] } })],
+        }),
+      },
+      failed: {
+        tag: 'NeedAnswer',
+        make: (p) => ({ messages: [user, agentMsg('f', [part({ type: 'text', text: 'x' })], { status: p ? 'error' : 'done' })] }),
+      },
+      ...Object.fromEntries(
+        (['risk', 'decision', 'conflict', 'verify'] as const).map((kind) => [
+          kind,
+          {
+            tag: 'NeedAnswer',
+            make: (p: boolean) => ({
+              messages: [
+                user,
+                system('v', {
+                  review: {
+                    status: 'ready',
+                    lead: { provider: 'claude' },
+                    summary: 'S.',
+                    highlights: [{ kind: p ? kind : 'note', note: 'N' }],
+                  },
+                }),
+              ],
+            }),
+          },
+        ]),
+      ),
+    } as Record<NeedsItem['kind'], { tag: string; make: (pending: boolean) => { messages: ChatMessage[]; pause?: { askers: string[] } } }>;
+    for (const [kind, { tag, make }] of Object.entries(scenarios))
+      for (const running of bools)
+        for (const pending of bools)
+          expect([kind, running, pending, needsYou({ ...make(pending), running }).some((i) => i.kind === kind)]).toEqual([
+            kind,
+            running,
+            pending,
+            focus.needs_listed!({ $: tag }, running, pending),
+          ]);
     // The conclusion: the lead agent's finished review with a summary, never the last reply.
     for (const ready of bools) {
       for (const summary of bools) {

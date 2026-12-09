@@ -699,7 +699,7 @@ export function ChatView({
   };
 
   // Focus reading (src/web/focus.ts), set in Settings → Members → Lead member: as this browser last saw it until
-  // the server says, so that a chat opens as it will stay.
+  // the server says, so that a chat opens as it will stay; never seen here, every reply whole until then.
   const [focusOn, setFocusOn] = useState(() => focusReading(browserStorage()));
   useEffect(() => {
     let live = true;
@@ -717,8 +717,9 @@ export function ChatView({
       live = false;
     };
   }, [id]);
-  // What came in since the user last read this chat to its end in this browser, read once as it opens:
-  // the note under the header (until dismissed) and the line where they left off (until they send).
+  // What came in since the user last read this chat to its end in this browser, read as it opens and as
+  // the page comes back in front: the note under the header (until dismissed) and the line where they
+  // left off (until they send).
   const [revisit, setRevisit] = useState<Revisit>();
   const [revisitNote, setRevisitNote] = useState(false);
   const readConv = useRef(state.conv);
@@ -948,6 +949,15 @@ export function ChatView({
   }, [lastDone]);
   useEffect(() => {
     const seen = () => {
+      // Back in front after replies came while the page was away: said as when the chat opens, before they count as read.
+      const conv = readConv.current;
+      if (document.visibilityState === 'visible' && conv && readUpTo.current) {
+        const since = revisitSince(conv.messages, readUpTo.current);
+        if (since) {
+          setRevisit(since);
+          setRevisitNote(true);
+        }
+      }
       if (scroller.current) recordRead(scroller.current);
     };
     document.addEventListener('visibilitychange', seen);

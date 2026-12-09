@@ -23,9 +23,12 @@ import {
   saveFocusReading,
   segmentLayer,
   segmentLayers,
+  startsRound,
+  waitsOnUser,
   withReadPosition,
   type FoldFacts,
 } from '../src/web/focus';
+import { waitingDecisions } from '../src/web/chat';
 
 let n = 0;
 const text = (t: string): MessagePart => ({ type: 'text', text: t });
@@ -67,9 +70,11 @@ class MemoryStorage {
 }
 
 describe('focusReading', () => {
-  it('is on, as the setting is by default, until this browser saw it off, and keeps what it saw last', () => {
+  it('is unknown until this browser saw the setting (every reply whole until the server says), then keeps what it saw last', () => {
     const s = new MemoryStorage();
-    expect(focusReading(s)).toBe(true);
+    expect(focusReading(s)).toBeUndefined();
+    s.setItem(FOCUS_KEY, 'maybe');
+    expect(focusReading(s)).toBeUndefined();
     saveFocusReading(s, false);
     expect(s.getItem(FOCUS_KEY)).toBe('off');
     expect(focusReading(s)).toBe(false);
@@ -78,7 +83,7 @@ describe('focusReading', () => {
     expect(focusReading(s)).toBe(true);
   });
 
-  it('reads as on, and keeps nothing, where storage is refused or there is none', () => {
+  it('reads as unknown, and keeps nothing, where storage is refused or there is none', () => {
     const refused = {
       getItem: () => {
         throw new Error('denied');
@@ -87,9 +92,9 @@ describe('focusReading', () => {
         throw new Error('denied');
       },
     };
-    expect(focusReading(refused)).toBe(true);
+    expect(focusReading(refused)).toBeUndefined();
     expect(() => saveFocusReading(refused, false)).not.toThrow();
-    expect(focusReading(undefined)).toBe(true);
+    expect(focusReading(undefined)).toBeUndefined();
     // Outside a page (these tests, the server): no storage at all.
     expect(browserStorage()).toBeUndefined();
   });
@@ -158,6 +163,14 @@ describe('replyFolds', () => {
   it('never folds outside focus reading, nor with nothing to fold', () => {
     expect(replyFolds({ ...base, focus: false })).toBe(false);
     expect(replyFolds({ ...base, more: false })).toBe(false);
+  });
+
+  it('counts a reply as waited on when the team stopped for it, and when it is still to be answered while the team replies to another card', () => {
+    expect(waitsOnUser({})).toBe(false);
+    expect(waitsOnUser({ waitingAnswer: true })).toBe(true);
+    // A asked, B gave steps; the user answered B and the team runs: A's question still waits, and stays in sight.
+    expect(waitsOnUser({ answerLater: true })).toBe(true);
+    expect(replyFolds({ ...base, waiting: waitsOnUser({ answerLater: true }) })).toBe(false);
   });
 });
 
@@ -232,6 +245,57 @@ describe('needsYou', () => {
     ]);
   });
 
+  it('lists team checks that hold the queue, by their card', () => {
+    const held = {
+      id: 'c1',
+      author: { kind: 'system' },
+      createdAt: ++n,
+      parts: [],
+      status: 'done',
+      checks: { status: 'failed', outcomes: [{ status: 'failed' }] },
+    } as unknown as ChatMessage;
+    expect(needsYou({ messages: [user('u1'), reply('r1', 'a1', 'Done.'), held], running: false })).toEqual([
+      { kind: 'checks', anchor: 'checks-c1' },
+    ]);
+    // While the team works, they wait their turn.
+    expect(needsYou({ messages: [user('u1'), reply('r1', 'a1', 'Done.'), held], running: true })).toEqual([]);
+    // Gone on without them: nothing holds.
+    const skipped = { ...held, checks: { ...held.checks!, skippedAt: 5 } } as ChatMessage;
+    expect(needsYou({ messages: [user('u1'), skipped], running: false })).toEqual([]);
+  });
+
+  it("marks the lead member's own items, which the digest names without @", () => {
+    const lead = reply('r1', LEAD_SKILL_AGENT_ID, [{ type: 'approval', id: 'p1', status: 'pending' } as unknown as MessagePart]);
+    lead.status = 'streaming';
+    expect(waitingDecisions([user('u1'), lead])).toEqual([{ anchor: 'approval-p1', agent: 'Lead', handover: false, lead: true }]);
+    expect(needsYou({ messages: [user('u1'), lead], running: true })).toEqual([
+      { kind: 'approval', anchor: 'approval-p1', agent: 'Lead', lead: true },
+    ]);
+    const failed = reply('r2', LEAD_SKILL_AGENT_ID, 'Oops', { status: 'error' });
+    expect(needsYou({ messages: [user('u1'), failed], running: false })).toEqual([
+      { kind: 'failed', anchor: 'msg-r2', agent: 'Lead', lead: true },
+    ]);
+  });
+
+  it('keeps a message that joined the discussion under way (steered or queued) in the round it joined, as the review reads it', () => {
+    const steered = { ...user('u2', 'Also check C'), queued: true, steered: ['a2'] } as ChatMessage;
+    const messages = [
+      user('u1'),
+      reply('r1', 'a1', 'Oops', { status: 'error' }),
+      steered,
+      reply('r2', 'a2', 'B works.'),
+      reply('r3', 'a3', 'C works.'),
+    ];
+    expect(startsRound(user('u'))).toBe(true);
+    expect(startsRound(steered)).toBe(false);
+    expect(startsRound({ ...user('u3'), queued: true })).toBe(false);
+    expect(startsRound(reply('r', 'a', 'x'))).toBe(false);
+    expect(needsYou({ messages, running: false })).toEqual([{ kind: 'failed', anchor: 'msg-r1', agent: 'a1' }]);
+    expect(
+      roundDigest([user('u1'), reply('r1', 'a1', 'A works.'), steered, reply('r2', 'a2', 'B works.')]).lines.map((l) => l.agent),
+    ).toEqual(['a1', 'a2']);
+  });
+
   it('leaves out a review of an earlier round, and questions nobody waits on', () => {
     const rev = review('v0', { highlights: [{ kind: 'risk', note: 'Old risk' }] });
     const asked = reply('r1', 'a1', 'Which one? [ASK_USER]', { asked: true });
@@ -247,8 +311,18 @@ describe('firstSentence', () => {
     expect(firstSentence('Is it B? Yes.')).toBe('Is it B?');
   });
 
+  it('does not end a sentence at an abbreviation, but does at a word that only looks like one', () => {
+    expect(firstSentence('**Conclusion:** use e.g. Redis here. More.')).toBe('Conclusion: use e.g. Redis here.');
+    expect(firstSentence('Pick B, i.e. the cache. Why: speed.')).toBe('Pick B, i.e. the cache.');
+    expect(firstSentence('Redis vs. Memcached: Redis wins. Details.')).toBe('Redis vs. Memcached: Redis wins.');
+    expect(firstSentence('The answer is no. It breaks.')).toBe('The answer is no.');
+  });
+
   it('reads Markdown as plain words, and clips a long one', () => {
-    expect(firstSentence('## **Bold** heading\n\nText.')).toMatch(/^Bold heading/);
+    expect(firstSentence('**Conclusion:** use B.')).toBe('Conclusion: use B.');
+    // A heading is a title, not the first sentence; a reply of headings alone keeps it.
+    expect(firstSentence('## Summary\n\nFixed the login bug in auth.ts. Then more.')).toBe('Fixed the login bug in auth.ts.');
+    expect(firstSentence('## **Bold** heading')).toBe('Bold heading');
     const long = 'word '.repeat(100);
     const out = firstSentence(long);
     expect([...out].length).toBeLessThanOrEqual(DIGEST_LINE_CHARS);

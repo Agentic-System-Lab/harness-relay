@@ -16,7 +16,7 @@ import { checksElementId, planElementId, replyElementId, reviewElementId } from 
  */
 
 /**
- * The setting as this browser last saw it (localStorage: `off`, else on), for a chat to open as it will stay
+ * The setting as this browser last saw it (localStorage: `on` or `off`), for a chat to open as it will stay
  * before the server says (`SettingsView.focusReading`, which decides).
  */
 export const FOCUS_KEY = 'relay:focusReading';
@@ -32,12 +32,17 @@ export function browserStorage(): Storage | undefined {
   }
 }
 
-/** Whether chats open in focus reading, as this browser last saw the setting: on, as it is unless turned off. */
-export function focusReading(storage: Store | undefined): boolean {
+/**
+ * Whether chats open in focus reading, as this browser last saw the setting; undefined when it has not seen
+ * it yet (or cannot keep it), and a chat shows every reply whole until the server says: folding hides
+ * nothing on a guess.
+ */
+export function focusReading(storage: Store | undefined): boolean | undefined {
   try {
-    return storage?.getItem(FOCUS_KEY) !== 'off';
+    const kept = storage?.getItem(FOCUS_KEY);
+    return kept === 'on' ? true : kept === 'off' ? false : undefined;
   } catch {
-    return true; // storage refused (a private window): as the setting is by default, until the server says
+    return undefined; // storage refused (a private window): until the server says
   }
 }
 
@@ -107,13 +112,22 @@ export function flagged(highlights: readonly Pick<ReviewHighlight, 'kind'>[] | u
   return Boolean(highlights?.some((h) => h.kind !== 'note'));
 }
 
+/**
+ * Whether the team waits for the user's answer to a reply: it stopped for it (`waitingAnswer`), or it is
+ * still to be answered once the team has replied to another card's answer (`answerLater`). Either way it
+ * never folds. Mirrors `waits_on_user` in bend/focus.bend.
+ */
+export function waitsOnUser(o: { waitingAnswer?: boolean; answerLater?: boolean }): boolean {
+  return Boolean(o.waitingAnswer || o.answerLater);
+}
+
 /** What decides whether a finished reply folds in focus reading. */
 export interface FoldFacts {
   /** Focus reading is on. */
   focus: boolean;
   /** The reply is still being written. */
   live: boolean;
-  /** The team waits for the user's answer to it (a question, steps, an interactive card). */
+  /** The team waits for the user's answer to it (a question, steps, an interactive card): `waitsOnUser`. */
   waiting: boolean;
   /** The lead agent's review flagged it (`flagged`): what it flagged stays in sight. */
   flagged: boolean;
@@ -161,8 +175,18 @@ export function leadCut(
   return cut >= limits.min ? { cut, masked: false } : { cut: limits.max, masked: true };
 }
 
-/** Where the user's latest message is in the chat (-1: none): the round the team answers starts after it. */
-const roundStart = (messages: readonly ChatMessage[]) => messages.findLastIndex((m) => m.author.kind === 'user');
+/**
+ * Whether a message starts a round: one the user sent while the team was not replying. A message that
+ * joined a discussion under way (`queued`, steered ones too) belongs to the round it joined, as the lead
+ * agent's review reads it (`firstReviewStart` in src/shared/review.ts). Mirrors `starts_round` in
+ * bend/focus.bend.
+ */
+export function startsRound(m: Pick<ChatMessage, 'author' | 'queued'>): boolean {
+  return m.author.kind === 'user' && !m.queued;
+}
+
+/** Where the round the team answers starts: after the latest message that starts one (-1: none). */
+const roundStart = (messages: readonly ChatMessage[]) => messages.findLastIndex(startsRound);
 
 /** Something that needs the user, in the digest's list: what it is, where to go, who and what. */
 export interface NeedsItem {
@@ -171,12 +195,18 @@ export interface NeedsItem {
   anchor: string;
   /** Who it is from (a member's name, as the reply names it). */
   agent?: string;
+  /** It is the lead member's own (named without @). */
+  lead?: boolean;
   /** What it says: a review point's note. */
   note?: string;
   /** A review point about a reply: the reply, and the words it quotes there (`revealQuote` opens the reply first). */
   messageId?: string;
   quote?: string;
 }
+
+/** `{ lead: true }` for the lead member's own reply (a built-in skill's), else nothing. */
+const leadOf = (m: ChatMessage): { lead?: true } =>
+  m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID ? { lead: true } : {};
 
 /**
  * Everything that waits for the user, in one list (focus reading's first layer), in this order: approval
@@ -192,10 +222,11 @@ export function needsYou(o: { messages: ChatMessage[]; pause?: Pick<RunPause, 'a
     kind: d.handover ? 'handover' : d.anchor.startsWith('outbox-') ? 'outbox' : 'approval',
     anchor: d.anchor,
     agent: d.agent,
+    ...(d.lead ? { lead: true } : {}),
   }));
   if (running) return out;
   for (const m of askingReplies(messages, o.pause))
-    out.push({ kind: stepsOfMessage(m) ? 'steps' : 'question', anchor: `ask-${m.id}`, agent: m.agentName ?? 'agent' });
+    out.push({ kind: stepsOfMessage(m) ? 'steps' : 'question', anchor: `ask-${m.id}`, agent: m.agentName ?? 'agent', ...leadOf(m) });
   const plan = pendingPlan(messages);
   if (plan) out.push({ kind: 'design', anchor: planElementId(plan.id) });
   const held = checksHold(messages);
@@ -204,7 +235,7 @@ export function needsYou(o: { messages: ChatMessage[]; pause?: Pick<RunPause, 'a
   const round = messages.slice(since + 1);
   for (const m of round)
     if (m.author.kind === 'agent' && m.status === 'error')
-      out.push({ kind: 'failed', anchor: replyElementId(m.id), agent: m.agentName ?? 'agent' });
+      out.push({ kind: 'failed', anchor: replyElementId(m.id), agent: m.agentName ?? 'agent', ...leadOf(m) });
   const review = round.findLast((m) => m.review?.status === 'ready');
   for (const h of review?.review?.highlights ?? []) {
     if (h.kind === 'note') continue;
@@ -231,15 +262,28 @@ export function answerText(m: Pick<ChatMessage, 'parts'>): string {
   return s?.kind === 'text' ? s.text : '';
 }
 
+/** Words whose dot does not end a sentence. */
+const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|vs|cf|approx|incl|esp|Mr|Mrs|Ms|Dr|Fig|Eq)$/iu;
+/** A heading line of Markdown (`# …`). */
+const HEADING = /^ {0,3}#{1,6}(?:[ \t].*)?$/;
+
 /**
  * The first sentence of `markdown` as plain words, or its first `max` characters (ending in …): a full
  * stop, question or exclamation mark in Chinese or followed by a space ends a sentence; a dot inside a
- * number, a name or a path does not.
+ * number, a name or a path does not, nor one after an abbreviation (*e.g.*). Headings are left out
+ * when there is more than headings: a reply's first sentence is not its title.
  */
 export function firstSentence(markdown: string, max = DIGEST_LINE_CHARS): string {
-  const line = plainLine(markdown);
-  const end = /[。！？]|[.!?](?=\s|$)/u.exec(line);
-  const sentence = end ? line.slice(0, end.index + end[0].length) : line;
+  const lines = markdown.split('\n');
+  const body = lines.filter((l) => !HEADING.test(l));
+  const line = plainLine(body.some((l) => l.trim()) ? body.join('\n') : markdown);
+  const ends = /[。！？]|[.!?](?=\s|$)/gu;
+  let sentence = line;
+  for (let end = ends.exec(line); end; end = ends.exec(line)) {
+    if (end[0] === '.' && ABBREVIATION.test(line.slice(0, end.index))) continue;
+    sentence = line.slice(0, end.index + end[0].length);
+    break;
+  }
   return clip(sentence.trim(), max);
 }
 

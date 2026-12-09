@@ -2228,7 +2228,7 @@ export const zhTW = {
     abortedSchedule: '團隊設計已中斷；在自動任務視窗按「請首席成員組隊」可以重新組隊。',
   },
 
-  // Focus reading (重點閱讀): the chat read for its results, switched in its header (src/web/focus.ts).
+  // Focus reading (重點閱讀): the chat read for its results, set in Settings → Members → Lead member (src/web/focus.ts).
   focus: {
     /** Settings → Members → Lead member: its folded row. */
     title: '重點閱讀',
@@ -2240,14 +2240,14 @@ export const zhTW = {
     digest: '本輪重點',
     needs: (n: number) => `需要你處理（${n}）`,
     item: {
-      approval: (name: string) => `@${name} 在等你核准`,
-      handover: (name: string) => `@${name} 把瀏覽器交給你`,
-      outbox: (name: string) => `@${name} 有一項寄件等你確認`,
-      question: (name: string) => `@${name} 在問你`,
-      steps: (name: string) => `@${name} 請你完成幾個步驟`,
+      approval: (name: string) => `${name} 在等你核准`,
+      handover: (name: string) => `${name} 把瀏覽器交給你`,
+      outbox: (name: string) => `${name} 有一項寄件等你確認`,
+      question: (name: string) => `${name} 在問你`,
+      steps: (name: string) => `${name} 請你完成幾個步驟`,
       design: '首席成員設計的團隊等你確認',
       checks: '團隊檢查沒有通過，等你決定',
-      failed: (name: string) => `@${name} 沒能完成回覆`,
+      failed: (name: string) => `${name} 沒能完成回覆`,
     },
     go: '前往',
     goTo: (what: string) => `前往：${what}`,

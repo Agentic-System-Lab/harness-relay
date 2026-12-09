@@ -1490,6 +1490,16 @@ law focus_waiting_reply_never_folds:
   for m: Bool
   {Focus.replies_fold(f, l, True{}, fl, fa, o, m) == False{} : Bool}
 
+law focus_reply_answered_later_never_folds:
+  for f: Bool
+  for l: Bool
+  for wa: Bool
+  for fl: Bool
+  for fa: Bool
+  for o: Bool
+  for m: Bool
+  {Focus.replies_fold(f, l, Focus.waits_on_user(wa, True{}), fl, fa, o, m) == False{} : Bool}
+
 law focus_flagged_reply_never_folds:
   for f: Bool
   for l: Bool
@@ -1557,6 +1567,15 @@ law focus_lists_only_what_waits:
 law focus_conclusion_only_from_lead_review:
   for s: Bool
   {Focus.digest_has_conclusion(False{}, s) == False{} : Bool}
+
+law focus_joined_message_never_starts_round:
+  {Focus.starts_round(Focus.MsgJoined{}) == False{} : Bool}
+
+law focus_question_starts_round:
+  {Focus.starts_round(Focus.MsgAsked{}) == True{} : Bool}
+
+law focus_reply_never_starts_round:
+  {Focus.starts_round(Focus.MsgReply{}) == False{} : Bool}
 
 law focus_read_only_in_front:
   for e: Bool

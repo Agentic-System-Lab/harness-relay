@@ -1879,6 +1879,17 @@ def Laws.focus_waiting_reply_never_folds(f, l, fl, fa, o, m):
     case True{} False{}:
       {==}
 
+def Laws.focus_reply_answered_later_never_folds(f, l, wa, fl, fa, o, m):
+  match f l wa:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+
 def Laws.focus_flagged_reply_never_folds(f, l, w, fa, o, m):
   match f l w:
     case False{} _ _:
@@ -1972,6 +1983,15 @@ def Laws.focus_lists_only_what_waits(kind, running):
       {==}
 
 def Laws.focus_conclusion_only_from_lead_review(s):
+  {==}
+
+def Laws.focus_joined_message_never_starts_round():
+  {==}
+
+def Laws.focus_question_starts_round():
+  {==}
+
+def Laws.focus_reply_never_starts_round():
   {==}
 
 def Laws.focus_read_only_in_front(e, n):

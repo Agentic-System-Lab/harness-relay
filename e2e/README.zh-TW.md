@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 65 個 spec 檔、803 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 65 個 spec 檔、806 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -45,7 +45,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [範本](#範本) | [`templates.spec.ts`](specs/templates.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本) |
 | [修改對話的團隊](#修改對話的團隊) | [`team.spec.ts`](specs/team.spec.ts) | 5 | [使用者說明 → 對話中修改團隊](../docs/user-guide.zh-TW.md#對話中修改團隊) |
 | [首席 agent 的審閱](#首席-agent-的審閱) | [`review.spec.ts`](specs/review.spec.ts) | 14 | [使用者說明 → 首席 agent 審閱](../docs/user-guide.zh-TW.md#首席成員審閱)、[架構 → 首席 agent 審閱](../docs/architecture.zh-TW.md#首席成員審閱) |
-| [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 6 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
+| [重點閱讀](#重點閱讀) | [`focus.spec.ts`](specs/focus.spec.ts) | 9 | [使用者說明 → 重點閱讀](../docs/user-guide.zh-TW.md#重點閱讀)、[架構 → 重點閱讀](../docs/architecture.zh-TW.md#重點閱讀) |
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 63 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
@@ -234,7 +234,10 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 新安裝時就開啟：把完成的回覆收合到答案開頭、隱藏工具呼叫，「顯示完整回覆」可展開，首席成員卡片可以關掉再打開 | Claude Code | 對話標題列沒有開關。回覆收合：工具列隱藏，答案只顯示開頭最多 200px，其餘仍留在頁面中。**Show full reply**（`aria-expanded`）展開它，工具列也回來；**Key points only** 再收合。只有一位成員又沒有審閱時，不顯示本輪重點。在**設定 → 成員 → 首席成員**，**Focus reading** 列（*Fold replies to their conclusions and sum up each round*）的 **Open chats in focus reading** 是勾選的；取消勾選後，要按卡片的 **Save** 才生效。回到對話，回覆完整顯示、沒有按鈕，`localStorage` 記為 `off`；透過 `PUT /api/settings` 打開（像從另一個瀏覽器），重新載入後又收合。 |
 | 短回覆沒有東西可收合；向使用者提問的回覆保持完整，並列在本輪重點的最前面 | Claude Code | 短回覆不收合，也沒有按鈕。一則提問的回覆（`e2e:ask`），帶工具呼叫和長答案，仍保持完整，工具列也看得到；本輪重點寫 **Needs you (1)**、*@Claude is asking you*，它的 **Go** 會從對話最上方把提問捲回畫面中。 |
 | 本輪重點給出首席審閱的結論與每位成員的第一句話、列出標記的風險，審閱的引用會先展開收合的回覆 | Claude Code | 兩位成員、開著首席審閱：審閱的要點是一則**注意**（`e2e:reviewkind=note`），指向回覆開頭以外的文字（`e2e:reviewquote=list`），回覆仍收合；本輪重點的結論是審閱摘要，沒有列出需要使用者處理的事，每位成員那一行是回覆的第一句話。**Read the review** 把審閱卡片捲進畫面；卡片的 **@Claude** 先展開收合的回覆，再標出那段文字（`review-focus`）。之後審閱標成**風險**的回覆保持完整，並連同說明列出。 |
+| 沒有工具呼叫的收合回覆會跟著對話寬度重新截斷，重新載入後仍保有審閱的標示 | Claude Code | 兩位成員、開啟首席審閱，回覆的答案就是整則回覆（沒有工具呼叫，第一段很長）：收合時截在 `leadCut()` 依區塊排版算出的位置；從 1400px 縮到 480px 後，截在區塊新的結束處。審閱備註引用的字在重新載入前後、按 **Show full reply** 後都有標示（`CSS.highlights`）。「顯示完整回覆」出現在答案旁，不會重新掛載答案。 |
+| 失敗的回覆保持完整並列出，收合回覆裡的卡片仍看得到 | Claude Code | 有一次工具呼叫、四十段與提議排程（`e2e:propose`）的回覆會收合，工具列隱藏，排程卡片仍看得到。失敗的回覆（`e2e:fail`）顯示錯誤、不收合，本輪重點列出 *@Claude could not finish its reply*。 |
 | 回到對話時說明之後新增了什麼、標出上次看到的位置，讀過後就不再顯示 | Claude Code | 讀到底後，對話最新的回覆記在 `localStorage`（`relay:readUpTo`）。離開對話期間，透過 API 送出的訊息得到回答；回到對話時，提示寫 *Since you were last here, @Claude sent 1 reply.*，**Read from there**（先捲走）把 **Where you left off** 捲進畫面，提示隨即消失。再讀到底後重新載入，兩者都不會出現。 |
+| 離開分頁期間有新回覆，回到分頁時也會提示，× 可關掉提示 | Claude Code | 讀到底後頁面轉到背景（`visibilityState` 為 hidden），新回覆進來：列表跟著捲動，但閱讀位置不動。回到前景時，提示寫 *Since you were last here, @Claude sent 1 reply.*，並標出上次看到的位置；閱讀位置移到最新回覆，按 **Dismiss this note**（×）提示就消失。 |
 | 在重點閱讀中分享的對話，每則回覆都是完整的，不帶本輪重點 | Claude Code | 兩位成員，畫面上有收合的回覆和本輪重點，分享頁（假 `gh` 的 gist）有回覆的最後一段，沒有本輪重點和它的按鈕。 |
 | 在手機上：收合的回覆與本輪重點都不超出寬度，按鈕手指點得到 | Claude Code | 320px、Pixel 7 的觸控下，收合回覆的 **Show full reply** 與本輪重點的一行都有 44px 高，畫面不會左右捲動，點一下就展開回覆。 |
 

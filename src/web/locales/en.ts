@@ -2198,7 +2198,7 @@ export const en: Messages = {
     abortedSchedule: 'The team design was stopped; "Have the lead member design the team" in the automation window designs it again.',
   },
 
-  // Focus reading: the chat read for its results, switched in its header (src/web/focus.ts).
+  // Focus reading: the chat read for its results, set in Settings → Members → Lead member (src/web/focus.ts).
   focus: {
     /** Settings → Members → Lead member: its folded row. */
     title: 'Focus reading',
@@ -2210,14 +2210,14 @@ export const en: Messages = {
     digest: 'This round at a glance',
     needs: (n) => `Needs you (${n})`,
     item: {
-      approval: (name) => `@${name} is waiting for your approval`,
-      handover: (name) => `@${name} handed you the browser`,
-      outbox: (name) => `@${name} has something to send that waits for you`,
-      question: (name) => `@${name} is asking you`,
-      steps: (name) => `@${name} gave you steps to take`,
+      approval: (name) => `${name} is waiting for your approval`,
+      handover: (name) => `${name} handed you the browser`,
+      outbox: (name) => `${name} has something to send that waits for you`,
+      question: (name) => `${name} is asking you`,
+      steps: (name) => `${name} gave you steps to take`,
       design: "The lead member's team design waits for you to confirm it",
       checks: 'Team checks did not pass and wait for your decision',
-      failed: (name) => `@${name} could not finish its reply`,
+      failed: (name) => `${name} could not finish its reply`,
     },
     go: 'Go',
     goTo: (what) => `Go to: ${what}`,

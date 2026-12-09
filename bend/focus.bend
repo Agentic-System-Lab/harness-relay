@@ -2,7 +2,8 @@ import Base
 
 # Formal model of focus reading (重點閱讀, src/web/focus.ts): the chat read for its results.
 # - Which replies fold to their answer's opening (`replyFolds`): never one still written, one the team
-#   waits on the user's answer to, one the lead review flagged, one that failed, or one the user opened.
+#   waits on the user's answer to (`waitsOnUser`: stopped for it, or due once the team has replied to
+#   another card's answer), one the lead review flagged, one that failed, or one the user opened.
 # - What a folded reply hides (`segmentLayer`, `foldsAway`): only the detail layer (what it said on the
 #   way, its tool calls, its to-do list); never its answer, a card that asks the user or one that tells
 #   them something.
@@ -10,7 +11,8 @@ import Base
 #   handed over, the outbox) always; the rest (questions, steps, a design, checks, failures, flagged
 #   review points) once the team stops.
 # - Where the digest's conclusion comes from (`roundDigest`): the lead agent's finished review alone,
-#   never the member who spoke last.
+#   never the member who spoke last; and where its round starts (`startsRound`): never at a message that
+#   joined a discussion under way (queued, steered), as the review reads it.
 # - When the chat counts as read (`recordsRead`): in front, at the end of the list, and only forward.
 
 type Layer is Data:
@@ -63,6 +65,12 @@ def folds_away(layer: Layer) -> Bool:
     case LayerDetail{}:
       True{}
 
+# Whether the team waits for the user's answer to a reply (`waitsOnUser`): it stopped for it
+# (`waiting_answer`), or the answer is still due once the team has replied to another card's answer
+# (`answer_later`).
+def waits_on_user(waiting_answer: Bool, answer_later: Bool) -> Bool:
+  Bool.or(waiting_answer, answer_later)
+
 # Whether a reply folds in focus reading (`replyFolds`).
 def replies_fold(
   focus: Bool,
@@ -102,6 +110,29 @@ def needs_listed(kind: NeedKind, running: Bool, pending: Bool) -> Bool:
 # finished and says something; the last reply's member is never taken for the team's conclusion.
 def digest_has_conclusion(review_ready: Bool, has_summary: Bool) -> Bool:
   Bool.and(review_ready, has_summary)
+
+# A message of the chat, as the round's start sees it (`startsRound`).
+type MsgKind is Data:
+  # The user's, sent while the team was not replying.
+  MsgAsked{}
+  # The user's, sent while the team replied: it waited in the queue, or went into running turns (steered).
+  MsgJoined{}
+  # A member's reply.
+  MsgReply{}
+  # Harness Relay's own (a design, a review, team checks).
+  MsgSystem{}
+
+# Whether a message starts the round the digest reads: only one the user asked while nobody replied.
+def starts_round(kind: MsgKind) -> Bool:
+  match kind:
+    case MsgAsked{}:
+      True{}
+    case MsgJoined{}:
+      False{}
+    case MsgReply{}:
+      False{}
+    case MsgSystem{}:
+      False{}
 
 # Whether the chat is now read up to its latest message (`recordsRead`).
 def records_read(visible: Bool, at_end: Bool, newer: Bool) -> Bool:

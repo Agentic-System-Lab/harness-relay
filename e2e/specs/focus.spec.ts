@@ -33,6 +33,36 @@ const answerHeight = (page: Page) =>
     .locator('.focus-answer')
     .evaluate((el) => el.getBoundingClientRect().height);
 
+/** Where a folded answer is cut now, and where `leadCut()` (src/web/focus.ts) says it should be from its blocks as they lay out now. */
+const cutNow = (page: Page, name: string) =>
+  replies(page, name)
+    .last()
+    .locator('.focus-answer')
+    .evaluate((box) => {
+      const md = box.querySelector(':scope > .markdown')!;
+      const top = md.getBoundingClientRect().top;
+      const blocks = Array.from(md.children, (c) => {
+        const r = c.getBoundingClientRect();
+        return { top: r.top - top, bottom: r.bottom - top };
+      });
+      const height = md.getBoundingClientRect().height;
+      const L = { max: 196, min: 84, slack: 56 };
+      let want = '';
+      if (height > L.max + L.slack) {
+        let cut = 0;
+        for (const b of blocks) {
+          if (b.bottom > L.max) break;
+          cut = Math.max(cut, b.bottom);
+        }
+        want = `${cut >= L.min ? cut : L.max}px`;
+      }
+      return { shown: (box as HTMLElement).style.getPropertyValue('--focus-cut'), want };
+    });
+
+/** The words the lead review's notes mark in the replies (the CSS Custom Highlight API's ranges). */
+const noteMarks = (page: Page) =>
+  page.evaluate(() => [...(CSS.highlights.get('review-note') ?? [])].map((r) => (r as Range).toString()).join(' '));
+
 test.describe('focus reading', () => {
   test.use({ serverEnv: { RELAY_FOCUS_READING: 'on' } });
 
@@ -167,6 +197,63 @@ test.describe('focus reading', () => {
     await expect(digest(page).locator('.focus-need')).toContainText('The fake lead agent flags what @Claude said first.');
   });
 
+  test("a folded reply without tool calls follows the chat's width, and keeps the review's marks across a reload", async ({
+    page,
+    relay,
+  }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const id = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Claude', provider: 'claude' },
+        { name: 'Second', provider: 'claude' },
+      ],
+      { leadReview: true },
+    );
+    // Its answer is the whole reply: Show full reply comes beside it once it is measured, and must not mount it anew.
+    const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa '.repeat(5);
+    await send(page, `${words} e2e:long e2e:markdown e2e:reviewquote=list e2e:reviewkind=note`);
+    await expect(reviewCards(page)).toContainText('The fake lead agent read 2 replies.');
+    await settled(relay, id);
+    const first = replies(page, 'Claude').last();
+    await expect(first).toHaveClass(/focus-folded/);
+    await expect(first.locator('.tool-group')).toHaveCount(0);
+    await expect.poll(() => noteMarks(page)).toContain('first point');
+    const wide = await cutNow(page, 'Claude');
+    expect(wide.shown).toBe(wide.want);
+
+    // Narrower, its first paragraph wraps on more lines: cut again where its blocks now end.
+    await page.setViewportSize({ width: 480, height: 900 });
+    await expect.poll(async () => (await cutNow(page, 'Claude')).want).not.toBe(wide.want);
+    await expect
+      .poll(async () => cutNow(page, 'Claude'))
+      .toEqual(await cutNow(page, 'Claude').then((c) => ({ shown: c.want, want: c.want })));
+
+    // Opened again from a reload: still folded, and the words the note quotes still marked.
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.reload();
+    await expect(replies(page, 'Claude').last()).toHaveClass(/focus-folded/);
+    await expect.poll(() => noteMarks(page)).toContain('first point');
+    await replies(page, 'Claude').last().getByRole('button', { name: 'Show full reply' }).click();
+    await expect.poll(() => noteMarks(page)).toContain('first point');
+  });
+
+  test('a reply that failed stays whole and is listed, and a card in a folded reply stays in sight', async ({ page, relay }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'Keep this e2e:tool e2e:long e2e:propose');
+    const carded = await finishedReply(page, 'Claude');
+    await expect(carded).toHaveClass(/focus-folded/);
+    await expect(carded.locator('.tool-group')).toBeHidden();
+    await expect(carded.locator('.schedule-proposal')).toBeVisible();
+
+    await send(page, 'Again e2e:tool e2e:long e2e:fail');
+    const failed = replies(page, 'Claude').last();
+    await expect(failed.locator('.msg-error')).toBeVisible();
+    await expect(failed).not.toHaveClass(/focus-folded/);
+    await expect(digest(page).locator('.focus-need')).toHaveText(/@Claude could not finish its reply/);
+  });
+
   test('a chat shared in focus reading shares every reply whole, without the digest', async ({ page, relay }) => {
     await openTeamChat(
       page,
@@ -236,6 +323,37 @@ test.describe('coming back', () => {
     await expect(composer(page)).toBeVisible();
     await expect(page.locator('.revisit-banner')).toHaveCount(0);
     await expect(page.locator('.revisit-divider')).toHaveCount(0);
+  });
+
+  test('coming back to the tab after replies came while it was away says so too, and × dismisses the note', async ({ page, relay }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'First');
+    const read = await finishedReply(page, 'Claude');
+    const readId = (await read.getAttribute('id'))!.replace(/^msg-/, '');
+    await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem('relay:readUpTo') ?? '{}')[id]?.id, id)).toBe(readId);
+
+    // The page goes to the background (another tab, another window), and the team answers meanwhile.
+    const visibility = (state: 'hidden' | 'visible') =>
+      page.evaluate((state) => {
+        Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+        Object.defineProperty(document, 'hidden', { value: state === 'hidden', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, state);
+    await visibility('hidden');
+    await relay.api(`/api/conversations/${id}/messages`, { body: { text: 'Second' } });
+    await settled(relay, id);
+    await expect(replies(page, 'Claude')).toHaveCount(2);
+    // Followed to the end while away, but not read.
+    expect(await page.evaluate((id) => JSON.parse(localStorage.getItem('relay:readUpTo') ?? '{}')[id]?.id, id)).toBe(readId);
+
+    await visibility('visible');
+    const banner = page.locator('.revisit-banner');
+    await expect(banner).toContainText('Since you were last here, @Claude sent 1 reply.');
+    await expect(page.locator('.revisit-divider')).toHaveText('Where you left off');
+    const latest = (await replies(page, 'Claude').last().getAttribute('id'))!.replace(/^msg-/, '');
+    await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem('relay:readUpTo') ?? '{}')[id]?.id, id)).toBe(latest);
+    await banner.getByRole('button', { name: 'Dismiss this note' }).click();
+    await expect(banner).toHaveCount(0);
   });
 });
 
