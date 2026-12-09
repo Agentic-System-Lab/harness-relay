@@ -9,7 +9,7 @@ import {
   type DecisionUsage,
   type DecisionUsageGate,
 } from '../shared/types';
-import { userMessages, type ApprovalReviewInput, type ApprovalVerdict } from './approvalReview';
+import { userWords, type ApprovalReviewInput, type ApprovalVerdict } from './approvalReview';
 import { t } from './i18n';
 import type { LlmDeps } from './llmQuery';
 import { pinnedSend, resolveAddresses, SYSTEM_NET } from './oauth/net';
@@ -471,16 +471,19 @@ export async function decideApproval(
   if (!decisionGateEnabled(cfg, 'approval')) return undefined;
   // Never fast-approve requests that ask to run outside the OS sandbox.
   if (input.request.outsideSandbox) return undefined;
-  const msgs = userMessages(input.messages);
+  const words = userWords(input);
+  const msgs = words.messages;
   const state = [
     `Agent: ${input.agent.name} (${PROVIDER_LABEL[input.agent.provider]})`,
     `Permission level: ${input.permission}`,
     `Working directories: ${input.cwds.join(', ')}`,
+    ...(input.project?.root ? [`Project folder (readable, never written): ${input.project.root}`] : []),
     `Request kind: ${input.request.kind}${input.request.tool ? ` (${input.request.tool})` : ''}`,
     ...(input.request.outsideSandbox ? ['Note: requested outside the sandbox.'] : []),
     `Request detail:\n${shorten(input.request.command ?? input.request.detail ?? '', 2000)}`,
     ...(input.request.reason ? [`Agent reason: ${shorten(input.request.reason, 500)}`] : []),
     `User's latest messages:\n${msgs.length ? msgs.map((m) => `- ${shorten(m, 800)}`).join('\n') : '(none)'}`,
+    ...(words.goal ? [`The project goal the user wrote:\n${shorten(words.goal, 800)}`] : []),
   ].join('\n');
   const res = await askDecision(
     cfg,

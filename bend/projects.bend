@@ -177,6 +177,34 @@ def write_owned_field(current: Owner, actor: Actor) -> WriteOutcome:
 def project_writes_in_root(in_project_folder: Bool) -> Bool:
   Bool.not(in_project_folder)
 
+# Who writes a project's goal: the user only (New project, Make it a project, the board's goal: the route
+# `PUT /api/groups/:id/task`). The lead member's plan and reviews and an agent's reply NEVER do (`applyTaskOps()` has no
+# goal op, and nothing else writes `task_goal`), so the Approve-for-me reviewer may read it as the user's words
+# (`Perm.is_user_words_for_approval`).
+type GoalWriter is Data:
+  GoalByUser{}
+  GoalByLead{}
+  GoalByAgentReply{}
+
+def may_write_project_goal(writer: GoalWriter) -> Bool:
+  match writer:
+    case GoalByUser{}:
+      True{}
+    case _:
+      False{}
+
+# A project chat's member may read the project's folder below full access without asking (`projectReadDirs()`) only
+# once its run is told what to keep from it (`is_protected`: its secret files, git folders, the other chats' worktrees,
+# whose deny rules win), never where those rules hold only as spelled (`spelled_only`: in WSL, a folder on a Windows
+# drive, where `.ENV` is the `.env` a rule names), and never while they keep the folder itself whole. It never writes
+# there (`project_writes_in_root`).
+def project_folder_readable(has_root: Bool, is_protected: Bool, spelled_only: Bool, kept_whole: Bool) -> Bool:
+  match has_root is_protected spelled_only kept_whole:
+    case True{} True{} False{} False{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
 def can_change_project_cwd(in_project_folder: Bool, cwd_changed: Bool, has_extra_cwds: Bool) -> Bool:
   match in_project_folder cwd_changed has_extra_cwds:
     case True{} True{} _:
