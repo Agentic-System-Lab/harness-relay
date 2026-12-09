@@ -283,6 +283,21 @@ it('turns naming new chats on and off in Settings, and refuses a value that is n
   expect((await view()).chatTitles).toBe(false);
 });
 
+it('opens chats in focus reading unless Settings turns it off, and refuses a value that is not a boolean', async () => {
+  const view = async () => (await (await req('/api/settings', 'GET')).json()) as SettingsView;
+  // On, as it is unless RELAY_FOCUS_READING is off (test/setup.ts leaves it as a new install has it).
+  expect((await view()).focusReading).toBe(true);
+  expect(((await (await req('/api/settings', 'PUT', { focusReading: false })).json()) as SettingsView).focusReading).toBe(false);
+  expect((await view()).focusReading).toBe(false);
+  expect(settings.focusReading).toBe(false);
+  expect((await req('/api/settings', 'PUT', { focusReading: 'off' })).status).toBe(400);
+  expect((await view()).focusReading).toBe(false);
+  // Only what is given changes: naming new chats left as it was.
+  const titles = (await view()).chatTitles;
+  await req('/api/settings', 'PUT', { focusReading: true });
+  expect(await view()).toMatchObject({ focusReading: true, chatTitles: titles });
+});
+
 it("names a new automation's chat after its message, unless it was given a title", async () => {
   settings.setChatTitles(true);
   // The lead agent's design for the schedule fails over to a template; naming is what this is about.

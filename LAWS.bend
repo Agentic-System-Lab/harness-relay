@@ -7,6 +7,7 @@ import ./bend/security.bend as Sec
 import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
+import ./bend/focus.bend as Focus
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -1459,3 +1460,115 @@ law decision_gpu_recommends_winnow:
 
 law decision_cpu_recommends_laya_auto:
   {Feat.recommended_decision_preset(False{}) == Feat.PresetLayaAuto{} : Feat.DecisionPreset}
+
+# --- 11. Focus Reading ------------------------------------------------------
+
+law focus_off_never_folds:
+  for l: Bool
+  for w: Bool
+  for fl: Bool
+  for fa: Bool
+  for o: Bool
+  for m: Bool
+  {Focus.replies_fold(False{}, l, w, fl, fa, o, m) == False{} : Bool}
+
+law focus_live_reply_never_folds:
+  for f: Bool
+  for w: Bool
+  for fl: Bool
+  for fa: Bool
+  for o: Bool
+  for m: Bool
+  {Focus.replies_fold(f, True{}, w, fl, fa, o, m) == False{} : Bool}
+
+law focus_waiting_reply_never_folds:
+  for f: Bool
+  for l: Bool
+  for fl: Bool
+  for fa: Bool
+  for o: Bool
+  for m: Bool
+  {Focus.replies_fold(f, l, True{}, fl, fa, o, m) == False{} : Bool}
+
+law focus_flagged_reply_never_folds:
+  for f: Bool
+  for l: Bool
+  for w: Bool
+  for fa: Bool
+  for o: Bool
+  for m: Bool
+  {Focus.replies_fold(f, l, w, True{}, fa, o, m) == False{} : Bool}
+
+law focus_failed_reply_never_folds:
+  for f: Bool
+  for l: Bool
+  for w: Bool
+  for fl: Bool
+  for o: Bool
+  for m: Bool
+  {Focus.replies_fold(f, l, w, fl, True{}, o, m) == False{} : Bool}
+
+law focus_opened_reply_stays_open:
+  for f: Bool
+  for l: Bool
+  for w: Bool
+  for fl: Bool
+  for fa: Bool
+  for m: Bool
+  {Focus.replies_fold(f, l, w, fl, fa, True{}, m) == False{} : Bool}
+
+law focus_nothing_more_never_folds:
+  for f: Bool
+  for l: Bool
+  for w: Bool
+  for fl: Bool
+  for fa: Bool
+  for o: Bool
+  {Focus.replies_fold(f, l, w, fl, fa, o, False{}) == False{} : Bool}
+
+law focus_cards_that_ask_never_hidden:
+  for folds: Bool
+  for answer: Bool
+  {Focus.segment_hidden(folds, Focus.SegAsk{}, answer) == False{} : Bool}
+
+law focus_notes_never_hidden:
+  for folds: Bool
+  for answer: Bool
+  {Focus.segment_hidden(folds, Focus.SegNote{}, answer) == False{} : Bool}
+
+law focus_answer_never_hidden:
+  for folds: Bool
+  {Focus.segment_hidden(folds, Focus.SegText{}, True{}) == False{} : Bool}
+
+law focus_unfolded_reply_hides_nothing:
+  for kind: Focus.SegKind
+  for answer: Bool
+  {Focus.segment_hidden(False{}, kind, answer) == False{} : Bool}
+
+law focus_decisions_always_listed:
+  for running: Bool
+  {Focus.needs_listed(Focus.NeedDecision{}, running, True{}) == True{} : Bool}
+
+law focus_lists_only_what_waits:
+  for kind: Focus.NeedKind
+  for running: Bool
+  {Focus.needs_listed(kind, running, False{}) == False{} : Bool}
+
+law focus_conclusion_only_from_lead_review:
+  for s: Bool
+  {Focus.digest_has_conclusion(False{}, s) == False{} : Bool}
+
+law focus_read_only_in_front:
+  for e: Bool
+  for n: Bool
+  {Focus.records_read(False{}, e, n) == False{} : Bool}
+
+law focus_read_only_at_the_end:
+  for v: Bool
+  for n: Bool
+  {Focus.records_read(v, False{}, n) == False{} : Bool}
+
+law focus_read_never_moves_back:
+  for v: Bool
+  for e: Bool
+  {Focus.records_read(v, e, False{}) == False{} : Bool}

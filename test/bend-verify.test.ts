@@ -56,6 +56,8 @@ import { MeetingService } from '../src/server/meetings';
 import { resolveCloudApi, VoiceService } from '../src/server/voice';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
+import { foldsAway, needsYou, recordsRead, replyFolds, roundDigest, segmentLayer } from '../src/web/focus';
+import type { Segment } from '../src/web/chat';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
@@ -1586,6 +1588,111 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(uiMod.can_serve_widget_file!(false, true, true)).toBe(false);
     expect(uiMod.can_serve_widget_file!(true, false, true)).toBe(false);
     expect(uiMod.can_serve_widget_file!(true, true, false)).toBe(false);
+  });
+
+  it('matches focus reading: which replies fold, what a fold hides, what needs the user, the conclusion, and reading', async () => {
+    const focus = await load('focus');
+    const bools = [false, true];
+    // Which replies fold: every combination of what decides it.
+    for (let bits = 0; bits < 1 << 7; bits++) {
+      const [f, live, waiting, flagged, failed, opened, more] = Array.from({ length: 7 }, (_, i) => Boolean(bits & (1 << i)));
+      expect(focus.replies_fold!(f, live, waiting, flagged, failed, opened, more)).toBe(
+        replyFolds({ focus: f!, live: live!, waiting: waiting!, flagged: flagged!, failed: failed!, opened: opened!, more: more! }),
+      );
+    }
+    // Each kind of segment a reply has, in the model's terms: a kind added to `Segment` must be sorted here.
+    const kinds: Record<Segment['kind'], string> = {
+      text: 'SegText',
+      activity: 'SegActivity',
+      todo: 'SegTodo',
+      approval: 'SegAsk',
+      outbox: 'SegAsk',
+      handover: 'SegAsk',
+      secrets: 'SegAsk',
+      command: 'SegAsk',
+      'command-changed': 'SegAsk',
+      steps: 'SegAsk',
+      interactive: 'SegAsk',
+      ui: 'SegAsk',
+      schedule: 'SegAsk',
+      progress: 'SegNote',
+      memory: 'SegNote',
+      task: 'SegNote',
+      notice: 'SegNote',
+      job: 'SegNote',
+      'html-widget': 'SegNote',
+    };
+    const layerTag = { act: 'LayerAct', know: 'LayerKnow', detail: 'LayerDetail' } as const;
+    for (const [kind, tag] of Object.entries(kinds) as [Segment['kind'], string][]) {
+      for (const answer of bools) {
+        const layer = segmentLayer(kind, answer);
+        expect((focus.segment_layer!({ $: tag }, answer) as { $: string }).$).toBe(layerTag[layer]);
+        expect(focus.folds_away!({ $: layerTag[layer] })).toBe(foldsAway(layer));
+        for (const folds of bools) expect(focus.segment_hidden!(folds, { $: tag }, answer)).toBe(folds && foldsAway(layer));
+      }
+    }
+    // What needs the user: an approval while a reply runs (a decision), a question the team waits on (an answer).
+    const user: ChatMessage = { id: 'u', author: { kind: 'user' }, createdAt: 1, parts: [{ type: 'text', text: 'Go' }], status: 'done' };
+    const asking = (pending: boolean): ChatMessage[] => [
+      user,
+      {
+        id: 'r',
+        author: { kind: 'agent', agentId: 'a' },
+        agentName: 'a',
+        createdAt: 2,
+        status: 'streaming',
+        parts: [{ type: 'approval', id: 'p', status: pending ? 'pending' : 'approved' } as unknown as ChatMessage['parts'][number]],
+      },
+    ];
+    const question = (pending: boolean) => ({
+      messages: [
+        user,
+        {
+          id: 'q',
+          author: { kind: 'agent', agentId: 'a' },
+          agentName: 'a',
+          createdAt: 2,
+          status: 'done',
+          asked: true,
+          parts: [{ type: 'text', text: 'Which? [ASK_USER]' }],
+        } as ChatMessage,
+      ],
+      pause: { askers: pending ? ['a'] : [] },
+    });
+    for (const running of bools) {
+      for (const pending of bools) {
+        const decisions = needsYou({ messages: asking(pending), running }).some((i) => i.kind === 'approval');
+        expect(focus.needs_listed!({ $: 'NeedDecision' }, running, pending)).toBe(decisions);
+        const answers = needsYou({ ...question(pending), running }).some((i) => i.kind === 'question');
+        expect(focus.needs_listed!({ $: 'NeedAnswer' }, running, pending)).toBe(answers);
+      }
+    }
+    // The conclusion: the lead agent's finished review with a summary, never the last reply.
+    for (const ready of bools) {
+      for (const summary of bools) {
+        const review = {
+          id: 'v',
+          author: { kind: 'system' },
+          createdAt: 3,
+          parts: [],
+          status: 'done',
+          review: { status: ready ? 'ready' : 'reviewing', lead: { provider: 'claude' }, ...(summary ? { summary: 'B.' } : {}) },
+        } as unknown as ChatMessage;
+        const last = {
+          id: 'r',
+          author: { kind: 'agent', agentId: 'a' },
+          createdAt: 2,
+          status: 'done',
+          parts: [{ type: 'text', text: 'A.' }],
+        };
+        const digest = roundDigest([user, last as ChatMessage, review]);
+        expect(focus.digest_has_conclusion!(ready, summary)).toBe(digest.review !== undefined);
+      }
+    }
+    // Reading: in front, at the end of the list, and only forward.
+    for (const visible of bools)
+      for (const atEnd of bools)
+        for (const newer of bools) expect(focus.records_read!(visible, atEnd, newer)).toBe(recordsRead({ visible, atEnd, newer }));
   });
 
   it('matches Labs CodeAct/RLM and Decision model fail-closed invariants', async () => {

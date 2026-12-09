@@ -1,0 +1,207 @@
+/* Focus reading (src/web/focus.ts, design/design-language.md 4: 重點閱讀). Every rule that hides is under the
+   chat's own `.chat.focus-reading`: a shared page (another root, with no such class) shows each reply whole,
+   and nothing here depends on where this file loads beside styles.css (two classes or more each). */
+
+/* A folded reply: what it said on the way and its tool calls hidden, its answer to its opening. */
+.chat.focus-reading .msg-agent.focus-folded .focus-detail {
+  display: none;
+}
+
+.chat.focus-reading .msg-agent.focus-folded .focus-answer.focus-cut {
+  max-height: var(--focus-cut);
+  overflow: hidden;
+}
+
+/* Cut inside a block (its first one is long): its last lines fade out. */
+.chat.focus-reading .msg-agent.focus-folded .focus-answer.focus-cut.masked {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+
+/* Show full reply / Key points only: under the answer's opening, at the reply's start (a user's own
+   message folds the same way, at its end on the right). */
+.msg-agent .msg-body > .focus-toggle {
+  align-self: flex-start;
+  justify-self: start;
+  margin: 0;
+}
+
+@media (pointer: coarse) {
+  .msg-agent .msg-body > .focus-toggle {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+  }
+}
+
+/* The digest after the round (components/FocusDigest.tsx): a card as the lead agent's review is, neutral. */
+.messages-inner > .focus-digest {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.focus-digest .focus-digest-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.focus-digest .focus-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.focus-digest .focus-section h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+}
+
+.focus-digest .focus-needs,
+.focus-digest .focus-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+/* Its words keep about 12 full-width characters (design language 4, buttons); narrower, Go goes under them. */
+.focus-digest .focus-need {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.focus-digest .focus-need-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.focus-digest .focus-need > .focus-go,
+.focus-digest .focus-read-review {
+  flex-shrink: 0;
+}
+
+.focus-digest .focus-read-review {
+  align-self: flex-start;
+}
+
+.focus-digest .focus-conclusion {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A member's line: its name, then its reply's first sentence; the whole line goes to the reply. */
+.focus-digest .focus-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.focus-digest .focus-line strong {
+  flex-shrink: 0;
+}
+
+.focus-digest .focus-line span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.focus-digest .focus-line:hover span {
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+}
+
+.focus-digest .focus-hint {
+  margin: 0;
+}
+
+@media (pointer: coarse) {
+  .focus-digest .focus-go:not(.focus-line) {
+    min-height: 44px;
+  }
+
+  .focus-digest .focus-line {
+    min-height: 44px;
+    align-items: center;
+  }
+}
+
+/* What came in since the user last read the chat to its end: a neutral strip under the header. */
+.chat > .banner.revisit-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  padding: 6px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+
+.chat > .banner.revisit-banner .revisit-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .chat > .banner.revisit-banner .revisit-read {
+    min-height: 44px;
+  }
+
+  .chat > .banner.revisit-banner .revisit-dismiss {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Where the user left off: a line across the messages, as a branch's is. */
+.messages-inner > .revisit-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+  scroll-margin-top: 16px;
+}
+
+.messages-inner > .revisit-divider::before,
+.messages-inner > .revisit-divider::after {
+  content: '';
+  flex: 1 1 24px;
+  height: 1px;
+  background: var(--border);
+}

@@ -1,4 +1,5 @@
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import {
   LEAD_SKILL_AGENT_ID,
   PROVIDER_LABEL,
@@ -89,7 +90,8 @@ import { DocumentPreview, DocumentResult } from './DocumentPreview';
 import { CommandCard, CommandChanges, InteractiveCard, SecretsCard } from './HandoffCards';
 import { NotePreview } from './NotePreview';
 import { RoleText } from './RoleText';
-import { markQuotes, replyElementId, revealMessage, revealQuote, reviewElementId } from '../review';
+import { markQuotes, planElementId, replyElementId, revealMessage, revealQuote, reviewElementId, UNFOLD_EVENT } from '../review';
+import { answerIndex, flagged, foldsAway, leadCut, replyFolds, segmentLayers } from '../focus';
 import { browserTimeZone, describeRepeat, shownEvent } from '../schedule';
 import { proposalGaps, proposalUpdate, withoutScheduleBlocks } from '../../shared/scheduleProposal';
 import { ResultCards, type FilePlace } from './ResultCard';
@@ -226,12 +228,15 @@ function ActivityGroup({
   last,
   label,
   children,
+  className,
 }: {
   items: ActivityItem[];
   live: boolean;
   last: boolean;
   label?: string;
   children?: ReactNode;
+  /** Focus reading's layer class (`focus-detail`): what a folded reply hides. */
+  className?: string;
 }) {
   const t = useT();
   const { actions, thoughts, failed } = activityCounts(items);
@@ -244,7 +249,7 @@ function ActivityGroup({
   const counts = [actions > 0 && t.message.actions(actions), thoughts > 0 && t.message.thoughts(thoughts)].filter(Boolean).join(' · ');
   const busy = thinking !== undefined || running !== undefined;
   return (
-    <details className="tool-group" aria-label={label}>
+    <details className={`tool-group${className ? ` ${className}` : ''}`} aria-label={label}>
       <summary>
         <span className="tool-icon" aria-hidden>
           {busy ? <LogoSpinner /> : actions > 0 ? '⚙' : '💭'}
@@ -732,11 +737,11 @@ function EventBlock({ event, source }: { event: string; source?: EventSource }) 
 }
 
 /** The agent's plan / to-do list. */
-function TodoList({ entries }: { entries: PlanEntry[] }) {
+function TodoList({ entries, className }: { entries: PlanEntry[]; className?: string }) {
   const t = useT();
   const done = entries.filter((e) => e.status === 'completed').length;
   return (
-    <div className="todo">
+    <div className={`todo${className ? ` ${className}` : ''}`}>
       <div className="todo-head">
         <strong>{t.activity.todo}</strong>
         <span className="muted small">
@@ -1023,6 +1028,11 @@ interface Props {
   onShare?: (messageId: string) => void;
   /** What the lead agent's reviews point out in this reply (lead review): marked in it. */
   marks?: ReplyMarks;
+  /**
+   * Focus reading is on (the chat's header): a finished reply folds to its answer's opening, its cards
+   * always shown (`replyFolds` in src/web/focus.ts). A shared page never has it.
+   */
+  focus?: boolean;
   /** Put a next step the lead agent suggests in the message box (lead review). */
   onUseStep?: (text: string) => void;
   /** Branch the conversation from this reply: a new one with the messages up to and including it. */
@@ -1340,7 +1350,7 @@ function PlanCard({
   );
   if (foldable && !open) {
     return (
-      <section className="plan-card plan-folded" aria-label={t.plan.title}>
+      <section className="plan-card plan-folded" aria-label={t.plan.title} id={planElementId(msg.id)}>
         {foldedSummary}
         {/* The whole design, kept in its line (a share copies each message on its own) for a shared page,
             where the line opens it (sharePage). */}
@@ -1373,7 +1383,12 @@ function PlanCardLayout({
 }) {
   const t = useT();
   return (
-    <section className={`${copy ? 'plan-card-copy' : 'plan-card'} ${className}`} aria-label={copy ? undefined : t.plan.title}>
+    <section
+      className={`${copy ? 'plan-card-copy' : 'plan-card'} ${className}`}
+      aria-label={copy ? undefined : t.plan.title}
+      // Focus reading's digest links a design that waits for the user's confirmation (never the copy a folded design keeps).
+      id={copy ? undefined : planElementId(msg.id)}
+    >
       {head}
       <PlanActivity msg={msg} />
       {children}
@@ -1843,6 +1858,7 @@ export const MessageItem = memo(function MessageItem({
   onPrefill,
   onExpandWidget,
   marks,
+  focus,
   onUseStep,
   leadReview,
   readNext,
@@ -1955,6 +1971,7 @@ export const MessageItem = memo(function MessageItem({
       onPrefill={onPrefill}
       onExpandWidget={onExpandWidget}
       marks={marks}
+      focus={focus}
       onEditProposal={onEditProposal}
       hasSchedule={hasSchedule}
       commandsKey={commandsKey}
@@ -1987,6 +2004,7 @@ function AgentMessage({
   onPrefill,
   onExpandWidget,
   marks,
+  focus,
   onEditProposal,
   hasSchedule,
   commandsKey,
@@ -2019,6 +2037,7 @@ function AgentMessage({
   | 'onPrefill'
   | 'onExpandWidget'
   | 'marks'
+  | 'focus'
   | 'onEditProposal'
   | 'hasSchedule'
   | 'commandsKey'
@@ -2048,9 +2067,96 @@ function AgentMessage({
   const isLead = agentId === LEAD_SKILL_AGENT_ID;
   const followUpLabel = onFollowUp && t.message.followUp(agents.find((a) => a.id === agentId)?.name ?? name, isLead);
 
+  // Focus reading: the reply folds to its answer's opening (src/web/focus.ts). Everything stays in the page,
+  // hidden by the stylesheet only under the chat's `focus-reading`, so a share and the review's marks have it all.
+  const root = useRef<HTMLDivElement>(null);
+  const answerBox = useRef<HTMLDivElement>(null);
+  const [opened, setOpened] = useState(false);
+  const [lead, setLead] = useState<{ cut: number; masked: boolean } | undefined>();
+  const layers = focus ? segmentLayers(shown) : undefined;
+  const answerAt = layers ? answerIndex(shown) : -1;
+  // Whether it could fold, its length aside: measured only then.
+  const foldable = replyFolds({
+    focus: Boolean(focus),
+    live,
+    waiting: Boolean(waitingAnswer),
+    flagged: flagged(marks?.highlights),
+    failed: msg.status === 'error',
+    opened: false,
+    more: true,
+  });
+  const hidesDetail = Boolean(layers?.some(foldsAway));
+  const folds = replyFolds({
+    focus: Boolean(focus),
+    live,
+    waiting: Boolean(waitingAnswer),
+    flagged: flagged(marks?.highlights),
+    failed: msg.status === 'error',
+    opened,
+    more: hidesDetail || lead !== undefined,
+  });
+  // Turned on again, focus reading folds every reply again.
+  useEffect(() => {
+    if (focus) setOpened(false);
+  }, [focus]);
+  // Where its answer's opening ends: measured from the answer as it lays out, at every change of its size.
+  // Its Markdown is found again each time: a reply that finishes mounts it anew, and the one it replaced,
+  // detached, would measure nothing.
+  useLayoutEffect(() => {
+    const box = answerBox.current;
+    if (!foldable || !box) {
+      setLead(undefined);
+      return;
+    }
+    let watched: Element | null = null;
+    const measure = () => {
+      const md = box.querySelector(':scope > .markdown');
+      if (md !== watched) {
+        if (watched) observer.unobserve(watched);
+        if (md) observer.observe(md);
+        watched = md;
+      }
+      if (!box.isConnected) return;
+      let next: { cut: number; masked: boolean } | undefined;
+      if (md) {
+        const top = md.getBoundingClientRect().top;
+        const blocks = Array.from(md.children, (c) => {
+          const r = c.getBoundingClientRect();
+          return { top: r.top - top, bottom: r.bottom - top };
+        });
+        next = leadCut(blocks, md.getBoundingClientRect().height);
+      }
+      setLead((was) => (was?.cut === next?.cut && was?.masked === next?.masked ? was : next));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    measure();
+    return () => observer.disconnect();
+  }, [foldable, answerAt, msg.parts, mentionNames]);
+  // A jump to words the lead agent quotes opens the reply first, at once (`unfoldReply` in src/web/review.ts).
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const open = () => flushSync(() => setOpened(true));
+    el.addEventListener(UNFOLD_EVENT, open);
+    return () => el.removeEventListener(UNFOLD_EVENT, open);
+  }, []);
+  const toggleFold = () => {
+    // Folding it back: keep its start in view instead of leaving the reader far below it.
+    if (opened) requestAnimationFrame(() => root.current?.scrollIntoView({ block: 'nearest' }));
+    setOpened((o) => !o);
+  };
+  const foldButton = focus && (folds || opened) && (hidesDetail || lead !== undefined) && (
+    <button type="button" className="show-more focus-toggle" onClick={toggleFold} aria-expanded={!folds}>
+      {folds ? t.focus.showFull : t.focus.showLead}
+    </button>
+  );
+  const segClass = (i: number) => (layers?.[i] === 'detail' ? 'focus-detail' : undefined);
+
   return (
     <div
-      className={`msg-agent ${msg.passed ? 'passed' : ''}`}
+      ref={root}
+      className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}`}
       id={replyElementId(msg.id)}
       style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}
     >
@@ -2074,153 +2180,171 @@ function AgentMessage({
           )}
         </div>
 
-        {shown.map((s) => {
-          switch (s.kind) {
-            case 'text': {
-              // Hide unfinished structured blocks while streaming and progressively render relay-ui / relay-html skeletons.
-              const cleaned = live
-                ? withoutTaskBlocks(
-                    withoutScheduleBlocks(
-                      withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
-                    ),
-                  )
-                : s.text;
-              const streamed = live ? withoutGenerativeUiStreaming(cleaned) : { text: cleaned, previews: [] };
-              return (
-                <div key={s.key}>
-                  {streamed.text && (
-                    <Markdown
-                      text={streamed.text}
-                      mentions={mentionNames}
-                      mediaBase={api.mediaBase(convId, msg.id)}
-                      downloadBase={api.downloadBase(convId, msg.id)}
-                      onPreview={previewFile}
-                      onFixUi={
-                        onPrefill && !live
-                          ? (kind) =>
-                              onPrefill(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name))
-                          : undefined
-                      }
-                      onRetryUi={!running && !live ? () => void onRetry(msg.id) : undefined}
-                    />
-                  )}
-                  {streamed.previews.map((preview, pIdx) => (
-                    <StreamingUiCard
-                      key={pIdx}
-                      preview={preview}
-                      mentions={mentionNames}
-                      mediaBase={api.mediaBase(convId, msg.id)}
-                      downloadBase={api.downloadBase(convId, msg.id)}
-                      onPreview={previewFile}
-                    />
-                  ))}
-                </div>
-              );
+        {shown.map((s, i) => {
+          const card = (() => {
+            switch (s.kind) {
+              case 'text': {
+                // Hide unfinished structured blocks while streaming and progressively render relay-ui / relay-html skeletons.
+                const cleaned = live
+                  ? withoutTaskBlocks(
+                      withoutScheduleBlocks(
+                        withoutHandoffBlocks(withoutMemoryBlocks(withoutProgressTail(withoutStepsTail(splitAsk(s.text).text)))),
+                      ),
+                    )
+                  : s.text;
+                const streamed = live ? withoutGenerativeUiStreaming(cleaned) : { text: cleaned, previews: [] };
+                const answer = i === answerAt;
+                return (
+                  <div
+                    key={s.key}
+                    ref={answer ? answerBox : undefined}
+                    className={answer ? `focus-answer${lead ? ' focus-cut' : ''}${lead?.masked ? ' masked' : ''}` : segClass(i)}
+                    style={answer && lead ? { ['--focus-cut' as string]: `${lead.cut}px` } : undefined}
+                  >
+                    {streamed.text && (
+                      <Markdown
+                        text={streamed.text}
+                        mentions={mentionNames}
+                        mediaBase={api.mediaBase(convId, msg.id)}
+                        downloadBase={api.downloadBase(convId, msg.id)}
+                        onPreview={previewFile}
+                        onFixUi={
+                          onPrefill && !live
+                            ? (kind) =>
+                                onPrefill(kind === 'relay-html' ? t.generativeUi.fixCanvasPrompt(name) : t.generativeUi.fixCardPrompt(name))
+                            : undefined
+                        }
+                        onRetryUi={!running && !live ? () => void onRetry(msg.id) : undefined}
+                      />
+                    )}
+                    {streamed.previews.map((preview, pIdx) => (
+                      <StreamingUiCard
+                        key={pIdx}
+                        preview={preview}
+                        mentions={mentionNames}
+                        mediaBase={api.mediaBase(convId, msg.id)}
+                        downloadBase={api.downloadBase(convId, msg.id)}
+                        onPreview={previewFile}
+                      />
+                    ))}
+                  </div>
+                );
+              }
+              case 'activity':
+                return <ActivityGroup key={s.key} items={s.items} live={live} last={s.last} className={segClass(i)} />;
+              case 'todo':
+                return <TodoList key={s.key} entries={s.entries} className={segClass(i)} />;
+              case 'approval':
+                return <ApprovalCard key={s.key} part={s.part} agentName={name} live={live} onAnswer={onApproval} />;
+              case 'progress':
+                return <ProgressCard key={s.key} status={s.status} text={s.text} />;
+              case 'outbox':
+                return <OutboxCard key={s.key} part={s.part} convId={convId} agentName={name} />;
+              case 'handover':
+                return (
+                  <HandoverCard
+                    key={s.key}
+                    part={s.part}
+                    convId={convId}
+                    agentName={name}
+                    live={live}
+                    asks={msg.parts.filter((p): p is ApprovalPart => p.type === 'approval' && p.status === 'pending')}
+                    onApproval={onApproval}
+                  />
+                );
+              case 'memory':
+                return <MemoryCard key={s.key} part={s.part} />;
+              case 'task':
+                return <TaskPartCard key={s.key} part={s.part} />;
+              case 'secrets':
+                return <SecretsCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
+              case 'command':
+                return <CommandCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
+              case 'command-changed':
+                return <CommandChangedCard key={s.key} part={s.part} convId={convId} />;
+              case 'steps':
+                return (
+                  <StepsCard
+                    key={s.key}
+                    part={s.part}
+                    convId={convId}
+                    messageId={msg.id}
+                    agentName={name}
+                    waiting={Boolean(waitingAnswer)}
+                    othersWaiting={othersWaiting}
+                    later={answerLater}
+                    mentions={mentionNames}
+                    mediaBase={api.mediaBase(convId, msg.id)}
+                    downloadBase={api.downloadBase(convId, msg.id)}
+                    onPreview={previewFile}
+                  />
+                );
+              case 'interactive':
+                return <InteractiveCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
+              case 'job':
+                return <JobCard key={s.key} part={s.part} convId={convId} agentName={name} />;
+              case 'ui':
+                return (
+                  <RelayUiCard
+                    key={s.key}
+                    part={s.part}
+                    convId={convId}
+                    messageId={msg.id}
+                    agentName={name}
+                    waiting={Boolean(waitingAnswer)}
+                    othersWaiting={othersWaiting}
+                    later={answerLater}
+                    mentions={mentionNames}
+                    mediaBase={api.mediaBase(convId, msg.id)}
+                    downloadBase={api.downloadBase(convId, msg.id)}
+                    onPreview={previewFile}
+                    onPrefill={onPrefill}
+                  />
+                );
+              case 'html-widget':
+                return (
+                  <HtmlWidgetCard
+                    key={s.key}
+                    part={s.part}
+                    convId={convId}
+                    messageId={msg.id}
+                    onPrefill={onPrefill}
+                    onExpand={onExpandWidget}
+                    onPreviewFile={previewFile}
+                  />
+                );
+              case 'schedule':
+                return (
+                  <ScheduleCard
+                    key={s.key}
+                    part={s.part}
+                    convId={convId}
+                    messageId={msg.id}
+                    agentName={name}
+                    hasSchedule={Boolean(hasSchedule)}
+                    commandsKey={commandsKey}
+                    onEdit={onEditProposal}
+                  />
+                );
+              case 'notice':
+                return (
+                  <p key={s.key} className="warn-line small msg-notice" role="note">
+                    {s.text}
+                  </p>
+                );
             }
-            case 'activity':
-              return <ActivityGroup key={s.key} items={s.items} live={live} last={s.last} />;
-            case 'todo':
-              return <TodoList key={s.key} entries={s.entries} />;
-            case 'approval':
-              return <ApprovalCard key={s.key} part={s.part} agentName={name} live={live} onAnswer={onApproval} />;
-            case 'progress':
-              return <ProgressCard key={s.key} status={s.status} text={s.text} />;
-            case 'outbox':
-              return <OutboxCard key={s.key} part={s.part} convId={convId} agentName={name} />;
-            case 'handover':
-              return (
-                <HandoverCard
-                  key={s.key}
-                  part={s.part}
-                  convId={convId}
-                  agentName={name}
-                  live={live}
-                  asks={msg.parts.filter((p): p is ApprovalPart => p.type === 'approval' && p.status === 'pending')}
-                  onApproval={onApproval}
-                />
-              );
-            case 'memory':
-              return <MemoryCard key={s.key} part={s.part} />;
-            case 'task':
-              return <TaskPartCard key={s.key} part={s.part} />;
-            case 'secrets':
-              return <SecretsCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
-            case 'command':
-              return <CommandCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
-            case 'command-changed':
-              return <CommandChangedCard key={s.key} part={s.part} convId={convId} />;
-            case 'steps':
-              return (
-                <StepsCard
-                  key={s.key}
-                  part={s.part}
-                  convId={convId}
-                  messageId={msg.id}
-                  agentName={name}
-                  waiting={Boolean(waitingAnswer)}
-                  othersWaiting={othersWaiting}
-                  later={answerLater}
-                  mentions={mentionNames}
-                  mediaBase={api.mediaBase(convId, msg.id)}
-                  downloadBase={api.downloadBase(convId, msg.id)}
-                  onPreview={previewFile}
-                />
-              );
-            case 'interactive':
-              return <InteractiveCard key={s.key} part={s.part} convId={convId} messageId={msg.id} agentName={name} />;
-            case 'job':
-              return <JobCard key={s.key} part={s.part} convId={convId} agentName={name} />;
-            case 'ui':
-              return (
-                <RelayUiCard
-                  key={s.key}
-                  part={s.part}
-                  convId={convId}
-                  messageId={msg.id}
-                  agentName={name}
-                  waiting={Boolean(waitingAnswer)}
-                  othersWaiting={othersWaiting}
-                  later={answerLater}
-                  mentions={mentionNames}
-                  mediaBase={api.mediaBase(convId, msg.id)}
-                  downloadBase={api.downloadBase(convId, msg.id)}
-                  onPreview={previewFile}
-                  onPrefill={onPrefill}
-                />
-              );
-            case 'html-widget':
-              return (
-                <HtmlWidgetCard
-                  key={s.key}
-                  part={s.part}
-                  convId={convId}
-                  messageId={msg.id}
-                  onPrefill={onPrefill}
-                  onExpand={onExpandWidget}
-                  onPreviewFile={previewFile}
-                />
-              );
-            case 'schedule':
-              return (
-                <ScheduleCard
-                  key={s.key}
-                  part={s.part}
-                  convId={convId}
-                  messageId={msg.id}
-                  agentName={name}
-                  hasSchedule={Boolean(hasSchedule)}
-                  commandsKey={commandsKey}
-                  onEdit={onEditProposal}
-                />
-              );
-            case 'notice':
-              return (
-                <p key={s.key} className="warn-line small msg-notice" role="note">
-                  {s.text}
-                </p>
-              );
-          }
+          })();
+          // Show full reply goes right under the answer's opening it opens.
+          return i === answerAt && foldButton ? (
+            <Fragment key={s.key}>
+              {card}
+              {foldButton}
+            </Fragment>
+          ) : (
+            card
+          );
         })}
+        {answerAt < 0 && foldButton}
         {passed && <p className="muted small">{t.message.passed}</p>}
 
         {typing && (

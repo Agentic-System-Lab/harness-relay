@@ -243,6 +243,21 @@ describe('the rule about waiting for its own subagents', () => {
 });
 
 describe('buildBriefing', () => {
+  it("asks every member to lead with its conclusion, risks and decisions included, and to add only what is new after teammates (focus reading shows a reply's opening)", () => {
+    for (const agent of team) {
+      const briefing = buildBriefing(conv, agent);
+      expect(briefing).toContain('Lead with the result: open your reply with its conclusion in a sentence or two');
+      expect(briefing).toContain('anything the user must decide, approve or watch out for');
+      expect(briefing).toContain('never leave a risk or a decision for later in the reply');
+      expect(briefing).toContain('add only what is new (what you add, correct or disagree with)');
+      expect(briefing).toContain("don't restate or summarize their replies");
+      // The pass stays as it was: a member with nothing to add still says nothing.
+      expect(briefing).toContain('If you have nothing useful to add, reply with exactly [PASS].');
+    }
+    // Never an integrator: no member is told to sum up the others (the last one to speak is not the team's conclusion).
+    expect(buildBriefing(conv, team.at(-1)!)).not.toMatch(/\b(sum up|integrate|synthesi[sz]e) (the|their|your) (team|teammates)/i);
+  });
+
   it('tells members how the chat typesets LaTeX math, and when a dollar sign for money needs escaping', () => {
     const briefing = buildBriefing(conv, team[0]!);
     expect(briefing).toContain('LaTeX math is typeset: `$…$` or `\\(…\\)` inline, `$$…$$` or `\\[…\\]` (alone on its lines) displayed.');

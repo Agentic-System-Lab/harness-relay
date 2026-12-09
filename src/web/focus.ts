@@ -1,0 +1,365 @@
+import { LEAD_SKILL_AGENT_ID, pendingPlan, type ChatMessage, type ReviewHighlight, type ReviewKind, type RunPause } from '../shared/types';
+import { askingReplies } from '../shared/ask';
+import { checksHold } from '../shared/checks';
+import { stepsOfMessage } from '../shared/steps';
+import { segments, waitingDecisions, type Segment } from './chat';
+import { clip, plainLine } from './plainText';
+import { checksElementId, planElementId, replyElementId, reviewElementId } from './review';
+
+/*
+ * Focus reading (重點閱讀): the chat read for its results. Members may say a lot to each other; the
+ * user reads, in three layers, what needs them (decisions, approvals, risks, what blocks the team),
+ * what is worth knowing (each reply's conclusion, what it made and changed), and, only when they ask
+ * for it, the rest (the discussion, the reasoning, the tool calls). Nothing is removed: a reply folds
+ * to its opening with Show full reply, and Settings → Members → Lead member → Focus reading (on unless
+ * turned off: `SettingsView.focusReading`) turns it all back on. Modeled in bend/focus.bend.
+ */
+
+/**
+ * The setting as this browser last saw it (localStorage: `off`, else on), for a chat to open as it will stay
+ * before the server says (`SettingsView.focusReading`, which decides).
+ */
+export const FOCUS_KEY = 'relay:focusReading';
+
+type Store = Pick<Storage, 'getItem' | 'setItem'>;
+
+/** This browser's localStorage, where it can be reached (a private window may refuse it; none outside a page). */
+export function browserStorage(): Storage | undefined {
+  try {
+    return typeof window === 'undefined' ? undefined : window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether chats open in focus reading, as this browser last saw the setting: on, as it is unless turned off. */
+export function focusReading(storage: Store | undefined): boolean {
+  try {
+    return storage?.getItem(FOCUS_KEY) !== 'off';
+  } catch {
+    return true; // storage refused (a private window): as the setting is by default, until the server says
+  }
+}
+
+/** Keep the setting as the server gave it (or Settings saved it), for the next chat this browser opens. */
+export function saveFocusReading(storage: Store | undefined, on: boolean): void {
+  try {
+    storage?.setItem(FOCUS_KEY, on ? 'on' : 'off');
+  } catch {
+    // Not kept: it holds for this page only.
+  }
+}
+
+/**
+ * The three layers: what needs the user (`act`: cards that ask for their decision or hand them
+ * something to do), what is worth knowing (`know`: a reply's answer, its notes and results), and what is
+ * read on demand (`detail`: what a reply said on the way there, its tool calls and to-do lists).
+ */
+export type FocusLayer = 'act' | 'know' | 'detail';
+
+/** The cards a reply holds that ask something of the user, or give them something to act on. */
+const ACT_KINDS: ReadonlySet<Segment['kind']> = new Set([
+  'approval',
+  'outbox',
+  'handover',
+  'secrets',
+  'command',
+  'command-changed',
+  'steps',
+  'interactive',
+  'ui',
+  'schedule',
+]);
+
+/** What a reply shows for itself, worth knowing: notes of Harness Relay's, its memory, its project's messages, jobs, canvases. */
+const KNOW_KINDS: ReadonlySet<Segment['kind']> = new Set(['progress', 'memory', 'task', 'notice', 'job', 'html-widget']);
+
+/** Which layer a segment of a reply is in: `answer` says it is the reply's answer (`answerIndex`). */
+export function segmentLayer(kind: Segment['kind'], answer: boolean): FocusLayer {
+  if (ACT_KINDS.has(kind)) return 'act';
+  if (KNOW_KINDS.has(kind)) return 'know';
+  if (kind === 'text') return answer ? 'know' : 'detail';
+  return 'detail'; // activity, todo
+}
+
+/**
+ * The reply's answer among its segments: its first text after its last tool calls (or to-do list), what
+ * a CLI writes once its work is done; when no text follows them, its last text. -1: it has none. Text
+ * before that is what the member said on the way (`detail`).
+ */
+export function answerIndex(segs: readonly Pick<Segment, 'kind'>[]): number {
+  const work = segs.findLastIndex((s) => s.kind === 'activity' || s.kind === 'todo');
+  const after = segs.findIndex((s, i) => i > work && s.kind === 'text');
+  return after >= 0 ? after : segs.findLastIndex((s) => s.kind === 'text');
+}
+
+/** Each segment's layer, in order. */
+export function segmentLayers(segs: readonly Pick<Segment, 'kind'>[]): FocusLayer[] {
+  const answer = answerIndex(segs);
+  return segs.map((s, i) => segmentLayer(s.kind, i === answer));
+}
+
+/** Only `detail` folds away: a folded reply still shows its answer's opening and every card (bend/focus.bend). */
+export const foldsAway = (layer: FocusLayer): boolean => layer === 'detail';
+
+/** What the lead agent's review flagged in a reply that is more than a note (a risk, a decision, a conflict, something to verify). */
+export function flagged(highlights: readonly Pick<ReviewHighlight, 'kind'>[] | undefined): boolean {
+  return Boolean(highlights?.some((h) => h.kind !== 'note'));
+}
+
+/** What decides whether a finished reply folds in focus reading. */
+export interface FoldFacts {
+  /** Focus reading is on. */
+  focus: boolean;
+  /** The reply is still being written. */
+  live: boolean;
+  /** The team waits for the user's answer to it (a question, steps, an interactive card). */
+  waiting: boolean;
+  /** The lead agent's review flagged it (`flagged`): what it flagged stays in sight. */
+  flagged: boolean;
+  /** It failed: what went wrong stays in sight. */
+  failed: boolean;
+  /** The user opened it (Show full reply). */
+  opened: boolean;
+  /** There is something to fold: a `detail` segment, or an answer taller than its opening (`leadCut`). */
+  more: boolean;
+}
+
+/**
+ * Whether a reply folds to its opening: only in focus reading, only when finished, never while the team
+ * waits for its answer, never when the lead review flagged it or it failed, until the user opens it,
+ * and only when there is more to it than its opening. Mirrors `replies_fold` in bend/focus.bend.
+ */
+export function replyFolds(f: FoldFacts): boolean {
+  return f.focus && !f.live && !f.waiting && !f.flagged && !f.failed && !f.opened && f.more;
+}
+
+/**
+ * How tall a folded answer's opening is, in CSS pixels: about seven lines at most (the body's 28px
+ * lines), cut where a block of it ends when that keeps three lines or more (`min`); and it folds only
+ * when two lines or more (`slack`) would be hidden.
+ */
+export const FOCUS_LEAD = { max: 196, min: 84, slack: 56 };
+
+/**
+ * Where a folded answer is cut: after its last top-level block (a paragraph, a heading, a list…) that
+ * ends within `max`, so its opening reads whole; when that is less than `min` (a heading, a long first
+ * paragraph), at `max`, faded (`masked`). `blocks`: each block's top and bottom from the answer's top,
+ * in order; `height`: the whole answer's. Undefined: nothing to fold (it fits, or nearly).
+ */
+export function leadCut(
+  blocks: readonly { top: number; bottom: number }[],
+  height: number,
+  limits: typeof FOCUS_LEAD = FOCUS_LEAD,
+): { cut: number; masked: boolean } | undefined {
+  if (!(height > limits.max + limits.slack)) return undefined;
+  let cut = 0;
+  for (const b of blocks) {
+    if (b.bottom > limits.max) break;
+    cut = Math.max(cut, b.bottom);
+  }
+  return cut >= limits.min ? { cut, masked: false } : { cut: limits.max, masked: true };
+}
+
+/** Where the user's latest message is in the chat (-1: none): the round the team answers starts after it. */
+const roundStart = (messages: readonly ChatMessage[]) => messages.findLastIndex((m) => m.author.kind === 'user');
+
+/** Something that needs the user, in the digest's list: what it is, where to go, who and what. */
+export interface NeedsItem {
+  kind: 'approval' | 'handover' | 'outbox' | 'question' | 'steps' | 'design' | 'checks' | 'failed' | Exclude<ReviewKind, 'note'>;
+  /** The element to bring into view. */
+  anchor: string;
+  /** Who it is from (a member's name, as the reply names it). */
+  agent?: string;
+  /** What it says: a review point's note. */
+  note?: string;
+  /** A review point about a reply: the reply, and the words it quotes there (`revealQuote` opens the reply first). */
+  messageId?: string;
+  quote?: string;
+}
+
+/**
+ * Everything that waits for the user, in one list (focus reading's first layer), in this order: approval
+ * requests, a browser handed to them and messages waiting in the outbox (as the reminder above the message
+ * box counts them), then, once the team is not working, the questions and steps it waits on, a team design
+ * to confirm, team checks that hold the queue, replies of this round that failed, and what the lead agent's
+ * review of this round flagged (its notes aside). Never a new review: the server reviews only once the team
+ * is done and waits for nobody (`reviewsNow`).
+ */
+export function needsYou(o: { messages: ChatMessage[]; pause?: Pick<RunPause, 'askers'>; running: boolean }): NeedsItem[] {
+  const { messages, running } = o;
+  const out: NeedsItem[] = waitingDecisions(messages).map((d) => ({
+    kind: d.handover ? 'handover' : d.anchor.startsWith('outbox-') ? 'outbox' : 'approval',
+    anchor: d.anchor,
+    agent: d.agent,
+  }));
+  if (running) return out;
+  for (const m of askingReplies(messages, o.pause))
+    out.push({ kind: stepsOfMessage(m) ? 'steps' : 'question', anchor: `ask-${m.id}`, agent: m.agentName ?? 'agent' });
+  const plan = pendingPlan(messages);
+  if (plan) out.push({ kind: 'design', anchor: planElementId(plan.id) });
+  const held = checksHold(messages);
+  if (held) out.push({ kind: 'checks', anchor: checksElementId(held.id) });
+  const since = roundStart(messages);
+  const round = messages.slice(since + 1);
+  for (const m of round)
+    if (m.author.kind === 'agent' && m.status === 'error')
+      out.push({ kind: 'failed', anchor: replyElementId(m.id), agent: m.agentName ?? 'agent' });
+  const review = round.findLast((m) => m.review?.status === 'ready');
+  for (const h of review?.review?.highlights ?? []) {
+    if (h.kind === 'note') continue;
+    out.push({
+      kind: h.kind,
+      anchor: reviewElementId(review!.id),
+      note: h.note,
+      ...(h.agentName ? { agent: h.agentName } : {}),
+      ...(h.messageId ? { messageId: h.messageId } : {}),
+      ...(h.quote ? { quote: h.quote } : {}),
+    });
+  }
+  return out;
+}
+
+/** How long a member's line in the digest is, in characters as a reader counts them. */
+export const DIGEST_LINE_CHARS = 140;
+
+/** A reply's answer as Markdown (`answerIndex`), or '' when it has none. */
+export function answerText(m: Pick<ChatMessage, 'parts'>): string {
+  const segs = segments(m.parts);
+  const i = answerIndex(segs);
+  const s = i >= 0 ? segs[i] : undefined;
+  return s?.kind === 'text' ? s.text : '';
+}
+
+/**
+ * The first sentence of `markdown` as plain words, or its first `max` characters (ending in …): a full
+ * stop, question or exclamation mark in Chinese or followed by a space ends a sentence; a dot inside a
+ * number, a name or a path does not.
+ */
+export function firstSentence(markdown: string, max = DIGEST_LINE_CHARS): string {
+  const line = plainLine(markdown);
+  const end = /[。！？]|[.!?](?=\s|$)/u.exec(line);
+  const sentence = end ? line.slice(0, end.index + end[0].length) : line;
+  return clip(sentence.trim(), max);
+}
+
+/** A member's line in the digest: its latest reply of the round, and that reply's first sentence. */
+export interface DigestLine {
+  messageId: string;
+  agent: string;
+  /** The lead member (named without @). */
+  lead: boolean;
+  text: string;
+}
+
+/** What focus reading's digest says of the round the team just answered. */
+export interface RoundDigest {
+  /** The lead agent's review of the round, when it is in: its summary is the round's conclusion. */
+  review?: { id: string; summary: string };
+  /** Each member that answered, once, in the order of its latest reply. */
+  lines: DigestLine[];
+}
+
+/**
+ * The round since the user's latest message, for the digest: the conclusion only the lead agent's review
+ * gives (never the last reply's: the member who spoke last is not the team's conclusion), and each
+ * member's latest finished reply that said something, by its first sentence. Replies that failed are in
+ * `needsYou`, not here.
+ */
+export function roundDigest(messages: readonly ChatMessage[]): RoundDigest {
+  const round = messages.slice(roundStart(messages) + 1);
+  const latest = new Map<string, ChatMessage>();
+  for (const m of round) {
+    if (m.author.kind !== 'agent' || m.passed || (m.status !== 'done' && m.status !== 'aborted')) continue;
+    if (!answerText(m).trim()) continue;
+    latest.delete(m.author.agentId); // its latest reply sets its place
+    latest.set(m.author.agentId, m);
+  }
+  const lines = [...latest.values()].map((m) => ({
+    messageId: m.id,
+    agent: m.agentName ?? 'agent',
+    lead: m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID,
+    text: firstSentence(answerText(m)),
+  }));
+  const review = round.findLast((m) => m.review?.status === 'ready' && m.review.summary?.trim());
+  return review ? { review: { id: review.id, summary: review.review!.summary!.trim() }, lines } : { lines };
+}
+
+/* --- Coming back to a chat: where the user left it (this browser's localStorage). --- */
+
+/** Each chat's latest message the user saw at the end of the list in this browser, and when. */
+export const READ_KEY = 'relay:readUpTo';
+/** How many chats it remembers: the ones read longest ago go first. */
+export const READ_LIMIT = 300;
+
+export type ReadPositions = Record<string, { id: string; at: number }>;
+
+/** The positions kept in `raw`, the ones that are not valid left out. */
+export function readPositions(raw: string | null | undefined): ReadPositions {
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const out: ReadPositions = {};
+  for (const [conv, v] of Object.entries(parsed as Record<string, unknown>)) {
+    const p = v as { id?: unknown; at?: unknown } | null;
+    if (p && typeof p.id === 'string' && p.id && typeof p.at === 'number' && Number.isFinite(p.at)) out[conv] = { id: p.id, at: p.at };
+  }
+  return out;
+}
+
+/** `map` with chat `convId` read up to message `id` at `now`, keeping the `READ_LIMIT` read most recently. */
+export function withReadPosition(map: ReadPositions, convId: string, id: string, now: number, limit = READ_LIMIT): ReadPositions {
+  const next = { ...map, [convId]: { id, at: now } };
+  const keys = Object.keys(next);
+  if (keys.length <= limit) return next;
+  const kept = keys.sort((a, b) => next[b]!.at - next[a]!.at).slice(0, limit);
+  return Object.fromEntries(kept.map((k) => [k, next[k]!]));
+}
+
+/**
+ * Whether the chat is now read up to its latest message: only while the page is in front (`visible`), the
+ * list is at its end (`atEnd`), and that message comes after the one kept (`newer`): a position never moves
+ * back, and nothing counts as read while the user is away or scrolled up. Mirrors `records_read` in
+ * bend/focus.bend.
+ */
+export function recordsRead(o: { visible: boolean; atEnd: boolean; newer: boolean }): boolean {
+  return o.visible && o.atEnd && o.newer;
+}
+
+/** What came in since the user last read a chat to its end: shown once, as they open it. */
+export interface Revisit {
+  /** The message they last saw: the line saying so goes after it. */
+  afterId: string;
+  /** Replies since (finished, or being written), passes aside. */
+  replies: number;
+  /** Who wrote them, in order, each once. */
+  members: { name: string; lead: boolean }[];
+  /** The lead agent's review of them is in. */
+  reviewed: boolean;
+}
+
+/**
+ * What is new since message `readId` (the chat's kept position): undefined when nothing is (no reply or
+ * review came since), or the position is unknown or no longer in the chat (rewound, withdrawn).
+ */
+export function revisitSince(messages: readonly ChatMessage[], readId: string | undefined): Revisit | undefined {
+  if (!readId) return undefined;
+  const at = messages.findIndex((m) => m.id === readId);
+  if (at < 0) return undefined;
+  const since = messages.slice(at + 1);
+  const replies = since.filter((m) => m.author.kind === 'agent' && !m.passed);
+  const reviewed = since.some((m) => m.review?.status === 'ready');
+  if (!replies.length && !reviewed) return undefined;
+  const members: Revisit['members'] = [];
+  for (const m of replies) {
+    const name = m.agentName ?? 'agent';
+    const lead = m.author.kind === 'agent' && m.author.agentId === LEAD_SKILL_AGENT_ID;
+    if (!members.some((x) => x.name === name && x.lead === lead)) members.push({ name, lead });
+  }
+  return { afterId: readId, replies: replies.length, members, reviewed };
+}

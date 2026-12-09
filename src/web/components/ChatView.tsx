@@ -48,6 +48,7 @@ import { askingReplies } from '../../shared/ask';
 import { stepsOfMessage } from '../../shared/steps';
 import {
   afterStreamError,
+  BOTTOM_SLACK,
   applyStates as findApplyStates,
   branchSource,
   draftStatus,
@@ -75,6 +76,21 @@ import { useI18n, useT } from '../i18n';
 import { refreshLimits, useLimits } from '../limits';
 import { hashFor } from '../route';
 import { replyElementId, revealMessage } from '../review';
+import {
+  browserStorage,
+  focusReading,
+  needsYou,
+  readPositions,
+  READ_KEY,
+  recordsRead,
+  revisitSince,
+  roundDigest,
+  saveFocusReading,
+  withReadPosition,
+  type Revisit,
+} from '../focus';
+import '../focus.css';
+import { FocusDigest } from './FocusDigest';
 import { worktreesKey } from '../results';
 import {
   describeRepeat,
@@ -132,6 +148,9 @@ const ShareDialog = lazyPart(() => import('./ShareDialog').then((m) => m.ShareDi
 
 /** How long to wait before reconnecting when the browser gave up on the event stream. */
 const RECONNECT_MS = 3000;
+
+/** The line where the user left off last time (`Revisit`), which the note's Read from there goes to. */
+const REVISIT_LINE = 'revisit-line';
 
 interface State {
   conv: Conversation | null;
@@ -679,6 +698,53 @@ export function ChatView({
     open(true);
   };
 
+  // Focus reading (src/web/focus.ts), set in Settings → Members → Lead member: as this browser last saw it until
+  // the server says, so that a chat opens as it will stay.
+  const [focusOn, setFocusOn] = useState(() => focusReading(browserStorage()));
+  useEffect(() => {
+    let live = true;
+    api.getSettings().then(
+      (s) => {
+        if (!live) return;
+        setFocusOn(s.focusReading);
+        saveFocusReading(browserStorage(), s.focusReading);
+      },
+      () => {
+        /* kept as last seen: asked again when a chat opens */
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  // What came in since the user last read this chat to its end in this browser, read once as it opens:
+  // the note under the header (until dismissed) and the line where they left off (until they send).
+  const [revisit, setRevisit] = useState<Revisit>();
+  const [revisitNote, setRevisitNote] = useState(false);
+  const readConv = useRef(state.conv);
+  readConv.current = state.conv;
+  /** The message this chat is kept as read up to (''), once the note was worked out; undefined before. */
+  const readUpTo = useRef<string | undefined>(undefined);
+  /** Keep the chat read up to its latest finished message while the list is at its end and the page is in front. */
+  const recordRead = (el: HTMLElement) => {
+    const conv = readConv.current;
+    if (!conv || readUpTo.current === undefined) return;
+    // A reply still being written is read once it is done, at the end of the list.
+    const last = conv.messages.findLast((m) => m.status !== 'streaming');
+    if (!last || last.id === readUpTo.current) return;
+    const known = conv.messages.findIndex((m) => m.id === readUpTo.current);
+    const atEnd = scrollSpot(el).distance <= BOTTOM_SLACK;
+    const visible = document.visibilityState === 'visible';
+    if (!recordsRead({ visible, atEnd, newer: conv.messages.indexOf(last) > known })) return;
+    readUpTo.current = last.id;
+    const storage = browserStorage();
+    try {
+      storage?.setItem(READ_KEY, JSON.stringify(withReadPosition(readPositions(storage.getItem(READ_KEY)), conv.id, last.id, Date.now())));
+    } catch {
+      // Not kept (storage full or refused): the next visit has no note.
+    }
+  };
+
   /** The messages follow new output (see `followsAfterScroll`). */
   const stick = useRef(true);
   /** Where the messages stood last, to tell the reader scrolling up or down from more coming in. */
@@ -805,6 +871,7 @@ export function ChatView({
     lastSpot.current = scrollSpot(el);
     el.style.overflowAnchor = stick.current ? 'none' : '';
     setBehind(showsToEnd(stick.current, lastSpot.current));
+    recordRead(el);
   };
   /** Stop following: the reader is about to look at something else in the messages. */
   const stopFollowing = () => {
@@ -854,6 +921,39 @@ export function ChatView({
     observer.observe(inner);
     return () => observer.disconnect();
   }, [loaded]);
+
+  // As the chat opens: what came in since it was last read to its end here, before reading it now.
+  useEffect(() => {
+    const conv = readConv.current;
+    if (!loaded || !conv || readUpTo.current !== undefined) return;
+    let kept: string | undefined;
+    try {
+      kept = readPositions(browserStorage()?.getItem(READ_KEY))[conv.id]?.id;
+    } catch {
+      kept = undefined;
+    }
+    const since = revisitSince(conv.messages, kept);
+    setRevisit(since);
+    setRevisitNote(Boolean(since));
+    readUpTo.current = kept ?? '';
+    if (scroller.current) recordRead(scroller.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the chat opens
+  }, [loaded]);
+
+  // A reply finishing, or the page coming back in front, while the list is at its end: read.
+  const lastDone = state.conv?.messages.findLast((m) => m.status !== 'streaming')?.id;
+  useEffect(() => {
+    if (scroller.current) recordRead(scroller.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- recordRead reads refs only
+  }, [lastDone]);
+  useEffect(() => {
+    const seen = () => {
+      if (scroller.current) recordRead(scroller.current);
+    };
+    document.addEventListener('visibilitychange', seen);
+    return () => document.removeEventListener('visibilitychange', seen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- recordRead reads refs only
+  }, []);
 
   useEffect(() => {
     if (!messageId) {
@@ -1319,6 +1419,9 @@ export function ChatView({
         await api.send(conv.id, text, attachments, interrupt);
       }
       setFollowUpChoice(undefined);
+      // A new question: where the user left off last time no longer says what is new.
+      setRevisit(undefined);
+      setRevisitNote(false);
       return true;
     } catch (e) {
       setError((e as Error).message);
@@ -1348,7 +1451,7 @@ export function ChatView({
 
   return (
     <div
-      className={(appPreview && !previewHidden) || computerOpen || meetingOpen || expandedWidget ? 'chat previewing' : 'chat'}
+      className={`${(appPreview && !previewHidden) || computerOpen || meetingOpen || expandedWidget ? 'chat previewing' : 'chat'}${focusOn ? ' focus-reading' : ''}`}
       ref={chatRef}
       style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
     >
@@ -1558,6 +1661,39 @@ export function ChatView({
           <small>{t.chat.reconnecting}</small>
         </div>
       )}
+      {/* What came in since the user last read this chat to its end: neutral, the colour stays on the cards. */}
+      {revisit && revisitNote && (
+        <div className="banner revisit-banner" role="status">
+          <span className="revisit-text">
+            {t.focus.revisit.since(
+              revisit.members.map((m) => (m.lead ? m.name : `@${m.name}`)).join(t.common.listSeparator),
+              revisit.replies,
+              revisit.reviewed,
+            )}
+          </span>
+          <button
+            type="button"
+            className="ghost small-button revisit-read"
+            onClick={() => {
+              // At once, before the note goes: the list grows as it goes, and from its end would follow new output again.
+              stopFollowing();
+              document.getElementById(REVISIT_LINE)?.scrollIntoView({ block: 'start' });
+              setRevisitNote(false);
+            }}
+          >
+            {t.focus.revisit.read}
+          </button>
+          <button
+            type="button"
+            className="icon-button revisit-dismiss"
+            aria-label={t.focus.revisit.dismiss}
+            title={t.focus.revisit.dismiss}
+            onClick={() => setRevisitNote(false)}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       <div
         className="messages"
@@ -1571,7 +1707,8 @@ export function ChatView({
           // Opening or folding part of a message (an activity row, Show more) leaves it where the reader
           // is looking: following would scroll what just opened out of view.
           // So does jumping between a reply and the lead agent's review of it.
-          if ((e.target as Element).closest('summary, [aria-expanded], [aria-pressed], .review-reply-link, .review-mark-tag'))
+          // So does going to something from focus reading's digest.
+          if ((e.target as Element).closest('summary, [aria-expanded], [aria-pressed], .review-reply-link, .review-mark-tag, .focus-go'))
             stopFollowing();
           // Clicking a `[MM:SS]` inline code timestamp in a meeting summary jumps straight to that quote.
           if (meeting && meeting.segments.length) {
@@ -1670,6 +1807,7 @@ export function ChatView({
                 onShare={onShare}
                 onBranch={onBranch}
                 marks={marks.get(m.id)}
+                focus={focusOn}
                 onUseStep={onUseStep}
                 leadReview={m.plan || m.review ? Boolean(conv.settings.leadReview) : undefined}
                 readNext={m.review && m.review.status !== 'ready' ? i > nextReview : undefined}
@@ -1694,6 +1832,11 @@ export function ChatView({
                 {conv.branch?.afterId === m.id && (
                   <div className="branch-divider">
                     <BranchFrom branch={conv.branch} conversations={conversations} className="branch-divider-label" />
+                  </div>
+                )}
+                {revisit?.afterId === m.id && i < conv.messages.length - 1 && (
+                  <div className="revisit-divider" id={REVISIT_LINE}>
+                    <span>{t.focus.revisit.divider}</span>
                   </div>
                 )}
               </Fragment>
@@ -1732,6 +1875,14 @@ export function ChatView({
                 {t.appPreview.open}
               </button>
             </section>
+          )}
+          {focusOn && (
+            <FocusDigest
+              items={needsYou({ messages: conv.messages, pause: conv.pause, running })}
+              digest={roundDigest(conv.messages)}
+              running={running}
+              leadReview={Boolean(conv.settings.leadReview)}
+            />
           )}
         </div>
       </div>

@@ -165,6 +165,8 @@ let focused: { range: Range; timer: ReturnType<typeof setTimeout> } | undefined;
  */
 export function revealQuote(messageId: string, quote?: string): void {
   const el = document.getElementById(replyElementId(messageId));
+  // A reply focus reading folded opens first, at once: the words may be in what it hides.
+  if (el && quote) unfoldReply(el);
   const range = el && quote ? quoteFinder(el)(quote) : undefined;
   if (!el || !range) return revealMessage(replyElementId(messageId));
   const scroller = scrollerOf(el);
@@ -188,8 +190,24 @@ export function revealQuote(messageId: string, quote?: string): void {
   focused = { range, timer };
 }
 
+/** The event that opens a reply focus reading folded (`src/web/focus.ts`), at once, before a jump looks for words in it. */
+export const UNFOLD_EVENT = 'relay:unfold';
+
+/**
+ * Open the reply rendered in `el` if focus reading folded it (its element listens for `UNFOLD_EVENT` and
+ * renders open before this returns). Returns whether it was folded.
+ */
+export function unfoldReply(el: Element): boolean {
+  if (!el.classList.contains('focus-folded')) return false;
+  el.dispatchEvent(new Event(UNFOLD_EVENT));
+  return true;
+}
+
 /** The element ids a review links: a reply, and a review card. */
 export const replyElementId = (messageId: string) => `msg-${messageId}`;
 export const reviewElementId = (messageId: string) => `review-${messageId}`;
+/** The element ids of a team design card and a team checks card: focus reading's digest links them. */
+export const planElementId = (messageId: string) => `plan-${messageId}`;
+export const checksElementId = (messageId: string) => `checks-${messageId}`;
 /** A shared page's mark around the words a review's point quotes (the `index`-th of review `reviewId`): what its @name links to. */
 export const quoteElementId = (reviewId: string, index: number) => `quote-${reviewId}-${index}`;

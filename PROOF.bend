@@ -7,6 +7,7 @@ import ./bend/security.bend as Sec
 import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
+import ./bend/focus.bend as Focus
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -1856,3 +1857,138 @@ def Laws.decision_gpu_recommends_winnow():
 
 def Laws.decision_cpu_recommends_laya_auto():
   {==}
+
+# --- 11. Focus Reading ------------------------------------------------------
+
+def Laws.focus_off_never_folds(l, w, fl, fa, o, m):
+  {==}
+
+def Laws.focus_live_reply_never_folds(f, w, fl, fa, o, m):
+  match f:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.focus_waiting_reply_never_folds(f, l, fl, fa, o, m):
+  match f l:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.focus_flagged_reply_never_folds(f, l, w, fa, o, m):
+  match f l w:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+
+def Laws.focus_failed_reply_never_folds(f, l, w, fl, o, m):
+  match f l w fl:
+    case False{} _ _ _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+
+def Laws.focus_opened_reply_stays_open(f, l, w, fl, fa, m):
+  match f l w fl fa:
+    case False{} _ _ _ _:
+      {==}
+    case True{} True{} _ _ _:
+      {==}
+    case True{} False{} True{} _ _:
+      {==}
+    case True{} False{} False{} True{} _:
+      {==}
+    case True{} False{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.focus_nothing_more_never_folds(f, l, w, fl, fa, o):
+  match f l w fl fa o:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} True{} _ _ _ _:
+      {==}
+    case True{} False{} True{} _ _ _:
+      {==}
+    case True{} False{} False{} True{} _ _:
+      {==}
+    case True{} False{} False{} False{} True{} _:
+      {==}
+    case True{} False{} False{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.focus_cards_that_ask_never_hidden(folds, answer):
+  match folds:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.focus_notes_never_hidden(folds, answer):
+  match folds:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.focus_answer_never_hidden(folds):
+  match folds:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.focus_unfolded_reply_hides_nothing(kind, answer):
+  {==}
+
+def Laws.focus_decisions_always_listed(running):
+  {==}
+
+def Laws.focus_lists_only_what_waits(kind, running):
+  match kind running:
+    case Focus.NeedDecision{} _:
+      {==}
+    case Focus.NeedAnswer{} False{}:
+      {==}
+    case Focus.NeedAnswer{} True{}:
+      {==}
+
+def Laws.focus_conclusion_only_from_lead_review(s):
+  {==}
+
+def Laws.focus_read_only_in_front(e, n):
+  {==}
+
+def Laws.focus_read_only_at_the_end(v, n):
+  match v:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.focus_read_never_moves_back(v, e):
+  match v e:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}

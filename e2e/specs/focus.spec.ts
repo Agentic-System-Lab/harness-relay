@@ -1,0 +1,269 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { devices, type Page } from '@playwright/test';
+import { expect, test } from '../fixtures';
+import type { SettingsView } from '../../src/shared/types';
+import {
+  chooseChatAction,
+  composer,
+  finishedReply,
+  openLeadPart,
+  openTeamChat,
+  replies,
+  reviewCards,
+  saveLead,
+  send,
+  settled,
+} from '../support/app';
+
+/*
+ * Focus reading (重點閱讀, src/web/focus.ts): set in Settings → Members → Lead member (on unless turned off), it folds
+ * each finished reply to its answer's opening (its tool calls and what it said on the way hidden), never a reply that
+ * waits for the user, that the lead review flagged or that failed, and adds a digest after the round: what needs the
+ * user, the lead review's conclusion, each member's first sentence. Coming back to a chat says what came in since.
+ * The end-to-end servers turn it off (e2e/support/relay.ts): these tests start one as a new install has it.
+ */
+
+const digest = (page: Page) => page.locator('.focus-digest');
+
+/** The height of a reply's answer as it shows (cut to its opening while folded). */
+const answerHeight = (page: Page) =>
+  replies(page, 'Claude')
+    .last()
+    .locator('.focus-answer')
+    .evaluate((el) => el.getBoundingClientRect().height);
+
+test.describe('focus reading', () => {
+  test.use({ serverEnv: { RELAY_FOCUS_READING: 'on' } });
+
+  test("is on in a new install: folds a finished reply to its answer's opening and hides its tool calls, Show full reply opens it, and the lead member's card turns it off and on", async ({
+    page,
+    relay,
+  }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await expect(page.locator('.chat')).toHaveClass(/focus-reading/);
+    // No switch of its own in the chat's header: it is a setting.
+    await expect(page.getByRole('button', { name: 'Focus reading' })).toHaveCount(0);
+    await send(page, 'Tell me everything e2e:tool e2e:long');
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply).toHaveClass(/focus-folded/);
+    await expect(reply.locator('.tool-group')).toBeHidden();
+    await expect(reply).toContainText('Hello from Claude');
+    expect(await answerHeight(page)).toBeLessThanOrEqual(200);
+    // The whole reply stays in the page: only hidden.
+    await expect(reply.locator('.focus-answer')).toContainText('Padding paragraph 40 of a long reply.');
+
+    const full = reply.getByRole('button', { name: 'Show full reply' });
+    await expect(full).toHaveAttribute('aria-expanded', 'false');
+    await full.click();
+    await expect(reply).not.toHaveClass(/focus-folded/);
+    await expect(reply.locator('.tool-group')).toBeVisible();
+    expect(await answerHeight(page)).toBeGreaterThan(600);
+    await reply.getByRole('button', { name: 'Key points only' }).click();
+    await expect(reply).toHaveClass(/focus-folded/);
+
+    // A single member's line would say what its reply already shows: no digest for one member, no review.
+    await expect(digest(page)).toHaveCount(0);
+
+    // Settings → Members → Lead member → Focus reading: a folded row of its card, on, saved with the card's Save.
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    const row = await openLeadPart(page, 'Focus reading');
+    await expect(row.locator(':scope > summary')).toContainText('Fold replies to their conclusions and sum up each round');
+    const on = row.getByRole('checkbox', { name: 'Open chats in focus reading' });
+    await expect(on).toBeChecked();
+    await on.uncheck();
+    expect((await relay.api<SettingsView>('/api/settings')).focusReading).toBe(true);
+    await saveLead(page);
+    expect((await relay.api<SettingsView>('/api/settings')).focusReading).toBe(false);
+
+    // Off, every reply shows whole, with no button for it.
+    await page.goto(`${relay.base}/#/c/${id}`);
+    await expect(composer(page)).toBeVisible();
+    const whole = replies(page, 'Claude').last();
+    await expect(whole.locator('.tool-group')).toBeVisible();
+    await expect(page.locator('.chat')).not.toHaveClass(/focus-reading/);
+    await expect(whole).not.toHaveClass(/focus-folded/);
+    await expect(whole.getByRole('button', { name: 'Show full reply' })).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('relay:focusReading'))).toBe('off');
+
+    // Turned on elsewhere (another browser): the chat opens folded again.
+    await relay.api('/api/settings', { method: 'PUT', body: { focusReading: true } });
+    await page.reload();
+    await expect(replies(page, 'Claude').last()).toHaveClass(/focus-folded/);
+    expect(await page.evaluate(() => localStorage.getItem('relay:focusReading'))).toBe('on');
+  });
+
+  test('a short reply has nothing to fold, and a reply that asks the user stays whole and leads the digest', async ({ page, relay }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'Short one');
+    const short = await finishedReply(page, 'Claude');
+    await expect(short).not.toHaveClass(/focus-folded/);
+    await expect(short.getByRole('button', { name: 'Show full reply' })).toHaveCount(0);
+
+    await send(page, 'Which one e2e:tool e2e:long e2e:ask');
+    const asking = await finishedReply(page, 'Claude');
+    await expect(asking.locator('.ask-card')).toBeVisible();
+    // What waits for the user is never folded: the tool calls show too.
+    await expect(asking).not.toHaveClass(/focus-folded/);
+    await expect(asking.locator('.tool-group')).toBeVisible();
+    await expect(digest(page)).toContainText('Needs you (1)');
+    const need = digest(page).locator('.focus-need');
+    await expect(need).toHaveText(/@Claude is asking you/);
+    // Go brings the question into view.
+    await page.locator('.messages').evaluate((el) => el.scrollTo(0, 0));
+    await expect(asking.locator('.ask-card')).not.toBeInViewport();
+    await need.getByRole('button', { name: 'Go to: @Claude is asking you' }).click();
+    await expect(asking.locator('.ask-card')).toBeInViewport();
+  });
+
+  test("the digest gives the lead review's conclusion and each member's first sentence, lists a flagged risk, and a review's quote opens a folded reply first", async ({
+    page,
+    relay,
+  }) => {
+    const id = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Claude', provider: 'claude' },
+        { name: 'Second', provider: 'claude' },
+      ],
+      { leadReview: true },
+    );
+    // A note only: the reply is not flagged, so it folds; the words the review quotes are past its opening.
+    await send(page, 'Report e2e:long e2e:markdown e2e:reviewquote=list e2e:reviewkind=note');
+    await expect(reviewCards(page)).toContainText('The fake lead agent read 2 replies.');
+    await settled(relay, id);
+    const first = replies(page, 'Claude').last();
+    await expect(first).toHaveClass(/focus-folded/);
+
+    await expect(digest(page).locator('.focus-conclusion')).toHaveText('The fake lead agent read 2 replies.');
+    // Notes are not something that needs the user.
+    await expect(digest(page)).not.toContainText('Needs you');
+    const lines = digest(page).locator('.focus-lines li');
+    await expect(lines).toHaveCount(2);
+    await expect(lines.first()).toContainText('@Claude');
+    await expect(lines.first()).toContainText('Hello from Claude (Claude Code).');
+    await expect(lines.last()).toContainText('@Second');
+    // Read the review goes to the review's card.
+    await page.locator('.messages').evaluate((el) => el.scrollTo(0, 0));
+    await digest(page).getByRole('button', { name: 'Read the review' }).click();
+    await expect(reviewCards(page).last()).toBeInViewport();
+
+    // The review's @Claude opens the reply, then brings the words it quotes into view.
+    await reviewCards(page).last().locator('.review-reply-link').first().click();
+    await expect(first).not.toHaveClass(/focus-folded/);
+    await expect
+      .poll(() => page.evaluate(() => [...(CSS.highlights.get('review-focus') ?? [])].map((r) => (r as Range).toString()).join(' ')))
+      .toContain('first point');
+
+    // A risk the review flags: its reply stays whole, and the digest lists it with its note.
+    await send(page, 'Again e2e:long');
+    await expect(reviewCards(page)).toHaveCount(2);
+    await settled(relay, id);
+    const flagged = replies(page, 'Claude').last();
+    await expect(flagged).not.toHaveClass(/focus-folded/);
+    await expect(digest(page)).toContainText('Needs you (1)');
+    await expect(digest(page).locator('.focus-need .review-kind')).toHaveText('Risk');
+    await expect(digest(page).locator('.focus-need')).toContainText('The fake lead agent flags what @Claude said first.');
+  });
+
+  test('a chat shared in focus reading shares every reply whole, without the digest', async ({ page, relay }) => {
+    await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Claude', provider: 'claude' },
+        { name: 'Second', provider: 'claude' },
+      ],
+      {},
+    );
+    await send(page, 'Tell me everything e2e:tool e2e:long');
+    await finishedReply(page, 'Second');
+    await expect(replies(page, 'Claude').last()).toHaveClass(/focus-folded/);
+    await expect(digest(page)).toBeVisible();
+
+    await chooseChatAction(page, 'Share');
+    const dialog = page.getByRole('dialog', { name: 'Share this conversation' });
+    await dialog.getByRole('button', { name: 'Create share link' }).click();
+    const link = dialog.getByRole('textbox', { name: 'Public link' });
+    await expect(link).toHaveValue(/^https:\/\/share\.harnessrelay\.app\//);
+    const gistId = (await link.inputValue()).split('/').pop()!;
+    const html = readFileSync(join(relay.root, 'fake-github', 'gists', gistId, 'index.html'), 'utf8');
+    const body = html.slice(html.indexOf('<body'));
+    expect(body).toContain('Padding paragraph 40 of a long reply.');
+    expect(body).not.toContain('focus-digest');
+    expect(body).not.toContain('Show full reply');
+    expect(body).not.toContain('focus-reading');
+  });
+});
+
+// The note and the line hold with focus reading off too (as on these servers): here, every reply whole.
+test.describe('coming back', () => {
+  test('coming back to a chat says what came in since, marks where the user left off, and forgets it once read', async ({
+    page,
+    relay,
+  }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'First');
+    const read = await finishedReply(page, 'Claude');
+    const readId = (await read.getAttribute('id'))!.replace(/^msg-/, '');
+    // Read to the end in front: kept for this browser.
+    await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem('relay:readUpTo') ?? '{}')[id]?.id, id)).toBe(readId);
+    await expect(page.locator('.revisit-banner')).toHaveCount(0);
+
+    // Away from the chat, the team answers again.
+    await page.goto(`${relay.base}/#/`);
+    await relay.api(`/api/conversations/${id}/messages`, { body: { text: 'Second e2e:long' } });
+    await settled(relay, id);
+
+    await page.goto(`${relay.base}/#/c/${id}`);
+    await expect(composer(page)).toBeVisible();
+    const banner = page.locator('.revisit-banner');
+    await expect(banner).toContainText('Since you were last here, @Claude sent 1 reply.');
+    const line = page.locator('.revisit-divider');
+    await expect(line).toHaveText('Where you left off');
+    await page.locator('.messages').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await expect(line).not.toBeInViewport();
+    await banner.getByRole('button', { name: 'Read from there' }).click();
+    await expect(line).toBeInViewport();
+    await expect(banner).toHaveCount(0);
+
+    // Read to the end now: the next visit has nothing to say.
+    await page.locator('.messages').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    const latest = (await replies(page, 'Claude').last().getAttribute('id'))!.replace(/^msg-/, '');
+    await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem('relay:readUpTo') ?? '{}')[id]?.id, id)).toBe(latest);
+    await page.reload();
+    await expect(composer(page)).toBeVisible();
+    await expect(page.locator('.revisit-banner')).toHaveCount(0);
+    await expect(page.locator('.revisit-divider')).toHaveCount(0);
+  });
+});
+
+test.describe('focus reading on a phone', () => {
+  const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
+  test.use({ viewport: { width: 320, height: viewport.height }, userAgent, deviceScaleFactor, isMobile, hasTouch });
+  test.use({ serverEnv: { RELAY_FOCUS_READING: 'on' } });
+
+  test('a folded reply and the digest fit the width, and their buttons take a finger', async ({ browserName, page, relay }) => {
+    test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+    await openTeamChat(page, relay, [
+      { name: 'Claude', provider: 'claude' },
+      { name: 'Second', provider: 'claude' },
+    ]);
+    // On a phone, Enter makes a new line: Send sends.
+    await composer(page).fill('Tell me everything e2e:tool e2e:long');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    await finishedReply(page, 'Second');
+    const reply = replies(page, 'Claude').last();
+    await expect(reply).toHaveClass(/focus-folded/);
+    const full = reply.getByRole('button', { name: 'Show full reply' });
+    expect((await full.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(digest(page)).toBeVisible();
+    const go = digest(page).locator('.focus-line').first();
+    expect((await go.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    // Nothing scrolls sideways.
+    expect(await page.locator('.messages').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await full.tap();
+    await expect(reply).not.toHaveClass(/focus-folded/);
+  });
+});
