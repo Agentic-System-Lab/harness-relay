@@ -221,8 +221,9 @@ test.describe('focus reading', () => {
     await expect(lines.first()).toContainText('Hello from Claude (Claude Code).');
     await expect(lines.last()).toContainText('@Second');
     await expectMembersStacked(page);
-    // A pointer that hovers underlines the line's sentence.
-    await lines.first().locator('.focus-line').hover();
+    // A pointer that hovers underlines the line's sentence (hovered on the sentence itself: the middle of the
+    // line can fall in the gap between the name and the sentence, where WebKit once left the line unhovered).
+    await lines.first().locator('.focus-line span').hover();
     await expect(lines.first().locator('.focus-line span')).toHaveCSS('text-decoration-line', 'underline');
     // Read the review goes to the review's card.
     await page.locator('.messages').evaluate((el) => el.scrollTo(0, 0));
@@ -434,7 +435,8 @@ test.describe('focus reading on a phone', () => {
     const go = digest(page).locator('.focus-line').first();
     expect((await go.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await expectMembersStacked(page);
-    // A finger's tap goes to the reply and leaves no underline behind (no hover on touch).
+    // A finger's tap leaves no underline behind (no hover on touch). Chromium's tap hovers the line as a phone's
+    // does, so it is the one that checks it; Playwright's tap in WebKit never hovers.
     await go.tap();
     await expect(go.locator('span')).toHaveCSS('text-decoration-line', 'none');
     // Nothing scrolls sideways.
