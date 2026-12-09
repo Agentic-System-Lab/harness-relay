@@ -1143,11 +1143,44 @@ a.task-badge span {
   margin: 0;
 }
 
+/* A planned task's checkbox and title, and its Edit at the top right, in the middle of the title's first
+   line: the icon button (28) half its 4.75px over the title's 23.25px line on each side, which keeps the row
+   the line's height; its drawing lines up with the box's content edge (as a board card's, 10.8). */
+.task-plan-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.task-plan-head .task-plan-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.task-plan-tools {
+  display: flex;
+  flex: none;
+  margin-block: -2.375px;
+  margin-right: -7px;
+}
+
 .task-plan-pick {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   cursor: pointer;
+}
+
+/* A checkbox in a box one line high: beside the first line of what it ticks, however many lines that takes. */
+.task-plan-box {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 1.55em;
+}
+
+.task-plan-box input {
+  margin: 0;
 }
 
 .task-plan-title {
@@ -1181,9 +1214,75 @@ a.task-badge span {
   gap: 8px;
 }
 
+/* Why Start waits: right above it. */
+.task-plan-note {
+  margin: 0;
+  text-align: end;
+}
+
+/* A planned task being changed in its box: its fields, each with its name above it, then Cancel and Save. */
+.task-plan-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.task-plan-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Named as the dependency picker below them is. */
+.task-plan-field > span {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.task-plan-field input,
+.task-plan-field textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.task-plan-field textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.task-plan-rename {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
 @media (hover: none) {
-  .task-start-choice label,
-  .task-plan-pick {
+  .task-start-choice label {
+    min-height: 44px;
+  }
+
+  /* 44 to tap, its one line in the middle: the title's first line stays where Edit's middle is. */
+  .task-plan-pick,
+  .task-plan-rename {
+    min-height: 44px;
+    padding-block: calc((44px - 1.55em) / 2);
+  }
+
+  /* Edit 44 square, reaching into the box's padding beside it rather than making the row wider. */
+  .task-plan-tools {
+    margin-block: 0;
+    margin-right: -15px;
+  }
+
+  .task-plan-tools .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .task-plan-field input,
+  .task-plan-form .small-button {
     min-height: 44px;
   }
 

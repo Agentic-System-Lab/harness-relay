@@ -808,6 +808,14 @@ export const en: Messages = {
       adjust: 'What should change? (optional)',
       dismiss: 'Not now',
       keep: (title) => `Start “${title}”`,
+      edit: (title) => `Edit “${title}”`,
+      titleLabel: 'Title',
+      purposeLabel: 'What it handles (optional)',
+      renameMentions: (n, title) =>
+        `Also change “${title}” to the new title in the ${n === 1 ? 'other task that mentions' : `${n} other tasks that mention`} it`,
+      titleInPlan: (title) => `Another task in the plan is already called “${title}”.`,
+      titleInProject: (title) => `The project already has a task called “${title}”.`,
+      finishEditing: 'Save or cancel the task you’re editing to start.',
     },
     adjustments: {
       toggle: 'Review tasks',

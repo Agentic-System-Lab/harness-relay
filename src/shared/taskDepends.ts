@@ -6,6 +6,9 @@ import { TASK_LIMITS } from './types';
  * The server checks what is set against these rules; the page uses them to offer only what it would accept.
  */
 
+/** A task's title as tasks are told apart by: case and spaces ignored (a project never has two alike). */
+export const projectTitleKey = (title: string) => title.toLowerCase().replace(/\s+/g, '');
+
 /** What each task depends on, by id. */
 export type DependsGraph = ReadonlyMap<string, readonly string[]>;
 

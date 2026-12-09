@@ -1598,6 +1598,7 @@ const zhTW = {
   taskGoalRequired: '專案需要目標：用一兩句話說明這件事要做到什麼',
   projectAdjustmentPlanChanged: '這次檢視已有變更。請先確認目前的檢視狀態，再決定下一步。',
   projectPlanTitleTaken: (title: string) => `專案中已經有「${title}」。請更改規劃中的名稱，或取消選取這項工作。`,
+  projectPlanTitleInPlan: (title: string) => `規劃裡已經有另一個任務叫「${title}」。請換一個標題。`,
   projectAdjustmentTargetChanged: (title: string) => `專案在「${title}」的建議提出後已有變更。請取消勾選這項建議，或請首席重新檢視專案。`,
   projectAdjustmentTimeout: '檢視專案調整已逾時。請再試一次。',
   projectPlanChanged: '規劃已變更。請重新查看專案看板。',
@@ -3391,6 +3392,7 @@ const en: ServerMessages = {
   taskGoalRequired: 'A project needs a goal: a sentence or two on what the work should achieve',
   projectAdjustmentPlanChanged: 'The project review changed. Check its current status before trying again.',
   projectPlanTitleTaken: (title: string) => `A task called “${title}” already exists in the project. Rename or deselect this planned task.`,
+  projectPlanTitleInPlan: (title: string) => `Another task in the plan is already called “${title}”. Choose another title.`,
   projectAdjustmentTargetChanged: (title: string) =>
     `The project changed since “${title}” was proposed. Uncheck this suggestion or ask the lead to review the project again.`,
   projectAdjustmentTimeout: 'The project review timed out. Try again.',

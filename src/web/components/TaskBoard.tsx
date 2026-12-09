@@ -46,6 +46,7 @@ import { MemberDots } from './MemberDots';
 import { MenuButton, type MenuItem } from './MenuButton';
 import { TaskMap } from './TaskMap';
 import { DependsEditor } from './TaskDepends';
+import { PlanThreadEditor } from './PlanThreadEditor';
 import { dependsGraph, type DependsGraph } from '../../shared/taskDepends';
 
 /** The Files panel, loaded when first opened (as the chat's). */
@@ -396,6 +397,18 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
               onStart={(threads, version) => act(() => api.startProjectPlan(id, threads, version))}
               onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
               onDismiss={() => act(() => api.dropProjectPlan(id))}
+              projectTitles={board.threads.map((thread) => thread.title)}
+              onEdit={async (index, thread, renameMentions, version) => {
+                // Said in the editor, which stays open with what was typed; the board shows the plan as it is now.
+                try {
+                  await api.editProjectPlan(id, index, version, thread, renameMentions);
+                  return undefined;
+                } catch (e) {
+                  return (e as Error).message;
+                } finally {
+                  await load();
+                }
+              }}
             />
           )}
 
@@ -502,29 +515,57 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
 
 /**
  * The lead member's plan for the project's chats (New project's choice): while it is being made (Stop), as
- * proposed, for the user to pick which chats start (each one's first message unfolds), plan again (with what
- * should change) or set aside, while its chats start, and when it could not be made (why, and Plan again).
+ * proposed, for the user to pick which chats start (each one's first message unfolds), change a chat by hand
+ * (its pencil: `PlanThreadEditor`), plan again (with what should change) or set aside, while its chats start, and
+ * when it could not be made (why, and Plan again).
  */
 function PlanCard({
   plan,
+  projectTitles,
   onStart,
   onPlan,
   onDismiss,
+  onEdit,
 }: {
   plan: ProjectPlan;
+  /** The project's tasks' titles, which a planned chat renamed may not take. */
+  projectTitles: readonly string[];
   onStart: (threads: PlannedThread[], version: string) => Promise<boolean>;
   onPlan: (ask: string) => Promise<boolean>;
   onDismiss: () => Promise<boolean>;
+  /** Saves a chat as edited; answers why it was refused, or nothing once saved. */
+  onEdit: (index: number, thread: PlannedThread, renameMentions: boolean, version: string) => Promise<string | undefined>;
 }) {
   const t = useT();
   const k = t.taskGroup.plan;
   const threads = plan.threads ?? [];
+  const pencil = useId();
   /** The chats left out (by their index in the plan): the rest start. */
   const [left, setLeft] = useState<ReadonlySet<number>>(new Set());
+  /** The chats being changed (by their index in the plan). */
+  const [editing, setEditing] = useState<ReadonlySet<number>>(new Set());
   const [ask, setAsk] = useState('');
   const [busy, setBusy] = useState(false);
-  // A new plan (Plan again) starts with every chat kept.
-  useEffect(() => setLeft(new Set()), [plan.version, plan.at, plan.retryStart]);
+  // A new plan (Plan again) starts with every chat kept and none being changed. An edit keeps the plan's `at`
+  // (only its `version` changes), so the chats left out and the other editors stay as they were.
+  useEffect(() => {
+    setLeft(new Set());
+    setEditing(new Set());
+  }, [plan.at, plan.retryStart]);
+  const edit = (index: number, on: boolean) =>
+    setEditing((was) => {
+      const next = new Set(was);
+      if (on) next.add(index);
+      else next.delete(index);
+      return next;
+    });
+  const closeEditor = (index: number) => {
+    edit(index, false);
+    // Back on its pencil, unless the focus moved elsewhere meanwhile.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.getElementById(`${pencil}-${index}`)?.focus();
+    });
+  };
   const run = (f: () => Promise<boolean>) => {
     setBusy(true);
     void f().finally(() => setBusy(false));
@@ -583,39 +624,74 @@ function PlanCard({
       )}
       {plan.direction && <p className="task-plan-direction">{plan.direction}</p>}
       <ul className="task-plan-threads">
-        {threads.map((th, i) => (
-          <li key={`${plan.at}-${i}`} className={left.has(i) ? 'left-out' : undefined}>
-            <label className="task-plan-pick">
-              <input
-                type="checkbox"
-                checked={plan.retryStart || !left.has(i)}
-                disabled={plan.retryStart}
-                aria-label={k.keep(th.title)}
-                onChange={(e) =>
-                  setLeft((was) => {
-                    const next = new Set(was);
-                    if (e.target.checked) next.delete(i);
-                    else next.add(i);
-                    return next;
-                  })
-                }
+        {threads.map((th, i) =>
+          editing.has(i) ? (
+            <li key={`${plan.at}-${i}`} className="editing">
+              <PlanThreadEditor
+                threads={threads}
+                index={i}
+                projectTitles={projectTitles}
+                onSave={(thread, renameMentions) => onEdit(i, thread, renameMentions, plan.version ?? String(plan.at))}
+                onClose={() => closeEditor(i)}
               />
-              <span className="task-plan-title">{th.title}</span>
-            </label>
-            {th.purpose && <p className="muted small">{th.purpose}</p>}
-            {/* What it depends on among the chats that start: one left out is no longer depended on. */}
-            {(() => {
-              const on = (th.dependsOn ?? []).filter((title) => kept.some((other) => other.title === title));
-              return on.length > 0 && <p className="task-depends-line muted small">{t.taskGroup.depends.line(on)}</p>;
-            })()}
-            <details className="task-plan-message">
-              <summary className="small">{k.firstMessage}</summary>
-              <p>{th.message}</p>
-            </details>
-          </li>
-        ))}
+            </li>
+          ) : (
+            <li key={`${plan.at}-${i}`} className={left.has(i) ? 'left-out' : undefined}>
+              {/* Edit at the top right, in the middle of the title's first line, as a board card's (design 10.8). */}
+              <div className="task-plan-head">
+                <label className="task-plan-pick">
+                  <span className="task-plan-box">
+                    <input
+                      type="checkbox"
+                      checked={plan.retryStart || !left.has(i)}
+                      disabled={plan.retryStart}
+                      aria-label={k.keep(th.title)}
+                      onChange={(e) =>
+                        setLeft((was) => {
+                          const next = new Set(was);
+                          if (e.target.checked) next.delete(i);
+                          else next.add(i);
+                          return next;
+                        })
+                      }
+                    />
+                  </span>
+                  <span className="task-plan-title">{th.title}</span>
+                </label>
+                {/* Its chats made already (a start to retry), the plan is what they are: nothing to change. */}
+                {!plan.retryStart && (
+                  <div className="task-plan-tools">
+                    <button
+                      id={`${pencil}-${i}`}
+                      type="button"
+                      className="icon-button"
+                      aria-label={k.edit(th.title)}
+                      title={k.edit(th.title)}
+                      disabled={busy}
+                      onClick={() => edit(i, true)}
+                    >
+                      <PencilIcon size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
+              {th.purpose && <p className="muted small">{th.purpose}</p>}
+              {/* What it depends on among the chats that start: one left out is no longer depended on. */}
+              {(() => {
+                const on = (th.dependsOn ?? []).filter((title) => kept.some((other) => other.title === title));
+                return on.length > 0 && <p className="task-depends-line muted small">{t.taskGroup.depends.line(on)}</p>;
+              })()}
+              <details className="task-plan-message">
+                <summary className="small">{k.firstMessage}</summary>
+                <p>{th.message}</p>
+              </details>
+            </li>
+          ),
+        )}
       </ul>
       {again}
+      {/* What starts is the plan as saved: a chat still being changed would start as it was. */}
+      {editing.size > 0 && <p className="muted small task-plan-note">{k.finishEditing}</p>}
       <div className="task-plan-actions">
         <button type="button" className="ghost" disabled={busy} onClick={() => run(onDismiss)}>
           {k.dismiss}
@@ -623,7 +699,7 @@ function PlanCard({
         <button
           type="button"
           className="primary"
-          disabled={busy || !kept.length}
+          disabled={busy || !kept.length || editing.size > 0}
           onClick={() => run(() => onStart(kept, plan.version ?? String(plan.at)))}
         >
           {plan.retryStart ? t.dialogs.retry : k.start(kept.length)}

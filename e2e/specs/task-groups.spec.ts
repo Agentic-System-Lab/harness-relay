@@ -760,7 +760,7 @@ test.describe('projects', () => {
     await expect(project.locator('.conv-item')).toHaveCount(1);
   });
 
-  test('New project can have the lead member plan its chats: for review first, or started at once; a plan that fails says why', async ({
+  test('New project can have the lead member plan its chats: for review first, changed by hand, or started at once; a plan that fails says why', async ({
     page,
     relay,
   }) => {
@@ -793,17 +793,86 @@ test.describe('projects', () => {
     await expect(plan).toContainText('Write down the rules of the game');
     // What each chat depends on, among those that start: none once the chat it depended on is left out.
     await expect(plan.locator('.task-depends-line')).toHaveText(['Depends on: Write the rules']);
-    await plan.getByRole('checkbox', { name: 'Start “Write the rules”' }).uncheck();
+
+    // Changed by hand: a task's pencil, at the right of its title's first line, opens it in its box.
+    const pencil = plan.getByRole('button', { name: 'Edit “Build the page”' });
+    const place = await pencil.evaluate((el) => {
+      const box = el.closest('li')!;
+      const title = box.querySelector('.task-plan-title')!;
+      const t = title.getBoundingClientRect();
+      const b = el.getBoundingClientRect();
+      const tick = box.querySelector('.task-plan-pick input')!.getBoundingClientRect();
+      const line = parseFloat(getComputedStyle(title).lineHeight);
+      return {
+        size: [b.width, b.height],
+        middle: b.top + b.height / 2 - (t.top + line / 2),
+        tick: tick.top + tick.height / 2 - (t.top + line / 2),
+        rowHeight: box.querySelector('.task-plan-head')!.getBoundingClientRect().height - t.height,
+        right: box.getBoundingClientRect().right - parseFloat(getComputedStyle(box).paddingRight) - 1 - (b.right - 7),
+      };
+    });
+    expect(place.size).toEqual([28, 28]);
+    expect(Math.abs(place.middle)).toBeLessThanOrEqual(1);
+    expect(Math.abs(place.tick)).toBeLessThanOrEqual(1);
+    expect(place.rowHeight).toBeLessThanOrEqual(0.5);
+    // Its drawing (14 in the middle of 28) ends at the box's content edge.
+    expect(Math.abs(place.right)).toBeLessThanOrEqual(1);
+    await pencil.click();
+    const editor = plan.getByRole('form', { name: 'Edit “Build the page”' });
+    const title = editor.getByRole('textbox', { name: 'Title' });
+    await expect(title).toBeFocused();
+    await expect(editor.getByRole('checkbox', { name: 'Write the rules' })).toBeChecked();
+    // Start waits for it: what starts is the plan as saved.
+    const start = plan.getByRole('button', { name: 'Start 2 tasks' });
+    await expect(start).toBeDisabled();
+    await expect(plan).toContainText('Save or cancel the task you’re editing to start.');
+    // A title another task of the plan has is refused before it is sent.
+    await title.fill('write the RULES');
+    await expect(editor).toContainText('Another task in the plan is already called “write the RULES”.');
+    await expect(editor.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await title.fill('Build the game page');
+    await editor
+      .getByRole('textbox', { name: 'First message' })
+      .fill('Build the game page from what Write the rules wrote e2e:team=claude');
+    await editor.getByRole('button', { name: 'Save' }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(plan.getByRole('button', { name: 'Edit “Build the game page”' })).toBeFocused();
+    await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the game page']);
+    await expect(start).toBeEnabled();
+    // Renamed, a task that names it follows: what it depends on, and, ticked, its words.
+    await plan.getByRole('button', { name: 'Edit “Write the rules”' }).click();
+    const rules = plan.getByRole('form', { name: 'Edit “Write the rules”' });
+    await rules.getByRole('textbox', { name: 'Title' }).fill('Write the game rules');
+    await expect(
+      rules.getByRole('checkbox', { name: 'Also change “Write the rules” to the new title in the other task that mentions it' }),
+    ).toBeChecked();
+    await rules.getByRole('button', { name: 'Save' }).click();
+    await expect(plan.locator('.task-plan-title')).toHaveText(['Write the game rules', 'Build the game page']);
+    await expect(plan.locator('.task-depends-line')).toHaveText(['Depends on: Write the game rules']);
+    await plan.locator('.task-plan-message summary').nth(1).click();
+    await expect(plan.locator('.task-plan-message').nth(1)).toContainText('Build the game page from what Write the game rules wrote');
+    // Escape leaves it as it was, back on its pencil.
+    await plan.getByRole('button', { name: 'Edit “Write the game rules”' }).click();
+    await plan.getByRole('form', { name: 'Edit “Write the game rules”' }).getByRole('textbox', { name: 'Title' }).fill('Not kept');
+    await page.keyboard.press('Escape');
+    await expect(plan.getByRole('form')).toHaveCount(0);
+    await expect(plan.getByRole('button', { name: 'Edit “Write the game rules”' })).toBeFocused();
+    await expect(plan.locator('.task-plan-title')).toHaveText(['Write the game rules', 'Build the game page']);
+    // Saved for every page: the plan as changed after a reload.
+    await page.reload();
+    await expect(plan.locator('.task-plan-title')).toHaveText(['Write the game rules', 'Build the game page']);
+
+    await plan.getByRole('checkbox', { name: 'Start “Write the game rules”' }).uncheck();
     await expect(plan.locator('.task-depends-line')).toHaveCount(0);
     await plan.getByRole('button', { name: 'Start 1 task' }).click();
     await expect(plan).toHaveCount(0);
     await showTaskList(page);
     await expect(page.locator('.task-thread')).toHaveCount(1);
-    await expect(page.locator('.task-thread')).toContainText('Build the page');
+    await expect(page.locator('.task-thread')).toContainText('Build the game page');
     await expect(page.locator('.task-thread')).toContainText('Builds the game page from the rules');
     const mine = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Minesweeper')!.id;
     const chats = (await relay.api<ConversationSummary[]>('/api/conversations')).filter((c) => c.groupId === mine);
-    expect(chats.map((c) => c.title)).toEqual(['Build the page']);
+    expect(chats.map((c) => c.title)).toEqual(['Build the game page']);
 
     // Started at once: every chat of the plan, without a review; the next New project is for review first again.
     await newProject('Snake', 'Build a snake web game e2e:plan3', /starts them/);
@@ -1448,6 +1517,70 @@ test.describe('projects', () => {
         });
         expect(drawer).toBe(false);
       }
+    });
+
+    test("a planned task's Edit is 44 to tap, in the middle of its title's first line also once it wraps, and its editor fits the phone", async ({
+      page,
+      relay,
+    }) => {
+      const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: '踩地雷' } });
+      await relay.api(`/api/groups/${group.id}/task`, { method: 'PUT', body: { task: true, goal: '做一個踩地雷網頁遊戲' } });
+      await relay.api(`/api/groups/${group.id}/task/plan`, { body: { mode: 'review' } });
+      await page.goto(`${relay.base}/#/task/${group.id}`);
+      const plan = page.getByRole('region', { name: '首席成員的規劃' });
+      await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', 'Build the page']);
+      /** Where a task's Edit is: its size, its middle and its checkbox's against its title's first line, past its box. */
+      const place = (title: string) =>
+        plan.getByRole('button', { name: `編輯「${title}」` }).evaluate((el) => {
+          const box = el.closest('li')!;
+          const name = box.querySelector('.task-plan-title')!;
+          const t = name.getBoundingClientRect();
+          const b = el.getBoundingClientRect();
+          const tick = box.querySelector('.task-plan-pick input')!.getBoundingClientRect();
+          const pick = box.querySelector('.task-plan-pick')!.getBoundingClientRect();
+          const line = parseFloat(getComputedStyle(name).lineHeight);
+          return {
+            size: [b.width, b.height],
+            lines: Math.round(t.height / line),
+            middle: b.top + b.height / 2 - (t.top + line / 2),
+            tick: tick.top + tick.height / 2 - (t.top + line / 2),
+            pick: pick.height,
+            rowHeight: box.querySelector('.task-plan-head')!.getBoundingClientRect().height - pick.height,
+            // The box's right edge to Edit's drawing (14 in the middle of 44), the box's padding (12) between.
+            right: box.getBoundingClientRect().right - (b.right - 15),
+          };
+        });
+      const one = await place('Build the page');
+      expect(one.size).toEqual([44, 44]);
+      expect(one.lines).toBe(1);
+      expect(one.pick).toBeGreaterThanOrEqual(44);
+      for (const off of [one.middle, one.tick]) expect(Math.abs(off)).toBeLessThanOrEqual(1);
+      expect(one.rowHeight).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(one.right - 13)).toBeLessThanOrEqual(1);
+
+      // Changed by touch: its fields and buttons 44 to tap, a long title that wraps, nothing sideways.
+      await plan.getByRole('button', { name: '編輯「Build the page」' }).tap();
+      const editor = plan.getByRole('form', { name: '編輯「Build the page」' });
+      const title = editor.getByRole('textbox', { name: '標題' });
+      for (const control of [
+        title,
+        editor.getByRole('textbox', { name: '負責什麼（選填）' }),
+        editor.getByRole('checkbox', { name: 'Write the rules' }).locator('xpath=..'),
+        editor.getByRole('button', { name: '取消' }),
+        editor.getByRole('button', { name: '儲存' }),
+      ]) {
+        expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
+      }
+      await expect(plan).toContainText('儲存或取消正在編輯的任務後，才能開始。');
+      const long = '做出踩地雷的遊戲頁面，包含難度選擇、計時器、插旗與重新開始';
+      await title.fill(long);
+      await editor.getByRole('button', { name: '儲存' }).tap();
+      await expect(plan.locator('.task-plan-title')).toHaveText(['Write the rules', long]);
+      const wrapped = await place(long);
+      expect(wrapped.lines).toBeGreaterThan(1);
+      for (const off of [wrapped.middle, wrapped.tick]) expect(Math.abs(off)).toBeLessThanOrEqual(1);
+      expect(wrapped.rowHeight).toBeLessThanOrEqual(0.5);
+      expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     });
 
     test("the board keeps its columns in one row that scrolls sideways, nothing scrolls under the menu button, its controls are 44 to tap, and a move from a chat's ⋯ menu warns first", async ({

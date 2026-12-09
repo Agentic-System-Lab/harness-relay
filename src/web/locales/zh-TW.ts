@@ -837,6 +837,13 @@ export const zhTW = {
       adjust: '想怎麼調整？（選填）',
       dismiss: '不用了',
       keep: (title: string) => `開始「${title}」`,
+      edit: (title: string) => `編輯「${title}」`,
+      titleLabel: '標題',
+      purposeLabel: '負責什麼（選填）',
+      renameMentions: (n: number, title: string) => `其他 ${n} 個任務的內容提到「${title}」，一併改成新標題`,
+      titleInPlan: (title: string) => `規劃裡已經有另一個任務叫「${title}」。`,
+      titleInProject: (title: string) => `專案裡已經有任務叫「${title}」。`,
+      finishEditing: '儲存或取消正在編輯的任務後，才能開始。',
     },
     adjustments: {
       toggle: '調整任務',

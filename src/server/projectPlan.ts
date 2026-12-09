@@ -1,6 +1,6 @@
-import { PROJECT_PLAN_LIMITS, TASK_LIMITS, type PlannedThread } from '../shared/types';
+import { PROJECT_PLAN_LIMITS, TASK_LIMITS, type PlannedThread, type ProjectPlan } from '../shared/types';
 import type { OutputSchema } from './agents/types';
-import { keptDepends } from '../shared/taskDepends';
+import { dependsProblem, keptDepends, projectTitleKey } from '../shared/taskDepends';
 import { dataAttr, dataBody } from './gateway';
 import { strictObject } from './planner';
 
@@ -88,7 +88,8 @@ export function needsPlanOpening(inProject: boolean, received: boolean): boolean
   return inProject && !received;
 }
 
-export const projectTitleKey = (title: string) => title.toLowerCase().replace(/\s+/g, '');
+/** A title as two tasks are told apart by (`projectTitleKey()`, shared with the board's plan editor). */
+export { projectTitleKey };
 
 /** The chats of a plan, checked as `decideProjectPlan()` checks them: what the user starts goes through it too. */
 export function plannedThreads(input: unknown): PlannedThread[] {
@@ -133,4 +134,76 @@ export function dependsTitles(input: unknown, max: number): string[] {
     .map((title) => cut(title.replace(/\s+/g, ' ').trim(), max))
     .filter(Boolean)
     .slice(0, PROJECT_PLAN_LIMITS.threads + TASK_LIMITS.dependsOn);
+}
+
+/**
+ * Whether the user may change a kept plan's chats by hand (the board's pencil on each planned chat): only while
+ * it is proposed, none of its chats reserved yet (`launch`: a start under way, or one to retry, has made them),
+ * and still the version the user saw, so that an edit never lands on a newer plan nor on chats that exist.
+ */
+export function planEditable(plan: (ProjectPlan & { launch?: unknown }) | undefined, version: string): boolean {
+  return plan !== undefined && plan.state === 'proposed' && !plan.launch && (plan.version ?? String(plan.at)) === version;
+}
+
+/** A planned chat as the user changed it, and whether the other chats' words naming it by its old title follow. */
+export interface PlannedThreadEdit {
+  title: string;
+  purpose: string;
+  message: string;
+  dependsOn: readonly string[];
+  renameMentions?: boolean;
+}
+
+/**
+ * Why a planned chat's edit is refused: `index`, no such chat; `title` or `message`, empty; `titleInPlan`, another
+ * chat of the plan has that title; `titleInProject`, a task of the project has it (the start would be refused);
+ * `dependsOn`, a chat that is not another of the plan's, more than `TASK_LIMITS.dependsOn`, or a loop.
+ */
+export type PlanEditProblem = 'index' | 'title' | 'message' | 'titleInPlan' | 'titleInProject' | 'dependsOn';
+
+/**
+ * A plan's chats with chat `index` changed as the user wrote it (`edit`), checked as `plannedThreads()` checks a
+ * plan, but refused rather than left out (see `PlanEditProblem`). `taken`: the project's tasks' titles
+ * (`projectTitleKey()`), which a renamed chat may not take. A renamed chat stays what the others depend on, by its
+ * new title; with `renameMentions`, its old title in the others' first messages and what they handle is replaced
+ * too, every time it appears, since a chat tells another its result by name.
+ */
+export function editPlannedThread(
+  threads: readonly PlannedThread[],
+  index: number,
+  edit: PlannedThreadEdit,
+  taken: ReadonlySet<string> = new Set(),
+): PlannedThread[] | PlanEditProblem {
+  const old = Number.isInteger(index) ? threads[index] : undefined;
+  if (!old) return 'index';
+  const title = cut(edit.title.replace(/\s+/g, ' ').trim(), PROJECT_PLAN_LIMITS.title);
+  const message = cut(edit.message.trim(), PROJECT_PLAN_LIMITS.message);
+  const purpose = cut(edit.purpose.replace(/\s+/g, ' ').trim(), TASK_LIMITS.purposeChars);
+  if (!title) return 'title';
+  if (!message) return 'message';
+  const key = projectTitleKey(title);
+  if (threads.some((thread, i) => i !== index && projectTitleKey(thread.title) === key)) return 'titleInPlan';
+  if (key !== projectTitleKey(old.title) && taken.has(key)) return 'titleInProject';
+  // What it depends on, by the plan's chats' keys: the others as they are, its own replaced.
+  const keys = new Set(threads.map((thread, i) => (i === index ? key : projectTitleKey(thread.title))));
+  const oldKey = projectTitleKey(old.title);
+  const renamed = (name: string) => (projectTitleKey(name) === oldKey ? key : projectTitleKey(name));
+  const graph = new Map(
+    threads.map((thread, i) => [i === index ? key : projectTitleKey(thread.title), (thread.dependsOn ?? []).map(renamed)]),
+  );
+  const on = [...new Set(edit.dependsOn.map((name) => projectTitleKey(name.replace(/\s+/g, ' ').trim())))];
+  if (dependsProblem(keys, graph, key, on)) return 'dependsOn';
+  const byKey = new Map(
+    threads.map((thread, i) => [i === index ? key : projectTitleKey(thread.title), i === index ? title : thread.title]),
+  );
+  const follow = edit.renameMentions === true && title !== old.title;
+  // `split()` and `join()`: every time the old title appears, never only the first.
+  const mention = (text: string) => (follow ? text.split(old.title).join(title) : text);
+  const next = threads.map((thread, i): PlannedThread => {
+    if (i === index) return { title, purpose, message, ...(on.length ? { dependsOn: on.map((k) => byKey.get(k)!) } : {}) };
+    const dependsOn = (thread.dependsOn ?? []).map((name) => (projectTitleKey(name) === oldKey ? title : name));
+    return { ...thread, purpose: mention(thread.purpose), message: mention(thread.message), ...(dependsOn.length ? { dependsOn } : {}) };
+  });
+  // Cut and checked as any plan is: nothing is left out, since every chat passed the checks above.
+  return plannedThreads(next);
 }
