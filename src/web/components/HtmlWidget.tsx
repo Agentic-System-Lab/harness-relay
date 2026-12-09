@@ -8,6 +8,7 @@ import { parseWidgetBridgeMessage, prepareWidgetHtml, type WidgetThemeTokens } f
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
 import { PanelDivider } from './PanelDivider';
+import { useDialog } from './useDialog';
 
 function readThemeTokens(dark: boolean): WidgetThemeTokens {
   const cs = getComputedStyle(document.documentElement);
@@ -189,7 +190,11 @@ export function HtmlWidgetCard({
   );
 }
 
-/** Side-panel view for an expanded `relay-html` canvas, reusing Harness Relay's `--preview-width` slot. */
+/**
+ * Side-panel view for an expanded `relay-html` canvas: an `.app-preview` panel in the app preview's place,
+ * with its width (`--preview-w`) and divider; on a narrow screen it covers the chat, as a dialog, as the
+ * other panels there do.
+ */
 export function HtmlWidgetPanel({
   widget,
   onPrefill,
@@ -210,6 +215,15 @@ export function HtmlWidgetPanel({
   const initialTokens = useMemo(() => readThemeTokens(dark), []);
   const srcdoc = useMemo(() => prepareWidgetHtml(widget.html, channelId, initialTokens), [widget.html, channelId, initialTokens]);
   const [proposed, setProposed] = useState<string | null>(null);
+  // On a narrow screen the panel covers the chat, as a dialog.
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1100px)').matches);
+  useEffect(() => {
+    const media = matchMedia('(max-width: 1100px)');
+    const changed = () => setNarrow(media.matches);
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
+  useDialog(panelRef, onClose, narrow);
 
   useEffect(() => {
     setProposed(null);
@@ -233,8 +247,17 @@ export function HtmlWidgetPanel({
 
   return (
     <>
-      {onResize && <PanelDivider panel={panelRef} onResize={onResize} label={t.appPreview.resize} title={t.appPreview.resizeTitle} />}
-      <aside ref={panelRef} className="app-preview ui-widget-panel" aria-label={widget.title}>
+      {!narrow && onResize && (
+        <PanelDivider panel={panelRef} onResize={onResize} label={t.appPreview.resize} title={t.appPreview.resizeTitle} />
+      )}
+      <aside
+        ref={panelRef}
+        className="app-preview ui-widget-panel"
+        role={narrow ? 'dialog' : 'region'}
+        aria-modal={narrow || undefined}
+        aria-label={widget.title}
+        tabIndex={-1}
+      >
         <header className="ui-widget-panel-head">
           <strong className="ellipsis">{widget.title}</strong>
           <DialogClose onClick={onClose} />

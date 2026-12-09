@@ -773,9 +773,14 @@
   min-height: 0;
 }
 
+/* The frame as in the reply's card: its own border all round and the theme's background, not the
+   preview page's (.app-preview iframe: a top line only, on white), which would leave its rounded
+   corners a curved line with no sides. */
 .ui-widget-panel-body .ui-widget-frame {
   flex: 1;
   height: 100%;
+  border: 1px solid var(--border);
+  background: var(--bg);
 }
 
 @media (max-width: 600px) {
