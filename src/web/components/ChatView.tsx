@@ -1863,7 +1863,7 @@ export function ChatView({
               </div>
               <button
                 type="button"
-                className="ghost"
+                className="ghost preview-fix"
                 onClick={() => onUseStep(`@${notReady.agentName} ${t.appPreview.notReadyDraft(notReady.problem)}`)}
               >
                 {t.appPreview.askFix(notReady.agentName)}

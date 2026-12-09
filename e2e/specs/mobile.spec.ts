@@ -6,6 +6,7 @@ import { en } from '../../src/web/locales/en';
 import { zhTW } from '../../src/web/locales/zh-TW';
 import { expect, test } from '../fixtures';
 import {
+  acceptNextDialog,
   browserSwipe,
   changeStep,
   composer,
@@ -854,11 +855,11 @@ test.describe('on a phone', () => {
       expect(role?.width ?? 0).toBeLessThanOrEqual(1);
     });
 
-    test("wraps in the team's design, its first card, its changes, the line over the box, the user's tags and the inbox at 320px", async ({
+    test("wraps in the team's design, its first card, its changes and checks, the line over the box, the user's tags, the preview card and the inbox at 320px", async ({
       page,
       relay,
     }) => {
-      test.setTimeout(TURN_MS * 4);
+      test.setTimeout(TURN_MS * 5);
       await page.setViewportSize({ width: 320, height: viewport.height });
       const team = [
         { name: long, provider: 'claude' as const },
@@ -877,12 +878,23 @@ test.describe('on a phone', () => {
       await openMoreSettings(page);
       await page.getByRole('radio', { name: 'Wait for my confirmation' }).check();
       await submitFirstQuestion(page, `Plan it e2e:template=${template.id}`);
-      await expect((await proposedTeam(page)).locator('.plan-member-head > strong').first()).toHaveText(`@${long}`);
+      const member = (await proposedTeam(page)).locator('.plan-member-head').first();
+      await expect(member.locator('> strong')).toHaveText(`@${long}`);
       await namesFit(page, "the team's design");
+      // The name wraps beside its avatar, not under it.
+      const [avatar, name] = await Promise.all([member.locator('> .avatar').boundingBox(), member.locator('> strong').boundingBox()]);
+      expect(name!.x).toBeGreaterThan(avatar!.x + avatar!.width);
+      expect(name!.y).toBeLessThan(avatar!.y + avatar!.height);
 
       // A team set by hand, before its first message: its card. Then, in parallel, each one's changes in its
-      // own worktree (the branch, and View @X's full result).
-      const id = await openTeamChat(page, relay, team, { permission: 'edit', mode: 'parallel' }, 'Both ways');
+      // own worktree (the branch, and View @X's full result), and the team checks they break.
+      const id = await openTeamChat(
+        page,
+        relay,
+        team,
+        { permission: 'edit', mode: 'parallel', checks: { protectedPaths: ['result.txt'] } },
+        'Both ways',
+      );
       await expect(page.locator('.intro-head strong').first()).toHaveText(`@${long}`);
       await namesFit(page, "the team's first card");
       // As if the window were behind another: the inbox keeps the notification unread.
@@ -892,21 +904,42 @@ test.describe('on a phone', () => {
         await expect(replies(page, name).locator('.changes-result')).toHaveText(`View @${name}'s full result`, { timeout: TURN_MS });
       await expect(replies(page, long).locator('.changes-where')).toContainText(long);
       await namesFit(page, "each member's changes");
+      // Wrapped, a pill is a rounded box: its corners half its one-line height, not a long lozenge.
+      await expect(replies(page, long).locator('.changes-where')).toHaveCSS('border-radius', '11px');
+      await expect(replies(page, long).locator('.changes-result')).toHaveCSS('border-radius', '14px');
       await page.getByRole('button', { name: /^Open menu \(\d+ unread notifications?\)$/ }).tap();
       await page
         .locator('.sidebar .brand')
         .getByRole('button', { name: /^Notifications/ })
         .tap();
       const inbox = page.getByRole('dialog', { name: 'Notifications' });
-      // The member that finished last.
-      await expect(inbox.locator('.inbox-line').filter({ hasText: 'finished replying' })).toContainText(new RegExp(`${long}|${other}`));
+      // Its line names a member.
+      await expect(
+        inbox
+          .locator('.inbox-line')
+          .filter({ hasText: new RegExp(`${long}|${other}`) })
+          .first(),
+      ).toBeVisible();
       await namesFit(page, 'the inbox');
       await page.keyboard.press('Escape');
       await expect(inbox).toHaveCount(0);
+      // The drawer it was opened from closes with a tap beside it.
+      await page.locator('.sidebar-scrim').tap({ position: { x: 310, y: 400 } });
+      await expect(page.locator('.sidebar-scrim')).toBeHidden();
+      // A result applied is checked first: the card's head names whose; then the member asked to fix it.
+      acceptNextDialog(page);
+      await replies(page, long).getByRole('button', { name: 'Apply to folder' }).tap();
+      const checks = page.locator('.checks-card').last();
+      await expect(checks).toContainText(`Checked before applying: the folder with @${long}'s result in it`, { timeout: TURN_MS });
+      await expect(checks.locator('.plan-head .checks-status')).toHaveText('Failed');
+      await namesFit(page, 'the check before applying');
+      await checks.getByRole('combobox', { name: 'Ask a member to fix it' }).selectOption({ label: `Ask @${long} to fix it` });
+      await expect(checks).toContainText(`@${long} was asked to fix it`);
+      await namesFit(page, "the checks card's note");
 
       // One member answers: the line over the box names it, and so does Ask @X instead once the whole team is
       // asked; a message sent to it alone says who answered it.
-      const alone = await openTeamChat(page, relay, [{ name: long, provider: 'claude' }], {}, 'Alone');
+      const alone = await openTeamChat(page, relay, [{ name: long, provider: 'claude' }], { permission: 'edit' }, 'Alone');
       await relay.api(`/api/conversations/${alone}/messages`, { body: { text: 'Hi', attachments: [] } });
       const route = page.locator('.composer-context .follow-up-route');
       await expect(route).toContainText(`@${long} answers next`, { timeout: TURN_MS });
@@ -918,6 +951,18 @@ test.describe('on a phone', () => {
       await page.getByRole('button', { name: 'Send', exact: true }).tap();
       await expect(page.locator('.msg-user .queued-tag')).toHaveText(`Answered by @${long}`, { timeout: TURN_MS });
       await namesFit(page, "the tag under the user's message");
+      await expect(page.locator('.msg-user .queued-tag')).toHaveCSS('border-radius', '11px');
+      // An app it made that cannot run in a preview: Ask @X to fix it.
+      await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: TURN_MS });
+      await relay.api(`/api/conversations/${alone}/messages`, {
+        body: { text: 'Make a snake game e2e:write=snake/main.py', attachments: [] },
+      });
+      const fix = page
+        .getByRole('region', { name: "The app can't be previewed yet" })
+        .getByRole('button', { name: `Ask @${long} to fix it` });
+      await expect(fix).toBeVisible({ timeout: TURN_MS });
+      await namesFit(page, 'the preview card');
+      await expect(fix).toHaveCSS('border-radius', '19px');
     });
   });
 
