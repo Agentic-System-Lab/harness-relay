@@ -6692,16 +6692,16 @@ export class Orchestrator {
 
   // Workspace ---------------------------------------------------------------
 
-  /**
-   * Agents that may write need git repositories (created automatically) to track and isolate changes:
-   * one for each working directory (two may share one).
-   */
   /** The workspace a run that writes nothing reads (a review alone): the folders' repositories as they are. */
   private async readWorkspace(conv: Conversation): Promise<RunWorkspace> {
     if (conv.settings.permission === 'read-only') return { isolated: false };
     return { folders: await this.foldersNow(conv), isolated: conv.settings.mode === 'parallel' };
   }
 
+  /**
+   * Agents that may write need git repositories (created automatically) to track and isolate changes:
+   * one for each working directory (two may share one).
+   */
   async prepareWorkspace(conv: Conversation): Promise<RunWorkspace> {
     if (conv.settings.permission === 'read-only') return { isolated: false };
     const cwds = cwdsOf(conv.settings);
@@ -7683,7 +7683,8 @@ export class Orchestrator {
       delete again.meta;
     } else conv.messages.push(msg);
     this.hub.emit(conv.id, { type: 'message', message: msg });
-    this.store.saveMessage(conv.id, msg, true);
+    // Reviewed again, the card is saved only once this review ends: a server killed meanwhile finds it as it was.
+    if (!again) this.store.saveMessage(conv.id, msg, true);
 
     this.reviewing.add(conv.id);
     // Stop stops it with the run; switching lead review off stops it alone.
@@ -7764,7 +7765,7 @@ export class Orchestrator {
     msg.meta = { durationMs: earlier.durationMs + Date.now() - started, ...spent };
     if (signal.aborted && before) {
       // Reviewed again and stopped (Stop, a message sent, lead review switched off, the server stopping): the
-      // card is as it was, its reason and its button with it.
+      // card is as it was, its reason and its button with it, and what the stopped review spent added to it.
       msg.status = before.status;
       if (before.review) msg.review = before.review;
     } else if (signal.aborted) {

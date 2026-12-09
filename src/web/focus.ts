@@ -443,12 +443,18 @@ export function atReadingEnd(p: {
 
 /**
  * Whether the list stops at the digest now, once for each review (`landingReview()`): `decided` is the review it
- * last decided for, `review` the one that ends the settled round now. No review there now (the round going, the
- * review being written again from its card) forgets it, so the same card, reviewed again, stops the list again.
+ * last decided for, `review` the one that ends the settled round now (none while the team works), `writing` a
+ * review's card being written. That card written again (reviewed again from its button) forgets it, so the list stops
+ * again once its review is done; nothing else does (a run that adds nothing, a check command tried).
  */
-export function landingStep(decided: string | undefined, review: string | undefined): { decided: string | undefined; land: boolean } {
-  if (review === undefined) return { decided: undefined, land: false };
-  return review === decided ? { decided, land: false } : { decided: review, land: true };
+export function landingStep(
+  decided: string | undefined,
+  review: string | undefined,
+  writing?: string,
+): { decided: string | undefined; land: boolean } {
+  if (writing !== undefined && writing === decided) return { decided: undefined, land: false };
+  if (review === undefined || review === decided) return { decided, land: false };
+  return { decided: review, land: true };
 }
 
 /**

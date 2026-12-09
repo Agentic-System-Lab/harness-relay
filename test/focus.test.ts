@@ -414,11 +414,20 @@ describe('when the list stops at the digest', () => {
     s = landingStep(s.decided, 'v1');
     expect(s).toEqual({ decided: 'v1', land: false });
     // Review again: the card is written again, then done.
-    s = landingStep(s.decided, undefined);
+    s = landingStep(s.decided, undefined, 'v1');
     expect(s).toEqual({ decided: undefined, land: false });
     expect(landingStep(s.decided, 'v1')).toEqual({ decided: 'v1', land: true });
-    // A new round's review.
+    // A new round's review, written and then done.
+    expect(landingStep('v1', undefined, 'v2')).toEqual({ decided: 'v1', land: false });
     expect(landingStep('v1', 'v2')).toEqual({ decided: 'v2', land: true });
+  });
+
+  it('not again when a run adds nothing, or a check command was tried, with the same review still last', () => {
+    // Running meanwhile: no review settles the round, and none is written.
+    let s = landingStep('v1', undefined);
+    expect(s).toEqual({ decided: 'v1', land: false });
+    s = landingStep(s.decided, 'v1');
+    expect(s).toEqual({ decided: 'v1', land: false });
   });
 });
 

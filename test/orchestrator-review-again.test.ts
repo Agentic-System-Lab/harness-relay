@@ -9,7 +9,20 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TEAM_WORKTREE, type Conversation } from '../src/shared/types';
-import { agentMessages, calls, conversation, fake, finish, orchestrator, root, settings, textOf, withLang } from './orchestrator-harness';
+import {
+  Store,
+  agentMessages,
+  calls,
+  conversation,
+  db,
+  fake,
+  finish,
+  orchestrator,
+  root,
+  settings,
+  textOf,
+  withLang,
+} from './orchestrator-harness';
 
 // The decision model's pre-filter, as each test sets it: `skip` skips the review, undefined has it done.
 const gate = vi.hoisted(() => ({ answer: undefined as 'skip' | 'review' | undefined, asked: 0 }));
@@ -205,6 +218,49 @@ describe('a lead review that failed', () => {
     await orchestrator.reviewAgain(conv.id, card.id);
     await finish(conv.id);
     expect(card.review!.status).toBe('ready');
+  });
+
+  it('stopped by lead review switched off, leaves its card as it was; and the saved chat has it so while it reviews', async () => {
+    const conv = conversation({ mode: 'parallel', leadReview: true });
+    fake.reviewFail = 'the lead could not start';
+    await orchestrator.send(conv.id, 'one');
+    await finish(conv.id);
+    const card = reviews(conv)[0]!;
+    fake.reviewFail = undefined;
+    fake.reviewGate = new Promise(() => {});
+    await orchestrator.reviewAgain(conv.id, card.id);
+    await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(2));
+    // A server killed now finds the card as it was: its reviewing is never saved.
+    const saved = new Store(db).get(conv.id)!.messages.find((m) => m.id === card.id)!;
+    expect(saved.status).toBe('done');
+    expect(saved.review).toMatchObject({ status: 'failed', error: 'the lead could not start' });
+    orchestrator.setLeadReview(conv.id, false);
+    await finish(conv.id);
+    expect(card.status).toBe('done');
+    expect(card.review).toMatchObject({ status: 'failed', error: 'the lead could not start' });
+    expect(new Store(db).get(conv.id)!.messages.find((m) => m.id === card.id)!.review!.status).toBe('failed');
+  });
+
+  it('on a skipped card, stopped by a message sent, leaves it skipped with what it spent, and the message goes', async () => {
+    gate.answer = 'skip';
+    const conv = conversation({ mode: 'parallel', leadReview: true });
+    await orchestrator.send(conv.id, 'one');
+    await finish(conv.id);
+    const card = reviews(conv)[0]!;
+    expect(card.review!.status).toBe('skipped');
+    expect(card.meta).toBeUndefined();
+    fake.reviewGate = new Promise(() => {});
+    await orchestrator.reviewAgain(conv.id, card.id);
+    await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(1));
+    await orchestrator.send(conv.id, 'two');
+    await finish(conv.id);
+    expect(card.status).toBe('done');
+    expect(card.review!.status).toBe('skipped');
+    expect(card.meta!.durationMs).toBeGreaterThanOrEqual(0);
+    // The message's run answered, and its own review was skipped as well.
+    expect(conv.messages.some((m) => m.author.kind === 'user' && textOf(m) === 'two')).toBe(true);
+    expect(reviews(conv).at(-1)!.review!.status).toBe('skipped');
+    expect(reviews(conv).at(-1)).not.toBe(card);
   });
 
   it("adds what it spends to what the card's earlier review spent", async () => {

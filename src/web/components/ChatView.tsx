@@ -786,10 +786,11 @@ export function ChatView({
   /** The messages follow new output (see `followsAfterScroll`). */
   const stick = useRef(true);
   /**
-   * The lead member's review a settled round ends with (`landingReview()`), and the last one the list
-   * decided for: once for each, as it settles, it stops at the digest above it (`digestLanding()`).
+   * The lead member's review a settled round ends with (`landingReview()`), the last one the list decided for, and a
+   * review's card being written: once for each, as it settles, it stops at the digest above it (`digestLanding()`),
+   * and again for a card written again (`landingStep()`).
    */
-  const landing = useRef<{ review?: string; decided?: string }>({});
+  const landing = useRef<{ review?: string | undefined; decided?: string | undefined; writing?: string | undefined }>({});
   /** The list's follow step while it is mounted, for a round settling with nothing resized. */
   const followRef = useRef<(() => void) | undefined>(undefined);
   /** Where the messages stood last, to tell the reader scrolling up or down from more coming in. */
@@ -921,6 +922,8 @@ export function ChatView({
   /** Stop following: the reader is about to look at something else in the messages. */
   const stopFollowing = () => {
     stick.current = false;
+    // Nor does it stop at the digest again: the reader goes elsewhere.
+    landed.current = undefined;
     if (scroller.current) settle(scroller.current);
   };
   /**
@@ -960,7 +963,7 @@ export function ChatView({
       // A round that settled with the lead member's review under the digest: once, the list that follows
       // stops at the digest's top rather than the review's end, and follows no more (the reader reads on).
       const at = landing.current;
-      const step = landingStep(at.decided, at.review);
+      const step = landingStep(at.decided, at.review, at.writing);
       at.decided = step.decided;
       if (step.decided === undefined) landed.current = undefined;
       const land = step.land && stick.current ? digestLandingIn(el) : undefined;
@@ -968,6 +971,15 @@ export function ChatView({
         el.scrollTop = land;
         stick.current = false;
         landed.current = { id: at.review!, top: el.scrollTop };
+      } else if (!stick.current && landed.current && landed.current.id === at.review) {
+        // Still where it stopped (anything that takes the reader elsewhere forgets it, `stopFollowing()`): something
+        // came in above the digest (the line where the reader left off, a formula typeset, a preview) and a browser
+        // without scroll anchoring (WebKit) moved the digest down with it, so the list stops at it again; where the
+        // browser kept it in place, that is the spot from now on.
+        const spot = digestLandingIn(el);
+        if (spot !== undefined && Math.abs(el.scrollTop - landed.current.top) <= 1 && Math.abs(spot - el.scrollTop) > 1)
+          el.scrollTop = spot;
+        if (spot !== undefined && Math.abs(spot - el.scrollTop) <= 1) landed.current = { id: landed.current.id, top: el.scrollTop };
       } else if (stick.current) el.scrollTop = el.scrollHeight;
       settle(el);
     };
@@ -984,22 +996,13 @@ export function ChatView({
   // The round settling may resize nothing: the list decides then too.
   const landReview = state.conv ? landingReview(state.conv.messages, { focus: Boolean(focusOn), running: state.running }) : undefined;
   landing.current.review = landReview;
+  // A review's card being written (reviewed again from its button): the list stops at the digest again once it is done.
+  const lastMessage = state.conv?.messages.at(-1);
+  const writingReview = lastMessage?.review && lastMessage.status === 'streaming' ? lastMessage.id : undefined;
+  landing.current.writing = writingReview;
   useLayoutEffect(() => {
     followRef.current?.();
-  }, [landReview]);
-  // The line where the reader left off came in above the digest the list stopped at: a browser without scroll
-  // anchoring (WebKit) moved the digest down with it, so the list stops at it again, unless the reader scrolled.
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    const at = landed.current;
-    if (!revisit || !el || !at || Math.abs(el.scrollTop - at.top) > 1) return;
-    const again = digestLandingIn(el);
-    if (again === undefined || Math.abs(again - el.scrollTop) <= 1) return;
-    el.scrollTop = again;
-    landed.current = { id: at.id, top: el.scrollTop };
-    settle(el);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- settle reads refs only
-  }, [revisit]);
+  }, [landReview, writingReview]);
 
   // As the chat opens: what came in since it was last read to its end here, before reading it now.
   useEffect(() => {
