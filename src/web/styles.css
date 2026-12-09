@@ -4074,9 +4074,13 @@ a.branch-source:hover {
   font-size: 12px;
   color: var(--muted);
   background: var(--surface);
-  border-radius: 999px;
+  /* Half its one-line height (20.6px): a pill on one line, a rounded box once a long name wraps it. */
+  border-radius: 11px;
   padding: 1px 10px;
   font-family: var(--mono);
+  /* Its branch names the member: a long name wraps within the card (design language, a member's name). */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .changes-where.isolated {
@@ -4160,6 +4164,15 @@ a.branch-source:hover {
   gap: 8px;
   flex-wrap: wrap;
   align-items: center;
+}
+
+/* "View @X's full result": a long name wraps within the button, which keeps the card's width. */
+.changes-actions .changes-result {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  /* Half its one-line height (27.5px): a pill on one line, a rounded box once it wraps. */
+  border-radius: 14px;
 }
 
 .link-button {
@@ -4682,6 +4695,11 @@ video.chat-media {
   display: flex;
   gap: 10px;
   align-items: center;
+}
+
+.intro-head > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .intro-role,
@@ -5270,9 +5288,13 @@ video.chat-media {
   font-size: 11.5px;
   color: var(--muted);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  /* Half its one-line height (20px): a pill on one line, a rounded box once a long name wraps it. */
+  border-radius: 11px;
   padding: 1px 8px;
   cursor: help;
+  /* "Answered by @X", "/skill · @X": a long name wraps within the tag. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* A chip's words in its middle as the eye sees them, whatever the font (design language, section 3): its line
@@ -5342,12 +5364,12 @@ video.chat-media {
 
 /* The program keeps its words on one line, and the role takes only the room left (cut with "…"): a long name
    gives way last, wrapping within itself across what the row has. */
-.mention-menu li > .muted.small:not(.ellipsis) {
+.mention-menu:not(.skill-menu) li > .muted.small:not(.ellipsis) {
   flex-shrink: 0;
   white-space: nowrap;
 }
 
-.mention-menu li > .ellipsis {
+.mention-menu:not(.skill-menu) li > .ellipsis {
   flex: 1 1 0;
 }
 
@@ -6963,6 +6985,13 @@ details.sub summary {
   flex-wrap: wrap;
 }
 
+/* Its muted words beside the title ("Checked before applying: the folder with @X's result in it") wrap,
+   a long name too. */
+.plan-head > .muted {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .plan-lead-warning {
   display: grid;
   gap: 4px;
@@ -7006,6 +7035,7 @@ details.sub summary {
 /* A team for the schedule that misses someone its message @mentions. */
 .plan-note {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .plan-members {
@@ -7031,6 +7061,13 @@ details.sub summary {
   gap: 8px;
   flex-wrap: wrap;
   min-width: 0;
+}
+
+/* Beside its avatar (20px and the 8px gap), a long name wrapping there rather than under it. */
+.plan-member-head > strong {
+  min-width: 0;
+  max-width: calc(100% - 28px);
+  overflow-wrap: anywhere;
 }
 
 /* A skill the lead member gave the member, as the message's skill tags show it: nothing to hover for. */
@@ -7168,6 +7205,8 @@ details.sub summary {
 
 .checks-note {
   margin: 0;
+  /* "@X was asked to fix it": a long name wraps within the card. */
+  overflow-wrap: anywhere;
 }
 
 .checks-command {
@@ -12182,6 +12221,7 @@ a.share-action {
 
 .inbox-line {
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .inbox-item:not(.unread) .inbox-line {
@@ -12673,6 +12713,16 @@ a.share-action {
 
 .preview-ready > button {
   flex: none;
+}
+
+/* "Ask @X to fix it": on its own line when the card is narrow, a long name wrapping within it. */
+.preview-ready > .preview-fix {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  /* Half its one-line height (36px): a pill on one line, a rounded box once it wraps. */
+  border-radius: 19px;
 }
 
 /* The app the team just made cannot run in a preview yet: why, and asking its author to fix it. */
@@ -13904,6 +13954,10 @@ summary:focus-visible,
 .route-choice {
   display: inline-flex;
   align-items: center;
+  /* "Ask @X instead": a long name wraps, each line from the left as the line's words before it. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
   background: none;
   border: none;
   padding: 0 2px;

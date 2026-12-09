@@ -6,6 +6,7 @@ import { en } from '../../src/web/locales/en';
 import { zhTW } from '../../src/web/locales/zh-TW';
 import { expect, test } from '../fixtures';
 import {
+  acceptNextDialog,
   browserSwipe,
   changeStep,
   composer,
@@ -20,8 +21,11 @@ import {
   openTeamChat,
   openMoreSettings,
   openSettingsCategory,
+  proposedTeam,
+  replies,
   reviewCards,
   rowMenu,
+  submitFirstQuestion,
   TURN_MS,
 } from '../support/app';
 import { logged, withClis } from '../support/clis';
@@ -189,6 +193,58 @@ test('the desktop home links to pairing and follows a phone opening, closing, an
     await phone.close();
   }
 });
+
+/** A member's name of 32 letters (NAME_RE's longest), with nowhere to wrap but within it, and a realistic one as long. */
+const LONG_NAME = 'W'.repeat(32);
+const OTHER_NAME = 'Senior_Backend_Engineer_Reviewer';
+
+/**
+ * Wherever the page shows a member's long name (each text holding a part of `LONG_NAME` or `OTHER_NAME`): neither the
+ * page nor a box around it scrolls sideways, and none of its lines runs past the screen or out of a box around it.
+ * Left out: the team status row and the header's chips, one line each that scrolls in its own box (design language,
+ * a member's name), text cut with "…" on purpose, and a drawer off the screen.
+ */
+async function namesFit(page: Page, what: string): Promise<void> {
+  const over = await page.evaluate(
+    (marks) => {
+      const width = document.documentElement.clientWidth;
+      const found = new Set<string>();
+      if (document.documentElement.scrollWidth > width + 1) found.add('the page scrolls sideways');
+      const label = (el: Element) => [el.tagName.toLowerCase(), ...el.classList].join('.');
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!marks.some((m) => node.textContent?.includes(m))) continue;
+        const el = node.parentElement!;
+        if (el.closest('.team-status, .team-chips') || !el.checkVisibility()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const lines = [...range.getClientRects()].filter((r) => r.width > 0);
+        const boxes: Element[] = [];
+        let left = lines.length === 0;
+        for (let a: Element | null = el; a && a !== document.body && !left; a = a.parentElement) {
+          const style = getComputedStyle(a);
+          const r = a.getBoundingClientRect();
+          // Off the screen (a drawer), hidden for screen readers only, or cut with "…" on purpose.
+          left = r.right <= 0 || r.left >= width || r.width <= 2 || (style.textOverflow === 'ellipsis' && style.overflowX !== 'visible');
+          if (left || style.display === 'inline' || style.display === 'contents') continue;
+          boxes.push(a);
+          if (style.overflowX !== 'visible' && a.scrollWidth > a.clientWidth + 1) found.add(`${label(a)} scrolls sideways`);
+        }
+        if (left) continue;
+        for (const line of lines) {
+          if (line.left < -1 || line.right > width + 1) found.add(`${label(el)} runs past the screen`);
+          for (const box of boxes) {
+            const r = box.getBoundingClientRect();
+            if (line.left < r.left - 1 || line.right > r.right + 1) found.add(`${label(el)} runs out of ${label(box)}`);
+          }
+        }
+      }
+      return [...found];
+    },
+    [LONG_NAME.slice(0, 10), OTHER_NAME.slice(0, 14)],
+  );
+  expect(over, what).toEqual([]);
+}
 
 test.describe('on a phone', () => {
   test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch });
@@ -740,76 +796,174 @@ test.describe('on a phone', () => {
     expect(await sideways()).toBeLessThanOrEqual(1);
   });
 
-  test("a member's name of 32 letters with no spaces wraps where the chat shows it, and nothing scrolls sideways at 320px", async ({
-    page,
-    relay,
-  }) => {
-    test.setTimeout(TURN_MS * 3);
-    // A name is up to 32 letters, digits, `_` or `-` (NAME_RE), with nowhere to wrap but within it.
-    const long = 'W'.repeat(32);
-    const other = 'Senior_Backend_Engineer_Reviewer';
-    await page.setViewportSize({ width: 320, height: viewport.height });
-    const id = await openTeamChat(
+  test.describe("a member's name of 32 letters with no spaces", () => {
+    // Focus reading on, as by default for users: the round's digest names the members too.
+    test.use({ serverEnv: { RELAY_FOCUS_READING: 'on' } });
+    const long = LONG_NAME;
+    const other = OTHER_NAME;
+
+    test('wraps where a reply, a decision, the review, a question and the @ menu show it, and nothing scrolls sideways at 320px', async ({
       page,
       relay,
-      [
-        { name: long, provider: 'claude' },
-        { name: other, provider: 'claude' },
-      ],
-      { leadReview: true },
-    );
-    const post = (text: string) => relay.api(`/api/conversations/${id}/messages`, { body: { text, attachments: [] } });
-    /** Neither the page nor the list of messages scrolls sideways, and no name runs past the screen or out of its box. */
-    const fits = async (what: string) => {
-      const over = await page.evaluate(() => {
-        const width = document.documentElement.clientWidth;
-        const messages = document.querySelector('.messages')!;
-        const found: string[] = [];
-        if (document.documentElement.scrollWidth > width + 1) found.push('the page');
-        if (messages.scrollWidth > messages.clientWidth + 1) found.push('the messages');
-        const names =
-          '.msg-head > strong, .approval-head > strong, .review-reply-link, .ask-card .muted, .mention-menu li > strong, .approval-banner';
-        for (const el of document.querySelectorAll(names))
-          if (el.getBoundingClientRect().right > width + 1 || el.scrollWidth > el.clientWidth + 1)
-            found.push(`${el.parentElement!.className} > ${el.className || el.tagName.toLowerCase()}`);
-        return found;
-      });
-      expect(over, what).toEqual([]);
-    };
+    }) => {
+      test.setTimeout(TURN_MS * 3);
+      await page.setViewportSize({ width: 320, height: viewport.height });
+      const id = await openTeamChat(
+        page,
+        relay,
+        [
+          { name: long, provider: 'claude' },
+          { name: other, provider: 'claude' },
+        ],
+        { leadReview: true },
+      );
+      const post = (text: string) => relay.api(`/api/conversations/${id}/messages`, { body: { text, attachments: [] } });
 
-    // Each member asks to run a command: its card's title names it.
-    await post(`Hi @${long} and @${other} e2e:approve`);
-    for (const name of [long, other]) {
-      const card = page.locator('.approval-card').first();
-      await expect(card.locator('.approval-head > strong')).toContainText(`@${name}`, { timeout: TURN_MS });
-      await fits(`@${name}'s approval`);
-      await card.getByRole('button', { name: 'Allow', exact: true }).tap();
-    }
-    // Their replies' heads, and the lead review's @name.
-    await expect(reviewCards(page)).toHaveCount(1, { timeout: TURN_MS });
-    await expect(reviewCards(page).locator('.review-reply-link').first()).toContainText(`@${long}`);
-    await expect(page.locator('.msg-head > strong').filter({ hasText: other })).toHaveCount(1);
-    // A name that wraps there starts each line at the same edge, not centred as a button's words are.
-    await expect(reviewCards(page).locator('.review-reply-link').first()).toHaveCSS('text-align', 'start');
-    await fits('the replies and the review');
-    // A question waits: its card, and the line over the message box.
-    await post(`Which one @${long} e2e:ask`);
-    await expect(page.locator('.approval-banner')).toContainText(`@${long}`, { timeout: TURN_MS });
-    await expect(page.locator('.ask-card .muted').last()).toContainText(`@${long}`);
-    await fits('a question waiting');
-    // The @ menu.
-    await composer(page).fill('@');
-    await expect(page.locator('.mention-menu li > strong')).toHaveText([`@${long}`, `@${other}`]);
-    await fits('the @ menu');
-    // There the role gives way first, then the name: the program's name stays on one line, and the role, cut
-    // with "…", gives its room to the name.
-    const first = page.locator('.mention-menu li').first();
-    const [program, role] = await Promise.all([
-      first.locator('> .muted.small:not(.ellipsis)').boundingBox(),
-      first.locator('> .ellipsis').boundingBox(),
-    ]);
-    expect(program!.height).toBeLessThan(30);
-    expect(role?.width ?? 0).toBeLessThanOrEqual(1);
+      // Each member asks to run a command: its card's title names it.
+      await post(`Hi @${long} and @${other} e2e:approve`);
+      for (const name of [long, other]) {
+        const card = page.locator('.approval-card').first();
+        await expect(card.locator('.approval-head > strong')).toContainText(`@${name}`, { timeout: TURN_MS });
+        await namesFit(page, `@${name}'s approval`);
+        await card.getByRole('button', { name: 'Allow', exact: true }).tap();
+      }
+      // Their replies' heads, the lead review's @name, and the round's digest: what needs the user names the member.
+      await expect(reviewCards(page)).toHaveCount(1, { timeout: TURN_MS });
+      await expect(reviewCards(page).locator('.review-reply-link').first()).toContainText(`@${long}`);
+      await expect(page.locator('.msg-head > strong').filter({ hasText: other })).toHaveCount(1);
+      await expect(page.locator('.focus-digest .focus-need-text').first()).toContainText(`@${long}`);
+      // A name that wraps there starts each line at the same edge, not centred as a button's words are.
+      await expect(reviewCards(page).locator('.review-reply-link').first()).toHaveCSS('text-align', 'start');
+      await namesFit(page, 'the replies, the review and the digest');
+      // A question waits: its card, and the line over the message box.
+      await post(`Which one @${long} e2e:ask`);
+      await expect(page.locator('.approval-banner')).toContainText(`@${long}`, { timeout: TURN_MS });
+      await expect(page.locator('.ask-card .muted').last()).toContainText(`@${long}`);
+      await namesFit(page, 'a question waiting');
+      // The @ menu.
+      await composer(page).fill('@');
+      await expect(page.locator('.mention-menu li > strong')).toHaveText([`@${long}`, `@${other}`]);
+      await namesFit(page, 'the @ menu');
+      // There the role gives way first, then the name: the program's name stays on one line, and the role, cut
+      // with "…", gives its room to the name.
+      const first = page.locator('.mention-menu li').first();
+      const [program, role] = await Promise.all([
+        first.locator('> .muted.small:not(.ellipsis)').boundingBox(),
+        first.locator('> .ellipsis').boundingBox(),
+      ]);
+      expect(program!.height).toBeLessThan(30);
+      expect(role?.width ?? 0).toBeLessThanOrEqual(1);
+    });
+
+    test("wraps in the team's design, its first card, its changes and checks, the line over the box, the user's tags, the preview card and the inbox at 320px", async ({
+      page,
+      relay,
+    }) => {
+      test.setTimeout(TURN_MS * 5);
+      await page.setViewportSize({ width: 320, height: viewport.height });
+      const team = [
+        { name: long, provider: 'claude' as const },
+        { name: other, provider: 'claude' as const },
+      ];
+
+      // The team the lead member designs from a template: its members.
+      const template = await relay.api<{ id: string }>('/api/presets', {
+        body: {
+          name: 'Long names',
+          agents: team.map((m, i) => ({ id: `m${i + 1}`, ...m, role: `You are ${m.name}.` })),
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'read-only' },
+        },
+      });
+      await page.goto(`${relay.base}/#/new`);
+      await openMoreSettings(page);
+      await page.getByRole('radio', { name: 'Wait for my confirmation' }).check();
+      await submitFirstQuestion(page, `Plan it e2e:template=${template.id}`);
+      const member = (await proposedTeam(page)).locator('.plan-member-head').first();
+      await expect(member.locator('> strong')).toHaveText(`@${long}`);
+      await namesFit(page, "the team's design");
+      // The name wraps beside its avatar, not under it.
+      const [avatar, name] = await Promise.all([member.locator('> .avatar').boundingBox(), member.locator('> strong').boundingBox()]);
+      expect(name!.x).toBeGreaterThan(avatar!.x + avatar!.width);
+      expect(name!.y).toBeLessThan(avatar!.y + avatar!.height);
+
+      // A team set by hand, before its first message: its card. Then, in parallel, each one's changes in its
+      // own worktree (the branch, and View @X's full result), and the team checks they break.
+      const id = await openTeamChat(
+        page,
+        relay,
+        team,
+        { permission: 'edit', mode: 'parallel', checks: { protectedPaths: ['result.txt'] } },
+        'Both ways',
+      );
+      await expect(page.locator('.intro-head strong').first()).toHaveText(`@${long}`);
+      await namesFit(page, "the team's first card");
+      // As if the window were behind another: the inbox keeps the notification unread.
+      await page.evaluate(() => void (document.hasFocus = () => false));
+      await relay.api(`/api/conversations/${id}/messages`, { body: { text: 'Try it both ways e2e:write=result.txt', attachments: [] } });
+      for (const name of [long, other])
+        await expect(replies(page, name).locator('.changes-result')).toHaveText(`View @${name}'s full result`, { timeout: TURN_MS });
+      await expect(replies(page, long).locator('.changes-where')).toContainText(long);
+      await namesFit(page, "each member's changes");
+      // Wrapped, a pill is a rounded box: its corners half its one-line height, not a long lozenge.
+      await expect(replies(page, long).locator('.changes-where')).toHaveCSS('border-radius', '11px');
+      await expect(replies(page, long).locator('.changes-result')).toHaveCSS('border-radius', '14px');
+      await page.getByRole('button', { name: /^Open menu \(\d+ unread notifications?\)$/ }).tap();
+      await page
+        .locator('.sidebar .brand')
+        .getByRole('button', { name: /^Notifications/ })
+        .tap();
+      const inbox = page.getByRole('dialog', { name: 'Notifications' });
+      // Its line names a member.
+      await expect(
+        inbox
+          .locator('.inbox-line')
+          .filter({ hasText: new RegExp(`${long}|${other}`) })
+          .first(),
+      ).toBeVisible();
+      await namesFit(page, 'the inbox');
+      await page.keyboard.press('Escape');
+      await expect(inbox).toHaveCount(0);
+      // The drawer it was opened from closes with a tap beside it.
+      await page.locator('.sidebar-scrim').tap({ position: { x: 310, y: 400 } });
+      await expect(page.locator('.sidebar-scrim')).toBeHidden();
+      // A result applied is checked first: the card's head names whose; then the member asked to fix it.
+      acceptNextDialog(page);
+      await replies(page, long).getByRole('button', { name: 'Apply to folder' }).tap();
+      const checks = page.locator('.checks-card').last();
+      await expect(checks).toContainText(`Checked before applying: the folder with @${long}'s result in it`, { timeout: TURN_MS });
+      await expect(checks.locator('.plan-head .checks-status')).toHaveText('Failed');
+      await namesFit(page, 'the check before applying');
+      await checks.getByRole('combobox', { name: 'Ask a member to fix it' }).selectOption({ label: `Ask @${long} to fix it` });
+      await expect(checks).toContainText(`@${long} was asked to fix it`);
+      await namesFit(page, "the checks card's note");
+
+      // One member answers: the line over the box names it, and so does Ask @X instead once the whole team is
+      // asked; a message sent to it alone says who answered it.
+      const alone = await openTeamChat(page, relay, [{ name: long, provider: 'claude' }], { permission: 'edit' }, 'Alone');
+      await relay.api(`/api/conversations/${alone}/messages`, { body: { text: 'Hi', attachments: [] } });
+      const route = page.locator('.composer-context .follow-up-route');
+      await expect(route).toContainText(`@${long} answers next`, { timeout: TURN_MS });
+      await route.getByRole('button', { name: 'Ask the whole team' }).tap();
+      await expect(route.locator('.route-choice')).toHaveText(`Ask @${long} instead`);
+      await namesFit(page, 'Ask @X instead');
+      await route.locator('.route-choice').tap();
+      await composer(page).fill('And then?');
+      await page.getByRole('button', { name: 'Send', exact: true }).tap();
+      await expect(page.locator('.msg-user .queued-tag')).toHaveText(`Answered by @${long}`, { timeout: TURN_MS });
+      await namesFit(page, "the tag under the user's message");
+      await expect(page.locator('.msg-user .queued-tag')).toHaveCSS('border-radius', '11px');
+      // An app it made that cannot run in a preview: Ask @X to fix it.
+      await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0, { timeout: TURN_MS });
+      await relay.api(`/api/conversations/${alone}/messages`, {
+        body: { text: 'Make a snake game e2e:write=snake/main.py', attachments: [] },
+      });
+      const fix = page
+        .getByRole('region', { name: "The app can't be previewed yet" })
+        .getByRole('button', { name: `Ask @${long} to fix it` });
+      await expect(fix).toBeVisible({ timeout: TURN_MS });
+      await namesFit(page, 'the preview card');
+      await expect(fix).toHaveCSS('border-radius', '19px');
+    });
   });
 
   for (const lang of ['en', 'zh-TW'] as const)
