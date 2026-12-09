@@ -195,13 +195,14 @@ def may_write_project_goal(writer: GoalWriter) -> Bool:
 
 # A project chat's member may read the project's folder below full access without asking (`projectReadDirs()`) only
 # once its run is told what to keep from it (`is_protected`: its secret files, git folders, the other chats' worktrees,
-# whose deny rules win), and never while that keeps the folder itself whole. It never writes there
-# (`project_writes_in_root`).
-def project_folder_readable(has_root: Bool, is_protected: Bool, kept_whole: Bool) -> Bool:
-  match has_root is_protected kept_whole:
-    case True{} True{} False{}:
+# whose deny rules win), never where those rules hold only as spelled (`spelled_only`: in WSL, a folder on a Windows
+# drive, where `.ENV` is the `.env` a rule names), and never while they keep the folder itself whole. It never writes
+# there (`project_writes_in_root`).
+def project_folder_readable(has_root: Bool, is_protected: Bool, spelled_only: Bool, kept_whole: Bool) -> Bool:
+  match has_root is_protected spelled_only kept_whole:
+    case True{} True{} False{} False{}:
       True{}
-    case _ _ _:
+    case _ _ _ _:
       False{}
 
 def can_change_project_cwd(in_project_folder: Bool, cwd_changed: Bool, has_extra_cwds: Bool) -> Bool:

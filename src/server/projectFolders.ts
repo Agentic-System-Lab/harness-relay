@@ -19,6 +19,7 @@ import {
   type Dirent,
 } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
+import { onWindowsDrive, wslDrives } from './executable';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import type { FileChange } from '../shared/types';
@@ -263,14 +264,16 @@ export interface SecretScan extends TreeScan {
 
 /**
  * How a folder is walked for secrets: a name that says it holds them is named (a folder whole, still gone into for
- * its `.env` files, whose values are blanked); `.git` and the folders of packages and builds are passed by, but in an
- * old chat's checkout (`legacy`), whose snapshots could also hold tracked files there, protected whole; every other
- * folder is read, at any depth.
+ * its `.env` files, whose values are blanked); the folders of packages and builds are passed by, but in an old chat's
+ * checkout (`legacy`), whose snapshots could also hold tracked files there, protected whole; every other folder is
+ * read, at any depth. The walked folder's own `.git` is passed by (`projectGitPaths()` keeps it, and where it leads,
+ * from the runs); a `.git` deeper down (a repository inside it, a submodule's link) is named, never gone into: its
+ * `config` can hold a remote's address with a token in it.
  */
-function judgeSecrets(legacy: boolean, envFiles: string[]): ScanJudge {
+function judgeSecrets(root: string, legacy: boolean, envFiles: string[]): ScanJudge {
   return (e, path) => {
     const dir = e.isDirectory();
-    if (dir && e.name.toLowerCase() === '.git') return 'pass';
+    if (e.name.toLowerCase() === '.git') return dirname(path) === root ? 'pass' : 'name';
     if (secretFile(e.name)) {
       if (e.isFile() && ENV_NAME.test(e.name)) envFiles.push(path);
       return dir && !SKIPPED_DIRS.has(e.name) ? 'name-enter' : 'name';
@@ -297,7 +300,7 @@ export function secretScan(root: string, legacy = false): Promise<SecretScan> {
   const running = scanning.get(key);
   if (running) return running;
   const envFiles: string[] = [];
-  const done = scanTree(at, judgeSecrets(legacy, envFiles))
+  const done = scanTree(at, judgeSecrets(at, legacy, envFiles))
     .then((scan) => ({ ...scan, envFiles }))
     .finally(() => scanning.delete(key));
   scanning.set(key, done);
@@ -315,10 +318,17 @@ export function secretScanPaths(scan: TreeScan): string[] {
  * to keep from it (`denied`, `projectDenials()`: its secret files, its git folders, the other chats' worktrees), whose
  * deny rules win over it, and never while they keep the folder itself whole, which an allow rule would contradict.
  * Without them (full access, which needs none, or Windows, where Claude Code has no sandbox to deny anything) none.
+ * Nor in WSL for a folder on a Windows drive (`mounts`), where a sandbox's rules hold only as spelled: `.ENV` there is
+ * the `.env` a rule keeps from the run, so the folder stays one the run asks about.
  */
-export function projectReadDirs(root: string | undefined, denied: readonly string[] | undefined): string[] {
+export function projectReadDirs(
+  root: string | undefined,
+  denied: readonly string[] | undefined,
+  mounts: readonly string[] = wslDrives(),
+): string[] {
   if (!root || !denied) return [];
   const folder = resolve(root);
+  if (onWindowsDrive(folder, mounts)) return [];
   const key = foldCase(folder);
   const holdsIt = (path: string) => {
     const dir = foldCase(resolve(path));
@@ -333,7 +343,7 @@ export function projectReadDirs(root: string | undefined, denied: readonly strin
  */
 export function secretFilesIn(root: string, legacy = false): string[] {
   const at = resolve(root);
-  return coverPaths(at, secretScanPaths(scanTreeSync(at, judgeSecrets(legacy, []))), protectedPathsMax().secrets).paths;
+  return coverPaths(at, secretScanPaths(scanTreeSync(at, judgeSecrets(at, legacy, []))), protectedPathsMax().secrets).paths;
 }
 
 /**

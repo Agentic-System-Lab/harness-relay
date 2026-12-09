@@ -166,6 +166,17 @@ describe('a project’s folder', () => {
     expect(secretFilesIn(root).sort()).toEqual([join(root, '.env'), join(root, 'src', 'server.pem')].sort());
   });
 
+  it('names a repository’s .git deeper in the root, never going into it, and passes the root’s own', () => {
+    mkdirSync(join(root, '.git'), { recursive: true });
+    // A repository cloned inside the project, its remote's address holding a token; a submodule's link file.
+    mkdirSync(join(root, 'vendor', 'lib', '.git'), { recursive: true });
+    writeFileSync(join(root, 'vendor', 'lib', '.git', 'config'), '[remote "origin"]\n\turl = https://x:token@example.com/r\n');
+    writeFileSync(join(root, 'vendor', 'lib', '.git', 'secrets.txt'), '');
+    mkdirSync(join(root, 'mods', 'ui'), { recursive: true });
+    writeFileSync(join(root, 'mods', 'ui', '.git'), 'gitdir: ../../.git/modules/ui\n');
+    expect(secretFilesIn(root).sort()).toEqual([join(root, 'mods', 'ui', '.git'), join(root, 'vendor', 'lib', '.git')].sort());
+  });
+
   it(
     'finds them at any depth and past any number of entries, none a rule would read as a pattern, and in one walk for callers at once',
     async () => {
@@ -279,6 +290,18 @@ describe('the project’s folder to read', () => {
       expect(projectReadDirs(root, [root.toUpperCase()])).toEqual([]);
     }
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'is never read without asking on a Windows drive in WSL, whose rules hold only as spelled',
+    () => {
+      const denied = ['/mnt/c/Users/me/game/.env'];
+      expect(projectReadDirs('/mnt/c/Users/me/game', denied, ['/mnt/c', '/mnt/d'])).toEqual([]);
+      expect(projectReadDirs('/mnt/d', [], ['/mnt/c', '/mnt/d'])).toEqual([]);
+      // Linux's own folders, and a folder whose name only starts like a drive, are read.
+      expect(projectReadDirs('/home/me/game', ['/home/me/game/.env'], ['/mnt/c'])).toEqual(['/home/me/game']);
+      expect(projectReadDirs('/mnt/cache/game', [], ['/mnt/c'])).toEqual(['/mnt/cache/game']);
+    },
+  );
 });
 
 describe('names', () => {

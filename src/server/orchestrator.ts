@@ -3365,6 +3365,7 @@ export class Orchestrator {
     req: ApprovalRequest,
     dirs: string[],
     msg: ChatMessage,
+    readRoot?: string,
   ): { first: ApprovalReview; verdict: Promise<ApprovalReview>; stop: () => void } | undefined {
     if (nothingToReview(req)) return undefined;
     const settled = (first: ApprovalReview) => ({ first, verdict: Promise.resolve(first), stop: () => {} });
@@ -3375,7 +3376,7 @@ export class Orchestrator {
     if (known !== undefined) return settled({ status: 'approved', ...(known ? { reason: known } : {}) });
     const stop = new AbortController();
     const signal = AbortSignal.any([run.abort.signal, stop.signal]);
-    const verdict = this.reviewApproval(conv, agent, req, dirs, signal, msg).then((v): ApprovalReview => {
+    const verdict = this.reviewApproval(conv, agent, req, dirs, signal, msg, readRoot).then((v): ApprovalReview => {
       if ('failed' in v) return { status: 'failed', reason: v.failed };
       if (v.approve && key !== undefined) (run.reviewed ??= new Map()).set(key, v.reason);
       return { status: v.approve ? 'approved' : 'flagged', ...(v.reason ? { reason: v.reason } : {}) };
@@ -3434,10 +3435,13 @@ export class Orchestrator {
     dirs: string[],
     signal: AbortSignal,
     msg: ChatMessage,
+    readRoot?: string,
   ): Promise<ApprovalVerdict | { failed: string }> {
     const timeout = AbortSignal.timeout(APPROVAL_REVIEW_LIMITS.timeoutMs);
     const both = AbortSignal.any([signal, timeout]);
-    // The project the chat is in: its goal is the user's own words, for every chat of it (the lead's openings too).
+    // The project the chat is in: its goal is the user's own words, for every chat of it (the lead's openings too). Its
+    // folder is named only when the turn's run was given it to read (`readRoot`): not on Windows, nor where it was kept
+    // whole, nor on a drive whose rules hold only as spelled.
     const group = this.store.taskGroupOf(conv.id);
     const input = {
       request: req,
@@ -3445,7 +3449,7 @@ export class Orchestrator {
       agent: { name: agent.name, provider: agent.provider },
       permission: conv.settings.permission,
       cwds: dirs,
-      ...(group ? { project: { name: group.name, goal: group.task.goal, ...(group.task.root ? { root: group.task.root } : {}) } } : {}),
+      ...(group ? { project: { name: group.name, goal: group.task.goal, ...(readRoot ? { root: readRoot } : {}) } } : {}),
     };
     // Fast fail-closed triage runs before taking a slow CLI review slot so ~30ms decisions never queue behind CLI turns.
     const fastVerdict = await decideApproval(this.settings.decisionModel(), input, both, undefined, (trace) =>
@@ -9421,6 +9425,8 @@ export class Orchestrator {
     const waiting = new Set<string>();
     /** The turn's cleanup has started: a request that comes now is refused without asking. */
     let turnOver = false;
+    /** The project's folder, when this attempt's run was given it to read (`projectReadDirs()`): the review is told so. */
+    let readRoot: string | undefined;
     /** The session was rolled back to the one before this turn (a fresh retry failed too). */
     let keptOldSession = false;
     /** Messages the user sent into this attempt's running turn (steering): seen once the turn ends well. */
@@ -9523,7 +9529,8 @@ export class Orchestrator {
               this.store.saveMessage(conv.id, msg, true);
               return busy ? { allow: false, note: busy } : { allow: true };
             }
-            const review = conv.settings.approvals === 'auto' ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg) : undefined;
+            const review =
+              conv.settings.approvals === 'auto' ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot) : undefined;
             if (review) part.review = review.first;
             const reviewing = part.review?.status === 'reviewing';
             if (run.refuseApprovals && !reviewing && part.review?.status !== 'approved') {
@@ -9803,6 +9810,10 @@ export class Orchestrator {
       const denial =
         conv.settings.permission === 'full' || process.platform === 'win32' ? undefined : await this.projectDenials(conv, literal);
       const denied = denial?.paths ?? [];
+      // The project's folder, read as part of the project (never written: the team works in its worktree), where the
+      // run's sandbox keeps its secret files from it whatever their spelling. The review is told only then.
+      const projectRead = projectReadDirs(this.store.taskGroupOf(conv.id)?.task.root, denial?.paths);
+      readRoot = projectRead[0];
       // A folder kept from the run whole in place of what it holds (not looked through, or holding secret files no
       // sandbox can be told one by one): the user is told which and why, once while it stays so.
       const secretsWhole = denial?.whole.paths ?? [];
@@ -9964,12 +9975,7 @@ export class Orchestrator {
           images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
           attachmentsDir: files.length ? attachmentsDir(conv.id) : undefined,
           mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
-          // The project's folder too, read as part of the project (never written: the team works in its worktree).
-          readDirs: [
-            ...tools.skills.map((s) => s.dir),
-            ...(inputs ? [inputs.cwd] : []),
-            ...projectReadDirs(this.store.taskGroupOf(conv.id)?.task.root, denial?.paths),
-          ],
+          readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
           ...(denied.length || inputs
             ? {
                 protectedPaths: [

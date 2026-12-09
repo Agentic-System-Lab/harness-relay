@@ -642,6 +642,26 @@ describe('a project’s folder in team runs', () => {
     await expect(withLang('en', () => orchestrator.applyAgentWork(rules.id, TEAM_WORKTREE))).rejects.toMatchObject({ status: 409 });
   });
 
+  it('tells a read-only chat in the project’s folder that it reads there, with no worktree of its own to read', async () => {
+    const g = taskGroup();
+    const root = join(project, 'read-game');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'README.md'), 'game\n');
+    store.setTaskRoot(g, await projectRoot(root));
+    const conv = conversation({ mode: 'relay', permission: 'read-only' });
+    store.moveToGroup(conv.id, g);
+    expect(await orchestrator.giveProjectFolder(conv.id, root)).toBe(true);
+    await orchestrator.send(conv.id, '@Alice read the rules');
+    await finish(conv.id);
+    const turn = calls.find((c) => c.cwd === root && c.name === 'Alice')!;
+    // It reads the project's folder itself: no team worktree is made for a team that only reads.
+    expect(turn.cwd).toBe(root);
+    expect(teamWorktree(conv.id, root)).toBeUndefined();
+    expect(turn.prompt).toContain(`Files: the project's folder is "${root}"; you may read it, but never write in it.`);
+    expect(turn.prompt).toContain("It is this chat's working directory, which this chat's team may only read");
+    expect(turn.prompt).not.toContain('in your worktree');
+  });
+
   it.skipIf(process.platform === 'win32')(
     'keeps every secret file of the project from a run, at any depth, and what it could not look through whole, saying so',
     async () => {

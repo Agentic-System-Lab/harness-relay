@@ -253,13 +253,21 @@ law agent_reply_never_writes_project_goal:
 
 law project_folder_unreadable_unprotected:
   for r: Bool
+  for s: Bool
   for w: Bool
-  {Proj.project_folder_readable(r, False{}, w) == False{} : Bool}
+  {Proj.project_folder_readable(r, False{}, s, w) == False{} : Bool}
+
+law project_folder_unreadable_when_spelled_only:
+  for r: Bool
+  for p: Bool
+  for w: Bool
+  {Proj.project_folder_readable(r, p, True{}, w) == False{} : Bool}
 
 law project_folder_unreadable_when_kept_whole:
   for r: Bool
   for p: Bool
-  {Proj.project_folder_readable(r, p, True{}) == False{} : Bool}
+  for s: Bool
+  {Proj.project_folder_readable(r, p, s, True{}) == False{} : Bool}
 
 law project_chat_cwd_fixed:
   for extra: Bool

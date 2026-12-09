@@ -350,26 +350,61 @@ def Laws.lead_never_writes_project_goal():
 def Laws.agent_reply_never_writes_project_goal():
   {==}
 
-def Laws.project_folder_unreadable_unprotected(r, w):
-  match r w:
-    case True{} True{}:
+def Laws.project_folder_unreadable_unprotected(r, s, w):
+  match r s w:
+    case True{} True{} True{}:
       {==}
-    case True{} False{}:
+    case True{} True{} False{}:
       {==}
-    case False{} True{}:
+    case True{} False{} True{}:
       {==}
-    case False{} False{}:
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
       {==}
 
-def Laws.project_folder_unreadable_when_kept_whole(r, p):
-  match r p:
-    case True{} True{}:
+def Laws.project_folder_unreadable_when_spelled_only(r, p, w):
+  match r p w:
+    case True{} True{} True{}:
       {==}
-    case True{} False{}:
+    case True{} True{} False{}:
       {==}
-    case False{} True{}:
+    case True{} False{} True{}:
       {==}
-    case False{} False{}:
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.project_folder_unreadable_when_kept_whole(r, p, s):
+  match r p s:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
       {==}
 
 def Laws.project_chat_cwd_fixed(extra):

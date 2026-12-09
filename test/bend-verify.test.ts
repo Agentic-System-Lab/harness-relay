@@ -673,13 +673,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   it('reads a project’s folder only where its run is told what to keep from it, and only the user writes its goal', async () => {
     const model = await load('projects');
     const root = join(tmpdir(), 'relay-bend-read', 'game');
+    // A Windows drive in WSL, where a sandbox's rules hold only as spelled: the root's own folder stands for one.
+    const drive = dirname(root);
     for (const hasRoot of [false, true]) {
       for (const told of [false, true]) {
-        for (const whole of [false, true]) {
-          const denied = told ? [join(root, '.env'), join(root, '.git'), ...(whole ? [root] : [])] : undefined;
-          expect(projectReadDirs(hasRoot ? root : undefined, denied).length > 0, JSON.stringify({ hasRoot, told, whole })).toBe(
-            model.project_folder_readable!(hasRoot, told, whole),
-          );
+        for (const spelled of [false, true]) {
+          for (const whole of [false, true]) {
+            const denied = told ? [join(root, '.env'), join(root, '.git'), ...(whole ? [root] : [])] : undefined;
+            const mounts = spelled ? [drive] : [];
+            expect(
+              projectReadDirs(hasRoot ? root : undefined, denied, mounts).length > 0,
+              JSON.stringify({ hasRoot, told, spelled, whole }),
+            ).toBe(model.project_folder_readable!(hasRoot, told, spelled, whole));
+          }
         }
       }
     }
@@ -721,21 +727,50 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
         e.isDirectory() ? sources(join(dir, e.name)) : e.name.endsWith('.ts') ? [join(dir, e.name)] : [],
       );
-    const writers: string[] = [];
+    const name = (file: string) => relative(process.cwd(), file).split(sep).join('/');
+    // The method of the store a line is in: the nearest method's head above it.
+    const methodOf = (lines: string[], i: number) =>
+      lines
+        .slice(0, i + 1)
+        .reverse()
+        .map((l) => /^ {2}(?:(?:private|public|async|static) )*([A-Za-z]\w*)(?:<[^>]*>)?\(/.exec(l)?.[1])
+        .find(Boolean);
+    // The route a line is in: between an `app.<verb>(` and the `});` that closes it, at the same depth.
+    const routeOf = (lines: string[], i: number) => {
+      for (let j = i; j >= 0; j--) {
+        const head = /^(\s*)app\.(?:get|put|post|patch|delete)\(([^,]+),/.exec(lines[j]!);
+        if (!head) continue;
+        const close = lines.findIndex((l, k) => k > j && l === `${head[1]}});`);
+        return close > i ? `app.${/app\.(\w+)/.exec(lines[j]!)![1]}(${head[2]})` : 'outside a route';
+      }
+      return 'outside a route';
+    };
+    const columns: string[] = [];
+    // Who calls them in the server (the page's own `api.setTaskGroup` reaches that route alone).
+    const callers: string[] = [];
     for (const file of sources(join(process.cwd(), 'src'))) {
       const lines = readFileSync(file, 'utf8').split('\n');
       lines.forEach((line, i) => {
-        if (!/\.setTaskGroup\(|\.setTaskGoal\(|task_goal\s*=/.test(line)) return;
-        // The store's own definitions write it for whoever calls them.
-        if (file.endsWith(join('server', 'store.ts'))) return;
-        const route = lines
-          .slice(0, i)
-          .reverse()
-          .find((l) => /app\.(get|put|post|patch|delete)\(/.test(l));
-        writers.push(`${relative(process.cwd(), file).split(sep).join('/')} ${route?.trim().split(',')[0] ?? ''}`);
+        if (line.includes('task_goal')) {
+          // The column itself: only the migrations name it, and the store's two methods that write it; the store
+          // reads it, in these shapes only. Any other mention (a write elsewhere, SQL made at runtime) is listed.
+          if (name(file) === 'src/server/db.ts') return;
+          const read = /^\s*task_goal: string \| null;$|g\.task_goal,|\b(?:r|group)\.task_goal\b/.test(line);
+          const write = /task_goal\s*=/.test(line);
+          if (name(file) === 'src/server/store.ts' && read && !write) return;
+          columns.push(`${name(file)} ${write ? methodOf(lines, i) : `line ${i + 1}`}`);
+        }
+        if (
+          /\.setTaskGroup\(|\.setTaskGoal\(|\bsetTask(?:Group|Goal)\b(?!\()/.test(line) &&
+          name(file).startsWith('src/server/') &&
+          name(file) !== 'src/server/store.ts'
+        ) {
+          callers.push(`${name(file)} ${name(file) === 'src/server/app.ts' ? routeOf(lines, i) : `line ${i + 1}`}`);
+        }
       });
     }
-    expect(writers).toEqual(["src/server/app.ts app.put('/api/groups/:id/task'"]);
+    expect(columns.sort()).toEqual(['src/server/store.ts setTaskGoal', 'src/server/store.ts setTaskGroup']);
+    expect(callers).toEqual(["src/server/app.ts app.put('/api/groups/:id/task')"]);
     expect(model.may_write_project_goal!({ $: 'GoalByUser' })).toBe(true);
     expect(model.may_write_project_goal!({ $: 'GoalByLead' })).toBe(false);
   });
