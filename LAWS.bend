@@ -304,8 +304,9 @@ law broadcast_never_wakes:
   for p: Bool
   for q: Bool
   for s: Bool
+  for h: Bool
   for t: Bool
-  {Proj.can_wake_thread(Proj.ToAllThreads{}, by_user, w, r, p, q, s, t) == False{} : Bool}
+  {Proj.can_wake_thread(Proj.ToAllThreads{}, by_user, w, r, p, q, s, h, t) == False{} : Bool}
 
 law pending_user_request_survives_history_pruning:
   for within: Bool
@@ -322,15 +323,18 @@ law user_address_never_wakes_a_thread:
   for p: Bool
   for q: Bool
   for s: Bool
+  for h: Bool
   for t: Bool
-  {Proj.can_wake_thread(Proj.ToProjectUser{}, by_user, w, r, p, q, s, t) == False{} : Bool}
+  {Proj.can_wake_thread(Proj.ToProjectUser{}, by_user, w, r, p, q, s, h, t) == False{} : Bool}
 
 law consumed_user_wake_cannot_bypass_the_cap:
   {Proj.fresh_user_wake(True{}, True{}) == False{} : Bool}
 
+# Also a task Relay handed back to the user at one of its limits (`h`): the user's own request is their say.
 law fresh_user_message_wakes_an_idle_task_at_any_count:
   for w: Nat
-  {Proj.can_wake_thread(Proj.ToThread{}, Proj.fresh_user_wake(True{}, False{}), w, False{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+  for h: Bool
+  {Proj.can_wake_thread(Proj.ToThread{}, Proj.fresh_user_wake(True{}, False{}), w, False{}, False{}, False{}, False{}, h, True{}) == True{} : Bool}
 
 law agent_wake_bounded_at_three:
   for extra: Nat
@@ -338,8 +342,20 @@ law agent_wake_bounded_at_three:
   for p: Bool
   for q: Bool
   for s: Bool
+  for h: Bool
   for t: Bool
-  {Proj.can_wake_thread(Proj.ToThread{}, False{}, 3n+extra, r, p, q, s, t) == False{} : Bool}
+  {Proj.can_wake_thread(Proj.ToThread{}, False{}, 3n+extra, r, p, q, s, h, t) == False{} : Bool}
+
+# A task Relay handed back to the user at one of its limits waits for them: Relay's own wake never
+# starts it, whatever the count, so no autonomous trigger undoes a hand-back.
+law handed_back_task_never_wakes_by_itself:
+  for w: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for t: Bool
+  {Proj.can_wake_thread(Proj.ToThread{}, False{}, w, r, p, q, s, True{}, t) == False{} : Bool}
 
 law job_wake_never_resets_task_wakes:
   for rest: List<&2, Proj.WakeMsg>
@@ -1205,6 +1221,196 @@ law initial_snapshot_without_need_never_alerts:
   for nr: Bool
   for re: Feat.RunEndKind
   {Feat.alert_transition(True{}, False{}, nr, re) == Feat.AlertNone{} : Feat.AlertKind}
+
+# A chat Relay handed back at one of its limits waits for the user until a message or a reply comes;
+# Relay's other notes (a review, a stop) leave it waiting.
+law hand_back_note_waits_for_the_user:
+  for rest: List<&2, Feat.ChatEntry>
+  {Feat.handed_back(Con{Feat.EntryHandBack{}, rest}) == True{} : Bool}
+
+law message_or_reply_ends_the_hand_back:
+  for rest: List<&2, Feat.ChatEntry>
+  {Feat.handed_back(Con{Feat.EntryMessage{}, rest}) == False{} : Bool}
+
+law relay_note_keeps_the_hand_back:
+  for rest: List<&2, Feat.ChatEntry>
+  {Feat.handed_back(Con{Feat.EntryNote{}, rest}) == Feat.handed_back(rest) : Bool}
+
+law no_hand_back_without_its_note:
+  {Feat.handed_back(Nil{}) == False{} : Bool}
+
+# The hand-back needs the user once no run goes on, and never hides an approval or a team to confirm.
+law idle_hand_back_needs_the_user:
+  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, True{}) == Feat.NeedHandBack{} : Feat.NeedKind}
+
+law hand_back_needs_nothing_while_the_team_works:
+  for a: Bool
+  for b: Bool
+  for h: Bool
+  {Feat.needs_of(False{}, False{}, True{}, a, b, h) == Feat.NeedNone{} : Feat.NeedKind}
+
+law approval_comes_before_a_hand_back:
+  for c: Bool
+  for a: Bool
+  for b: Bool
+  for h: Bool
+  for r: Bool
+  {Feat.needs_of(True{}, c, r, a, b, h) == Feat.NeedApproval{} : Feat.NeedKind}
+
+law question_comes_before_a_hand_back:
+  for b: Bool
+  for h: Bool
+  {Feat.needs_of(False{}, False{}, False{}, True{}, b, h) == Feat.NeedAnswer{} : Feat.NeedKind}
+
+# While Harness Relay has handed the chat back to the user, nothing it sends by itself starts the team: a job's
+# end, an automatic team-check fix, a project's wake by another task's member. The user's own message does.
+law job_end_waits_after_hand_back:
+  {Orch.may_start_while(Perm.OriginJobWake{}, True{}) == False{} : Bool}
+
+law auto_fix_message_waits_after_hand_back:
+  {Orch.may_start_while(Perm.OriginAutoFix{}, True{}) == False{} : Bool}
+
+law agent_wake_waits_after_hand_back:
+  {Orch.may_start_while(Perm.OriginAgentTaskWake{}, True{}) == False{} : Bool}
+
+law user_message_goes_on_after_hand_back:
+  for h: Bool
+  {Orch.may_start_while(Perm.OriginHuman{}, h) == True{} : Bool}
+
+law nothing_waits_without_a_hand_back:
+  for o: Perm.MessageOrigin
+  {Orch.may_start_while(o, False{}) == True{} : Bool}
+
+# The team checks are never sent back by themselves once the chat is handed back, and their fixes running out
+# hands it back once, only at the cap.
+law auto_fix_never_starts_after_hand_back:
+  for on: Bool
+  for s: Chk.CheckStatus
+  for att: Nat
+  for lim: Nat
+  for p: Bool
+  for uw: Bool
+  for st: Bool
+  for un: Bool
+  {Chk.auto_fix_starts(on, s, att, lim, p, uw, st, un, True{}) == False{} : Bool}
+
+law auto_fix_gives_up_once:
+  for on: Bool
+  for s: Chk.CheckStatus
+  for att: Nat
+  for lim: Nat
+  for p: Bool
+  for uw: Bool
+  for st: Bool
+  for un: Bool
+  {Chk.auto_fix_gives_up(on, s, att, lim, p, uw, st, un, True{}) == False{} : Bool}
+
+law auto_fix_never_gives_up_below_the_cap:
+  for on: Bool
+  for s: Chk.CheckStatus
+  for p: Bool
+  for uw: Bool
+  for st: Bool
+  for un: Bool
+  for h: Bool
+  {Chk.auto_fix_gives_up(on, s, 2n, 3n, p, uw, st, un, h) == False{} : Bool}
+
+law auto_fix_never_starts_at_the_cap:
+  for on: Bool
+  for s: Chk.CheckStatus
+  for p: Bool
+  for uw: Bool
+  for st: Bool
+  for un: Bool
+  for h: Bool
+  {Chk.auto_fix_starts(on, s, 20n, 20n, p, uw, st, un, h) == False{} : Bool}
+
+law auto_fix_starts_below_the_cap:
+  {Chk.auto_fix_starts(True{}, Chk.CheckFailed{}, 0n, 1n, False{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law auto_fix_gives_up_at_the_cap:
+  {Chk.auto_fix_gives_up(True{}, Chk.CheckFailed{}, 3n, 3n, False{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
+law error_never_gives_up:
+  for h: Bool
+  for on: Bool
+  for p: Bool
+  for uw: Bool
+  for st: Bool
+  for un: Bool
+  {Chk.auto_fix_gives_up(on, Chk.CheckError{}, 3n, 3n, p, uw, st, un, h) == False{} : Bool}
+
+# A job's end refused while the team worked hands the chat back at the run's end only when the user neither stopped
+# the run nor spoke since, once; Harness Relay stopping keeps it for the run carried on after the restart.
+law pending_hand_back_kept_while_stopping:
+  for s: Bool
+  for h: Bool
+  for w: Nat
+  for l: Nat
+  {Orch.pending_job_hand_back(True{}, s, h, w, l) == Orch.PendingKeep{} : Orch.PendingStep}
+
+law pending_hand_back_dropped_when_the_user_stops:
+  for h: Bool
+  for w: Nat
+  for l: Nat
+  {Orch.pending_job_hand_back(False{}, True{}, h, w, l) == Orch.PendingDrop{} : Orch.PendingStep}
+
+law pending_hand_back_never_twice:
+  for w: Nat
+  for l: Nat
+  {Orch.pending_job_hand_back(False{}, False{}, True{}, w, l) == Orch.PendingDrop{} : Orch.PendingStep}
+
+law pending_hand_back_dropped_once_the_user_spoke:
+  {Orch.pending_job_hand_back(False{}, False{}, False{}, 0n, 10n) == Orch.PendingDrop{} : Orch.PendingStep}
+
+law pending_hand_back_written_at_the_limit:
+  {Orch.pending_job_hand_back(False{}, False{}, False{}, 10n, 10n) == Orch.PendingWrite{} : Orch.PendingStep}
+
+# A project's wakes running out hand the chat back once, only at the cap, never for the user's own message.
+law wake_cap_hands_back_once:
+  for t: Proj.MessageTarget
+  for b: Bool
+  for w: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for team: Bool
+  {Proj.wake_cap_hands_back(t, b, w, r, p, q, s, True{}, team) == False{} : Bool}
+
+law user_message_never_hands_back_at_the_cap:
+  for t: Proj.MessageTarget
+  for w: Nat
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for h: Bool
+  for team: Bool
+  {Proj.wake_cap_hands_back(t, True{}, w, r, p, q, s, h, team) == False{} : Bool}
+
+law no_hand_back_below_the_wake_cap:
+  for t: Proj.MessageTarget
+  for b: Bool
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for h: Bool
+  for team: Bool
+  {Proj.wake_cap_hands_back(t, b, 2n, r, p, q, s, h, team) == False{} : Bool}
+
+law wake_cap_hands_back_an_idle_task:
+  {Proj.wake_cap_hands_back(Proj.ToThread{}, False{}, 3n, False{}, False{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+
+law wake_cap_never_wakes:
+  for r: Bool
+  for p: Bool
+  for q: Bool
+  for s: Bool
+  for h: Bool
+  for team: Bool
+  {Proj.can_wake_thread(Proj.ToThread{}, False{}, 3n, r, p, q, s, h, team) == False{} : Bool}
 
 law publish_requires_confirmation:
   for sess: Bool

@@ -34,10 +34,11 @@ import {
 } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
-import { blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
+import { autoFixStep, blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
-import { alertFor } from '../src/shared/notify';
+import { alertFor, needsOf } from '../src/shared/notify';
+import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
 import { jobWakesInARow } from '../src/server/jobs';
 
 import { checkReorganize } from '../src/server/grouping';
@@ -1334,11 +1335,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['API', 'ToThread'],
     ] as const) {
       for (const byUser of [true, false]) {
-        expect(projMod.can_wake_thread!({ $: tag }, byUser, 0, false, false, false, false, true)).toBe(messageTarget(to) === 'thread');
+        expect(projMod.can_wake_thread!({ $: tag }, byUser, 0, false, false, false, false, false, true)).toBe(
+          messageTarget(to) === 'thread',
+        );
       }
     }
     for (const count of [0, TASK_LIMITS.wakes, TASK_LIMITS.wakes + 1]) {
-      const idle = [false, false, false, false, true];
+      const idle = [false, false, false, false, false, true];
       expect(projMod.can_wake_thread!({ $: 'ToThread' }, true, count, ...idle)).toBe(true);
       expect(projMod.can_wake_thread!({ $: 'ToThread' }, false, count, ...idle)).toBe(count < TASK_LIMITS.wakes);
     }
@@ -1362,6 +1365,165 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(projMod.wakes_in_a_row!(alternatingBend)).toBe(2);
     expect(jobWakesInARow(alternatingTs)).toBe(2);
     expect(autoMod.job_wakes_in_a_row!(alternatingBend)).toBe(2);
+  });
+
+  it('cross-checks a hand-back at a limit: the chat waiting for the user, the needs order, and the real project wake', async () => {
+    const featMod = await load('features');
+    const projMod = await load('projects');
+    const list = (items: { $: string }[]): unknown => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+    const note = (handBack?: 'relay' | 'job-wakes'): ChatMessage => ({
+      id: 'n',
+      author: { kind: 'system' },
+      createdAt: 1,
+      parts: [{ type: 'text', text: 'note', ...(handBack ? { handBack } : {}) }],
+      status: 'done',
+    });
+    const reply: ChatMessage = { ...mkUser(), author: { kind: 'agent', agentId: 'a' } };
+    // Every chat of up to four entries, oldest first: the model reads them newest first.
+    const kinds = ['EntryHandBack', 'EntryNote', 'EntryMessage'] as const;
+    const asMessage = (k: (typeof kinds)[number], i: number) =>
+      k === 'EntryHandBack' ? note(i % 2 ? 'job-wakes' : 'relay') : k === 'EntryNote' ? note() : i % 2 ? reply : mkUser();
+    let chats: (typeof kinds)[number][][] = [[]];
+    for (let len = 0; len <= 4; len++) {
+      for (const chat of chats) {
+        const model = featMod.handed_back!(list([...chat].reverse().map((k) => ({ $: k }))));
+        expect(handedBack(chat.map(asMessage)), chat.join(',')).toBe(model);
+      }
+      chats = chats.flatMap((chat) => kinds.map((k) => [...chat, k]));
+    }
+    // The needs in the order the sidebar, the alerts and a project's For me to handle use them.
+    const NEED: Record<string, string> = {
+      approval: 'NeedApproval',
+      confirm: 'NeedConfirm',
+      answer: 'NeedAnswer',
+      blocked: 'NeedBlocked',
+      handback: 'NeedHandBack',
+    };
+    const bools = [false, true];
+    for (const waiting of bools)
+      for (const confirmTeam of bools)
+        for (const running of bools)
+          for (const asking of bools)
+            for (const blocked of bools)
+              for (const handedBack of bools) {
+                const model = featMod.needs_of!(waiting, confirmTeam, running, asking, blocked, handedBack) as { $: string };
+                const need = needsOf({ waiting, confirmTeam, running, asking, blocked, handedBack });
+                expect(need ? NEED[need] : 'NeedNone').toBe(model.$);
+              }
+
+    // What may start the team while the chat is handed back: by each message's origin, as the gates read it.
+    const orchMod = await load('orchestrator');
+    for (const [tag, extra] of originCases) {
+      expect(orchMod.goes_on_after_hand_back!({ $: tag }), tag).toBe(!relayMade(mkUser(extra)));
+      for (const back of bools) expect(orchMod.may_start_while!({ $: tag }, back)).toBe(!back || !relayMade(mkUser(extra)));
+    }
+    // The end of a run with team checks to fix (`autoFixStep()`): sent back, or handed back once the fixes ran out, at
+    // the live limit.
+    const chkMod = await load('checks');
+    for (const limit of [1, 2, 3, 4])
+      for (const status of ['CheckFailed', 'CheckError', 'CheckPassed', 'CheckNA', 'CheckNotRun'])
+        for (let attempts = 0; attempts <= 5; attempts++)
+          for (const on of bools)
+            for (const paused of bools)
+              for (const userWaits of bools)
+                for (const stopped of bools)
+                  for (const unattended of bools)
+                    for (const back of bools) {
+                      const step = autoFixStep({
+                        on,
+                        needsFix: status === 'CheckFailed',
+                        userWaits,
+                        paused,
+                        stopped,
+                        unattended,
+                        handedBack: back,
+                        attempts,
+                        limit,
+                      });
+                      const args = [on, { $: status }, attempts, limit, paused, userWaits, stopped, unattended, back] as const;
+                      expect(chkMod.auto_fix_starts!(...args)).toBe(step === 'fix');
+                      expect(chkMod.auto_fix_gives_up!(...args)).toBe(step === 'give-up');
+                    }
+    // A job's end refused while the team worked, at that run's end (`pendingJobHandBack()`).
+    const steps = { write: 'PendingWrite', keep: 'PendingKeep', drop: 'PendingDrop' } as const;
+    for (const closing of bools)
+      for (const stopped of bools)
+        for (const back of bools)
+          for (let wakes = 0; wakes <= 5; wakes++)
+            for (const limit of [1, 2, 3, 4]) {
+              const step = pendingJobHandBack({ closing, stopped, handedBack: back, wakes, limit });
+              expect((orchMod.pending_job_hand_back!(closing, stopped, back, wakes, limit) as { $: string }).$).toBe(steps[step]);
+            }
+
+    // The real project wake: Relay's own wake never starts a chat handed back; the user's own request from the board does.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      // The production guard runs against the real store. Stop at the point where it would launch a team.
+      const start = vi.spyOn(orchestrator as unknown as { start: () => Promise<void> }, 'start').mockResolvedValue(undefined);
+      store.createGroup({ id: 'project', name: 'Release' });
+      store.setTaskGroup('project', true);
+      for (const handed of bools) {
+        for (const byUser of bools) {
+          for (let wakes = 0; wakes <= 4; wakes++) {
+            const id = `task-${handed}-${byUser}-${wakes}`;
+            const to = { threadId: id, title: id };
+            // Relay's own wakes in a row since the user's message, each with its reply; then, maybe, the hand-back.
+            const woken = Array.from({ length: wakes }, (_, i) => [
+              mkUser({ id: `${id}-wake-${i}`, taskWake: { attempt: i + 1, of: 3 } }),
+              { ...reply, id: `${id}-reply-${i}` },
+            ]).flat();
+            store.create({
+              id,
+              title: id,
+              createdAt: 1,
+              updatedAt: 1,
+              agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+              messages: [
+                mkUser({ id: `${id}-user` }),
+                { ...reply, id: `${id}-reply` },
+                ...woken,
+                ...(handed
+                  ? [
+                      { ...note('relay'), id: `${id}-back` },
+                      { ...note(), id: `${id}-note` },
+                    ]
+                  : []),
+              ],
+              agentState: {},
+              worktrees: {},
+              settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmpdir() },
+            });
+            store.moveToGroup(id, 'project');
+            store.addTaskMessage(
+              'project',
+              byUser ? { to, text: 'Go on' } : { from: { threadId: 'w', title: 'Writer', name: 'Writer' }, to, text: 'Ready' },
+            );
+            const conv = store.get(id)!;
+            expect(handedBack(conv.messages)).toBe(handed);
+            expect(wakesInARow(conv.messages)).toBe(wakes);
+            const args = [{ $: 'ToThread' }, byUser, wakes, false, false, false, false, handed, true] as const;
+            const allowed = projMod.can_wake_thread!(...args);
+            const capped = projMod.wake_cap_hands_back!(...args);
+            const before = conv.messages.length;
+            start.mockClear();
+            expect(orchestrator.wakeThread(id), `${handed} ${byUser} ${wakes}`).toBe(allowed);
+            expect(start).toHaveBeenCalledTimes(allowed ? 1 : 0);
+            // Past the wakes in a row, Relay hands the chat back instead: one note, and no second one when asked again.
+            expect(conv.messages.slice(before).map((m) => handBackOf(m))).toEqual(capped ? ['task-wakes'] : []);
+            if (capped) {
+              expect(orchestrator.wakeThread(id)).toBe(false);
+              expect(conv.messages.length).toBe(before + 1);
+            }
+            expect(allowed).toBe(byUser || (!handed && wakes < 3));
+            expect(capped).toBe(!byUser && !handed && wakes >= 3);
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
   });
 
   it('never queues an automation message sent with skills', async () => {
@@ -1431,10 +1593,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(fallback.approvals.$).toBe('Deny');
     expect((featMod.alert_transition!(false, false, true, { $: 'EndStopped' }) as { $: string }).$).toBe('AlertNone');
     for (const asking of [true, false]) {
-      const actual = alertFor(undefined, { running: false, asking });
-      expect((featMod.alert_transition!(true, asking, false, { $: 'EndNone' }) as { $: string }).$).toBe(
-        actual === 'answer' ? 'AlertNeed' : 'AlertNone',
-      );
+      for (const handedBack of [true, false]) {
+        // A need the first list already shows: a question, or a chat Relay handed back at one of its limits.
+        const actual = alertFor(undefined, { running: false, asking, handedBack });
+        const need = featMod.needs_of!(false, false, false, asking, false, handedBack) as { $: string };
+        expect((featMod.alert_transition!(true, need.$ !== 'NeedNone', false, { $: 'EndNone' }) as { $: string }).$).toBe(
+          actual === 'answer' || actual === 'handback' ? 'AlertNeed' : 'AlertNone',
+        );
+      }
     }
     expect(featMod.can_publish_app!(false, true, true)).toBe(false);
   });

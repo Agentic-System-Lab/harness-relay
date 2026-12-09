@@ -81,6 +81,61 @@ def alert_transition(
     case _ _ _ _:
       AlertNone{}
 
+# Harness Relay handing a chat back to the user at one of its limits (`handBackNote()` in
+# src/shared/handBack.ts): the relay's handoffs ran out, jobs or a project's other tasks woke the team too
+# often in a row, or the team checks' automatic fixes ran out. A note the user settled another way (checks
+# skipped, or passing when checked again) is an ordinary note again.
+# A chat's messages, newest first: Relay's note that hands the chat back, another note of Relay's
+# (the lead agent's review, a stop, a skipped time), or anything else (a message of the user's, an
+# automation's, a job's or a project's; an agent reply).
+type ChatEntry is Data:
+  EntryHandBack{}
+  EntryNote{}
+  EntryMessage{}
+
+# The chat waits for the user: the hand-back note came after every message and reply. Relay's other
+# notes leave it waiting; whatever continues the chat ends it.
+def handed_back(msgs_rev: List<&2, ChatEntry>) -> Bool:
+  match msgs_rev:
+    case Nil{}:
+      False{}
+    case Con{EntryHandBack{}, _}:
+      True{}
+    case Con{EntryNote{}, rest}:
+      handed_back(rest)
+    case Con{EntryMessage{}, _}:
+      False{}
+
+# What a chat needs from the user now, the most urgent first (`needsOf()` in src/shared/notify.ts):
+# an approval and a team to confirm whatever else; a question, a goal held up and a hand-back only
+# while no run goes on.
+type NeedKind is Data:
+  NeedNone{}
+  NeedApproval{}
+  NeedConfirm{}
+  NeedAnswer{}
+  NeedBlocked{}
+  NeedHandBack{}
+
+def needs_of(waiting: Bool, confirm: Bool, running: Bool, asking: Bool, blocked: Bool, handed_back: Bool) -> NeedKind:
+  match waiting confirm running:
+    case True{} _ _:
+      NeedApproval{}
+    case False{} True{} _:
+      NeedConfirm{}
+    case False{} False{} True{}:
+      NeedNone{}
+    case False{} False{} False{}:
+      match asking blocked handed_back:
+        case True{} _ _:
+          NeedAnswer{}
+        case False{} True{} _:
+          NeedBlocked{}
+        case False{} False{} True{}:
+          NeedHandBack{}
+        case False{} False{} False{}:
+          NeedNone{}
+
 # App publishing gate (`src/server/publish/`).
 def can_publish_app(
   user_confirmed_public: Bool,

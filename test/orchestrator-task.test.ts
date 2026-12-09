@@ -10,6 +10,7 @@ import { agentMessages, calls, conversation, fake, finish, orchestrator, project
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { handBackOf, handedBack } from '../src/shared/handBack';
 import { AgentRunError, runners } from '../src/server/agents';
 import { withLang } from '../src/server/i18n';
 import { decodeAttachments } from '../src/server/attachments';
@@ -322,11 +323,17 @@ describe('a project message sent to a chat by name', () => {
     await finish(a.id);
     expect(wakes(a.id)).toEqual([1, 2, 3].map((attempt) => ({ attempt, of: TASK_LIMITS.wakes })));
     expect(store.taskWaiting(g)).toEqual({ [a.id]: 1 });
+    // The wakes ran out: Relay handed the chat back to the user, once, its message waiting for them.
+    const note = a.messages.at(-1)!;
+    expect(handBackOf(note)).toBe('task-wakes');
+    expect(store.list(() => false).find((c) => c.id === a.id)!.handedBack).toBe(true);
     expect(orchestrator.wakeThread(a.id)).toBe(false);
+    expect(a.messages.filter((m) => handBackOf(m))).toEqual([note]);
     // The user writes: the message is read, and a message by name starts it again from the first.
     fake.during = undefined;
     await orchestrator.send(a.id, 'Go on');
     await finish(a.id);
+    expect(handedBack(a.messages)).toBe(false);
     expect(store.taskWaiting(g)).toEqual({});
     store.addTaskMessage(g, { from: { threadId: b.id, title: 'B', name: 'Alice' }, to: { threadId: a.id, title: 'A' }, text: 'Again' });
     expect(orchestrator.wakeThread(a.id)).toBe(true);

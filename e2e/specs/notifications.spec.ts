@@ -7,6 +7,7 @@ import {
   finishedReply,
   homePage,
   openTeamChat,
+  replies,
   proposedTeam,
   send,
   settled,
@@ -170,6 +171,45 @@ test.describe('notifications and sound', () => {
     // After the lead agent's design and the start of the member's turn, each seconds on a busy Windows runner.
     await expect.poll(() => bodies(page), { timeout: TURN_MS }).toEqual([expect.stringMatching(/^Claude asked you something\n/)]);
     expect((await recorded(page)).tones).toBe(0);
+  });
+
+  test('a team Relay stopped at the relay limit is a need, not a reply done: a notification saying it is back to the user, the inbox and the sidebar too', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(TURN_MS * 2);
+    const members = [
+      { name: 'Alice', provider: 'claude' as const },
+      { name: 'Bob', provider: 'claude' as const },
+    ];
+    // One handoff is all a run has: Alice hands to Bob, and Relay hands the chat back instead.
+    const id = await openTeamChat(page, relay, members, { mode: 'relay', maxHops: 1 }, 'Launch plan');
+    await recordAlerts(page, { prefs: { ...ON, sound: false }, allowed: true });
+    await setFocused(page, false);
+    await send(page, 'Plan the launch e2e:handoff=Bob');
+    const note = 'Reached the relay limit (1 hand-offs); back to you. Press "Let the team continue" to keep going.';
+    await expect(page.locator('.msg-system').last()).toHaveText(note, { timeout: TURN_MS });
+    await expect
+      .poll(() => bodies(page), { timeout: 15_000 })
+      .toEqual([`The team reached a limit and handed the chat back to you\n${note}`]);
+    // The row says so in the sidebar, as long as the team waits for the user.
+    const row = page.locator('.conv-item').filter({ hasText: 'Launch plan' });
+    await expect(row.locator('.conv-status')).toHaveText('Back to you');
+    await expect(row.locator('.status-dot.handback')).toBeVisible();
+    // The inbox keeps it as a need too (the server reads the states every 1.5 s).
+    await expect
+      .poll(async () => (await relay.api<InboxItem[]>('/api/notifications')).map((i) => [i.conversationId, i.kind, i.text]), {
+        timeout: 15_000,
+      })
+      .toEqual([[id, 'handback', note]]);
+
+    // Let the team continue: the team goes on (the lead first), and the chat no longer waits for the user.
+    await page.getByRole('button', { name: 'Let the team continue' }).click();
+    await expect(replies(page, 'Alice')).toHaveCount(2, { timeout: TURN_MS });
+    await finishedReply(page, 'Alice');
+    await settled(relay, id);
+    await expect(row).not.toContainText('Back to you');
+    await expect(row.locator('.status-dot.handback')).toHaveCount(0);
   });
 
   test('says nothing of the chat the user is looking at, and only plays the sound for another one', async ({ page, relay }) => {

@@ -367,6 +367,8 @@ def fresh_user_wake(sent_by_user: Bool, already_started: Bool) -> Bool:
 
 # by_user is the result of fresh_user_wake for the newest unread named request.
 # is_paused includes an outstanding user decision or a blocked tracked goal.
+# handed_back: Relay stopped the team at one of its limits and handed the chat back to the user
+# (`handedBack()`): only the user's own request starts it then, never Relay's own wake.
 # Agent wakes are capped at 3 in a row (`wakes < 3n`).
 def can_wake_thread(
   target: MessageTarget,
@@ -376,6 +378,7 @@ def can_wake_thread(
   is_paused: Bool,
   has_queue: Bool,
   stopped_last: Bool,
+  handed_back: Bool,
   has_team: Bool
 ) -> Bool:
   match target:
@@ -388,8 +391,34 @@ def can_wake_thread(
         case True{}:
           Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))
         case False{}:
-          Bool.and(Nat.is_lt(wakes, 3n), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team)))))
+          Bool.and(Bool.not(handed_back), Bool.and(Nat.is_lt(wakes, 3n), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))))
 
+
+# Relay's own wakes ran out (`TASK_LIMITS.wakes` in a row without the user): the wake that would have started
+# the chat but for the cap hands it back to the user instead (`wakeThread()`, a note of `handBack: 'task-wakes'`),
+# once: not when it is handed back already, and never for the user's own message from the board.
+def wake_cap_hands_back(
+  target: MessageTarget,
+  by_user: Bool,
+  wakes: Nat,
+  is_running: Bool,
+  is_paused: Bool,
+  has_queue: Bool,
+  stopped_last: Bool,
+  handed_back: Bool,
+  has_team: Bool
+) -> Bool:
+  match target:
+    case ToAllThreads{}:
+      False{}
+    case ToProjectUser{}:
+      False{}
+    case ToThread{}:
+      match by_user:
+        case True{}:
+          False{}
+        case False{}:
+          Bool.and(Bool.not(handed_back), Bool.and(Bool.not(Nat.is_lt(wakes, 3n)), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))))
 
 # The protected parent hides every goal copy from ordinary sandbox profiles. A reader's
 # sibling boundaries instead grant the uniquely numbered node that holds that run's files.

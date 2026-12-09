@@ -160,6 +160,7 @@ export const en: Messages = {
       confirm: 'Confirm the team',
       answer: 'Answer needed',
       blocked: 'Goal held up',
+      handback: 'Back to you',
       running: 'Replying',
       error: 'Error',
       unread: 'New reply',
@@ -934,7 +935,13 @@ export const en: Messages = {
     unshared: 'Has changes not shared yet',
     unsharedShort: 'Unshared changes',
     readNow: 'Process pending messages now',
-    taskDecision: { answer: 'Go to answer', confirm: 'Review team', waiting: 'Review decision', blocked: 'Open blocked task' },
+    taskDecision: {
+      answer: 'Go to answer',
+      confirm: 'Review team',
+      waiting: 'Review decision',
+      blocked: 'Open blocked task',
+      handback: 'Pick it up',
+    },
     decideIn: (action: string, task: string) => `${action}: ${task}`,
     wakeTag: (attempt, of) => `Relay, for project messages ${attempt}/${of}`,
     wakeTagTitle: 'Sent by Relay itself because another task of the project messaged this one. After a few in a row, it waits for you.',
@@ -2877,7 +2884,7 @@ export const en: Messages = {
 
   notifications: {
     title: 'Notifications and sound',
-    hint: 'Tells you when a member finishes replying or needs you (an approval, a team to confirm, a question), as the sidebar marks it. These settings are for this browser only: set them on each computer and phone.',
+    hint: 'Tells you when a member finishes replying or needs you (an approval, a team to confirm, a question, a team back to you at a limit), as the sidebar marks it. These settings are for this browser only: set them on each computer and phone.',
     notify: 'Show notifications',
     notifyPush:
       "This browser gets push notifications too: you are told also with no Harness Relay page open, or the phone locked, as long as the computer running it is on and online. They come through the browser's push service (Google's, Apple's, Mozilla's or Microsoft's), encrypted so that only this browser can read them.",
@@ -2888,7 +2895,7 @@ export const en: Messages = {
       "Played while the page is open: two notes when a reply is done, three when you are needed. A push notification on a locked phone makes the system's notification sound.",
     when: 'Tell me when',
     done: 'A reply is done (or ended with an error)',
-    needs: 'I am needed: an approval, a team to confirm, a question',
+    needs: 'I am needed: an approval, a team to confirm, a question, a team back to me at a limit',
     test: 'Send a test notification',
     testSent:
       "Test notification sent: it may take a moment to arrive. If it never does, check that the browser and the system allow this site's notifications.",
@@ -2910,6 +2917,7 @@ export const en: Messages = {
       confirm: () => "The lead member's team is ready for you to confirm",
       answer: (agent) => (agent ? `${agent} asked you something` : 'A member asked you something'),
       blocked: (agent) => (agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you"),
+      handback: () => 'The team reached a limit and handed the chat back to you',
     },
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
@@ -4556,7 +4564,7 @@ export const en: Messages = {
   inbox: {
     open: (unread) => (unread ? `Notifications (${unread} unread)` : 'Notifications'),
     title: 'Notifications',
-    hint: 'Kept here whenever the team finishes a reply, runs into an error, or needs you (an approval, a team to confirm, a question), the same in every signed-in browser. Opening its chat marks it read. The topics the lead member suggests to explore wait here too, unless you turned that off in Settings → Members → Lead member.',
+    hint: 'Kept here whenever the team finishes a reply, runs into an error, or needs you (an approval, a team to confirm, a question, a team back to you at a limit), the same in every signed-in browser. Opening its chat marks it read. The topics the lead member suggests to explore wait here too, unless you turned that off in Settings → Members → Lead member.',
     empty: 'When the team is done, or needs you to decide, it shows up here.',
     unread: (n) => `${n} unread`,
     unreadMark: 'Unread',

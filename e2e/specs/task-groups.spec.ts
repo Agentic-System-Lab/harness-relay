@@ -14,12 +14,14 @@ import {
   newGroup,
   openMenu,
   openTeamChat,
+  replies,
   rowMenu,
   send,
   settled,
   showTaskList,
   sidebarRow,
   submitFirstQuestion,
+  TURN_MS,
 } from '../support/app';
 import type { RelayServer } from '../support/relay';
 
@@ -326,6 +328,39 @@ test.describe('projects', () => {
     await expect(pending).toContainText('Nothing to handle');
     await showTaskList(page);
     await expect(task).not.toContainText('Needs your decision');
+  });
+
+  test('a task Relay stopped at the relay limit is in For me to handle until the user lets the team continue', async ({ page, relay }) => {
+    test.setTimeout(TURN_MS * 2);
+    const members = [
+      { name: 'Alice', provider: 'claude' as const },
+      { name: 'Bob', provider: 'claude' as const },
+    ];
+    const id = await openTeamChat(page, relay, members, { mode: 'relay', maxHops: 1 }, 'Release notes');
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Launch' } });
+    await relay.api(`/api/groups/${project.id}/task`, { method: 'PUT', body: { task: true, goal: 'Prepare the release' } });
+    await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
+    await send(page, 'Draft the notes e2e:handoff=Bob');
+    await expect(page.locator('.msg-system').last()).toContainText('Reached the relay limit (1 hand-offs)', { timeout: TURN_MS });
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    await showTaskList(page);
+    const task = page.locator('.task-thread');
+    await expect(task).toContainText('Back to you');
+    const pending = page.getByRole('region', { name: 'For me to handle' });
+    await expect(pending.locator('.project-pending-head .group-count')).toHaveText('1');
+    const decision = pending.locator('.project-pending-decision');
+    await expect(decision).toContainText('Release notes');
+    await expect(decision).toContainText('Back to you');
+    await pending.getByRole('link', { name: 'Pick it up: Release notes' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${id}$`));
+    await page.getByRole('button', { name: 'Let the team continue' }).click();
+    await expect(replies(page, 'Alice')).toHaveCount(2, { timeout: TURN_MS });
+    await finishedReply(page, 'Alice');
+    // Back on the board, without a reload: it left the list as the chat's status changed.
+    await page.goBack();
+    await expect(pending).toContainText('Nothing to handle');
+    await showTaskList(page);
+    await expect(task).not.toContainText('Back to you');
   });
 
   test('searches retained project messages beyond the board preview and opens a match in context', async ({ page, relay }) => {

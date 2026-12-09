@@ -9050,7 +9050,9 @@ summary + .checks-editor-body {
 
 .status-dot.waiting,
 .status-dot.confirm,
-.status-dot.answer {
+.status-dot.answer,
+.status-dot.blocked,
+.status-dot.handback {
   background: var(--warn);
 }
 
@@ -9079,7 +9081,8 @@ summary + .checks-editor-body {
 .conv-status.waiting,
 .conv-status.confirm,
 .conv-status.answer,
-.conv-status.blocked {
+.conv-status.blocked,
+.conv-status.handback {
   color: var(--warn);
   background: color-mix(in srgb, var(--warn) 14%, transparent);
 }
@@ -9099,7 +9102,9 @@ summary + .checks-editor-body {
 .conv-item:has(> .conv-link .status-dot.unread) .conv-title,
 .conv-item:has(> .conv-link .status-dot.waiting) .conv-title,
 .conv-item:has(> .conv-link .status-dot.confirm) .conv-title,
-.conv-item:has(> .conv-link .status-dot.answer) .conv-title {
+.conv-item:has(> .conv-link .status-dot.answer) .conv-title,
+.conv-item:has(> .conv-link .status-dot.blocked) .conv-title,
+.conv-item:has(> .conv-link .status-dot.handback) .conv-title {
   font-weight: 650;
 }
 
