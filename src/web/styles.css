@@ -3694,6 +3694,20 @@ a.branch-source:hover {
   min-height: 32px;
 }
 
+/* A member's name has no spaces and may be 32 letters long (`NAME_RE`): where the chat shows it in a row (a reply's
+   head, a card's title, the review's @name, the question card, the @ menu), it wraps within itself rather than push
+   the row, and the chat, wider than the screen; so does the line over the message box that names who waits for
+   an answer. The team status row and the header's chips are one line that scrolls in its own box instead. */
+.msg-head > strong,
+.approval-head > strong,
+.review-reply-link,
+.ask-card .muted,
+.mention-menu li > strong,
+.approval-banner {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .provider-tag,
 .round-tag,
 .live-tag {
@@ -5324,6 +5338,17 @@ video.chat-media {
 
 .mention-menu li.on {
   background: var(--surface);
+}
+
+/* The program keeps its words on one line, and the role takes only the room left (cut with "…"): a long name
+   gives way last, wrapping within itself across what the row has. */
+.mention-menu li > .muted.small:not(.ellipsis) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.mention-menu li > .ellipsis {
+  flex: 1 1 0;
 }
 
 /* The `/` menu: a skill per row, on one line (but a name too long for it): its name, its kind (built-in first),
@@ -7410,6 +7435,8 @@ summary + .checks-editor-body {
   font: inherit;
   font-weight: 600;
   color: var(--text);
+  /* A long name wraps (see .msg-head > strong): its lines start where the first does, not centred as a button's. */
+  text-align: start;
   cursor: pointer;
   text-decoration: underline;
   text-decoration-color: var(--border);

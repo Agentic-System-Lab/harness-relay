@@ -20,6 +20,7 @@ import {
   openTeamChat,
   openMoreSettings,
   openSettingsCategory,
+  reviewCards,
   rowMenu,
   TURN_MS,
 } from '../support/app';
@@ -737,6 +738,78 @@ test.describe('on a phone', () => {
     // Its long line wraps inside the box.
     expect(await full.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     expect(await sideways()).toBeLessThanOrEqual(1);
+  });
+
+  test("a member's name of 32 letters with no spaces wraps where the chat shows it, and nothing scrolls sideways at 320px", async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(TURN_MS * 3);
+    // A name is up to 32 letters, digits, `_` or `-` (NAME_RE), with nowhere to wrap but within it.
+    const long = 'W'.repeat(32);
+    const other = 'Senior_Backend_Engineer_Reviewer';
+    await page.setViewportSize({ width: 320, height: viewport.height });
+    const id = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: long, provider: 'claude' },
+        { name: other, provider: 'claude' },
+      ],
+      { leadReview: true },
+    );
+    const post = (text: string) => relay.api(`/api/conversations/${id}/messages`, { body: { text, attachments: [] } });
+    /** Neither the page nor the list of messages scrolls sideways, and no name runs past the screen or out of its box. */
+    const fits = async (what: string) => {
+      const over = await page.evaluate(() => {
+        const width = document.documentElement.clientWidth;
+        const messages = document.querySelector('.messages')!;
+        const found: string[] = [];
+        if (document.documentElement.scrollWidth > width + 1) found.push('the page');
+        if (messages.scrollWidth > messages.clientWidth + 1) found.push('the messages');
+        const names =
+          '.msg-head > strong, .approval-head > strong, .review-reply-link, .ask-card .muted, .mention-menu li > strong, .approval-banner';
+        for (const el of document.querySelectorAll(names))
+          if (el.getBoundingClientRect().right > width + 1 || el.scrollWidth > el.clientWidth + 1)
+            found.push(`${el.parentElement!.className} > ${el.className || el.tagName.toLowerCase()}`);
+        return found;
+      });
+      expect(over, what).toEqual([]);
+    };
+
+    // Each member asks to run a command: its card's title names it.
+    await post(`Hi @${long} and @${other} e2e:approve`);
+    for (const name of [long, other]) {
+      const card = page.locator('.approval-card').first();
+      await expect(card.locator('.approval-head > strong')).toContainText(`@${name}`, { timeout: TURN_MS });
+      await fits(`@${name}'s approval`);
+      await card.getByRole('button', { name: 'Allow', exact: true }).tap();
+    }
+    // Their replies' heads, and the lead review's @name.
+    await expect(reviewCards(page)).toHaveCount(1, { timeout: TURN_MS });
+    await expect(reviewCards(page).locator('.review-reply-link').first()).toContainText(`@${long}`);
+    await expect(page.locator('.msg-head > strong').filter({ hasText: other })).toHaveCount(1);
+    // A name that wraps there starts each line at the same edge, not centred as a button's words are.
+    await expect(reviewCards(page).locator('.review-reply-link').first()).toHaveCSS('text-align', 'start');
+    await fits('the replies and the review');
+    // A question waits: its card, and the line over the message box.
+    await post(`Which one @${long} e2e:ask`);
+    await expect(page.locator('.approval-banner')).toContainText(`@${long}`, { timeout: TURN_MS });
+    await expect(page.locator('.ask-card .muted').last()).toContainText(`@${long}`);
+    await fits('a question waiting');
+    // The @ menu.
+    await composer(page).fill('@');
+    await expect(page.locator('.mention-menu li > strong')).toHaveText([`@${long}`, `@${other}`]);
+    await fits('the @ menu');
+    // There the role gives way first, then the name: the program's name stays on one line, and the role, cut
+    // with "…", gives its room to the name.
+    const first = page.locator('.mention-menu li').first();
+    const [program, role] = await Promise.all([
+      first.locator('> .muted.small:not(.ellipsis)').boundingBox(),
+      first.locator('> .ellipsis').boundingBox(),
+    ]);
+    expect(program!.height).toBeLessThan(30);
+    expect(role?.width ?? 0).toBeLessThanOrEqual(1);
   });
 
   for (const lang of ['en', 'zh-TW'] as const)
