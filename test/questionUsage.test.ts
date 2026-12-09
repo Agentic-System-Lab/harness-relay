@@ -65,6 +65,8 @@ describe('question usage', () => {
       skip,
     ]);
     expect(usageRows([review('ready', { costUsd: 0.01 })])).toEqual([{ kind: 'review', costUsd: 0.01 }]);
+    // Nothing the card would show: still no row.
+    expect(usageRows([review('skipped', { durationMs: 0, inputTokens: 0 })])).toEqual([]);
     // Review anyway ran on it and was stopped: what it spent is the card's row.
     expect(usageRows([review('skipped', { durationMs: 900, costUsd: 0.02 })])).toEqual([
       { kind: 'review', durationMs: 900, costUsd: 0.02 },

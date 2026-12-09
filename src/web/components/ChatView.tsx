@@ -1055,7 +1055,7 @@ export function ChatView({
     const el = document.getElementById(replyElementId(messageId));
     if (!el) return;
     revealedRef.current = messageId;
-    stick.current = false;
+    stopFollowing();
     revealMessage(replyElementId(messageId));
     if (scroller.current) settle(scroller.current);
   }, [loaded, messageId]);

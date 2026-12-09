@@ -143,6 +143,11 @@ describe('a lead review that failed', () => {
     expect(again.usageQuestionId).toBe(failed.usageQuestionId);
     expect(recentOf(reviewerCalls().at(-1)!.prompt)).toContain('<message from="user">\none\n</message>');
     expect(conv.messages.at(-1)).toBe(again);
+    // Saved as it ended: a restart finds the new review, not the failed one.
+    const saved = new Store(db).get(conv.id)!.messages.find((m) => m.id === failed.id)!;
+    expect(saved.status).toBe('done');
+    expect(saved.review!.status).toBe('ready');
+    expect(saved.meta!.costUsd).toBe(again.meta!.costUsd);
   });
 
   it('changes nothing else of the chat: the members keep their sessions, and a result waiting to be applied applies', async () => {
@@ -238,7 +243,10 @@ describe('a lead review that failed', () => {
     await finish(conv.id);
     expect(card.status).toBe('done');
     expect(card.review).toMatchObject({ status: 'failed', error: 'the lead could not start' });
-    expect(new Store(db).get(conv.id)!.messages.find((m) => m.id === card.id)!.review!.status).toBe('failed');
+    // Saved once it stopped, with what it spent.
+    const stopped = new Store(db).get(conv.id)!.messages.find((m) => m.id === card.id)!;
+    expect(stopped.review!.status).toBe('failed');
+    expect(stopped.meta!.durationMs).toBe(card.meta!.durationMs);
   });
 
   it('on a skipped card, stopped by a message sent, leaves it skipped with what it spent, and the message goes', async () => {
