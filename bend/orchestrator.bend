@@ -263,3 +263,164 @@ def run_direct(picked_skill: Bool, resumed: Bool, paused_direct: Bool) -> Bool:
 # skill's, `RunPause.direct`) has no others, so its member goes on alone rather than the whole team afresh.
 def askers_go_on(skipped: Bool, direct: Bool) -> Bool:
   Bool.or(Bool.not(skipped), direct)
+
+# --- Recovering a failed turn (src/server/turnRecovery.ts, `Orchestrator.turn()`) ---------------------------
+
+# The kind of a failed turn's error (`RunErrorKind`, `classifyRunError()`).
+type ErrorKind is Data:
+  KConnection{}
+  KOverloaded{}
+  KRateLimit{}
+  KUsageLimit{}
+  KModel{}
+  KAuth{}
+  KOther{}
+
+# What a turn does after a failed attempt (`RecoveryStep`).
+type RecoveryStep is Data:
+  StepRetry{}
+  StepSwitch{}
+  StepFail{}
+
+# Whether a retry on the same model may help (`RETRIED_KINDS`): a connection error, an overloaded service, a rate
+# limit. A usage limit, a model that is not available or a sign-in never passes by itself.
+def is_retried(k: ErrorKind) -> Bool:
+  match k:
+    case KConnection{}:
+      True{}
+    case KOverloaded{}:
+      True{}
+    case KRateLimit{}:
+      True{}
+    case KUsageLimit{}:
+      False{}
+    case KModel{}:
+      False{}
+    case KAuth{}:
+      False{}
+    case KOther{}:
+      False{}
+
+def is_retry(s: RecoveryStep) -> Bool:
+  match s:
+    case StepRetry{}:
+      True{}
+    case StepSwitch{}:
+      False{}
+    case StepFail{}:
+      False{}
+
+def is_switch(s: RecoveryStep) -> Bool:
+  match s:
+    case StepRetry{}:
+      False{}
+    case StepSwitch{}:
+      True{}
+    case StepFail{}:
+      False{}
+
+def switch_if(b: Bool) -> RecoveryStep:
+  match b:
+    case True{}:
+      StepSwitch{}
+    case False{}:
+      StepFail{}
+
+def retry_or_switch(retry: Bool, switch: Bool) -> RecoveryStep:
+  match retry:
+    case True{}:
+      StepRetry{}
+    case False{}:
+      switch_if(switch)
+
+# By the error's kind: a retry while retries are left for a kind that passes, else a move to another model or
+# account while moves are left and one is there; never for an error of no known kind (`SWITCHED_KINDS`).
+def step_for(k: ErrorKind, retries_left: Bool, switches_left: Bool, has_fallback: Bool) -> RecoveryStep:
+  match k:
+    case KConnection{}:
+      retry_or_switch(retries_left, Bool.and(has_fallback, switches_left))
+    case KOverloaded{}:
+      retry_or_switch(retries_left, Bool.and(has_fallback, switches_left))
+    case KRateLimit{}:
+      retry_or_switch(retries_left, Bool.and(has_fallback, switches_left))
+    case KUsageLimit{}:
+      switch_if(Bool.and(has_fallback, switches_left))
+    case KModel{}:
+      switch_if(Bool.and(has_fallback, switches_left))
+    case KAuth{}:
+      switch_if(Bool.and(has_fallback, switches_left))
+    case KOther{}:
+      StepFail{}
+
+# `recoveryStep()` with its limits compared: never once the run was stopped, never where what the member already
+# said would be said twice (it said something and has no session to carry on in), else by the error's kind.
+def recovery_decision(
+  k: ErrorKind,
+  aborted: Bool,
+  said: Bool,
+  can_continue: Bool,
+  retries_left: Bool,
+  switches_left: Bool,
+  has_fallback: Bool
+) -> RecoveryStep:
+  match aborted:
+    case True{}:
+      StepFail{}
+    case False{}:
+      match said:
+        case True{}:
+          match can_continue:
+            case False{}:
+              StepFail{}
+            case True{}:
+              step_for(k, retries_left, switches_left, has_fallback)
+        case False{}:
+          step_for(k, retries_left, switches_left, has_fallback)
+
+# `recoveryStep()`: the retries and moves a turn made so far against `turnRetries` and `modelSwitches`.
+def recovery_step(
+  k: ErrorKind,
+  aborted: Bool,
+  said: Bool,
+  can_continue: Bool,
+  retries: Nat,
+  retry_limit: Nat,
+  switches: Nat,
+  switch_limit: Nat,
+  has_fallback: Bool
+) -> RecoveryStep:
+  recovery_decision(k, aborted, said, can_continue, Nat.is_lt(retries, retry_limit), Nat.is_lt(switches, switch_limit), has_fallback)
+
+# The retries and moves a turn made, after a step (`Orchestrator.turn()`'s loop): a retry counts one more retry, a
+# move one more move and never gives the retries back, so at most 1 + turnRetries + modelSwitches attempts.
+type Tries is Data:
+  Tries{retries: Nat, switches: Nat}
+
+def tries_after(s: RecoveryStep, retries: Nat, switches: Nat) -> Tries:
+  match s:
+    case StepRetry{}:
+      Tries{1n+retries, switches}
+    case StepSwitch{}:
+      Tries{retries, 1n+switches}
+    case StepFail{}:
+      Tries{retries, switches}
+
+def retries_of(t: Tries) -> Nat:
+  match t:
+    case Tries{r, _}:
+      r
+
+def switches_of(t: Tries) -> Nat:
+  match t:
+    case Tries{_, s}:
+      s
+
+# Whether a failed attempt is tried once more in a fresh session (`freshSessionRetry()`): an error of no known
+# kind on a resumed session that may be stale, only when the member said nothing yet, once a turn.
+def fresh_session_retry(other: Bool, resumed: Bool, said: Bool, already: Bool) -> Bool:
+  Bool.and(other, Bool.and(resumed, Bool.and(Bool.not(said), Bool.not(already))))
+
+# Whether a run a stop of Harness Relay cut off carries on by itself at the next start (`resumesAfterRestart()`):
+# while it carried on fewer times in a row than `restartResumes`.
+def resumes_after_restart(resumes: Nat, limit: Nat) -> Bool:
+  Nat.is_lt(resumes, limit)

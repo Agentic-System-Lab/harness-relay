@@ -571,6 +571,10 @@ beforeEach(() => {
   orchestrator = new Orchestrator(store, new Hub(), settings, {
     context: async () => ({ available: ['claude'], catalog: [], presets: store.listPresets() }),
   });
+  // A failed turn fails as it is (most tests fail one on purpose, "rate limited" say): the tests of Harness Relay's
+  // own retries and model switches turn them on (test/orchestrator-recovery.test.ts), and wait for no retry.
+  settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+  orchestrator.retryWaitMs = () => 0;
   Object.assign(fake, fresh());
   project = join(root, `project-${++n}`);
   rmSync(project, { recursive: true, force: true });

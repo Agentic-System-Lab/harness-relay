@@ -2,7 +2,7 @@
 
 # Tasks that run for days
 
-> **Status: not started; an inventory (2026-11-24), and the order it recommends.** See [Proposals](README.md).
+> **Status: an inventory (2026-11-24), and the order it recommends; partly built.** A1's kinds of failure and acting on them within a turn (a retry on the same model, then another model or account of the same CLI), and A4's run carried on by itself after a restart, are built (2026-12-09: [Architecture → Failed turns and a stopped server](../architecture.md#failed-turns-and-a-stopped-server)); a usage limit's `resetsAt`, the alert for a lapsed sign-in and the rest are not. See [Proposals](README.md).
 
 This inventory answers one question: can Harness Relay today have agents carry out a task reliably over several days, and what problems are left? It describes the code and the docs as they are, and what is missing, without a design. It was taken at `main` commit `278c4b62`, and its line numbers refer to that commit.
 

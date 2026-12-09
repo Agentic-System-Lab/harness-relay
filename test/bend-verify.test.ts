@@ -59,6 +59,14 @@ import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type Decis
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
 import { scheduleSkillsDesign } from '../src/shared/skills';
+import {
+  RETRIED_KINDS,
+  freshSessionRetry,
+  recoveryStep,
+  resumesAfterRestart,
+  type RecoveryInput,
+  type RunErrorKind,
+} from '../src/server/turnRecovery';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -1067,6 +1075,78 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     } finally {
       db.close();
     }
+  });
+
+  it('checks recovering a failed turn and carrying a run on after a restart against turnRecovery.ts', async () => {
+    const orchMod = await load('orchestrator');
+    const kindTag: Record<RunErrorKind, string> = {
+      connection: 'KConnection',
+      overloaded: 'KOverloaded',
+      'rate-limit': 'KRateLimit',
+      'usage-limit': 'KUsageLimit',
+      model: 'KModel',
+      auth: 'KAuth',
+      other: 'KOther',
+    };
+    const stepTag = { retry: 'StepRetry', switch: 'StepSwitch', fail: 'StepFail' } as const;
+    const kinds = Object.keys(kindTag) as RunErrorKind[];
+    const bools = [false, true];
+    const step = (i: RecoveryInput) =>
+      (
+        orchMod.recovery_step!(
+          { $: kindTag[i.kind] },
+          i.aborted,
+          i.said,
+          i.canContinue,
+          i.retries,
+          i.retryLimit,
+          i.switches,
+          i.switchLimit,
+          i.hasFallback,
+        ) as { $: string }
+      ).$;
+    for (const kind of kinds) {
+      expect(orchMod.is_retried!({ $: kindTag[kind] }), kind).toBe(RETRIED_KINDS.includes(kind));
+      for (const aborted of bools)
+        for (const said of bools)
+          for (const canContinue of bools)
+            for (const hasFallback of bools)
+              for (let retries = 0; retries <= 2; retries++)
+                for (let retryLimit = 0; retryLimit <= 2; retryLimit++)
+                  for (let switches = 0; switches <= 2; switches++)
+                    for (let switchLimit = 0; switchLimit <= 2; switchLimit++) {
+                      const i = { kind, aborted, said, canContinue, retries, retryLimit, switches, switchLimit, hasFallback };
+                      expect(step(i), JSON.stringify(i)).toBe(stepTag[recoveryStep(i)]);
+                    }
+      // A turn whose every attempt fails, another model always left: the loop as the orchestrator runs it, in Bend's
+      // counts, ends after 1 + its retries + its moves, as in TypeScript.
+      for (let retryLimit = 0; retryLimit <= 3; retryLimit++)
+        for (let switchLimit = 0; switchLimit <= 3; switchLimit++) {
+          let tries = { retries: 0, switches: 0 };
+          let attempts = 1;
+          for (;;) {
+            const i = { kind, aborted: false, said: false, canContinue: true, ...tries, retryLimit, switchLimit, hasFallback: true };
+            const next = recoveryStep(i);
+            expect(step(i)).toBe(stepTag[next]);
+            if (next === 'fail') break;
+            const after = orchMod.tries_after!({ $: stepTag[next] }, tries.retries, tries.switches);
+            tries = { retries: Number(orchMod.retries_of!(after)), switches: Number(orchMod.switches_of!(after)) };
+            attempts++;
+          }
+          const expected = kind === 'other' ? 1 : 1 + (RETRIED_KINDS.includes(kind) ? retryLimit : 0) + switchLimit;
+          expect(attempts, `${kind} ${retryLimit} ${switchLimit}`).toBe(expected);
+        }
+    }
+    for (const other of bools)
+      for (const resumed of bools)
+        for (const said of bools)
+          for (const already of bools)
+            expect(orchMod.fresh_session_retry!(other, resumed, said, already)).toBe(
+              freshSessionRetry(other ? 'other' : 'overloaded', resumed, said, already),
+            );
+    for (let resumes = 0; resumes <= 6; resumes++)
+      for (let limit = 0; limit <= 5; limit++)
+        expect(orchMod.resumes_after_restart!(resumes, limit)).toBe(resumesAfterRestart(resumes, limit));
   });
 
   it('checks check outcomes and automatic fix limits', async () => {

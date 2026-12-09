@@ -1430,6 +1430,7 @@ export const en: Messages = {
     passed: 'Nothing to add (PASS)',
     thinking: 'Thinking',
     aborted: '(stopped)',
+    interrupted: '(cut off when Harness Relay stopped)',
     round: (n) => `Round ${n}`,
     live: 'Replying',
     edit: 'Edit',
@@ -4250,7 +4251,7 @@ export const en: Messages = {
         sandboxes: 'sandbox, isolation, security, permissions, bubblewrap, AppArmor, Seatbelt',
         env: 'environment variables, env, variables, API keys, PATH',
         limits:
-          'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW',
+          'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, retry, retries, model switch, fallback model, restart, resume, continue, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES',
         handoffs: 'secrets, passwords, tokens, fixed commands, commands',
         sessions: 'work history, sessions, history, records, CLI home, home folder, AgentsView',
         publish: 'publish, deploy, hosting, cloud, database, Render, Neon, PostgreSQL',
@@ -4648,9 +4649,10 @@ export const en: Messages = {
 
   runtimeLimits: {
     title: 'Runtime limits',
-    hint: 'Adjust the limits that shape team size, turn timeouts, automatic check fixes and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.',
+    hint: 'Adjust the limits that shape team size, turn timeouts, automatic check fixes, recovery from failures and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.',
     groups: {
       team: 'Teams & turns',
+      recovery: 'Failures & restarts',
       jobs: 'Background jobs',
     },
     sources: {
@@ -4702,6 +4704,24 @@ export const en: Messages = {
       jobWakesInARow: {
         label: 'Consecutive job wake-ups',
         description: 'How many finished background jobs may wake the team in a row without a message from you or a schedule.',
+        unit: 'times',
+      },
+      turnRetries: {
+        label: 'Automatic retries of a turn',
+        description:
+          "How many times a member's turn is tried again on the same model when the connection fails, the service is overloaded or a rate limit holds it. 0 turns retries off.",
+        unit: 'times',
+      },
+      modelSwitches: {
+        label: 'Automatic model switches in a turn',
+        description:
+          "How many times a member's turn may move to another model of its CLI, or the same model on another account, when its model keeps failing or its plan's limit is reached. Never to another CLI, nor off your own endpoint. 0 turns switching off.",
+        unit: 'times',
+      },
+      restartResumes: {
+        label: 'Continue after a restart',
+        description:
+          'How many times in a row a reply cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0: it waits for you to Continue.',
         unit: 'times',
       },
     },

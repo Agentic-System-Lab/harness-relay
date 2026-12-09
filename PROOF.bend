@@ -815,6 +815,271 @@ def Laws.skipped_direct_member_goes_on_alone():
 def Laws.skipped_team_askers_wait():
   {==}
 
+def Laws.recovery_never_after_stop(k, s, c, r, rl, w, wl, f):
+  {==}
+
+def Laws.recovery_never_says_twice(k, a, r, rl, w, wl, f):
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.recovery_never_for_unknown_errors(a, s, c, r, rl, w, wl, f):
+  match a s c:
+    case True{} _ _:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} _:
+      {==}
+
+# Helper: a move or nothing is never a retry.
+def never_retry_switch_if(b: Bool) -> {Orch.is_retry(Orch.switch_if(b)) == False{} : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# Helper: by the kind alone, a retry only for a kind that passes by itself.
+def step_for_retries_only_what_passes(
+  k: Orch.ErrorKind,
+  rl: Bool,
+  wl: Bool,
+  f: Bool
+) -> {Bool.and(Bool.not(Orch.is_retried(k)), Orch.is_retry(Orch.step_for(k, rl, wl, f))) == False{} : Bool}:
+  match k:
+    case Orch.KConnection{}:
+      {==}
+    case Orch.KOverloaded{}:
+      {==}
+    case Orch.KRateLimit{}:
+      {==}
+    case Orch.KUsageLimit{}:
+      never_retry_switch_if(Bool.and(f, wl))
+    case Orch.KModel{}:
+      never_retry_switch_if(Bool.and(f, wl))
+    case Orch.KAuth{}:
+      never_retry_switch_if(Bool.and(f, wl))
+    case Orch.KOther{}:
+      {==}
+
+def Laws.recovery_retries_only_what_passes(k, a, s, c, rl, wl, f):
+  match a:
+    case True{}:
+      and_false_r(Bool.not(Orch.is_retried(k)))
+    case False{}:
+      match s:
+        case True{}:
+          match c:
+            case False{}:
+              and_false_r(Bool.not(Orch.is_retried(k)))
+            case True{}:
+              step_for_retries_only_what_passes(k, rl, wl, f)
+        case False{}:
+          step_for_retries_only_what_passes(k, rl, wl, f)
+
+def no_retry_step_without_retries_left(
+  k: Orch.ErrorKind,
+  wl: Bool,
+  f: Bool
+) -> {Orch.is_retry(Orch.step_for(k, False{}, wl, f)) == False{} : Bool}:
+  match k:
+    case Orch.KConnection{}:
+      never_retry_switch_if(Bool.and(f, wl))
+    case Orch.KOverloaded{}:
+      never_retry_switch_if(Bool.and(f, wl))
+    case Orch.KRateLimit{}:
+      never_retry_switch_if(Bool.and(f, wl))
+    case Orch.KUsageLimit{}:
+      never_retry_switch_if(Bool.and(f, wl))
+    case Orch.KModel{}:
+      never_retry_switch_if(Bool.and(f, wl))
+    case Orch.KAuth{}:
+      never_retry_switch_if(Bool.and(f, wl))
+    case Orch.KOther{}:
+      {==}
+
+# Helper: with no retry left, never a retry, whatever else.
+def no_retry_without_retries_left(
+  k: Orch.ErrorKind,
+  a: Bool,
+  s: Bool,
+  c: Bool,
+  wl: Bool,
+  f: Bool
+) -> {Orch.is_retry(Orch.recovery_decision(k, a, s, c, False{}, wl, f)) == False{} : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      match s:
+        case True{}:
+          match c:
+            case False{}:
+              {==}
+            case True{}:
+              no_retry_step_without_retries_left(k, wl, f)
+        case False{}:
+          no_retry_step_without_retries_left(k, wl, f)
+
+def Laws.recovery_never_retries_past_its_limit(k, a, s, c, n, w, wl, f):
+  match n:
+    case 0n:
+      no_retry_without_retries_left(k, a, s, c, Nat.is_lt(w, wl), f)
+    case 1n+p:
+      Laws.recovery_never_retries_past_its_limit(k, a, s, c, p, w, wl, f)
+
+# Helper: never a move from `switch_if` without its condition, nor from a retry.
+def no_switch_when(r: Bool) -> {Orch.is_switch(Orch.retry_or_switch(r, False{})) == False{} : Bool}:
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def no_switch_step(
+  k: Orch.ErrorKind,
+  rl: Bool,
+  ok: Bool
+) -> {Orch.is_switch(Orch.step_for(k, rl, ok, False{})) == False{} : Bool}:
+  match k:
+    case Orch.KConnection{}:
+      no_switch_when(rl)
+    case Orch.KOverloaded{}:
+      no_switch_when(rl)
+    case Orch.KRateLimit{}:
+      no_switch_when(rl)
+    case Orch.KUsageLimit{}:
+      {==}
+    case Orch.KModel{}:
+      {==}
+    case Orch.KAuth{}:
+      {==}
+    case Orch.KOther{}:
+      {==}
+
+def no_switch_step_without_switches_left(
+  f: Bool,
+  k: Orch.ErrorKind,
+  rl: Bool
+) -> {Orch.is_switch(Orch.step_for(k, rl, False{}, f)) == False{} : Bool}:
+  match f:
+    case False{}:
+      no_switch_step(k, rl, False{})
+    case True{}:
+      match k:
+        case Orch.KConnection{}:
+          no_switch_when(rl)
+        case Orch.KOverloaded{}:
+          no_switch_when(rl)
+        case Orch.KRateLimit{}:
+          no_switch_when(rl)
+        case Orch.KUsageLimit{}:
+          {==}
+        case Orch.KModel{}:
+          {==}
+        case Orch.KAuth{}:
+          {==}
+        case Orch.KOther{}:
+          {==}
+
+def no_switch_without_switches_left(
+  k: Orch.ErrorKind,
+  a: Bool,
+  s: Bool,
+  c: Bool,
+  rl: Bool,
+  f: Bool
+) -> {Orch.is_switch(Orch.recovery_decision(k, a, s, c, rl, False{}, f)) == False{} : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      match s:
+        case True{}:
+          match c:
+            case False{}:
+              {==}
+            case True{}:
+              no_switch_step_without_switches_left(f, k, rl)
+        case False{}:
+          no_switch_step_without_switches_left(f, k, rl)
+
+def Laws.recovery_never_switches_past_its_limit(k, a, s, c, r, rl, n, f):
+  match n:
+    case 0n:
+      no_switch_without_switches_left(k, a, s, c, Nat.is_lt(r, rl), f)
+    case 1n+p:
+      Laws.recovery_never_switches_past_its_limit(k, a, s, c, r, rl, p, f)
+
+def no_switch_without_a_fallback(
+  k: Orch.ErrorKind,
+  a: Bool,
+  s: Bool,
+  c: Bool,
+  rl: Bool,
+  wl: Bool
+) -> {Orch.is_switch(Orch.recovery_decision(k, a, s, c, rl, wl, False{})) == False{} : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      match s:
+        case True{}:
+          match c:
+            case False{}:
+              {==}
+            case True{}:
+              no_switch_step(k, rl, wl)
+        case False{}:
+          no_switch_step(k, rl, wl)
+
+def Laws.recovery_never_switches_without_a_fallback(k, a, s, c, r, rl, w, wl):
+  no_switch_without_a_fallback(k, a, s, c, Nat.is_lt(r, rl), Nat.is_lt(w, wl))
+
+def Laws.recovery_retry_counts_one_retry(r, w):
+  {==}
+
+def Laws.recovery_switch_never_gives_retries_back(r, w):
+  {==}
+
+def Laws.recovery_switch_counts_one_switch(r, w):
+  {==}
+
+def Laws.fresh_session_retry_once_a_turn(o, r, s):
+  match o r s:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.fresh_session_retry_never_after_saying_something(o, r, a):
+  match o r:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.restart_resumes_capped(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.restart_resumes_capped(p)
+
+def Laws.restart_resumes_off_at_zero(n):
+  not_lt_zero(n)
+
 # --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
 
 def Laws.sandbox_denial_never_team_failure():

@@ -176,6 +176,13 @@ const orchestrator = new Orchestrator(
     // What a CLI loads by itself, for the message box's `/` menu and the doctor's report: the last answer,
     // never asked again in the background (`known()`).
     native: (p, dir, account, dirs) => native.known(p, dir, account || undefined, dirs),
+    // Where a member's turn may move when its model keeps failing: an account's models, and the signed-in accounts.
+    models: (p, account) => providers.models(p, false, account),
+    async accounts(p) {
+      const status = await providers.status(p);
+      // Not known to be signed out (`null`: could not tell) may take a turn.
+      return (status.accounts ?? []).filter((a) => a.auth.loggedIn !== false).map((a) => a.id);
+    },
   },
   agentsView,
 );
@@ -525,6 +532,8 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   idle.start();
   alerts.start();
   inbox.start();
+  // The runs a stop of the server cut off while their teams were taking turns carry on (`RunResume`).
+  void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
 });

@@ -679,6 +679,122 @@ law skipped_direct_member_goes_on_alone:
 law skipped_team_askers_wait:
   {Orch.askers_go_on(True{}, False{}) == False{} : Bool}
 
+# A failed turn (`recoveryStep()`, `Orchestrator.turn()`): never tried again once the run was stopped, nor where
+# what the member said would be said twice, nor for an error of no known kind; a retry only for a kind that passes
+# by itself and while retries are left, a move only while moves are left, and a move never gives the retries back:
+# every turn ends after at most 1 + turnRetries + modelSwitches attempts.
+law recovery_never_after_stop:
+  for k: Orch.ErrorKind
+  for s: Bool
+  for c: Bool
+  for r: Nat
+  for rl: Nat
+  for w: Nat
+  for wl: Nat
+  for f: Bool
+  {Orch.recovery_step(k, True{}, s, c, r, rl, w, wl, f) == Orch.StepFail{} : Orch.RecoveryStep}
+
+law recovery_never_says_twice:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for r: Nat
+  for rl: Nat
+  for w: Nat
+  for wl: Nat
+  for f: Bool
+  {Orch.recovery_step(k, a, True{}, False{}, r, rl, w, wl, f) == Orch.StepFail{} : Orch.RecoveryStep}
+
+law recovery_never_for_unknown_errors:
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for r: Nat
+  for rl: Nat
+  for w: Nat
+  for wl: Nat
+  for f: Bool
+  {Orch.recovery_step(Orch.KOther{}, a, s, c, r, rl, w, wl, f) == Orch.StepFail{} : Orch.RecoveryStep}
+
+law recovery_retries_only_what_passes:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for rl: Bool
+  for wl: Bool
+  for f: Bool
+  {Bool.and(Bool.not(Orch.is_retried(k)), Orch.is_retry(Orch.recovery_decision(k, a, s, c, rl, wl, f))) == False{} : Bool}
+
+law recovery_never_retries_past_its_limit:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for n: Nat
+  for w: Nat
+  for wl: Nat
+  for f: Bool
+  {Orch.is_retry(Orch.recovery_step(k, a, s, c, n, n, w, wl, f)) == False{} : Bool}
+
+law recovery_never_switches_past_its_limit:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for r: Nat
+  for rl: Nat
+  for n: Nat
+  for f: Bool
+  {Orch.is_switch(Orch.recovery_step(k, a, s, c, r, rl, n, n, f)) == False{} : Bool}
+
+law recovery_never_switches_without_a_fallback:
+  for k: Orch.ErrorKind
+  for a: Bool
+  for s: Bool
+  for c: Bool
+  for r: Nat
+  for rl: Nat
+  for w: Nat
+  for wl: Nat
+  {Orch.is_switch(Orch.recovery_step(k, a, s, c, r, rl, w, wl, False{})) == False{} : Bool}
+
+law recovery_retry_counts_one_retry:
+  for r: Nat
+  for w: Nat
+  {Orch.tries_after(Orch.StepRetry{}, r, w) == Orch.Tries{1n+r, w} : Orch.Tries}
+
+law recovery_switch_never_gives_retries_back:
+  for r: Nat
+  for w: Nat
+  {Orch.retries_of(Orch.tries_after(Orch.StepSwitch{}, r, w)) == r : Nat}
+
+law recovery_switch_counts_one_switch:
+  for r: Nat
+  for w: Nat
+  {Orch.switches_of(Orch.tries_after(Orch.StepSwitch{}, r, w)) == 1n+w : Nat}
+
+law fresh_session_retry_once_a_turn:
+  for o: Bool
+  for r: Bool
+  for s: Bool
+  {Orch.fresh_session_retry(o, r, s, True{}) == False{} : Bool}
+
+law fresh_session_retry_never_after_saying_something:
+  for o: Bool
+  for r: Bool
+  for a: Bool
+  {Orch.fresh_session_retry(o, r, True{}, a) == False{} : Bool}
+
+# A run Harness Relay stopping cut off (`resumeInterrupted()`): carried on by itself only while it carried on fewer
+# times in a row than `restartResumes`, and never with it at 0.
+law restart_resumes_capped:
+  for n: Nat
+  {Orch.resumes_after_restart(n, n) == False{} : Bool}
+
+law restart_resumes_off_at_zero:
+  for n: Nat
+  {Orch.resumes_after_restart(n, 0n) == False{} : Bool}
+
 # --- 4. Team Checks, Hooks & Auto-Fix ---------------------------------------
 
 law sandbox_denial_never_team_failure:

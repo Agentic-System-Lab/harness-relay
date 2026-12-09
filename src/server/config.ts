@@ -108,7 +108,8 @@ export interface ServerConfig extends ServerLimits {
 }
 
 /**
- * The whole numbers each limit may be set to: from one, and below a value no setup needs, to catch a typo.
+ * The whole numbers each limit may be set to: from one (from none for the automatic retries, model switches and
+ * restarts carried on, which 0 turns off), and below a value no setup needs, to catch a typo.
  * The turn timeout and a background job's longest time limit go up to 7 days, well below the 24.8 days a
  * timer can wait (`setTimeout`). Shared with Settings → Advanced → Runtime limits (`SERVER_LIMIT_SPECS`).
  */
@@ -122,6 +123,9 @@ const RANGES = {
   RELAY_JOBS_RUNNING: [SERVER_LIMIT_SPECS.jobsRunning.min, SERVER_LIMIT_SPECS.jobsRunning.max],
   RELAY_JOB_MAX_HOURS: [SERVER_LIMIT_SPECS.jobMaxHours.min, SERVER_LIMIT_SPECS.jobMaxHours.max],
   RELAY_JOB_WAKES_IN_A_ROW: [SERVER_LIMIT_SPECS.jobWakesInARow.min, SERVER_LIMIT_SPECS.jobWakesInARow.max],
+  RELAY_TURN_RETRIES: [SERVER_LIMIT_SPECS.turnRetries.min, SERVER_LIMIT_SPECS.turnRetries.max],
+  RELAY_MODEL_SWITCHES: [SERVER_LIMIT_SPECS.modelSwitches.min, SERVER_LIMIT_SPECS.modelSwitches.max],
+  RELAY_RESTART_RESUMES: [SERVER_LIMIT_SPECS.restartResumes.min, SERVER_LIMIT_SPECS.restartResumes.max],
 } as const;
 
 /** Parses a whole-number environment variable within `[min, max]`; returns undefined when unset, NaN when invalid. */
@@ -305,6 +309,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     jobsRunning,
     jobMaxHours: whole('RELAY_JOB_MAX_HOURS', DEFAULT_LIMITS.jobMaxHours),
     jobWakesInARow: whole('RELAY_JOB_WAKES_IN_A_ROW', DEFAULT_LIMITS.jobWakesInARow),
+    turnRetries: whole('RELAY_TURN_RETRIES', DEFAULT_LIMITS.turnRetries),
+    modelSwitches: whole('RELAY_MODEL_SWITCHES', DEFAULT_LIMITS.modelSwitches),
+    restartResumes: whole('RELAY_RESTART_RESUMES', DEFAULT_LIMITS.restartResumes),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
     voiceDir: folder('RELAY_VOICE_DIR'),
@@ -340,6 +347,9 @@ export function limitsOf(c: ServerLimits): ServerLimits {
     jobsRunning: c.jobsRunning,
     jobMaxHours: c.jobMaxHours,
     jobWakesInARow: c.jobWakesInARow,
+    turnRetries: c.turnRetries,
+    modelSwitches: c.modelSwitches,
+    restartResumes: c.restartResumes,
   };
 }
 

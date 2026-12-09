@@ -200,6 +200,22 @@ flowchart LR
 
 **編輯使用者訊息**（`Orchestrator.resend()`）會刪除該則訊息與之後的所有訊息、重設每個 agent 的 session（CLI 的 session 無法倒轉，所以每個 agent 都以剩下的對話紀錄重新開始）、把平行模式的 worktree 標記為需要重設（團隊自己的 worktree 則要等到已經沒有在那裡改了檔案的回覆時：見[兩個對話同一個資料夾](#兩個對話同一個資料夾)），再把修改後的文字當成新的一次執行送出。截斷要等工作區準備好並取得目錄鎖之後才會進行，所以啟動失敗時對話紀錄不受影響。被刪除的回合改過的檔案不會還原。
 
+## 失敗的回合與停止的伺服器
+
+Harness Relay 讓執行撐過兩種中斷：成員發言時模型失敗，以及團隊回覆時 Harness Relay 本身停止（更新、重新啟動、當掉）。瀏覽器重新連線是第三種，只由即時更新處理（見[即時更新（SSE）](#即時更新sse)）。
+
+**失敗的回合**（`Orchestrator.turn()`、`src/server/turnRecovery.ts`）。成員的一次嘗試失敗時，`classifyRunError()` 從 CLI 的訊息讀出錯誤的種類（Codex 會自己說，`codexErrorInfo`，經由 `AgentRunError.kind`）：`connection`（連線重設、逾時、串流中斷）、`overloaded`（5xx、過載）、`rate-limit`（429）、`usage-limit`（方案的用量上限、配額）、`model`（帳號不能用的模型）、`auth`（登入、金鑰）或 `other`。`recoveryStep()` 決定：
+
+- **從不**：執行已停止時（按停止，或 Harness Relay 關閉：等待重試時也一樣，`waitOrStop()`）、錯誤種類不明時（Harness Relay 自己的時間限制、結束的 CLI、模型拒絕的請求），以及會把成員已經說過的話再說一次時：成員已經說了些什麼之後才失敗，只會在同一個 session 從中斷處接著說（`carryOnPrompt()`），它說的話留在回覆裡，給過它的訊息算是給過了；沒有 session 可接續時，就和以前一樣失敗。
+- **在同一個模型上重試**：`connection`、`overloaded` 與 `rate-limit`，在 `turnRetries`（預設 2）允許時，分別等 10 秒、30 秒、90 秒，之後 2 分鐘（`retryDelayMs()`），接續同一個 session，再給一次它還沒拿到的訊息。
+- **換到另一個模型或帳號**：重試用完之後，以及 `usage-limit`、`model`、`auth` 立刻換，在 `modelSwitches`（預設 2）允許且還有可換的時候（`fallbackChoices()`）：登入問題換同一個模型的另一個帳號；用量上限先換同一個模型的另一個帳號，再換這個帳號的其他模型；其他情況先換這個帳號的其他模型（先它的預設模型，再依模型清單的順序），再換其他帳號。絕不換到另一個 CLI，也不換到在別處執行的模型（使用者的另一個端點、另一個開源 agent 的模型來源，或 CLI 自己模型的端點：`placeOf()`），也不換回這一輪試過的。換帳號會在那裡開新的 session，帶完整對話；同一個帳號換模型則保留 session。成員自己的模型與帳號不會改：下一輪仍從它們開始，除非失敗的那個被略過 10 分鐘（`COOLDOWN_MS`，存在記憶體中），這時會立刻換掉，並說明。
+
+換模型從不把重試次數還回去，所以一輪最多嘗試 1 + `turnRetries` + `modelSwitches` 次。每次重試與換模型都會在成員的回覆裡留一則說明原因的提示。原本的規則保留：接續的 session 因種類不明的錯誤失敗、且成員還沒說任何話時，會用完整對話在新的 session 再試一次（`freshSessionRetry()`），那次也失敗就保留原本的 session。兩個上限都是執行上限（設定 → 進階 → 執行上限，`RELAY_TURN_RETRIES`、`RELAY_MODEL_SWITCHES`），可以設為 0 關掉。這個決定、它的上限與新 session 的規則，建模在 `bend/orchestrator.bend`（`recovery_step`、`tries_after`、`fresh_session_retry`），並在 `PROOF.bend` 中證明。
+
+**Harness Relay 停止時中斷的執行**（`RunResume`、`conversations.resume`，schema 67）。執行的回合進行中，協調器會記下進度：在每一輪發言前（圓桌）、每一回合前（平行）或每一次接力前（接力），以及接力發言交棒之後，記下正在發言的成員（`active`）、這一回合還沒發言的成員和誰把發言權交給他們（`rest`）、第幾回合、執行的回合數與剩下的交棒次數、這是哪一種執行（後續追問、直接執行、自動化的、修正團隊檢查的）、已經連續自動接續幾次，以及提問的語言。執行結束、失敗或停止時清掉；Harness Relay 關閉（`stopAll()`，標為 `clean`）或當掉時保留。追蹤目標的執行與正在組隊的執行不記：這些由排程器與「繼續」接手。
+
+下次啟動時（`Orchestrator.resumeInterrupted()`，在排程器啟動之後），每個有記錄的對話都會以它的語言接著做，只要 `restartResumes`（預設連續 2 次；0 表示關閉）允許：系統訊息會說誰接著做，被中斷的成員先發言（之後已經完成的不算，依它的訊息判斷：`restartSchedule()`），再來是還沒發言的，之後是後面的回合。關閉之後它們接續自己的 session；當掉之後它們的 CLI 可能還在執行，所以改開新的 session，帶完整對話。每位成員都會被告知它上一輪被中斷、已經做的事都已完成（`TurnInfo.cutOff`、`CUT_OFF_NOTE`）。次數在執行開始前就加一，所以一直讓 Harness Relay 停止的執行，最多只會自動接續那麼多次；之後，或執行的模式改了、有成員在問使用者、沒有人要發言時，系統訊息會和以前一樣請你按「繼續」。這樣被中斷的回覆是 `aborted` 加上 `interrupted`（`messages.interrupted`，schema 67），對話中會和按停止的區分開來；當掉時留在 `streaming` 的回覆，會在啟動時這樣標記。
+
 ## 自動組隊
 
 介面建立的每個對話都有 `settings.autoTeam`：團隊回答新問題之前，**首席 agent** 會先為這個問題設計團隊（協調器中的 `designTeam()`，以及 `src/server/planner.ts`）。使用者以**範本**設計團隊（在「新對話」頁面：可以複製內建範本，也可以新增、修改與刪除自己的範本；`POST /api/presets`），首席 agent 則針對每個問題挑選、調整或取代它們。新對話在第一個問題之前沒有成員，除非「結束並整理」的**首席成員快速整理**讓首席成員成為它唯一的成員（[會議筆記](#會議筆記)）。
@@ -1039,11 +1055,11 @@ Relay 絕不直接執行 compose 檔。`previewCompose.ts` 解析它、用空的
 
 | 資料表 | 內容 |
 | --- | --- |
-| `conversations` | id、標題、時間、模式、輪數、接力上限、權限、工作目錄、`extra_cwds`（之後的工作目錄，JSON；NULL 代表沒有）、`auto_team`（首席 agent 為每個新問題設計團隊）、`auto_confirm`（直接採用它的團隊、不必確認）、`lead_review`（首席 agent 審閱團隊的回覆；schema 版本 29）、`steer`（成員工作時送出的訊息直接送進他們進行中的回合；schema 版本 39）、`approvals`（`deny` 代表自動拒絕）、`allow_rules`（JSON）、`group_id`（側邊欄群組；NULL 代表「對話」）、`pinned_at`（使用者把它釘選在側邊欄最上面的時間；NULL 代表沒有釘選；schema 版本 30）、`group_source`（`user` 或 `auto`；NULL 代表尚未分類）與 `branch`（JSON：從哪個對話分支出來，以及最後一則複製的訊息；schema 版本 17） |
+| `conversations` | id、標題、時間、模式、輪數、接力上限、權限、工作目錄、`extra_cwds`（之後的工作目錄，JSON；NULL 代表沒有）、`auto_team`（首席 agent 為每個新問題設計團隊）、`auto_confirm`（直接採用它的團隊、不必確認）、`lead_review`（首席 agent 審閱團隊的回覆；schema 版本 29）、`steer`（成員工作時送出的訊息直接送進他們進行中的回合；schema 版本 39）、`approvals`（`deny` 代表自動拒絕）、`allow_rules`（JSON）、`group_id`（側邊欄群組；NULL 代表「對話」）、`pinned_at`（使用者把它釘選在側邊欄最上面的時間；NULL 代表沒有釘選；schema 版本 30）、`group_source`（`user` 或 `auto`；NULL 代表尚未分類）與 `branch`（JSON：從哪個對話分支出來，以及最後一則複製的訊息；schema 版本 17） 執行進行時回合的進度存成 JSON 在 `resume`（schema 版本 67；執行結束後為 NULL：見[失敗的回合與停止的伺服器](#失敗的回合與停止的伺服器)）。 |
 | `conversation_groups` | 使用者的側邊欄群組（名稱、順序） |
 | `conversation_agents` | 每個對話的團隊成員與順序（名稱、provider、角色、模型、推理強度、`tools`：成員對工具庫的例外設定，JSON；`account`：成員使用的 CLI 帳號，NULL 表示預設帳號，schema 版本 19；`limits`：成員自己的上限，JSON，只存它的 CLI 有的那一種，NULL 表示不設，見[成員自己的上限](#成員自己的上限)，schema 版本 39） |
 | `task_requests` | 建立對話及傳送任務的重試紀錄（schema 版本 37），保存內容摘要、對話和首次送出的佇列狀態，隨對話刪除。 |
-| `messages` | 執行階段所屬問題 `usage_question_id`（schema 45）。每則訊息一列（作者、狀態、是否 pass、錯誤、輪次、耗時、費用、token、該回合修改的 commit、存成 JSON 的團隊設計 `plan`、存成 JSON 的首席 agent 審閱 `review`（schema 版本 29），以及是否在佇列中等過、是否向使用者提問、是否由排程送出：`queued`、`asked`、`scheduled`；直接送進進行中回合的使用者訊息，接收它的成員 id 存成 JSON 放在 `steered`，schema 版本 39），依 `seq` 排序。webhook 呼叫隨排程訊息送來的內容存在 `event`（schema 版本 32），不是來自 webhook 時，它來自哪裡存在 `event_source`（`mail`：自動任務的觸發條件找到的；schema 版本 35）。Relay 為了修正團隊檢查自動送出的使用者訊息，第幾次存在 `auto_fix`（JSON，schema 版本 40；見[團隊檢查](#團隊檢查)）。附在訊息執行階段上的 System 1 決策模型評估紀錄以 JSON 存在 `decisions`（schema 版本 65）。 |
+| `messages` | 執行階段所屬問題 `usage_question_id`（schema 45）。每則訊息一列（作者、狀態、是否 pass、錯誤、輪次、耗時、費用、token、該回合修改的 commit、存成 JSON 的團隊設計 `plan`、存成 JSON 的首席 agent 審閱 `review`（schema 版本 29），以及是否在佇列中等過、是否向使用者提問、是否由排程送出：`queued`、`asked`、`scheduled`；直接送進進行中回合的使用者訊息，接收它的成員 id 存成 JSON 放在 `steered`，schema 版本 39），依 `seq` 排序。webhook 呼叫隨排程訊息送來的內容存在 `event`（schema 版本 32），不是來自 webhook 時，它來自哪裡存在 `event_source`（`mail`：自動任務的觸發條件找到的；schema 版本 35）。Relay 為了修正團隊檢查自動送出的使用者訊息，第幾次存在 `auto_fix`（JSON，schema 版本 40；見[團隊檢查](#團隊檢查)）。附在訊息執行階段上的 System 1 決策模型評估紀錄以 JSON 存在 `decisions`（schema 版本 65）。 因 Harness Relay 停止、而不是使用者按停止而中斷的回覆，`interrupted` 會設為 1（schema 版本 67）。 |
 | `schedules` | 每個對話一個，隨對話刪除：訊息、`repeat`（JSON；自動任務的第一件事也存成 `trigger`，給前一個版本讀）、時區、語言、是否啟用、核准與錯過時間的選擇、是否每次開新對話（`new_chat`）、下一次，以及上次結果（含它開的對話 `last_chat_id`）。追蹤的目標（`goal`）、追蹤狀態（`tracking`，JSON：`ScheduleTracking`）、它的 webhook（`hook`，JSON：建立與上次呼叫的時間）與權杖的 SHA-256（`hook_hash`，從不存權杖本身；schema 版本 32）。當某件事發生時才啟動的自動任務，在兩次檢查之間保留的每件事的來源狀態（`watch`，JSON：`ScheduleWatch` 的清單，每件事一個；schema 版本 35，能等好幾件事之前寫下的物件讀成那唯一一件事的狀態）。它先執行的固定指令，以 id 保存（`command`；schema 版本 42），以及是否只執行那個指令、從不交給團隊（`command_only`；schema 版本 43）。 |
 | `schedule_attachments` | 自動任務的附件原檔（schema 版本 38）。每列保存檔名、MIME 類型與內容，刪除排程時一併刪除。排程訊息送出或加入佇列時，會在接收對話中建立獨立副本。 |
 | `message_changes` | 每則訊息在它改的第一個 repository 中修改的檔案（路徑、A/M/D、增刪行數）；這一輪在其他 repository 的修改（含檔案）以 JSON 存在 `messages.more_changes` |
@@ -1067,7 +1083,7 @@ Relay 絕不直接執行 compose 檔。`previewCompose.ts` 解析它、用空的
 | `shares` | 分享成 secret gist 的對話（頁面 gist 的 id、對話、當時的標題、結束的那則回覆、頁面與 gist 的連結、附上了幾個檔案與放附檔的 gist 的 id、是否只上傳了放附檔的 gist）；沒有外鍵，因為對話刪除後 gist 仍在（schema 第 15 版；附檔為第 16 版） |
 | `outbox` | 待處理與已回覆的待寄訊息、Google 文件變更與 Obsidian 筆記提案（schema 版本 33）：所屬的對話（隨對話刪除）、顯示卡片的回覆、agent、工具與參數（JSON）、標題與預覽（JSON：`OutboxPreview`）、狀態（`pending`、`sending`、`sent`、`discarded`、`failed`）、結果，以及建立與回答的時間 |
 
-使用中的對話會保留在記憶體中，因為協調器在串流時會直接修改它們。寫入是明確觸發的：使用者訊息、新的 agent 訊息、結束的回合與 session id 會立即寫入；串流中的變動則批次處理，每秒最多寫一次，而且只寫有變動的訊息。伺服器當機時留下的 `streaming` 訊息，會在下次啟動時標為 `aborted`；它們等待中的核准標為過期，仍顯示執行中的工具呼叫則和停止的執行一樣，標為沒有結果就結束。
+使用中的對話會保留在記憶體中，因為協調器在串流時會直接修改它們。寫入是明確觸發的：使用者訊息、新的 agent 訊息、結束的回合與 session id 會立即寫入；串流中的變動則批次處理，每秒最多寫一次，而且只寫有變動的訊息。伺服器當機時留下的 `streaming` 訊息，會在下次啟動時標為 `aborted`，並標為被中斷（`interrupted`，schema 67）；它們等待中的核准標為過期，仍顯示執行中的工具呼叫則和停止的執行一樣，標為沒有結果就結束。執行進行時，回合的進度記在 `conversations.resume`（schema 67），下次啟動時接著做（見[失敗的回合與停止的伺服器](#失敗的回合與停止的伺服器)）。
 
 Schema 變更以依序執行的遷移套用，版本記錄在 `PRAGMA user_version`（見 `src/server/db.ts`）。
 
@@ -1338,7 +1354,9 @@ Harness Relay 自己的工具透過它們自己的 socket 連到伺服器，從�
 - Harness Relay 自己的 repository（`data/repos/`）會再存一份每個工作 repository 的檔案（第一次快照全部寫入，之後只寫有改動的），直到保留它們的對話刪除、之後的打包在兩週後把它們丟掉。大型 repository 的第一次快照，要花雜湊並寫入所有檔案的時間（這個 repository 的 148 MB：在 Mac 上大約 7 秒）；它的 git 指令最多可以花 15 分鐘。較早的版本把快照的 ref（`refs/harness-relay/…`）、平行模式的分支（`relay/*`）與它們的 worktree（`.git/worktrees/`）放在工作 repository 裡：第一次啟動時會在背景複製到 Harness Relay 自己的 repository（無法複製的 commit 會略過，無法執行的、或留下一些到下次啟動的複製，最多在三次啟動時再試，之後放棄），而工作 repository 裡的會留著，直到手動移除：`git for-each-ref --format='delete %(refname)' refs/harness-relay/ | git update-ref --stdin`、對每個 `relay/…` 分支執行 `git branch -D`，以及 `git worktree prune`。repository 最上層以下的 `.gitignore` 改了規則，或強制加入、取消追蹤但還沒 commit 的檔案，Harness Relay 自己的 index 要等 HEAD 或最上層的規則下一次改變才看得到：在那之前，它先前收進來的檔案仍會留在快照裡。repository 自己的 `core.excludesFile` 不會讀取（使用者自己的會）。agent 放在工作 repository 的 `.git` 裡的具名管道（取代它的 `config`，或最新的 git 啟動時就會讀的 alternates 檔案），會讓 Harness Relay 在那裡的 git 指令卡住，直到它們的時間上限（2 分鐘，最長的 15 分鐘）；伺服器本身從不會卡住，Harness Relay 自己在那裡讀的檔案也都不等待就開啟。Harness Relay 讀不了的工作 repository index（split 或 sparse 的、超過 512 MB 的）不會提供追蹤中、但符合忽略規則的檔案：那時這些檔案不會收進快照。還沒有 commit 的巢狀 repository（在子資料夾執行 `git init`，像 `cargo new` 那樣）會讓 git 拒絕快照，直到它有 commit 為止。
 - 開始新的 Codex 登入時，會先登出目前的 Codex 帳號。
 - Claude Code 沒有列出模型的指令；模型選單只提供別名與自訂欄位。
-- 長對話每回合只會傳送新訊息，但全新的 session（接續失敗、更換 provider、模型換到另一個模型來源、權限提高或編輯訊息之後）會收到完整的對話紀錄。
+- 長對話每回合只會傳送新訊息，但全新的 session（接續失敗、更換 provider、模型換到另一個模型來源、一輪換到另一個帳號、當掉中斷了一輪、權限提高或編輯訊息之後）會收到完整的對話紀錄。
+- 失敗回合的錯誤種類是從 CLI 的訊息讀出來的（Codex 例外，它自己會說）：CLI 對連線錯誤、速率限制或用量上限的說法若是 `classifyRunError()` 不認得的，就和以前一樣失敗，不重試也不換模型。成員在某一輪換到另一個模型或帳號，下一輪仍用自己的；被略過的模型在伺服器重新啟動後就不再記得。
+- 重新啟動後接著做的執行，會給被中斷的成員新的一輪：它的 CLI 在被中斷那一輪做的事（改過的檔案、執行過的指令）都已完成，也會告訴它這一點，但做到一半的指令可能需要它檢查。當掉之後，CLI 自己的程序可能還在執行，並在新的一輪旁邊做完它那一輪的事，因為 Harness Relay 無法停止啟動它的伺服器已經不知道的程序；這時成員會開新的 session。
 - 伺服器產生的文字使用產生當下的語言：系統訊息會一直維持那個語言，provider 狀態的細節也會維持那個語言，直到 20 秒的狀態快取過期。
 - 首席 agent 選得好不好，完全取決於它的回覆品質；回覆無法使用時會保留目前的團隊，沒有團隊時改用「一般問題智囊團」範本。它讀的是精簡過的對話（說過的話中最新的 12,000 個字元），不是團隊改過的檔案。每次設計都是首席 agent 的 CLI 的一次執行，所以每個新問題都要多一次執行（預設還要多按一次確認）。被首席 agent 換掉的成員會從頭開始：重試已經不在團隊裡的成員的回覆會被拒絕。首席 agent 與分群以唯讀執行，也不能詢問使用者，所以在有專案 hook 的專案裡，用 Copilot 時不會啟動；用 Antigravity 時，在有專案自己設定的專案裡也一樣：這些會被拒絕，就像對話設為自動拒絕時一樣（設計團隊時，會像首席 agent 失敗時那樣改用替代方案）。
 - 主動提議探索依外觀遮掉密鑰（`redactSecrets()`）：其他形式的密鑰，例如單獨打出的密碼或規則不認得的服務金鑰，會和查看讀到的其他內容一起送到首席 agent 的模型。Harness Relay 以外，每個 CLI 的對話只在設定裡列出的位置讀取（依伺服器的環境變數）：存在其他家目錄的對話、Cursor IDE 的對話與 Cline VS Code 擴充功能的任務都不讀。Harness Relay 自己的執行靠它記下的 session id（`cli_sessions`，從第一次啟動會記錄的版本時起，保留一年）與各 CLI 自己的標記略過：什麼都不標記的 CLI（Antigravity；沒有標記的 Copilot、Muse Code 或 Grok 對話）會漏掉使用者在紀錄開始前的對話；這份紀錄屬於資料夾，所以另一個使用自己資料夾的 Harness Relay 的執行（它的 Antigravity 執行、它沒有標記的 Copilot 與 Muse Code 對話）可能會被當成使用者的對話讀取。首席 agent 不能以無工具執行時，查看可能拿到它的 CLI 內建的工具，CLI 也會在自己的紀錄裡留下這次查看。

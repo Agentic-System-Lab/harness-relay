@@ -53,7 +53,7 @@ function restoreProjectSchema54(): void {
            ALTER TABLE task_cards DROP COLUMN source_message_id;
            ALTER TABLE task_cards DROP COLUMN source_thread_id;
            ALTER TABLE messages DROP COLUMN ui_reply;
-           ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills;`);
+           ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted;`);
 }
 
 function sampleConversation(): Conversation {
@@ -236,7 +236,7 @@ describe('Store (SQLite)', () => {
     db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
       ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested;
       ALTER TABLE task_cards DROP COLUMN source_message_id; ALTER TABLE task_cards DROP COLUMN source_thread_id;
-      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; PRAGMA user_version = 57;`);
+      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; PRAGMA user_version = 57;`);
     const read = new Store(reopen());
     for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
       expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
@@ -684,6 +684,57 @@ describe('Store (SQLite)', () => {
     expect(new Store(reopen()).get(conv.id)!.messages[0]!.status).toBe('aborted');
   });
 
+  it('marks the replies a stop of the server cut off, and keeps where the turns stood until cleared (schema 67)', () => {
+    const store = new Store(db);
+    const conv = sampleConversation();
+    store.create(conv);
+    const live: ChatMessage = { ...agentMsg, id: 'm7', status: 'streaming' };
+    const stopped: ChatMessage = { ...agentMsg, id: 'm8', status: 'aborted' };
+    const cut: ChatMessage = { ...agentMsg, id: 'm9', status: 'aborted', interrupted: true };
+    conv.messages.push(live, stopped, cut);
+    for (const m of [live, stopped, cut]) store.saveMessage(conv.id, m, true);
+    store.saveResume(conv.id, {
+      mode: 'relay',
+      active: ['a1'],
+      rest: [{ agentId: 'a2', handedBy: 'Architect' }],
+      participants: [],
+      round: 1,
+      rounds: 1,
+      hopsLeft: 4,
+      resumes: 1,
+      lang: 'en',
+      at: 5,
+    });
+    expect(store.resumable()).toEqual([conv.id]);
+
+    const after = new Store(reopen()).get(conv.id)!;
+    const byId = (id: string) => after.messages.find((m) => m.id === id)!;
+    // Left streaming: cut off when the server stopped. A user's Stop stays a Stop.
+    expect(byId('m7')).toMatchObject({ status: 'aborted', interrupted: true });
+    expect(byId('m8').interrupted).toBeUndefined();
+    expect(byId('m9')).toMatchObject({ status: 'aborted', interrupted: true });
+    expect(after.resume).toEqual({
+      mode: 'relay',
+      active: ['a1'],
+      rest: [{ agentId: 'a2', handedBy: 'Architect' }],
+      participants: [],
+      round: 1,
+      rounds: 1,
+      hopsLeft: 4,
+      resumes: 1,
+      lang: 'en',
+      at: 5,
+    });
+
+    const store2 = new Store(db);
+    store2.saveResume(conv.id, undefined);
+    expect(store2.resumable()).toEqual([]);
+    expect(new Store(reopen()).get(conv.id)!.resume).toBeUndefined();
+    // One that cannot be read is no record.
+    db.prepare('UPDATE conversations SET resume = \'{"active": 3}\' WHERE id = ?').run(conv.id);
+    expect(new Store(reopen()).get(conv.id)!.resume).toBeUndefined();
+  });
+
   it('expires the approvals a crashed server left waiting, so no card offers to answer them', () => {
     const store = new Store(db);
     const conv = sampleConversation();
@@ -1125,7 +1176,7 @@ describe('Store (SQLite)', () => {
     const hasUiReply = () => Boolean(db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'").get());
 
     db.exec(
-      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; PRAGMA user_version = ${version};`,
+      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; PRAGMA user_version = ${version};`,
     );
     expect(hasUiReply()).toBe(false);
 
