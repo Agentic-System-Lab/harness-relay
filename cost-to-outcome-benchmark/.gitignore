@@ -1,0 +1,4 @@
+dist/
+bench-store-demo/
+bench-store/
+*.sqlite*

@@ -1,0 +1,15 @@
+{
+  "name": "harness-relay-cost-to-outcome-benchmark",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cost-to-Outcome Benchmark v1 for Harness Relay (Spec v1.1, Blueprint v1.1, Runner v0.3, Presentation v0.2, Lead Routing v1.2)",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config vitest.config.ts",
+    "build:ui": "vite build --config vite.config.ts",
+    "dev:ui": "vite --config vite.config.ts",
+    "demo": "tsx src/cli.ts offline-demo",
+    "serve": "tsx src/cli.ts serve-explorer"
+  }
+}
