@@ -942,6 +942,12 @@ export const en: Messages = {
       blocked: 'Open blocked task',
       handback: 'Pick it up',
     },
+    handBackReason: {
+      'task-wakes': 'Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.',
+      relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
+      'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
+      checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
+    },
     decideIn: (action: string, task: string) => `${action}: ${task}`,
     wakeTag: (attempt, of) => `Relay, for project messages ${attempt}/${of}`,
     wakeTagTitle: 'Sent by Relay itself because another task of the project messaged this one. After a few in a row, it waits for you.',

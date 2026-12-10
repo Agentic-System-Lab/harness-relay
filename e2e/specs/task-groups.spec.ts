@@ -350,7 +350,7 @@ test.describe('projects', () => {
     await expect(pending.locator('.project-pending-head .group-count')).toHaveText('1');
     const decision = pending.locator('.project-pending-decision');
     await expect(decision).toContainText('Release notes');
-    await expect(decision).toContainText('Back to you');
+    await expect(decision).toContainText('Back to you: relay reached its hand-off limit; paused for you to check in.');
     await pending.getByRole('link', { name: 'Pick it up: Release notes' }).click();
     await expect(page).toHaveURL(new RegExp(`#/c/${id}$`));
     await page.getByRole('button', { name: 'Let the team continue' }).click();
@@ -361,6 +361,81 @@ test.describe('projects', () => {
     await expect(pending).toContainText('Nothing to handle');
     await showTaskList(page);
     await expect(task).not.toContainText('Back to you');
+  });
+
+  test('a task handed back at the project wake cap explains why and processes pending messages from For me to handle or the chat', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(TURN_MS * 3);
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Loop guard' } });
+    await relay.api(`/api/groups/${project.id}/task`, { method: 'PUT', body: { task: true, goal: 'Coordinate schema and API' } });
+    const schemaId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'roundtable', rounds: 1 }, 'Schema');
+    const apiId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { mode: 'roundtable', rounds: 1 }, 'API');
+    for (const id of [schemaId, apiId]) {
+      await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
+    }
+    const apiSummary = async () => (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === apiId)!;
+    const triggerWakeCap = async (tag: string) => {
+      await page.goto(`${relay.base}/#/c/${schemaId}`);
+      await expect(page.locator('.chat-title')).toHaveText('Schema');
+      for (let i = 1; i <= 4; i++) {
+        await send(page, `${tag} update ${i} e2e:taskmsg=API`);
+        await expect((await finishedReply(page, 'Claude')).locator('.task-part')).toContainText('Sent to "API"', { timeout: TURN_MS });
+        if (i <= 3) {
+          await expect
+            .poll(
+              async () => {
+                const [board, summary] = await Promise.all([relay.api<TaskBoard>(`/api/groups/${project.id}/task`), apiSummary()]);
+                return !board.waiting[apiId] && !summary.running;
+              },
+              { timeout: TURN_MS },
+            )
+            .toBe(true);
+        } else {
+          await expect
+            .poll(
+              async () => {
+                const summary = await apiSummary();
+                return Boolean(summary.handedBack && summary.handBackReason === 'task-wakes' && !summary.running);
+              },
+              { timeout: TURN_MS },
+            )
+            .toBe(true);
+        }
+      }
+    };
+
+    // First time: trigger the 3-wake cap, inspect For me to handle, then process directly from the chat note.
+    await triggerWakeCap('First');
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    const pending = page.getByRole('region', { name: 'For me to handle' });
+    await expect(pending.locator('.project-pending-head .group-count')).toHaveText('1');
+    const decision = pending.locator('.project-pending-decision');
+    await expect(decision).toContainText('API');
+    await expect(decision).toContainText('1 message waits for it');
+    await expect(decision).toContainText('Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.');
+    await expect(pending.getByRole('button', { name: 'Process pending messages now: API' })).toBeVisible();
+    await pending.getByRole('link', { name: 'Pick it up: API' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${apiId}$`));
+    const note = page.locator('.msg-system').last();
+    await expect(note).toContainText(
+      'Other tasks triggered this task 3 times in a row; paused to avoid a loop. Messages wait — press "Process pending messages now" or reply.',
+    );
+    const inChatBtn = note.getByRole('button', { name: 'Process pending messages now' });
+    await expect(inChatBtn).toBeVisible();
+    await inChatBtn.click();
+    await expect(inChatBtn).toHaveCount(0);
+    await expect.poll(async () => (await relay.api<TaskBoard>(`/api/groups/${project.id}/task`)).waiting, { timeout: TURN_MS }).toEqual({});
+    await expect.poll(async () => (await apiSummary()).running, { timeout: TURN_MS }).toBe(false);
+
+    // Second time: the user's processing reset the wake cap; now process directly from For me to handle on the board.
+    await triggerWakeCap('Second');
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    await expect(decision).toContainText('1 message waits for it');
+    await pending.getByRole('button', { name: 'Process pending messages now: API' }).click();
+    await expect(pending).toContainText('Nothing to handle', { timeout: TURN_MS });
+    await expect.poll(async () => (await relay.api<TaskBoard>(`/api/groups/${project.id}/task`)).waiting, { timeout: TURN_MS }).toEqual({});
   });
 
   test('searches retained project messages beyond the board preview and opens a match in context', async ({ page, relay }) => {

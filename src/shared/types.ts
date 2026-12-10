@@ -4102,6 +4102,8 @@ export interface ConversationSummary {
    * it needs the user to let the team continue or say what next.
    */
   handedBack?: boolean;
+  /** Why Harness Relay handed the chat back (`handBackReason()`), when `handedBack` is set. */
+  handBackReason?: HandBackReason;
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**

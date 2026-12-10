@@ -21,6 +21,7 @@ import type {
   ScheduleResult,
   ScheduleTrigger,
   EventSource,
+  HandBackReason,
   TaskCardStatus,
   JobStatus,
   ToolStatus,
@@ -966,6 +967,12 @@ export const zhTW = {
     waiting: (n: number) => `${n} 則訊息等它讀`,
     readNow: '立即處理待讀訊息',
     taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務', handback: '前往接手' },
+    handBackReason: {
+      'task-wakes': '交還給你：其他任務已連續自動觸發多次，為避免無限循環先暫停。',
+      relay: '交還給你：接力已達交棒上限，先暫停等你確認。',
+      'job-wakes': '交還給你：背景工作連續自動觸發多次，先暫停等你確認。',
+      checks: '交還給你：團隊檢查自動修正多次仍未通過，等你決定修正或略過。',
+    } as Record<HandBackReason, string>,
     /** The link in For me to handle, for a screen reader: the action and the task it opens. */
     decideIn: (action: string, task: string) => `${action}：${task}`,
     unshared: '有尚未分享的修改',

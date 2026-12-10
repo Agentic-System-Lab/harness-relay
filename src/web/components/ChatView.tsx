@@ -44,6 +44,8 @@ import { highlightsByReply, mayReviewAgain, nextReviewStart, unfinishedReview } 
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
 import { checksHold, latestChecks } from '../../shared/checks';
+import { handBackNote, handBackOf } from '../../shared/handBack';
+import { replyBlocksGoal } from '../../shared/tracking';
 import { askingReplies } from '../../shared/ask';
 import { stepsOfMessage } from '../../shared/steps';
 import {
@@ -71,7 +73,7 @@ import {
   statusTail,
   type MemberState,
 } from '../chat';
-import { chatProjectFolder } from '../taskGroups';
+import { chatProjectFolder, offersChatReadNow } from '../taskGroups';
 import { useI18n, useT } from '../i18n';
 import { refreshLimits, useLimits } from '../limits';
 import { hashFor } from '../route';
@@ -1436,6 +1438,31 @@ export function ChatView({
   const task = taskGroup ? { group: taskGroup, purpose: listed?.taskPurpose } : undefined;
   // The lead agent's team design waits for the user: once they confirm it, the team answers.
   const awaitingConfirm = Boolean(pendingPlan(conv.messages));
+  // An active hand-back note whose pending project messages can be processed directly from the chat.
+  const activeHandBack = handBackNote(conv.messages);
+  const lastAgentReply = conv.messages.findLast((m) => m.author.kind === 'agent');
+  const canReadTaskNow = offersChatReadNow({
+    inProject: Boolean(taskGroup),
+    connected,
+    running,
+    commandRunning: command,
+    queued: Boolean(conv.queue?.length),
+    paused: Boolean(conv.pause),
+    awaitingConfirm,
+    waitingApproval: pending.length > 0,
+    blocked: replyBlocksGoal(lastAgentReply),
+    reason: activeHandBack ? handBackOf(activeHandBack) : undefined,
+  });
+  const onReadTaskMessages = async () => {
+    if (!taskGroup) return;
+    setError('');
+    try {
+      await api.readTaskMessages(taskGroup.id, conv.id);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   // The lead agent is designing the team: what the user sends meanwhile waits for the confirmed team.
   const designing = running && conv.messages.some((m) => m.plan?.status === 'planning' && m.status === 'streaming');
   // The lead agent is reviewing the team's replies: what the user sends meanwhile stops the review and goes now.
@@ -1944,6 +1971,7 @@ export function ChatView({
                     ? onReviewAgain
                     : undefined
                 }
+                onReadTaskMessages={canReadTaskNow && activeHandBack?.id === m.id ? onReadTaskMessages : undefined}
                 onLeadReview={onLeadReview}
                 latestChecks={m.checks ? m.id === latestChecksId : undefined}
                 onRecheckChecks={onRecheckChecks}

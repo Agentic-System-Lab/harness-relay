@@ -1056,7 +1056,7 @@ const zhTW = {
   taskReadDecision: '請先到任務中處理待決事項。',
   taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
   taskWakeLimit: (n: number) =>
-    `專案的其他任務已經連續 ${n} 次叫醒這個任務，中間沒有你的訊息，交還給你。傳給它的新訊息會等你：可在專案頁按「立即處理待讀訊息」，或傳一則訊息讓團隊繼續。`,
+    `其他任務已連續自動觸發這個任務 ${n} 次，為避免無限循環先暫停交還給你。新傳來的專案訊息會先保留，可按「立即處理待讀訊息」或傳訊息讓團隊繼續。`,
   checksAutoFixLimit: (n: number) => `團隊檢查自動修正 ${n} 次後仍未通過，交還給你。可在檢查卡片上請成員修正或略過，或傳一則訊息給團隊。`,
   checksPreviewNoApp: '這次沒有任何一輪做出或修改應用程式。',
   checksScheduleFailed: '團隊檢查未通過',
@@ -2858,7 +2858,7 @@ const en: ServerMessages = {
   taskReadDecision: 'Open the task to resolve its pending decision first.',
   taskWakeMessage: (name) => `The project "${name}" has new messages for this chat: read them first, then carry on.`,
   taskWakeLimit: (n) =>
-    `The project's other tasks woke this task ${n} times in a row without a message from you; back to you. New messages to it wait for you: press "Process pending messages now" on the project's page, or send a message to let the team go on.`,
+    `Other tasks triggered this task ${n} times in a row; paused to avoid a loop. Messages wait — press "Process pending messages now" or reply.`,
   checksAutoFixLimit: (n) =>
     `The team checks still fail after ${n} automatic fixes; back to you. Ask a member to fix them or skip them on the checks card, or send the team a message.`,
   checksPreviewNoApp: 'No turn of this run made or changed an app.',

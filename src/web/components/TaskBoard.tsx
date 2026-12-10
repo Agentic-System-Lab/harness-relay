@@ -63,6 +63,8 @@ interface Props {
   seen: Record<string, number>;
   /** The section a link opened the page at (#/task/<id>/board: a reply's Board link). */
   section?: ProjectSection;
+  /** Refresh the sidebar's conversation list after an action that changes a task's status. */
+  onChanged?: () => void;
 }
 
 /**
@@ -116,7 +118,7 @@ function ProjectProgress({ cards }: { cards: TaskCard[] }) {
   );
 }
 
-export function TaskBoard({ id, conversations, seen, section }: Props) {
+export function TaskBoard({ id, conversations, seen, section, onChanged }: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -221,6 +223,7 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
       done = false;
     }
     await load();
+    if (done) onChanged?.();
     return done;
   };
 
@@ -402,10 +405,12 @@ export function TaskBoard({ id, conversations, seen, section }: Props) {
           <PendingProjectMessages
             heading={`${id}-pending`}
             decisions={decisionThreads(threads)}
+            waiting={board.waiting}
             messages={board.pendingForUser}
             threads={board.threads}
             formatTime={cardTime.format}
             onHandle={(messageId) => act(() => api.handleTaskMessage(board.groupId, messageId))}
+            onReadNow={(convId) => act(() => api.readTaskMessages(id, convId))}
           />
 
           {board.plan && (
