@@ -171,11 +171,12 @@
 }
 
 /* What came in since the user last read the chat to its end: a neutral strip under the header, on one line
-   centred while it fits. Narrower (a phone), the words wrap in what "Read from there" and × leave them, and the
-   two buttons stay at the line's end beside them: × never drops to a line of its own. */
+   centred while it fits. Narrower, the words wrap in what "Read from there" and × leave them, keeping about ten
+   full-width characters; narrower still (a narrow phone in English), Read from there goes under the words. × stays
+   at the strip's end either way, in its middle: it never drops to a line of its own. */
 .chat > .banner.revisit-banner {
   display: grid;
-  grid-template-columns: minmax(0, max-content) max-content max-content;
+  grid-template-columns: minmax(0, max-content) max-content;
   justify-content: center;
   align-items: center;
   column-gap: 8px;
@@ -185,10 +186,24 @@
   color: var(--text);
 }
 
+.chat > .banner.revisit-banner .revisit-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+/* Grows to its whole sentence (the column's max-content), and only from 10em does Read from there go beside it. */
 .chat > .banner.revisit-banner .revisit-text {
+  flex: 1 1 10em;
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: start;
+}
+
+.chat > .banner.revisit-banner .revisit-read {
+  flex: none;
 }
 
 @media (pointer: coarse) {

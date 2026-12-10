@@ -1782,25 +1782,28 @@ export function ChatView({
       {/* What came in since the user last read this chat to its end: neutral, the colour stays on the cards. */}
       {revisit && revisitNote && (
         <div className="banner revisit-banner" role="status">
-          <span className="revisit-text">
-            {t.focus.revisit.since(
-              revisit.members.map((m) => (m.lead ? m.name : `@${m.name}`)).join(t.common.listSeparator),
-              revisit.replies,
-              revisit.reviewed,
-            )}
-          </span>
-          <button
-            type="button"
-            className="ghost small-button revisit-read"
-            onClick={() => {
-              // At once, before the note goes: the list grows as it goes, and from its end would follow new output again.
-              stopFollowing();
-              document.getElementById(REVISIT_LINE)?.scrollIntoView({ block: 'start' });
-              setRevisitNote(false);
-            }}
-          >
-            {t.focus.revisit.read}
-          </button>
+          {/* The words and Read from there wrap together (it goes under them where they would be too narrow); × stays at the end. */}
+          <div className="revisit-main">
+            <span className="revisit-text">
+              {t.focus.revisit.since(
+                revisit.members.map((m) => (m.lead ? m.name : `@${m.name}`)).join(t.common.listSeparator),
+                revisit.replies,
+                revisit.reviewed,
+              )}
+            </span>
+            <button
+              type="button"
+              className="ghost small-button revisit-read"
+              onClick={() => {
+                // At once, before the note goes: the list grows as it goes, and from its end would follow new output again.
+                stopFollowing();
+                document.getElementById(REVISIT_LINE)?.scrollIntoView({ block: 'start' });
+                setRevisitNote(false);
+              }}
+            >
+              {t.focus.revisit.read}
+            </button>
+          </div>
           <button
             type="button"
             className="icon-button revisit-dismiss"
