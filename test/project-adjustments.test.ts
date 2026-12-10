@@ -468,4 +468,52 @@ describe('adjusting an ongoing project', () => {
     store.saveMeta(taken);
     await expect(orchestrator.adjustments.apply('g', plan.version, [plan.items![1]!.id])).rejects.toMatchObject({ status: 409 });
   });
+
+  it('records inbox notifications and triggers push hooks only for non-empty proposals, and marks them read on dismiss or apply', async () => {
+    const { items } = setup();
+    const pushed: { groupId: string; name: string; version: string; count: number }[] = [];
+    orchestrator.onProjectAdjustments = (p) => pushed.push({ groupId: p.groupId, name: p.name, version: p.version, count: p.items.length });
+
+    // Empty review: no notification and no push.
+    const empty = await review([]);
+    expect(store.notifications()).toEqual([]);
+    expect(pushed).toEqual([]);
+    orchestrator.adjustments.dismiss('g', empty.version);
+
+    // Non-empty review: creates unread project notification and notifies push hook.
+    const plan = await review([items[0]!, items[1]!]);
+    expect(pushed).toEqual([{ groupId: 'g', name: 'Launch', version: plan.version, count: 2 }]);
+    expect(store.notifications()).toMatchObject([
+      {
+        groupId: 'g',
+        title: 'Launch',
+        kind: 'adjustments',
+        text: 'test · Test migration',
+        read: false,
+      },
+    ]);
+    expect(store.notificationSummary()).toMatchObject({
+      unread: 1,
+      unreadProjects: ['g'],
+      projectAdjustments: [{ groupId: 'g', title: 'Launch', text: 'test · Test migration' }],
+    });
+
+    // Dismissing marks the project's unread notifications read.
+    orchestrator.adjustments.dismiss('g', plan.version);
+    expect(store.notificationSummary().unread).toBe(0);
+    expect(store.notifications()[0]?.read).toBe(true);
+
+    // Another proposal, then applying it also marks its notification read; failed opening retry never creates a new one.
+    const second = await review([items[2]!]);
+    expect(store.notificationSummary().unread).toBe(1);
+    const spy = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('send failed'));
+    try {
+      await expect(orchestrator.adjustments.apply('g', second.version, [second.items![0]!.id])).rejects.toThrow('send failed');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(store.taskBoard('g')?.adjustmentPlan?.retryIds).toEqual([second.items![0]!.id]);
+    expect(store.notificationSummary().unread).toBe(0);
+    expect(pushed).toHaveLength(2);
+  });
 });

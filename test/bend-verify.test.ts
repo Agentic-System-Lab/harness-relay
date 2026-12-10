@@ -38,7 +38,7 @@ import { SettingsStore } from '../src/server/settings';
 import { autoFixStep, blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
-import { alertFor, needsOf } from '../src/shared/notify';
+import { alertFor, needsOf, suggestedAdjustments } from '../src/shared/notify';
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
 import { jobWakesInARow } from '../src/server/jobs';
 
@@ -217,6 +217,35 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     } finally {
       db.close();
+    }
+  });
+
+  it('cross-checks suggestedAdjustments against Bend surfaces_adjustment across every state, item count, and retry combination', async () => {
+    const projects = await load('projects');
+    const item = { kind: 'reopen' as const, id: 'a1', cardId: 'c1', title: 'Card', reason: 'Changed' };
+    const states = [
+      [undefined, 'AdjNone'],
+      ['planning', 'AdjPlanning'],
+      ['proposed', 'AdjProposed'],
+      ['applying', 'AdjApplying'],
+      ['failed', 'AdjFailed'],
+    ] as const;
+    for (const [state, tag] of states) {
+      for (const hasItems of [false, true]) {
+        for (const isRetry of [false, true]) {
+          const plan = state
+            ? {
+                version: 'v1',
+                at: 1,
+                state,
+                items: hasItems ? [item] : [],
+                ...(isRetry ? { retryIds: [item.id] } : {}),
+              }
+            : undefined;
+          const actual = suggestedAdjustments(plan).length > 0;
+          expect(actual).toBe(projects.surfaces_adjustment!({ $: tag }, hasItems, isRetry));
+        }
+      }
     }
   });
 

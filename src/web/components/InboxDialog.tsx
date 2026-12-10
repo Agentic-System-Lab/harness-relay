@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxItem, InboxSummary, Suggestion } from '../../shared/types';
 import { api } from '../api';
+import { OPEN_ADJUSTMENTS } from '../alerts';
 import { useT } from '../i18n';
-import { inboxLine, inboxTone, markedRead } from '../inbox';
+import { inboxHref, inboxLine, inboxTone, markedRead, readPayloadFor } from '../inbox';
 import { hashFor } from '../route';
 import { relativeTime } from '../util';
 import { useDialog } from './useDialog';
@@ -42,7 +43,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
 
   // Loaded as it opens, and again when the summary changes (a notification or a suggestion came, or some
   // were read or cleared in another browser).
-  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.suggestions?.newest ?? ''}`;
+  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.unreadProjects?.join(',') ?? ''}:${summary.suggestions?.newest ?? ''}:${summary.projectAdjustments?.map((a) => a.id).join(',') ?? ''}`;
   useEffect(() => {
     let live = true;
     api
@@ -133,12 +134,15 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
     }
   };
 
-  // The link opens the chat; what the team said in it is seen then.
+  // The link opens the chat or project; what arrived there is seen then.
   const open = (item: InboxItem) => {
     void api
-      .readNotifications({ conversationId: item.conversationId })
+      .readNotifications(readPayloadFor(item))
       .catch(() => undefined)
       .finally(onChanged);
+    if (item.groupId && location.hash === inboxHref(item)) {
+      window.dispatchEvent(new CustomEvent(OPEN_ADJUSTMENTS, { detail: item.groupId }));
+    }
     onClose();
     onOpened();
   };
@@ -199,11 +203,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
             <ul className="inbox-list">
               {items.map((i) => (
                 <li key={i.id}>
-                  <a
-                    className={`inbox-item ${i.read ? '' : 'unread'}`}
-                    href={hashFor({ page: 'chat', id: i.conversationId })}
-                    onClick={() => open(i)}
-                  >
+                  <a className={`inbox-item ${i.read ? '' : 'unread'}`} href={inboxHref(i)} onClick={() => open(i)}>
                     <span className={`inbox-tone ${inboxTone(i.kind)}`} aria-hidden />
                     <span className="inbox-main">
                       <span className="inbox-top">

@@ -7,6 +7,7 @@ import { cleanupPreviewRuntimes, startPreviewRuntime } from './previewRuntime';
 import { serve } from '@hono/node-server';
 import { AgentsViewSync } from './agentsview';
 import { AlertWatcher } from './alerts';
+import { suggestedAdjustments } from '../shared/notify';
 import { Inbox } from './inbox';
 import { createApp } from './app';
 import { AuthStore, CODE_TTL_MS } from './auth';
@@ -335,6 +336,10 @@ const alerts = new AlertWatcher({
   push,
   busy: () => orchestrator.busy() > 0,
   turnTimeoutMs: () => settings.limits().turnTimeoutMinutes * 60_000,
+  hasAdjustments: (groupId, version) => {
+    const plan = store.taskBoard(groupId)?.adjustmentPlan;
+    return plan?.version === version && suggestedAdjustments(plan).length > 0;
+  },
 });
 // The notification inbox (the sidebar's bell): every alert the team gives, kept whether or not a browser is open.
 const inbox = new Inbox({
@@ -354,6 +359,8 @@ sessionLog.record = (provider, sessionId) => store.recordCliSession(provider, se
 store.pruneCliSessions(Date.now() - 365 * 86_400_000);
 // New suggestions to explore are pushed like the team's alerts; the lead agent looks for them now and then.
 orchestrator.onSuggestions = (made) => void alerts.announce(made).catch((err) => console.warn('[alerts] could not push suggestions:', err));
+orchestrator.onProjectAdjustments = (proposed) =>
+  void alerts.announceProjectAdjustments(proposed).catch((err) => console.warn('[alerts] could not push project adjustments:', err));
 orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
 hub.subscribeAll(() => {

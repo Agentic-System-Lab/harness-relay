@@ -856,6 +856,26 @@ const MIGRATIONS: string[] = [
   // (`ChatMessage.interrupted`).
   `ALTER TABLE conversations ADD COLUMN resume TEXT;
   ALTER TABLE messages ADD COLUMN interrupted INTEGER;`,
+  // 68: notifications may also target a project (`group_id`, for suggested task adjustments), removed with the
+  // project or when it becomes a plain group. Every row names either a conversation or a project, never both.
+  `CREATE TABLE notifications_new (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    group_id        TEXT REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    agent           TEXT,
+    text            TEXT,
+    created_at      INTEGER NOT NULL,
+    read_at         INTEGER,
+    CHECK ((conversation_id IS NOT NULL) != (group_id IS NOT NULL))
+  );
+  INSERT INTO notifications_new (id, conversation_id, kind, agent, text, created_at, read_at)
+    SELECT id, conversation_id, kind, agent, text, created_at, read_at FROM notifications
+    WHERE conversation_id IS NOT NULL;
+  DROP TABLE notifications;
+  ALTER TABLE notifications_new RENAME TO notifications;
+  CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
+  CREATE INDEX notifications_by_group ON notifications(group_id);`,
 ];
 
 /**

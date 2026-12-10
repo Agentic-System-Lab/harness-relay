@@ -210,6 +210,39 @@ def Laws.stale_adjustment_target_blocks_the_batch(chosen):
 def Laws.chosen_current_adjustment_applies():
   {==}
 
+def Laws.empty_adjustment_never_surfaces(state, is_retry):
+  match state is_retry:
+    case Proj.AdjNone{} _:
+      {==}
+    case Proj.AdjPlanning{} _:
+      {==}
+    case Proj.AdjProposed{} False{}:
+      {==}
+    case Proj.AdjProposed{} True{}:
+      {==}
+    case Proj.AdjApplying{} _:
+      {==}
+    case Proj.AdjFailed{} _:
+      {==}
+
+def Laws.adjustment_retry_never_surfaces_as_new_suggestion(state, has_items):
+  match state has_items:
+    case Proj.AdjNone{} _:
+      {==}
+    case Proj.AdjPlanning{} _:
+      {==}
+    case Proj.AdjProposed{} False{}:
+      {==}
+    case Proj.AdjProposed{} True{}:
+      {==}
+    case Proj.AdjApplying{} _:
+      {==}
+    case Proj.AdjFailed{} _:
+      {==}
+
+def Laws.proposed_non_empty_adjustment_surfaces():
+  {==}
+
 def Laws.stale_plan_version_is_never_edited(proposed, reserved):
   {==}
 

@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { InboxItem, InboxSummary } from '../src/shared/types';
-import { BADGE_MAX, EMPTY_INBOX, badgeText, inboxLine, inboxTone, markedRead, readOnView, sameSummary } from '../src/web/inbox';
+import {
+  BADGE_MAX,
+  EMPTY_INBOX,
+  badgeText,
+  inboxHref,
+  inboxLine,
+  inboxTone,
+  markedRead,
+  readOnView,
+  readPayloadFor,
+  readViewKey,
+  sameSummary,
+} from '../src/web/inbox';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 
@@ -25,27 +37,56 @@ describe('the notification inbox in the page', () => {
   });
 
   it('tells a summary that changed from one that did not', () => {
-    const a: InboxSummary = { unread: 2, unreadIn: ['c1', 'c2'], newest: 'n2' };
-    expect(sameSummary(a, { ...a, unreadIn: ['c1', 'c2'] })).toBe(true);
+    const a: InboxSummary = {
+      unread: 2,
+      unreadIn: ['c1', 'c2'],
+      unreadProjects: ['g1'],
+      newest: 'n2',
+      projectAdjustments: [{ id: 'p1', groupId: 'g1', title: 'Launch', text: 'Verify owners' }],
+    };
+    expect(
+      sameSummary(a, {
+        ...a,
+        unreadIn: ['c1', 'c2'],
+        unreadProjects: ['g1'],
+        projectAdjustments: [{ id: 'p1', groupId: 'g1', title: 'Launch', text: 'Verify owners' }],
+      }),
+    ).toBe(true);
     expect(sameSummary(a, { ...a, unread: 3 })).toBe(false);
     expect(sameSummary(a, { ...a, newest: 'n3' })).toBe(false);
     expect(sameSummary(a, { ...a, unreadIn: ['c2', 'c1'] })).toBe(false);
     expect(sameSummary(a, { ...a, unreadIn: ['c1'] })).toBe(false);
+    expect(sameSummary(a, { ...a, unreadProjects: ['g2'] })).toBe(false);
+    expect(sameSummary(a, { ...a, projectAdjustments: [{ id: 'p2', groupId: 'g1', title: 'Launch', text: 'Verify owners' }] })).toBe(false);
     expect(sameSummary(EMPTY_INBOX, { unread: 0, unreadIn: [] })).toBe(true);
   });
 
-  it('reads the notifications of the chat on screen, only while the user can see it', () => {
-    const summary: InboxSummary = { unread: 2, unreadIn: ['c1', 'c2'], newest: 'n2' };
+  it('reads the notifications of the chat or project on screen, only while the user can see it', () => {
+    const summary: InboxSummary = { unread: 3, unreadIn: ['c1', 'c2'], unreadProjects: ['g1'], newest: 'n3' };
     const seen = { visible: true, focused: true };
-    expect(readOnView({ page: 'chat', id: 'c1' }, summary, seen)).toBe('c1');
+    expect(readOnView({ page: 'chat', id: 'c1' }, summary, seen)).toEqual({ conversationId: 'c1' });
+    expect(readOnView({ page: 'task', id: 'g1' }, summary, seen)).toEqual({ groupId: 'g1' });
+    expect(readOnView({ page: 'task', id: 'g1', adjustments: true }, summary, seen)).toEqual({ groupId: 'g1' });
     // Nothing unread there, another page, or the user is not looking.
     expect(readOnView({ page: 'chat', id: 'c3' }, summary, seen)).toBeUndefined();
+    expect(readOnView({ page: 'task', id: 'g2' }, summary, seen)).toBeUndefined();
     expect(readOnView({ page: 'home' }, summary, seen)).toBeUndefined();
     expect(readOnView({ page: 'chat', id: 'c1' }, summary, { visible: false, focused: true })).toBeUndefined();
     expect(readOnView({ page: 'chat', id: 'c1' }, summary, { visible: true, focused: false })).toBeUndefined();
-    // Already on its way.
-    expect(readOnView({ page: 'chat', id: 'c1' }, summary, seen, 'c1')).toBeUndefined();
-    expect(readOnView({ page: 'chat', id: 'c2' }, summary, seen, 'c1')).toBe('c2');
+    expect(readOnView({ page: 'task', id: 'g1' }, summary, { visible: true, focused: false })).toBeUndefined();
+    // Already on its way (chat and project keys never collide).
+    expect(readOnView({ page: 'chat', id: 'c1' }, summary, seen, readViewKey({ conversationId: 'c1' }))).toBeUndefined();
+    expect(readOnView({ page: 'chat', id: 'c2' }, summary, seen, readViewKey({ conversationId: 'c1' }))).toEqual({ conversationId: 'c2' });
+    expect(readOnView({ page: 'task', id: 'g1' }, summary, seen, readViewKey({ groupId: 'g1' }))).toBeUndefined();
+    expect(readOnView({ page: 'task', id: 'g1' }, summary, seen, readViewKey({ conversationId: 'g1' }))).toEqual({ groupId: 'g1' });
+  });
+
+  it('links project notifications to the project adjustments view and builds their read payloads', () => {
+    expect(inboxHref({ conversationId: 'c1' })).toBe('#/c/c1');
+    expect(inboxHref({ groupId: 'g/1' })).toBe('#/task/g%2F1/adjustments');
+    expect(readPayloadFor({ id: 'n1', conversationId: 'c1' })).toEqual({ conversationId: 'c1' });
+    expect(readPayloadFor({ id: 'n2', groupId: 'g1' })).toEqual({ groupId: 'g1' });
+    expect(readPayloadFor({ id: 'n3' })).toEqual({ ids: ['n3'] });
   });
 
   it('says what happened in the page’s language, with the agent when it is known', () => {
@@ -55,10 +96,13 @@ describe('the notification inbox in the page', () => {
     expect(inboxLine({ kind: 'confirm' }, zhTW.notifications)).toBe(zhTW.notifications.alert.confirm());
     expect(inboxLine({ kind: 'handback' }, en.notifications)).toBe('The team reached a limit and handed the chat back to you');
     expect(inboxLine({ kind: 'handback' }, zhTW.notifications)).toBe('團隊到了上限，交還給你');
+    expect(inboxLine({ kind: 'adjustments' }, en.notifications)).toBe('The lead member suggested task adjustments');
+    expect(inboxLine({ kind: 'adjustments' }, zhTW.notifications)).toBe('首席成員建議調整任務');
   });
 
   it('marks what needs the user apart from errors and replies done', () => {
-    expect(['approval', 'confirm', 'answer', 'blocked', 'handback'].map((k) => inboxTone(k as InboxItem['kind']))).toEqual([
+    expect(['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments'].map((k) => inboxTone(k as InboxItem['kind']))).toEqual([
+      'needs',
       'needs',
       'needs',
       'needs',
@@ -70,12 +114,21 @@ describe('the notification inbox in the page', () => {
   });
 
   it('shows notifications read before the server answers', () => {
-    const items = [item('n1', 'c1'), item('n2', 'c2'), item('n3', 'c1', true)];
-    expect(markedRead(items, { all: true }).map((i) => i.read)).toEqual([true, true, true]);
-    expect(markedRead(items, { conversationId: 'c1' }).map((i) => i.read)).toEqual([true, false, true]);
-    expect(markedRead(items, { ids: ['n2'] }).map((i) => i.read)).toEqual([false, true, true]);
+    const projectItem: InboxItem = {
+      id: 'p1',
+      groupId: 'g1',
+      title: 'Launch',
+      kind: 'adjustments',
+      createdAt: 2,
+      read: false,
+    };
+    const items = [item('n1', 'c1'), item('n2', 'c2'), item('n3', 'c1', true), projectItem];
+    expect(markedRead(items, { all: true }).map((i) => i.read)).toEqual([true, true, true, true]);
+    expect(markedRead(items, { conversationId: 'c1' }).map((i) => i.read)).toEqual([true, false, true, false]);
+    expect(markedRead(items, { groupId: 'g1' }).map((i) => i.read)).toEqual([false, false, true, true]);
+    expect(markedRead(items, { ids: ['n2'] }).map((i) => i.read)).toEqual([false, true, true, false]);
     // What was read already is the same object.
     expect(markedRead(items, { all: true })[2]).toBe(items[2]);
-    expect(markedRead(items, {}).map((i) => i.read)).toEqual([false, false, true]);
+    expect(markedRead(items, {}).map((i) => i.read)).toEqual([false, false, true, false]);
   });
 });

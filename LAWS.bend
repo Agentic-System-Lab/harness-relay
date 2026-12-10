@@ -141,6 +141,19 @@ law stale_adjustment_target_blocks_the_batch:
 law chosen_current_adjustment_applies:
   {Proj.applies_adjustment(True{}, True{}, True{}) == True{} : Bool}
 
+law empty_adjustment_never_surfaces:
+  for state: Proj.AdjustmentState
+  for is_retry: Bool
+  {Proj.surfaces_adjustment(state, False{}, is_retry) == False{} : Bool}
+
+law adjustment_retry_never_surfaces_as_new_suggestion:
+  for state: Proj.AdjustmentState
+  for has_items: Bool
+  {Proj.surfaces_adjustment(state, has_items, True{}) == False{} : Bool}
+
+law proposed_non_empty_adjustment_surfaces:
+  {Proj.surfaces_adjustment(Proj.AdjProposed{}, True{}, False{}) == True{} : Bool}
+
 law stale_plan_version_is_never_edited:
   for proposed: Bool
   for reserved: Bool

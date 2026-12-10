@@ -102,6 +102,23 @@ def applies_adjustment(current_version: Bool, selected: Bool, targets_current: B
     case True{} True{}:
       targets_current
 
+# Whether an ongoing project's adjustment plan surfaces in For me to handle and notifies
+# (`suggestedAdjustments()` in src/shared/notify.ts): only when proposed, non-empty, and
+# not a retry of already-accepted openings (`retryIds`).
+type AdjustmentState is Data:
+  AdjNone{}
+  AdjPlanning{}
+  AdjProposed{}
+  AdjApplying{}
+  AdjFailed{}
+
+def surfaces_adjustment(state: AdjustmentState, has_items: Bool, is_retry: Bool) -> Bool:
+  match state has_items is_retry:
+    case AdjProposed{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
 # The user changes a chat of the lead member's plan by hand only on the version the
 # page shows, while the plan is proposed and none of its chats is reserved (a start
 # under way or one to retry has made them): never a newer plan, never chats that exist.

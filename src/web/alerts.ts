@@ -15,7 +15,16 @@
  * the window is open. The DOM-free parts are tested in test/alerts-web.test.ts.
  */
 import { useSyncExternalStore } from 'react';
-import { AlertTracker, NEEDS_KINDS, alertDetail, alertTag, alertUrl, wanted } from '../shared/notify';
+import {
+  AlertTracker,
+  NEEDS_KINDS,
+  alertDetail,
+  alertTag,
+  alertUrl,
+  projectAdjustmentTag,
+  projectAdjustmentUrl,
+  wanted,
+} from '../shared/notify';
 import {
   PUSH_GONE,
   PUSH_TAKEN,
@@ -23,10 +32,12 @@ import {
   type AlertPrefs,
   type Conversation,
   type ConversationSummary,
+  type InboxProjectAdjustment,
   type InboxSuggestions,
   type PushSubscriptionJson,
 } from '../shared/types';
 import type { Messages } from './i18n';
+import { routeFromHash } from './route';
 import { isAppWindow } from './update';
 
 /** What this browser wants: system notifications (`notify`), a sound, and for which alerts. */
@@ -429,11 +440,14 @@ export const INBOX_HASH = '#/inbox';
 /** The event that opens the inbox where the page is (a notification of suggestions was clicked). */
 export const OPEN_INBOX = 'relay:open-inbox';
 
+/** The event that opens a project's adjustments panel when the page is already on its adjustments route. */
+export const OPEN_ADJUSTMENTS = 'relay:open-adjustments';
+
 /** Whether a link's fragment is the inbox's (`INBOX_HASH`). */
 export const opensInbox = (hash: string): boolean => hash.replace(/^#\/?/, '') === 'inbox';
 
 /**
- * Goes to a link of this site in this page (a notification's: the chat's route), or opens the inbox over
+ * Goes to a link of this site in this page (a notification's: the chat's or project's route), or opens the inbox over
  * the page shown for a notification of suggestions.
  */
 export function openUrl(url: string): void {
@@ -441,8 +455,14 @@ export function openUrl(url: string): void {
     const u = new URL(url, location.href);
     if (u.origin === location.origin) {
       if (opensInbox(u.hash)) window.dispatchEvent(new Event(OPEN_INBOX));
-      else if (u.hash === location.hash) window.dispatchEvent(new Event('relay:refresh-chat'));
-      else location.hash = u.hash;
+      else if (u.hash === location.hash) {
+        const route = routeFromHash(u.hash);
+        if (route.page === 'task' && route.adjustments) {
+          window.dispatchEvent(new CustomEvent(OPEN_ADJUSTMENTS, { detail: route.id }));
+        } else {
+          window.dispatchEvent(new Event('relay:refresh-chat'));
+        }
+      } else location.hash = u.hash;
     }
   } catch {
     /* not a link */
@@ -555,6 +575,8 @@ export function browserPage(): PageEnv {
 export interface PageAlertDeps {
   /** The conversation shown now, if any. */
   viewing(): string | undefined;
+  /** The project board shown now, if any. */
+  viewingProject?(): string | undefined;
   /** A conversation in full, for who replied and what they said. */
   conversation(id: string): Promise<Conversation>;
   messages(): Messages['notifications'];
@@ -586,6 +608,8 @@ export class PageAlerts {
   private started = false;
   /** The newest suggestion the inbox had when it last heard (undefined: none); `heardSuggestions` starts from its first. */
   private suggestion?: { newest?: string };
+  /** Project adjustment notification IDs already seen (`heardProjectAdjustments` starts from its first call). */
+  private adjustments?: Set<string>;
   private readonly env: PageEnv;
   /** This page's id (its tab's claims; `?page=` for the server). */
   readonly id = pageId();
@@ -659,6 +683,52 @@ export class PageAlerts {
     if (act.notify && m) {
       void this.env
         .show(m.notifyTitle(s.unread), s.topic, 'relay-suggestions', INBOX_HASH)
+        .catch((err: unknown) => console.warn('[alerts] could not show a notification:', err));
+    }
+  }
+
+  /**
+   * Unread project adjustment notifications from each poll (`InboxSummary.projectAdjustments`): a newly seen one
+   * alerts as a need (`adjustments`), unless the user is already viewing that project with focus. The first call
+   * sets the baseline; while coming back with push on, push already told the user. Called before `heard`.
+   */
+  heardProjectAdjustments(list: readonly InboxProjectAdjustment[] | undefined): void {
+    const items = list ?? [];
+    if (!this.adjustments) {
+      this.adjustments = new Set(items.map((item) => item.id));
+      return;
+    }
+    const added = items.filter((item) => !this.adjustments!.has(item.id));
+    for (const item of added) this.adjustments.add(item.id);
+    if (!added.length || this.rebase) return;
+    if (!wanted('adjustments', this.env.prefs())) return;
+    for (const item of added) {
+      const tell = () => this.handleProjectAdjustment(item);
+      if (this.env.visible()) tell();
+      else this.env.later(tell, BACKGROUND_DELAY_MS);
+    }
+  }
+
+  private handleProjectAdjustment(item: InboxProjectAdjustment): void {
+    const p = this.env.prefs();
+    const visible = this.env.visible();
+    const act = alertActions(
+      { notify: p.notify && this.env.allowed(), sound: p.sound },
+      {
+        visible,
+        focused: this.env.focused(),
+        viewing: this.deps.viewingProject?.() === item.groupId,
+        pushActive: this.env.pushActive(),
+      },
+    );
+    if (!visible && !act.sound && !act.notify) return;
+    if (!claimAlert(this.env.storage, `project-adjustments:${item.id}`, this.id, this.env.now())) return;
+    if (act.sound) this.env.play('adjustments');
+    if (act.notify) {
+      const line = this.deps.messages().alert.adjustments();
+      const body = item.text ? `${line}\n${item.text}` : line;
+      void this.env
+        .show(item.title || 'Harness Relay', body, projectAdjustmentTag(item.groupId), projectAdjustmentUrl(item.groupId))
         .catch((err: unknown) => console.warn('[alerts] could not show a notification:', err));
     }
   }

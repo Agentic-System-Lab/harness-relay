@@ -850,6 +850,12 @@ export const en: Messages = {
       failed: 'The lead member couldn’t complete the review.',
       openingsPending: 'Your changes are saved. Some new tasks still need their first message.',
       retryOpenings: 'Retry sending first messages',
+      review: 'Review suggestions',
+      pendingSummary: (count) =>
+        count === 1
+          ? 'The lead member suggested 1 task adjustment for your review.'
+          : `The lead member suggested ${count} task adjustments for your review.`,
+      pendingItem: (action, title) => `${action} “${title}”`,
     },
     goalPlaceholder: 'e.g. Turn this week’s meeting notes into a one-page summary and send it to the team',
     makeFailed: (message) => `Could not make it a project: ${message}`,
@@ -2903,7 +2909,7 @@ export const en: Messages = {
       "Played while the page is open: two notes when a reply is done, three when you are needed. A push notification on a locked phone makes the system's notification sound.",
     when: 'Tell me when',
     done: 'A reply is done (or ended with an error)',
-    needs: 'I am needed: an approval, a team to confirm, a question, a team back to me at a limit',
+    needs: 'I am needed: an approval, a team to confirm, a question, a team back to me at a limit, suggested project adjustments',
     test: 'Send a test notification',
     testSent:
       "Test notification sent: it may take a moment to arrive. If it never does, check that the browser and the system allow this site's notifications.",
@@ -2926,6 +2932,7 @@ export const en: Messages = {
       answer: (agent) => (agent ? `${agent} asked you something` : 'A member asked you something'),
       blocked: (agent) => (agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you"),
       handback: () => 'The team reached a limit and handed the chat back to you',
+      adjustments: () => 'The lead member suggested task adjustments',
     },
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
@@ -4572,7 +4579,7 @@ export const en: Messages = {
   inbox: {
     open: (unread) => (unread ? `Notifications (${unread} unread)` : 'Notifications'),
     title: 'Notifications',
-    hint: 'Kept here whenever the team finishes a reply, runs into an error, or needs you (an approval, a team to confirm, a question, a team back to you at a limit), the same in every signed-in browser. Opening its chat marks it read. The topics the lead member suggests to explore wait here too, unless you turned that off in Settings → Members → Lead member.',
+    hint: 'Kept here whenever the team finishes a reply, runs into an error, needs you (an approval, a team to confirm, a question, a team back to you at a limit), or suggests project task adjustments, the same in every signed-in browser. Opening its chat or project marks it read. The topics the lead member suggests to explore wait here too, unless you turned that off in Settings → Members → Lead member.',
     empty: 'When the team is done, or needs you to decide, it shows up here.',
     unread: (n) => `${n} unread`,
     unreadMark: 'Unread',

@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { AlertTracker, alertDetail, alertFor, needsOf, seenAfter, snippet, wanted, type AlertState, type Seen } from '../src/shared/notify';
+import {
+  AlertTracker,
+  adjustmentSnippet,
+  alertDetail,
+  alertFor,
+  needsOf,
+  projectAdjustmentTag,
+  projectAdjustmentUrl,
+  seenAfter,
+  snippet,
+  suggestedAdjustments,
+  wanted,
+  type AlertState,
+  type Seen,
+} from '../src/shared/notify';
 import type { AgentConfig, ChatMessage, ConversationSummary } from '../src/shared/types';
 
 const idle = (reply?: string): AlertState => ({ running: false, lastStatus: 'done', ...(reply ? { lastReplyId: reply } : {}) });
@@ -301,5 +315,22 @@ describe('alertDetail', () => {
     const line = snippet('word '.repeat(100));
     expect(line.length).toBeLessThanOrEqual(140);
     expect(line.endsWith('…')).toBe(true);
+  });
+
+  it('surfaces only non-empty proposed project adjustments (never retries or other states) and builds their alert details', () => {
+    const item = { kind: 'reopen' as const, id: 'a1', cardId: 'card-1', title: 'Collect the notes', reason: 'Changed' };
+    expect(suggestedAdjustments(undefined)).toEqual([]);
+    expect(suggestedAdjustments({ state: 'planning', items: [item] })).toEqual([]);
+    expect(suggestedAdjustments({ state: 'applying', items: [item] })).toEqual([]);
+    expect(suggestedAdjustments({ state: 'failed', items: [item] })).toEqual([]);
+    expect(suggestedAdjustments({ state: 'proposed', items: [] })).toEqual([]);
+    expect(suggestedAdjustments({ state: 'proposed', items: [item], retryIds: ['a1'] })).toEqual([]);
+    expect(suggestedAdjustments({ state: 'proposed', items: [item] })).toEqual([item]);
+    expect(adjustmentSnippet([{ title: 'Verify owners' }, { title: 'Collect the notes' }])).toBe('Verify owners · Collect the notes');
+    expect(adjustmentSnippet([])).toBeUndefined();
+    expect(projectAdjustmentUrl('g/1')).toBe('/#/task/g%2F1/adjustments');
+    expect(projectAdjustmentTag('g1')).toBe('relay-project-adjustments-g1');
+    expect(wanted('adjustments', { done: false, needs: true })).toBe(true);
+    expect(wanted('adjustments', { done: true, needs: false })).toBe(false);
   });
 });

@@ -5,10 +5,18 @@
 import { splitAsk } from './ask';
 import { handBackNote } from './handBack';
 import { stepsOfMessage } from './steps';
-import type { AlertKind, AlertPrefs, ChatMessage, Conversation, ConversationSummary } from './types';
+import type {
+  AlertKind,
+  AlertPrefs,
+  ChatMessage,
+  Conversation,
+  ConversationSummary,
+  ProjectAdjustment,
+  ProjectAdjustmentPlan,
+} from './types';
 
 /** The kinds that need the user, in the order the sidebar puts them. */
-export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback'];
+export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments'];
 
 /** Whether `kind` is one `prefs` asks for. */
 export function wanted(kind: AlertKind, prefs: Pick<AlertPrefs, 'done' | 'needs'>): boolean {
@@ -218,3 +226,23 @@ export const alertUrl = (convId: string) => `/#/c/${encodeURIComponent(convId)}`
 
 /** One notification per conversation: a newer one about it replaces the one before. */
 export const alertTag = (convId: string) => `relay-${convId}`;
+
+/**
+ * The suggested task adjustments of an ongoing project waiting for the user's review.
+ * Excludes empty proposals, in-progress/failed reviews, and retries of already-accepted openings (`retryIds`).
+ */
+export function suggestedAdjustments(plan: Pick<ProjectAdjustmentPlan, 'state' | 'items' | 'retryIds'> | undefined): ProjectAdjustment[] {
+  return plan?.state === 'proposed' && !plan.retryIds && plan.items?.length ? plan.items : [];
+}
+
+/** Compact summary of proposed project adjustments for a notification body (titles joined, language-neutral). */
+export function adjustmentSnippet(items: readonly Pick<ProjectAdjustment, 'title'>[]): string | undefined {
+  const text = snippet(items.map((item) => item.title).join(' · '));
+  return text || undefined;
+}
+
+/** Where a notification about project task adjustments opens: the project's board with its adjustments open. */
+export const projectAdjustmentUrl = (groupId: string) => `/#/task/${encodeURIComponent(groupId)}/adjustments`;
+
+/** One notification per project's adjustments: a newer proposal replaces the one before. */
+export const projectAdjustmentTag = (groupId: string) => `relay-project-adjustments-${groupId}`;

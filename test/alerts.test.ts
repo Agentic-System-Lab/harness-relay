@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { AlertWatcher, PRESENT_MS, alertPayload, pushTtlS, suggestionPayload, testPayload } from '../src/server/alerts';
+import {
+  AlertWatcher,
+  PRESENT_MS,
+  alertPayload,
+  projectAdjustmentPayload,
+  pushTtlS,
+  suggestionPayload,
+  testPayload,
+} from '../src/server/alerts';
 import { CONFIG } from '../src/server/config';
 import { openDatabase } from '../src/server/db';
 import { PushService, type PushRequest, type PushSubscriptionRecord } from '../src/server/push';
@@ -393,5 +401,66 @@ describe('AlertWatcher', () => {
       silent: true,
       url: '/#/settings/notifications',
     });
+  });
+
+  it('pushes suggested project adjustments to subscribers wanting needs, holds them in front, and drops stale ones on flush', async () => {
+    const active = new Set<string>(['g1:v1', 'g2:v1']);
+    const projectWatcher = new AlertWatcher({
+      list: () => list,
+      get: conversation,
+      push,
+      now: () => clock,
+      hasAdjustments: (groupId, version) => active.has(`${groupId}:${version}`),
+    });
+    const proposal = (groupId: string, name: string, version: string) => ({
+      groupId,
+      name,
+      version,
+      items: [{ id: 'a1', kind: 'reopen' as const, cardId: 'card-1', title: 'Collect the notes', reason: 'Changed' }],
+    });
+
+    push.subscribe('phone', { endpoint: PHONE, keys: key(1) }, { done: false, needs: true, sound: true }, 'zh-TW');
+    push.subscribe(
+      'laptop',
+      { endpoint: 'https://fcm.googleapis.com/laptop', keys: key(2) },
+      { done: true, needs: false, sound: true },
+      'en',
+    );
+    await projectWatcher.announceProjectAdjustments(proposal('g1', '週報專案', 'v1'));
+    expect(push.payloads).toEqual([
+      {
+        endpoint: PHONE,
+        urgency: 'high',
+        ttl: pushTtlS(true),
+        payload: {
+          title: '週報專案',
+          body: '首席成員建議調整任務\nCollect the notes',
+          tag: 'relay-project-adjustments-g1',
+          url: '/#/task/g1/adjustments',
+          silent: false,
+          kind: 'adjustments',
+        },
+      },
+    ]);
+    expect(projectAdjustmentPayload(proposal('g1', '', 'v1'), { lang: 'en', prefs: { ...prefs, sound: false } })).toEqual({
+      title: 'Harness Relay',
+      body: 'The lead member suggested task adjustments\nCollect the notes',
+      tag: 'relay-project-adjustments-g1',
+      url: '/#/task/g1/adjustments',
+      silent: true,
+      kind: 'adjustments',
+    });
+
+    // Held while in front; flushed when backgrounded only if the proposal is still waiting.
+    push.payloads.length = 0;
+    projectWatcher.seen('phone', 'tab1', true);
+    await projectWatcher.announceProjectAdjustments(proposal('g1', '週報專案', 'v1'));
+    await projectWatcher.announceProjectAdjustments(proposal('g2', '第二專案', 'v1'));
+    expect(push.payloads).toEqual([]);
+    // g1 was applied/dismissed before the page went away; g2 is still waiting.
+    active.delete('g1:v1');
+    projectWatcher.seen('phone', 'tab1', false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(push.payloads.map((p) => p.payload.url)).toEqual(['/#/task/g2/adjustments']);
   });
 });

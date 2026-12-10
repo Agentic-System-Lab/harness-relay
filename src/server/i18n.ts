@@ -703,6 +703,7 @@ const zhTW = {
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
     handback: (_agent?: string) => '團隊到了上限，交還給你',
+    adjustments: (_agent?: string) => '首席成員建議調整任務',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
   },
@@ -2493,6 +2494,7 @@ const en: ServerMessages = {
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
     handback: (_agent?: string) => 'The team reached a limit and handed the chat back to you',
+    adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
   },

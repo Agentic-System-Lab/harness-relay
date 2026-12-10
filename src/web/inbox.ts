@@ -4,9 +4,9 @@
 // holds the page's pure decisions, tested in test/inbox-web.test.ts.
 
 import { NEEDS_KINDS } from '../shared/notify';
-import type { AlertKind, InboxItem, InboxSummary } from '../shared/types';
+import type { AlertKind, InboxItem, InboxProjectAdjustment, InboxReadRequest, InboxSummary } from '../shared/types';
 import type { Messages } from './i18n';
-import type { Route } from './route';
+import { hashFor, type Route } from './route';
 
 /** Before the first summary comes: nothing unread. */
 export const EMPTY_INBOX: InboxSummary = { unread: 0, unreadIn: [] };
@@ -20,6 +20,30 @@ export function badgeText(unread: number): string {
   return unread > BADGE_MAX ? `${BADGE_MAX}+` : String(Math.floor(unread));
 }
 
+const sameStrings = (a: readonly string[] | undefined, b: readonly string[] | undefined) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((id, i) => right[i] === id);
+};
+
+const sameAdjustments = (a: readonly InboxProjectAdjustment[] | undefined, b: readonly InboxProjectAdjustment[] | undefined) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return (
+    left.length === right.length &&
+    left.every((item, i) => {
+      const other = right[i];
+      return (
+        other !== undefined &&
+        item.id === other.id &&
+        item.groupId === other.groupId &&
+        item.title === other.title &&
+        item.text === other.text
+      );
+    })
+  );
+};
+
 /** Whether two summaries say the same (a poll that changed nothing keeps the page as it is). */
 export function sameSummary(a: InboxSummary, b: InboxSummary): boolean {
   return (
@@ -27,13 +51,21 @@ export function sameSummary(a: InboxSummary, b: InboxSummary): boolean {
     a.newest === b.newest &&
     a.suggestions?.unread === b.suggestions?.unread &&
     a.suggestions?.newest === b.suggestions?.newest &&
-    a.unreadIn.length === b.unreadIn.length &&
-    a.unreadIn.every((id, i) => b.unreadIn[i] === id)
+    sameStrings(a.unreadIn, b.unreadIn) &&
+    sameStrings(a.unreadProjects, b.unreadProjects) &&
+    sameAdjustments(a.projectAdjustments, b.projectAdjustments)
   );
 }
 
+/** A notification target on screen whose unread items should be marked read. */
+export type ReadViewTarget = { conversationId: string } | { groupId: string };
+
+/** Unique key for an in-flight read-on-view request so chat and project IDs never collide. */
+export const readViewKey = (target: ReadViewTarget): string =>
+  'conversationId' in target ? `chat:${target.conversationId}` : `project:${target.groupId}`;
+
 /**
- * The conversation whose notifications are read now: the chat on screen, while it has unread ones and
+ * The chat or project whose notifications are read now: on screen while it has unread ones and
  * the user can see it (the page in front and its window focused, as the alerts count it). Undefined
  * otherwise, also while a mark for it is still on its way (`marking`).
  */
@@ -42,10 +74,32 @@ export function readOnView(
   summary: InboxSummary,
   page: { visible: boolean; focused: boolean },
   marking?: string,
-): string | undefined {
-  if (route.page !== 'chat' || !page.visible || !page.focused) return undefined;
-  if (marking === route.id || !summary.unreadIn.includes(route.id)) return undefined;
-  return route.id;
+): ReadViewTarget | undefined {
+  if (!page.visible || !page.focused) return undefined;
+  if (route.page === 'chat') {
+    const target: ReadViewTarget = { conversationId: route.id };
+    if (marking === readViewKey(target) || !summary.unreadIn.includes(route.id)) return undefined;
+    return target;
+  }
+  if (route.page === 'task') {
+    const target: ReadViewTarget = { groupId: route.id };
+    if (marking === readViewKey(target) || !summary.unreadProjects?.includes(route.id)) return undefined;
+    return target;
+  }
+  return undefined;
+}
+
+/** Where clicking a notification in the inbox opens: its chat, or its project's adjustments panel. */
+export function inboxHref(item: Pick<InboxItem, 'conversationId' | 'groupId'>): string {
+  if (item.groupId) return hashFor({ page: 'task', id: item.groupId, adjustments: true });
+  return hashFor({ page: 'chat', id: item.conversationId ?? '' });
+}
+
+/** The `POST /api/notifications/read` payload for opening one inbox item. */
+export function readPayloadFor(item: Pick<InboxItem, 'id' | 'conversationId' | 'groupId'>): InboxReadRequest {
+  if (item.groupId) return { groupId: item.groupId };
+  if (item.conversationId) return { conversationId: item.conversationId };
+  return { ids: [item.id] };
 }
 
 /** What a notification says happened, in the page's language ("Claude finished replying"). */
@@ -60,8 +114,14 @@ export function inboxTone(kind: AlertKind): 'needs' | 'error' | 'done' {
 }
 
 /** The list with these marked read, as the server will have it (shown before its answer). */
-export function markedRead(items: InboxItem[], which: { ids?: string[]; conversationId?: string; all?: boolean }): InboxItem[] {
+export function markedRead(
+  items: InboxItem[],
+  which: { ids?: string[]; conversationId?: string; groupId?: string; all?: boolean },
+): InboxItem[] {
   const hit = (i: InboxItem) =>
-    which.all || which.ids?.includes(i.id) || (which.conversationId !== undefined && i.conversationId === which.conversationId);
+    which.all ||
+    which.ids?.includes(i.id) ||
+    (which.conversationId !== undefined && i.conversationId === which.conversationId) ||
+    (which.groupId !== undefined && i.groupId === which.groupId);
   return items.map((i) => (!i.read && hit(i) ? { ...i, read: true } : i));
 }

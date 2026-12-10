@@ -520,9 +520,9 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `DELETE /api/push/subscription` | `{ endpoint }` → `{ ok }`：移除這個瀏覽器的訂閱（只能是它自己的） |
 | `POST /api/push/test` | `{ endpoint }` → `{ ok }`：透過推播服務送一則測試通知給這個瀏覽器；那個訂閱不是這個瀏覽器的回 404，推播服務沒有接受時回 502（回報已不存在的訂閱會被移除） |
 | `POST /api/push/presence` | `{ visible, page }` → `{ ok }`：這個瀏覽器的頁面（`page`：它的 id）進到背景（`false`：為這個瀏覽器保留的推播通知現在送出，除非它還有其他頁面在前景） |
-| `GET /api/notifications` | → `InboxItem[]`：通知收件匣（側邊欄的鈴鐺），最新的在前：團隊給的每一則通知（`kind`，附上它說的是哪個 `agent`，以及說了什麼的一行短文字 `text`）、它的對話（`conversationId`，以及對話現在的 `title`）、時間（`createdAt`）與是否已讀（`read`）；每個已登入的瀏覽器拿到的都一樣 |
-| `GET /api/notifications/summary` | → `InboxSummary`：`{ unread, unreadIn, newest?, suggestions? }`，有幾則未讀、有未讀通知的對話（最近的在前），以及最新一則通知的 id；收件匣顯示的[主動提議探索](architecture.zh-TW.md#主動提議探索)有還沒看過的時，另有 `suggestions: { unread, newest, topic }`；頁面每次輪詢對話時一起詢問 |
-| `POST /api/notifications/read` | `{ ids }`（最多 500 個，每個 1–64 個字元）、`{ conversationId }` 或 `{ all: true }` → `{ read }`：把這些通知、那個對話的通知或全部標為已讀，並回報原本有幾則未讀；其他內容回 400（`validateInboxRead()`）；`{ all: true }` 也會把每則主動提議探索標為看過 |
+| `GET /api/notifications` | → `InboxItem[]`：通知收件匣（側邊欄的鈴鐺），最新的在前：團隊給的每一則通知（`kind`，附上它說的是哪個 `agent`，以及說了什麼的一行短文字 `text`）、它的對話（`conversationId`）或專案（`groupId`，用於 `adjustments`）以及現在的 `title`、時間（`createdAt`）與是否已讀（`read`）；每個已登入的瀏覽器拿到的都一樣 |
+| `GET /api/notifications/summary` | → `InboxSummary`：`{ unread, unreadIn, unreadProjects?, newest?, suggestions?, projectAdjustments? }`，有幾則未讀、有未讀通知的對話與專案（最近的在前）、最新一則通知的 id、供頁面提醒用的未讀 `projectAdjustments`；收件匣顯示的[主動提議探索](architecture.zh-TW.md#主動提議探索)有還沒看過的時，另有 `suggestions: { unread, newest, topic }`；頁面每次輪詢對話時一起詢問 |
+| `POST /api/notifications/read` | `{ ids }`（最多 500 個，每個 1–64 個字元）、`{ conversationId }`、`{ groupId }` 或 `{ all: true }` → `{ read }`：把這些通知、那個對話或專案的通知或全部標為已讀，並回報原本有幾則未讀；其他內容回 400（`validateInboxRead()`）；`{ all: true }` 也會把每則主動提議探索標為看過 |
 | `DELETE /api/notifications` | → `{ ok }`：移除所有通知 |
 | `GET /api/search?q=` | → `SearchResult[]`：標題、使用者／agent 訊息或完成的首席 agent 審閱（它說的內容，不是它的 JSON）包含 `q` 每個詞（不分大小寫）的對話，標題符合的在前，其餘依最近時間；最多 50 筆。分支的結果帶有 `branchFrom`，也就是它分支來源對話的標題 |
 | `GET /api/cwds` | → `WorkingDirectories`：`{ home, dirs: [{ path, default? }] }`，工作目錄輸入框列出的工作目錄：預設的工作目錄（`default: true`，`~` 依新對話的方式展開）在前，接著是各對話的工作目錄（每個對話的全部），最近用過的在前；每個資料夾只列一次（在 macOS 與 Windows 上不分大小寫），而且只列出仍然存在的資料夾。`home` 讓輸入的 `~` 也能比對。瀏覽器能開啟選擇資料夾的視窗時有 `pick: true`：它以本機的名稱（`localhost`、`127.0.0.1`、`[::1]`，不經由 `tailscale serve`）連線，而且這台電腦有這個視窗 |
