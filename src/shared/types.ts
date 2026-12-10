@@ -4689,7 +4689,7 @@ export type SandboxUser = Provider | 'open';
 
 export interface SandboxNeedView {
   kind: SandboxNeedKind;
-  /** `packages`: the packages; `apparmor`: the profile's file; `node`: Node.js's version. */
+  /** `packages`: the packages; `apparmor`: the profile's file, then the files of the profiles that confine bubblewrap, which the install turns off; `node`: Node.js's version. */
   items: string[];
   /** Whose sandboxes need it. */
   for: SandboxUser[];

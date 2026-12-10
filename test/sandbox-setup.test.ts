@@ -19,6 +19,7 @@ import {
   LINUX_NEEDS,
   SandboxSetup,
   USERNS_RESTRICTION,
+  confinesBwrap,
   letsBwrap,
   type SandboxSetupHost,
 } from '../src/server/sandboxSetup';
@@ -67,6 +68,32 @@ const BASE = ['/bin/sh', '/usr/bin/env', '/usr/bin/curl', '/usr/bin/tar', LIBATO
 /** Claude Code's docs' profile for `/usr/bin/bwrap`, as homelab has it. */
 const CLAUDE_PROFILE =
   'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/bwrap>\n}\n';
+
+/**
+ * Ubuntu's own profile for bubblewrap, `/etc/apparmor.d/bwrap-userns-restrict`, as GitHub's Ubuntu
+ * 26.04 runner has it (AppArmor 5.0.2; its comments and blank lines left out): what bwrap starts
+ * runs as `unpriv_bwrap`, which denies every capability.
+ */
+const UBUNTU_PROFILE = [
+  'abi <abi/5.0>,',
+  'include <tunables/global>',
+  'profile bwrap /usr/bin/bwrap flags=(attach_disconnected,mediate_deleted) {',
+  '  allow capability,',
+  '  allow file rwlkm /{**,},',
+  '  allow userns,',
+  '  allow pix /** -> &bwrap//&unpriv_bwrap,',
+  '  include if exists <local/bwrap-userns-restrict>',
+  '}',
+  'profile unpriv_bwrap flags=(attach_disconnected,mediate_deleted) {',
+  '  allow file rwlkm /{**,},',
+  '  allow userns,',
+  '  allow pix /** -> &unpriv_bwrap,',
+  '  audit deny capability,',
+  '  include if exists <local/unpriv_bwrap>',
+  '}',
+  '',
+].join('\n');
+const UBUNTU_FILE = '/etc/apparmor.d/bwrap-userns-restrict';
 
 type Run = SpawnOptions & { script?: string };
 
@@ -278,8 +305,59 @@ describe('what the sandboxes need', () => {
     expect(setup({ programs, files: { [USERNS_RESTRICTION]: '0\n' } }).s.view().needs).toEqual([]);
     expect(setup({ programs: programs.filter((p) => !p.includes('apparmor')), files: restricted }).s.view().needs).toEqual([]);
     expect(letsBwrap(CLAUDE_PROFILE)).toBe(true);
+    expect(letsBwrap(APPARMOR_PROFILE)).toBe(true);
     expect(letsBwrap('profile x /usr/bin/bwrap {\n  # userns,\n}')).toBe(false);
     expect(letsBwrap('profile chrome /opt/chrome {\n  userns,\n}')).toBe(false);
+    // Confined, even with userns allowed: what it starts has no capability.
+    expect(letsBwrap(UBUNTU_PROFILE)).toBe(false);
+    expect(letsBwrap('profile x /usr/bin/bwrap flags=(complain) {\n  userns,\n}')).toBe(false);
+  });
+
+  it("turns off a profile that confines bubblewrap, as Ubuntu's own from 25.10 on, and loads one that lets it", () => {
+    const restricted = { [USERNS_RESTRICTION]: '1\n' };
+    const programs = ['/usr/bin/apt-get', '/usr/bin/sudo', '/usr/sbin/apparmor_parser', ...ALL_LINUX];
+    // Ubuntu 26.04 as it comes: Harness Relay's profile, and Ubuntu's turned off.
+    expect(setup({ programs, files: { ...restricted, [UBUNTU_FILE]: UBUNTU_PROFILE } }).s.view().needs).toEqual([
+      {
+        kind: 'apparmor',
+        items: [APPARMOR_FILE, UBUNTU_FILE],
+        for: ['claude', 'codex', 'grok', 'copilot', 'open'],
+        command: [
+          'sudo mkdir -p /etc/apparmor.d/disable',
+          `sudo ln -sf ${UBUNTU_FILE} /etc/apparmor.d/disable/`,
+          `sudo apparmor_parser -R ${UBUNTU_FILE}`,
+          `sudo tee ${APPARMOR_FILE} > /dev/null <<'EOF'\n${APPARMOR_PROFILE}\nEOF`,
+          `sudo apparmor_parser -r ${APPARMOR_FILE}`,
+        ].join('\n'),
+      },
+    ]);
+    // A profile that lets bwrap is there already (Claude Code's docs', or Harness Relay's from an older
+    // version): it does not last beside Ubuntu's, which is loaded again at each start. Turned off, the
+    // one there is loaded again, as Ubuntu's took its name out of the kernel.
+    for (const [file, text] of [
+      ['/etc/apparmor.d/bwrap', CLAUDE_PROFILE],
+      [APPARMOR_FILE, APPARMOR_PROFILE],
+    ] as const) {
+      const need = setup({ programs, files: { ...restricted, [UBUNTU_FILE]: UBUNTU_PROFILE, [file]: text } }).s.view().needs[0]!;
+      expect(need.items).toEqual([file, UBUNTU_FILE]);
+      expect(need.command).not.toContain('tee');
+      expect(need.command.split('\n').at(-1)).toBe(`sudo apparmor_parser -r ${file}`);
+    }
+    // Once Ubuntu's is in disable/, it is not loaded: nothing left, or only the profile that lets bwrap.
+    const off = { ...restricted, [UBUNTU_FILE]: UBUNTU_PROFILE, '/etc/apparmor.d/disable/bwrap-userns-restrict': UBUNTU_PROFILE };
+    expect(setup({ programs, files: { ...off, [APPARMOR_FILE]: APPARMOR_PROFILE } }).s.view().needs).toEqual([]);
+    expect(setup({ programs, files: off }).s.view().needs[0]!.items).toEqual([APPARMOR_FILE]);
+    // A file name a shell would read otherwise is quoted in the command shown.
+    const odd = setup({ programs, files: { ...restricted, "/etc/apparmor.d/it's bwrap": UBUNTU_PROFILE } }).s.view().needs[0]!;
+    expect(odd.command).toContain(`sudo apparmor_parser -R '/etc/apparmor.d/it'\\''s bwrap'`);
+
+    expect(confinesBwrap(UBUNTU_PROFILE)).toBe(true);
+    expect(confinesBwrap(CLAUDE_PROFILE)).toBe(false);
+    expect(confinesBwrap(APPARMOR_PROFILE)).toBe(false);
+    expect(confinesBwrap('/usr/bin/bwrap {\n}')).toBe(true);
+    // Not a profile of AppArmor's own namespace (GNOME's glycin), nor a rule in another profile.
+    expect(confinesBwrap('profile :glycin:bwrap /usr/bin/bwrap flags=(attach_disconnected) {\n}')).toBe(false);
+    expect(confinesBwrap('profile loader /usr/libexec/loader {\n  /usr/bin/bwrap px -> bwrap,\n}')).toBe(false);
   });
 
   it('in the desktop app with no Node.js on the PATH, asks for one for Harness Relay’s own sandbox, on macOS and Linux', () => {
@@ -695,6 +773,63 @@ describe('the administrator’s script', () => {
         'apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends bubblewrap socat',
         'apt-get -o DPkg::Lock::Timeout=120 update',
       ]);
+    },
+    slow(30_000),
+  );
+});
+
+describe("the administrator's script and Ubuntu's own profile for bubblewrap", () => {
+  it.skipIf(process.platform === 'win32')(
+    'turns off a profile that confines /usr/bin/bwrap, for now and the next start, then loads the one that lets it, and touches no other',
+    async () => {
+      const dir = join(root, `apparmor-${++n}`);
+      const bin = join(dir, 'bin');
+      const profiles = join(dir, 'apparmor.d');
+      mkdirSync(bin, { recursive: true });
+      mkdirSync(join(profiles, 'local'), { recursive: true });
+      const log = join(dir, 'log');
+      writeFileSync(join(bin, 'apparmor_parser'), '#!/bin/sh\necho "apparmor_parser $*" >> "$LOG"\n');
+      chmodSync(join(bin, 'apparmor_parser'), 0o755);
+      const ubuntu = join(profiles, 'bwrap-userns-restrict');
+      writeFileSync(ubuntu, UBUNTU_PROFILE);
+      // GNOME's image loaders: a namespaced profile for bwrap, and a rule naming it in another.
+      const glycin = join(profiles, 'glycin.bwrap');
+      writeFileSync(glycin, 'profile :glycin:bwrap /usr/bin/bwrap flags=(attach_disconnected) {\n  userns,\n}\n');
+      const loader = join(profiles, 'loader');
+      writeFileSync(loader, 'profile loader /usr/libexec/loader {\n  /usr/bin/bwrap px -> bwrap,\n}\n');
+      const file = join(profiles, 'harness-relay-bwrap');
+      const env = {
+        PATH: `${bin}:/usr/bin:/bin`,
+        LOG: log,
+        HARNESS_RELAY_PM: 'apt',
+        HARNESS_RELAY_PACKAGES: '',
+        HARNESS_RELAY_APPARMOR: APPARMOR_PROFILE,
+        HARNESS_RELAY_APPARMOR_FILE: file,
+      };
+      const run = async () => {
+        writeFileSync(log, '');
+        const r = await runShellScript('/bin/sh', [], ADMIN_SCRIPT, { env, timeoutMs: 20_000 });
+        expect(r.code, r.stderr).toBe(0);
+        return readFileSync(log, 'utf8').trim().split('\n').filter(Boolean);
+      };
+      expect(await run()).toEqual([`apparmor_parser -R ${ubuntu}`, `apparmor_parser -r ${file}`]);
+      // In disable/, so AppArmor leaves it out at the next start too; the others are where they were.
+      expect(realpathSync(join(profiles, 'disable', 'bwrap-userns-restrict'))).toBe(realpathSync(ubuntu));
+      expect(readFileSync(ubuntu, 'utf8')).toBe(UBUNTU_PROFILE);
+      expect(existsSync(join(profiles, 'disable', 'glycin.bwrap'))).toBe(false);
+      expect(existsSync(join(profiles, 'disable', 'loader'))).toBe(false);
+      expect(readFileSync(file, 'utf8')).toBe(`${APPARMOR_PROFILE}\n`);
+      // Again: nothing left to do.
+      expect(await run()).toEqual([]);
+
+      // Claude Code's docs' profile there already, under Ubuntu's name: Ubuntu's turned off took that
+      // name out of the kernel, so it is loaded again, and Harness Relay's is not written.
+      rmSync(join(profiles, 'disable'), { recursive: true });
+      rmSync(file);
+      const claude = join(profiles, 'bwrap');
+      writeFileSync(claude, CLAUDE_PROFILE);
+      expect(await run()).toEqual([`apparmor_parser -R ${ubuntu}`, `apparmor_parser -r ${claude}`]);
+      expect(existsSync(file)).toBe(false);
     },
     slow(30_000),
   );

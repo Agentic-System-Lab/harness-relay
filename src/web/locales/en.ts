@@ -4653,6 +4653,8 @@ export const en: Messages = {
       packages: (items) => `Linux packages: ${items}`,
       apparmor: (file) =>
         `The AppArmor profile that lets bubblewrap make user namespaces (${file}), which Ubuntu 23.10 and later do not allow by default; with it, that restriction of Ubuntu's no longer applies to bubblewrap`,
+      apparmorOff: (file, off) =>
+        `The AppArmor profile that lets bubblewrap make user namespaces (${file}), with the system's own profile for bubblewrap (${off}) turned off: that one leaves what bubblewrap starts without any capability, so the sandboxes cannot make the namespaces they need. Once it is off, every program here that runs /usr/bin/bwrap may make user namespaces, as on Ubuntu 24.04 with the profile`,
       node: (version) =>
         `Node.js${version ? ` ${version}` : ''} for Harness Relay's own sandbox, put into Harness Relay's folder without administrator rights`,
     },
