@@ -155,7 +155,7 @@ export const letsBwrap = (text: string) =>
 
 /**
  * Whether an AppArmor profile's text confines `/usr/bin/bwrap`, as Ubuntu's own `bwrap-userns-restrict`
- * does from 25.10 on (on GitHub's Ubuntu 26.04 runner): what bwrap starts then runs as `unpriv_bwrap`,
+ * does on Ubuntu 26.04 (seen on GitHub's runner; not on 24.04's): what bwrap starts then runs as `unpriv_bwrap`,
  * without capabilities, so the namespace a sandbox makes inside bwrap's is refused. Such a profile
  * attaches beside one that lets bwrap, and is loaded again at each start, so it is turned off.
  */

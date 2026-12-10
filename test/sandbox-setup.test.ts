@@ -313,7 +313,7 @@ describe('what the sandboxes need', () => {
     expect(letsBwrap('profile x /usr/bin/bwrap flags=(complain) {\n  userns,\n}')).toBe(false);
   });
 
-  it("turns off a profile that confines bubblewrap, as Ubuntu's own from 25.10 on, and loads one that lets it", () => {
+  it("turns off a profile that confines bubblewrap, as Ubuntu 26.04's own does, and loads one that lets it", () => {
     const restricted = { [USERNS_RESTRICTION]: '1\n' };
     const programs = ['/usr/bin/apt-get', '/usr/bin/sudo', '/usr/sbin/apparmor_parser', ...ALL_LINUX];
     // Ubuntu 26.04 as it comes: Harness Relay's profile, and Ubuntu's turned off.

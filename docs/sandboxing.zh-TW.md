@@ -120,7 +120,7 @@ Harness Relay 啟動真正的 `claude`、`codex`、`grok`、`cursor-agent`、`ag
 
 只看這次執行自己的設定檔與標記檔，所以你自己的 shell 若只是工作目錄在那個資料夾裡、或任何在這次執行沙箱以外的行程，都不會被動到。啟動時，只有清掃確定被殺的執行沒有東西還在執行，才移除它們留下的東西；否則保留它們的資料夾與標記檔給之後的啟動，也不在任何地方恢復權限（還在執行的行程可能把資料夾換成連結）。Linux 上不需要這些：bubblewrap 把行程樹放進它自己的 PID namespace，host（以及 bubblewrap）一死，namespace 就隨沙箱一起結束，連伺服器被殺也一樣。這**抓不到**的情況：沒有 Xcode 命令列工具時，一個關掉了繼承的描述符、又離開 host 群組的行程。這種殘留會保留 Seatbelt 設定檔中凍結的檔案規則——可編輯模式下它仍能寫工作目錄、附件與那次執行的狀態資料夾，讀受保護路徑以外的一切——但它的代理沒了，所以它連**任何**網路主機都到不了（Seatbelt 只允許代理那個現在已關閉的 localhost 連接埠），包括 Harness Relay 自己的 API。它的寫入會在電腦下次重開時停止。
 
-**需要安裝什麼。** macOS 上什麼都不用（Seatbelt 與 `sandbox-exec` 是系統內建）。Linux 上：`bubblewrap`、`socat` 與 `ripgrep`（`sudo apt-get install bubblewrap socat ripgrep`，或 `sudo dnf install …`），以及在 Ubuntu 23.10 以後，[在 Linux 上](#在-linux-上)那段給 `/usr/bin/bwrap` 的 AppArmor 設定檔（bubblewrap 需要非特權 user namespace）。在容器裡，bubblewrap 需要容器允許 user namespace 與一個新的 `/proc`（用過即丟的容器可以：`docker run --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined`），或改用完全存取、讓容器當沙箱。
+**需要安裝什麼。** macOS 上什麼都不用（Seatbelt 與 `sandbox-exec` 是系統內建）。Linux 上：`bubblewrap`、`socat` 與 `ripgrep`（`sudo apt-get install bubblewrap socat ripgrep`，或 `sudo dnf install …`），以及在 Ubuntu 23.10 以後，[在 Linux 上](#在-linux-上)那段給 `/usr/bin/bwrap` 的 AppArmor 設定檔（bubblewrap 需要非特權 user namespace），在 Ubuntu 26.04 上還要關掉 Ubuntu 自己給它的設定檔。在容器裡，bubblewrap 需要容器允許 user namespace 與一個新的 `/proc`（用過即丟的容器可以：`docker run --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined`），或改用完全存取、讓容器當沙箱。
 
 **它管不到的事。** 沙箱裡的程式可以**讀**什麼（它幾乎讀得到整台電腦，包含 `~/.ssh` 與 `~/.aws`，受保護路徑除外）；要把祕密留在電腦上靠的是擋網路，這在兩個平台都成立。你允許的模型來源整個可達，所以有心的 agent 仍可能用它把資料帶出去（允許清單是按主機名、不是按流量內容）。macOS 上開了 `allowTlsTrustd` 時的 trustd 服務，如上。Linux 上 agent 需要的 Unix socket（那裡無法只允許一個）。**macOS 上，指令之上每個行程的啟動環境**：agent 行程（`opencode` 等）、relay 沙箱的 host、Harness Relay 伺服器，以及啟動伺服器的 shell（或 npm）——裡面有它們啟動時帶的 API 金鑰，以及 OpenCode 的本機伺服器密碼。指令可以透過 `kern.procargs2` sysctl 讀到祖先的環境（不相關行程的環境 macOS 不給，這是在沙箱外看到的）。所以在 macOS 上，把金鑰排除在 agent 的環境之外，並不能讓 agent 的指令拿不到它，只要伺服器自己的啟動環境裡還有：啟動伺服器時環境裡別放 API 金鑰（Harness Relay 把它們存在作業系統的憑證儲存區）。Linux 上沙箱的 PID namespace 只讓沙箱中的行程樹看得見。要擋掉它得加一條 Seatbelt 規則，而那同時會讓 `ps` 完全無法執行（procargs2 也是取得一個行程命令列的唯一管道），代價太大，所以 Harness Relay 不擋；改由轉接器把自己的祕密排除在 agent 執行的指令的環境之外（OpenCode 把它的伺服器密碼拿掉），而網路封鎖讓這樣讀到的祕密也送不出去。完全存取，它本就不用沙箱，和其他 CLI 一樣。
 
@@ -213,7 +213,7 @@ Harness Relay 本身在這三種平台上都能執行。在 Windows 上，桌面
 - **Claude Code** 需要 `bubblewrap` 與 `socat`（`sudo apt-get install bubblewrap socat`，或 `sudo dnf install bubblewrap socat`）。要連 Unix socket 也一起擋，需要 `npm install -g @anthropic-ai/sandbox-runtime` 提供的 seccomp 過濾器。每個指令都有自己的 localhost，所以連不到這台電腦 localhost 上的伺服器。
 - **Codex** 使用 bubblewrap 與 seccomp。它採用 `PATH` 上第一個（工作目錄以外的）`bwrap`，找不到就改用它自己附帶的，並在啟動時顯示警告。它舊的 Landlock 程式碼（`features.use_legacy_landlock`）在限制檔案的政策下會被拒絕。
 - **Grok** 使用 Landlock，需要 kernel 5.13 以上。kernel 6.2（Landlock ABI 3）以前（Ubuntu 22.04 與 Debian 12 預設的 kernel 都更舊），指令仍能用 `truncate` 截短可寫入路徑以外的檔案。有 `deny` 清單的自訂設定檔也需要 bubblewrap，所以 Harness Relay 在完全存取以外的執行都需要（它們的清單一定有它的資料庫）。它的文件也說，`workspace`、`read-only` 與 `strict` 在 Linux 上「without verified read-only mounts」時會拒絕啟動（這些掛載讓 Grok 自己的設定與 hook 無法被寫入）。網路封鎖（`restrict_network`）使用 seccomp，在 Linux 上有效。
-- bubblewrap 需要 unprivileged user namespace。Ubuntu 從 23.10 起用 AppArmor 限制它，這可能讓 bubblewrap 無法運作；Claude Code 的文件說，這時要為 `/usr/bin/bwrap` 加上 AppArmor 設定檔，其他位置的 `bwrap` 則用 `sysctl` 解除限制。
+- bubblewrap 需要 unprivileged user namespace。Ubuntu 從 23.10 起用 AppArmor 限制它，這可能讓 bubblewrap 無法運作；Claude Code 的文件說，這時要為 `/usr/bin/bwrap` 加上 AppArmor 設定檔，其他位置的 `bwrap` 則用 `sysctl` 解除限制。Ubuntu 26.04（在 GitHub 的 runner 上看到，AppArmor 5.0.2；24.04 沒有）還會載入一份自己給 `/usr/bin/bwrap` 的設定檔 `bwrap-userns-restrict`：它讓 bubblewrap 建立 namespace，但把 bubblewrap 啟動的程式放進 `unpriv_bwrap`，沒有任何 capability。Claude Code 與 Codex 的指令也許還能執行，Harness Relay 自己的沙箱卻要在 bubblewrap 的 namespace 裡再建一個，所以啟動不了（`apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN)`），要把它關掉：見[在 Linux 上](#在-linux-上)。
 - **Cursor** 在這裡什麼都不需要，因為它的 ACP 模式在 Linux 上也不套用沙箱（從它的程式碼看；沒有在 Linux 上試過）。它的指令只靠詢問把關。
 - **Antigravity** 在這裡也什麼都不需要：Harness Relay 不開啟它的沙箱（在 Linux 上試過：每個指令都詢問）。它的指令只靠詢問把關。
 - **Copilot** 的沙箱使用 bubblewrap 0.5 以上，除此之外還需要 slirp4netns、util-linux 2.35 以上（`unshare`、`nsenter`）、iproute2、`iptables` 與 `ip6tables`（以及 `iptables-restore` 與 `ip6tables-restore`）、`/dev/net/tun`，以及 unprivileged user namespace 與 network namespace；Ubuntu 24.04 以 `kernel.apparmor_restrict_unprivileged_userns=1` 擋住這些 namespace：[在 Linux 上](#在-linux-上)那段給 `/usr/bin/bwrap` 的 AppArmor 設定檔對它就夠了，因為它執行的就是那個 `bwrap`（2026 年 11 月 30 日在 DGX Spark 上以 copilot 1.0.117 試過，限制開著）。缺少它們時，Copilot 在沙箱中執行的每個指令都會失敗，失敗就關起來，並附上 Copilot 自己的原因（`Cannot start sandboxed command: Bubblewrap … private network is unavailable … requires 'slirp4netns'`）：它的這一輪會繼續，沒有任何東西在沙箱外執行，它的檔案工具也仍遵守政策（在 DGX Spark 上試過）。這些都備齊之後（在那裡以 slirp4netns 1.2.1 與設為 0 的 sysctl 試過），它在 Harness Relay 的執行中和在 macOS 上一樣能用：指令只能寫入各工作目錄與暫存資料夾（它們以外的資料夾在 bubblewrap 裡根本不存在：`No such file or directory`），受保護的路徑也會被拒絕。它的指令連得到網際網路，但連不到這台電腦自己 loopback（`127.0.0.1`）上的服務，因為它們的網路是 slirp4netns 自己的：在那裡，連到沙箱外啟動的本機資料庫或 dev server 的測試會失敗，除非改用這台電腦的區域網路位址（伺服器也要在那裡接受連線），而只聽 loopback 的 Harness Relay 自己的伺服器也連不到。Harness Relay 給它的唯讀路徑，只限這一輪開始時已經存在的，因為 bubblewrap 會拒絕在不存在的路徑上啟動。
@@ -265,11 +265,11 @@ Harness Relay 會檢查上面這些沙箱在這台電腦上需要的東西，能
 | | 檢查什麼 | 怎麼安裝 |
 | --- | --- | --- |
 | Linux | `bubblewrap`、`socat`、`ripgrep`、`slirp4netns`、`iproute2`（`ip`）、`iptables`（`iptables`、`ip6tables`、`iptables-restore`、`ip6tables-restore`）與 `util-linux`（`unshare`、`nsenter`）的程式，在系統資料夾與 PATH 上找 | 用 apt（找不到套件時才更新套件清單）、dnf（`iproute`、`iptables-nft`）、pacman 或 zypper，以 root、透過 `sudo -n`，或在桌面環境中透過 `pkexec`（只跳出一次密碼視窗）；都不行時，給出要在終端機執行的指令 |
-| Ubuntu 23.10 以上 | `kernel.apparmor_restrict_unprivileged_userns` 為 `1`、有 `apparmor_parser`，而且 `/etc/apparmor.d` 裡沒有寫著 `/usr/bin/bwrap` 與 `userns` 的設定檔 | 在同一次執行中：寫入 `/etc/apparmor.d/harness-relay-bwrap`（就是[在 Linux 上](#在-linux-上)那份設定檔，換個自己的名字），用 `apparmor_parser -r` 載入；屆時已經有這樣的設定檔就不寫 |
+| Ubuntu 23.10 以上 | `kernel.apparmor_restrict_unprivileged_userns` 為 `1`、有 `apparmor_parser`，而且 `/etc/apparmor.d` 裡（`/etc/apparmor.d/disable` 關掉的不算）沒有以 unconfined 套用到 `/usr/bin/bwrap`、又有 `userns` 的設定檔；或有套用到它、卻限制它的設定檔（Ubuntu 26.04 自己的 `bwrap-userns-restrict`；不包括有自己命名空間的設定檔，例如 GNOME 的 `:glycin:bwrap`） | 在同一次執行中：先關掉每個限制它的設定檔（在 `/etc/apparmor.d/disable` 放一個連結，下次開機時也維持關閉，並執行 `apparmor_parser -R`），再寫入 `/etc/apparmor.d/harness-relay-bwrap`（就是[在 Linux 上](#在-linux-上)那份設定檔，換個自己的名字），用 `apparmor_parser -r` 載入；屆時已經有這樣的設定檔，就重新載入那一份（關掉 Ubuntu 的設定檔時，`bwrap` 這個名字也會一起從 kernel 移除） |
 | macOS 與 Linux 上的桌面 app | 登入 shell 的 PATH 上，沒有給 [Harness Relay 自己的沙箱](#harness-relay-自己的沙箱)主控行程用的 Node.js 22.12 以上 | Node.js 官方版本，用 curl 下載並核對過檢查碼，放進資料資料夾的 `clis/sandbox-node`（agent 不能寫入的地方），主控行程就用它執行；不需要系統管理員權限。在沒有 curl（Ubuntu 桌面版預設沒有）或沒有它執行時需要的 libatomic 的 Linux 上，它們會跟套件一起安裝（`curl`；`libatomic1`，Fedora 的是 `libatomic`），Node.js 在它們之後 |
 | Windows | 沒有 | — |
 
-套件與設定檔在同一次、以系統管理員權限執行的固定腳本中安裝，要裝的東西放在它的環境變數裡。它不會替所有程式解除 user namespace 的限制（`kernel.apparmor_restrict_unprivileged_userns=0`），有了那個設定檔，Copilot 的沙箱也不需要這樣做（以 copilot 1.0.117 試過；見[在 Linux 上](#在-linux-上)）。已透過新對話的對話框，在打包好的桌面 app 與 `npm start` 中真的試過：在 Ubuntu 24.04（容器）上以 root、透過 `sudo`，以及在允許與拒絕的 polkit 規則下透過 `pkexec` 安裝，並在什麼都沒有的系統上裝好桌面 app 的 curl、libatomic 與 Node.js，接著在那個 Node.js 上檢查 Harness Relay 自己的沙箱（`scripts/sandbox-check.ts`）；在 macOS 上是桌面 app 的 Node.js，以同樣方式檢查；在 Windows 上沒有要裝的。pkexec 自己的密碼視窗與 AppArmor 設定檔沒有在真正的桌面環境中試過。
+套件與設定檔在同一次、以系統管理員權限執行的固定腳本中安裝，要裝的東西放在它的環境變數裡。它不會替所有程式解除 user namespace 的限制（`kernel.apparmor_restrict_unprivileged_userns=0`），有了那個設定檔，Copilot 的沙箱也不需要這樣做（以 copilot 1.0.117 試過；見[在 Linux 上](#在-linux-上)）。已透過新對話的對話框，在打包好的桌面 app 與 `npm start` 中真的試過：在 Ubuntu 24.04（容器）上以 root、透過 `sudo`，以及在允許與拒絕的 polkit 規則下透過 `pkexec` 安裝，並在什麼都沒有的系統上裝好桌面 app 的 curl、libatomic 與 Node.js，接著在那個 Node.js 上檢查 Harness Relay 自己的沙箱（`scripts/sandbox-check.ts`）；在 macOS 上是桌面 app 的 Node.js，以同樣方式檢查；在 Windows 上沒有要裝的。pkexec 自己的密碼視窗與 AppArmor 設定檔沒有在真正的桌面環境中試過。AppArmor 的部分在 GitHub 的 runner 上以 root 試過（2026 年 12 月 10 日），腳本照伺服器執行它的方式執行，之後檢查 Harness Relay 自己的沙箱（`scripts/sandbox-check.ts --only available`）：在原樣的 Ubuntu 26.04 上，它關掉 `bwrap-userns-restrict`、載入 Harness Relay 的設定檔；已經有 Claude Code 文件那份（AppArmor 重新載入時被 Ubuntu 的取代）時，它關掉 Ubuntu 的、重新載入 Claude Code 的；在 Ubuntu 24.04 上，它載入 Harness Relay 的設定檔，已經有 Claude Code 那份時什麼都不做。每一次沙箱都能啟動，`systemctl reload apparmor` 之後也是，之後設定頁也找不到缺少的東西，所以再執行一次不會改動任何東西。
 
 ## 開啟各個沙箱
 
@@ -417,6 +417,17 @@ sudo systemctl reload apparmor
 ```
 
 它只涵蓋 `/usr/bin/bwrap`（見 `which bwrap`），不包括 Codex 自己附帶的那份。其他位置的 `bwrap`，可用 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` 對所有程式解除限制，直到下次重新開機。
+
+Ubuntu 26.04 有一份自己給 `/usr/bin/bwrap` 的設定檔（`/etc/apparmor.d/bwrap-userns-restrict`，設定檔名稱 `bwrap`），會把 bubblewrap 啟動的程式放進 `unpriv_bwrap`，沒有任何 capability；這時 Harness Relay 自己的沙箱會以 `nested userns is capability-restricted` 失敗。在 GitHub 的 Ubuntu 26.04 runner 上，把上面那份設定檔加在它旁邊沒有用，取代它（同樣叫 `bwrap`）也只撐到 AppArmor 重新載入設定檔（`systemctl reload apparmor`，或下次開機），Ubuntu 的就回來了。關掉 Ubuntu 的、之後再載入上面那份，才有效而且持續：
+
+```sh
+sudo mkdir -p /etc/apparmor.d/disable
+sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/
+sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+sudo apparmor_parser -r /etc/apparmor.d/bwrap    # 上面那份設定檔
+```
+
+在 bubblewrap 底下執行 `cat /proc/self/attr/current`（`bwrap --ro-bind / / --unshare-all --proc /proc --dev /dev cat /proc/self/attr/current`）會說是哪份設定檔在管：Ubuntu 的在管時是 `bwrap//&unpriv_bwrap (enforce)`，換成上面那份後是 `bwrap (unconfined)`。Ubuntu 寫這份設定檔，是為了讓 bubblewrap 啟動的程式不能藉 namespace 碰到以前只有 root 才碰得到的 kernel 部分；關掉之後，就和 Ubuntu 24.04 加了上面那份設定檔時一樣，每個執行 `/usr/bin/bwrap` 的程式都不再受這層保護。**設定 → 進階 → 沙箱**也會這樣做，並會先說明（見[由 Harness Relay 安裝它們需要的東西](#由-harness-relay-安裝它們需要的東西)）。要再打開它：`sudo rm /etc/apparmor.d/disable/bwrap-userns-restrict && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict`。
 
 **Claude Code。**
 

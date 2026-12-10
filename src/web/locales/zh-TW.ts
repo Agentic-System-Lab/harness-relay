@@ -4649,7 +4649,7 @@ export const zhTW = {
       packages: (items: string) => `Linux 套件：${items}`,
       apparmor: (file: string) =>
         `讓 bubblewrap 能建立 user namespace 的 AppArmor 設定檔（${file}）：Ubuntu 23.10 以後預設不允許，加了之後 Ubuntu 的這項限制就不再管 bubblewrap`,
-      /** The same, when the system has a profile of its own that confines bubblewrap (Ubuntu's from 25.10 on), which the install turns off. */
+      /** The same, when the system has a profile of its own that confines bubblewrap (Ubuntu 26.04's own), which the install turns off. */
       apparmorOff: (file: string, off: string) =>
         `讓 bubblewrap 能建立 user namespace 的 AppArmor 設定檔（${file}），並關掉系統自己給 bubblewrap 的設定檔（${off}）：那個設定檔讓 bubblewrap 啟動的程式沒有任何 capability，沙箱就建不了它需要的 namespace。關掉之後，這台電腦上每個用 /usr/bin/bwrap 的程式都能建立 user namespace，和 Ubuntu 24.04 加了設定檔時一樣`,
       node: (version: string) =>
