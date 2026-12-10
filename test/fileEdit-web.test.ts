@@ -1,7 +1,17 @@
 // The Files panel's editing and uploading in the page (src/web/fileEdit.ts): when it offers to edit,
-// what a text box holds, the save key, and what a pick or drop of files sends.
+// what a text box holds, the save key, and what a pick or drop of files and folders sends.
 import { describe, expect, it } from 'vitest';
-import { canEdit, editorText, isDirty, isSaveKey, newFileProblem, uploadPlan } from '../src/web/fileEdit';
+import type { DroppedEntry } from '../src/web/attachments';
+import {
+  canEdit,
+  editorText,
+  isDirty,
+  isSaveKey,
+  newFileProblem,
+  pickedFromFolderUpload,
+  readDroppedUploads,
+  uploadPlan,
+} from '../src/web/fileEdit';
 import { FILE_EDIT_LIMITS, type FileEntry, type FilePreview } from '../src/shared/types';
 
 const text = (extra: Partial<FilePreview> = {}): FilePreview => ({
@@ -14,6 +24,43 @@ const text = (extra: Partial<FilePreview> = {}): FilePreview => ({
   ...extra,
 });
 const entry = (name: string, kind: FileEntry['kind'] = 'file'): FileEntry => ({ name, kind, size: 1, mtime: 0 });
+
+/** A File with `webkitRelativePath` set, as `<input webkitdirectory>` gives it. */
+function pickedFile(relPath: string, content = 'x'): File {
+  const name = relPath.split('/').pop()!;
+  const f = new File([content], name);
+  Object.defineProperty(f, 'webkitRelativePath', { value: relPath });
+  return f;
+}
+
+/** Fake `FileSystemEntry` helpers for testing drag-and-drop traversal without a browser. */
+const fileEntry = (name: string, content = 'x'): DroppedEntry => ({
+  name,
+  isFile: true,
+  isDirectory: false,
+  file: (ok) => ok(new File([content], name)),
+});
+const brokenFileEntry = (name: string): DroppedEntry => ({
+  name,
+  isFile: true,
+  isDirectory: false,
+  file: (_ok, fail) => fail?.(new Error('unreadable')),
+});
+const dirEntry = (name: string, children: DroppedEntry[], batchSize = 2): DroppedEntry => ({
+  name,
+  isFile: false,
+  isDirectory: true,
+  createReader: () => {
+    let at = 0;
+    return {
+      readEntries: (ok) => {
+        const next = children.slice(at, at + batchSize);
+        at += next.length;
+        ok(next);
+      },
+    };
+  },
+});
 
 describe('canEdit', () => {
   it('offers editing for a whole text file in a root that takes writes', () => {
@@ -54,47 +101,134 @@ describe('the text box', () => {
 });
 
 describe('uploadPlan', () => {
-  it('sends each file, marking those that replace one listed there', () => {
+  it('sends loose files, nested folder files and empty folders, marking loose files that replace existing ones', () => {
     const plan = uploadPlan(
       [
         { name: 'photo.jpg', size: 10 },
         { name: 'queue.csv', size: 10 },
+        { name: 'style.css', subdir: 'site/css', size: 20 },
+        { name: 'empty', subdir: 'site', size: 0, emptyFolder: true },
+        { name: 'index.ts', subdir: 'src', size: 15 },
       ],
       [entry('queue.csv'), entry('src', 'dir')],
     );
     expect(plan.send).toEqual([
-      { index: 0, name: 'photo.jpg', replace: false },
-      { index: 1, name: 'queue.csv', replace: true },
+      { index: 0, name: 'photo.jpg', path: 'photo.jpg', replace: false },
+      { index: 1, name: 'queue.csv', path: 'queue.csv', replace: true },
+      { index: 2, name: 'style.css', subdir: 'site/css', path: 'site/css/style.css', replace: false },
+      { index: 3, name: 'empty', subdir: 'site', path: 'site/empty', replace: false, emptyFolder: true },
+      { index: 4, name: 'index.ts', subdir: 'src', path: 'src/index.ts', replace: false },
     ]);
     expect(plan.replaces).toEqual(['queue.csv']);
     expect(plan.refused).toEqual([]);
   });
 
-  it('refuses folders, bad names, files too large, a name twice and a folder of that name, and past the most a pick takes', () => {
-    const limits = { ...FILE_EDIT_LIMITS, maxUploadFiles: 2, maxUploadBytes: 100 };
+  it('refuses bad names, too deep folders, oversized files, duplicates/clashes, file-folder conflicts and past the limit', () => {
+    const limits = { ...FILE_EDIT_LIMITS, maxUploadFiles: 2, maxUploadBytes: 100, maxUploadDepth: 2 };
     const plan = uploadPlan(
       [
-        { name: 'album', size: 0, folder: true },
         { name: 'CON', size: 1 },
+        { name: 'a.txt', subdir: 'ok/.git', size: 1 },
+        { name: 'deep.txt', subdir: 'a/b/c', size: 1 },
         { name: 'big.mov', size: 101 },
         { name: 'a.txt', size: 1 },
-        { name: 'a.txt', size: 1 },
+        { name: 'A.txt', size: 1 },
+        { name: 'clash.txt', subdir: 'a.txt', size: 1 },
         { name: 'src', size: 1 },
-        { name: 'b.txt', size: 1 },
+        { name: 'inside.txt', subdir: 'queue.csv/sub', size: 1 },
+        { name: 'b.txt', subdir: 'site', size: 1 },
         { name: 'c.txt', size: 1 },
       ],
-      [entry('src', 'dir')],
+      [entry('src', 'dir'), entry('queue.csv', 'file')],
       limits,
     );
-    expect(plan.send.map((s) => s.name)).toEqual(['a.txt', 'b.txt']);
+    expect(plan.send.map((s) => s.path)).toEqual(['a.txt', 'site/b.txt']);
     expect(plan.refused).toEqual([
-      { name: 'album', why: 'folder' },
       { name: 'CON', why: 'name', problem: 'reserved' },
+      { name: 'ok/.git/a.txt', why: 'name', problem: 'git' },
+      { name: 'a/b/c/deep.txt', why: 'tooDeep' },
       { name: 'big.mov', why: 'size' },
-      { name: 'a.txt', why: 'duplicate' },
+      { name: 'A.txt', why: 'duplicate' },
+      { name: 'a.txt/clash.txt', why: 'duplicate' },
       { name: 'src', why: 'isFolder' },
+      { name: 'queue.csv/sub/inside.txt', why: 'isFile', conflict: 'queue.csv' },
       { name: 'c.txt', why: 'tooMany' },
     ]);
+  });
+});
+
+describe('pickedFromFolderUpload', () => {
+  it('keeps relative folder structure, skips nested .git folders, and keeps top-level .git for refusal', () => {
+    const res = pickedFromFolderUpload([
+      pickedFile('site/index.html', '<h1>Hi</h1>'),
+      pickedFile('site/css/style.css', 'body{}'),
+      pickedFile('site/.git/HEAD', 'ref: refs/heads/main'),
+      pickedFile('site/sub/.GIT./config', '[core]'),
+    ]);
+    expect(res.skippedGit).toBe(true);
+    expect(res.picked).toEqual([
+      { name: 'index.html', subdir: 'site', size: 11 },
+      { name: 'style.css', subdir: 'site/css', size: 6 },
+    ]);
+    expect(res.files).toHaveLength(2);
+
+    const topGit = pickedFromFolderUpload([pickedFile('.git/HEAD', 'ref')]);
+    expect(topGit.skippedGit).toBe(false);
+    expect(topGit.picked).toEqual([{ name: 'HEAD', subdir: '.git', size: 3 }]);
+
+    const loose = pickedFromFolderUpload([new File(['hi'], 'loose.txt')]);
+    expect(loose.picked).toEqual([{ name: 'loose.txt', size: 2 }]);
+  });
+});
+
+describe('readDroppedUploads', () => {
+  it('reads loose files, nested folders and empty folders across batches while skipping .git inside folders', async () => {
+    const tree = dirEntry('site', [
+      fileEntry('index.html', '<h1>Hi</h1>'),
+      dirEntry('css', [fileEntry('a.css', 'a'), fileEntry('b.css', 'bb'), fileEntry('c.css', 'ccc')], 2),
+      dirEntry('empty-sub', []),
+      dirEntry('.git', [fileEntry('HEAD', 'ref')]),
+      brokenFileEntry('bad-link'),
+    ]);
+    const loose = new File(['note'], 'note.txt');
+    const result = await readDroppedUploads([
+      { entry: null, file: loose },
+      { entry: tree, file: null },
+      { entry: dirEntry('just-empty', []), file: null },
+      { entry: dirEntry('.git', [fileEntry('config', 'x')]), file: null },
+    ]);
+    expect(result.skippedGit).toBe(true);
+    expect(result.readErrors).toEqual(['site/bad-link']);
+    expect(result.picked).toEqual([
+      { name: 'note.txt', size: 4 },
+      { name: 'index.html', subdir: 'site', size: 11 },
+      { name: 'a.css', subdir: 'site/css', size: 1 },
+      { name: 'b.css', subdir: 'site/css', size: 2 },
+      { name: 'c.css', subdir: 'site/css', size: 3 },
+      { name: 'empty-sub', subdir: 'site', size: 0, emptyFolder: true },
+      { name: 'just-empty', size: 0, emptyFolder: true },
+      { name: '.git', size: 0, emptyFolder: true },
+    ]);
+    expect(result.files[0]?.name).toBe('note.txt');
+    expect(result.files[5]).toBeNull();
+    expect(result.files[6]).toBeNull();
+  });
+
+  it('caps traversal at maxUploadFiles + 1 and stops past maxUploadDepth', async () => {
+    const many = dirEntry(
+      'big',
+      Array.from({ length: 10 }, (_, i) => fileEntry(`f${i}.txt`, 'x')),
+    );
+    const limited = await readDroppedUploads([{ entry: many, file: null }], { ...FILE_EDIT_LIMITS, maxUploadFiles: 3 });
+    expect(limited.picked).toHaveLength(4);
+    const plan = uploadPlan(limited.picked, [], { ...FILE_EDIT_LIMITS, maxUploadFiles: 3 });
+    expect(plan.send).toHaveLength(3);
+    expect(plan.refused).toEqual([{ name: 'big/f3.txt', why: 'tooMany' }]);
+
+    const deep = dirEntry('a', [dirEntry('b', [dirEntry('c', [fileEntry('x.txt')])])]);
+    const deepRes = await readDroppedUploads([{ entry: deep, file: null }], { ...FILE_EDIT_LIMITS, maxUploadDepth: 2 });
+    const deepPlan = uploadPlan(deepRes.picked, [], { ...FILE_EDIT_LIMITS, maxUploadDepth: 2 });
+    expect(deepPlan.refused).toEqual([{ name: 'a/b/c', why: 'tooDeep' }]);
   });
 });
 

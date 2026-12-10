@@ -88,6 +88,8 @@ const preview = async (conv: Conversation, path: string) =>
   (await (await get(`${base(conv)}/preview?path=${encodeURIComponent(path)}`)).json()) as FilePreview;
 const save = (conv: Conversation, body: Record<string, unknown>) => send('PUT', `${base(conv)}/text`, body);
 const upload = (conv: Conversation, body: Record<string, unknown>) => send('POST', `${base(conv)}/upload`, body);
+const mkdir = (conv: Conversation, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+  send('POST', `${base(conv)}/folder`, body, headers);
 const errorOf = async (res: Response) => (await res.json()) as { error: string; code?: string };
 
 describe('editing a file', () => {
@@ -322,5 +324,62 @@ describe('uploading files', () => {
       FILE_EDIT_LIMITS.maxUploadBytes = max;
     }
     expect(existsSync(join(project, 'big.bin'))).toBe(false);
+  });
+
+  it('uploads files into created subfolders and creates empty folders, enforcing the same guards', async () => {
+    const conv = await createConversation({ permission: 'read-only' });
+    const res = await upload(conv, {
+      dir: 'notes',
+      subdir: 'site/css',
+      name: 'style.css',
+      data: Buffer.from('body {}\n').toString('base64'),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ path: 'notes/site/css/style.css', size: 8 });
+    expect(readFileSync(join(project, 'notes', 'site', 'css', 'style.css'), 'utf8')).toBe('body {}\n');
+
+    const conflict = await upload(conv, {
+      dir: 'notes',
+      subdir: 'site/css',
+      name: 'style.css',
+      data: Buffer.from('h1 {}\n').toString('base64'),
+    });
+    expect(conflict.status).toBe(409);
+    expect((await errorOf(conflict)).code).toBe(FILE_EXISTS);
+    expect(
+      (
+        await upload(conv, {
+          dir: 'notes',
+          subdir: 'site/css',
+          name: 'style.css',
+          data: Buffer.from('h1 {}\n').toString('base64'),
+          replace: true,
+        })
+      ).status,
+    ).toBe(200);
+    expect(readFileSync(join(project, 'notes', 'site', 'css', 'style.css'), 'utf8')).toBe('h1 {}\n');
+
+    // Empty folders created via POST …/files/folder.
+    const made = await mkdir(conv, { dir: 'notes', path: 'site/empty' });
+    expect(made.status).toBe(200);
+    expect(await made.json()).toEqual({ path: 'notes/site/empty', created: true });
+    expect(existsSync(join(project, 'notes', 'site', 'empty'))).toBe(true);
+    const again = await mkdir(conv, { dir: 'notes', path: 'site/empty' });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ path: 'notes/site/empty', created: false });
+
+    // Refusals: existing file in the way, bad path, wrong host/origin/content-type, busy folder.
+    expect((await mkdir(conv, { dir: '', path: 'queue.csv' })).status).toBe(409);
+    expect((await mkdir(conv, { dir: '', path: 'a/.git' })).status).toBe(400);
+    expect((await mkdir(conv, { dir: '', path: 'x' }, { host: 'evil.example' })).status).toBe(403);
+    expect((await mkdir(conv, { dir: '', path: 'x' }, { 'content-type': 'text/plain' })).status).toBe(415);
+
+    const writer = await createConversation();
+    expect((await send('POST', `/api/conversations/${writer.id}/messages`, { text: 'go' })).status).toBe(202);
+    await vi.waitFor(() => expect(orchestrator.writingIn(writer.id, realpathSync(project))).toBe(true));
+    expect((await mkdir(conv, { dir: '', path: 'while-busy' })).status).toBe(409);
+    expect(existsSync(join(project, 'while-busy'))).toBe(false);
+    await send('POST', `/api/conversations/${writer.id}/stop`, {});
+    await vi.waitFor(() => expect(orchestrator.isRunning(writer.id)).toBe(false));
   });
 });

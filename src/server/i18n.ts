@@ -1764,6 +1764,8 @@ const zhTW = {
     link: '「檔案」不會透過符號連結寫入：請到它實際所在的位置開啟。',
     protectedPath: '「檔案」不會寫入這裡：Harness Relay 不讓成員碰這個位置（它的資料、瀏覽器的設定檔或存放權杖的檔案）。',
     isFolder: (name: string) => `這裡已經有一個叫「${name}」的資料夾。`,
+    isFile: (name: string) => `這裡已經有一個叫「${name}」的檔案。`,
+    tooDeep: (depth: number) => `資料夾層數太深：最多 ${depth} 層。`,
     readOnlyFile: (name: string) => `「${name}」是唯讀檔案。`,
     badName: (name: string, problem: FileNameProblem) =>
       `「${name}」不能當檔名：${
@@ -3596,6 +3598,8 @@ const en: ServerMessages = {
     protectedPath:
       "Files does not write here: Harness Relay keeps this place from the members (its data, a browser's profile or a file of tokens).",
     isFolder: (name) => `There is a folder named "${name}" here.`,
+    isFile: (name) => `There is a file named "${name}" here.`,
+    tooDeep: (depth) => `Folder is nested too deep: at most ${depth} levels.`,
     readOnlyFile: (name) => `"${name}" is read-only.`,
     badName: (name, problem) =>
       `"${name}" cannot be a file's name: ${

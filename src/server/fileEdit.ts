@@ -6,6 +6,7 @@ import {
   fstatSync,
   fsyncSync,
   lstatSync,
+  mkdirSync,
   openSync,
   readdirSync,
   readSync,
@@ -18,7 +19,15 @@ import {
 import { rm, unlink } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import { fileNameProblem, hasLoneSurrogate } from '../shared/fileNames';
-import { FILE_CHANGED, FILE_EDIT_LIMITS, FILE_EXISTS, type FileDeleted, type FileRoot, type FileWritten } from '../shared/types';
+import {
+  FILE_CHANGED,
+  FILE_EDIT_LIMITS,
+  FILE_EXISTS,
+  type FileDeleted,
+  type FileFolderCreated,
+  type FileRoot,
+  type FileWritten,
+} from '../shared/types';
 import { fileKey, withheldFileKeys } from './db';
 import { HttpError } from './errors';
 import { askedPath, editableText, fileVersion, hiddenNatively, isGit } from './files';
@@ -297,14 +306,112 @@ export function saveText(root: string, rel: unknown, text: unknown, version: unk
 }
 
 /**
- * Writes an uploaded file (`data`, base64) into the folder `dir` names in `root`, as `name`: a name
- * any system takes (`fileNameProblem`, 400), at most `FILE_EDIT_LIMITS.maxUploadBytes` (413). A file of
- * that name is replaced only with `replace`, which the user agreed to (409 `FILE_EXISTS` otherwise).
+ * Splits a relative subfolder path inside `dir` (separated with `/`): absent or empty is `[]` (unless
+ * `required`). Refuses `\`, leading/trailing/empty segments, more than `maxUploadDepth` levels, or any
+ * segment `fileNameProblem` refuses (400).
  */
-export function uploadFile(root: string, dir: unknown, name: unknown, data: unknown, replace: boolean): FileWritten {
+function parseSubdir(subdir: unknown, field: 'subdir' | 'path', required: boolean): string[] {
+  if (subdir === undefined || subdir === '') {
+    if (required) throw new HttpError(400, t().invalidField(field));
+    return [];
+  }
+  if (
+    typeof subdir !== 'string' ||
+    subdir.includes('\0') ||
+    subdir.includes('\\') ||
+    subdir.startsWith('/') ||
+    subdir.endsWith('/') ||
+    subdir.includes('//')
+  ) {
+    throw new HttpError(400, t().invalidField(field));
+  }
+  const parts = subdir.split('/');
+  if (parts.length > FILE_EDIT_LIMITS.maxUploadDepth) {
+    throw new HttpError(400, t().filesEdit.tooDeep(FILE_EDIT_LIMITS.maxUploadDepth));
+  }
+  for (const part of parts) {
+    const bad = nameRefusal(part);
+    if (bad) throw bad;
+    if (process.platform === 'win32' && part.includes(':')) throw notFound();
+  }
+  return parts;
+}
+
+/**
+ * Ensures the subfolders `subParts` exist under `base` inside `realRoot`, checking every existing part
+ * and every protected path before creating anything: never through a link (403), never over a file
+ * (409, or 404 for a withheld file), never into a protected target (403). Missing folders are created
+ * one level at a time and re-checked.
+ */
+function ensureSubfolders(realRoot: string, base: Folder, subParts: string[], finalFile?: string): { folder: Folder; created: boolean } {
+  if (!subParts.length) return { folder: base, created: false };
+  const guarded = protectedTargets();
+  const locked = withheldFileKeys();
+  let at = base.path;
+  let firstMissing = subParts.length;
+  for (let i = 0; i < subParts.length; i++) {
+    const part = subParts[i]!;
+    at = join(at, part);
+    if (insideAny(realPath(at), guarded)) throw new HttpError(403, t().filesEdit.protectedPath);
+    if (firstMissing === subParts.length) {
+      let st: BigIntStats;
+      try {
+        st = lstatSync(at, { bigint: true });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          firstMissing = i;
+          continue;
+        }
+        throw notFound();
+      }
+      if (st.isSymbolicLink()) throw new HttpError(403, t().filesEdit.link);
+      if (!st.isDirectory()) {
+        if (locked.has(fileKey(st)) || hiddenNatively(realRoot, at)) throw notFound();
+        throw new HttpError(409, t().filesEdit.isFile(part));
+      }
+      if (hiddenNatively(realRoot, at)) throw notFound();
+    }
+  }
+  if (finalFile !== undefined && insideAny(realPath(join(at, finalFile)), guarded)) {
+    throw new HttpError(403, t().filesEdit.protectedPath);
+  }
+  if (firstMissing < subParts.length) {
+    let cur = join(base.path, ...subParts.slice(0, firstMissing));
+    for (let i = firstMissing; i < subParts.length; i++) {
+      const part = subParts[i]!;
+      cur = join(cur, part);
+      try {
+        mkdirSync(cur);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== 'EEXIST') {
+          throw new HttpError(409, t().filesEdit.cannotWrite(part, code ?? (err as Error).message));
+        }
+      }
+      const st = lstatSync(cur, { bigint: true });
+      if (st.isSymbolicLink()) throw new HttpError(403, t().filesEdit.link);
+      if (!st.isDirectory()) {
+        if (locked.has(fileKey(st)) || hiddenNatively(realRoot, cur)) throw notFound();
+        throw new HttpError(409, t().filesEdit.isFile(part));
+      }
+      if (hiddenNatively(realRoot, cur)) throw notFound();
+      if (insideAny(realPath(cur), guarded)) throw new HttpError(403, t().filesEdit.protectedPath);
+    }
+  }
+  return { folder: openFolder(realRoot, [...base.parts, ...subParts]), created: firstMissing < subParts.length };
+}
+
+/**
+ * Writes an uploaded file (`data`, base64) into the folder `dir` names in `root` (and optional relative
+ * `subdir` inside `dir`, created as needed for folder uploads), as `name`: a name any system takes
+ * (`fileNameProblem`, 400), at most `FILE_EDIT_LIMITS.maxUploadBytes` (413). A file of that name is
+ * replaced only with `replace`, which the user agreed to (409 `FILE_EXISTS` otherwise).
+ */
+export function uploadFile(root: string, dir: unknown, name: unknown, data: unknown, replace: boolean, subdir?: unknown): FileWritten {
   if (typeof name !== 'string') throw new HttpError(400, t().invalidField('name'));
   if (typeof data !== 'string') throw new HttpError(400, t().invalidField('data'));
   if (typeof dir !== 'string' || dir.includes('\0')) throw new HttpError(400, t().invalidField('dir'));
+  const subParts = parseSubdir(subdir, 'subdir', false);
   const bad = nameRefusal(name);
   if (bad) throw bad;
   const max = FILE_EDIT_LIMITS.maxUploadBytes;
@@ -316,10 +423,27 @@ export function uploadFile(root: string, dir: unknown, name: unknown, data: unkn
   const clean = askedPath(dir);
   if (/^[A-Za-z]:/.test(clean)) throw notFound();
   const realRoot = realRootOf(root);
-  const folder = openFolder(realRoot, clean.split('/').filter(Boolean));
+  const base = openFolder(realRoot, clean.split('/').filter(Boolean));
+  const { folder } = ensureSubfolders(realRoot, base, subParts, name);
   const target = targetIn(realRoot, folder, name);
   if (target.existing && !replace) throw new HttpError(409, t().filesEdit.exists(name), FILE_EXISTS, [target.rel]);
   return writeAtomically(realRoot, target, bytes);
+}
+
+/**
+ * Ensures the relative folder `path` exists inside `dir` in `root`, creating any missing parents one at
+ * a time (for empty folders in a folder upload). Refuses symlinks (403), existing files of that name
+ * (409), protected targets (403), `.git` or invalid names (400), and missing `dir` (404).
+ */
+export function createFolder(root: string, dir: unknown, path: unknown): FileFolderCreated {
+  if (typeof dir !== 'string' || dir.includes('\0')) throw new HttpError(400, t().invalidField('dir'));
+  const subParts = parseSubdir(path, 'path', true);
+  const clean = askedPath(dir);
+  if (/^[A-Za-z]:/.test(clean)) throw notFound();
+  const realRoot = realRootOf(root);
+  const base = openFolder(realRoot, clean.split('/').filter(Boolean));
+  const { folder, created } = ensureSubfolders(realRoot, base, subParts);
+  return { path: folder.parts.join('/'), created };
 }
 
 /**

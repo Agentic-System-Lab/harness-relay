@@ -789,7 +789,7 @@ test.describe('files and changes', () => {
 
     // Two files picked, one of them named as a file there: declining uploads only the other.
     const hello = readFileSync(join(relay.workDir, 'src', 'hello.ts'), 'utf8');
-    const picker = browser.locator('input[type="file"]');
+    const picker = browser.locator('input[type="file"]:not([webkitdirectory])');
     let asked = '';
     page.once('dialog', (d) => {
       asked = d.message();
@@ -822,6 +822,130 @@ test.describe('files and changes', () => {
     await pane.dispatchEvent('drop', { dataTransfer: drop });
     await expect(list.locator('.file-name', { hasText: /^dropped\.txt$/ })).toBeVisible();
     expect(readFileSync(join(relay.workDir, 'src', 'dropped.txt'), 'utf8')).toBe('dropped\n');
+  });
+
+  test('a folder is uploaded into Files from the menu or by dropping it, keeping subfolders and empty folders, skipping .git, and confirming replacements', async ({
+    page,
+    relay,
+  }, testInfo) => {
+    const site = testInfo.outputPath('site');
+    mkdirSync(join(site, 'css'), { recursive: true });
+    mkdirSync(join(site, '.git'), { recursive: true });
+    writeFileSync(join(site, 'index.html'), '<h1>Hi</h1>\n');
+    writeFileSync(join(site, 'css', 'style.css'), 'h1 { color: teal; }\n');
+    writeFileSync(join(site, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await chooseChatAction(page, 'Files');
+    const browser = page.getByRole('dialog', { name: 'Files' });
+    const list = browser.locator('.file-list');
+
+    // Upload button offers Files… and Folder…; Escape closes only the menu, not the Files dialog.
+    const uploadBtn = browser.getByRole('button', { name: 'Upload files or a folder' });
+    await uploadBtn.click();
+    const menu = browser.getByRole('menu', { name: 'Upload files or a folder' });
+    await expect(menu.getByRole('menuitem')).toHaveText(['Files…', 'Folder…']);
+    await expect(menu.getByRole('menuitem', { name: 'Files…' })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.getByRole('menuitem', { name: 'Folder…' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(browser).toBeVisible();
+    await expect(uploadBtn).toBeFocused();
+
+    // An empty folder picked via the dialog says so (not in WebKit, where Playwright gives a folder picker no empty folder).
+    if (testInfo.project.name !== 'webkit') {
+      const empty = testInfo.outputPath('empty');
+      mkdirSync(empty, { recursive: true });
+      await uploadBtn.click();
+      const none = page.waitForEvent('filechooser');
+      await menu.getByRole('menuitem', { name: 'Folder…' }).click();
+      await (await none).setFiles(empty);
+      await expect(browser.getByRole('alert')).toContainText('That folder has no files to upload.');
+    }
+
+    // Uploading a folder keeps its nested subfolders and skips .git.
+    await uploadBtn.click();
+    const chooser = page.waitForEvent('filechooser');
+    await menu.getByRole('menuitem', { name: 'Folder…' }).click();
+    await (await chooser).setFiles(site);
+    // WebKit's folder picker leaves out dot-folders by itself, so .git is skipped by Chromium/Firefox only.
+    await expect(browser.getByRole('status')).toHaveText(/^Uploaded 2 files( \(\.git was skipped\))?\.$/);
+    expect(readFileSync(join(relay.workDir, 'site', 'index.html'), 'utf8')).toBe('<h1>Hi</h1>\n');
+    expect(readFileSync(join(relay.workDir, 'site', 'css', 'style.css'), 'utf8')).toBe('h1 { color: teal; }\n');
+    expect(existsSync(join(relay.workDir, 'site', '.git'))).toBe(false);
+    await expect(list.locator('.file-name', { hasText: /^site$/ })).toBeVisible();
+
+    // Uploading the same folder again with a changed file and a new file: declining keeps existing files and uploads new ones.
+    writeFileSync(join(site, 'index.html'), '<h1>Updated</h1>\n');
+    writeFileSync(join(site, 'extra.txt'), 'brand new\n');
+    let asked = '';
+    page.once('dialog', (d) => {
+      asked = d.message();
+      void d.dismiss();
+    });
+    await uploadBtn.click();
+    const chooser2 = page.waitForEvent('filechooser');
+    await menu.getByRole('menuitem', { name: 'Folder…' }).click();
+    await (await chooser2).setFiles(site);
+    await expect.poll(() => asked).toContain('exists already.');
+    await expect(browser.getByRole('status')).toHaveText(/^Uploaded 1 file( \(\.git was skipped\))?\.$/);
+    expect(readFileSync(join(relay.workDir, 'site', 'index.html'), 'utf8')).toBe('<h1>Hi</h1>\n');
+    expect(readFileSync(join(relay.workDir, 'site', 'extra.txt'), 'utf8')).toBe('brand new\n');
+
+    // Accepting replaces the existing files too.
+    acceptNextDialog(page);
+    await uploadBtn.click();
+    const chooser3 = page.waitForEvent('filechooser');
+    await menu.getByRole('menuitem', { name: 'Folder…' }).click();
+    await (await chooser3).setFiles(site);
+    await expect.poll(() => readFileSync(join(relay.workDir, 'site', 'index.html'), 'utf8')).toBe('<h1>Updated</h1>\n');
+
+    // Drag-and-drop a folder with nested files, an empty subfolder and a `.git` folder.
+    await browser.locator('.file-pane').evaluate((el) => {
+      const makeFile = (name: string, text: string) => ({
+        name,
+        isFile: true,
+        isDirectory: false,
+        file: (ok: (f: File) => void) => ok(new File([text], name, { type: 'text/plain' })),
+      });
+      const makeDir = (name: string, children: unknown[]) => ({
+        name,
+        isFile: false,
+        isDirectory: true,
+        createReader: () => {
+          let done = false;
+          return {
+            readEntries: (ok: (entries: unknown[]) => void) => {
+              if (done) ok([]);
+              else {
+                done = true;
+                ok(children);
+              }
+            },
+          };
+        },
+      });
+      const bundle = makeDir('bundle', [
+        makeDir('sub', [makeFile('data.txt', 'nested drop\n')]),
+        makeDir('empty-sub', []),
+        makeDir('.git', [makeFile('HEAD', 'ref: refs/heads/main\n')]),
+      ]);
+      const ev = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'dataTransfer', {
+        value: {
+          types: ['Files'],
+          files: [],
+          items: [{ kind: 'file', getAsFile: () => null, webkitGetAsEntry: () => bundle }],
+        },
+      });
+      el.dispatchEvent(ev);
+    });
+    await expect(browser.getByRole('status')).toHaveText('Uploaded 1 file and 1 folder (.git was skipped).');
+    expect(readFileSync(join(relay.workDir, 'bundle', 'sub', 'data.txt'), 'utf8')).toBe('nested drop\n');
+    expect(existsSync(join(relay.workDir, 'bundle', 'empty-sub'))).toBe(true);
+    expect(existsSync(join(relay.workDir, 'bundle', '.git'))).toBe(false);
+    await expect(list.locator('.file-name', { hasText: /^bundle$/ })).toBeVisible();
   });
 
   test('a save waits while a run writes in the folder', async ({ page, relay }) => {

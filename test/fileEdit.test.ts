@@ -29,7 +29,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-file-edit-')));
 const holder = join(root, 'holder');
 process.env.RELAY_DATA_DIR = join(holder, 'data');
 
-const { deletePath, keepTextFormat, rootReadOnly, saveText, uploadFile } = await import('../src/server/fileEdit');
+const { createFolder, deletePath, keepTextFormat, rootReadOnly, saveText, uploadFile } = await import('../src/server/fileEdit');
 const { fileVersion, previewFile } = await import('../src/server/files');
 const { withholdFile } = await import('../src/server/db');
 const { HttpError } = await import('../src/server/errors');
@@ -245,6 +245,89 @@ describe('uploading a file', () => {
     expect(refusal(() => uploadFile(project, '../..', 'x.txt', base64('x'), true)).status).toBe(404);
     expect(refusal(() => uploadFile(project, '', 'notes', base64('x'), true)).status).toBe(409);
     expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it('creates missing subfolders when subdir is given, and refuses bad paths, links, files and protected targets without creating folders', () => {
+    const written = uploadFile(project, 'notes', 'style.css', base64('body {}\n'), false, 'site/css');
+    expect(written).toMatchObject({ path: 'notes/site/css/style.css', size: 8 });
+    expect(readFileSync(join(project, 'notes', 'site', 'css', 'style.css'), 'utf8')).toBe('body {}\n');
+    expect(leftovers(join(project, 'notes', 'site', 'css'))).toEqual([]);
+
+    // Replacing a nested file requires replace: true.
+    expect(refusal(() => uploadFile(project, 'notes', 'style.css', base64('h1 {}\n'), false, 'site/css'))).toEqual({
+      status: 409,
+      code: FILE_EXISTS,
+    });
+    expect(uploadFile(project, 'notes', 'style.css', base64('h1 {}\n'), true, 'site/css').size).toBe(6);
+    expect(readFileSync(join(project, 'notes', 'site', 'css', 'style.css'), 'utf8')).toBe('h1 {}\n');
+
+    // Invalid subdir formats, reserved names, `.git` and nesting past maxUploadDepth are refused before creating anything.
+    for (const bad of ['/site', 'site/', 'site//css', 'site\\css', '..', 'site/..', 'site/.git', 'site/.GIT.', 'site/CON', 'a\0b']) {
+      expect(refusal(() => uploadFile(project, '', 'x.txt', base64('x'), false, bad)).status, bad).toBe(400);
+    }
+    expect(refusal(() => uploadFile(project, '', 'x.txt', base64('x'), false, 123)).status).toBe(400);
+    const deep = Array.from({ length: FILE_EDIT_LIMITS.maxUploadDepth + 1 }, (_, i) => `d${i}`).join('/');
+    expect(refusal(() => uploadFile(project, '', 'x.txt', base64('x'), false, deep)).status).toBe(400);
+    expect(existsSync(join(project, 'd0'))).toBe(false);
+
+    // An oversized file creates no subfolders.
+    const max = FILE_EDIT_LIMITS.maxUploadBytes;
+    FILE_EDIT_LIMITS.maxUploadBytes = 4;
+    try {
+      expect(refusal(() => uploadFile(project, '', 'big.bin', base64('12345'), false, 'never-made/sub')).status).toBe(413);
+      expect(existsSync(join(project, 'never-made'))).toBe(false);
+    } finally {
+      FILE_EDIT_LIMITS.maxUploadBytes = max;
+    }
+
+    // Existing file in the way -> 409; withheld file -> 404; symlink -> 403; missing dir -> 404.
+    expect(refusal(() => uploadFile(project, '', 'a.txt', base64('x'), false, 'queue.csv/sub')).status).toBe(409);
+    const locked = join(project, 'secrets.key');
+    writeFileSync(locked, 'key');
+    withholdFile(locked);
+    expect(refusal(() => uploadFile(project, '', 'a.txt', base64('x'), false, 'secrets.key/sub')).status).toBe(404);
+    const outside = join(root, `outside-sub-${n}`);
+    mkdirSync(outside);
+    symlinkSync(outside, join(project, 'out'), 'dir');
+    expect(refusal(() => uploadFile(project, '', 'a.txt', base64('x'), false, 'out/nested')).status).toBe(403);
+    expect(readdirSync(outside)).toEqual([]);
+    expect(refusal(() => uploadFile(project, 'missing', 'a.txt', base64('x'), false, 'site')).status).toBe(404);
+
+    // Protected target inside subdir creates nothing.
+    mkdirSync(join(holder, 'data'), { recursive: true });
+    expect(refusal(() => uploadFile(holder, '', 'x.txt', base64('x'), false, 'data/new-sub')).status).toBe(403);
+    expect(existsSync(join(holder, 'data', 'new-sub'))).toBe(false);
+  });
+});
+
+describe('creating a folder', () => {
+  it('creates nested folders inside dir and is idempotent when the folder already exists', () => {
+    expect(createFolder(project, 'notes', 'empty/nested')).toEqual({ path: 'notes/empty/nested', created: true });
+    expect(statSync(join(project, 'notes', 'empty', 'nested')).isDirectory()).toBe(true);
+    expect(createFolder(project, 'notes', 'empty/nested')).toEqual({ path: 'notes/empty/nested', created: false });
+    expect(createFolder(project, '', 'top-empty')).toEqual({ path: 'top-empty', created: true });
+    expect(statSync(join(project, 'top-empty')).isDirectory()).toBe(true);
+  });
+
+  it('refuses invalid paths, missing dir, existing files, withheld files, symlinks and protected targets', () => {
+    for (const bad of ['', '/', 'a/', '/a', 'a//b', 'a\\b', '.git', 'a/.git', 'a/CON', '..']) {
+      expect(refusal(() => createFolder(project, '', bad)).status, bad).toBe(400);
+    }
+    expect(refusal(() => createFolder(project, 'missing', 'sub')).status).toBe(404);
+    expect(refusal(() => createFolder(project, '', 'queue.csv')).status).toBe(409);
+    expect(refusal(() => createFolder(project, '', 'queue.csv/sub')).status).toBe(409);
+    const locked = join(project, 'secrets.key');
+    writeFileSync(locked, 'key');
+    withholdFile(locked);
+    expect(refusal(() => createFolder(project, '', 'secrets.key')).status).toBe(404);
+    const outside = join(root, `outside-dir-${n}`);
+    mkdirSync(outside);
+    symlinkSync(outside, join(project, 'out'), 'dir');
+    expect(refusal(() => createFolder(project, '', 'out/sub')).status).toBe(403);
+    expect(readdirSync(outside)).toEqual([]);
+    mkdirSync(join(holder, 'data'), { recursive: true });
+    expect(refusal(() => createFolder(holder, '', 'data/sub')).status).toBe(403);
+    expect(existsSync(join(holder, 'data', 'sub'))).toBe(false);
   });
 });
 
