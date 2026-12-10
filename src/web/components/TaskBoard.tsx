@@ -146,7 +146,6 @@ function ProjectAutomations({ automations }: { automations: TaskAutomation[] }) 
               <a
                 className={`project-automation-card${!item.enabled ? ' off' : ''}${trouble ? ' warn' : ''}`}
                 href={hashFor({ page: 'chat', id: item.threadId })}
-                aria-label={k.openAutomation(item.threadTitle, when)}
               >
                 <div className="project-automation-top">
                   <span className="project-automation-cadence">

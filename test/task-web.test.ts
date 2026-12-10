@@ -3,6 +3,7 @@
  * the board's columns and threads, the board's own route, and which chat works in its project's folder.
  */
 import { describe, expect, it } from 'vitest';
+import { t as serverT, withLang } from '../src/server/i18n';
 import {
   HAND_BACK_REASONS,
   type ConversationGroup,
@@ -413,6 +414,10 @@ describe('project overview automations & goal copy', () => {
   it('formats automation states across scheduled, manual, event, finished, paused and trouble cases', () => {
     const nextRunAt = Date.UTC(2026, 11, 12, 1, 0); // 09:00 Asia/Taipei
     expect(taskAutomationState({ ...base, nextRunAt }, en, 'en')).toContain('09:00');
+    expect(taskAutomationState({ ...base, repeat: { kind: 'weekly', days: [1, 3, 5], time: '09:00' }, nextRunAt }, en, 'en')).toContain(
+      '09:00',
+    );
+    expect(taskAutomationState({ ...base, repeat: { kind: 'interval', hours: 6 }, nextRunAt }, en, 'en')).toContain('next ');
     expect(taskAutomationState({ ...base, enabled: false }, en, 'en')).toBe(en.schedule.paused);
     expect(taskAutomationState({ ...base, repeat: { kind: 'manual' }, enabled: true }, en, 'en')).toBe(en.schedule.manualState);
     expect(taskAutomationState({ ...base, repeat: { kind: 'manual' }, enabled: false }, en, 'en')).toBe(en.schedule.paused);
@@ -421,14 +426,28 @@ describe('project overview automations & goal copy', () => {
     ).toBe(en.taskGroup.automationActive);
     expect(
       taskAutomationState(
+        { ...base, repeat: { kind: 'event', triggers: [{ source: 'file', pattern: '*.md' }] }, enabled: false },
+        en,
+        'en',
+      ),
+    ).toBe(en.schedule.paused);
+    expect(
+      taskAutomationState(
         { ...base, repeat: { kind: 'event', triggers: [{ source: 'file', pattern: '*.md' }] }, enabled: true, watchError: true },
         en,
         'en',
       ),
     ).toBe(en.schedule.sidebar.watchError);
-    expect(taskAutomationState({ ...base, lastResult: 'failed' }, en, 'en')).toBe(en.schedule.sidebar.problem(en.schedule.results.failed));
+    for (const res of ['failed', 'missed', 'skipped'] as const) {
+      expect(taskAutomationState({ ...base, lastResult: res }, en, 'en')).toBe(en.schedule.sidebar.problem(en.schedule.results[res]));
+    }
+    expect(taskAutomationState({ ...base, nextRunAt, lastResult: 'sent' }, en, 'en')).toContain('09:00');
+    expect(taskAutomationState({ ...base, nextRunAt, lastResult: 'queued' }, en, 'en')).toContain('09:00');
     expect(taskAutomationState({ ...base, repeat: { kind: 'once', at: 5000 }, enabled: false, lastRunAt: 5000 }, en, 'en')).toBe(
       en.schedule.finished,
+    );
+    expect(taskAutomationState({ ...base, repeat: { kind: 'once', at: 5000 }, enabled: false, lastRunAt: 4000 }, en, 'en')).toBe(
+      en.schedule.paused,
     );
   });
 
@@ -437,5 +456,7 @@ describe('project overview automations & goal copy', () => {
     expect(zhTW.taskGroup.noGoal).not.toContain('一兩句話');
     expect(en.taskGroup.goalHelp.toLowerCase()).not.toContain('sentence or two');
     expect(en.taskGroup.noGoal.toLowerCase()).not.toContain('sentence or two');
+    expect(withLang('zh-TW', () => serverT().taskGoalRequired)).not.toContain('一兩句話');
+    expect(withLang('en', () => serverT().taskGoalRequired).toLowerCase()).not.toContain('sentence or two');
   });
 });

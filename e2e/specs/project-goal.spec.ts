@@ -97,6 +97,12 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
     ],
   });
   await expect(page.locator('.task-goal')).toContainText('Please use Google Drive for this task.');
+  // GoalEditor on the project overview also links directly to the goal examples docs section.
+  await page.getByRole('button', { name: en.taskGroup.projectActions }).click();
+  await page.getByRole('menuitem', { name: en.taskGroup.editGoal }).click();
+  const editGuide = page.locator('.task-goal-form').getByRole('link', { name: en.taskGroup.goalExamplesLink });
+  await expect(editGuide).toHaveAttribute('href', /\/docs\/projects\/#goal-examples$/);
+  await page.locator('.task-goal-form').getByRole('button', { name: en.common.cancel }).click();
   await page.reload();
   const [fileDownload] = await Promise.all([
     page.waitForEvent('download'),

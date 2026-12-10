@@ -995,5 +995,42 @@ describe('task groups API', () => {
         enabled: true,
       },
     ]);
+
+    // Deleting c1's schedule clears it from the project board's automations.
+    await json(await send('DELETE', `/api/conversations/${c1.id}/schedule`));
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).automations).toEqual([]);
+
+    // Saving a schedule via PUT with fromProposal clears the pending proposal and adds the edited automation.
+    live2.messages.push({
+      id: 'm-p3',
+      author: { kind: 'agent', agentId: live2.agents[0]!.id },
+      agentName: live2.agents[0]!.name,
+      createdAt: 3000,
+      status: 'done',
+      parts: [{ type: 'schedule', proposal: { text: 'Draft summary', repeat: { kind: 'daily', time: '18:00' } } }],
+    });
+    store.saveMessage(c2.id, live2.messages.at(-1)!, true);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).scheduleProposals).toHaveLength(1);
+    await json(
+      await send('PUT', `/api/conversations/${c2.id}/schedule`, {
+        text: 'Edited summary',
+        repeat: { kind: 'weekly', days: [5], time: '17:00' },
+        timeZone: 'Asia/Taipei',
+        enabled: true,
+        approvals: 'deny',
+        missed: 'skip',
+        newChat: false,
+        fromProposal: 'm-p3',
+      }),
+    );
+    const edited = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(edited.scheduleProposals).toEqual([]);
+    expect(edited.automations).toMatchObject([
+      {
+        threadId: c2.id,
+        text: 'Edited summary',
+        repeat: { kind: 'weekly', days: [5], time: '17:00' },
+      },
+    ]);
   });
 });

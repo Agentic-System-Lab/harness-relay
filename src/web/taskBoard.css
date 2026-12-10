@@ -74,6 +74,14 @@ a.group-board {
   align-self: center;
 }
 
+@media (pointer: coarse) {
+  .task-goal-guide-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
 .task-dialog-field textarea {
   resize: vertical;
   min-height: 72px;
@@ -469,6 +477,8 @@ a.group-board {
 
 .task-form-actions {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
 }

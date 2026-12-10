@@ -3327,7 +3327,7 @@ export class Store {
       ).map(messageOfRow),
       waiting: this.taskWaiting(groupId),
       automations: this.taskAutomations(groupId, threads),
-      scheduleProposals: this.taskScheduleProposals(groupId, threads),
+      scheduleProposals: this.taskScheduleProposals(threads),
       ...(plan ? { plan } : {}),
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
@@ -3370,15 +3370,15 @@ export class Store {
   }
 
   /** Pending proposed automations in the project's tasks, oldest first (live cache wins over disk). */
-  private taskScheduleProposals(groupId: string, threads: readonly TaskThread[]): TaskScheduleProposal[] {
+  private taskScheduleProposals(threads: readonly TaskThread[]): TaskScheduleProposal[] {
     if (!threads.length) return [];
     const byId = new Map(threads.map((th) => [th.id, th]));
     const out: TaskScheduleProposal[] = [];
-    let hasUncached = false;
+    const uncachedIds: string[] = [];
     for (const th of threads) {
       const live = this.cache.get(th.id);
       if (!live) {
-        hasUncached = true;
+        uncachedIds.push(th.id);
         continue;
       }
       for (const msg of live.messages) {
@@ -3397,46 +3397,50 @@ export class Store {
         });
       }
     }
-    if (hasUncached) {
-      const rows = this.db
-        .prepare(
-          `SELECT m.conversation_id, m.id AS message_id, m.author_kind,
-                  COALESCE(a.name, m.agent_name) AS agent_name,
-                  m.created_at, m.status, p.data
-           FROM message_parts p
-           JOIN messages m ON m.id = p.message_id
-           JOIN conversations c ON c.id = m.conversation_id
-           LEFT JOIN conversation_agents a ON a.conversation_id = m.conversation_id AND a.agent_id = m.agent_id
-           WHERE c.group_id = ? AND p.type = 'schedule'
-           ORDER BY m.created_at ASC, m.seq ASC, p.idx ASC`,
-        )
-        .all(groupId) as {
-        conversation_id: string;
-        message_id: string;
-        author_kind: string;
-        agent_name: string | null;
-        created_at: number;
-        status: string;
-        data: string | null;
-      }[];
+    if (uncachedIds.length) {
+      // Query only uncached threads via messages_by_conversation → sqlite_autoindex_message_parts_1 (never scanning all message_parts).
       const seenMessages = new Set<string>();
-      for (const r of rows) {
-        if (seenMessages.has(r.message_id)) continue;
-        seenMessages.add(r.message_id);
-        const th = byId.get(r.conversation_id);
-        if (!th || this.cache.has(r.conversation_id) || r.status === 'streaming') continue;
-        const d = parseJson<{ proposal?: unknown; status?: unknown }>(r.data, {});
-        if (d.status === 'created' || d.status === 'dismissed') continue;
-        const proposal = readProposal(d.proposal);
-        if (!proposal || !proposal.text) continue;
-        out.push({
-          threadId: th.id,
-          threadTitle: th.title,
-          messageId: r.message_id,
-          ...(r.author_kind === 'agent' && r.agent_name ? { agentName: r.agent_name } : {}),
-          createdAt: r.created_at,
-          proposal,
-        });
+      for (let i = 0; i < uncachedIds.length; i += 400) {
+        const chunk = uncachedIds.slice(i, i + 400);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const rows = this.db
+          .prepare(
+            `SELECT m.conversation_id, m.id AS message_id, m.author_kind,
+                    COALESCE(a.name, m.agent_name) AS agent_name,
+                    m.created_at, m.status, p.data
+             FROM messages m
+             CROSS JOIN message_parts p ON p.message_id = m.id
+             LEFT JOIN conversation_agents a ON a.conversation_id = m.conversation_id AND a.agent_id = m.agent_id
+             WHERE m.conversation_id IN (${placeholders}) AND p.type = 'schedule'
+             ORDER BY m.created_at ASC, m.seq ASC, p.idx ASC`,
+          )
+          .all(...chunk) as {
+          conversation_id: string;
+          message_id: string;
+          author_kind: string;
+          agent_name: string | null;
+          created_at: number;
+          status: string;
+          data: string | null;
+        }[];
+        for (const r of rows) {
+          if (seenMessages.has(r.message_id)) continue;
+          seenMessages.add(r.message_id);
+          const th = byId.get(r.conversation_id);
+          if (!th || r.status === 'streaming') continue;
+          const d = parseJson<{ proposal?: unknown; status?: unknown }>(r.data, {});
+          if (d.status === 'created' || d.status === 'dismissed') continue;
+          const proposal = readProposal(d.proposal);
+          if (!proposal || !proposal.text) continue;
+          out.push({
+            threadId: th.id,
+            threadTitle: th.title,
+            messageId: r.message_id,
+            ...(r.author_kind === 'agent' && r.agent_name ? { agentName: r.agent_name } : {}),
+            createdAt: r.created_at,
+            proposal,
+          });
+        }
       }
     }
     return out.sort((a, b) => a.createdAt - b.createdAt || a.threadId.localeCompare(b.threadId) || a.messageId.localeCompare(b.messageId));

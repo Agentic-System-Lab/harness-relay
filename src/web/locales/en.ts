@@ -897,7 +897,6 @@ export const en: Messages = {
     automations: 'Automations',
     automationActive: 'Listening',
     automationGoal: (goal) => `Goal: ${goal}`,
-    openAutomation: (task, when) => `Open automation in “${task}” (${when})`,
     scheduleProposal: 'Proposed automation',
     reviewProposal: 'Review automation',
     projectCreated: 'Created',

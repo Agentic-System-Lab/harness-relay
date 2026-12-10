@@ -553,10 +553,99 @@ describe('Store (SQLite)', () => {
     expect(store.taskBoard('proj')?.automations).toEqual(expectedAutomations);
     expect(store.taskBoard('proj')?.scheduleProposals).toEqual(expectedProposals);
 
+    // Mixed live-cache + cold-SQLite state: t1 loaded & edited in cache while t2 stays cold on disk.
+    const cached1 = store.get('t1')!;
+    cached1.schedule = undefined;
+    store.saveSchedule(cached1);
+    const pendingPart = cached1.messages.find((m) => m.id === 'm-pending')!.parts.find((p) => p.type === 'schedule')!;
+    if (pendingPart.type === 'schedule') pendingPart.status = 'dismissed';
+    store.saveMessage(
+      't1',
+      cached1.messages.find((m) => m.id === 'm-pending')!,
+      true,
+    );
+    expect(store.taskBoard('proj')?.automations.map((a) => a.threadId)).toEqual(['t2']);
+    expect(store.taskBoard('proj')?.scheduleProposals.map((p) => p.threadId)).toEqual(['t2']);
+
+    // Edge cases on cold SQLite + live cache:
+    // - cold streaming message skipped; aborted reply with valid proposal kept
+    // - multiple proposals in one task + multiple schedule parts in one message (first wins, matching proposalOf)
+    // - removed agent falls back to msg.agentName; non-agent message omits agentName
+    const t3: Conversation = {
+      ...base,
+      id: 't3',
+      title: 'Edge Cases',
+      createdAt: 1300,
+      updatedAt: 1800,
+      agents: [], // agent a1 removed -> should fall back to msg.agentName
+      messages: [
+        {
+          id: 'm-aborted',
+          author: { kind: 'agent', agentId: 'a1' },
+          agentName: 'FallbackBot',
+          createdAt: 2600,
+          status: 'aborted',
+          parts: [
+            { type: 'schedule', proposal: { text: 'First part wins', repeat: { kind: 'daily', time: '11:00' } } },
+            { type: 'schedule', proposal: { text: 'Second part ignored', repeat: { kind: 'daily', time: '12:00' } } },
+          ],
+        },
+        {
+          id: 'm-system',
+          author: { kind: 'system' },
+          createdAt: 2700,
+          status: 'done',
+          parts: [{ type: 'schedule', proposal: { text: 'System proposal', repeat: { kind: 'interval', hours: 3 } } }],
+        },
+      ],
+    };
+    store.create(t3);
+    store.moveToGroup('t3', 'proj');
+    const expectedEdgeProposals = [
+      {
+        threadId: 't2',
+        threadTitle: 'Weekly Digest',
+        messageId: 'm-earlier',
+        agentName: 'Architect',
+        createdAt: 1900,
+        proposal: { text: 'Compile digest', repeat: { kind: 'weekly', days: [5], time: '17:00' } },
+      },
+      {
+        threadId: 't3',
+        threadTitle: 'Edge Cases',
+        messageId: 'm-aborted',
+        agentName: 'FallbackBot',
+        createdAt: 2600,
+        proposal: { text: 'First part wins', repeat: { kind: 'daily', time: '11:00' } },
+      },
+      {
+        threadId: 't3',
+        threadTitle: 'Edge Cases',
+        messageId: 'm-system',
+        createdAt: 2700,
+        proposal: { text: 'System proposal', repeat: { kind: 'interval', hours: 3 } },
+      },
+    ];
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual(expectedEdgeProposals);
+    store = new Store(reopen());
+    // Also insert a synthetic cold streaming row directly into SQLite (bypassing Store startup recovery) to verify SQLite filter.
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at, status)
+       VALUES ('m-cold-stream', 't3', 99, 'agent', 'a1', 'Bot', 'claude', 2800, 'streaming')`,
+    ).run();
+    db.prepare(`INSERT INTO message_parts (message_id, idx, type, data) VALUES ('m-cold-stream', 0, 'schedule', ?)`).run(
+      JSON.stringify({ proposal: { text: 'Cold streaming', repeat: { kind: 'daily', time: '13:00' } } }),
+    );
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual(expectedEdgeProposals);
+
+    // Deleting a task removes both its automation and proposals from the board.
+    store.delete('t3');
+    expect(store.taskBoard('proj')?.scheduleProposals.map((p) => p.threadId)).toEqual(['t2']);
+
     // Removing a task from the project drops both its automation and pending proposal from the board.
     store.moveToGroup('t2', null);
-    expect(store.taskBoard('proj')?.automations.map((a) => a.threadId)).toEqual(['t1']);
-    expect(store.taskBoard('proj')?.scheduleProposals.map((p) => p.threadId)).toEqual(['t1']);
+    expect(store.taskBoard('proj')?.automations).toEqual([]);
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual([]);
   });
 
   it('backfills project activity from creation, cards, messages, plans and chats on upgrade', () => {

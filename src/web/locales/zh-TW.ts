@@ -925,7 +925,6 @@ export const zhTW = {
     automations: '自動任務',
     automationActive: '監聽中',
     automationGoal: (goal: string) => `目標：${goal}`,
-    openAutomation: (task: string, when: string) => `開啟「${task}」的自動任務（${when}）`,
     scheduleProposal: '提議建立自動任務',
     reviewProposal: '檢視自動任務',
     projectCreated: '建立時間',

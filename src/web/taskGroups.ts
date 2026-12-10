@@ -10,7 +10,7 @@ import {
 } from '../shared/types';
 import type { Messages } from './i18n';
 import type { ConvStatus } from './locales/zh-TW';
-import { formatWhen, scheduleTrouble } from './schedule';
+import { formatWhen, scheduleTrouble, shownZone } from './schedule';
 import { familyIds } from './sidebar';
 import { convStatus } from './util';
 
@@ -279,8 +279,7 @@ export function taskAutomationState(item: TaskAutomation, t: Messages, lang: str
   if (item.repeat.kind === 'manual') return item.enabled ? t.schedule.manualState : t.schedule.paused;
   if (item.repeat.kind === 'event') return item.enabled ? t.taskGroup.automationActive : t.schedule.paused;
   if (item.enabled && item.nextRunAt !== undefined) {
-    const ofDay = item.repeat.kind === 'daily' || item.repeat.kind === 'weekly';
-    return t.schedule.next(formatWhen(item.nextRunAt, lang, ofDay ? item.timeZone : undefined));
+    return t.schedule.next(formatWhen(item.nextRunAt, lang, shownZone(item)));
   }
   if (item.repeat.kind === 'once' && item.lastRunAt !== undefined && item.lastRunAt >= item.repeat.at) {
     return t.schedule.finished;
