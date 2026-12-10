@@ -237,7 +237,7 @@ Harness Relay 本身在這三種平台上都能執行。在 Windows 上，桌面
 - 有了這些選項，`scripts/sandbox-check.ts` 的 51 項檢查全數通過；Codex 的沙箱（`codex sandbox`，workspace-write）寫得了工作目錄，寫不了 home 資料夾，也連不上網路；Copilot 的沙箱在 Harness Relay 的編輯模式對話裡讀不到資料庫（`Permission denied`），寫到 home 資料夾和 Harness Relay 資料夾的內容只留在沙箱裡，沒有寫到磁碟上。
 - Claude Code 的沙箱（與 Harness Relay 自己的沙箱用同一個 sandbox runtime）沒有在登入狀態下實際跑過。
 
-**這個 repo 的 Docker 映像檔**（`Dockerfile`、`compose.yaml`，給[用 Docker 執行](docker.zh-TW.md)用）有同樣的套件，`compose.yaml` 也給同樣的選項，另外加上 `no-new-privileges`，並以它自己的使用者而非 root 執行。2026 年 12 月 10 日在一台 Linux 機器上（x86_64、kernel 6.18、Docker Engine 29.9）試過：沒有這些選項時，`bwrap` 會以 `No permissions to create new namespace` 停下；有了它們，容器裡的 `scripts/sandbox-check.ts` 通過了那台機器在 Docker 外也會通過的每一項檢查，只有四項需要直接連上網際網路（那台機器的容器沒有這種連線），以及一項超過時間上限 0.4 秒；瀏覽器工具的 Chromium 也在那裡以它自己的沙箱執行。[Docker workflow](developer-guide.zh-TW.md#持續整合ci) 會在 GitHub 的 Ubuntu runner 上跑同樣的檢查。各 agent CLI 自己的沙箱沒有在裡面跑過。
+**這個 repo 的 Docker 映像檔**（`Dockerfile`、`compose.yaml`，給[用 Docker 執行](docker.zh-TW.md)用）有同樣的套件，`compose.yaml` 也給同樣的選項，另外加上 `no-new-privileges`，並以它自己的使用者而非 root 執行。2026 年 12 月 10 日在一台 Linux 機器上（x86_64、kernel 6.18、Docker Engine 29.9）試過：沒有這些選項時，`bwrap` 會以 `No permissions to create new namespace` 停下；有了它們，容器裡的 `scripts/sandbox-check.ts` 通過了那台機器在 Docker 外也會通過的每一項檢查，只有四項需要直接連上網際網路（那台機器的容器沒有這種連線）；瀏覽器工具的 Chromium 也在那裡以它自己的沙箱執行。[Docker workflow](developer-guide.zh-TW.md#持續整合ci) 會在 GitHub 的 Ubuntu 26.04 runner 上跑同樣的檢查，在那裡用容器自己的 AppArmor 設定檔（[用 Docker 執行 → 容器裡的沙箱](docker.zh-TW.md#容器裡的沙箱)）80 項全部通過：映像檔把 bubblewrap 放在 `/usr/local/bin/bwrap`，Ubuntu 給 `/usr/bin/bwrap` 的設定檔碰不到它（見[在 Linux 上](#在-linux-上)）。各 agent CLI 自己的沙箱沒有在裡面跑過。
 
 ### Windows
 
