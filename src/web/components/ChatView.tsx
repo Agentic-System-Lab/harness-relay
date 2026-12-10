@@ -44,6 +44,8 @@ import { highlightsByReply, mayReviewAgain, nextReviewStart, unfinishedReview } 
 import { conversationHeading } from '../../shared/conversationTitle';
 import { followUpSources, topicCutoff } from '../../shared/followUp';
 import { checksHold, latestChecks } from '../../shared/checks';
+import { handBackNote, handBackOf } from '../../shared/handBack';
+import { replyBlocksGoal } from '../../shared/tracking';
 import { askingReplies } from '../../shared/ask';
 import { stepsOfMessage } from '../../shared/steps';
 import {
@@ -71,7 +73,7 @@ import {
   statusTail,
   type MemberState,
 } from '../chat';
-import { chatProjectFolder } from '../taskGroups';
+import { chatProjectFolder, offersChatReadNow } from '../taskGroups';
 import { useI18n, useT } from '../i18n';
 import { refreshLimits, useLimits } from '../limits';
 import { hashFor } from '../route';
@@ -1410,6 +1412,21 @@ export function ChatView({
   // The message box's `/` menu, asked for this chat.
   const loadSkills = useCallback((signal: AbortSignal) => api.skills(id, signal), [id]);
 
+  // The task group this chat is a thread of (the sidebar's list says which group it is in), and what it handles there.
+  const listed = conversations?.find((c) => c.id === id);
+  const taskGroup = listed?.groupId ? groups?.find((g) => g.id === listed.groupId && g.task) : undefined;
+  const taskGroupId = taskGroup?.id;
+  const onReadTaskMessages = useCallback(async () => {
+    if (!taskGroupId) return;
+    setError('');
+    try {
+      await api.readTaskMessages(taskGroupId, id);
+      onChangedRef.current();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [taskGroupId, id]);
+
   const { conv, running, active, command, held } = state;
   if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
 
@@ -1430,12 +1447,26 @@ export function ChatView({
   };
   const hasUserMessage = conv.messages.some((m) => m.author.kind === 'user');
   const waitingForTeam = autoTeam && conv.agents.length === 0;
-  // The task group this chat is a thread of (the sidebar's list says which group it is in), and what it handles there.
-  const listed = conversations?.find((c) => c.id === conv.id);
-  const taskGroup = listed?.groupId ? groups?.find((g) => g.id === listed.groupId && g.task) : undefined;
   const task = taskGroup ? { group: taskGroup, purpose: listed?.taskPurpose } : undefined;
   // The lead agent's team design waits for the user: once they confirm it, the team answers.
   const awaitingConfirm = Boolean(pendingPlan(conv.messages));
+  // An active hand-back note whose pending project messages can be processed directly from the chat.
+  const activeHandBack = handBackNote(conv.messages);
+  const lastAgentReply = conv.messages.findLast((m) => m.author.kind === 'agent');
+  const canReadTaskNow = offersChatReadNow({
+    inProject: Boolean(taskGroup),
+    connected,
+    hasTeam: conv.agents.length > 0 || autoTeam,
+    running,
+    commandRunning: command,
+    held,
+    queued: Boolean(conv.queue?.length),
+    paused: Boolean(conv.pause),
+    awaitingConfirm,
+    waitingApproval: decisions.length > 0 || Boolean(listed?.waiting),
+    blocked: replyBlocksGoal(lastAgentReply),
+    reason: activeHandBack ? handBackOf(activeHandBack) : undefined,
+  });
   // The lead agent is designing the team: what the user sends meanwhile waits for the confirmed team.
   const designing = running && conv.messages.some((m) => m.plan?.status === 'planning' && m.status === 'streaming');
   // The lead agent is reviewing the team's replies: what the user sends meanwhile stops the review and goes now.
@@ -1944,6 +1975,7 @@ export function ChatView({
                     ? onReviewAgain
                     : undefined
                 }
+                onReadTaskMessages={canReadTaskNow && activeHandBack?.id === m.id ? onReadTaskMessages : undefined}
                 onLeadReview={onLeadReview}
                 latestChecks={m.checks ? m.id === latestChecksId : undefined}
                 onRecheckChecks={onRecheckChecks}

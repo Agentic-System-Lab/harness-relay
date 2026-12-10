@@ -1030,6 +1030,8 @@ interface Props {
   onRetry: (messageId: string) => Promise<void>;
   /** Have the replies reviewed again (a failed or skipped review's card that ends the chat, the team not working). */
   onReviewAgain?: (messageId: string) => void;
+  /** Process waiting project messages directly from an active `task-wakes` hand-back note. */
+  onReadTaskMessages?: () => Promise<void>;
   /** This reply's question waits for the user's answer (the team stopped for it). */
   waitingAnswer?: boolean;
   /** The other agents that wait for the user's answer too, as `@name`s (its steps card says an answer there is this reply's alone). */
@@ -1851,6 +1853,27 @@ function UserMessage({
   );
 }
 
+function SystemReadNowButton({ onRead, label }: { onRead: () => Promise<void>; label: string }) {
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const click = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await onRead();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" className="ghost small-button msg-system-action" disabled={busy} onClick={() => void click()}>
+      {label}
+    </button>
+  );
+}
+
 export const MessageItem = memo(function MessageItem({
   msg,
   convId,
@@ -1902,6 +1925,7 @@ export const MessageItem = memo(function MessageItem({
   hasSchedule,
   commandsKey,
   onReviewAgain,
+  onReadTaskMessages,
 }: Props) {
   const t = useT();
 
@@ -1952,7 +1976,7 @@ export const MessageItem = memo(function MessageItem({
     const pieces = notePieces(msg.parts.map((p) => (p.type === 'text' ? p.text : '')).join(''));
     const block = pieces.some((p) => p.kind === 'code');
     return (
-      <div className={changed.length || block ? 'msg-system with-card' : 'msg-system'}>
+      <div className={changed.length || block ? 'msg-system with-card' : onReadTaskMessages ? 'msg-system with-action' : 'msg-system'}>
         {block ? (
           pieces.map((p, i) =>
             p.kind === 'code' ? (
@@ -1966,6 +1990,7 @@ export const MessageItem = memo(function MessageItem({
         ) : (
           <span>{msg.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')}</span>
         )}
+        {onReadTaskMessages && <SystemReadNowButton onRead={onReadTaskMessages} label={t.taskGroup.readNow} />}
         {changed.map((p, i) => (
           <CommandChangedCard key={`${p.commandId}-${i}`} part={p} convId={convId} />
         ))}

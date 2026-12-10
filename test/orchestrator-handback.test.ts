@@ -38,7 +38,7 @@ describe('a team Harness Relay stopped at one of its limits', () => {
       expect(note.parts).toEqual([{ type: 'text', text: textOf(note), handBack: 'relay' }]);
       expect(handBackNote(conv.messages)).toBe(note);
       for (const from of ['live', 'stored'] as const) {
-        expect(summary(conv, from)).toMatchObject({ handedBack: true, running: false, lastStatus: 'done' });
+        expect(summary(conv, from)).toMatchObject({ handedBack: true, handBackReason: 'relay', running: false, lastStatus: 'done' });
         expect(needsOf(summary(conv, from))).toBe('handback');
       }
       // Kept with its reason: read again from the database, the note still hands the chat back.

@@ -3,7 +3,9 @@
  * the board's columns and threads, the board's own route, and which chat works in its project's folder.
  */
 import { describe, expect, it } from 'vitest';
-import type { ConversationGroup, ConversationSummary, TaskCard, TaskMessage } from '../src/shared/types';
+import { HAND_BACK_REASONS, type ConversationGroup, type ConversationSummary, type TaskCard, type TaskMessage } from '../src/shared/types';
+import { en } from '../src/web/locales/en';
+import { zhTW } from '../src/web/locales/zh-TW';
 import { hashFor, routeFromHash } from '../src/web/route';
 import {
   boardCardsHeight,
@@ -13,6 +15,7 @@ import {
   chatProjectFolder,
   columnCardsHeight,
   decisionThreads,
+  offersChatReadNow,
   previewCardCount,
   offersReadNow,
   taskDecision,
@@ -136,6 +139,45 @@ describe('moves that warn', () => {
     expect(offersReadNow(idle, 0, undefined)).toBe(false);
     expect(offersReadNow({ running: true }, 2, undefined)).toBe(false);
     expect(offersReadNow({ running: false, hasQueuedMessages: true }, 2, 'handback')).toBe(false);
+  });
+
+  it('offers to process pending project messages directly in a chat only on an idle, connected task-wakes hand-back', () => {
+    const ready: Parameters<typeof offersChatReadNow>[0] = {
+      inProject: true,
+      connected: true,
+      hasTeam: true,
+      running: false,
+      commandRunning: false,
+      held: false,
+      queued: false,
+      paused: false,
+      awaitingConfirm: false,
+      waitingApproval: false,
+      blocked: false,
+      reason: 'task-wakes',
+    };
+    expect(offersChatReadNow(ready)).toBe(true);
+    for (const reason of [undefined, 'relay', 'job-wakes', 'checks'] as const) {
+      expect(offersChatReadNow({ ...ready, reason })).toBe(false);
+    }
+    expect(offersChatReadNow({ ...ready, inProject: false })).toBe(false);
+    expect(offersChatReadNow({ ...ready, connected: false })).toBe(false);
+    expect(offersChatReadNow({ ...ready, hasTeam: false })).toBe(false);
+    expect(offersChatReadNow({ ...ready, running: true })).toBe(false);
+    expect(offersChatReadNow({ ...ready, commandRunning: true })).toBe(false);
+    expect(offersChatReadNow({ ...ready, held: true })).toBe(false);
+    expect(offersChatReadNow({ ...ready, queued: true })).toBe(false);
+    expect(offersChatReadNow({ ...ready, paused: true })).toBe(false);
+    expect(offersChatReadNow({ ...ready, awaitingConfirm: true })).toBe(false);
+    expect(offersChatReadNow({ ...ready, waitingApproval: true })).toBe(false);
+    expect(offersChatReadNow({ ...ready, blocked: true })).toBe(false);
+  });
+
+  it('explains every hand-back reason in both locales', () => {
+    for (const reason of HAND_BACK_REASONS) {
+      expect(en.taskGroup.handBackReason[reason]).toContain('Back to you');
+      expect(zhTW.taskGroup.handBackReason[reason]).toContain('交還給你');
+    }
   });
 });
 

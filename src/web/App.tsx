@@ -354,7 +354,7 @@ function RelayApp() {
   const refreshConversations = useCallback(() => {
     const n = ++asked.current;
     const askedAt = Date.now();
-    Promise.allSettled([
+    return Promise.allSettled([
       api.listConversations({ id: alerts.id, inFront: alerts.inFront() }),
       api.listGroups(),
       api.notificationSummary(),
@@ -868,7 +868,14 @@ function RelayApp() {
             />
           )}
           {route.page === 'task' && (
-            <TaskBoard key={route.id} id={route.id} section={route.section} conversations={conversations} seen={seen ?? {}} />
+            <TaskBoard
+              key={route.id}
+              id={route.id}
+              section={route.section}
+              conversations={conversations}
+              seen={seen ?? {}}
+              onChanged={refreshConversations}
+            />
           )}
           {route.page === 'settings' && (
             <Deferred inPage>
