@@ -184,7 +184,7 @@ export const HARNESS_PROFILES: Record<HarnessProvider, HarnessProfile> = {
     omitted_means_null: true,
     has_relay_usage: true,
     home_login_whitelist: [],
-    home_harvest_paths: ['.cline/tasks'],
+    home_harvest_paths: ['.cline/tasks', '.cline/data/tasks'],
     disable_telemetry_env: {},
     usage_semantics_version: 'cline-usage/1',
   },

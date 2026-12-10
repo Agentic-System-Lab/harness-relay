@@ -1,21 +1,27 @@
 /**
- * Cost-to-Outcome Benchmark v1 CLI:
- * - `offline-demo`: executes Phase 1 offline skeleton end-to-end (100+ fake trials with fault
+ * Cost-to-Outcome Benchmark CLI (Phase 1 + Phase 2):
+ * - `offline-demo`: executes Phase 1 offline skeleton end-to-end (128 fake trials with fault
  *   injection, grading, cost rating, LogicalSlotResults, validated FrontierRelease, bench-l0/1,
  *   routing-profile/1, and LeadDigest) with 0 model spend.
  * - `serve-explorer`: starts the Benchmark Explorer read-model HTTP server (Hono) on port 8791.
+ * - `gateway`: starts standalone MeteringGatewayServer (Anthropic/Responses/Chat reverse proxy).
+ * - `drain-inbox`: drains `<storeDir>/requests/inbox/*.json` (`bench-request/1`) into SQLite Catalog.
+ * - `smoke-relay`: spawns a real Harness Relay server + MeteringGatewayServer and runs a 1-trial
+ *   smoke execution (supports `--provider`, `--bin`, `--upstream`, `--model`, `--api-key`, `--store`).
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { computeConfigBuildId, computeConfigId, sha256Object } from './contracts/hashing.ts';
-import type { ConfigBuildSpec, GradeRecord, LogicalSlotResult } from './contracts/types.ts';
+import type { ConfigBuildSpec, GradeRecord, HarnessProvider, LogicalSlotResult } from './contracts/types.ts';
 import { assembleLogicalSlotResult, computeExecutionCostRecord } from './cost/costEngine.ts';
+import { MeteringGatewayServer } from './cost/gatewayServer.ts';
 import { buildPilotSuiteV0, createDefaultCostPolicy, createDefaultRateCard } from './fixtures/pilotTasks.ts';
 import { buildReleaseFromSlotResults, createSyntheticExplorerRelease } from './fixtures/syntheticRelease.ts';
 import { gradeExecution } from './grading/grader.ts';
 import { exportBenchL0, validateReleaseInvariants } from './release/releaseBuilder.ts';
+import { drainRequestInbox } from './release/requestInbox.ts';
 import { BenchmarkViewService, createBenchmarkApiApp } from './release/viewService.ts';
 import { compileRoutingProfile } from './routing/profileCompiler.ts';
 import { computeStaffingSuggestion, renderLeadDigest } from './routing/router.ts';
@@ -23,8 +29,27 @@ import { ExecutionController } from './runner/controller.ts';
 import { FakeTrialPodDriver, type FaultKind } from './runner/fakeEnvironment.ts';
 import { BENCH_PROFILE_DEFINITION, BENCH_PROFILE_VERSION } from './runner/harnessProfiles.ts';
 import { createLockedBatchPlan } from './runner/planner.ts';
+import { RelayPodDriver } from './runner/relayPodDriver.ts';
 import { ContentAddressableStore } from './store/cas.ts';
 import { BenchmarkCatalog } from './store/catalog.ts';
+
+function parseArgs(argv: string[]): Record<string, string | boolean> {
+  const out: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a.startsWith('--')) {
+      const key = a.slice(2);
+      const next = argv[i + 1];
+      if (next && !next.startsWith('--')) {
+        out[key] = next;
+        i++;
+      } else {
+        out[key] = true;
+      }
+    }
+  }
+  return out;
+}
 
 async function runOfflineDemo(storeDir: string): Promise<void> {
   fs.rmSync(storeDir, { recursive: true, force: true });
@@ -352,14 +377,158 @@ function serveExplorer(port: number): void {
   serve({ fetch: app.fetch, port, hostname: '127.0.0.1' });
 }
 
+async function runGateway(args: Record<string, string | boolean>): Promise<void> {
+  const upstreamBaseUrl = String(args.upstream ?? process.env.UPSTREAM_BASE_URL ?? '');
+  if (!upstreamBaseUrl) {
+    console.error('Missing --upstream <url> (or UPSTREAM_BASE_URL)');
+    process.exit(1);
+  }
+  const port = Number(args.port ?? process.env.GATEWAY_PORT ?? 8792);
+  const apiKey = typeof args['api-key'] === 'string' ? args['api-key'] : process.env.GATEWAY_API_KEY;
+  const billingProvider = typeof args['billing-provider'] === 'string' ? args['billing-provider'] : 'local_gateway';
+  const ledgerPath = typeof args.ledger === 'string' ? args.ledger : process.env.GATEWAY_LEDGER;
+  const rateCard = createDefaultRateCard(new Date().toISOString());
+
+  const gw = new MeteringGatewayServer({
+    rate_card: rateCard,
+    upstream: {
+      base_url: upstreamBaseUrl,
+      api_key: apiKey,
+      billing_provider: billingProvider,
+    },
+    ledger_file_path: ledgerPath,
+  });
+  await gw.start(port);
+  console.log(`MeteringGatewayServer listening on ${gw.baseUrl} -> ${upstreamBaseUrl}`);
+  if (ledgerPath) console.log(`Appending immutable JSONL ledger to: ${ledgerPath}`);
+  process.on('SIGINT', async () => {
+    await gw.stop();
+    process.exit(0);
+  });
+}
+
+function runDrainInbox(args: Record<string, string | boolean>): void {
+  const storeDir = path.resolve(typeof args.store === 'string' ? args.store : path.resolve(import.meta.dirname, '../bench-store-demo'));
+  fs.mkdirSync(storeDir, { recursive: true });
+  const catalog = new BenchmarkCatalog(storeDir);
+  try {
+    const report = drainRequestInbox(storeDir, catalog);
+    console.log(
+      `Drained bench-request/1 inbox at ${path.join(storeDir, 'requests/inbox')}: scanned=${report.scanned}, accepted=${report.accepted}, rejected=${report.rejected}`,
+    );
+    for (const item of report.items) {
+      console.log(`  - ${item.filename} -> ${item.request_id} [${item.status.state}] (${item.status.action})`);
+    }
+  } finally {
+    catalog.close();
+  }
+}
+
+async function runSmokeRelay(args: Record<string, string | boolean>): Promise<void> {
+  const provider = (typeof args.provider === 'string' ? args.provider : 'claude') as HarnessProvider;
+  const bin = typeof args.bin === 'string' ? args.bin : provider;
+  const model = typeof args.model === 'string' ? args.model : 'claude-sonnet-4-6-20260205';
+  const upstream = typeof args.upstream === 'string' ? args.upstream : (process.env.UPSTREAM_BASE_URL ?? '');
+  const apiKey = typeof args['api-key'] === 'string' ? args['api-key'] : process.env.GATEWAY_API_KEY;
+  const storeDir = path.resolve(typeof args.store === 'string' ? args.store : path.resolve(import.meta.dirname, '../bench-store-smoke'));
+  const relayRepoDir = path.resolve(import.meta.dirname, '../..');
+
+  fs.mkdirSync(storeDir, { recursive: true });
+  const rateCard = createDefaultRateCard(new Date().toISOString());
+  let gateway: MeteringGatewayServer | undefined;
+  if (upstream) {
+    gateway = new MeteringGatewayServer({
+      rate_card: rateCard,
+      upstream: {
+        base_url: upstream,
+        api_key: apiKey,
+        billing_provider: 'local_gateway',
+      },
+      ledger_file_path: path.join(storeDir, 'gateway.jsonl'),
+      default_models: [model],
+    });
+    await gateway.start(0);
+  }
+
+  try {
+    const suite = buildPilotSuiteV0();
+    const task = suite.tasks[0]!;
+    const execId = `smoke_${Date.now()}`;
+    const driver = new RelayPodDriver({
+      relay_repo_root: relayRepoDir,
+      gateway_server: gateway,
+      cli_bins: { [provider]: bin },
+      seed_files_for_task: () => ({
+        'README.md': '# Smoke Repo\n',
+        'src/index.ts': 'export const add = (a: number, b: number) => a + b;\n',
+      }),
+    });
+
+    const probe = await driver.provisionAndProbe({
+      execution_id: execId,
+      task,
+      harness: provider,
+      sandbox_class: 'cli_native',
+      attempt_prep: 1,
+    });
+    console.log('=== RelayPodDriver Probe ===');
+    console.log(JSON.stringify(probe, null, 2));
+
+    try {
+      const outcome = await driver.runTrial({
+        execution_id: execId,
+        probe,
+        task,
+        harness: provider,
+        model_id: model,
+        model_resolved_id: model,
+        billing_provider: gateway ? 'local_gateway' : provider,
+        billing_plan_id: null,
+        quota_pool_id: 'pool_smoke',
+        onApproval: async () => ({ allow: true }),
+        onClarification: async (idx) =>
+          idx === 1 ? { action: 'reply', text: 'Proceed with default implementation.' } : { action: 'stop' },
+      });
+      console.log('=== RelayPodDriver Outcome ===');
+      console.log(
+        JSON.stringify(
+          {
+            terminal_state: outcome.terminal_state,
+            modified_files: outcome.modified_files,
+            harvested_usage_events: outcome.harvested_usage_events.length,
+            usage_raw: outcome.usage_raw.length,
+            approvals_seen: outcome.approvals_seen.length,
+            foreign_model_calls: outcome.foreign_model_calls,
+            error_text: outcome.error_text,
+          },
+          null,
+          2,
+        ),
+      );
+    } finally {
+      await driver.destroyPod(probe.pod_id);
+    }
+  } finally {
+    if (gateway) await gateway.stop();
+  }
+}
+
 const cmd = process.argv[2] ?? 'offline-demo';
+const args = parseArgs(process.argv.slice(3));
+
 if (cmd === 'offline-demo') {
-  const storeDir = path.resolve(import.meta.dirname, '../bench-store-demo');
+  const storeDir = path.resolve(typeof args.store === 'string' ? args.store : path.resolve(import.meta.dirname, '../bench-store-demo'));
   await runOfflineDemo(storeDir);
 } else if (cmd === 'serve-explorer') {
-  const port = Number(process.env.BENCH_PORT ?? 8791);
+  const port = Number(args.port ?? process.env.BENCH_PORT ?? 8791);
   serveExplorer(port);
+} else if (cmd === 'gateway') {
+  await runGateway(args);
+} else if (cmd === 'drain-inbox') {
+  runDrainInbox(args);
+} else if (cmd === 'smoke-relay') {
+  await runSmokeRelay(args);
 } else {
-  console.error(`Unknown command: ${cmd}. Use "offline-demo" or "serve-explorer".`);
+  console.error(`Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", or "smoke-relay".`);
   process.exit(1);
 }

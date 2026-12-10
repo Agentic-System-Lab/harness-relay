@@ -10,6 +10,9 @@
     "build:ui": "vite build --config vite.config.ts",
     "dev:ui": "vite --config vite.config.ts",
     "demo": "tsx src/cli.ts offline-demo",
-    "serve": "tsx src/cli.ts serve-explorer"
+    "serve": "tsx src/cli.ts serve-explorer",
+    "gateway": "tsx src/cli.ts gateway",
+    "drain-inbox": "tsx src/cli.ts drain-inbox",
+    "smoke-relay": "tsx src/cli.ts smoke-relay"
   }
 }
