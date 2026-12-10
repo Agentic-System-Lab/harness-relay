@@ -269,7 +269,7 @@ function FileUploadPicker({
     const room = 8;
     const below = b.bottom + 6;
     const top = below + m.height > window.innerHeight - room ? Math.max(room, b.top - 6 - m.height) : below;
-    const left = Math.min(Math.max(room, b.left), window.innerWidth - m.width - room);
+    const left = Math.max(room, Math.min(b.left, window.innerWidth - m.width - room));
     setPlace({ top, left });
   }, [open]);
 
@@ -284,11 +284,16 @@ function FileUploadPicker({
     const away = (e: PointerEvent) => {
       if (!menu.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) close(false);
     };
+    const scrolled = (e: Event) => {
+      if (!menu.current?.contains(e.target as Node)) close(false);
+    };
     const resized = () => close(false);
     document.addEventListener('pointerdown', away);
+    document.addEventListener('scroll', scrolled, true);
     window.addEventListener('resize', resized);
     return () => {
       document.removeEventListener('pointerdown', away);
+      document.removeEventListener('scroll', scrolled, true);
       window.removeEventListener('resize', resized);
     };
   }, [open]);
@@ -436,6 +441,16 @@ export function useFolderWrites({
   const [status, setStatus] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [dropping, setDropping] = useState(false);
+  /** Stop background uploads and prompts if the dialog closes, and avoid writing status onto another folder. */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const location = useRef(`${convId}\0${root}\0${dir}`);
+  location.current = `${convId}\0${root}\0${dir}`;
 
   // Another folder, another root: what was said was about the last one.
   useEffect(() => {
@@ -472,14 +487,16 @@ export function useFolderWrites({
   const upload = async (
     picked: PickedFile[],
     files: (File | null)[],
-    opts: { skippedGit?: boolean; readErrors?: string[]; alreadyBusy?: boolean } = {},
+    opts: { skippedGit?: boolean; truncated?: boolean; readErrors?: string[]; alreadyBusy?: boolean } = {},
   ) => {
-    if (busy && !opts.alreadyBusy) return;
+    if (!mounted.current || (busy && !opts.alreadyBusy)) return;
+    const targetLoc = `${convId}\0${root}\0${dir}`;
+    const onSameFolder = () => mounted.current && location.current === targetLoc;
     if (!writable) {
-      setErrors(readOnly ? [readOnly] : []);
-      if (opts.alreadyBusy) {
+      if (onSameFolder()) setErrors(readOnly ? [readOnly] : []);
+      if (opts.alreadyBusy && mounted.current) {
         setBusy(false);
-        setStatus('');
+        if (onSameFolder()) setStatus('');
       }
       return;
     }
@@ -490,13 +507,16 @@ export function useFolderWrites({
       return true;
     });
     const said = [...(opts.readErrors ?? []).map((p) => t.filesEdit.folderReadFailed(p)), ...problems.map((r) => refusalText(t, r))];
+    if (opts.truncated && !problems.some((r) => r.why === 'tooMany')) {
+      said.push(t.filesEdit.refusedTooMany(FILE_EDIT_LIMITS.maxUploadFiles));
+    }
     const replace = plan.replaces.length > 0 && confirm(t.filesEdit.replaceConfirm(plan.replaces));
     const send = plan.send.filter((s) => !s.replace || replace);
-    setErrors(said);
+    if (onSameFolder()) setErrors(said);
     if (!send.length) {
-      if (opts.alreadyBusy) {
+      if (opts.alreadyBusy && mounted.current) {
         setBusy(false);
-        setStatus('');
+        if (onSameFolder()) setStatus('');
       }
       return;
     }
@@ -506,7 +526,8 @@ export function useFolderWrites({
     let replaceNested: boolean | undefined;
     try {
       for (const [n, item] of send.entries()) {
-        setStatus(t.filesEdit.uploading(n + 1, send.length, item.path));
+        if (!mounted.current) break;
+        if (onSameFolder()) setStatus(t.filesEdit.uploading(n + 1, send.length, item.path));
         try {
           if (item.emptyFolder) {
             await api.createFolder(convId, { root, dir, path: item.path });
@@ -516,11 +537,13 @@ export function useFolderWrites({
           const file = files[item.index];
           if (!file) throw new Error(t.filesEdit.folderReadFailed(item.path));
           const data = await toBase64(file);
+          if (!mounted.current) break;
           const request = { root, dir, ...(item.subdir ? { subdir: item.subdir } : {}), name: item.name, data };
           const forceReplace = item.replace || (Boolean(item.subdir) && replaceNested === true);
           try {
             await api.uploadFile(convId, { ...request, replace: forceReplace });
           } catch (err) {
+            if (!mounted.current) break;
             // A file of that name the list did not show (inside an existing folder, another letter case, or new since).
             if (!(err instanceof ApiError && err.code === FILE_EXISTS) || forceReplace) throw err;
             if (item.subdir) {
@@ -538,16 +561,18 @@ export function useFolderWrites({
           doneFiles++;
         } catch (err) {
           said.push(`${item.path}: ${(err as Error).message}`);
-          setErrors([...said]);
+          if (onSameFolder()) setErrors([...said]);
           // A run writes in the folder: the others would be refused too.
           if (err instanceof ApiError && err.code === FOLDER_BUSY) break;
         }
       }
     } finally {
-      setBusy(false);
-      const total = doneFiles + doneFolders;
-      setStatus(total ? t.filesEdit.uploaded(doneFiles, doneFolders, Boolean(opts.skippedGit)) : '');
-      if (total) onWritten();
+      if (mounted.current) {
+        setBusy(false);
+        const total = doneFiles + doneFolders;
+        if (onSameFolder()) setStatus(total ? t.filesEdit.uploaded(doneFiles, doneFolders, Boolean(opts.skippedGit)) : '');
+        if (total) onWritten();
+      }
     }
   };
 
@@ -625,7 +650,7 @@ export function useFolderWrites({
         return;
       }
       // Capture entries synchronously: DataTransfer items are cleared once the drop handler returns.
-      const rawItems = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
+      const rawItems = [...(e.dataTransfer.items ?? [])].filter((i) => i.kind === 'file');
       if (!rawItems.length) {
         const dropped = [...e.dataTransfer.files];
         void upload(
@@ -646,15 +671,22 @@ export function useFolderWrites({
         );
         return;
       }
+      const dropLoc = `${convId}\0${root}\0${dir}`;
       setBusy(true);
       setErrors([]);
       setStatus(t.filesEdit.readingFolder);
       void readDroppedUploads(captured).then(
-        ({ picked, files, skippedGit, readErrors }) => upload(picked, files, { skippedGit, readErrors, alreadyBusy: true }),
+        ({ picked, files, skippedGit, truncated, readErrors }) => {
+          if (!mounted.current) return;
+          return upload(picked, files, { skippedGit, truncated, readErrors, alreadyBusy: true });
+        },
         () => {
+          if (!mounted.current) return;
           setBusy(false);
-          setStatus('');
-          setErrors([t.filesEdit.folderReadFailed(folderName)]);
+          if (location.current === dropLoc) {
+            setStatus('');
+            setErrors([t.filesEdit.folderReadFailed(folderName)]);
+          }
         },
       );
     },

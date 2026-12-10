@@ -90,10 +90,12 @@ function protectedTargets(): string[] {
   ].map(realPath);
 }
 
-/** Whether `path` (a real path) is one of `dirs` or inside one. */
+/** Whether `path` (a real path) is one of `dirs` or inside one (case-insensitive on macOS and Windows). */
 function insideAny(path: string, dirs: string[]): boolean {
+  const fold = process.platform === 'darwin' || process.platform === 'win32';
+  const target = fold ? path.toLowerCase() : path;
   return dirs.some((dir) => {
-    const rel = relative(dir, path);
+    const rel = relative(fold ? dir.toLowerCase() : dir, target);
     return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
   });
 }

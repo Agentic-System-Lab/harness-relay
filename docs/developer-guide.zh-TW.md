@@ -148,7 +148,7 @@ src/
     tools.ts               工具庫：MCP 伺服器（機密值放在 keyring；HTTP 伺服器自己的登入跟著它保存）、skill（SKILL.md 的 front matter）、記憶；每位成員拿到哪些
     previewFiles.ts        應用程式預覽的檔案快照、公開資源篩選與 HTTP 回應
     files.ts               瀏覽對話的檔案：可瀏覽的資料夾、列表、預覽（以及它的版本）、路徑檢查、資料夾 zip 的內容
-    fileEdit.ts            從「檔案」面板修改檔案：可以寫入的根目錄、依版本儲存文字檔、新檔案、上傳、刪除檔案或資料夾；一次寫入且不跟隨連結
+    fileEdit.ts            從「檔案」面板修改檔案：可以寫入的根目錄、依版本儲存文字檔、新檔案、上傳檔案與資料夾（含建立子資料夾）、刪除檔案或資料夾；一次寫入且不跟隨連結
     zip.ts                 邊送邊寫的 ZIP 檔（deflate、data descriptor、UTF-8 檔名）
     folderPicker.ts        工作目錄輸入框用的系統選擇資料夾視窗（AppleScript、zenity／kdialog、Windows Forms）：用哪一個、它的指令、它的回答
     native.ts              各 CLI 自己載入的內容（它的 skill、MCP 伺服器與它們的工具、內建工具、hook、subagent、plugin、指示與記憶檔），不送 prompt 查詢（Cursor 的，以及 Antigravity 的 MCP 伺服器與指示檔、Copilot 的 hook 與自訂 agent、Muse Code 的 MCP 伺服器與 hook，從它們會讀的檔案取得），以及 Harness Relay 執行時不載入哪些
@@ -184,7 +184,7 @@ src/
     groups.ts              側邊欄「整理群組」對話框：勾選或不勾首席 agent 的建議，以及套用時送出什麼
     taskGroups.ts          頁面上的專案：進出專案的移動要提醒什麼（taskMove）、看板的欄與各線
     files.ts               檔案瀏覽的純邏輯：路徑導覽列、篩選、程式語言、行數、資料夾 zip 的選擇
-    fileEdit.ts            「檔案」面板編輯與上傳的純邏輯：何時提供編輯、文字框裡的內容、儲存快捷鍵、選取或拖放的檔案會送出哪些
+    fileEdit.ts            「檔案」面板編輯與上傳的純邏輯：何時提供編輯、文字框裡的內容、儲存快捷鍵、選取或拖放的檔案與資料夾會送出哪些
     attachments.ts         附加資料夾：選取或拖放的資料夾有哪些檔案（不含 .git、node_modules 與系統的檔案），以及哪些在一則訊息的上限內
     autoConfirm.ts         新對話與新自動任務怎麼開始：直接回答，或照這個瀏覽器上一次的新對話等待確認
     cwds.ts                工作目錄輸入框的純邏輯：使用中的工作目錄有哪些符合輸入的內容（`~` 代表家目錄，`/` 與 `\` 視為相同）、清單如何回應按鍵與箭頭按鈕，以及它的標籤（每個資料夾只加一次、Enter 與 Backspace、選擇資料夾視窗開在哪裡）

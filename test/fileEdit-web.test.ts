@@ -155,15 +155,35 @@ describe('uploadPlan', () => {
       { name: 'c.txt', why: 'tooMany' },
     ]);
   });
+
+  it('does not let refused items block later valid paths as duplicates', () => {
+    const limits = { ...FILE_EDIT_LIMITS, maxUploadBytes: 10, maxUploadDepth: 2 };
+    const plan = uploadPlan(
+      [
+        { name: 'site', size: 100 },
+        { name: 'index.html', subdir: 'site', size: 5 },
+        { name: 'x.txt', subdir: 'deep/a/b', size: 5 },
+        { name: 'deep', size: 5 },
+      ],
+      [],
+      limits,
+    );
+    expect(plan.send.map((s) => s.path)).toEqual(['site/index.html', 'deep']);
+    expect(plan.refused).toEqual([
+      { name: 'site', why: 'size' },
+      { name: 'deep/a/b/x.txt', why: 'tooDeep' },
+    ]);
+  });
 });
 
 describe('pickedFromFolderUpload', () => {
-  it('keeps relative folder structure, skips nested .git folders, and keeps top-level .git for refusal', () => {
+  it('keeps relative folder structure, skips nested .git folders, and keeps top-level .git (including format chars) for refusal', () => {
     const res = pickedFromFolderUpload([
       pickedFile('site/index.html', '<h1>Hi</h1>'),
       pickedFile('site/css/style.css', 'body{}'),
       pickedFile('site/.git/HEAD', 'ref: refs/heads/main'),
       pickedFile('site/sub/.GIT./config', '[core]'),
+      pickedFile('site/.git\u200c/config', '[core]'),
     ]);
     expect(res.skippedGit).toBe(true);
     expect(res.picked).toEqual([
@@ -172,9 +192,12 @@ describe('pickedFromFolderUpload', () => {
     ]);
     expect(res.files).toHaveLength(2);
 
-    const topGit = pickedFromFolderUpload([pickedFile('.git/HEAD', 'ref')]);
-    expect(topGit.skippedGit).toBe(false);
-    expect(topGit.picked).toEqual([{ name: 'HEAD', subdir: '.git', size: 3 }]);
+    for (const rootName of ['.git', '.git\u200c']) {
+      const topGit = pickedFromFolderUpload([pickedFile(`${rootName}/HEAD`, 'ref')]);
+      expect(topGit.skippedGit).toBe(false);
+      expect(topGit.picked).toEqual([{ name: 'HEAD', subdir: rootName, size: 3 }]);
+      expect(uploadPlan(topGit.picked, []).refused).toEqual([{ name: `${rootName}/HEAD`, why: 'name', problem: 'git' }]);
+    }
 
     const loose = pickedFromFolderUpload([new File(['hi'], 'loose.txt')]);
     expect(loose.picked).toEqual([{ name: 'loose.txt', size: 2 }]);
@@ -214,16 +237,39 @@ describe('readDroppedUploads', () => {
     expect(result.files[6]).toBeNull();
   });
 
-  it('caps traversal at maxUploadFiles + 1 and stops past maxUploadDepth', async () => {
+  it('caps traversal at maxUploadFiles + 1, flags truncated even if earlier items are refused, and stops past maxUploadDepth', async () => {
     const many = dirEntry(
       'big',
-      Array.from({ length: 10 }, (_, i) => fileEntry(`f${i}.txt`, 'x')),
+      Array.from({ length: 10 }, (_, i) => fileEntry(`f${i}.txt`, i === 0 ? 'x'.repeat(200) : 'x')),
     );
-    const limited = await readDroppedUploads([{ entry: many, file: null }], { ...FILE_EDIT_LIMITS, maxUploadFiles: 3 });
+    const limits = { ...FILE_EDIT_LIMITS, maxUploadFiles: 3, maxUploadBytes: 100 };
+    const limited = await readDroppedUploads([{ entry: many, file: null }], limits);
     expect(limited.picked).toHaveLength(4);
-    const plan = uploadPlan(limited.picked, [], { ...FILE_EDIT_LIMITS, maxUploadFiles: 3 });
+    expect(limited.truncated).toBe(true);
+    // First item is oversized, so uploadPlan accepts the other 3 without seeing a 4th valid item; `truncated` still flags tooMany.
+    const plan = uploadPlan(limited.picked, [], limits);
     expect(plan.send).toHaveLength(3);
-    expect(plan.refused).toEqual([{ name: 'big/f3.txt', why: 'tooMany' }]);
+    expect(plan.refused).toEqual([{ name: 'big/f0.txt', why: 'size' }]);
+
+    // Dropping a folder containing only `.git` creates the empty folder and marks `skippedGit`.
+    const onlyGit = await readDroppedUploads([{ entry: dirEntry('repo', [dirEntry('.git', [fileEntry('HEAD')])]), file: null }]);
+    expect(onlyGit.skippedGit).toBe(true);
+    expect(onlyGit.truncated).toBe(false);
+    expect(onlyGit.picked).toEqual([{ name: 'repo', size: 0, emptyFolder: true }]);
+
+    // A `.git` file (worktree/submodule pointer) inside a dropped folder is also skipped cleanly, and top-level `.git\u200c` is refused.
+    const worktreeDir = await readDroppedUploads([
+      { entry: dirEntry('wt', [fileEntry('.git', 'gitdir: ../main'), fileEntry('a.txt', 'a')]), file: null },
+      { entry: dirEntry('.git\u200c', [fileEntry('HEAD')]), file: null },
+      { entry: dirEntry(' .git', [fileEntry('a.txt', 'ok')]), file: null },
+    ]);
+    expect(worktreeDir.skippedGit).toBe(true);
+    expect(worktreeDir.picked).toEqual([
+      { name: 'a.txt', subdir: 'wt', size: 1 },
+      { name: '.git\u200c', size: 0, emptyFolder: true },
+      { name: 'a.txt', subdir: ' .git', size: 2 },
+    ]);
+    expect(uploadPlan(worktreeDir.picked, []).refused).toEqual([{ name: '.git\u200c', why: 'name', problem: 'git' }]);
 
     const deep = dirEntry('a', [dirEntry('b', [dirEntry('c', [fileEntry('x.txt')])])]);
     const deepRes = await readDroppedUploads([{ entry: deep, file: null }], { ...FILE_EDIT_LIMITS, maxUploadDepth: 2 });

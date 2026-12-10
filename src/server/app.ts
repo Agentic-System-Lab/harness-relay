@@ -3606,7 +3606,7 @@ export function createApp({
   });
 
   // A folder (with any missing parents under `dir`) created during a folder upload.
-  app.post('/api/conversations/:id/files/folder', async (c) => {
+  app.post('/api/conversations/:id/files/folder', writeLimit(64 * 1024), async (c) => {
     const b = await body<Partial<FileFolderRequest>>(c);
     return c.json(createFolder(writableRoot(c.req.param('id'), b.root), b.dir ?? '', b.path));
   });

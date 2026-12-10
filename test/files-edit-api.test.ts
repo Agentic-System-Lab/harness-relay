@@ -1,9 +1,9 @@
 /*
- * The Files panel's writes over HTTP (`PUT /api/conversations/:id/files/text`, `POST …/files/upload`
- * in src/server/app.ts): what the listing says about a root, a save and its conflict, a new file, an
- * upload and its replacement, and what they refuse: an agent's worktree, a folder where edit mode is
- * refused, a run writing in the folder (this chat's or another's), too much, a request that is not the
- * UI's.
+ * The Files panel's writes over HTTP (`PUT /api/conversations/:id/files/text`, `POST …/files/upload`,
+ * `POST …/files/folder`, `DELETE …/files` in src/server/app.ts): what the listing says about a root, a
+ * save and its conflict, a new file, an upload (including subfolders and empty folders) and its
+ * replacement, and what they refuse: an agent's worktree, a folder where edit mode is refused, a run
+ * writing in the folder (this chat's or another's), too much, a request that is not the UI's.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -368,11 +368,23 @@ describe('uploading files', () => {
     expect(again.status).toBe(200);
     expect(await again.json()).toEqual({ path: 'notes/site/empty', created: false });
 
-    // Refusals: existing file in the way, bad path, wrong host/origin/content-type, busy folder.
+    // Refusals: existing file in the way, bad path, oversized body (413), wrong host/origin/content-type, worktree/read-only root, busy folder.
     expect((await mkdir(conv, { dir: '', path: 'queue.csv' })).status).toBe(409);
     expect((await mkdir(conv, { dir: '', path: 'a/.git' })).status).toBe(400);
+    expect((await mkdir(conv, { dir: '', path: 'x'.repeat(70 * 1024) })).status).toBe(413);
     expect((await mkdir(conv, { dir: '', path: 'x' }, { host: 'evil.example' })).status).toBe(403);
+    expect((await mkdir(conv, { dir: '', path: 'x' }, { origin: 'https://evil.example' })).status).toBe(403);
     expect((await mkdir(conv, { dir: '', path: 'x' }, { 'content-type': 'text/plain' })).status).toBe(415);
+
+    const live = store.get(conv.id)!;
+    const agentId = live.agents[0]!.id;
+    const wt = join(root, `wt-folder-${n}`);
+    mkdirSync(wt);
+    live.worktrees[agentId] = [{ root: project, path: wt, branch: 'relay/x', base: 'b', needsReset: false }];
+    expect((await mkdir(conv, { root: agentId, dir: '', path: 'sub' })).status).toBe(403);
+    expect((await upload(conv, { root: agentId, dir: '', subdir: 'sub', name: 'a.txt', data: 'eA==' })).status).toBe(403);
+    const top = await createConversation({ permission: 'read-only' }, root);
+    expect((await mkdir(top, { dir: '', path: 'new-dir' })).status).toBe(403);
 
     const writer = await createConversation();
     expect((await send('POST', `/api/conversations/${writer.id}/messages`, { text: 'go' })).status).toBe(202);

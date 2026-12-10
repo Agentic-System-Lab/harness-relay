@@ -148,7 +148,7 @@ src/
     tools.ts               the tool library: MCP servers (secrets in the keyring; an HTTP server's own sign-in kept with it), skills (SKILL.md front matter), memory; what each agent gets
     previewFiles.ts        bounded app snapshots, public asset filtering and static HTTP responses
     files.ts               browsing a conversation's files: roots, listing, preview (and its version), path checks, what a folder's ZIP holds
-    fileEdit.ts            changing files from the Files panel: the roots it writes in, a text file saved over its version, a new file, an upload, deleting a file or a folder; written at once without following links
+    fileEdit.ts            changing files from the Files panel: the roots it writes in, a text file saved over its version, a new file, uploading files and folders (with subfolder creation), deleting a file or a folder; written at once without following links
     zip.ts                 a ZIP file written as it is sent (deflate, data descriptors, UTF-8 names)
     folderPicker.ts        the system's own folder dialog for the working directory box (AppleScript, zenity / kdialog, Windows Forms): which one, its command, its answer
     native.ts              what each CLI loads by itself (its skills, MCP servers and their tools, built-in tools, hooks, subagents, plugins, instruction and memory files), asked without a prompt (Cursor's read from the files it reads, as are Antigravity's MCP servers and instruction files, Copilot's hooks and custom agents, and Muse Code's MCP servers and hooks), and what Harness Relay's runs leave out of it
@@ -184,7 +184,7 @@ src/
     groups.ts              the sidebar's "Organize groups" dialog: the lead agent's suggestions ticked or not, and what applying them sends
     taskGroups.ts          projects in the page: what a move into or out of one warns about (taskMove), the board's columns and threads
     files.ts               the file browser's pure logic: breadcrumb, filter, code language, line count, a folder's ZIP choice
-    fileEdit.ts            the Files panel's editing and uploading: when it offers to edit, what a text box holds, the save key, what a pick or drop of files sends
+    fileEdit.ts            the Files panel's editing and uploading: when it offers to edit, what a text box holds, the save key, what a pick or drop of files and folders sends
     attachments.ts         attaching folders: what a picked or dropped folder holds (without .git, node_modules and the system's files), and what fits a message's limits
     autoConfirm.ts         how New chat and New automation start: right away, or waiting for confirmation, as the browser's last new chat did
     cwds.ts                the working directories box's pure logic: which working directories in use match what is typed (`~` as the home folder, `/` and `\` alike), how its list answers the keys and its arrow button, and its chips (adding each folder once, Enter and Backspace, where the folder dialog opens)

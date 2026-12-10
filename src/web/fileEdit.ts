@@ -30,14 +30,13 @@ export function isSaveKey(e: { key: string; ctrlKey: boolean; metaKey: boolean; 
 
 /**
  * Whether a name is git's own folder (`.git` in any letter case, without trailing dots/spaces or
- * Unicode format characters).
+ * Unicode format characters — matching `fileNameProblem()` and server `isGit()`).
  */
 export const isGitSegment = (name: string): boolean =>
   name
     .replace(/\p{Cf}/gu, '')
-    .trim()
-    .replace(/[\s.]+$/u, '')
-    .toLowerCase() === '.git';
+    .toLowerCase()
+    .replace(/[. ]+$/, '') === '.git';
 
 /**
  * A file or empty folder picked or dropped, as the plan needs it.
@@ -135,10 +134,10 @@ export function uploadPlan(
         replace,
         ...(f.emptyFolder ? { emptyFolder: true } : {}),
       });
+      if (f.emptyFolder) seenDirs.add(key);
+      else seenFiles.add(key);
+      for (const d of dirKeys) seenDirs.add(d);
     }
-    if (f.emptyFolder) seenDirs.add(key);
-    else seenFiles.add(key);
-    for (const d of dirKeys) seenDirs.add(d);
   });
   return { send, replaces: send.filter((s) => s.replace).map((s) => s.path), refused };
 }
@@ -193,16 +192,21 @@ export async function readDroppedUploads(
   picked: PickedFile[];
   files: (File | null)[];
   skippedGit: boolean;
+  truncated: boolean;
   readErrors: string[];
 }> {
   const picked: PickedFile[] = [];
   const files: (File | null)[] = [];
   const readErrors: string[] = [];
   let skippedGit = false;
+  let truncated = false;
   const cap = limits.maxUploadFiles + 1;
 
   const push = (item: PickedFile, file: File | null) => {
-    if (picked.length >= cap) return;
+    if (picked.length >= cap) {
+      truncated = true;
+      return;
+    }
     picked.push(item);
     files.push(file);
   };
@@ -214,7 +218,10 @@ export async function readDroppedUploads(
     });
 
   const walkDir = async (dir: DroppedEntry, pathParts: string[]): Promise<void> => {
-    if (picked.length >= cap) return;
+    if (picked.length >= cap) {
+      truncated = true;
+      return;
+    }
     if (pathParts.length > limits.maxUploadDepth) {
       push(
         {
@@ -245,13 +252,14 @@ export async function readDroppedUploads(
     }
     let hasContent = false;
     for (const child of children) {
-      if (picked.length >= cap) {
-        hasContent = true;
-        break;
-      }
       if (isGitSegment(child.name)) {
         skippedGit = true;
         continue;
+      }
+      if (picked.length >= cap) {
+        truncated = true;
+        hasContent = true;
+        break;
       }
       hasContent = true;
       if (child.isDirectory) {
@@ -279,7 +287,10 @@ export async function readDroppedUploads(
   };
 
   for (const item of items) {
-    if (picked.length >= cap) break;
+    if (picked.length >= cap) {
+      truncated = true;
+      break;
+    }
     if (item.entry?.isDirectory) {
       if (isGitSegment(item.entry.name)) {
         // Let uploadPlan refuse a top-level `.git` folder by name rather than walking into it.
@@ -298,7 +309,7 @@ export async function readDroppedUploads(
       }
     }
   }
-  return { picked, files, skippedGit, readErrors };
+  return { picked, files, skippedGit, truncated, readErrors };
 }
 
 /** Why a new file's name cannot be used here, as `uploadPlan` would say: a problem with it, or a file or folder of that name. */

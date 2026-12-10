@@ -1971,11 +1971,10 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: 'More', exact: true }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
     const panel = page.getByRole('dialog', { name: 'Files' });
-    // The list offers a new file and uploads (a file picker on a phone).
+    // The list offers a new file and uploads (Files… / Folder… on Chrome for Android 132+ with 44px touch targets).
     await expect(panel.getByRole('button', { name: 'New file' })).toBeVisible();
-    await expect(panel.getByRole('button', { name: 'Upload files' })).toBeVisible();
-    // On Chrome for Android 132+, the upload button offers Files… and Folder… with 44px touch targets.
     const uploadBtn = panel.getByRole('button', { name: en.filesEdit.uploadFilesOrFolder });
+    await expect(uploadBtn).toBeVisible();
     await uploadBtn.tap();
     const uploadMenu = panel.getByRole('menu', { name: en.filesEdit.uploadFilesOrFolder });
     await expect(uploadMenu).toBeInViewport({ ratio: 1 });

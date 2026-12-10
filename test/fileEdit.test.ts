@@ -261,8 +261,20 @@ describe('uploading a file', () => {
     expect(uploadFile(project, 'notes', 'style.css', base64('h1 {}\n'), true, 'site/css').size).toBe(6);
     expect(readFileSync(join(project, 'notes', 'site', 'css', 'style.css'), 'utf8')).toBe('h1 {}\n');
 
-    // Invalid subdir formats, reserved names, `.git` and nesting past maxUploadDepth are refused before creating anything.
-    for (const bad of ['/site', 'site/', 'site//css', 'site\\css', '..', 'site/..', 'site/.git', 'site/.GIT.', 'site/CON', 'a\0b']) {
+    // Invalid subdir formats, reserved names, `.git` (including format chars) and nesting past maxUploadDepth are refused before creating anything.
+    for (const bad of [
+      '/site',
+      'site/',
+      'site//css',
+      'site\\css',
+      '..',
+      'site/..',
+      'site/.git',
+      'site/.GIT.',
+      'site/.git\u200c',
+      'site/CON',
+      'a\0b',
+    ]) {
       expect(refusal(() => uploadFile(project, '', 'x.txt', base64('x'), false, bad)).status, bad).toBe(400);
     }
     expect(refusal(() => uploadFile(project, '', 'x.txt', base64('x'), false, 123)).status).toBe(400);
@@ -293,10 +305,28 @@ describe('uploading a file', () => {
     expect(readdirSync(outside)).toEqual([]);
     expect(refusal(() => uploadFile(project, 'missing', 'a.txt', base64('x'), false, 'site')).status).toBe(404);
 
-    // Protected target inside subdir creates nothing.
+    // Protected target inside subdir creates nothing (including case variants on case-insensitive disks, and when finalFile itself is protected).
     mkdirSync(join(holder, 'data'), { recursive: true });
     expect(refusal(() => uploadFile(holder, '', 'x.txt', base64('x'), false, 'data/new-sub')).status).toBe(403);
     expect(existsSync(join(holder, 'data', 'new-sub'))).toBe(false);
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      expect(refusal(() => uploadFile(holder, '', 'x.txt', base64('x'), false, 'DATA/new-sub')).status).toBe(403);
+      expect(existsSync(join(holder, 'data', 'new-sub'))).toBe(false);
+    }
+    // Missing intermediate folder whose final file lands on a protected path (even uncreated, and in another letter case on macOS/Windows) creates no folder at all.
+    const uncreatedHolder = join(project, 'nested-holder');
+    const prevKeyFile = process.env.RELAY_SECRETS_KEY_FILE;
+    process.env.RELAY_SECRETS_KEY_FILE = join(uncreatedHolder, 'secrets.key');
+    try {
+      expect(refusal(() => uploadFile(project, '', 'secrets.key', base64('x'), false, 'nested-holder')).status).toBe(403);
+      if (process.platform === 'darwin' || process.platform === 'win32') {
+        expect(refusal(() => uploadFile(project, '', 'SECRETS.KEY', base64('x'), false, 'NESTED-HOLDER')).status).toBe(403);
+      }
+      expect(existsSync(uncreatedHolder)).toBe(false);
+    } finally {
+      if (prevKeyFile === undefined) delete process.env.RELAY_SECRETS_KEY_FILE;
+      else process.env.RELAY_SECRETS_KEY_FILE = prevKeyFile;
+    }
   });
 });
 
@@ -309,10 +339,13 @@ describe('creating a folder', () => {
     expect(statSync(join(project, 'top-empty')).isDirectory()).toBe(true);
   });
 
-  it('refuses invalid paths, missing dir, existing files, withheld files, symlinks and protected targets', () => {
-    for (const bad of ['', '/', 'a/', '/a', 'a//b', 'a\\b', '.git', 'a/.git', 'a/CON', '..']) {
+  it('refuses invalid paths, depth past maxUploadDepth, missing dir, existing files, withheld files, symlinks and protected targets', () => {
+    for (const bad of ['', '/', 'a/', '/a', 'a//b', 'a\\b', '.git', '.git\u200c', 'a/.git', 'a/CON', '..']) {
       expect(refusal(() => createFolder(project, '', bad)).status, bad).toBe(400);
     }
+    const tooDeep = Array.from({ length: FILE_EDIT_LIMITS.maxUploadDepth + 1 }, (_, i) => `d${i}`).join('/');
+    expect(refusal(() => createFolder(project, '', tooDeep)).status).toBe(400);
+    expect(existsSync(join(project, 'd0'))).toBe(false);
     expect(refusal(() => createFolder(project, 'missing', 'sub')).status).toBe(404);
     expect(refusal(() => createFolder(project, '', 'queue.csv')).status).toBe(409);
     expect(refusal(() => createFolder(project, '', 'queue.csv/sub')).status).toBe(409);
@@ -327,6 +360,9 @@ describe('creating a folder', () => {
     expect(readdirSync(outside)).toEqual([]);
     mkdirSync(join(holder, 'data'), { recursive: true });
     expect(refusal(() => createFolder(holder, '', 'data/sub')).status).toBe(403);
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      expect(refusal(() => createFolder(holder, '', 'DATA/sub')).status).toBe(403);
+    }
     expect(existsSync(join(holder, 'data', 'sub'))).toBe(false);
   });
 });
@@ -526,6 +562,7 @@ describe('file names', () => {
     expect(fileNameProblem('a\udc00')).toBe('control');
     expect(fileNameProblem('.Git')).toBe('git');
     expect(fileNameProblem('.git. ')).toBe('git');
+    expect(fileNameProblem('.git\u200c')).toBe('git');
     expect(fileNameProblem('LPT1.log')).toBe('reserved');
     expect(fileNameProblem('a|b')).toBe('reserved');
     expect(fileNameProblem('end.')).toBe('reserved');
