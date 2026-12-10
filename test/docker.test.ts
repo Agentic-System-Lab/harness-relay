@@ -496,7 +496,7 @@ describe('the Docker workflow', () => {
     const sysctlAt = workflow.indexOf('sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0');
     expect(workflow).toContain('sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay');
     expect(workflow).toContain('sudo apparmor_parser -r /etc/apparmor.d/harness-relay');
-    expect(workflow).toContain('echo "RELAY_APPARMOR=harness-relay" >> "$GITHUB_ENV"');
+    expect(workflow).toContain('echo "RELAY_APPARMOR=$1" >> "$GITHUB_ENV"');
     // Harness Relay's own sandbox, not bwrap alone: its nested namespace is what Ubuntu refuses.
     expect(workflow).toContain('npx tsx scripts/sandbox-check.ts --only available');
     expect(profileAt).toBeGreaterThan(-1);

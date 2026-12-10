@@ -55,42 +55,53 @@ jobs:
         run: RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build
 
       # Harness Relay's own sandbox in the container, with compose.yaml's options. Ubuntu 23.10 and
-      # later (the runner's 24.04) keep unconfined programs from making user namespaces as they would;
-      # docs/docker.md tells such a machine's owner to load the container's own AppArmor profile
-      # (docker/harness-relay.apparmor), which is tried before the restriction is lifted.
+      # later keep unconfined programs from making user namespaces as they would, and newer ones confine
+      # /usr/bin/bwrap with a profile of their own, which a container's /usr/bin/bwrap runs under too.
+      # Each way docs/docker.md gives is tried in turn, the machine changed least first; the summary
+      # says which one let the sandbox start.
       - name: Let the sandbox run in containers (Ubuntu's AppArmor)
         run: |
-          # As compose.yaml runs it, with the AppArmor profile given (its RELAY_APPARMOR); says the
-          # profile a command in it runs under, then starts Harness Relay's own sandbox there. Not bwrap
-          # alone: with Ubuntu's restriction on, bwrap's first namespace can work while the one the
-          # sandbox makes inside it is refused (apply-seccomp: nested userns is capability-restricted).
+          # As compose.yaml runs it, with the AppArmor profile given (its RELAY_APPARMOR): the profile a
+          # command in it runs under, and one bwrap starts; then Harness Relay's own sandbox, not bwrap
+          # alone, as the namespace that sandbox makes inside bwrap's is what a profile can refuse.
           probe() {
+            echo "--- apparmor=$1"
             docker run --rm --security-opt seccomp=unconfined --security-opt "apparmor=$1" \
               --security-opt systempaths=unconfined --security-opt no-new-privileges=true \
-              --entrypoint sh harness-relay:check -c \
-              'echo "AppArmor: $(cat /proc/self/attr/current 2>/dev/null)"; npx tsx scripts/sandbox-check.ts --only available'
+              --entrypoint sh harness-relay:check -c '
+                echo "a command: $(cat /proc/self/attr/current 2>/dev/null)"
+                echo "under bwrap: $(bwrap --ro-bind / / --unshare-all --proc /proc --dev /dev cat /proc/self/attr/current 2>&1)"
+                npx tsx scripts/sandbox-check.ts --only available'
+          }
+          works() {
+            echo "RELAY_APPARMOR=$1" >> "$GITHUB_ENV"
+            echo "Harness Relay's sandbox starts in the container $2 (apparmor=$1)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
           }
           restricted=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo none)
           echo "kernel.apparmor_restrict_unprivileged_userns: $restricted"
-          if probe unconfined; then
-            echo "Harness Relay's sandbox starts in the container as compose.yaml has it" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
+          echo "Profiles on the runner for bwrap or user namespaces:"
+          sudo aa-status 2>/dev/null | grep -iE 'bwrap|userns' || echo "(none)"
+          grep -lsE '/usr/bin/bwrap|userns' /etc/apparmor.d/* || true
+          if probe unconfined; then works unconfined "as compose.yaml has it"; fi
+          if [ "$restricted" = none ]; then
+            echo "::error::Harness Relay's sandbox does not start in the container"
+            exit 1
           fi
-          if [ "$restricted" = 1 ]; then
-            # What docs/docker.md says to do on Ubuntu 23.10 and later.
-            sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
-            sudo apparmor_parser -r /etc/apparmor.d/harness-relay
-            if probe harness-relay; then
-              echo "RELAY_APPARMOR=harness-relay" >> "$GITHUB_ENV"
-              echo "Harness Relay's sandbox starts in the container with its AppArmor profile (docker/harness-relay.apparmor, RELAY_APPARMOR=harness-relay)" | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-            if probe unconfined; then
-              echo "Harness Relay's sandbox starts in the container only with kernel.apparmor_restrict_unprivileged_userns=0, not with docker/harness-relay.apparmor" | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          fi
+          # What docs/docker.md says to do on Ubuntu 23.10 and later.
+          sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
+          sudo apparmor_parser -r /etc/apparmor.d/harness-relay
+          if probe harness-relay; then works harness-relay "with its AppArmor profile (docker/harness-relay.apparmor)"; fi
+          # docs/sandboxing.md's profile for /usr/bin/bwrap, as Claude Code's docs name it: in place of
+          # any profile named bwrap the system has.
+          printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' \
+            'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '  include if exists <local/bwrap>' '}' |
+            sudo tee /etc/apparmor.d/bwrap > /dev/null
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          if probe unconfined; then works unconfined "with the profile for /usr/bin/bwrap that docs/sandboxing.md gives, named bwrap"; fi
+          if probe harness-relay; then works harness-relay "with its AppArmor profile and the one for /usr/bin/bwrap named bwrap"; fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if probe unconfined; then works unconfined "with the profile for /usr/bin/bwrap named bwrap and kernel.apparmor_restrict_unprivileged_userns=0"; fi
           echo "::error::Harness Relay's sandbox does not start in the container"
           exit 1
 
