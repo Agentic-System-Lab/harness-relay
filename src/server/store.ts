@@ -19,6 +19,7 @@ import type {
   ConversationSummary,
   AlertKind,
   InboxItem,
+  InboxProjectAdjustment,
   InboxReadRequest,
   InboxSummary,
   Lang,
@@ -165,7 +166,8 @@ export const INBOX_KEPT = 200;
 
 interface NotificationRow {
   id: string;
-  conversation_id: string;
+  conversation_id: string | null;
+  group_id: string | null;
   title: string;
   kind: string;
   agent: string | null;
@@ -2692,6 +2694,7 @@ export class Store {
         // (what each handled cleared), as when it is deleted; its goal is kept, for the dialog to offer.
         this.db.prepare('DELETE FROM project_attachments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM project_adjustments WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM notifications WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ?').run(id);
@@ -2820,6 +2823,11 @@ export class Store {
       last_acceptance = COALESCE(excluded.last_acceptance, last_acceptance)`,
       )
       .run(id, Date.now(), plan ? JSON.stringify(plan) : null, accepted ? JSON.stringify(accepted) : null, Number(consumeGoal));
+  }
+
+  /** The public adjustment plan of an active project (lightweight lookup without loading the full board). */
+  adjustmentPlan(id: string): ProjectAdjustmentPlan | undefined {
+    return this.getGroup(id)?.task ? this.publicAdjustments(id) : undefined;
   }
 
   private publicAdjustments(id: string): ProjectAdjustmentPlan | undefined {
@@ -3504,40 +3512,48 @@ export class Store {
   // Notification inbox (the sidebar's bell; recorded by src/server/inbox.ts) -------------------
 
   /**
-   * Keeps a notification about a conversation, unread; past `INBOX_KEPT`, the oldest go. Returns it,
-   * or undefined when the conversation is gone (deleted while its run wound down).
+   * Keeps a notification about a conversation or a project, unread; past `INBOX_KEPT`, the oldest go. Returns it,
+   * or undefined when its conversation or project is gone (or the group is no longer a project).
    */
-  addNotification(n: {
-    id: string;
-    conversationId: string;
-    kind: AlertKind;
-    agent?: string;
-    text?: string;
-    createdAt: number;
-  }): InboxItem | undefined {
-    if (this.deleted.has(n.conversationId)) return undefined;
+  addNotification(
+    n: ({ conversationId: string; groupId?: undefined } | { groupId: string; conversationId?: undefined }) & {
+      id: string;
+      kind: AlertKind;
+      agent?: string;
+      text?: string;
+      createdAt: number;
+    },
+  ): InboxItem | undefined {
+    if (n.conversationId !== undefined) {
+      if (this.deleted.has(n.conversationId)) return undefined;
+    } else if (!this.getGroup(n.groupId)?.task) {
+      return undefined;
+    }
     try {
       transaction(this.db, () => {
         this.db
-          .prepare('INSERT INTO notifications (id, conversation_id, kind, agent, text, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(n.id, n.conversationId, n.kind, nul(n.agent), nul(n.text), n.createdAt);
+          .prepare('INSERT INTO notifications (id, conversation_id, group_id, kind, agent, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(n.id, nul(n.conversationId), nul(n.groupId), n.kind, nul(n.agent), nul(n.text), n.createdAt);
         this.db
           .prepare('DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?)')
           .run(INBOX_KEPT);
       });
     } catch {
-      // Its conversation is no longer in the database.
+      // Its conversation or project is no longer in the database.
       return undefined;
     }
     return this.notifications().find((x) => x.id === n.id);
   }
 
-  /** Every notification kept, the newest first, with its conversation's title now. */
+  /** Every notification kept, the newest first, with its conversation's title or project's name now. */
   notifications(): InboxItem[] {
     const rows = this.db
       .prepare(
-        `SELECT n.id, n.conversation_id, c.title, n.kind, n.agent, n.text, n.created_at, n.read_at
-         FROM notifications n JOIN conversations c ON c.id = n.conversation_id
+        `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name) AS title, n.kind, n.agent, n.text, n.created_at, n.read_at
+         FROM notifications n
+         LEFT JOIN conversations c ON c.id = n.conversation_id
+         LEFT JOIN conversation_groups g ON g.id = n.group_id
+         WHERE c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
          ORDER BY n.created_at DESC, n.rowid DESC`,
       )
       .all() as unknown as NotificationRow[];
@@ -3545,8 +3561,9 @@ export class Store {
       .filter((r) => (ALERT_KINDS as readonly string[]).includes(r.kind))
       .map((r) => ({
         id: r.id,
-        conversationId: r.conversation_id,
-        title: this.cache.get(r.conversation_id)?.title ?? r.title,
+        ...(r.conversation_id !== null ? { conversationId: r.conversation_id } : {}),
+        ...(r.group_id !== null ? { groupId: r.group_id } : {}),
+        title: r.conversation_id !== null ? (this.cache.get(r.conversation_id)?.title ?? r.title) : r.title,
         kind: r.kind as AlertKind,
         ...(r.agent ? { agent: r.agent } : {}),
         ...(r.text ? { text: r.text } : {}),
@@ -3555,29 +3572,68 @@ export class Store {
       }));
   }
 
-  /** How many are unread, in which conversations, and the newest one's id. */
+  /** How many are unread, in which conversations and projects, and the newest one's id. */
   notificationSummary(): InboxSummary {
-    const unread = this.db
+    const unreadConv = this.db
       .prepare(
-        'SELECT conversation_id, COUNT(*) AS n FROM notifications WHERE read_at IS NULL GROUP BY conversation_id ORDER BY MAX(created_at) DESC',
+        `SELECT n.conversation_id, COUNT(*) AS n
+         FROM notifications n JOIN conversations c ON c.id = n.conversation_id
+         WHERE n.read_at IS NULL
+         GROUP BY n.conversation_id ORDER BY MAX(n.created_at) DESC`,
       )
       .all() as { conversation_id: string; n: number }[];
-    const newest = this.db.prepare('SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT 1').get() as
-      { id: string } | undefined;
+    const unreadProj = this.db
+      .prepare(
+        `SELECT n.group_id, COUNT(*) AS n
+         FROM notifications n JOIN conversation_groups g ON g.id = n.group_id
+         WHERE n.read_at IS NULL AND g.task_since IS NOT NULL
+         GROUP BY n.group_id ORDER BY MAX(n.created_at) DESC`,
+      )
+      .all() as { group_id: string; n: number }[];
+    const adjustments = this.db
+      .prepare(
+        `SELECT n.id, n.group_id, g.name AS title, n.text
+         FROM notifications n JOIN conversation_groups g ON g.id = n.group_id
+         WHERE n.read_at IS NULL AND n.kind = 'adjustments' AND g.task_since IS NOT NULL
+         ORDER BY n.created_at DESC, n.rowid DESC`,
+      )
+      .all() as { id: string; group_id: string; title: string; text: string | null }[];
+    const newest = this.db
+      .prepare(
+        `SELECT n.id FROM notifications n
+         LEFT JOIN conversations c ON c.id = n.conversation_id
+         LEFT JOIN conversation_groups g ON g.id = n.group_id
+         WHERE c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
+         ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1`,
+      )
+      .get() as { id: string } | undefined;
+    const projectAdjustments: InboxProjectAdjustment[] = adjustments.map((a) => ({
+      id: a.id,
+      groupId: a.group_id,
+      title: a.title,
+      ...(a.text ? { text: a.text } : {}),
+    }));
     return {
-      unread: unread.reduce((sum, r) => sum + r.n, 0),
-      unreadIn: unread.map((r) => r.conversation_id),
+      unread: unreadConv.reduce((sum, r) => sum + r.n, 0) + unreadProj.reduce((sum, r) => sum + r.n, 0),
+      unreadIn: unreadConv.map((r) => r.conversation_id),
+      ...(unreadProj.length ? { unreadProjects: unreadProj.map((r) => r.group_id) } : {}),
       ...(newest ? { newest: newest.id } : {}),
+      ...(projectAdjustments.length ? { projectAdjustments } : {}),
     };
   }
 
-  /** Marks notifications read (those named, those of one conversation, or all); returns how many were unread. */
+  /** Marks notifications read (those named, those of one conversation or project, or all); returns how many were unread. */
   readNotifications(which: InboxReadRequest, now = Date.now()): number {
     if ('all' in which) return Number(this.db.prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL').run(now).changes);
     if ('conversationId' in which) {
       return Number(
         this.db.prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND conversation_id = ?').run(now, which.conversationId)
           .changes,
+      );
+    }
+    if ('groupId' in which) {
+      return Number(
+        this.db.prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND group_id = ?').run(now, which.groupId).changes,
       );
     }
     return transaction(this.db, () => {

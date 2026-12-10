@@ -133,7 +133,7 @@ import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
-import { AdjustmentReviews } from './adjustmentReviews';
+import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { editPlannedThread, needsPlanOpening, planEditable, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
@@ -1523,6 +1523,8 @@ export class Orchestrator {
   onDelete?: (convId: string) => void;
   /** New suggestions to explore (waiting, or explored without asking): the push notifications. */
   onSuggestions?: (made: Suggestion[]) => void;
+  /** New project task adjustment suggestions: the push notifications. */
+  onProjectAdjustments?: (proposed: ProposedProjectAdjustments) => void;
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
@@ -1557,6 +1559,7 @@ export class Orchestrator {
       },
       create: (id, threads) => this.plannedChats(id, threads),
       open: (group, id, message) => this.openPlannedChat(group, id, message, true),
+      proposed: (proposal) => this.onProjectAdjustments?.(proposal),
     });
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),

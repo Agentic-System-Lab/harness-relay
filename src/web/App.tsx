@@ -60,7 +60,7 @@ import {
   unlockSound,
   useAlertPrefs,
 } from './alerts';
-import { EMPTY_INBOX, readOnView, sameSummary } from './inbox';
+import { EMPTY_INBOX, readOnView, readViewKey, sameSummary } from './inbox';
 import { inboxCount } from './suggestions';
 import { refreshLimits } from './limits';
 import { latestLoader, newerStatuses } from './refresh';
@@ -328,6 +328,7 @@ function RelayApp() {
     () =>
       new PageAlerts({
         viewing: () => (routeNow.current.page === 'chat' ? routeNow.current.id : undefined),
+        viewingProject: () => (routeNow.current.page === 'task' ? routeNow.current.id : undefined),
         conversation: (id) => api.getConversation(id),
         messages: () => messagesNow.current.notifications,
         suggestionMessages: () => messagesNow.current.suggestions,
@@ -441,18 +442,24 @@ function RelayApp() {
     }
   }, [loaded, conversations, route, seen]);
 
-  // The chat on screen: what the team said in it is seen, so its notifications are read (only while
+  // The chat or project on screen: what arrived there is seen, so its notifications are read (only while
   // the page is in front and its window focused; checked again with each poll, as on coming back).
   const marking = useRef<string>(undefined);
   useEffect(() => {
-    const id = readOnView(route, inbox, { visible: document.visibilityState === 'visible', focused: document.hasFocus() }, marking.current);
-    if (!id) return;
-    marking.current = id;
+    const target = readOnView(
+      route,
+      inbox,
+      { visible: document.visibilityState === 'visible', focused: document.hasFocus() },
+      marking.current,
+    );
+    if (!target) return;
+    const key = readViewKey(target);
+    marking.current = key;
     api
-      .readNotifications({ conversationId: id })
+      .readNotifications(target)
       .catch(() => undefined)
       .finally(() => {
-        marking.current = undefined;
+        if (marking.current === key) marking.current = undefined;
         refreshConversations();
       });
   }, [route, inbox, conversations, refreshConversations]);
@@ -468,9 +475,13 @@ function RelayApp() {
   // lists as the sidebar; and this browser's push subscription, kept in step with its choices.
   // A new suggestion to explore is told as a reply is (before the list, which may end a return's pause).
   const newestSuggestion = inbox.suggestions?.newest;
+  const adjustmentNoticeKey = inbox.projectAdjustments?.map((a) => a.id).join(',') ?? '';
   useEffect(() => {
     if (loaded) alerts.heardSuggestions(inboxNow.current.suggestions);
   }, [loaded, newestSuggestion, alerts]);
+  useEffect(() => {
+    if (loaded) alerts.heardProjectAdjustments(inboxNow.current.projectAdjustments);
+  }, [loaded, adjustmentNoticeKey, alerts]);
   useEffect(() => {
     if (loaded) alerts.heard(conversations, listAskedAt.current);
   }, [loaded, conversations, alerts]);
@@ -872,6 +883,7 @@ function RelayApp() {
               key={route.id}
               id={route.id}
               section={route.section}
+              adjustments={route.adjustments}
               conversations={conversations}
               seen={seen ?? {}}
               onChanged={refreshConversations}

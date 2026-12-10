@@ -735,6 +735,54 @@ describe('Store (SQLite)', () => {
     expect(new Store(reopen()).get(conv.id)!.resume).toBeUndefined();
   });
 
+  it('migrates notifications to allow project group_id targets while preserving existing conversation notifications (schema 68)', () => {
+    const store = new Store(db);
+    const conv = sampleConversation();
+    store.create(conv);
+    store.addNotification({ id: 'n-old', conversationId: conv.id, kind: 'done', agent: 'Architect', text: 'Ready', createdAt: 10 });
+    db.exec(`
+      CREATE TABLE notifications_v67 (
+        id              TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        kind            TEXT NOT NULL,
+        agent           TEXT,
+        text            TEXT,
+        created_at      INTEGER NOT NULL,
+        read_at         INTEGER
+      );
+      INSERT INTO notifications_v67 (id, conversation_id, kind, agent, text, created_at, read_at)
+        SELECT id, conversation_id, kind, agent, text, created_at, read_at FROM notifications;
+      DROP TABLE notifications;
+      ALTER TABLE notifications_v67 RENAME TO notifications;
+      CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
+      PRAGMA user_version = 67;
+    `);
+    const migrated = new Store(reopen());
+    expect(migrated.notifications()).toEqual([
+      {
+        id: 'n-old',
+        conversationId: conv.id,
+        title: conv.title,
+        kind: 'done',
+        agent: 'Architect',
+        text: 'Ready',
+        createdAt: 10,
+        read: false,
+      },
+    ]);
+    migrated.createGroup({ id: 'g-mig', name: 'Migrated project' });
+    migrated.setTaskGroup('g-mig', true, 'Keep moving');
+    expect(migrated.addNotification({ id: 'n-proj', groupId: 'g-mig', kind: 'adjustments', text: 'Add task', createdAt: 20 })).toEqual({
+      id: 'n-proj',
+      groupId: 'g-mig',
+      title: 'Migrated project',
+      kind: 'adjustments',
+      text: 'Add task',
+      createdAt: 20,
+      read: false,
+    });
+  });
+
   it('expires the approvals a crashed server left waiting, so no card offers to answer them', () => {
     const store = new Store(db);
     const conv = sampleConversation();

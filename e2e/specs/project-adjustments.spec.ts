@@ -185,3 +185,74 @@ test('an outdated board cannot replace the review another browser just requested
   await expect(suggestion).not.toBeChecked();
   expect((await relay.api<TaskBoard>(base)).threads).toHaveLength(0);
 });
+
+test('suggested project adjustments appear in notifications and For me to handle, and open the adjustments panel', async ({
+  page,
+  relay,
+}) => {
+  const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Weekly summary' } });
+  const base = `/api/groups/${group.id}/task`;
+  await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Write the weekly summary.' } });
+  await relay.api(`/api/conversations/${thread}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`${base}/cards`, { body: { title: 'Collect the notes', status: 'done' } });
+
+  // Request adjustments from the API while the user is on the home page (so the project notification arrives unread).
+  await page.goto(`${relay.base}/#/`);
+  await expect(page.locator('.app main.main')).toBeVisible();
+  await relay.api(`${base}/adjustments`, { body: { version: null, request: 'Friday addendum arrived. e2e:adjustments' } });
+  await expect.poll(async () => (await relay.api<TaskBoard>(base)).adjustmentPlan?.state, { timeout: 15_000 }).toBe('proposed');
+
+  // The bell badge shows the unread project adjustment notification; opening the inbox shows it with needs tone.
+  const bell = page.getByRole('button', { name: en.inbox.open(1) });
+  await expect(bell).toBeVisible({ timeout: 10_000 });
+  await bell.click();
+  const inbox = page.getByRole('dialog', { name: en.inbox.title });
+  await expect(inbox).toBeVisible();
+  const notice = inbox.locator('.inbox-item').filter({ hasText: 'Weekly summary' });
+  await expect(notice).toBeVisible();
+  await expect(notice).toHaveClass(/unread/);
+  await expect(notice.locator('.inbox-tone')).toHaveClass(/needs/);
+  await expect(notice).toContainText(en.notifications.alert.adjustments());
+
+  // Clicking the notification navigates to the project with adjustments expanded and marks it read.
+  await notice.click();
+  await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/adjustments$`));
+  const review = page.getByRole('region', { name: k.title });
+  await expect(review).toBeVisible();
+  await expect(page.getByRole('button', { name: en.inbox.open(0), exact: true })).toBeVisible({ timeout: 10_000 });
+
+  // Collapsing the panel and clicking the notification again while already on #/task/<id>/adjustments re-expands it.
+  await page.getByRole('button', { name: k.count(3) }).click();
+  await expect(review).toBeHidden();
+  await page.getByRole('button', { name: en.inbox.open(0), exact: true }).click();
+  await expect(inbox).toBeVisible();
+  await inbox.locator('.inbox-item').filter({ hasText: 'Weekly summary' }).click();
+  await expect(review).toBeVisible();
+
+  // On a fresh visit to the project page, the panel stays collapsed while For me to handle surfaces the suggestions.
+  await page.goto(`${relay.base}/#/task/${group.id}`);
+  await page.reload();
+  await expect(review).toBeHidden();
+  const pending = page.getByRole('region', { name: en.taskGroup.forMe });
+  await expect(pending).toBeVisible();
+  await expect(pending.locator('.group-count')).toHaveText('1');
+  await expect(pending).toContainText(k.title);
+  await expect(pending).toContainText(k.pendingSummary(3));
+
+  // No horizontal overflow at narrow phone (320px) and desktop (1280px).
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await pending.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+
+  // Clicking Review suggestions opens and focuses the adjustments panel.
+  await pending.getByRole('button', { name: k.review }).click();
+  await expect(review).toBeVisible();
+  await expect(review.getByRole('heading', { name: k.title })).toBeFocused();
+
+  // Dismissing clears it from For me to handle.
+  await review.getByRole('button', { name: k.discard }).click();
+  await expect(pending).toContainText(en.taskGroup.noneForMe);
+});

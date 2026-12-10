@@ -37,6 +37,9 @@ describe('client routes', () => {
     expect(routeFromHash('#/task/g1')).toEqual({ page: 'task', id: 'g1' });
     expect(routeFromHash('#/task/g1/board')).toEqual({ page: 'task', id: 'g1', section: 'board' });
     expect(routeFromHash('#/task/g1/threads')).toEqual({ page: 'task', id: 'g1', section: 'threads' });
+    expect(routeFromHash('#/task/g1/adjustments')).toEqual({ page: 'task', id: 'g1', adjustments: true });
+    expect(routeFromHash('#/task/a%2Fb/adjustments')).toEqual({ page: 'task', id: 'a/b', adjustments: true });
+    expect(hashFor({ page: 'task', id: 'a/b', adjustments: true })).toBe('#/task/a%2Fb/adjustments');
     expect(routeFromHash('#/task/g1/overview')).toEqual({ page: 'task', id: 'g1' });
     expect(routeFromHash('#/task/g1/nope')).toEqual({ page: 'task', id: 'g1' });
     expect(routeFromHash('#/task/g%201/board')).toEqual({ page: 'task', id: 'g 1', section: 'board' });
@@ -62,6 +65,7 @@ describe('client routes', () => {
       '#/c/abc',
       '#/c/abc/msg-1',
       '#/task/g1',
+      '#/task/g1/adjustments',
       ...PROJECT_SECTIONS.filter((s) => s !== 'overview').map((s) => `#/task/g1/${s}`),
       '#/settings',
       ...SETTINGS_SECTIONS.map((s) => `#/settings/${s}`),

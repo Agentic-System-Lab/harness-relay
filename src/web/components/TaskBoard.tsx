@@ -14,6 +14,7 @@ import {
   type TaskThread,
 } from '../../shared/types';
 import { api, projectFilesId } from '../api';
+import { OPEN_ADJUSTMENTS } from '../alerts';
 import { useI18n, useT } from '../i18n';
 import { hashFor, type ProjectSection } from '../route';
 import {
@@ -63,6 +64,8 @@ interface Props {
   seen: Record<string, number>;
   /** The section a link opened the page at (#/task/<id>/board: a reply's Board link). */
   section?: ProjectSection;
+  /** Opened from a project adjustment notification (#/task/<id>/adjustments): expand and jump to the panel. */
+  adjustments?: true;
   /** Refresh the sidebar's conversation list after an action that changes a task's status. */
   onChanged?: () => void | Promise<void>;
 }
@@ -118,7 +121,7 @@ function ProjectProgress({ cards }: { cards: TaskCard[] }) {
   );
 }
 
-export function TaskBoard({ id, conversations, seen, section, onChanged }: Props) {
+export function TaskBoard({ id, conversations, seen, section, adjustments, onChanged }: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -128,7 +131,13 @@ export function TaskBoard({ id, conversations, seen, section, onChanged }: Props
   const [files, setFiles] = useState(false);
   const [settingRoot, setSettingRoot] = useState(false);
   const [addingCard, setAddingCard] = useState(false);
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(Boolean(adjustments));
+  const [reviewJumpSeq, setReviewJumpSeq] = useState(() => (adjustments ? 1 : 0));
+  const jumpedReviewSeq = useRef(0);
+  const openAdjustments = useCallback(() => {
+    setReviewOpen(true);
+    setReviewJumpSeq((n) => n + 1);
+  }, []);
   const [editingGoalFor, setEditingGoalFor] = useState<string | null>(null);
   /** Card jumped to from a task row (list or map details): briefly highlighted and scrolled into view on the board. */
   const [jumpTarget, setJumpTarget] = useState<{ cardId: string; seq: number } | null>(null);
@@ -170,6 +179,35 @@ export function TaskBoard({ id, conversations, seen, section, onChanged }: Props
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [load]);
+
+  // Opened from a notification (#/task/<id>/adjustments, or clicking it again while already there): expand and focus.
+  const boardLoaded = useRef(false);
+  boardLoaded.current = Boolean(board);
+  useEffect(() => {
+    if (!adjustments) return;
+    openAdjustments();
+    if (boardLoaded.current) void load();
+  }, [adjustments, load, openAdjustments]);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const target = (e as CustomEvent<string>).detail;
+      if (target && target !== id) return;
+      openAdjustments();
+      void load();
+    };
+    window.addEventListener(OPEN_ADJUSTMENTS, onOpen);
+    return () => window.removeEventListener(OPEN_ADJUSTMENTS, onOpen);
+  }, [id, load, openAdjustments]);
+  const hasBoard = Boolean(board);
+  useEffect(() => {
+    if (!hasBoard || !reviewOpen || reviewJumpSeq <= jumpedReviewSeq.current) return;
+    const panel = document.getElementById(`${id}-adjustments`);
+    if (!panel || panel.hidden) return;
+    jumpedReviewSeq.current = reviewJumpSeq;
+    const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    panel.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+    panel.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
+  }, [hasBoard, reviewOpen, reviewJumpSeq, id]);
 
   // On a phone the page keeps a band of its colour at its top as it scrolls, under the menu button
   // (design 10.8), so that nothing passes beneath the button: a hairline under it once the page has
@@ -403,6 +441,8 @@ export function TaskBoard({ id, conversations, seen, section, onChanged }: Props
           )}
           <PendingProjectMessages
             heading={`${id}-pending`}
+            adjustments={board.adjustmentPlan}
+            onReviewAdjustments={openAdjustments}
             decisions={decisionThreads(threads)}
             waiting={board.waiting}
             messages={board.pendingForUser}

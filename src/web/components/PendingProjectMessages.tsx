@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
-import type { ConversationSummary, TaskMessage, TaskThread } from '../../shared/types';
+import { suggestedAdjustments } from '../../shared/notify';
+import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskThread } from '../../shared/types';
 import { useT } from '../i18n';
 import { hashFor } from '../route';
 import { offersReadNow, type TaskDecision } from '../taskGroups';
@@ -7,13 +8,16 @@ import { offersReadNow, type TaskDecision } from '../taskGroups';
 const PREVIEW = 3;
 
 /**
- * The board's For me to handle: the tasks that wait for the user's decision (an approval, a team to confirm, a
- * question, a goal held up, or a team handed back at one of Relay's limits), each linking to its chat, where
- * deciding takes it off (and a handed-back task with pending project messages can process them directly here);
- * then the messages members addressed to the user, the oldest three first, each marked as handled here.
+ * The board's For me to handle: suggested project task adjustments (when the lead proposed changes waiting for
+ * review), the tasks that wait for the user's decision (an approval, a team to confirm, a question, a goal
+ * held up, or a team handed back at one of Relay's limits), each linking to its chat, where deciding takes it
+ * off (and a handed-back task with pending project messages can process them directly here); then the messages
+ * members addressed to the user, the oldest three first, each marked as handled here.
  */
 export function PendingProjectMessages({
   heading,
+  adjustments,
+  onReviewAdjustments,
   decisions,
   waiting,
   messages,
@@ -23,6 +27,8 @@ export function PendingProjectMessages({
   onReadNow,
 }: {
   heading: string;
+  adjustments?: ProjectAdjustmentPlan;
+  onReviewAdjustments?: () => void;
   decisions: { conv: ConversationSummary; status: TaskDecision }[];
   waiting: Record<string, number>;
   messages: TaskMessage[];
@@ -38,7 +44,8 @@ export function PendingProjectMessages({
   const [all, setAll] = useState(false);
   const [saving, setSaving] = useState<string>();
   const [reading, setReading] = useState<string>();
-  const count = decisions.length + messages.length;
+  const adjustmentItems = suggestedAdjustments(adjustments);
+  const count = (adjustmentItems.length > 0 ? 1 : 0) + decisions.length + messages.length;
   return (
     <section className="project-pending" aria-labelledby={heading}>
       <div className="project-pending-head">
@@ -49,6 +56,23 @@ export function PendingProjectMessages({
       </div>
       {count > 0 && (
         <ol id={list}>
+          {adjustmentItems.length > 0 && adjustments && (
+            <li key={`adjustments-${adjustments.version}`} className="project-pending-adjustments">
+              <div className="project-pending-meta muted small">
+                <span>{k.adjustments.title}</span>
+                <time dateTime={new Date(adjustments.at).toISOString()}>{formatTime(adjustments.at)}</time>
+              </div>
+              <p className="task-message-text">{k.adjustments.pendingSummary(adjustmentItems.length)}</p>
+              <p className="muted small project-pending-items">
+                {adjustmentItems.map((item) => k.adjustments.pendingItem(k.adjustments.action[item.kind], item.title)).join(k.map.and)}
+              </p>
+              <div className="project-pending-actions">
+                <button type="button" className="ghost small-button" onClick={onReviewAdjustments}>
+                  {k.adjustments.review}
+                </button>
+              </div>
+            </li>
+          )}
           {decisions.map(({ conv, status }) => {
             const waitingCount = waiting[conv.id] ?? 0;
             const canReadNow = status === 'handback' && offersReadNow(conv, waitingCount, status);

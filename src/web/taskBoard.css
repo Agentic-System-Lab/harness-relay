@@ -207,6 +207,11 @@ a.group-board {
   overflow-wrap: anywhere;
 }
 
+.project-pending-items {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .project-pending-actions {
   justify-content: flex-end;
   font-size: 13px;

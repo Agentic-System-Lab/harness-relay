@@ -1,15 +1,26 @@
 import { randomUUID } from 'node:crypto';
-import type { Conversation, PlannedThread, ProjectAdjustmentPlan } from '../shared/types';
+import { adjustmentSnippet } from '../shared/notify';
+import type { Conversation, PlannedThread, ProjectAdjustment, ProjectAdjustmentPlan } from '../shared/types';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import type { LeadDrafts } from './leadDrafts';
 import { ADJUSTMENT_COOLDOWN, adjustmentTarget } from './projectAdjustments';
 import type { Store } from './store';
 
+/** A newly proposed batch of project task adjustments, for push notifications. */
+export interface ProposedProjectAdjustments {
+  groupId: string;
+  name: string;
+  version: string;
+  items: ProjectAdjustment[];
+}
+
 interface ProjectChats {
   unavailable(groupId: string): HttpError | undefined;
   create(groupId: string, threads: PlannedThread[]): Conversation[];
   open(groupId: string, id: string, message: string): Promise<void>;
+  /** Called once a review finishes with at least one suggested adjustment. */
+  proposed?(proposal: ProposedProjectAdjustments): void;
 }
 
 /** Planning never changes the board's work. Only apply() receives an explicit, versioned selection. */
@@ -72,6 +83,7 @@ export class AdjustmentReviews {
     this.planning.set(id, controller);
     const plan: ProjectAdjustmentPlan = { version: randomUUID(), state: 'planning', at: Date.now() };
     this.store.setAdjustments(id, plan, true);
+    this.store.readNotifications({ groupId: id });
     const mine = () => this.planning.get(id) === controller && this.store.storedAdjustments(id)?.version === plan.version;
     const timer = setTimeout(() => {
       if (mine()) {
@@ -85,8 +97,21 @@ export class AdjustmentReviews {
       .adjustments(board, request, controller.signal)
       .then((items) => {
         if (!mine()) return;
+        const group = this.store.getGroup(id);
+        if (!group?.task) return;
         const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
         this.store.setAdjustments(id, automatic && !items.length ? null : { ...plan, state: 'proposed', items, targets });
+        this.store.readNotifications({ groupId: id });
+        if (items.length) {
+          const kept = this.store.addNotification({
+            id: randomUUID(),
+            groupId: id,
+            kind: 'adjustments',
+            text: adjustmentSnippet(items),
+            createdAt: Date.now(),
+          });
+          if (kept) this.chats.proposed?.({ groupId: id, name: group.name, version: plan.version, items });
+        }
       })
       .catch((err: Error) => {
         if (mine()) this.store.setAdjustments(id, { ...plan, state: 'failed', error: err.message });
@@ -110,6 +135,7 @@ export class AdjustmentReviews {
     if (!current || current.version !== version || current.launch) throw new HttpError(409, t().projectPlanChanged);
     this.cancel(id);
     this.store.setAdjustments(id, null);
+    this.store.readNotifications({ groupId: id });
   }
 
   async apply(id: string, version: string, ids: string[]): Promise<string[]> {
@@ -136,6 +162,7 @@ export class AdjustmentReviews {
       ? { ...current, state: 'applying' as const, error: undefined }
       : this.store.reserveAdjustments(id, version, ids, additions.length ? this.chats.create(id, additions) : []);
     if (current.launch) this.store.setAdjustments(id, plan);
+    this.store.readNotifications({ groupId: id });
     const launch = plan.launch!;
     const work = Promise.resolve().then(async () => {
       try {

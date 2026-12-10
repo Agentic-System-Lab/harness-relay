@@ -1,5 +1,17 @@
-import { AlertTracker, NEEDS_KINDS, alertDetail, alertTag, alertUrl, needsOf, wanted } from '../shared/notify';
+import {
+  AlertTracker,
+  NEEDS_KINDS,
+  adjustmentSnippet,
+  alertDetail,
+  alertTag,
+  alertUrl,
+  needsOf,
+  projectAdjustmentTag,
+  projectAdjustmentUrl,
+  wanted,
+} from '../shared/notify';
 import type { AlertKind, AlertPayload, Conversation, ConversationSummary, Suggestion } from '../shared/types';
+import type { ProposedProjectAdjustments } from './adjustmentReviews';
 import { CONFIG } from './config';
 import { t, withLang } from './i18n';
 import { pushTopic, type PushService, type PushSubscriptionRecord } from './push';
@@ -53,6 +65,8 @@ export interface AlertWatcherDeps {
   now?: () => number;
   /** Live turn timeout in milliseconds (`RELAY_TURN_TIMEOUT_MIN` / Settings); defaults to `CONFIG.turnTimeoutMs`. */
   turnTimeoutMs?: () => number;
+  /** Whether a held project adjustment proposal is still waiting for the user (`flush()`). */
+  hasAdjustments?: (groupId: string, version: string) => boolean;
 }
 
 /** The key of a browser's session (none without sign-in). */
@@ -63,6 +77,9 @@ interface Held {
   payload: AlertPayload;
   kind: AlertKind;
   convId: string;
+  /** For `adjustments`: the project and proposal version checked before a held push goes out. */
+  groupId?: string;
+  version?: string;
   at: number;
 }
 
@@ -209,15 +226,49 @@ export class AlertWatcher {
     await Promise.all(sends);
   }
 
+  /**
+   * New project task adjustment suggestions (`src/server/adjustmentReviews.ts`): each subscribed browser that wants
+   * to hear when it is needed is told, held while one of its pages is in front (the page tells it then).
+   */
+  async announceProjectAdjustments(proposed: ProposedProjectAdjustments): Promise<void> {
+    if (!proposed.items.length || !this.deps.push.hasSubscriptions()) return;
+    const sends: Promise<unknown>[] = [];
+    for (const sub of this.deps.push.subscriptions()) {
+      if (!wanted('adjustments', sub.prefs)) continue;
+      const held: Held = {
+        sub,
+        payload: projectAdjustmentPayload(proposed, sub),
+        kind: 'adjustments',
+        convId: `${PROJECT_ADJUSTMENTS_TOPIC_PREFIX}${proposed.groupId}`,
+        groupId: proposed.groupId,
+        version: proposed.version,
+        at: this.now(),
+      };
+      if (this.inFront(sub.sessionId)) this.held.push(held);
+      else sends.push(this.send(held));
+    }
+    await Promise.all(sends);
+  }
+
   /** Sends what was held for browsers whose pages are no longer in front. */
   private async flush(): Promise<void> {
     const due = this.held.filter((h) => !this.inFront(h.sub.sessionId));
     if (!due.length) return;
     this.held = this.held.filter((h) => !due.includes(h));
-    // What still matters: a conversation that needed the user and no longer does is no news now.
+    // What still matters: a conversation or project that needed the user and no longer does is no news now.
     const states = new Map(this.deps.list().map((c) => [c.id, c]));
     await Promise.all(
-      due.filter((h) => !isNeeds(h.kind) || needsOf(states.get(h.convId) ?? { running: false }) === h.kind).map((h) => this.send(h)),
+      due
+        .filter((h) => {
+          if (h.kind === 'adjustments') {
+            return (
+              !this.deps.hasAdjustments ||
+              (h.groupId !== undefined && h.version !== undefined && this.deps.hasAdjustments(h.groupId, h.version))
+            );
+          }
+          return !isNeeds(h.kind) || needsOf(states.get(h.convId) ?? { running: false }) === h.kind;
+        })
+        .map((h) => this.send(h)),
     );
   }
 
@@ -253,6 +304,28 @@ export function suggestionPayload(made: readonly Suggestion[], sub: Pick<PushSub
       url: SUGGESTIONS_URL,
       silent: !sub.prefs.sound,
       kind: 'done',
+    };
+  });
+}
+
+/** The push topic prefix for a project's task adjustments: a newer proposal replaces the one before. */
+export const PROJECT_ADJUSTMENTS_TOPIC_PREFIX = 'project-adjustments-';
+
+/** The text of a notification of suggested project adjustments, in the subscriber's language. */
+export function projectAdjustmentPayload(
+  proposed: ProposedProjectAdjustments,
+  sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>,
+): AlertPayload {
+  return withLang(sub.lang, () => {
+    const line = t().alert.adjustments();
+    const detail = adjustmentSnippet(proposed.items);
+    return {
+      title: proposed.name.slice(0, 120) || 'Harness Relay',
+      body: detail ? `${line}\n${detail}` : line,
+      tag: projectAdjustmentTag(proposed.groupId),
+      url: projectAdjustmentUrl(proposed.groupId),
+      silent: !sub.prefs.sound,
+      kind: 'adjustments',
     };
   });
 }

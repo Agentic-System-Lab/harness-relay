@@ -310,4 +310,60 @@ describe('Inbox (the recorder)', () => {
     expect(inbox.check()).toEqual([]);
     expect(store.notifications()).toEqual([]);
   });
+
+  it('stores project adjustment notifications, tracks renames, marks them read by project, and drops them on demotion or deletion', () => {
+    store.createGroup({ id: 'plain', name: 'Plain' });
+    store.createGroup({ id: 'g1', name: 'Weekly summary' });
+    store.setTaskGroup('g1', true, 'Send the summary');
+
+    // Plain groups and missing groups never receive project notifications.
+    expect(store.addNotification({ id: 'bad1', groupId: 'plain', kind: 'adjustments', text: 'x', createdAt: 1 })).toBeUndefined();
+    expect(store.addNotification({ id: 'bad2', groupId: 'missing', kind: 'adjustments', text: 'x', createdAt: 2 })).toBeUndefined();
+
+    const kept = store.addNotification({
+      id: 'p1',
+      groupId: 'g1',
+      kind: 'adjustments',
+      text: 'Verify owners · Collect the notes',
+      createdAt: 10,
+    });
+    expect(kept).toEqual({
+      id: 'p1',
+      groupId: 'g1',
+      title: 'Weekly summary',
+      kind: 'adjustments',
+      text: 'Verify owners · Collect the notes',
+      createdAt: 10,
+      read: false,
+    });
+    expect(store.notificationSummary()).toEqual({
+      unread: 1,
+      unreadIn: [],
+      unreadProjects: ['g1'],
+      newest: 'p1',
+      projectAdjustments: [{ id: 'p1', groupId: 'g1', title: 'Weekly summary', text: 'Verify owners · Collect the notes' }],
+    });
+
+    // Renaming the project updates its title everywhere.
+    store.renameGroup('g1', 'Launch summary');
+    expect(store.notifications()[0]?.title).toBe('Launch summary');
+    expect(store.notificationSummary().projectAdjustments?.[0]?.title).toBe('Launch summary');
+
+    // Marking read by groupId clears unread count and projectAdjustments while keeping history.
+    expect(store.readNotifications({ groupId: 'g1' })).toBe(1);
+    expect(store.readNotifications({ groupId: 'g1' })).toBe(0);
+    expect(store.notificationSummary()).toEqual({ unread: 0, unreadIn: [], newest: 'p1' });
+    expect(store.notifications()[0]?.read).toBe(true);
+
+    // Turning a project back into a plain group removes its project notifications.
+    store.setTaskGroup('g1', false);
+    expect(store.notifications()).toEqual([]);
+
+    // Deleting a project cascades and removes its project notifications.
+    store.setTaskGroup('g1', true, 'Again');
+    store.addNotification({ id: 'p2', groupId: 'g1', kind: 'adjustments', createdAt: 20 });
+    expect(store.notifications()).toHaveLength(1);
+    store.deleteGroup('g1');
+    expect(store.notifications()).toEqual([]);
+  });
 });

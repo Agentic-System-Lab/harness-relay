@@ -1662,31 +1662,48 @@ export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
  * What a browser is alerted to (`src/shared/notify.ts`): the team's reply ended (`done`) or ended with
  * an error (`error`); an agent asks to do something its permission does not cover (`approval`), the
  * lead agent's team waits to be confirmed (`confirm`), an agent asked the user something (`answer`), a
- * tracked goal is held up and needs the user (`blocked`), or Harness Relay stopped the team at one of its
- * limits and handed the chat back to the user (`handback`, `HandBackReason`). The notification inbox keeps
+ * tracked goal is held up and needs the user (`blocked`), Harness Relay stopped the team at one of its
+ * limits and handed the chat back to the user (`handback`, `HandBackReason`), or the lead member
+ * suggested task adjustments for an ongoing project (`adjustments`). The notification inbox keeps
  * these kinds alone.
  */
-export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback'] as const;
+export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /**
  * A notification in the inbox (the bell beside the sidebar's collapse button): an alert the team gave
  * (`src/shared/notify.ts`), kept by the server (`src/server/inbox.ts`) whether or not a browser was
- * open, for every signed-in browser alike. The newest first; removed with its conversation.
+ * open, for every signed-in browser alike. Targets either a conversation (`conversationId`) or a
+ * project (`groupId`, for `adjustments`). The newest first; removed with its conversation or project.
  */
 export interface InboxItem {
   id: string;
-  conversationId: string;
-  /** The conversation's title now. */
+  /** The conversation it is about (absent for a project notification, which names `groupId` instead). */
+  conversationId?: string;
+  /** The project it is about (`kind: 'adjustments'`). */
+  groupId?: string;
+  /** The conversation's title or the project's name now. */
   title: string;
   kind: AlertKind;
   /** The agent it is about (`alertDetail`), when the conversation tells. */
   agent?: string;
-  /** What the agent said (a reply, its error, a question) or asks to do (a command, a file), as one short line. */
+  /** What the agent said (a reply, its error, a question), asks to do, or suggested as one short line. */
   text?: string;
   createdAt: number;
-  /** Seen: its chat was opened since, or it was marked read. */
+  /** Seen: its chat or project was opened since, or it was marked read. */
   read: boolean;
+}
+
+/** An unread project adjustment notification, for page-level alerts (`PageAlerts`). */
+export interface InboxProjectAdjustment {
+  /** The notification's id (unique per proposal). */
+  id: string;
+  /** The project's group id. */
+  groupId: string;
+  /** The project's name now. */
+  title: string;
+  /** Compact summary of the suggested changes, if any. */
+  text?: string;
 }
 
 /** What the bell shows without the list (`GET /api/notifications/summary`). */
@@ -1695,10 +1712,14 @@ export interface InboxSummary {
   unread: number;
   /** The conversations with unread notifications: opening one's chat marks them read. */
   unreadIn: string[];
+  /** The projects with unread notifications: opening one's board marks them read. */
+  unreadProjects?: string[];
   /** The newest notification's id: an open list loads again when it changes. */
   newest?: string;
   /** Suggestions to explore the user has not seen yet (Labs, `src/server/suggestions.ts`); absent: none. */
   suggestions?: InboxSuggestions;
+  /** Unread project adjustment notifications, newest first (for `PageAlerts`); absent: none. */
+  projectAdjustments?: InboxProjectAdjustment[];
 }
 
 /** The suggestions the inbox has for the user that they have not seen yet. */
@@ -1712,9 +1733,9 @@ export interface InboxSuggestions {
 
 /**
  * Which notifications `POST /api/notifications/read` marks read: these, those of one conversation,
- * or all of them (the suggestions the inbox shows too).
+ * those of one project, or all of them (the suggestions the inbox shows too).
  */
-export type InboxReadRequest = { ids: string[] } | { conversationId: string } | { all: true };
+export type InboxReadRequest = { ids: string[] } | { conversationId: string } | { groupId: string } | { all: true };
 
 // ---------- Suggestions to explore (Settings → Advanced → Labs) ----------
 

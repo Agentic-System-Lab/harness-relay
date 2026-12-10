@@ -11,7 +11,7 @@ export type Route =
   | { page: 'new'; group?: string }
   | { page: 'schedule' }
   | { page: 'chat'; id: string; messageId?: string }
-  | { page: 'task'; id: string; section?: ProjectSection }
+  | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
 
 /**
@@ -141,7 +141,8 @@ export function routeFromHash(hash: string): Route {
     try {
       const id = decodeURIComponent(slash < 0 ? rest : rest.slice(0, slash));
       if (!id) return { page: 'home' };
-      // An unknown section (or none) opens the page at its top.
+      // An unknown section (or none) opens the page at its top; `adjustments` opens the adjustments panel.
+      if (section === 'adjustments') return { page: 'task', id, adjustments: true };
       return isProjectSection(section) ? { page: 'task', id, section } : { page: 'task', id };
     } catch {
       return { page: 'home' };
@@ -172,7 +173,7 @@ export function routeFromHash(hash: string): Route {
 
 export function hashFor(r: Route): string {
   if (r.page === 'chat') return r.messageId ? `#/c/${r.id}/${encodeURIComponent(r.messageId)}` : `#/c/${r.id}`;
-  if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}${r.section ? `/${r.section}` : ''}`;
+  if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}${r.adjustments ? '/adjustments' : r.section ? `/${r.section}` : ''}`;
   if (r.page === 'settings') {
     if (r.item) return `#/settings/${itemTab(r.item)}/${r.item}`;
     return r.section ? `#/settings/${r.section}` : '#/settings';

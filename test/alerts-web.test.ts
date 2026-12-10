@@ -4,6 +4,7 @@ import {
   BACKGROUND_DELAY_MS,
   CHIMES,
   DEFAULT_ALERT_PREFS,
+  OPEN_ADJUSTMENTS,
   alertActions,
   alertKey,
   alertText,
@@ -11,6 +12,7 @@ import {
   isIos,
   keyBytes,
   notifySupport,
+  openUrl,
   parseAlertPrefs,
   readAlertPrefs,
   sameKey,
@@ -157,11 +159,18 @@ describe('PageAlerts', () => {
       focused?: boolean;
       push?: boolean;
       viewing?: string;
+      viewingProject?: string;
       prefs?: Partial<BrowserAlertPrefs>;
       storage?: ReturnType<typeof memoryStorage>;
     } = {},
   ) {
-    const state = { visible: o.visible ?? true, focused: o.focused ?? true, push: o.push ?? false, viewing: o.viewing };
+    const state = {
+      visible: o.visible ?? true,
+      focused: o.focused ?? true,
+      push: o.push ?? false,
+      viewing: o.viewing,
+      viewingProject: o.viewingProject,
+    };
     const played: string[] = [];
     const shown: { title: string; body: string; tag: string; url: string }[] = [];
     const later: (() => void)[] = [];
@@ -180,7 +189,13 @@ describe('PageAlerts', () => {
       play: (kind) => void played.push(kind),
       show: async (title, body, tag, url) => void shown.push({ title, body, tag, url }),
     };
-    const alerts = new PageAlerts({ viewing: () => state.viewing, conversation: async () => full, messages: () => en.notifications, env });
+    const alerts = new PageAlerts({
+      viewing: () => state.viewing,
+      viewingProject: () => state.viewingProject,
+      conversation: async () => full,
+      messages: () => en.notifications,
+      env,
+    });
     // The first list is where it starts; the second has c1's reply.
     const start = () => alerts.heard([summary('c1', { running: true, lastReplyId: 'm1' })]);
     const reply = () => alerts.heard([summary('c1', { lastReplyId: 'm2' })]);
@@ -247,6 +262,91 @@ describe('PageAlerts', () => {
     p.start();
     p.reply();
     expect(p.played).toEqual([]);
+  });
+  it('alerts on new project adjustment suggestions when needed, skipping baseline, focused same project, or needs-off', async () => {
+    const storage = memoryStorage();
+    const p = page({ focused: false, storage });
+    // First call sets baseline: pre-existing unread adjustments do not alert.
+    p.alerts.heardProjectAdjustments([{ id: 'old', groupId: 'g1', title: 'Weekly summary', text: 'Existing' }]);
+    expect([p.played, p.shown]).toEqual([[], []]);
+
+    // A new adjustment arrives while the window is unfocused: plays needs sound and shows notification.
+    p.alerts.heardProjectAdjustments([
+      { id: 'new1', groupId: 'g1', title: 'Weekly summary', text: 'Verify owners · Collect the notes' },
+      { id: 'old', groupId: 'g1', title: 'Weekly summary', text: 'Existing' },
+    ]);
+    await settle();
+    expect(p.played).toEqual(['adjustments']);
+    expect(p.shown).toEqual([
+      {
+        title: 'Weekly summary',
+        body: 'The lead member suggested task adjustments\nVerify owners · Collect the notes',
+        tag: 'relay-project-adjustments-g1',
+        url: '/#/task/g1/adjustments',
+      },
+    ]);
+
+    // Focused and viewing that exact project: silent, no duplicate system notification.
+    const viewing = page({ visible: true, focused: true, viewingProject: 'g2' });
+    viewing.alerts.heardProjectAdjustments([]);
+    viewing.alerts.heardProjectAdjustments([{ id: 'new2', groupId: 'g2', title: 'Launch', text: 'Reopen card' }]);
+    await settle();
+    expect([viewing.played, viewing.shown]).toEqual([[], []]);
+
+    // With needs off, project adjustments stay quiet.
+    const muted = page({ focused: false, prefs: { needs: false } });
+    muted.alerts.heardProjectAdjustments([]);
+    muted.alerts.heardProjectAdjustments([{ id: 'new3', groupId: 'g3', title: 'Launch' }]);
+    await settle();
+    expect([muted.played, muted.shown]).toEqual([[], []]);
+
+    // Multi-tab dedup: a foreground tab focused on the same project claims the alert so a background tab stays silent.
+    const shared = memoryStorage();
+    const front = page({ visible: true, focused: true, viewingProject: 'g4', storage: shared });
+    const back = page({ visible: false, focused: false, storage: shared });
+    front.alerts.heardProjectAdjustments([]);
+    back.alerts.heardProjectAdjustments([]);
+    const notice = { id: 'new4', groupId: 'g4', title: 'Launch', text: 'Add task' };
+    front.alerts.heardProjectAdjustments([notice]);
+    back.alerts.heardProjectAdjustments([notice]);
+    expect(back.later).toHaveLength(1);
+    back.later.forEach((fn) => fn());
+    await settle();
+    expect([front.played, front.shown, back.played, back.shown]).toEqual([[], [], [], []]);
+
+    // Background tab with push active lets push handle it; returning to front with push active skips rebasing news.
+    const pushed = page({ visible: false, focused: false, push: true });
+    pushed.alerts.heardProjectAdjustments([]);
+    pushed.alerts.heardProjectAdjustments([{ id: 'new5', groupId: 'g5', title: 'Launch' }]);
+    pushed.later.forEach((fn) => fn());
+    await settle();
+    expect([pushed.played, pushed.shown]).toEqual([[], []]);
+    pushed.state.visible = true;
+    pushed.alerts.returned();
+    pushed.alerts.heardProjectAdjustments([
+      { id: 'new5', groupId: 'g5', title: 'Launch' },
+      { id: 'new6', groupId: 'g5', title: 'Launch' },
+    ]);
+    await settle();
+    expect([pushed.played, pushed.shown]).toEqual([[], []]);
+  });
+
+  it('dispatches OPEN_ADJUSTMENTS when openUrl targets an already-open adjustments route', () => {
+    const dispatched: Event[] = [];
+    vi.stubGlobal('location', {
+      href: 'http://127.0.0.1:8787/#/task/g1/adjustments',
+      origin: 'http://127.0.0.1:8787',
+      hash: '#/task/g1/adjustments',
+    });
+    vi.stubGlobal('window', { dispatchEvent: (e: Event) => dispatched.push(e) });
+    try {
+      openUrl('/#/task/g1/adjustments');
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0]?.type).toBe(OPEN_ADJUSTMENTS);
+      expect((dispatched[0] as CustomEvent<string>).detail).toBe('g1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

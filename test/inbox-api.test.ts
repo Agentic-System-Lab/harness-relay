@@ -135,4 +135,27 @@ describe('/api/notifications', () => {
     expect((await send('DELETE', '/api/conversations/c1')).status).toBe(200);
     expect((await get<InboxItem[]>('/api/notifications')).map((i) => i.id)).toEqual(['n2']);
   });
+
+  it('lists, summarizes, and marks project adjustment notifications read by groupId', async () => {
+    store.createGroup({ id: 'g1', name: 'Launch' });
+    store.setTaskGroup('g1', true, 'Ship it');
+    store.addNotification({ id: 'p1', groupId: 'g1', kind: 'adjustments', text: 'Verify owners', createdAt: 4 });
+
+    const items = await get<InboxItem[]>('/api/notifications');
+    expect(items[0]).toMatchObject({ id: 'p1', groupId: 'g1', title: 'Launch', kind: 'adjustments', text: 'Verify owners', read: false });
+    expect(await get<InboxSummary>('/api/notifications/summary')).toEqual({
+      unread: 4,
+      unreadIn: ['c1', 'c2'],
+      unreadProjects: ['g1'],
+      newest: 'p1',
+      projectAdjustments: [{ id: 'p1', groupId: 'g1', title: 'Launch', text: 'Verify owners' }],
+    });
+
+    expect((await send('POST', '/api/notifications/read', { groupId: '' })).status).toBe(400);
+    expect((await send('POST', '/api/notifications/read', { groupId: 'g'.repeat(65) })).status).toBe(400);
+    const readRes = await send('POST', '/api/notifications/read', { groupId: 'g1' });
+    expect(readRes.status).toBe(200);
+    expect(await readRes.json()).toEqual({ read: 1 });
+    expect(await get<InboxSummary>('/api/notifications/summary')).toEqual({ unread: 3, unreadIn: ['c1', 'c2'], newest: 'p1' });
+  });
 });
