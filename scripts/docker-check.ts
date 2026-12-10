@@ -240,7 +240,10 @@ async function main(argv: string[]): Promise<number> {
     );
 
     if (sandbox) {
-      const sbx = exec(['npx', 'tsx', 'scripts/sandbox-check.ts'], 900_000);
+      // In the workspace, where a project's files are, as people run it: on a folder of this computer's,
+      // not the container's own layered file system, where a run told the most protected paths takes
+      // several times longer to start (20.4 s against 3.3 s, the check's limit 20).
+      const sbx = exec(['env', 'SANDBOX_CHECK_DIR=/workspace', 'npx', 'tsx', 'scripts/sandbox-check.ts'], 900_000);
       // It reports on stderr: each check, what it skipped and the count.
       const said = `${sbx.stdout ?? ''}${sbx.stderr ?? ''}`;
       check("Harness Relay's own sandbox works in it (scripts/sandbox-check.ts)", sbx.status === 0, sandboxSummary(said) ?? tail(sbx));

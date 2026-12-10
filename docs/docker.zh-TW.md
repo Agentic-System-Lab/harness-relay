@@ -114,6 +114,7 @@ services:
 | `RELAY_WORKSPACE` | `./workspace` | 掛載到 `/workspace` 的機器上的資料夾 |
 | `RELAY_UID`、`RELAY_GID` | `1000` | 容器執行時使用者的 id（*建置*） |
 | `RELAY_ALLOWED_HOSTS` | | 伺服器另外接受的名稱，以逗號分隔：tailnet 名稱，或你的 HTTPS 反向代理的名稱（[從另一台電腦連線](#從另一台電腦連線)） |
+| `RELAY_APPARMOR` | `unconfined` | 容器的 AppArmor 設定檔：在 Ubuntu 23.10 以後，載入之後設為 `harness-relay`（[容器裡的沙箱](#容器裡的沙箱)） |
 | `RELAY_APT_PACKAGES` | | 要加進映像檔的 Debian 套件，以空白分隔（*建置*）：`chromium` 給[瀏覽器工具](user-guide.zh-TW.md#常用-app)用，設定頁沒辦法在容器裡安裝它；或你專案的指令需要的東西 |
 | `RELAY_IMAGE` | `harness-relay:local` | 映像檔的名稱 |
 
@@ -164,7 +165,16 @@ services:
 docker compose exec relay npx tsx scripts/sandbox-check.ts
 ```
 
-**在 Ubuntu 23.10 以後**，AppArmor 不讓它沒有限制的程式建立 user namespace（`sysctl kernel.apparmor_restrict_unprivileged_userns` 是 `1`）。如果檢查在那裡因為 namespace 錯誤而失敗，請在機器上（不是容器裡）安裝[各平台的 OS 沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)給的 `/usr/bin/bwrap` AppArmor profile，或用 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` 解除限制（對所有程式，直到下次重新開機；放一個檔案到 `/etc/sysctl.d/` 可以保留）。
+**在 Ubuntu 23.10 以後**，AppArmor 不讓它沒有限制的程式建立 user namespace（`sysctl kernel.apparmor_restrict_unprivileged_userns` 是 `1`），而 `apparmor=unconfined` 讓容器裡的程式正是沒有限制的：那裡的 `bwrap` 會停在 *loopback: Failed RTM_NEWADDR: Operation not permitted*。[各平台的 OS 沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)給的 `/usr/bin/bwrap` AppArmor 設定檔幫不上忙，因為它指的是機器上的 `bwrap`，不是容器裡的。請改給容器一個自己的設定檔 [`docker/harness-relay.apparmor`](../docker/harness-relay.apparmor)：和 `compose.yaml` 給的一樣不受限制，但允許建立 user namespace。在機器上（不是容器裡）載入它（重新開機後仍然載入），寫進 `.env`，再重新啟動容器：
+
+```bash
+sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
+sudo apparmor_parser -r /etc/apparmor.d/harness-relay
+echo 'RELAY_APPARMOR=harness-relay' >> .env
+docker compose up -d
+```
+
+或用 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` 對所有程式解除限制（直到下次重新開機；放一個檔案到 `/etc/sysctl.d/` 可以保留）。
 
 **不想放寬容器？**在 `compose.override.yaml` 裡換掉這些設定（Compose 2.24.4 以後）：
 

@@ -59,35 +59,32 @@ jobs:
       # /usr/bin/bwrap make them is what docs/docker.md tells such a machine's owner to install.
       - name: Let bubblewrap run in containers (Ubuntu's AppArmor)
         run: |
+          # As compose.yaml runs it, with the AppArmor profile given (its RELAY_APPARMOR); says the
+          # profile a command in it runs under, then makes the namespaces bubblewrap makes.
           probe() {
-            docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-              --security-opt systempaths=unconfined --entrypoint bwrap harness-relay:check \
-              --ro-bind / / --unshare-all --proc /proc --dev /dev true
+            docker run --rm --security-opt seccomp=unconfined --security-opt "apparmor=$1" \
+              --security-opt systempaths=unconfined --security-opt no-new-privileges=true \
+              --entrypoint sh harness-relay:check -c \
+              'echo "AppArmor: $(cat /proc/self/attr/current 2>/dev/null)"; bwrap --ro-bind / / --unshare-all --proc /proc --dev /dev true'
           }
           restricted=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo none)
           echo "kernel.apparmor_restrict_unprivileged_userns: $restricted"
-          if probe; then
-            echo "bubblewrap works in the container as it is" | tee -a "$GITHUB_STEP_SUMMARY"
+          if probe unconfined; then
+            echo "bubblewrap works in the container as compose.yaml has it" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [ "$restricted" = 1 ]; then
-            sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'
-          abi <abi/4.0>,
-          include <tunables/global>
-
-          profile bwrap /usr/bin/bwrap flags=(unconfined) {
-            userns,
-            include if exists <local/bwrap>
-          }
-          EOF
-            sudo apparmor_parser -r /etc/apparmor.d/bwrap
-            if probe; then
-              echo "bubblewrap works in the container with the AppArmor profile for /usr/bin/bwrap" | tee -a "$GITHUB_STEP_SUMMARY"
+            # What docs/docker.md says to do on Ubuntu 23.10 and later.
+            sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
+            sudo apparmor_parser -r /etc/apparmor.d/harness-relay
+            if probe harness-relay; then
+              echo "RELAY_APPARMOR=harness-relay" >> "$GITHUB_ENV"
+              echo "bubblewrap works in the container with its AppArmor profile (docker/harness-relay.apparmor, RELAY_APPARMOR=harness-relay)" | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-            if probe; then
-              echo "bubblewrap works in the container only with kernel.apparmor_restrict_unprivileged_userns=0" | tee -a "$GITHUB_STEP_SUMMARY"
+            if probe unconfined; then
+              echo "bubblewrap works in the container only with kernel.apparmor_restrict_unprivileged_userns=0, not with docker/harness-relay.apparmor" | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           fi

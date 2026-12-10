@@ -114,6 +114,7 @@ Put these in the `.env` file beside `compose.yaml`, then run `docker compose up 
 | `RELAY_WORKSPACE` | `./workspace` | The folder of the machine mounted at `/workspace` |
 | `RELAY_UID`, `RELAY_GID` | `1000` | The ids of the user the container runs as (*build*) |
 | `RELAY_ALLOWED_HOSTS` | | Other names the server answers to, comma-separated: a tailnet name, or your HTTPS reverse proxy's ([From another computer](#from-another-computer)) |
+| `RELAY_APPARMOR` | `unconfined` | The container's AppArmor profile: `harness-relay` on Ubuntu 23.10 and later, once it is loaded ([The sandboxes in the container](#the-sandboxes-in-the-container)) |
 | `RELAY_APT_PACKAGES` | | Debian packages to add to the image, space-separated (*build*): `chromium` for the [browser tools](user-guide.md#common-apps), which Settings cannot install in the container, or what your projects' commands need |
 | `RELAY_IMAGE` | `harness-relay:local` | The image's name |
 
@@ -164,7 +165,16 @@ To check Harness Relay's own sandbox in the running container:
 docker compose exec relay npx tsx scripts/sandbox-check.ts
 ```
 
-**On Ubuntu 23.10 and later**, AppArmor keeps programs it does not confine from making user namespaces (`sysctl kernel.apparmor_restrict_unprivileged_userns` is `1`). If the check fails with a namespace error there, install on the machine (not in the container) the AppArmor profile for `/usr/bin/bwrap` that [OS sandboxes by platform → On Linux](sandboxing.md#on-linux) gives, or lift the restriction with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (for every program, until the next restart; a file in `/etc/sysctl.d/` keeps it).
+**On Ubuntu 23.10 and later**, AppArmor keeps programs it does not confine from making user namespaces (`sysctl kernel.apparmor_restrict_unprivileged_userns` is `1`), and `apparmor=unconfined` leaves the container's programs unconfined: `bwrap` there stops with *loopback: Failed RTM_NEWADDR: Operation not permitted*. The AppArmor profile for `/usr/bin/bwrap` that [OS sandboxes by platform → On Linux](sandboxing.md#on-linux) gives does not help, as it names the machine's `bwrap`, not the container's. Give the container a profile of its own instead, [`docker/harness-relay.apparmor`](../docker/harness-relay.apparmor): as unconfined as `compose.yaml`'s, but allowed to make user namespaces. Load it on the machine (not in the container; it stays loaded across restarts), name it in `.env`, and start the container again:
+
+```bash
+sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
+sudo apparmor_parser -r /etc/apparmor.d/harness-relay
+echo 'RELAY_APPARMOR=harness-relay' >> .env
+docker compose up -d
+```
+
+Or lift the restriction for every program with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (until the next restart; a file in `/etc/sysctl.d/` keeps it).
 
 **Rather not loosen the container?** Replace those options in `compose.override.yaml` (Compose 2.24.4 or later):
 

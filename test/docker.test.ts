@@ -148,7 +148,14 @@ describe('compose.yaml', () => {
   });
 
   it('gives bubblewrap what it needs for the sandboxes, and nothing more than that', () => {
-    expect(relay.security_opt).toEqual(['seccomp=unconfined', 'apparmor=unconfined', 'systempaths=unconfined', 'no-new-privileges=true']);
+    expect(relay.security_opt.map((o) => interpolate(o))).toEqual([
+      'seccomp=unconfined',
+      'apparmor=unconfined',
+      'systempaths=unconfined',
+      'no-new-privileges=true',
+    ]);
+    // On Ubuntu 23.10 and later, the container's own AppArmor profile, which may make user namespaces.
+    expect(relay.security_opt.map((o) => interpolate(o, { RELAY_APPARMOR: 'harness-relay' }))).toContain('apparmor=harness-relay');
     expect(relay.devices).toEqual(['/dev/net/tun']);
     // And /dev/shm for Chromium, beyond Docker's 64 MB.
     expect(relay.shm_size).toBe('1gb');
@@ -482,5 +489,46 @@ describe('the Docker workflow', () => {
       expect(paths).toContain(path);
     expect(workflow).toContain('RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build');
     expect(workflow).toContain('node scripts/docker-check.ts --no-build');
+  });
+
+  it("tries the container's own AppArmor profile before it changes the machine's AppArmor", () => {
+    const profileAt = workflow.indexOf('probe harness-relay');
+    const sysctlAt = workflow.indexOf('sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0');
+    expect(workflow).toContain('sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay');
+    expect(workflow).toContain('sudo apparmor_parser -r /etc/apparmor.d/harness-relay');
+    expect(workflow).toContain('echo "RELAY_APPARMOR=harness-relay" >> "$GITHUB_ENV"');
+    expect(profileAt).toBeGreaterThan(-1);
+    expect(sysctlAt).toBeGreaterThan(profileAt);
+  });
+});
+
+describe("the container's AppArmor profile", () => {
+  const profile = read('docker/harness-relay.apparmor');
+  const rules = profile
+    .split('\n')
+    .filter((l) => !/^\s*#/.test(l))
+    .join('\n');
+
+  it('is named as compose.yaml and the docs name it, and lets bubblewrap make its user namespaces', () => {
+    expect(rules).toMatch(/^abi <abi\/4\.0>,$/m);
+    expect(rules).toMatch(/^profile harness-relay flags=\(unconfined\) \{$/m);
+    expect(rules).toMatch(/^\s+userns,$/m);
+    // The commands its header gives are the ones the guide gives.
+    for (const doc of ['docs/docker.md', 'docs/docker.zh-TW.md']) {
+      const guide = read(doc);
+      expect(guide, doc).toContain('sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay');
+      expect(guide, doc).toContain('sudo apparmor_parser -r /etc/apparmor.d/harness-relay');
+      expect(guide, doc).toContain('RELAY_APPARMOR=harness-relay');
+    }
+    expect(profile).toContain('sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay');
+  });
+
+  it('allows nothing else of its own: no rule but userns, and no capability', () => {
+    const body = rules.slice(rules.indexOf('{') + 1, rules.lastIndexOf('}'));
+    const lines = body
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    expect(lines).toEqual(['userns,', 'include if exists <local/harness-relay>']);
   });
 });

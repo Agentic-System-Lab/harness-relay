@@ -16,6 +16,8 @@
 #   RELAY_APT_PACKAGES   Debian packages to add to the image, space-separated: `chromium` for the
 #                        browser tools; rebuild with --build
 #   RELAY_IMAGE          the image's name (harness-relay:local)
+#   RELAY_APPARMOR       the container's AppArmor profile (unconfined): `harness-relay` on Ubuntu 23.10
+#                        and later, once docker/harness-relay.apparmor is loaded on this machine
 name: harness-relay
 
 services:
@@ -49,7 +51,7 @@ services:
     # isolated from this machine: see docs/docker.md, "Security", before you change them.
     security_opt:
       - seccomp=unconfined
-      - apparmor=unconfined
+      - apparmor=${RELAY_APPARMOR:-unconfined}
       - systempaths=unconfined
       - no-new-privileges=true
     devices:
