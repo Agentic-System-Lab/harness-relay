@@ -761,6 +761,12 @@ describe('preview proxy headers and bridge error reporting', () => {
       target: element('SCRIPT', { src: 'https://cloudflareinsights.com/beacon.min.js' }),
     });
     emit('error', {
+      target: element('SCRIPT', { src: 'https://STATIC.CLOUDFLAREINSIGHTS.COM/beacon.min.js' }),
+    });
+    emit('error', {
+      target: element('SCRIPT', { 'data-cf-beacon': '{"token":"abc"}' }),
+    });
+    emit('error', {
       target: element(
         'SCRIPT',
         { src: '/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js' },
@@ -790,10 +796,22 @@ describe('preview proxy headers and bridge error reporting', () => {
       target: element('LINK', { href: 'https://fonts.googleapis.com/css2?family=Inter' }),
     });
     emit('error', {
+      target: element('OBJECT', { data: './deck.pdf' }),
+    });
+    emit('error', {
+      target: element('IMG', { src: '   ' }, { currentSrc: url.origin + '/responsive.webp' }),
+    });
+    emit('error', {
       target: { nodeType: 1, tagName: 'image', href: { baseVal: 'diagram.svg' } },
     });
     emit('error', {
-      target: element('IMG', { src: 'data:image/png;base64,' + 'A'.repeat(200) }),
+      target: element('IMG', { src: '  data:image/png;base64,' + 'A'.repeat(200) }),
+    });
+    emit('error', {
+      target: element('IMG', { src: './line1\r\nline2.png' }),
+    });
+    emit('error', {
+      target: element('SCRIPT', { src: 'https://cdn.example.test/' + 'p'.repeat(400) }),
     });
     emit('error', { target: element('IMG') });
     emit('error', { target: ctx });
@@ -811,8 +829,12 @@ describe('preview proxy headers and bridge error reporting', () => {
       'Resource failed to load: <script> https://cdn.jsdelivr.net/npm/reveal.js',
       'Resource failed to load: <img> ./missing.png',
       'Resource failed to load: <link> https://fonts.googleapis.com/css2?family=Inter',
+      'Resource failed to load: <object> ./deck.pdf',
+      `Resource failed to load: <img> ${url.origin}/responsive.webp`,
       'Resource failed to load: <image> diagram.svg',
       'Resource failed to load: <img> data:image/png;base64,' + 'A'.repeat(26) + '...',
+      'Resource failed to load: <img> ./line1 line2.png',
+      'Resource failed to load: <script> ' + ('https://cdn.example.test/' + 'p'.repeat(400)).slice(0, 300),
       'Resource failed to load: <img>',
       'Resource failed to load',
       'Promise failed',

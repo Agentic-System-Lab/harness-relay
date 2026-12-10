@@ -103,11 +103,11 @@ function bridge(parent: string): string {
     'if(e.message)return report(e.message);' +
     'const t=e.target;' +
     'if(t&&t.nodeType===1){' +
-    'const attr=typeof t.getAttribute==="function"?t.getAttribute("src")||t.getAttribute("href")||t.getAttribute("data")||"":"";' +
+    'const attr=typeof t.getAttribute==="function"?(t.getAttribute("src")||t.getAttribute("href")||t.getAttribute("data")||"").trim():"";' +
     'const resolved=str(t.currentSrc)||str(t.src)||str(t.href)||attr;' +
     'if(isProxyScript(t,resolved))return;' +
     'const tag=String(t.tagName||"").toLowerCase();' +
-    'const raw=attr||resolved;' +
+    'const raw=(attr||resolved).trim();' +
     'const shown=raw?(/^data:/i.test(raw)?raw.slice(0,48)+(raw.length>48?"...":""):raw.slice(0,300)).replace(/[\\r\\n]+/g," "):"";' +
     'return report(tag?"Resource failed to load: <"+tag+">"+(shown?" "+shown:""):"Resource failed to load")}' +
     'report("Resource failed to load")},true);' +

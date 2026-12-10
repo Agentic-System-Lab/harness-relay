@@ -862,7 +862,7 @@ test('preview ignores proxy-injected Cloudflare beacon scripts while reporting r
   const slides = join(relay.workDir, 'slides');
   mkdirSync(slides);
   const cfBeacon =
-    '<script defer src="https://static.cloudflareinsights.com/beacon.min.js/vce70182" data-cf-beacon=\'{"token":"test"}\'></script>';
+    '<script defer src="https://static.cloudflareinsights.com/beacon.min.js/vce70182" data-cf-beacon=\'{"token":"test"}\' onerror="document.documentElement.dataset.beaconFailed=\'1\'"></script>';
   writeFileSync(join(slides, 'index.html'), `<!doctype html><title>Slides</title><h1>Slide 1</h1>${cfBeacon}`);
 
   const cacheControls: string[] = [];
@@ -881,6 +881,9 @@ test('preview ignores proxy-injected Cloudflare beacon scripts while reporting r
   const panel = page.getByLabel('App preview', { exact: true });
   const frame = panel.frameLocator('iframe');
   await expect(frame.getByRole('heading')).toHaveText('Slide 1');
+  // Wait until the CSP-blocked beacon script has actually fired its error event and the frame finished loading.
+  await expect(frame.locator('html')).toHaveAttribute('data-beacon-failed', '1');
+  await expect(panel.getByRole('button', { name: 'Refresh' })).toBeEnabled();
   expect(cacheControls).toContain('no-store, no-transform');
   await expect(panel.getByRole('log')).toHaveCount(0);
 
@@ -892,7 +895,9 @@ test('preview ignores proxy-injected Cloudflare beacon scripts while reporting r
   await previewControls(panel);
   await panel.getByRole('button', { name: 'Rebuild preview' }).click();
   await expect(frame.getByRole('heading')).toHaveText('Slide 2');
+  await expect(frame.locator('html')).toHaveAttribute('data-beacon-failed', '1');
   const log = panel.getByRole('log');
+  await expect(log.locator('li')).toHaveCount(2);
   await expect(log).toContainText('Resource failed to load: <script> https://cdn.example.invalid/deck.js');
   await expect(log).toContainText('Resource failed to load: <img> ./missing.png');
   await expect(log).not.toContainText('cloudflareinsights');
