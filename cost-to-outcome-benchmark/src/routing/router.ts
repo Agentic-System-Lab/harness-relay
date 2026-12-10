@@ -15,21 +15,22 @@
 
 import crypto from 'node:crypto';
 import { normalizeModelVersion, resolveEffectiveEffort } from '../contracts/hashing.ts';
-import type {
-  AvailableCandidate,
-  BenchRequest,
-  Difficulty,
-  ReasonCode,
-  RoutingCell,
-  RoutingConfigEntry,
-  RoutingMarker,
-  RoutingPreference,
-  RoutingProfile,
-  ScenarioId,
-  StabilityGrade,
-  StaffingSuggestion,
-  TaskProfile,
-  TrustTier,
+import {
+  ENGINEERING_SCENARIOS,
+  type AvailableCandidate,
+  type BenchRequest,
+  type Difficulty,
+  type ReasonCode,
+  type RoutingCell,
+  type RoutingConfigEntry,
+  type RoutingMarker,
+  type RoutingPreference,
+  type RoutingProfile,
+  type ScenarioId,
+  type StabilityGrade,
+  type StaffingSuggestion,
+  type TaskProfile,
+  type TrustTier,
 } from '../contracts/types.ts';
 
 export const ROUTING_POLICY_VERSION = 'routing-policy/1.2';
@@ -611,6 +612,11 @@ export function computeStaffingSuggestion(params: {
 
   if (revTriggers.length > 0 && members.length < params.prefs.max_team) {
     const revValue = 0.5 * V_d;
+    const leadScenario = sortedScenarios[0]?.id;
+    const reviewerScenario: ScenarioId =
+      leadScenario && !leadScenario.startsWith('other:') && !ENGINEERING_SCENARIOS.includes(leadScenario as ScenarioId)
+        ? (leadScenario as ScenarioId)
+        : 'refactor_review';
     const revEvals = params.available
       .filter((c) => c.candidate_id !== primary.candidate.candidate_id)
       .filter((c) => !excludedSet.has(c.provider) && !excludedSet.has(c.model))
@@ -618,7 +624,7 @@ export function computeStaffingSuggestion(params: {
         evaluateCandidateForScenario({
           profile,
           candidate,
-          scenario: 'review',
+          scenario: reviewerScenario,
           difficulty,
           V_d: revValue,
           prefs: params.prefs,
@@ -650,7 +656,7 @@ export function computeStaffingSuggestion(params: {
         model: chosenRev.candidate.model,
         effort_requested: chosenRev.candidate.effort,
         effort_effective: chosenRev.effort_effective,
-        scenario: 'review',
+        scenario: reviewerScenario,
         difficulty,
         evidence:
           chosenRev.config_entry && chosenRev.cell && chosenRev.tier && chosenRev.ladder !== 'E4'
@@ -673,7 +679,7 @@ export function computeStaffingSuggestion(params: {
       });
       addedReviewer = true;
     } else if (revEvals.every((e) => e.ladder === 'E4')) {
-      abstainedParts.push({ role: 'reviewer', scenario: 'review', ladder: 'E4' });
+      abstainedParts.push({ role: 'reviewer', scenario: reviewerScenario, ladder: 'E4' });
     }
   }
 

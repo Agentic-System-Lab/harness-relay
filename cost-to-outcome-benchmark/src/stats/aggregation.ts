@@ -31,12 +31,12 @@ export function normalizeScenarioWeights(weights: Partial<Record<ScenarioId, num
   const raw: Record<ScenarioId, number> = {
     impl: 0,
     debug: 0,
-    refactor: 0,
-    review: 0,
-    plan: 0,
+    refactor_review: 0,
     automation: 0,
-    research: 0,
-    data: 0,
+    legal_contract: 0,
+    finance_audit: 0,
+    regulatory_compliance: 0,
+    business_ops: 0,
   };
   let sum = 0;
   for (const s of SCENARIOS) {

@@ -21,9 +21,27 @@ export type HarnessProvider = Provider;
 export type Track = 'P' | 'H' | 'T';
 export type PublicTrack = 'P' | 'H';
 
-export type ScenarioId = 'impl' | 'debug' | 'refactor' | 'review' | 'plan' | 'automation' | 'research' | 'data';
+export type ScenarioId =
+  'impl' | 'debug' | 'refactor_review' | 'automation' | 'legal_contract' | 'finance_audit' | 'regulatory_compliance' | 'business_ops';
 
-export const SCENARIOS: readonly ScenarioId[] = ['impl', 'debug', 'refactor', 'review', 'plan', 'automation', 'research', 'data'] as const;
+export const SCENARIOS: readonly ScenarioId[] = [
+  'impl',
+  'debug',
+  'refactor_review',
+  'automation',
+  'legal_contract',
+  'finance_audit',
+  'regulatory_compliance',
+  'business_ops',
+] as const;
+
+export const ENGINEERING_SCENARIOS: readonly ScenarioId[] = ['impl', 'debug', 'refactor_review', 'automation'] as const;
+export const PROFESSIONAL_DOMAIN_SCENARIOS: readonly ScenarioId[] = [
+  'legal_contract',
+  'finance_audit',
+  'regulatory_compliance',
+  'business_ops',
+] as const;
 
 export type ScenarioOrComposite = ScenarioId | 'composite';
 
@@ -74,39 +92,39 @@ export type FrontierInference = 'supported_dominated' | 'supported_nondominated'
 
 export type DriftStatus = 'supported_reproduction' | 'drift_detected' | 'inconclusive' | 'unverified';
 
-export type WeightPresetName = 'equal' | 'engineer' | 'analyst';
+export type WeightPresetName = 'equal' | 'engineer' | 'professional';
 
 export const WEIGHT_PRESETS: Record<WeightPresetName, Record<ScenarioId, number>> = {
   equal: {
     impl: 0.125,
     debug: 0.125,
-    refactor: 0.125,
-    review: 0.125,
-    plan: 0.125,
+    refactor_review: 0.125,
     automation: 0.125,
-    research: 0.125,
-    data: 0.125,
+    legal_contract: 0.125,
+    finance_audit: 0.125,
+    regulatory_compliance: 0.125,
+    business_ops: 0.125,
   },
-  // Hypothetical presets (Spec §2.3 — non-empirical)
+  // Hypothetical presets (Spec §2.3 — non-empirical; 50/50 balanced taxonomy per Phase 3 Decision 2)
   engineer: {
     impl: 0.25,
-    debug: 0.2,
-    refactor: 0.1,
-    review: 0.15,
-    plan: 0.1,
+    debug: 0.25,
+    refactor_review: 0.15,
     automation: 0.15,
-    research: 0.025,
-    data: 0.025,
+    legal_contract: 0.05,
+    finance_audit: 0.05,
+    regulatory_compliance: 0.05,
+    business_ops: 0.05,
   },
-  analyst: {
-    impl: 0.05,
-    debug: 0.05,
-    refactor: 0,
-    review: 0.05,
-    plan: 0.15,
-    automation: 0.1,
-    research: 0.3,
-    data: 0.3,
+  professional: {
+    impl: 0.025,
+    debug: 0.025,
+    refactor_review: 0.025,
+    automation: 0.025,
+    legal_contract: 0.225,
+    finance_audit: 0.225,
+    regulatory_compliance: 0.225,
+    business_ops: 0.225,
   },
 };
 

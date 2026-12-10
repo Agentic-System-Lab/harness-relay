@@ -19,6 +19,7 @@ Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built 
   - **File-Based `bench-request/1` Inbox (`src/release/requestInbox.ts`)**: drains `<storeRoot>/requests/inbox/*.json` into SQLite Catalog with deduplication, forbidden-field quarantine, and `status/<request_id>.json` reporting.
   - **Judge & Budget Calibration (`src/stats/calibration.ts`)**: exact Clopper-Pearson one-sided 95% upper confidence bounds (Spec §5.2), quadratic-weighted Cohen's κ, repeat stability, and `smoke`/`dev` nearest-rank P90 budget baseline $b_d$ (Spec §8.8).
   - **Upstream Relay PR Plan (`docs/rb1-rb4-relay-pr-plan.md`)**: concrete line-referenced upstream spec for RB1–RB4 without mutating Relay's core DB schema on this branch.
+  - **Phase 3 Suite Decisions (`docs/phase3-suite-decisions.md`)**: finalized Option A (Harness Relay snapshots restricted to `smoke`/`dev` only, never `frontier`) and Option 1 (balanced 4 software engineering + 4 zero-code professional domain scenarios: `legal_contract`, `finance_audit`, `regulatory_compliance`, `business_ops`).
 
 ## Authoritative Cross-Document Alignment (Spec v1.1)
 

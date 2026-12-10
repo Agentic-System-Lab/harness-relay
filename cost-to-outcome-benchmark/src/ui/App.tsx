@@ -13,15 +13,15 @@ import type {
 import { FrontierChart } from './components/FrontierChart.tsx';
 
 const SCENARIO_LABELS: Record<ScenarioOrComposite, string> = {
-  composite: '綜合：8 類等權',
+  composite: '綜合：8 類等權 (50% 工程 / 50% 專業領域)',
   impl: '功能實作',
   debug: '除錯修復',
-  refactor: '重構與遷移',
-  review: '程式碼審查',
-  plan: '跨檔規劃與設計',
-  automation: '自動化腳本與維運',
-  research: '研究整理',
-  data: '資料分析與報表',
+  refactor_review: '重構與審查',
+  automation: '自動化與維運',
+  legal_contract: '法律／合約審查',
+  finance_audit: '財務分析與稽核',
+  regulatory_compliance: '法規／合規判讀',
+  business_ops: '商業策略與營運',
 };
 
 interface ReleaseListItem {
@@ -254,8 +254,18 @@ export const App: React.FC = () => {
             <div className="control-row">
               <strong>情境：</strong>
               {(track === 'H'
-                ? (['composite', 'impl', 'debug', 'refactor', 'review'] as ScenarioOrComposite[])
-                : (['composite', 'impl', 'debug', 'refactor', 'review', 'plan', 'automation', 'research', 'data'] as ScenarioOrComposite[])
+                ? (['composite', 'impl', 'debug', 'refactor_review', 'legal_contract'] as ScenarioOrComposite[])
+                : ([
+                    'composite',
+                    'impl',
+                    'debug',
+                    'refactor_review',
+                    'automation',
+                    'legal_contract',
+                    'finance_audit',
+                    'regulatory_compliance',
+                    'business_ops',
+                  ] as ScenarioOrComposite[])
               ).map((s) => (
                 <button key={s} className={`pill ${scenario === s ? 'active' : ''}`} onClick={() => setScenario(s)}>
                   {SCENARIO_LABELS[s]}

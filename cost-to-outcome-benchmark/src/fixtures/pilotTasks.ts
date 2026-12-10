@@ -19,15 +19,35 @@ import {
   type TaskSet,
 } from '../contracts/types.ts';
 
-const SCENARIO_META: Record<ScenarioId, { baseRepo: 'B1' | 'B2' | 'B3' | 'B4'; lang: string; summary: string }> = {
+const SCENARIO_META: Record<ScenarioId, { baseRepo: 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6'; lang: string; summary: string }> = {
   impl: { baseRepo: 'B1', lang: 'typescript', summary: 'Implement new API endpoint & unit tests' },
   debug: { baseRepo: 'B1', lang: 'typescript', summary: 'Reproduce and fix root cause in service handler' },
-  refactor: { baseRepo: 'B1', lang: 'typescript', summary: 'Behavior-preserving module migration & type hardening' },
-  review: { baseRepo: 'B1', lang: 'typescript', summary: 'Audit PR diff for seeded defects and regressions' },
-  plan: { baseRepo: 'B1', lang: 'typescript', summary: 'Author cross-module technical design plan (no code edits)' },
+  refactor_review: {
+    baseRepo: 'B1',
+    lang: 'typescript',
+    summary: 'Behavior-preserving module refactor or PR defect audit',
+  },
   automation: { baseRepo: 'B2', lang: 'python', summary: 'Author idempotent CLI/pipeline automation script' },
-  research: { baseRepo: 'B3', lang: 'markdown', summary: 'Synthesize findings with verbatim citations from closed corpus' },
-  data: { baseRepo: 'B4', lang: 'python', summary: 'Clean dataset, compute verified metrics, and emit report' },
+  legal_contract: {
+    baseRepo: 'B3',
+    lang: 'markdown',
+    summary: 'Review commercial contract against legal playbook and produce clause-cited redlines',
+  },
+  finance_audit: {
+    baseRepo: 'B4',
+    lang: 'markdown',
+    summary: 'Reconcile financial statements & footnotes, compute verified ratios, and draft memo',
+  },
+  regulatory_compliance: {
+    baseRepo: 'B5',
+    lang: 'markdown',
+    summary: 'Audit case dossier against closed regulatory/clinical guidelines and list violations',
+  },
+  business_ops: {
+    baseRepo: 'B6',
+    lang: 'markdown',
+    summary: 'Synthesize closed interview, ticket, and market corpus into structured decision memo or SOP',
+  },
 };
 
 const HUMAN_MIN_BY_DIFF: Record<Difficulty, { a: number; b: number; med: number }> = {

@@ -185,7 +185,16 @@ describe('Exact Rational & Spec §11.7 Numerical Verification', () => {
       ...[1, 2, 3, 4, 5].map((i) => mkSlot('t2', i, false, '3')),
     ];
 
-    const weights = { impl: 1, debug: 0, refactor: 0, review: 0, plan: 0, automation: 0, research: 0, data: 0 };
+    const weights = {
+      impl: 1,
+      debug: 0,
+      refactor_review: 0,
+      automation: 0,
+      legal_contract: 0,
+      finance_audit: 0,
+      regulatory_compliance: 0,
+      business_ops: 0,
+    };
     const { items, missing_scenarios } = computeSlotWeights({ slots, scenario: 'impl', scenario_weights: weights });
     const pMean = weightedMeanExact(items, missing_scenarios, (s) => (s.success ? Rational.ONE : Rational.ZERO), [0, 1]);
     const cMean = weightedMeanExact(items, missing_scenarios, (s) => Rational.parse(s.conditional_cost_ref_usd.value!));
