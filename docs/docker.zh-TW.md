@@ -165,7 +165,7 @@ services:
 docker compose exec relay npx tsx scripts/sandbox-check.ts
 ```
 
-**在 Ubuntu 23.10 以後**，AppArmor 不讓它沒有限制的程式建立 user namespace（`sysctl kernel.apparmor_restrict_unprivileged_userns` 是 `1`），而 `apparmor=unconfined` 讓容器裡的程式正是沒有限制的：那裡的 `bwrap` 會停在 *loopback: Failed RTM_NEWADDR: Operation not permitted*。[各平台的 OS 沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)給的 `/usr/bin/bwrap` AppArmor 設定檔幫不上忙，因為它指的是機器上的 `bwrap`，不是容器裡的。請改給容器一個自己的設定檔 [`docker/harness-relay.apparmor`](../docker/harness-relay.apparmor)：和 `compose.yaml` 給的一樣不受限制，但允許建立 user namespace。在機器上（不是容器裡）載入它（重新開機後仍然載入），寫進 `.env`，再重新啟動容器：
+**在 Ubuntu 23.10 以後**，AppArmor 不讓它沒有限制的程式建立 user namespace（`sysctl kernel.apparmor_restrict_unprivileged_userns` 是 `1`），而 `apparmor=unconfined` 讓容器裡的程式正是沒有限制的：在那裡檢查會失敗，顯示 *apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted…)*，因為沙箱會在 bubblewrap 的 namespace 裡再建一個；或是 `bwrap` 本身就停在 *Operation not permitted*。[各平台的 OS 沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)給的 `/usr/bin/bwrap` AppArmor 設定檔幫不上忙，因為它指的是機器上的 `bwrap`，不是容器裡的。請改給容器一個自己的設定檔 [`docker/harness-relay.apparmor`](../docker/harness-relay.apparmor)：和 `compose.yaml` 給的一樣不受限制，但允許建立 user namespace。在機器上（不是容器裡）載入它（重新開機後仍然載入），寫進 `.env`，再重新啟動容器：
 
 ```bash
 sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
