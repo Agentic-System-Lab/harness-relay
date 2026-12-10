@@ -34,11 +34,17 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 # RELAY_APT_PACKAGES adds Debian packages of your choice (compose.yaml passes it on): `chromium` for
 # the browser tools, which Settings cannot install in the container (no administrator rights there),
 # or what your projects' commands need.
+# bubblewrap is kept at /usr/local/bin/bwrap, with /usr/bin/bwrap a link to it: AppArmor matches a
+# program by the path it runs from, and newer Ubuntu machines confine their own /usr/bin/bwrap with a
+# profile (bwrap-userns-restrict) that a container's /usr/bin/bwrap would run under too, which keeps
+# the namespace Harness Relay's sandbox makes inside bwrap's from being made (docs/docker.md).
 FROM node:${NODE_VERSION}-bookworm
 ARG RELAY_APT_PACKAGES=""
 RUN apt-get update \
   && apt-get install -y --no-install-recommends bubblewrap socat ripgrep slirp4netns iproute2 iptables tini $RELAY_APT_PACKAGES \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && mv /usr/bin/bwrap /usr/local/bin/bwrap \
+  && ln -s /usr/local/bin/bwrap /usr/bin/bwrap
 
 # The user everything runs as: Node's own `node`, never root (Claude Code refuses full access as root,
 # and agents with full access get no more than this user may do). Its ids can match the owner of the

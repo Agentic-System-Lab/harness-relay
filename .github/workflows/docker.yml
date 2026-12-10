@@ -55,10 +55,10 @@ jobs:
         run: RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build
 
       # Harness Relay's own sandbox in the container, with compose.yaml's options. Ubuntu 23.10 and
-      # later keep unconfined programs from making user namespaces as they would, and newer ones confine
-      # /usr/bin/bwrap with a profile of their own, which a container's /usr/bin/bwrap runs under too.
-      # Each way docs/docker.md gives is tried in turn, the machine changed least first; the summary
-      # says which one let the sandbox start.
+      # later keep unconfined programs from making user namespaces as they would; newer ones also confine
+      # their own /usr/bin/bwrap, which the image's bwrap is kept apart from (Dockerfile). docs/docker.md
+      # has such a machine load the container's own AppArmor profile, which is tried before the sysctl
+      # that would lift the restriction for every program; the summary says which one worked.
       - name: Let the sandbox run in containers (Ubuntu's AppArmor)
         run: |
           # As compose.yaml runs it, with the AppArmor profile given (its RELAY_APPARMOR): the profile a
@@ -80,28 +80,25 @@ jobs:
           }
           restricted=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo none)
           echo "kernel.apparmor_restrict_unprivileged_userns: $restricted"
-          echo "Profiles on the runner for bwrap or user namespaces:"
+          echo "The runner's AppArmor profiles for bwrap and user namespaces:"
           sudo aa-status 2>/dev/null | grep -iE 'bwrap|userns' || echo "(none)"
-          grep -lsE '/usr/bin/bwrap|userns' /etc/apparmor.d/* || true
           if probe unconfined; then works unconfined "as compose.yaml has it"; fi
           if [ "$restricted" = none ]; then
             echo "::error::Harness Relay's sandbox does not start in the container"
             exit 1
           fi
-          # What docs/docker.md says to do on Ubuntu 23.10 and later.
+          # What docs/docker.md says to do on Ubuntu 23.10 and later; then AppArmor's profiles loaded
+          # again as at the machine's start, which must leave it in force.
           sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
           sudo apparmor_parser -r /etc/apparmor.d/harness-relay
-          if probe harness-relay; then works harness-relay "with its AppArmor profile (docker/harness-relay.apparmor)"; fi
-          # docs/sandboxing.md's profile for /usr/bin/bwrap, as Claude Code's docs name it: in place of
-          # any profile named bwrap the system has.
-          printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' \
-            'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '  include if exists <local/bwrap>' '}' |
-            sudo tee /etc/apparmor.d/bwrap > /dev/null
-          sudo apparmor_parser -r /etc/apparmor.d/bwrap
-          if probe unconfined; then works unconfined "with the profile for /usr/bin/bwrap that docs/sandboxing.md gives, named bwrap"; fi
-          if probe harness-relay; then works harness-relay "with its AppArmor profile and the one for /usr/bin/bwrap named bwrap"; fi
+          if probe harness-relay; then
+            sudo systemctl reload apparmor
+            if probe harness-relay; then works harness-relay "with its AppArmor profile (docker/harness-relay.apparmor), also once AppArmor reloaded"; fi
+            echo "::error::The container's AppArmor profile let the sandbox start, but not once AppArmor reloaded"
+            exit 1
+          fi
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          if probe unconfined; then works unconfined "with the profile for /usr/bin/bwrap named bwrap and kernel.apparmor_restrict_unprivileged_userns=0"; fi
+          if probe unconfined; then works unconfined "only with kernel.apparmor_restrict_unprivileged_userns=0, not with docker/harness-relay.apparmor"; fi
           echo "::error::Harness Relay's sandbox does not start in the container"
           exit 1
 

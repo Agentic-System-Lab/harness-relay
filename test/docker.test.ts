@@ -223,6 +223,13 @@ describe('Dockerfile', () => {
     for (const p of [...devcontainer, 'tini', '$RELAY_APT_PACKAGES']) expect(install.split(/\s+/), p).toContain(p);
   });
 
+  it("keeps bubblewrap off the path an Ubuntu machine's own profile for bwrap attaches to", () => {
+    const install = final.find((i) => i.op === 'RUN' && i.args.includes('apt-get install'))!.args;
+    expect(install).toContain('mv /usr/bin/bwrap /usr/local/bin/bwrap');
+    // A program that runs /usr/bin/bwrap runs the moved one: AppArmor matches the path a link leads to.
+    expect(install).toContain('ln -s /usr/local/bin/bwrap /usr/bin/bwrap');
+  });
+
   it('starts the server as npm start does, behind tini and the entrypoint, and checks its health on a route that needs no sign-in', () => {
     expect(JSON.parse(final.find((i) => i.op === 'ENTRYPOINT')!.args)).toEqual(['/usr/bin/tini', '--', '/usr/local/bin/relay-entrypoint']);
     expect(final.find((i) => i.op === 'COPY' && i.args.includes('docker/entrypoint.sh'))?.args).toBe(
