@@ -4131,10 +4131,22 @@ export const zhTW = {
     exists: (name: string) => `「${name}」已經存在。`,
     upload: '上傳檔案',
     uploadHint: (folder: string) => `上傳檔案到「${folder}」`,
+    uploadFilesOrFolder: '上傳檔案或資料夾',
+    uploadFilesOrFolderHint: (folder: string) => `上傳檔案或資料夾到「${folder}」`,
+    uploadFiles: '檔案…',
+    uploadFolder: '資料夾…',
+    readingFolder: '正在讀取資料夾…',
+    folderEmpty: '那個資料夾裡沒有檔案可上傳。',
+    folderReadFailed: (name: string) => `無法讀取「${name}」。`,
     dropHere: (folder: string) => `放開即可上傳到「${folder}」`,
     uploading: (done: number, total: number, name: string) => `正在上傳第 ${done} 個（共 ${total} 個）：${name}…`,
-    uploaded: (n: number) => `已上傳 ${n} 個檔案。`,
+    uploaded: (files: number, folders = 0, skippedGit = false) => {
+      const parts = [...(files ? [`${files} 個檔案`] : []), ...(folders ? [`${folders} 個資料夾`] : [])];
+      return `已上傳 ${parts.join('與 ')}${skippedGit ? '（已略過 .git）' : ''}。`;
+    },
     replaceConfirm: (names: string[]) => `這個資料夾裡已經有：\n${names.join('\n')}\n\n要取代它們嗎？選「取消」只上傳其他檔案。`,
+    replaceInFolder: (name: string) =>
+      `「${name}」已經存在。\n\n要取代這次上傳中已存在的檔案嗎？選「取消」會略過已存在的檔案，只上傳其他檔案。`,
     deleteHint: (name: string) => `刪除 ${name}`,
     deleteFileConfirm: (name: string) => `要刪除「${name}」嗎？刪除後無法復原。`,
     deleteFolderConfirm: (name: string) => `要刪除資料夾「${name}」和裡面的所有東西嗎？刪除後無法復原。`,
@@ -4142,11 +4154,12 @@ export const zhTW = {
     deleting: (name: string) => `正在刪除「${name}」…`,
     deleted: (name: string) => `已刪除「${name}」。`,
     replaceOne: (name: string) => `「${name}」已經存在，要取代它嗎？`,
-    refusedFolder: (name: string) => `「${name}」是資料夾：請上傳裡面的檔案。`,
     refusedSize: (name: string, mb: number) => `「${name}」太大：最多 ${mb} MB。`,
-    refusedTooMany: (n: number) => `一次最多上傳 ${n} 個檔案，其餘的沒有上傳。`,
+    refusedTooMany: (n: number) => `一次最多上傳 ${n.toLocaleString('zh-TW')} 個項目，其餘的沒有上傳。`,
+    refusedTooDeep: (depth: number) => `資料夾層數太深：最多 ${depth} 層。`,
     refusedDuplicate: (name: string) => `「${name}」選了兩次，只上傳一次。`,
     refusedIsFolder: (name: string) => `這裡已經有叫「${name}」的資料夾。`,
+    refusedIsFile: (name: string) => `這裡已經有叫「${name}」的檔案。`,
     badName: (name: string) => `「${name}」不能當檔名。`,
     /** Between two sentences of a message: none in Chinese, a space in English. */
     sentenceGap: '',

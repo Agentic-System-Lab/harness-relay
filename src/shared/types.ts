@@ -1509,9 +1509,15 @@ export const FILE_LIMITS = { maxEntries: 2000, maxPreviewBytes: 512 * 1024, zipI
  * again; about 10,000 lines of a CSV, which a phone's text box still edits smoothly and a save sends
  * in one JSON body. `maxUploadBytes`: the largest file uploaded, as for an attachment
  * (`ATTACHMENT_LIMITS.maxBytes`): a phone's photo or a PDF, base64 in one JSON body of about 27 MB.
- * `maxUploadFiles`: the most files one pick or drop takes; they go up one at a time.
+ * `maxUploadFiles`: the most files and empty folders one pick or drop takes; they go up one at a time.
+ * `maxUploadDepth`: the deepest nested subfolder path created under the target folder.
  */
-export const FILE_EDIT_LIMITS = { maxEditBytes: FILE_LIMITS.maxPreviewBytes, maxUploadBytes: 20 * 1024 * 1024, maxUploadFiles: 20 };
+export const FILE_EDIT_LIMITS = {
+  maxEditBytes: FILE_LIMITS.maxPreviewBytes,
+  maxUploadBytes: 20 * 1024 * 1024,
+  maxUploadFiles: 1000,
+  maxUploadDepth: 32,
+};
 
 /** Saving a text file from the Files panel (`PUT /api/conversations/:id/files/text`). */
 export interface FileSaveRequest {
@@ -1527,13 +1533,34 @@ export interface FileSaveRequest {
 /** Uploading a file into a folder from the Files panel (`POST /api/conversations/:id/files/upload`). */
 export interface FileUploadRequest {
   root?: string;
-  /** The folder, relative to the root ('' = the root). */
+  /** The existing folder, relative to the root ('' = the root). */
   dir: string;
+  /**
+   * Relative subfolder path inside `dir` to create as needed (from a folder upload, separated with `/`,
+   * e.g. `site/css`). Absent or empty writes directly into `dir`.
+   */
+  subdir?: string;
   name: string;
   /** Base64 contents, as attachments send them. */
   data: string;
   /** Replace a file of that name, which the user agreed to; without it, one there is a 409 `FILE_EXISTS`. */
   replace?: boolean;
+}
+
+/** Creating a folder (and any missing parents under `dir`) from the Files panel (`POST /api/conversations/:id/files/folder`). */
+export interface FileFolderRequest {
+  root?: string;
+  /** The existing folder, relative to the root ('' = the root). */
+  dir: string;
+  /** Relative folder path inside `dir`, separated with `/` (e.g. `site/empty`). */
+  path: string;
+}
+
+/** A folder ensured in the working directory. */
+export interface FileFolderCreated {
+  path: string;
+  /** Whether the folder (or at least one parent inside `dir`) was created; false when it already existed. */
+  created: boolean;
 }
 
 /** Deleting a file or a folder (with all it holds) from the Files panel (`DELETE /api/conversations/:id/files`). */

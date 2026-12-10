@@ -4131,10 +4131,25 @@ export const en: Messages = {
     exists: (name) => `"${name}" exists already.`,
     upload: 'Upload files',
     uploadHint: (folder) => `Upload files into "${folder}"`,
+    uploadFilesOrFolder: 'Upload files or a folder',
+    uploadFilesOrFolderHint: (folder) => `Upload files or a folder into "${folder}"`,
+    uploadFiles: 'Files…',
+    uploadFolder: 'Folder…',
+    readingFolder: 'Reading folder…',
+    folderEmpty: 'That folder has no files to upload.',
+    folderReadFailed: (name) => `Could not read "${name}".`,
     dropHere: (folder) => `Drop to upload into "${folder}"`,
     uploading: (done, total, name) => `Uploading ${done} of ${total}: ${name}…`,
-    uploaded: (n) => (n === 1 ? 'Uploaded 1 file.' : `Uploaded ${n} files.`),
+    uploaded: (files, folders = 0, skippedGit = false) => {
+      const parts = [
+        ...(files ? [files === 1 ? '1 file' : `${files} files`] : []),
+        ...(folders ? [folders === 1 ? '1 folder' : `${folders} folders`] : []),
+      ];
+      return `Uploaded ${parts.join(' and ')}${skippedGit ? ' (.git was skipped)' : ''}.`;
+    },
     replaceConfirm: (names) => `This folder already has:\n${names.join('\n')}\n\nReplace them? Cancel uploads only the others.`,
+    replaceInFolder: (name) =>
+      `"${name}" exists already.\n\nReplace existing files in this upload? Cancel skips existing files and uploads only the others.`,
     deleteHint: (name) => `Delete ${name}`,
     deleteFileConfirm: (name) => `Delete "${name}"? This cannot be undone.`,
     deleteFolderConfirm: (name) => `Delete the folder "${name}" and everything in it? This cannot be undone.`,
@@ -4142,11 +4157,12 @@ export const en: Messages = {
     deleting: (name) => `Deleting "${name}"…`,
     deleted: (name) => `Deleted "${name}".`,
     replaceOne: (name) => `"${name}" exists already. Replace it?`,
-    refusedFolder: (name) => `"${name}" is a folder: upload the files in it.`,
     refusedSize: (name, mb) => `"${name}" is too large: at most ${mb} MB.`,
-    refusedTooMany: (n) => `At most ${n} files go up at once; the others were not uploaded.`,
+    refusedTooMany: (n) => `At most ${n.toLocaleString('en')} items go up at once; the others were not uploaded.`,
+    refusedTooDeep: (depth) => `Folder is nested too deep: at most ${depth} levels.`,
     refusedDuplicate: (name) => `"${name}" was picked twice; it goes up once.`,
     refusedIsFolder: (name) => `There is a folder named "${name}" here.`,
+    refusedIsFile: (name) => `There is a file named "${name}" here.`,
     badName: (name) => `"${name}" cannot be a file's name.`,
     sentenceGap: ' ',
     nameProblem: {
