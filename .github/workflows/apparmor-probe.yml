@@ -1,0 +1,83 @@
+# Temporary: how Harness Relay's own sandbox fares on an Ubuntu host with Ubuntu's own AppArmor profile
+# for bubblewrap, and what lets it start in a way that lasts once AppArmor loads its profiles again.
+# Runs only when this file is pushed to the branch; removed once it has answered.
+name: AppArmor probe (temporary)
+
+on:
+  push:
+    branches: [claude/sleepy-edison-63ydwc]
+    paths: [.github/workflows/apparmor-probe.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.os }}, ${{ matrix.way }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+        way: [settings, docs]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Probe
+        env:
+          WAY: ${{ matrix.way }}
+        run: |
+          set +e
+          missing=$(for p in bubblewrap socat ripgrep; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
+          if [ -n "$missing" ]; then sudo apt-get update -q && sudo apt-get install -y -q $missing; fi
+          avail() {
+            echo "=== $1"
+            echo "under bwrap: $(bwrap --ro-bind / / --unshare-all --proc /proc --dev /dev cat /proc/self/attr/current 2>&1)"
+            npx tsx scripts/sandbox-check.ts --only available 2>&1 | grep -E 'available|checks passed' | cut -c1-220
+          }
+          profiles() { sudo aa-status 2>/dev/null | grep -iE 'bwrap|userns' | sed 's/^/  /'; }
+          grep PRETTY /etc/os-release
+          echo "restrict: $(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)"
+          bwrap --version; apparmor_parser --version | head -1
+          echo "Loaded:"; profiles
+          echo "Files naming bwrap:"; ls -la /etc/apparmor.d | grep -i bwrap
+          for f in /etc/apparmor.d/*; do
+            if [ -f "$f" ] && grep -q /usr/bin/bwrap "$f" && grep -Eq '^[[:space:]]*userns' "$f"; then echo "Settings' check counts it: $f"; fi
+          done
+          echo "--- bwrap-userns-restrict:"; grep -v '^\s*#' /etc/apparmor.d/bwrap-userns-restrict 2>/dev/null | grep -v '^\s*$'
+          avail "1 as the runner is"
+          if [ "$WAY" = settings ]; then
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' \
+              'profile harness-relay-bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '' \
+              '  include if exists <local/harness-relay-bwrap>' '}' | sudo tee /etc/apparmor.d/harness-relay-bwrap > /dev/null
+            sudo apparmor_parser -r /etc/apparmor.d/harness-relay-bwrap; echo "parser: $?"
+            avail "2 Settings' harness-relay-bwrap beside Ubuntu's"
+            sudo systemctl reload apparmor; echo "reload: $?"
+            avail "3 the same, after AppArmor reloaded"
+            if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+              sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/bwrap-userns-restrict
+              sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict; echo "remove: $?"
+              sudo apparmor_parser -r /etc/apparmor.d/harness-relay-bwrap; echo "parser: $?"
+              echo "Loaded:"; profiles
+              avail "4 Ubuntu's disabled, Settings' profile"
+              sudo systemctl reload apparmor; echo "reload: $?"
+              echo "Loaded:"; profiles
+              avail "5 the same, after AppArmor reloaded"
+            fi
+          else
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' \
+              'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '  include if exists <local/bwrap>' '}' |
+              sudo tee /etc/apparmor.d/bwrap > /dev/null
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap; echo "parser: $?"
+            echo "Loaded:"; profiles
+            avail "2 Claude Code's docs' bwrap, replacing Ubuntu's"
+            sudo systemctl reload apparmor; echo "reload: $?"
+            echo "Loaded:"; profiles
+            avail "3 the same, after AppArmor reloaded"
+            sudo journalctl -u apparmor -n 15 --no-pager 2>/dev/null | tail -15
+          fi
+          exit 0
