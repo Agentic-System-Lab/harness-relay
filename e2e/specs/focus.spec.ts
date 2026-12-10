@@ -380,6 +380,31 @@ test.describe('focus reading', () => {
   });
 });
 
+/** Where the coming-back note's parts are: the strip inside its padding, the words and their lines, its buttons. */
+async function noteLayout(page: Page) {
+  return page.locator('.revisit-banner').evaluate((el) => {
+    const box = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, middle: (r.top + r.bottom) / 2 };
+    };
+    const strip = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    const text = el.querySelector('.revisit-text')!;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    return {
+      inner: { left: strip.left + parseFloat(style.paddingLeft), right: strip.right - parseFloat(style.paddingRight) },
+      main: box(el.querySelector('.revisit-main')!),
+      text: box(text),
+      // Where the words' glyphs are, whatever room their box takes.
+      ink: (({ left, right }) => ({ left, right }))(range.getBoundingClientRect()),
+      lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size,
+      read: box(el.querySelector('.revisit-read')!),
+      dismiss: box(el.querySelector('.revisit-dismiss')!),
+    };
+  });
+}
+
 // The note and the line hold with focus reading off too (as on these servers): here, every reply whole.
 test.describe('coming back', () => {
   test('coming back to a chat says what came in since, marks where the user left off, and forgets it once read', async ({
@@ -403,6 +428,16 @@ test.describe('coming back', () => {
     await expect(composer(page)).toBeVisible();
     const banner = page.locator('.revisit-banner');
     await expect(banner).toContainText('Since you were last here, @Claude sent 1 reply.');
+    // On a computer it fits on one line: the words, Read from there and × side by side, centred in the strip.
+    const at = await noteLayout(page);
+    expect(at.lines).toBe(1);
+    expect(Math.abs(at.text.middle - at.dismiss.middle)).toBeLessThanOrEqual(1);
+    expect(Math.abs(at.read.middle - at.dismiss.middle)).toBeLessThanOrEqual(1);
+    // Read from there right after the words and × right after it (8px apart), the three in the strip's middle.
+    expect(at.read.left - at.ink.right).toBeGreaterThanOrEqual(7);
+    expect(at.read.left - at.ink.right).toBeLessThanOrEqual(9);
+    expect(at.dismiss.left - at.read.right).toBeLessThanOrEqual(9);
+    expect(Math.abs(at.ink.left - at.inner.left - (at.inner.right - at.dismiss.right))).toBeLessThanOrEqual(1);
     const line = page.locator('.revisit-divider');
     await expect(line).toHaveText('Where you left off');
     await page.locator('.messages').evaluate((el) => el.scrollTo(0, el.scrollHeight));
@@ -451,6 +486,92 @@ test.describe('coming back', () => {
     await banner.getByRole('button', { name: 'Dismiss this note' }).click();
     await expect(banner).toHaveCount(0);
   });
+});
+
+// On a phone the note does not fit on one line. Its words wrap beside Read from there and ×, keeping about ten
+// full-width characters; narrower still, Read from there goes under them. × stays at the strip's end either way: it
+// once dropped to a line of its own under the words and Read from there, alone in the strip's middle. A usual phone in
+// Chinese, as a phone showed it, and the narrowest in English, whose button is the wider.
+test.describe('coming back on a phone', () => {
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
+  for (const { lang, width, layout, note, read, dismiss } of [
+    {
+      lang: 'zh-TW',
+      width: 390,
+      layout: 'beside',
+      note: '你上次看到這裡之後，@Analyst 回覆了 1 則。',
+      read: '從那裡讀',
+      dismiss: '關掉這則提示',
+    },
+    {
+      lang: 'en',
+      width: 320,
+      layout: 'under',
+      note: 'Since you were last here, @Analyst sent 1 reply.',
+      read: 'Read from there',
+      dismiss: 'Dismiss this note',
+    },
+  ] as const)
+    test.describe(`${lang}, ${width}px`, () => {
+      test.use({ viewport: { width, height: 800 }, userAgent, deviceScaleFactor, isMobile, hasTouch, lang });
+
+      test(`the note's words wrap, Read from there ${layout === 'beside' ? 'beside them' : 'under them'}, and × keeps to the strip's end and takes a finger`, async ({
+        browserName,
+        page,
+        relay,
+      }) => {
+        test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+        const id = await openTeamChat(page, relay, [{ name: 'Analyst', provider: 'claude' }]);
+        await relay.api(`/api/conversations/${id}/messages`, { body: { text: 'First' } });
+        const first = (await settled(relay, id)).messages.at(-1)!.id;
+        // Read to the end in front, then away from the chat while the team answers again.
+        await page.locator('.messages').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+        await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem('relay:readUpTo') ?? '{}')[id]?.id, id)).toBe(first);
+        await page.goto(`${relay.base}/#/`);
+        await relay.api(`/api/conversations/${id}/messages`, { body: { text: 'Second' } });
+        await settled(relay, id);
+        await page.goto(`${relay.base}/#/c/${id}`);
+        await expect(composer(page)).toBeVisible();
+
+        const banner = page.locator('.revisit-banner');
+        await expect(banner.locator('.revisit-text')).toHaveText(note);
+        const at = await noteLayout(page);
+        // × at the strip's end, right of the words and Read from there, in the middle of what they take.
+        expect(Math.abs(at.inner.right - at.dismiss.right)).toBeLessThanOrEqual(1);
+        expect(at.dismiss.right).toBeLessThanOrEqual(width);
+        expect(at.main.right).toBeLessThanOrEqual(at.dismiss.left);
+        expect(Math.abs(at.dismiss.middle - at.main.middle)).toBeLessThanOrEqual(1);
+        // The words wrap, from the strip's start.
+        expect(at.lines).toBeGreaterThanOrEqual(2);
+        expect(Math.abs(at.text.left - at.inner.left)).toBeLessThanOrEqual(1);
+        if (layout === 'beside') {
+          // One line: the words, Read from there and × side by side, each in its middle.
+          expect(at.text.right).toBeLessThanOrEqual(at.read.left);
+          expect(Math.abs(at.read.middle - at.dismiss.middle)).toBeLessThanOrEqual(1);
+          expect(Math.abs(at.text.middle - at.dismiss.middle)).toBeLessThanOrEqual(1);
+        } else {
+          // Too narrow for ten full-width characters beside it: Read from there under the words, from their edge,
+          // the words keeping the width beside ×.
+          expect(at.read.top).toBeGreaterThanOrEqual(at.text.bottom);
+          expect(Math.abs(at.read.left - at.text.left)).toBeLessThanOrEqual(1);
+          expect(at.text.right - at.text.left).toBeGreaterThan(at.read.right - at.read.left);
+        }
+        // A finger's size each.
+        expect((await banner.getByRole('button', { name: read, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        const dismissButton = banner.getByRole('button', { name: dismiss, exact: true });
+        const dismissBox = (await dismissButton.boundingBox())!;
+        expect(dismissBox.width).toBeGreaterThanOrEqual(44);
+        expect(dismissBox.height).toBeGreaterThanOrEqual(44);
+        // Nothing scrolls sideways.
+        expect(await banner.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(
+          0,
+        );
+
+        await dismissButton.tap();
+        await expect(banner).toHaveCount(0);
+      });
+    });
 });
 
 test.describe('focus reading on a phone', () => {
