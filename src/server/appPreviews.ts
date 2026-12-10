@@ -68,7 +68,8 @@ export function isPreviewHost(host: string, domain?: string): boolean {
 
 function headersFor(parent: string, address?: URL) {
   return new Headers({
-    'cache-control': 'no-store',
+    // Tell reverse proxies and CDNs (such as Cloudflare Web Analytics) not to rewrite preview HTML.
+    'cache-control': 'no-store, no-transform',
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
     'permissions-policy': 'camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), payment=()',
@@ -85,9 +86,33 @@ function bridge(parent: string): string {
   return (
     '<script>(()=>{const relay=' +
     JSON.stringify(parent) +
-    ';addEventListener("message",e=>{if(e.source===parent&&e.origin===relay&&e.data==="relay-preview-reload")location.reload()});let count=0;const report=value=>{if(parent!==window&&count++<50)parent.postMessage({type:"relay-preview-error",message:String(value).slice(0,2048)},' +
-    JSON.stringify(parent) +
-    ')};addEventListener("error",e=>report(e.message||"Resource failed to load"),true);addEventListener("unhandledrejection",e=>report(e.reason));const original=console.error;console.error=(...args)=>{original.apply(console,args);report(args.join(" "))}})()</script>'
+    ';const ParseURL=URL;' +
+    'addEventListener("message",e=>{if(e.source===parent&&e.origin===relay&&e.data==="relay-preview-reload")location.reload()});' +
+    'let count=0;' +
+    'const report=value=>{if(parent!==window&&count++<50)parent.postMessage({type:"relay-preview-error",message:String(value).slice(0,2048)},relay)};' +
+    'const str=v=>typeof v==="string"?v:v&&typeof v.baseVal==="string"?v.baseVal:"";' +
+    'const isProxyScript=(el,resolved)=>{' +
+    'if(String(el.tagName||"").toLowerCase()!=="script")return false;' +
+    'if(typeof el.hasAttribute==="function"&&el.hasAttribute("data-cf-beacon"))return true;' +
+    'if(!resolved)return false;' +
+    'try{const u=new ParseURL(resolved,location.href);' +
+    'if(u.hostname==="static.cloudflareinsights.com"||u.hostname==="cloudflareinsights.com")return true;' +
+    'if(u.origin===location.origin&&u.pathname.startsWith("/cdn-cgi/"))return true}catch{}' +
+    'return false};' +
+    'addEventListener("error",e=>{' +
+    'if(e.message)return report(e.message);' +
+    'const t=e.target;' +
+    'if(t&&t.nodeType===1){' +
+    'const attr=typeof t.getAttribute==="function"?t.getAttribute("src")||t.getAttribute("href")||t.getAttribute("data")||"":"";' +
+    'const resolved=str(t.currentSrc)||str(t.src)||str(t.href)||attr;' +
+    'if(isProxyScript(t,resolved))return;' +
+    'const tag=String(t.tagName||"").toLowerCase();' +
+    'const raw=attr||resolved;' +
+    'const shown=raw?(/^data:/i.test(raw)?raw.slice(0,48)+(raw.length>48?"...":""):raw.slice(0,300)).replace(/[\\r\\n]+/g," "):"";' +
+    'return report(tag?"Resource failed to load: <"+tag+">"+(shown?" "+shown:""):"Resource failed to load")}' +
+    'report("Resource failed to load")},true);' +
+    'addEventListener("unhandledrejection",e=>report(e.reason));' +
+    'const original=console.error;console.error=(...args)=>{original.apply(console,args);report(args.join(" "))}})()</script>'
   );
 }
 

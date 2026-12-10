@@ -99,7 +99,7 @@ npm start
 
 ### 應用程式預覽
 
-在執行 Relay 的電腦上，每次預覽會使用新的 `p-….localhost` 主機名稱和 Relay 的連接埠。手機上的 `localhost` 指向手機本身。若要遠端使用 **預覽應用程式**，請透過 HTTPS 開啟聊天，並在啟動 Relay 前設定 `RELAY_PREVIEW_DOMAIN`，例如 `preview.example.net`。為 `*.preview.example.net` 設定手機可解析的 DNS 記錄和有效的萬用字元 TLS 憑證。反向代理須保留傳入的 `Host`，並將這些 HTTPS 請求送到同一個 Relay 連接埠。請使用與聊天登入網域分開的網域，並把存取範圍限制在要使用的網路內。遠端 HTTPS 預覽需要自己的分割 Cookie。若面板顯示無法驗證預覽，請允許內嵌頁面使用分割 Cookie，然後重新開啟預覽。WebKit 在本機可使用兌換票券後的隨機 loopback 主機名稱；這個方式僅接受直接來自本機且瀏覽器標為同 origin 的請求。遠端 DNS 或 TLS 尚未設定好時，仍可在執行 Relay 的電腦上使用預覽。一般單一主機名稱的 Tailscale Serve 設定僅涵蓋聊天。
+在執行 Relay 的電腦上，每次預覽會使用新的 `p-….localhost` 主機名稱和 Relay 的連接埠。手機上的 `localhost` 指向手機本身。若要遠端使用 **預覽應用程式**，請透過 HTTPS 開啟聊天，並在啟動 Relay 前設定 `RELAY_PREVIEW_DOMAIN`，例如 `preview.example.net`。為 `*.preview.example.net` 設定手機可解析的 DNS 記錄和有效的萬用字元 TLS 憑證。反向代理須保留傳入的 `Host`，將這些 HTTPS 請求送到同一個 Relay 連接埠，且不要改寫 HTML 回應（例如在 Cloudflare 上針對預覽網域關閉 Web Analytics／RUM 自動注入與 Rocket Loader；Relay 也會加上 `Cache-Control: no-store, no-transform`，讓遵守標準的代理不修改預覽頁面）。請使用與聊天登入網域分開的網域，並把存取範圍限制在要使用的網路內。遠端 HTTPS 預覽需要自己的分割 Cookie。若面板顯示無法驗證預覽，請允許內嵌頁面使用分割 Cookie，然後重新開啟預覽。WebKit 在本機可使用兌換票券後的隨機 loopback 主機名稱；這個方式僅接受直接來自本機且瀏覽器標為同 origin 的請求。遠端 DNS 或 TLS 尚未設定好時，仍可在執行 Relay 的電腦上使用預覽。一般單一主機名稱的 Tailscale Serve 設定僅涵蓋聊天。
 
 ## 4. 加到主畫面
 
