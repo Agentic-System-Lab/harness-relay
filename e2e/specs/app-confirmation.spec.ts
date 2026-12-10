@@ -4,9 +4,11 @@ import type { Locator, Page } from '@playwright/test';
 import type { OAuthView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { checkToolOff, openCommonApp, selectAssistant } from '../support/app-access';
-import { finishedReply, openTeamChat, replies, send } from '../support/app';
+import { finishedReply, openTeamChat, replies, send, TURN_MS } from '../support/app';
 
 test('Obsidian previews the exact note in full access, supports discard, and checks for changes before saving', async ({ page, relay }) => {
+  // Five proposal turns and a reload each start a CLI and its gateway on Windows.
+  test.setTimeout(150_000);
   const vault = join(relay.root, 'Personal notes');
   mkdirSync(join(vault, '.obsidian'), { recursive: true });
   const path = join(vault, 'Project.md');
@@ -15,7 +17,7 @@ test('Obsidian previews the exact note in full access, supports discard, and che
   await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Project notes');
   const propose = async (tool: string, content: string, n: number, vaultId?: string) => {
     await send(page, JSON.stringify({ path: 'Project.md', content, vault: vaultId }) + ' e2e:mcp=obsidian_' + tool);
-    await expect(page.locator('.outbox-card')).toHaveCount(n);
+    await expect(page.locator('.outbox-card')).toHaveCount(n, { timeout: TURN_MS });
     await finishedReply(page, 'Claude');
     return page.locator('.outbox-card').nth(n - 1);
   };
@@ -66,6 +68,8 @@ test('Obsidian previews the exact note in full access, supports discard, and che
 test.describe('Slack workspace posting', () => {
   test.use({ serverEnv: { NODE_OPTIONS: '--import=' + new URL('../support/slack-posting.mjs', import.meta.url).href } });
   test('a workspace token enables a Slack message preview, and only Send posts the exact message once', async ({ page, relay }) => {
+    // Two proposal turns, a reload and the final tool-access check each start a CLI and its gateway on Windows.
+    test.setTimeout(120_000);
     const posts = join(relay.dataDir, 'slack-posts.jsonl');
     await page.goto(relay.base + '/#/settings/apps');
     const row = page.getByRole('listitem', { name: 'Slack', exact: true });
@@ -92,7 +96,7 @@ test.describe('Slack workspace posting', () => {
     const proposal = JSON.stringify({ destination: 'https://relay-demo.slack.com/archives/CPLANS', text }) + ' e2e:mcp=slack_send_message';
     await send(page, proposal);
     const first = page.locator('.outbox-card').first();
-    await expect(first).toContainText('#planning · CPLANS');
+    await expect(first).toContainText('#planning · CPLANS', { timeout: TURN_MS });
     await expect(first).toContainText('Demo bot · URELAY');
     await expect(first.locator('.outbox-body')).toHaveJSProperty('textContent', text);
     await finishedReply(page, 'Claude');
@@ -102,7 +106,7 @@ test.describe('Slack workspace posting', () => {
     expect(existsSync(posts)).toBe(false);
     await send(page, proposal);
     const last = page.locator('.outbox-card').nth(1);
-    await expect(last).toContainText('Needs your decision');
+    await expect(last).toContainText('Needs your decision', { timeout: TURN_MS });
     await page.reload();
     expect(existsSync(posts)).toBe(false);
     await last.getByRole('button', { name: 'Confirm and send', exact: true }).click();
@@ -606,6 +610,8 @@ test.describe('Google Docs editing with Relay confirmation', () => {
   });
 
   test('removing Drive and Docs from one account preserves Gmail, Calendar and a second Drive account', async ({ page, relay }) => {
+    // Multiple OAuth flows, reloads and a Drive search turn on Windows.
+    test.setTimeout(90_000);
     const drive = await openCommonApp(page, relay, 'Google Drive');
     const permission = drive.getByRole('combobox', { name: 'Access for this account' });
     const signIn = drive.getByRole('button', { name: 'Sign in with Google', exact: true });
