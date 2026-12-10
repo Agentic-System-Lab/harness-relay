@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createServer as createHttpServer } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { duplexPair, type Duplex } from 'node:stream';
+import { runInNewContext } from 'node:vm';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { AppPreviews } from '../src/server/appPreviews';
 import { previewAddress, previewParent, type PreviewTarget } from '../src/server/previewTarget';
@@ -649,5 +650,195 @@ describe('WebSockets to the app', () => {
     const entry = await view(service, url, url.pathname);
     expect(entry.headers.get('content-security-policy')).toContain(`connect-src 'self' ws://${url.host};`);
     await service.close();
+  });
+});
+
+describe('preview proxy headers and bridge error reporting', () => {
+  it('sends Cache-Control: no-store, no-transform on every preview response so proxies do not rewrite HTML', async () => {
+    const service = new AppPreviews('relay', async () => ({
+      request: async (r) => {
+        const path = new URL(r.url).pathname;
+        if (path === '/bad') throw new Error('boom');
+        if (path === '/app.js') return new Response('console.log(1)', { headers: { 'content-type': 'application/javascript' } });
+        return new Response('<!doctype html><p>slide</p>', { headers: { 'content-type': 'text/html' } });
+      },
+      stop: async () => {},
+    }));
+    const url = new URL((await service.start('chat', target, address(), parent, new AbortController().signal)).url);
+    try {
+      const entry = await view(service, url, url.pathname);
+      expect(entry.headers.get('cache-control')).toBe('no-store, no-transform');
+      const cookie = entry.headers.get('set-cookie')!.split(';')[0]!;
+      const page = await view(service, url, '/', { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
+      expect(page.headers.get('cache-control')).toBe('no-store, no-transform');
+      const asset = await view(service, url, '/app.js', { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
+      expect(asset.headers.get('cache-control')).toBe('no-store, no-transform');
+      const forbidden = await view(service, url, '/', { headers: { 'sec-fetch-site': 'cross-site' } });
+      expect(forbidden.status).toBe(403);
+      expect(forbidden.headers.get('cache-control')).toBe('no-store, no-transform');
+      const failedHtml = await view(service, url, '/bad', { headers: { cookie, 'sec-fetch-site': 'same-origin', accept: 'text/html' } });
+      expect(failedHtml.status).toBe(502);
+      expect(failedHtml.headers.get('cache-control')).toBe('no-store, no-transform');
+      const failedApi = await view(service, url, '/bad', { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
+      expect(failedApi.status).toBe(502);
+      expect(failedApi.headers.get('cache-control')).toBe('no-store, no-transform');
+    } finally {
+      await service.close();
+    }
+  });
+
+  it('ignores proxy-injected telemetry scripts while naming real failed resources', async () => {
+    const service = new AppPreviews('relay', async () => ({
+      request: async () => new Response('<!doctype html><h1>Slides</h1>', { headers: { 'content-type': 'text/html' } }),
+      stop: async () => {},
+    }));
+    const url = new URL((await service.start('chat', target, address(), parent, new AbortController().signal)).url);
+    let script = '';
+    try {
+      const entry = await view(service, url, url.pathname);
+      const cookie = entry.headers.get('set-cookie')!.split(';')[0]!;
+      const html = await (await view(service, url, '/', { headers: { cookie, 'sec-fetch-site': 'same-origin' } })).text();
+      script = html.match(/^<!doctype html><script>([\s\S]*?)<\/script>/)?.[1] ?? '';
+    } finally {
+      await service.close();
+    }
+    expect(script).not.toBe('');
+
+    const listeners = new Map<string, ((event: unknown) => void)[]>();
+    const posted: { data: unknown; origin: string }[] = [];
+    let reloaded = 0;
+    const parentWin = { postMessage: (data: unknown, origin: string) => void posted.push({ data, origin }) };
+    const ctx: Record<string, unknown> = {
+      URL,
+      location: { href: url.origin + '/#p1', origin: url.origin, reload: () => void reloaded++ },
+      parent: parentWin,
+      console: { error: vi.fn() },
+      addEventListener: (type: string, fn: (event: unknown) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+    };
+    ctx.window = ctx;
+    runInNewContext(script, ctx);
+    // Even if user code later shadows global URL, the bridge keeps the original constructor.
+    ctx.URL = class BrokenURL {
+      constructor() {
+        throw new Error('shadowed');
+      }
+    };
+
+    const emit = (type: string, event: unknown) => {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    };
+    const element = (tagName: string, attrs: Record<string, string> = {}, props: Record<string, unknown> = {}) => ({
+      nodeType: 1,
+      tagName,
+      hasAttribute: (name: string) => name in attrs,
+      getAttribute: (name: string) => attrs[name] ?? null,
+      ...props,
+    });
+
+    // Proxy-injected Cloudflare scripts are silently ignored.
+    emit('error', {
+      target: element(
+        'SCRIPT',
+        { src: 'https://static.cloudflareinsights.com/beacon.min.js/vce70182', 'data-cf-beacon': '{"token":"abc"}' },
+        { src: 'https://static.cloudflareinsights.com/beacon.min.js/vce70182' },
+      ),
+    });
+    emit('error', {
+      target: element(
+        'SCRIPT',
+        { src: 'https://static.cloudflareinsights.com/beacon.min.js' },
+        { src: 'https://static.cloudflareinsights.com/beacon.min.js' },
+      ),
+    });
+    emit('error', {
+      target: element('SCRIPT', { src: '//static.cloudflareinsights.com/beacon.min.js' }),
+    });
+    emit('error', {
+      target: element('SCRIPT', { src: 'https://cloudflareinsights.com/beacon.min.js' }),
+    });
+    emit('error', {
+      target: element('SCRIPT', { src: 'https://STATIC.CLOUDFLAREINSIGHTS.COM/beacon.min.js' }),
+    });
+    emit('error', {
+      target: element('SCRIPT', { 'data-cf-beacon': '{"token":"abc"}' }),
+    });
+    emit('error', {
+      target: element(
+        'SCRIPT',
+        { src: '/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js' },
+        { src: url.origin + '/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js' },
+      ),
+    });
+    expect(posted).toEqual([]);
+
+    // Real runtime errors, lookalike hosts, cross-origin /cdn-cgi/, and real app resources are reported clearly.
+    emit('error', { message: 'Uncaught Error: Slide boom' });
+    emit('error', {
+      target: element('SCRIPT', { src: 'https://static.cloudflareinsights.com.evil.test/x.js' }),
+    });
+    emit('error', {
+      target: element('SCRIPT', { src: 'https://other.example/cdn-cgi/x.js' }),
+    });
+    emit('error', {
+      target: element('IMG', { src: 'https://static.cloudflareinsights.com/pixel.png' }),
+    });
+    emit('error', {
+      target: element('SCRIPT', { src: 'https://cdn.jsdelivr.net/npm/reveal.js' }),
+    });
+    emit('error', {
+      target: element('IMG', { src: './missing.png' }, { src: url.origin + '/missing.png' }),
+    });
+    emit('error', {
+      target: element('LINK', { href: 'https://fonts.googleapis.com/css2?family=Inter' }),
+    });
+    emit('error', {
+      target: element('OBJECT', { data: './deck.pdf' }),
+    });
+    emit('error', {
+      target: element('IMG', { src: '   ' }, { currentSrc: url.origin + '/responsive.webp' }),
+    });
+    emit('error', {
+      target: { nodeType: 1, tagName: 'image', href: { baseVal: 'diagram.svg' } },
+    });
+    emit('error', {
+      target: element('IMG', { src: '  data:image/png;base64,' + 'A'.repeat(200) }),
+    });
+    emit('error', {
+      target: element('IMG', { src: './line1\r\nline2.png' }),
+    });
+    emit('error', {
+      target: element('SCRIPT', { src: 'https://cdn.example.test/' + 'p'.repeat(400) }),
+    });
+    emit('error', { target: element('IMG') });
+    emit('error', { target: ctx });
+    emit('unhandledrejection', { reason: 'Promise failed' });
+    (ctx.console as { error: (...a: unknown[]) => void }).error('Console', 'err');
+    emit('message', { source: parentWin, origin: parent, data: 'relay-preview-reload' });
+
+    expect(reloaded).toBe(1);
+    expect(posted.every((p) => p.origin === parent)).toBe(true);
+    expect(posted.map((p) => (p.data as { message: string }).message)).toEqual([
+      'Uncaught Error: Slide boom',
+      'Resource failed to load: <script> https://static.cloudflareinsights.com.evil.test/x.js',
+      'Resource failed to load: <script> https://other.example/cdn-cgi/x.js',
+      'Resource failed to load: <img> https://static.cloudflareinsights.com/pixel.png',
+      'Resource failed to load: <script> https://cdn.jsdelivr.net/npm/reveal.js',
+      'Resource failed to load: <img> ./missing.png',
+      'Resource failed to load: <link> https://fonts.googleapis.com/css2?family=Inter',
+      'Resource failed to load: <object> ./deck.pdf',
+      `Resource failed to load: <img> ${url.origin}/responsive.webp`,
+      'Resource failed to load: <image> diagram.svg',
+      'Resource failed to load: <img> data:image/png;base64,' + 'A'.repeat(26) + '...',
+      'Resource failed to load: <img> ./line1 line2.png',
+      'Resource failed to load: <script> ' + ('https://cdn.example.test/' + 'p'.repeat(400)).slice(0, 300),
+      'Resource failed to load: <img>',
+      'Resource failed to load',
+      'Promise failed',
+      'Console err',
+    ]);
   });
 });

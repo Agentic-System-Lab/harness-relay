@@ -854,3 +854,51 @@ test.describe('container previews', () => {
     await expect(panel.frameLocator('iframe').getByRole('heading', { name: 'Tool page' })).toBeVisible();
   });
 });
+
+test('preview ignores proxy-injected Cloudflare beacon scripts while reporting real failed resources with their URL', async ({
+  page,
+  relay,
+}) => {
+  const slides = join(relay.workDir, 'slides');
+  mkdirSync(slides);
+  const cfBeacon =
+    '<script defer src="https://static.cloudflareinsights.com/beacon.min.js/vce70182" data-cf-beacon=\'{"token":"test"}\' onerror="document.documentElement.dataset.beaconFailed=\'1\'"></script>';
+  writeFileSync(join(slides, 'index.html'), `<!doctype html><title>Slides</title><h1>Slide 1</h1>${cfBeacon}`);
+
+  const cacheControls: string[] = [];
+  page.on('response', (res) => {
+    const u = new URL(res.url());
+    if (u.hostname.startsWith('p-') && u.hostname.endsWith('.localhost') && u.pathname === '/')
+      cacheControls.push(res.headers()['cache-control'] ?? '');
+  });
+
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+  await chooseChatAction(page, 'Files');
+  const files = page.getByRole('dialog', { name: 'Files' });
+  await files.getByRole('button', { name: 'slides', exact: true }).click();
+  await files.getByRole('button', { name: 'Preview this folder' }).click();
+
+  const panel = page.getByLabel('App preview', { exact: true });
+  const frame = panel.frameLocator('iframe');
+  await expect(frame.getByRole('heading')).toHaveText('Slide 1');
+  // Wait until the CSP-blocked beacon script has actually fired its error event and the frame finished loading.
+  await expect(frame.locator('html')).toHaveAttribute('data-beacon-failed', '1');
+  await expect(panel.getByRole('button', { name: 'Refresh' })).toBeEnabled();
+  expect(cacheControls).toContain('no-store, no-transform');
+  await expect(panel.getByRole('log')).toHaveCount(0);
+
+  // A genuine blocked external script or missing local image is still reported with details, while the beacon stays ignored.
+  writeFileSync(
+    join(slides, 'index.html'),
+    `<!doctype html><title>Slides</title><h1>Slide 2</h1><script src="https://cdn.example.invalid/deck.js"></script><img src="./missing.png" alt="x">${cfBeacon}`,
+  );
+  await previewControls(panel);
+  await panel.getByRole('button', { name: 'Rebuild preview' }).click();
+  await expect(frame.getByRole('heading')).toHaveText('Slide 2');
+  await expect(frame.locator('html')).toHaveAttribute('data-beacon-failed', '1');
+  const log = panel.getByRole('log');
+  await expect(log.locator('li')).toHaveCount(2);
+  await expect(log).toContainText('Resource failed to load: <script> https://cdn.example.invalid/deck.js');
+  await expect(log).toContainText('Resource failed to load: <img> ./missing.png');
+  await expect(log).not.toContainText('cloudflareinsights');
+});
