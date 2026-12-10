@@ -1077,6 +1077,9 @@ describe('team checks: applying a parallel result', () => {
     orchestrator.checkCommandDeps = {
       ...defaultCheckCommandDeps,
       platform: 'linux',
+      // With full access the command runs in the sandbox wherever it starts (checkBeforeApply()), and
+      // so never reaches the stand-in below: on a computer with bubblewrap, this one has none.
+      sandboxAvailable: async () => ({ ok: false, reason: 'test' }),
       runShellScript: (async (_sh: string, _f: readonly string[], _s: string, o: { signal?: AbortSignal }) => {
         started();
         if (!o.signal?.aborted) await new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }));

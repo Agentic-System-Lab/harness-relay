@@ -17,7 +17,7 @@ const { Orchestrator } = await import('../src/server/orchestrator');
 const { ProviderService } = await import('../src/server/providers');
 const { SettingsStore } = await import('../src/server/settings');
 const { Store } = await import('../src/server/store');
-const { signInLink } = await import('../src/server/signin');
+const { loginLines, signInLink } = await import('../src/server/signin');
 
 describe('sign-in codes', () => {
   it('are eight characters of Crockford base 32, shown in two halves and read forgivingly', () => {
@@ -48,6 +48,26 @@ describe('sign-in codes', () => {
     expect(sessionCookieName({ npm_lifecycle_event: 'dev' })).toBe('relay_session');
     expect(sessionCookieName({ npm_lifecycle_event: 'dev', RELAY_DEV_WEB_PORT: '5173' })).toBe('relay_session');
     expect(sessionCookieName({ npm_lifecycle_event: 'dev', RELAY_DEV_WEB_PORT: '5174' })).toBe('relay_session_5174');
+  });
+
+  it("are printed again by npm run login: the built UI's, Vite's only where npm run dev can run, and the code", () => {
+    const at = { host: '127.0.0.1', port: 8787 };
+    expect(loginLines('ABCD-EFGH', { ...at, built: true, devTools: true })).toEqual([
+      'Sign a browser in (once, within ten minutes): http://127.0.0.1:8787/#code=ABCD-EFGH',
+      'With npm run dev: http://localhost:5173/#code=ABCD-EFGH',
+      'Or type the code on the sign-in page: ABCD-EFGH',
+    ]);
+    // The Docker image: built, without development tools, listening on every address of the container.
+    expect(loginLines('ABCD-EFGH', { host: '0.0.0.0', port: 9000, built: true, devTools: false })).toEqual([
+      'Sign a browser in (once, within ten minutes): http://127.0.0.1:9000/#code=ABCD-EFGH',
+      'Or type the code on the sign-in page: ABCD-EFGH',
+    ]);
+    // Not built: only Vite opens it.
+    for (const devTools of [true, false])
+      expect(loginLines('ABCD-EFGH', { ...at, built: false, devTools })).toEqual([
+        'Sign a browser in (once, within ten minutes): http://localhost:5173/#code=ABCD-EFGH',
+        'Or type the code on the sign-in page: ABCD-EFGH',
+      ]);
   });
 
   it("point to the port npm run dev's Vite took when 5173 was in use", () => {

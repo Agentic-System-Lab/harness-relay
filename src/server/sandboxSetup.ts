@@ -19,7 +19,7 @@ import { portableInstallEnv } from './portableInstall';
 import { isProgram, searchDirs } from './executable';
 import { t } from './i18n';
 import { runProcess, runShellScript, runSync } from './process';
-import { pathHostNode, sandboxNode, sandboxNodeFolder } from './relaySandbox';
+import { pathHostNode, sandboxNode, sandboxNodeFolder, shellQuote } from './relaySandbox';
 
 /*
  * What the agents' OS sandboxes need that this computer lacks, and installing it, from Settings →
@@ -140,8 +140,33 @@ export const APPARMOR_PROFILE = [
   '}',
 ].join('\n');
 
-/** Whether an AppArmor profile's text lets `/usr/bin/bwrap` make user namespaces (Claude Code's docs' `bwrap`, or Harness Relay's). */
-export const letsBwrap = (text: string) => /\/usr\/bin\/bwrap\b/.test(text) && /^\s*userns\b/m.test(text);
+/**
+ * A profile's first line that attaches it to `/usr/bin/bwrap`, in AppArmor's own namespace (not a
+ * namespaced one, such as GNOME's `:glycin:bwrap`), with its flags: `profile <name> /usr/bin/bwrap
+ * flags=(…) {`, or the path alone. A rule (`/usr/bin/bwrap px,`) ends with a comma, not a brace.
+ * `ADMIN_SCRIPT` reads profiles with the same patterns, as grep's (`BWRAP_HEADER`, `BWRAP_UNCONFINED`).
+ */
+const BWRAP_PROFILE = /^[ \t]*(?:profile[ \t]+[^:\s]\S*[ \t]+)?\/usr\/bin\/bwrap(?:[ \t]+flags=\(([^)]*)\))?[ \t]*\{/gm;
+const bwrapProfiles = (text: string) => [...text.matchAll(BWRAP_PROFILE)].map((m) => ({ unconfined: /\bunconfined\b/.test(m[1] ?? '') }));
+
+/** Whether an AppArmor profile's text lets `/usr/bin/bwrap` make user namespaces, unconfined (Claude Code's docs' `bwrap`, or Harness Relay's). */
+export const letsBwrap = (text: string) =>
+  bwrapProfiles(text).some((p) => p.unconfined) && /^[ \t]*(?:allow[ \t]+)?userns[ \t]*,/m.test(text);
+
+/**
+ * Whether an AppArmor profile's text confines `/usr/bin/bwrap`, as Ubuntu's own `bwrap-userns-restrict`
+ * does on Ubuntu 26.04 (seen on GitHub's runner; not on 24.04's): what bwrap starts then runs as `unpriv_bwrap`,
+ * without capabilities, so the namespace a sandbox makes inside bwrap's is refused. Such a profile
+ * attaches beside one that lets bwrap, and is loaded again at each start, so it is turned off.
+ */
+export const confinesBwrap = (text: string) => bwrapProfiles(text).some((p) => !p.unconfined);
+
+/** `BWRAP_PROFILE`'s first line as grep -E reads it, with any flags, and with `unconfined` among them; a `userns` rule. */
+export const BWRAP_HEADER =
+  '^[[:space:]]*(profile[[:space:]]+[^:[:space:]][^[:space:]]*[[:space:]]+)?/usr/bin/bwrap([[:space:]]+flags=\\([^)]*\\))?[[:space:]]*\\{';
+export const BWRAP_UNCONFINED =
+  '^[[:space:]]*(profile[[:space:]]+[^:[:space:]][^[:space:]]*[[:space:]]+)?/usr/bin/bwrap[[:space:]]+flags=\\([^)]*unconfined[^)]*\\)[[:space:]]*\\{';
+const USERNS_RULE = '^[[:space:]]*(allow[[:space:]]+)?userns[[:space:]]*,';
 
 /** The exit code `ADMIN_SCRIPT` gives for its own 126 or 127 (a command it runs that cannot run, or is not there), which pkexec keeps for its prompt. */
 export const SCRIPT_CANNOT_RUN = 125;
@@ -175,9 +200,30 @@ export const ADMIN_SCRIPT = [
   '    esac',
   '  fi',
   '  if [ -n "$HARNESS_RELAY_APPARMOR" ]; then',
+  // The folder the profiles are in (/etc/apparmor.d), and the files of it AppArmor loads (not those `disable/` names).
+  '    dir=$(dirname "$HARNESS_RELAY_APPARMOR_FILE")',
+  `    header='${BWRAP_HEADER}'`,
+  `    unconfined='${BWRAP_UNCONFINED}'`,
+  `    userns='${USERNS_RULE}'`,
+  '    off=',
+  '    for f in "$dir"/*; do',
+  '      [ -f "$f" ] && [ ! -e "$dir/disable/${f##*/}" ] || continue',
+  // A profile that confines /usr/bin/bwrap, turned off at once and at the next start: `-R` fails only for one not loaded.
+  '      if [ "$(grep -Ec "$header" "$f")" -gt "$(grep -Ec "$unconfined" "$f")" ]; then',
+  '        mkdir -p "$dir/disable"',
+  '        ln -sf "$f" "$dir/disable/${f##*/}"',
+  '        apparmor_parser -R "$f" || :',
+  '        off=1',
+  '      fi',
+  '    done',
   '    found=',
-  '    for f in /etc/apparmor.d/*; do',
-  '      if [ -f "$f" ] && grep -q /usr/bin/bwrap "$f" && grep -Eq "^[[:space:]]*userns" "$f"; then found=1; fi',
+  '    for f in "$dir"/*; do',
+  '      [ -f "$f" ] && [ ! -e "$dir/disable/${f##*/}" ] || continue',
+  '      if grep -Eq "$unconfined" "$f" && grep -Eq "$userns" "$f"; then',
+  '        found=1',
+  // Loaded again: the profile turned off may have had its name (Claude Code's docs' `bwrap` has Ubuntu's).
+  '        if [ -n "$off" ]; then apparmor_parser -r "$f"; fi',
+  '      fi',
   '    done',
   '    if [ -z "$found" ]; then',
   '      printf "%s\\n" "$HARNESS_RELAY_APPARMOR" > "$HARNESS_RELAY_APPARMOR_FILE"',
@@ -446,10 +492,22 @@ export class SandboxSetup {
     return n.programs.some((p) => !this.linux.find(p)) || (n.libs ?? []).some((l) => !this.hasLib(l));
   }
 
-  /** Whether AppArmor keeps bubblewrap from making user namespaces here, with no profile that lets it. */
-  private apparmorNeeded(): boolean {
-    if (this.host.read(USERNS_RESTRICTION)?.trim() !== '1' || !this.linux.find('apparmor_parser')) return false;
-    return !this.host.list(APPARMOR_DIR).some((name) => letsBwrap(this.host.read(posix.join(APPARMOR_DIR, name)) ?? ''));
+  /**
+   * Whether AppArmor keeps bubblewrap from making the namespaces the sandboxes need here: what it takes,
+   * the profile that lets bwrap (one there, or Harness Relay's, then written), and the files of the
+   * profiles that confine it, which the install turns off; undefined when nothing is needed. Only the files AppArmor
+   * loads count, not those `disable/` names.
+   */
+  private apparmorNeeded(): { lets: string; off: string[]; write: boolean } | undefined {
+    if (this.host.read(USERNS_RESTRICTION)?.trim() !== '1' || !this.linux.find('apparmor_parser')) return undefined;
+    const disabled = new Set(this.host.list(posix.join(APPARMOR_DIR, 'disable')));
+    const loaded = this.host
+      .list(APPARMOR_DIR)
+      .filter((name) => !disabled.has(name))
+      .map((name) => ({ file: posix.join(APPARMOR_DIR, name), text: this.host.read(posix.join(APPARMOR_DIR, name)) ?? '' }));
+    const lets = loaded.find((p) => letsBwrap(p.text))?.file;
+    const off = loaded.filter((p) => confinesBwrap(p.text)).map((p) => p.file);
+    return lets && !off.length ? undefined : { lets: lets ?? APPARMOR_FILE, off, write: !lets };
   }
 
   /**
@@ -500,11 +558,19 @@ export class SandboxSetup {
         else node.blocked ??= 'libatomic';
       }
     }
-    if (this.apparmorNeeded()) {
-      const command = `sudo tee ${APPARMOR_FILE} > /dev/null <<'EOF'\n${APPARMOR_PROFILE}\nEOF\nsudo apparmor_parser -r ${APPARMOR_FILE}`;
+    const apparmor = this.apparmorNeeded();
+    if (apparmor) {
+      const { lets, off, write } = apparmor;
+      const q = (f: string) => (/^[\w./+-]+$/.test(f) ? f : shellQuote(f));
+      const command = [
+        ...(off.length ? [`sudo mkdir -p ${APPARMOR_DIR}/disable`] : []),
+        ...off.flatMap((f) => [`sudo ln -sf ${q(f)} ${APPARMOR_DIR}/disable/`, `sudo apparmor_parser -R ${q(f)}`]),
+        ...(write ? [`sudo tee ${APPARMOR_FILE} > /dev/null <<'EOF'\n${APPARMOR_PROFILE}\nEOF`] : []),
+        `sudo apparmor_parser -r ${q(lets)}`,
+      ].join('\n');
       needs.push({
         kind: 'apparmor',
-        items: [APPARMOR_FILE],
+        items: [lets, ...off],
         for: ['claude', 'codex', 'grok', 'copilot', 'open'],
         command,
         ...(adminBlock ? { blocked: adminBlock } : {}),

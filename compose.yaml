@@ -1,0 +1,67 @@
+# Harness Relay with Docker Compose, on your own computer or a cloud machine of yours (docs/docker.md):
+#
+#   mkdir -p workspace && docker compose up -d --build
+#   docker compose logs relay           # the sign-in link
+#   docker compose exec relay npm run --silent login   # another one, later
+#
+# Settings you may change go in a `.env` file beside this one (Compose reads it by itself), or in
+# `compose.override.yaml`, which Compose adds to this file; both are ignored by git, so a `git pull`
+# keeps them:
+#   RELAY_PORT           the port, on 127.0.0.1 of this machine and in the container (8787)
+#   RELAY_WORKSPACE      the folder of this machine the agents work in, at /workspace (./workspace)
+#   RELAY_UID, RELAY_GID the user the container runs as (1000): your own (`id -u`, `id -g`) on Linux,
+#                        so that the files agents make in the workspace are yours; rebuild with --build
+#   RELAY_ALLOWED_HOSTS  other names the server answers to, comma-separated: a tailnet name, or the
+#                        HTTPS reverse proxy's (docs/docker.md, "From another computer")
+#   RELAY_APT_PACKAGES   Debian packages to add to the image, space-separated: `chromium` for the
+#                        browser tools; rebuild with --build
+#   RELAY_IMAGE          the image's name (harness-relay:local)
+#   RELAY_APPARMOR       the container's AppArmor profile (unconfined): `harness-relay` on Ubuntu 23.10
+#                        and later, once docker/harness-relay.apparmor is loaded on this machine
+name: harness-relay
+
+services:
+  relay:
+    build:
+      context: .
+      args:
+        RELAY_UID: ${RELAY_UID:-1000}
+        RELAY_GID: ${RELAY_GID:-1000}
+        RELAY_APT_PACKAGES: ${RELAY_APT_PACKAGES:-}
+    image: ${RELAY_IMAGE:-harness-relay:local}
+    restart: unless-stopped
+    # This machine only. Never publish it on every address over plain http: reach it from elsewhere
+    # through an SSH tunnel, Tailscale or an HTTPS reverse proxy (docs/docker.md).
+    ports:
+      - '127.0.0.1:${RELAY_PORT:-8787}:${RELAY_PORT:-8787}'
+    environment:
+      PORT: ${RELAY_PORT:-8787}
+      RELAY_ALLOWED_HOSTS: ${RELAY_ALLOWED_HOSTS:-}
+    volumes:
+      # The database, secrets.key (the key API keys are encrypted with) and the CLIs Settings installs.
+      - data:/data
+      # The home folder: the CLIs' sign-ins, settings and sessions.
+      - home:/home/node
+      # Your projects: New chat's default working directory.
+      - ${RELAY_WORKSPACE:-./workspace}:/workspace
+    # What bubblewrap needs for the agents' sandboxes below full access (Claude Code's, Codex's,
+    # Copilot's, Muse Code's and Harness Relay's own): user namespaces (seccomp), mounting a fresh /proc
+    # (AppArmor, and /proc's masked paths), and a TUN device for Copilot's network. Without them every
+    # command below full access fails, and only full access works. They leave the container less
+    # isolated from this machine: see docs/docker.md, "Security", before you change them.
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=${RELAY_APPARMOR:-unconfined}
+      - systempaths=unconfined
+      - no-new-privileges=true
+    devices:
+      - /dev/net/tun
+    # Room in /dev/shm for the browser tools' Chromium (RELAY_APT_PACKAGES=chromium): Docker's 64 MB is
+    # too little for many pages. Memory is used only as pages need it.
+    shm_size: 1gb
+    # The server stops its agents and closes its database within 10 seconds of a stop.
+    stop_grace_period: 15s
+
+volumes:
+  data:
+  home:

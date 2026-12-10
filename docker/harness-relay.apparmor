@@ -1,0 +1,19 @@
+# The AppArmor profile for Harness Relay's container on Ubuntu 23.10 and later (docs/docker.md, "The
+# sandboxes in the container"). There AppArmor keeps a program it does not confine from making user
+# namespaces (kernel.apparmor_restrict_unprivileged_userns = 1), which bubblewrap needs for the agents'
+# sandboxes below full access; a profile for /usr/bin/bwrap on the machine does not reach the one in
+# the container. This one is the container's own: as unconfined as the profile compose.yaml gives it
+# otherwise, and allowed to make user namespaces. Load it on the machine, not in the container (it
+# stays loaded across restarts), then set RELAY_APPARMOR=harness-relay in .env:
+#
+#   sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
+#   sudo apparmor_parser -r /etc/apparmor.d/harness-relay
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile harness-relay flags=(unconfined) {
+  userns,
+
+  include if exists <local/harness-relay>
+}

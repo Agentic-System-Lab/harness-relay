@@ -22,6 +22,7 @@
 - [功能](#功能)
 - [需求](#需求)
 - [快速開始](#快速開始)
+  - [用 Docker](#用-docker)
   - [模型連線](#模型連線)
 - [桌面 app](#桌面-app)
 - [安全性](#安全性)
@@ -86,7 +87,7 @@
 
 ## 需求
 
-- Node.js **24.11 以上**（Node 24 LTS；使用內建的 `node:sqlite`）。
+- Node.js **24.11 以上**（Node 24 LTS；使用內建的 `node:sqlite`），或改用 Docker（[用 Docker](#用-docker)）。
 - 任何一個 agent CLI，已安裝且在 `PATH` 中，或在設定頁[一鍵安裝](docs/user-guide.zh-TW.md#從設定頁安裝-cli)；不需要全部都裝。[安裝 agent 的 CLI](docs/user-guide.zh-TW.md#安裝-agent-的-cli) 列出每一個、怎麼安裝、驗證過的版本，以及沙箱需要的套件（在 Linux 上，開源 agent 需要 `bubblewrap`、`socat` 與 `ripgrep`），這些可以[由設定頁安裝](docs/user-guide.zh-TW.md#安裝沙箱需要的元件)。
 - [Git](https://git-scm.com/downloads)，編輯與平行模式需要。
 
@@ -105,6 +106,20 @@ npm start
 - `git pull` 之後，請重新執行 `npm install` 和 `npm run build`，再執行 `npm start`。
 - 要用手機使用，把它分享到你的 tailnet：詳見[用手機連線（Tailscale）](docs/remote-access.zh-TW.md#1-把伺服器分享到-tailnet)。
 - 要開發 Harness Relay 本身？改用 `npm run dev`（網址是 <http://localhost:5173>；那個 port 被佔用時是下一個空的）：詳見開發者說明的[執行](docs/developer-guide.zh-TW.md#執行)。
+
+### 用 Docker
+
+在伺服器、雲端機器或你自己的電腦上，不必裝 Node.js：Docker Compose 會建置映像檔並啟動它，沙箱需要的套件已在裡面，資料存在 Docker volume 裡。
+
+```bash
+git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
+cd harness-relay
+mkdir -p workspace
+docker compose up -d --build
+docker compose logs relay
+```
+
+在同一台機器上打開它顯示的登入連結（連接埠只開在 `127.0.0.1`；從另一台電腦要透過 SSH tunnel、Tailscale 或 HTTPS），再從「**設定**」安裝成員。以你自己的使用者執行、它工作的資料夾、瀏覽器工具、雲端機器，以及有哪些不同：[用 Docker 執行](docs/docker.zh-TW.md)。
 
 <a id="開源-agent-與模型來源"></a>
 <a id="開源-agent-與自定義模型"></a>
@@ -155,6 +170,7 @@ agent 會修改你的檔案、執行指令，所以 Harness Relay 讓它們只�
 | 開發者說明 | [docs/developer-guide.md](docs/developer-guide.md) | [docs/developer-guide.zh-TW.md](docs/developer-guide.zh-TW.md) |
 | 用手機連線（Tailscale） | [docs/remote-access.md](docs/remote-access.md) | [docs/remote-access.zh-TW.md](docs/remote-access.zh-TW.md) |
 | 在 GitHub Codespaces 試用 | [docs/codespaces.md](docs/codespaces.md) | [docs/codespaces.zh-TW.md](docs/codespaces.zh-TW.md) |
+| 用 Docker 執行 | [docs/docker.md](docs/docker.md) | [docs/docker.zh-TW.md](docs/docker.zh-TW.md) |
 | 開源 agent（OpenCode、Goose、Cline、OpenHands、Pi） | [docs/open-agents.md](docs/open-agents.md) | [docs/open-agents.zh-TW.md](docs/open-agents.zh-TW.md) |
 | 各平台的作業系統沙箱 | [docs/sandboxing.md](docs/sandboxing.md) | [docs/sandboxing.zh-TW.md](docs/sandboxing.zh-TW.md) |
 | 新增 coding agent 的流程 | [docs/adding-a-coding-agent.md](docs/adding-a-coding-agent.md) | [docs/adding-a-coding-agent.zh-TW.md](docs/adding-a-coding-agent.zh-TW.md) |

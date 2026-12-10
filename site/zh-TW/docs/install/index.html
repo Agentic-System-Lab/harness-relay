@@ -19,7 +19,7 @@
     <meta property="og:title" content="安裝 Harness Relay · Harness Relay 文件" />
     <meta
       property="og:description"
-      content="怎麼安裝 Harness Relay：macOS、Windows 與 Linux 的桌面 app、第一次打開時要做什麼、還需要什麼（成員、Git、沙箱需要的東西）、它怎麼自己更新，以及怎麼解除安裝。也可以在 GitHub Codespaces 試用。"
+      content="怎麼安裝 Harness Relay：macOS、Windows 與 Linux 的桌面 app、第一次打開時要做什麼、還需要什麼（成員、Git、沙箱需要的東西）、它怎麼自己更新，以及怎麼解除安裝。也可以在 GitHub Codespaces 試用，或在伺服器上用 Docker 執行。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/install/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
@@ -278,6 +278,7 @@
               <summary>進階</summary>
               <ol>
                 <li><a href="#use-codespaces">手邊沒有能安裝它的電腦？</a></li>
+                <li><a href="#use-docker">在伺服器或雲端機器上？</a></li>
                 <li><a href="#sandbox-requirements">沙箱需要的東西</a></li>
               </ol>
             </details>
@@ -522,7 +523,20 @@
               帳號執行：免費的個人帳號每月大約包含 60 小時。請從<a href="../../#start">首頁的快速開始</a>進入，那裡會先說明要注意什麼，或閱讀<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.zh-TW.md">在 GitHub Codespaces 試用</a>。
             </p>
             <p>
-              在 Intel Mac 或沒有桌面環境的伺服器上，請改從原始碼執行 Harness Relay：見 <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/README.zh-TW.md#快速開始">README 的快速開始</a>。
+              在 Intel Mac 或沒有桌面環境的伺服器上，請改從原始碼執行 Harness Relay：見 <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/README.zh-TW.md#快速開始">README 的快速開始</a>。在伺服器上，也可以用
+              <a href="#use-docker">Docker</a>。
+            </p>
+          </section>
+
+          <section id="use-docker" aria-labelledby="use-docker-title">
+            <h2 id="use-docker-title">在伺服器或雲端機器上？</h2>
+            <p>
+              不用桌面 app，改用 Docker 執行 Harness Relay：在你自己的電腦、家裡的伺服器，或你在雲端租的 Linux 機器上，只要能執行 Docker 與 Docker
+              Compose 就行。它從最新的發佈版本啟動，對話與設定在重新啟動和更新後都會保留，並處理你交給它的一個資料夾裡的專案。成員的安裝與登入和在 app
+              裡一樣，都在<b>設定</b>中完成。它只在執行它的那台機器上接受連線：要從另一台電腦使用，請透過 SSH 通道或 Tailscale，絕對不要用純 HTTP 把它的連接埠開在所有位址上。
+            </p>
+            <p>
+              指令、適合哪些雲端機器，以及有哪些不同，請閱讀<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md">用 Docker 執行</a>。
             </p>
           </section>
 
@@ -554,6 +568,7 @@
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#從設定頁安裝-cli">從設定頁安裝成員</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#安裝沙箱需要的元件">安裝沙箱需要的元件</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.zh-TW.md">在 GitHub Codespaces 試用</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md">用 Docker 執行</a></li>
             </ul>
           </div>
         </aside>

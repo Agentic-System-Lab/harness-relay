@@ -22,6 +22,7 @@ For each question, a lead agent picks the team from your templates (or adapts on
 - [Features](#features)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
+  - [With Docker](#with-docker)
   - [Model connections](#model-connections)
 - [Desktop app](#desktop-app)
 - [Safety](#safety)
@@ -86,7 +87,7 @@ Every feature, step by step, is in the [user guide](docs/user-guide.md).
 
 ## Requirements
 
-- Node.js **24.11+** (Node 24 LTS; it uses the built-in `node:sqlite`).
+- Node.js **24.11+** (Node 24 LTS; it uses the built-in `node:sqlite`), or Docker instead ([With Docker](#with-docker)).
 - Any of the agent CLIs, installed and on your `PATH`, or [installed from Settings](docs/user-guide.md#installing-a-cli-from-settings) with one click; you don't need them all. [Installing the agent CLIs](docs/user-guide.md#installing-the-agent-clis) lists each one, how to install it, the versions checked, and what the sandboxes need (on Linux, `bubblewrap`, `socat` and `ripgrep` for the open-source agents), which [Settings can install](docs/user-guide.md#setting-up-the-sandboxes).
 - [Git](https://git-scm.com/downloads), for edit and parallel modes.
 
@@ -105,6 +106,20 @@ Open the sign-in link `npm start` prints in the terminal (`http://127.0.0.1:8787
 - After a `git pull`, run `npm install` and `npm run build` again, then `npm start`.
 - To use it from your phone, share it with your tailnet: [Use it from your phone (Tailscale)](docs/remote-access.md#1-share-the-server-with-your-tailnet).
 - Working on Harness Relay itself? Run `npm run dev` instead (at http://localhost:5173, or the next free port when that one is taken): see [Running](docs/developer-guide.md#running) in the developer guide.
+
+### With Docker
+
+On a server, a cloud machine or your own computer, without Node.js: Docker Compose builds the image and starts it, with the sandboxes' packages in it and its data in Docker volumes.
+
+```bash
+git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
+cd harness-relay
+mkdir -p workspace
+docker compose up -d --build
+docker compose logs relay
+```
+
+Open the sign-in link it shows, on the same machine (the port is on `127.0.0.1` only; from another computer, through an SSH tunnel, Tailscale or HTTPS), and install the members from **Settings**. Running as your own user, the folders it works in, the browser tools, a cloud machine and what works differently: [Run it with Docker](docs/docker.md).
 
 <a id="open-source-agents-and-model-backends"></a>
 <a id="open-source-agents-and-custom-models"></a>
@@ -155,6 +170,7 @@ To learn to use Harness Relay, start with the [docs on the website](https://harn
 | Developer guide | [docs/developer-guide.md](docs/developer-guide.md) | [docs/developer-guide.zh-TW.md](docs/developer-guide.zh-TW.md) |
 | Use it from your phone (Tailscale) | [docs/remote-access.md](docs/remote-access.md) | [docs/remote-access.zh-TW.md](docs/remote-access.zh-TW.md) |
 | Try it in GitHub Codespaces | [docs/codespaces.md](docs/codespaces.md) | [docs/codespaces.zh-TW.md](docs/codespaces.zh-TW.md) |
+| Run it with Docker | [docs/docker.md](docs/docker.md) | [docs/docker.zh-TW.md](docs/docker.zh-TW.md) |
 | Open agents (OpenCode, Goose, Cline, OpenHands, Pi) | [docs/open-agents.md](docs/open-agents.md) | [docs/open-agents.zh-TW.md](docs/open-agents.zh-TW.md) |
 | OS sandboxes by platform | [docs/sandboxing.md](docs/sandboxing.md) | [docs/sandboxing.zh-TW.md](docs/sandboxing.zh-TW.md) |
 | Adding a coding agent | [docs/adding-a-coding-agent.md](docs/adding-a-coding-agent.md) | [docs/adding-a-coding-agent.zh-TW.md](docs/adding-a-coding-agent.zh-TW.md) |

@@ -16,6 +16,8 @@ npm start
 
 手邊沒有能安裝它的電腦？可以[在 GitHub Codespaces 試用](codespaces.zh-TW.md)：GitHub 雲端上一台屬於你的 Linux 機器，已經裝好七個非開源的 agent 並啟動 Harness Relay。
 
+**在伺服器或雲端機器上，用 Docker。** 在 repository 裡執行 `docker compose up -d --build`，會建置一個含有伺服器、建置好的介面與 Linux 沙箱需要的東西的映像檔，並以它自己的使用者執行，資料存在 Docker volume 裡，連接埠只開在機器的 `127.0.0.1`；不需要 Node.js。成員在那裡的設定頁安裝。怎麼做，以及跟 `npm start` 和桌面 app 有哪些不同：[用 Docker 執行](docker.zh-TW.md)。
+
 **在 Windows 上，請用 WSL2。** 在原生 Windows 上，Claude Code 與開源 agent 都沒有沙箱：請改在 WSL2 裡執行 Harness Relay（試過 Ubuntu 24.04）。[桌面 app](#桌面-app) 預設就會替你這樣做（[它的伺服器在 WSL2 中執行](#它的伺服器在-wsl2-中執行windows)）。從原始碼執行時，照上面的步驟在 WSL 裡安裝 Node.js、git 與 Harness Relay，再用 Windows 上的瀏覽器打開登入連結：WSL 會把 `127.0.0.1` 與 `localhost` 轉過去。在 WSL 裡，Harness Relay 執行的是 Linux 版的 CLI，設定頁會把它們裝在 WSL 裡，沙箱也和在 Linux 上一樣設定（[安裝沙箱需要的元件](#安裝沙箱需要的元件)）；你裝在 Windows 上的 CLI 不會被拿來用。詳情見[各平台的作業系統沙箱 → 在 WSL2 上](sandboxing.zh-TW.md#在-wsl2-上)。
 
 打開 `npm start` 在終端機印出的登入連結（`http://127.0.0.1:8787/#code=…`）：Harness Relay 只接受登入過的瀏覽器，所以你電腦上的其他程式，包括 agent 執行的程式碼，都無法操作它。這個連結只能用一次，一小時內有效；之後要讓另一個瀏覽器登入，請執行 `npm run login`，或使用「**設定 → 通知 → 在其他裝置打開 → 讓另一個裝置登入**」。如要查看或登出瀏覽器，請到「**設定 → 進階 → 已登入的瀏覽器**」。還沒登入的瀏覽器會顯示「**在這台裝置繼續**」和怎麼取得連結：把連結（或它的代碼）貼進「**貼上連結或代碼**」，按「**繼續**」。連結已經用過或過期時會這樣說明，並告訴你怎麼取得新的；連不上 Harness Relay 時則說明連不上。`git pull` 之後，請重新執行 `npm install` 和 `npm run build`，再執行 `npm start`。（要開發 Harness Relay 本身，改用 `npm run dev` 並打開 <http://localhost:5173>；詳見[開發者說明](developer-guide.zh-TW.md)。）
@@ -78,7 +80,7 @@ Harness Relay 啟動 CLI 時不給它終端機，而太舊的 CLI 會把它不�
 
 在完全存取以外，agent 執行的指令都在系統的沙箱裡跑；沙箱缺少需要的東西時，Harness Relay 不會讓指令在沙箱外執行，那些 agent 的指令就會直接失敗。所以 Harness Relay 會檢查這台電腦上沙箱需要的東西，能裝的就替你裝。有東西缺少時，按**新對話**會先跳出一個對話框，列出缺少的東西、哪些 agent 的沙箱需要，並強烈建議安裝：按**安裝（強烈建議）**就在那裡安裝，邊裝邊顯示輸出；按**先不要**會關掉它，這個瀏覽器之後不再詢問（按 Escape 或 × 則只關到下次開啟頁面）。**設定 → 進階 → 沙箱**一直列著同樣的清單，附**安裝**按鈕，什麼都不缺時也會說明。依系統，它涵蓋：
 
-- **Linux**：沙箱要用的套件，用你的套件管理工具（apt、dnf、pacman 或 zypper）安裝：`bubblewrap`（Claude Code、Codex、Grok、Copilot 與開源 agent）、`socat`（Claude Code 與開源 agent）、`ripgrep`（開源 agent），以及 Copilot 的沙箱需要的 `slirp4netns`、`iproute2`、`iptables` 與 `util-linux`；在 Ubuntu 23.10 以上（預設不讓程式建立 user namespace），再加上讓 `/usr/bin/bwrap` 能建立它的 AppArmor 設定檔（`/etc/apparmor.d/harness-relay-bwrap`，就是 Claude Code 文件給的那份；你已經有一份時就不加）。這些需要系統管理員權限，只問一次：以 root 執行、`sudo` 不需要密碼時用 `sudo`，或用 `pkexec`，由你的桌面環境跳出密碼視窗（視窗有它自己的取消）。這些方法都不行的地方（例如透過 SSH），清單會附上要在終端機執行的指令，以及**複製**按鈕。套件管理工具開始執行後，安裝就不能取消：中途停止可能讓它的資料庫需要修復。加了 AppArmor 設定檔後，Ubuntu 的那項限制就不再管 bubblewrap，對這台電腦的每個使用者都是，跟 Claude Code 文件說的一樣。
+- **Linux**：沙箱要用的套件，用你的套件管理工具（apt、dnf、pacman 或 zypper）安裝：`bubblewrap`（Claude Code、Codex、Grok、Copilot 與開源 agent）、`socat`（Claude Code 與開源 agent）、`ripgrep`（開源 agent），以及 Copilot 的沙箱需要的 `slirp4netns`、`iproute2`、`iptables` 與 `util-linux`；在 Ubuntu 23.10 以上（預設不讓程式建立 user namespace），再加上讓 `/usr/bin/bwrap` 能建立它的 AppArmor 設定檔（`/etc/apparmor.d/harness-relay-bwrap`，就是 Claude Code 文件給的那份；你已經有一份時就不加）。Ubuntu 26.04 另有一份自己給 `/usr/bin/bwrap` 的設定檔（`bwrap-userns-restrict`），會讓 bubblewrap 啟動的程式建不了沙箱需要的 namespace：安裝時會把它關掉（在 `/etc/apparmor.d/disable` 放一個連結，重開機後也維持關閉），清單上會先說明。這些需要系統管理員權限，只問一次：以 root 執行、`sudo` 不需要密碼時用 `sudo`，或用 `pkexec`，由你的桌面環境跳出密碼視窗（視窗有它自己的取消）。這些方法都不行的地方（例如透過 SSH），清單會附上要在終端機執行的指令，以及**複製**按鈕。套件管理工具開始執行後，安裝就不能取消：中途停止可能讓它的資料庫需要修復。加了 AppArmor 設定檔後，Ubuntu 的那項限制就不再管 bubblewrap，對這台電腦的每個使用者都是，跟 Claude Code 文件說的一樣；在 Ubuntu 26.04 上，關掉它自己的設定檔之後，也和 Ubuntu 24.04 加了設定檔時一樣。
 - **macOS 與 Linux 上的桌面 app**，登入 shell 的 `PATH` 上沒有 Node.js 22.12 以上時：給 Harness Relay 自己的沙箱（開源 agent 的）用的 Node.js 26.13.1 官方版本，跟[安裝 CLI](#從設定頁安裝-cli) 時一樣核對檢查碼，放進 app 資料夾裡的 `clis/sandbox-node`，不需要系統管理員權限。它用 curl 下載，在 Linux 上要有 libatomic 才能執行：缺少其中之一時（Ubuntu 桌面版預設沒有 curl），它會先跟套件一起安裝，再放進 Node.js。
 
 這裡裝不了的東西（例如沒有系統管理員權限）不會擋住其他東西的安裝：裝完後，清單留下剩下的部分與它們的指令。
@@ -1353,7 +1355,7 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 | 「…沒有指定模型」 | 在團隊設定裡給這位成員一個「模型來源/模型」，或在設定頁該 agent 的卡片設定預設模型。 |
 | 「…還沒有設定 OpenAI / Anthropic / xAI 的 API key」、「沒有 id 為…的自訂端點」或「它的自訂端點…已在『設定 → 成員 → 模型連線』刪除」 | 在 **設定 → 成員 → 模型連線** 加上那把金鑰或那個端點，或改選你已有的模型來源的模型。如果那個模型是 CLI 自己的、只是開頭和已刪除的端點一樣，在 **已刪除的端點** 為那個端點按 **忘掉**。 |
 | 「模型來源…在這台電腦上，卻沒有寫連接埠」 | 在端點的網址加上伺服器的埠號（例如 `http://localhost:11434/v1`）。 |
-| 「Harness Relay 自己的沙箱無法啟動」或「需要…」 | 在 Linux 上安裝 `bubblewrap`、`socat` 與 `ripgrep`（`sudo apt-get install bubblewrap socat ripgrep`），Ubuntu 23.10 以上再加上[各平台的作業系統沙箱](sandboxing.zh-TW.md#在-linux-上)裡的 AppArmor 設定檔。在 macOS 上，請從一般的終端機啟動 Harness Relay，而不是從另一個沙箱裡。或改用完全存取。 |
+| 「Harness Relay 自己的沙箱無法啟動」或「需要…」 | 在 Linux 上安裝 `bubblewrap`、`socat` 與 `ripgrep`（`sudo apt-get install bubblewrap socat ripgrep`），Ubuntu 23.10 以上再加上[各平台的作業系統沙箱](sandboxing.zh-TW.md#在-linux-上)裡的 AppArmor 設定檔；在 Ubuntu 26.04 上，原因結尾是 *nested userns is capability-restricted* 時，還要關掉 Ubuntu 自己給 bwrap 的設定檔（同一節，或**設定 → 進階 → 沙箱**）。在 macOS 上，請從一般的終端機啟動 Harness Relay，而不是從另一個沙箱裡。或改用完全存取。 |
 | 開源 agent 在 Windows 上無法執行 | 它的沙箱在原生 Windows 上無法使用：請在 WSL2 中執行 Harness Relay，或改用完全存取。 |
 | 在 WSL2 裡，你裝在 Windows 上的 CLI 顯示「未安裝」 | WSL 裡的 Harness Relay 執行 Linux 版的 CLI，而且只在 PATH 的 Linux 資料夾裡找它們：請把它裝在 WSL 裡，從設定頁它的卡片安裝，或照上面的表格安裝。 |
 | 在 Windows 上，CLI 說它是 Harness Relay 無法啟動的腳本 | Harness Relay 只啟動程式，從不經過 shell。它會讀 npm 的 `.cmd` 包裝檔（包括 Copilot 的 `copilot.cmd`，試過）、Cursor 的啟動檔與 Muse Code 的啟動檔，找出它們執行的程式；其他 `.cmd` 或 `.bat`，請在「設定」中把這個 CLI 的路徑改成它執行的程式（`.exe`）。 |
