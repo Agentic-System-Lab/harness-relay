@@ -64,7 +64,7 @@ interface Props {
   /** The section a link opened the page at (#/task/<id>/board: a reply's Board link). */
   section?: ProjectSection;
   /** Refresh the sidebar's conversation list after an action that changes a task's status. */
-  onChanged?: () => void;
+  onChanged?: () => void | Promise<void>;
 }
 
 /**
@@ -222,8 +222,7 @@ export function TaskBoard({ id, conversations, seen, section, onChanged }: Props
       setError(k.failed((e as Error).message));
       done = false;
     }
-    await load();
-    if (done) onChanged?.();
+    await Promise.all([load(), done ? onChanged?.() : undefined]);
     return done;
   };
 

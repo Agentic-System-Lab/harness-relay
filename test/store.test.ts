@@ -2793,17 +2793,20 @@ describe('Store schedules', () => {
       [true, 'relay'],
       [true, 'relay'],
     ]);
-    // A newer hand-back note with multiple handBack parts: the latest note's first valid part wins, live and stored alike.
+    // A newer hand-back note with multiple handBack parts (including an unknown reason before a valid one):
+    // the latest note's first valid part wins, live and stored alike, and a later unknown-reason note keeps it.
     add(conv.id, {
       id: 'later-limit',
       author: { kind: 'system' },
       createdAt: 2,
       parts: [
+        { type: 'text', text: 'unknown', handBack: 'rounds' as 'relay' },
         { type: 'text', text: 'task wakes', handBack: 'task-wakes' },
         { type: 'text', text: 'relay', handBack: 'relay' },
       ],
       status: 'done',
     });
+    add(conv.id, note('later-unknown', 'Stopped at a limit this server does not know.', 'rounds'));
     expect(listed()).toEqual([
       [true, 'task-wakes'],
       [true, 'task-wakes'],

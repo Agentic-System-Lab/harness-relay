@@ -69,12 +69,15 @@ export function PendingProjectMessages({
                       aria-label={k.decideIn(k.readNow, conv.title)}
                       onClick={async () => {
                         setReading(conv.id);
-                        const ok = await onReadNow(conv.id);
-                        setReading(undefined);
-                        if (ok) {
-                          requestAnimationFrame(() => {
-                            if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
-                          });
+                        try {
+                          const ok = await onReadNow(conv.id);
+                          if (ok) {
+                            requestAnimationFrame(() => {
+                              if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+                            });
+                          }
+                        } finally {
+                          setReading(undefined);
                         }
                       }}
                     >

@@ -109,14 +109,16 @@ export function offersReadNow(
 
 /**
  * Whether a project task's chat offers to read its pending project messages directly on its active
- * `task-wakes` hand-back note: idle, connected, with nothing queued and no other user decision waiting
- * (matching the server's `readTaskMessages()` gate).
+ * `task-wakes` hand-back note: idle, connected, with a team, folder not held, nothing queued and no
+ * other user decision waiting (matching the server's `readTaskMessages()` gate).
  */
 export function offersChatReadNow(o: {
   inProject: boolean;
   connected: boolean;
+  hasTeam: boolean;
   running: boolean;
   commandRunning: boolean;
+  held: boolean;
   queued: boolean;
   paused: boolean;
   awaitingConfirm: boolean;
@@ -128,8 +130,10 @@ export function offersChatReadNow(o: {
     o.reason === 'task-wakes' &&
     o.inProject &&
     o.connected &&
+    o.hasTeam &&
     !o.running &&
     !o.commandRunning &&
+    !o.held &&
     !o.queued &&
     !o.paused &&
     !o.awaitingConfirm &&

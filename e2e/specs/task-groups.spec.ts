@@ -376,11 +376,13 @@ test.describe('projects', () => {
       await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: project.id, confirmTask: true } });
     }
     const apiSummary = async () => (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === apiId)!;
+    let schemaReplies = 0;
     const triggerWakeCap = async (tag: string) => {
       await page.goto(`${relay.base}/#/c/${schemaId}`);
       await expect(page.locator('.chat-title')).toHaveText('Schema');
       for (let i = 1; i <= 4; i++) {
         await send(page, `${tag} update ${i} e2e:taskmsg=API`);
+        await expect(replies(page, 'Claude')).toHaveCount(++schemaReplies, { timeout: TURN_MS });
         await expect((await finishedReply(page, 'Claude')).locator('.task-part')).toContainText('Sent to "API"', { timeout: TURN_MS });
         if (i <= 3) {
           await expect
@@ -436,6 +438,7 @@ test.describe('projects', () => {
     await pending.getByRole('button', { name: 'Process pending messages now: API' }).click();
     await expect(pending).toContainText('Nothing to handle', { timeout: TURN_MS });
     await expect.poll(async () => (await relay.api<TaskBoard>(`/api/groups/${project.id}/task`)).waiting, { timeout: TURN_MS }).toEqual({});
+    await expect.poll(async () => (await apiSummary()).running, { timeout: TURN_MS }).toBe(false);
   });
 
   test('searches retained project messages beyond the board preview and opens a match in context', async ({ page, relay }) => {

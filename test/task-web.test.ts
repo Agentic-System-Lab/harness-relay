@@ -145,8 +145,10 @@ describe('moves that warn', () => {
     const ready: Parameters<typeof offersChatReadNow>[0] = {
       inProject: true,
       connected: true,
+      hasTeam: true,
       running: false,
       commandRunning: false,
+      held: false,
       queued: false,
       paused: false,
       awaitingConfirm: false,
@@ -160,8 +162,10 @@ describe('moves that warn', () => {
     }
     expect(offersChatReadNow({ ...ready, inProject: false })).toBe(false);
     expect(offersChatReadNow({ ...ready, connected: false })).toBe(false);
+    expect(offersChatReadNow({ ...ready, hasTeam: false })).toBe(false);
     expect(offersChatReadNow({ ...ready, running: true })).toBe(false);
     expect(offersChatReadNow({ ...ready, commandRunning: true })).toBe(false);
+    expect(offersChatReadNow({ ...ready, held: true })).toBe(false);
     expect(offersChatReadNow({ ...ready, queued: true })).toBe(false);
     expect(offersChatReadNow({ ...ready, paused: true })).toBe(false);
     expect(offersChatReadNow({ ...ready, awaitingConfirm: true })).toBe(false);
