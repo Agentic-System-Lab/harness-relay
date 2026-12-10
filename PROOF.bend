@@ -243,6 +243,9 @@ def Laws.adjustment_retry_never_surfaces_as_new_suggestion(state, has_items):
 def Laws.proposed_non_empty_adjustment_surfaces():
   {==}
 
+def Laws.non_proposed_adjustment_never_surfaces(has_items, is_retry):
+  {==}
+
 def Laws.stale_plan_version_is_never_edited(proposed, reserved):
   {==}
 

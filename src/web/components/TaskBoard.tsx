@@ -179,9 +179,13 @@ export function TaskBoard({ id, conversations, seen, section, adjustments }: Pro
   }, [load]);
 
   // Opened from a notification (#/task/<id>/adjustments, or clicking it again while already there): expand and focus.
+  const boardLoaded = useRef(false);
+  boardLoaded.current = Boolean(board);
   useEffect(() => {
-    if (adjustments) openAdjustments();
-  }, [adjustments, openAdjustments]);
+    if (!adjustments) return;
+    openAdjustments();
+    if (boardLoaded.current) void load();
+  }, [adjustments, load, openAdjustments]);
   useEffect(() => {
     const onOpen = (e: Event) => {
       const target = (e as CustomEvent<string>).detail;

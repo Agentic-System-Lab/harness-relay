@@ -337,7 +337,7 @@ const alerts = new AlertWatcher({
   busy: () => orchestrator.busy() > 0,
   turnTimeoutMs: () => settings.limits().turnTimeoutMinutes * 60_000,
   hasAdjustments: (groupId, version) => {
-    const plan = store.taskBoard(groupId)?.adjustmentPlan;
+    const plan = store.adjustmentPlan(groupId);
     return plan?.version === version && suggestedAdjustments(plan).length > 0;
   },
 });

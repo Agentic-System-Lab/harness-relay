@@ -222,6 +222,14 @@ test('suggested project adjustments appear in notifications and For me to handle
   await expect(review).toBeVisible();
   await expect(page.getByRole('button', { name: en.inbox.open(0), exact: true })).toBeVisible({ timeout: 10_000 });
 
+  // Collapsing the panel and clicking the notification again while already on #/task/<id>/adjustments re-expands it.
+  await page.getByRole('button', { name: k.count(3) }).click();
+  await expect(review).toBeHidden();
+  await page.getByRole('button', { name: en.inbox.open(0), exact: true }).click();
+  await expect(inbox).toBeVisible();
+  await inbox.locator('.inbox-item').filter({ hasText: 'Weekly summary' }).click();
+  await expect(review).toBeVisible();
+
   // On a fresh visit to the project page, the panel stays collapsed while For me to handle surfaces the suggestions.
   await page.goto(`${relay.base}/#/task/${group.id}`);
   await page.reload();

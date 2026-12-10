@@ -2183,8 +2183,8 @@ export function createApp({
   });
 
   /**
-   * Marks notifications read: `{ ids }`, `{ conversationId }` (its chat was opened) or `{ all: true }`, which
-   * marks the suggestions the inbox shows seen too.
+   * Marks notifications read: `{ ids }`, `{ conversationId }` (its chat was opened), `{ groupId }` (its project
+   * was opened) or `{ all: true }`, which marks the suggestions the inbox shows seen too.
    */
   app.post('/api/notifications/read', async (c) => {
     const which = validateInboxRead(await body<unknown>(c));

@@ -4,6 +4,7 @@ import {
   BACKGROUND_DELAY_MS,
   CHIMES,
   DEFAULT_ALERT_PREFS,
+  OPEN_ADJUSTMENTS,
   alertActions,
   alertKey,
   alertText,
@@ -11,6 +12,7 @@ import {
   isIos,
   keyBytes,
   notifySupport,
+  openUrl,
   parseAlertPrefs,
   readAlertPrefs,
   sameKey,
@@ -297,6 +299,54 @@ describe('PageAlerts', () => {
     muted.alerts.heardProjectAdjustments([{ id: 'new3', groupId: 'g3', title: 'Launch' }]);
     await settle();
     expect([muted.played, muted.shown]).toEqual([[], []]);
+
+    // Multi-tab dedup: a foreground tab focused on the same project claims the alert so a background tab stays silent.
+    const shared = memoryStorage();
+    const front = page({ visible: true, focused: true, viewingProject: 'g4', storage: shared });
+    const back = page({ visible: false, focused: false, storage: shared });
+    front.alerts.heardProjectAdjustments([]);
+    back.alerts.heardProjectAdjustments([]);
+    const notice = { id: 'new4', groupId: 'g4', title: 'Launch', text: 'Add task' };
+    front.alerts.heardProjectAdjustments([notice]);
+    back.alerts.heardProjectAdjustments([notice]);
+    expect(back.later).toHaveLength(1);
+    back.later.forEach((fn) => fn());
+    await settle();
+    expect([front.played, front.shown, back.played, back.shown]).toEqual([[], [], [], []]);
+
+    // Background tab with push active lets push handle it; returning to front with push active skips rebasing news.
+    const pushed = page({ visible: false, focused: false, push: true });
+    pushed.alerts.heardProjectAdjustments([]);
+    pushed.alerts.heardProjectAdjustments([{ id: 'new5', groupId: 'g5', title: 'Launch' }]);
+    pushed.later.forEach((fn) => fn());
+    await settle();
+    expect([pushed.played, pushed.shown]).toEqual([[], []]);
+    pushed.state.visible = true;
+    pushed.alerts.returned();
+    pushed.alerts.heardProjectAdjustments([
+      { id: 'new5', groupId: 'g5', title: 'Launch' },
+      { id: 'new6', groupId: 'g5', title: 'Launch' },
+    ]);
+    await settle();
+    expect([pushed.played, pushed.shown]).toEqual([[], []]);
+  });
+
+  it('dispatches OPEN_ADJUSTMENTS when openUrl targets an already-open adjustments route', () => {
+    const dispatched: Event[] = [];
+    vi.stubGlobal('location', {
+      href: 'http://127.0.0.1:8787/#/task/g1/adjustments',
+      origin: 'http://127.0.0.1:8787',
+      hash: '#/task/g1/adjustments',
+    });
+    vi.stubGlobal('window', { dispatchEvent: (e: Event) => dispatched.push(e) });
+    try {
+      openUrl('/#/task/g1/adjustments');
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0]?.type).toBe(OPEN_ADJUSTMENTS);
+      expect((dispatched[0] as CustomEvent<string>).detail).toBe('g1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

@@ -2823,6 +2823,11 @@ export class Store {
       .run(id, Date.now(), plan ? JSON.stringify(plan) : null, accepted ? JSON.stringify(accepted) : null, Number(consumeGoal));
   }
 
+  /** The public adjustment plan of an active project (lightweight lookup without loading the full board). */
+  adjustmentPlan(id: string): ProjectAdjustmentPlan | undefined {
+    return this.getGroup(id)?.task ? this.publicAdjustments(id) : undefined;
+  }
+
   private publicAdjustments(id: string): ProjectAdjustmentPlan | undefined {
     const stored = this.storedAdjustments(id);
     if (!stored || stored.launch?.complete) return undefined;

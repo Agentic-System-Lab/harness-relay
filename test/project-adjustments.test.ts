@@ -515,5 +515,24 @@ describe('adjusting an ongoing project', () => {
     expect(store.taskBoard('g')?.adjustmentPlan?.retryIds).toEqual([second.items![0]!.id]);
     expect(store.notificationSummary().unread).toBe(0);
     expect(pushed).toHaveLength(2);
+
+    // Clear retry state, propose again, then replace with a review that fails: the superseded unread notification is marked read.
+    store.setAdjustments('g', null);
+    const third = await review([items[0]!]);
+    expect(store.notificationSummary().unread).toBe(1);
+    expect(store.adjustmentPlan('g')?.version).toBe(third.version);
+    fake.draftReply = 'not valid json';
+    orchestrator.adjustments.request('g', 'Try again', third.version);
+    await vi.waitFor(() => expect(store.adjustmentPlan('g')?.state).toBe('failed'));
+    expect(store.notificationSummary().unread).toBe(0);
+
+    // Replacing a proposed batch with a new non-empty proposal leaves only the newer notification unread.
+    const fourth = await review([items[0]!]);
+    expect(store.notificationSummary().unread).toBe(1);
+    const fifth = await review([items[1]!]);
+    expect(fifth.version).not.toBe(fourth.version);
+    expect(store.notificationSummary().unread).toBe(1);
+    expect(store.notificationSummary().projectAdjustments).toHaveLength(1);
+    expect(store.notificationSummary().projectAdjustments![0]?.text).toBe('Test migration');
   });
 });

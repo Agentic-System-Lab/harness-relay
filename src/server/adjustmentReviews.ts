@@ -83,6 +83,7 @@ export class AdjustmentReviews {
     this.planning.set(id, controller);
     const plan: ProjectAdjustmentPlan = { version: randomUUID(), state: 'planning', at: Date.now() };
     this.store.setAdjustments(id, plan, true);
+    this.store.readNotifications({ groupId: id });
     const mine = () => this.planning.get(id) === controller && this.store.storedAdjustments(id)?.version === plan.version;
     const timer = setTimeout(() => {
       if (mine()) {
