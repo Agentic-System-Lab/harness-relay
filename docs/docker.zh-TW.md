@@ -224,7 +224,7 @@ docker compose start
 
 - `node scripts/docker-check.ts` 通過所有檢查：映像檔能建置並啟動為 healthy，在 `127.0.0.1` 和 publish 的連接埠上印出登入連結，用它的代碼讓瀏覽器登入，拒絕送到其他名稱的請求，`npm run login` 印出的連結沒有 `npm run dev` 的那一行，以指定的 id 而非 root 執行，改不了 `/app`，也沒有 `NODE_ENV`，以擁有者身分寫入 workspace，重新啟動後仍保持登入，在一秒內乾淨地停止，而且在寫不了資料資料夾時說明怎麼修。
 - 用登入連結在 Chromium 打開對話，已登入。
-- 容器裡的 `scripts/sandbox-check.ts` 通過 78 項中的 71 項，並把 agent 的記憶體列在略過的項目中：那台機器的核心沒有 Yama，所以不論在不在沙箱中，指令都讀得到它的 agent 的記憶體（[沙箱 → 沙箱管不到的事](sandboxing.zh-TW.md#沙箱管不到的事)）。另外七項中，兩項在那台機器上不用 Docker 時一樣失敗，因為它只能透過一個代理連上網際網路，而檢查不認得那個代理的憑證；四項需要直接連上網際網路，而那台機器的容器沒有這種連線；還有一項花了 20.4 秒，上限是 20 秒。
+- 容器裡的 `scripts/sandbox-check.ts` 通過 78 項中的 71 項，並把 agent 的記憶體列在略過的項目中：那台機器的核心沒有 Yama，所以不論在不在沙箱中，指令都讀得到它的 agent 的記憶體（[沙箱 → 沙箱管不到的事](sandboxing.zh-TW.md#沙箱管不到的事)）。另外七項中，兩項在那台機器上不用 Docker 時一樣失敗，因為它只能透過一個代理連上網際網路，而檢查不認得那個代理的憑證；四項需要直接連上網際網路，而那台機器的容器沒有這種連線；還有一項（最慢的專案祕密情境）超過它的 20 秒上限（兩次分別是 20.4 與 22.1 秒）。
 - 沒有那些容器設定時，`bwrap` 停在 *No permissions to create new namespace*。
 - 用 `RELAY_APT_PACKAGES=chromium` 建置後，瀏覽器工具自己會啟動真正瀏覽器的測試（`test/browser.test.ts`，共 21 項）在容器裡、以容器的使用者、用 `compose.yaml` 的設定全部通過，Chromium 跑在它自己的沙箱裡。
 
