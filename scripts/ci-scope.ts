@@ -96,6 +96,13 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'mirror/**',
     'share-link/**',
     '.devcontainer/**',
+    // The Docker image: built and checked on Linux by its own workflow (docker.yml); the tests read its
+    // files the same way on every system, and its entrypoint's run only where there is a POSIX shell.
+    'Dockerfile',
+    'compose.yaml',
+    '.dockerignore',
+    'docker/**',
+    '.github/workflows/docker.yml',
     // The other workflows: the tests only read them.
     '.github/workflows/e2e.yml',
     '.github/workflows/pages.yml',
@@ -115,6 +122,13 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'mirror/**',
     'share-link/**',
     '.devcontainer/**',
+    // The Docker image and its check (docker.yml).
+    'Dockerfile',
+    'compose.yaml',
+    '.dockerignore',
+    'docker/**',
+    'scripts/docker-check.ts',
+    '.github/workflows/docker.yml',
     'e2e/specs/**',
     'e2e/live/**',
     'e2e/fixtures.ts',
@@ -171,6 +185,12 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '!site/assets/share.js',
     'mirror/**',
     '.devcontainer/**',
+    // The Docker image (docker.yml); its check is among the scripts below.
+    'Dockerfile',
+    'compose.yaml',
+    '.dockerignore',
+    'docker/**',
+    '.github/workflows/docker.yml',
     'bend/**',
     'LAWS.bend',
     'PROOF.bend',

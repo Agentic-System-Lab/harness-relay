@@ -19,7 +19,7 @@
     <meta property="og:title" content="Install Harness Relay · Harness Relay docs" />
     <meta
       property="og:description"
-      content="How to install Harness Relay: the desktop app for macOS, Windows and Linux, what to do the first time it opens, what else it needs (a member, Git, the sandboxes), how it updates itself, and how to uninstall it. Or try it in GitHub Codespaces."
+      content="How to install Harness Relay: the desktop app for macOS, Windows and Linux, what to do the first time it opens, what else it needs (a member, Git, the sandboxes), how it updates itself, and how to uninstall it. Or try it in GitHub Codespaces, or run it with Docker on a server."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/install/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
@@ -281,6 +281,7 @@
               <summary>Advanced</summary>
               <ol>
                 <li><a href="#use-codespaces">No computer to install it on?</a></li>
+                <li><a href="#use-docker">On a server or a cloud machine?</a></li>
                 <li><a href="#sandbox-requirements">What the sandboxes need</a></li>
               </ol>
             </details>
@@ -570,7 +571,23 @@
             </p>
             <p>
               On an Intel Mac, or a server without a desktop, run Harness Relay from its source instead: see the
-              <a href="https://github.com/Agentic-System-Lab/harness-relay#quick-start">README's quick start</a>.
+              <a href="https://github.com/Agentic-System-Lab/harness-relay#quick-start">README's quick start</a>. On a server,
+              <a href="#use-docker">Docker</a> is the other way.
+            </p>
+          </section>
+
+          <section id="use-docker" aria-labelledby="use-docker-title">
+            <h2 id="use-docker-title">On a server or a cloud machine?</h2>
+            <p>
+              Run Harness Relay with Docker instead of the desktop app: on your own computer, a server at home or a Linux machine you
+              rent in the cloud, wherever Docker and Docker Compose run. It starts from the newest release, keeps your chats and
+              settings across restarts and updates, and works on the projects in one folder you give it. Install the members and sign
+              in to them in <b>Settings</b>, as in the app. It listens only on the machine it runs on: reach it from another computer
+              through an SSH tunnel or Tailscale, never by publishing its port on every address over plain HTTP.
+            </p>
+            <p>
+              Read <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md">Run it with Docker</a> for the commands, which cloud machines it suits, and
+              what works differently there.
             </p>
           </section>
 
@@ -609,6 +626,7 @@
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#installing-a-cli-from-settings">Installing a member from Settings</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#setting-up-the-sandboxes">Setting up the sandboxes</a></li>
               <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.md">Try it in GitHub Codespaces</a></li>
+              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md">Run it with Docker</a></li>
             </ul>
           </div>
         </aside>

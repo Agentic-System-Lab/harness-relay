@@ -1,0 +1,231 @@
+[English](docker.md) | **繁體中文**
+
+# 用 Docker 執行
+
+把 Harness Relay 的伺服器和建置好的介面放進容器，用 Docker Compose 在你自己的電腦或你的雲端機器上啟動。agent、你的專案和各 CLI 的登入都留在那台機器上，存在 Docker volume 和你選的資料夾裡。這不是[桌面 app](user-guide.zh-TW.md#桌面-app)：沒有視窗、系統匣選單，也不會自己更新；跟 `npm start` 一樣在瀏覽器裡打開對話，要更新就重新建置映像檔。其他差異見[有哪些不同](#有哪些不同)。
+
+```mermaid
+flowchart LR
+  B["你的瀏覽器"] -- "http://127.0.0.1:8787<br/>（或 SSH tunnel、Tailscale、HTTPS）" --> P["那台機器的<br/>127.0.0.1:8787"]
+  P --> R["Harness Relay<br/>（容器，使用者 node）"]
+  R --> A["agent 的 CLI<br/>（從設定頁安裝）"]
+  R --- D[("data volume<br/>/data")]
+  R --- H[("home volume<br/>/home/node")]
+  R --- W["你的資料夾<br/>/workspace"]
+```
+
+## 目錄
+
+- [需要準備](#需要準備)
+- [啟動](#啟動)
+- [加入成員](#加入成員)
+- [你的專案](#你的專案)
+- [設定](#設定)
+- [從另一台電腦連線](#從另一台電腦連線)
+- [在雲端機器上](#在雲端機器上)
+- [容器裡的沙箱](#容器裡的沙箱)
+- [安全性](#安全性)
+- [有哪些不同](#有哪些不同)
+- [更新、備份、移除](#更新備份移除)
+- [測試過什麼](#測試過什麼)
+
+## 需要準備
+
+- **Docker Engine 與 Compose v2**（`docker compose`），在 Linux 上。試過 x86_64；它的基礎映像檔和套件也有 arm64 版，但沒有試過。macOS 和 Windows 上的 Docker Desktop 跑的是同樣的 Linux 容器，應該一樣能用，但也沒有試過。
+- **Git**，用來取得這個 repository：映像檔在你的機器上從它建置（`compose.yaml` 和 `Dockerfile` 在根目錄）。
+- **約 3 GB 的磁碟空間**給映像檔（Debian 完整版的 Node.js 24 映像檔，附有 Git、Python 和編譯器，給 agent 的指令用），另外還要留空間給你安裝的 CLI 和你的專案。
+
+## 啟動
+
+```bash
+git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
+cd harness-relay
+mkdir -p workspace
+docker compose up -d --build
+docker compose logs relay
+```
+
+`latest-release` 是最新的正式版。如果它還沒有 `compose.yaml`，表示加入 Docker 的那一版還沒發布：改用 `main`（拿掉 `--branch latest-release`）。
+
+- **在 Linux 上，先讓它以你自己的使用者執行**，這樣 agent 在 `workspace` 裡建立的檔案才屬於你，而不是另一個使用者：在 `docker compose up` 之前，把你的 id 寫進 `compose.yaml` 旁邊的 `.env` 檔（Compose 會自己讀它；git 會忽略它）：
+
+  ```bash
+  printf 'RELAY_UID=%s\nRELAY_GID=%s\n' "$(id -u)" "$(id -g)" > .env
+  ```
+
+  預設是 1000，也就是大多數 Linux 系統的第一個使用者。root（0）會被拒絕。在 macOS 和 Windows 上，不論 id 是多少，Docker Desktop 都會把檔案交給你。
+- **先 `mkdir -p workspace`。** Docker 替 bind mount 建立的資料夾屬於 root，容器的使用者沒辦法寫入。發生這種情況時，容器會在它的 log 裡說明。
+- **第一次建置要幾分鐘**（安裝 Harness Relay 的套件並建置介面）；之後的建置會重用沒變的部分。
+
+`docker compose logs relay` 會顯示登入連結：
+
+```
+Harness Relay API listening on http://0.0.0.0:8787
+Sign this browser in (once, within an hour): http://127.0.0.1:8787/#code=ABCD-EF12
+```
+
+在同一台機器的瀏覽器打開它。伺服器在容器裡聽所有位址，但 `compose.yaml` 只把連接埠開在那台機器的 `127.0.0.1`，而且伺服器只接受送到 `localhost` 或 `127.0.0.1`（或 `RELAY_ALLOWED_HOSTS` 裡的名稱）、來自已登入瀏覽器的請求。之後要另一個連結時（第一個用過了，或超過一小時）：
+
+```bash
+docker compose exec relay npm run --silent login
+```
+
+它會印出一個十分鐘內可用一次的連結，以及它的代碼，代碼也可以在登入頁輸入。接著打開**設定**加入成員，跟[使用說明](user-guide.zh-TW.md#2-分別登入各個-agent設定)一樣。
+
+## 加入成員
+
+映像檔裡沒有任何 agent 的 CLI：由你選要裝哪些。
+
+- **從設定頁**（建議）：**設定 → 成員**，該 CLI 的卡片，**安裝 <CLI>**。Harness Relay 會把它放進 data volume（`/data/clis/<cli>`），所以重新啟動和重新建置後都還在，也能在那裡更新或退回（[從設定頁安裝 CLI](user-guide.zh-TW.md#從設定頁安裝-cli)）。
+- **在容器的 shell 裡**：`docker compose exec relay bash`，再 `npm install -g <套件>` 或用原廠的安裝程式。這些會裝進 home volume（`/home/node/.npm-global`、`/home/node/.local/bin`），它們在 `PATH` 上，也會一直留著。
+
+**登入**是在容器裡進行，那裡不會打開瀏覽器。請選會顯示連結或代碼的方式，跟從手機登入一樣（[用手機連線 → 步驟 3](remote-access.zh-TW.md#3-用手機打開)）：Codex 選 *ChatGPT device code*，不要選瀏覽器登入；Copilot 選 *GitHub account (device code)*；Cursor 和 Antigravity 用它們的連結。各 CLI 的登入存在 home volume 裡。
+
+容器裡沒有系統的 keyring：
+
+- 你在設定頁存的 **API key** 會存在資料庫裡，用 `/data/secrets.key` 裡的金鑰加密，跟沒有桌面的 Linux 伺服器一樣（[API key](user-guide.zh-TW.md#api-key選用)）。權限低於完全存取的 agent 兩者都讀不到。
+- **Copilot** 的 device 登入在沒有 keyring 時存不了它的 token（*Login succeeded, but the token was not saved…*）：在 `/home/node/.copilot/settings.json` 設 `"storeTokenPlaintext": true` 後重新登入，或把一個有「Copilot Requests」權限的 fine-grained GitHub token 存成它的 API key。
+- **Antigravity** 的 Google 登入也存在 keyring 裡：改給它一把 Gemini API key。
+
+要改用環境變數給 CLI key（例如 `ANTHROPIC_API_KEY`），見[設定](#設定)：每把模型 key 只會交給它自己的 CLI（[環境變數](user-guide.zh-TW.md#環境變數)）。
+
+## 你的專案
+
+`RELAY_WORKSPACE` 指定的資料夾（預設是 `compose.yaml` 旁邊的 `./workspace`）在容器裡是 `/workspace`，也是新對話預設的工作目錄。把你的專案放進去（在機器上 `git clone` 到裡面，或在容器的 shell 裡做），在新對話裡輸入路徑選它，例如 `/workspace/my-app`：容器裡沒有選資料夾的對話框。
+
+要給 agent 更多資料夾，就在 `compose.yaml` 旁邊的 `compose.override.yaml` 裡掛載它們（Compose 會自己把它加到 `compose.yaml` 上；git 會忽略它）：
+
+```yaml
+services:
+  relay:
+    volumes:
+      - /srv/repos:/repos
+```
+
+要用編輯模式，每個資料夾都必須讓容器的使用者能寫入（[啟動](#啟動)，`RELAY_UID`）。Harness Relay 把它的快照和 worktree 放在 data volume 裡，從不放進你 repository 的 `.git`。
+
+## 設定
+
+把這些寫進 `compose.yaml` 旁邊的 `.env` 檔，再執行 `docker compose up -d`（標示 *建置* 的要加 `--build`）：
+
+| 變數 | 預設 | 作用 |
+| --- | --- | --- |
+| `RELAY_PORT` | `8787` | 連接埠，在那台機器的 `127.0.0.1` 上，也在容器裡 |
+| `RELAY_WORKSPACE` | `./workspace` | 掛載到 `/workspace` 的機器上的資料夾 |
+| `RELAY_UID`、`RELAY_GID` | `1000` | 容器執行時使用者的 id（*建置*） |
+| `RELAY_ALLOWED_HOSTS` | | 伺服器另外接受的名稱，以逗號分隔：tailnet 名稱，或你的 HTTPS 反向代理的名稱（[從另一台電腦連線](#從另一台電腦連線)） |
+| `RELAY_APT_PACKAGES` | | 要加進映像檔的 Debian 套件，以空白分隔（*建置*）：`chromium` 給[瀏覽器工具](user-guide.zh-TW.md#常用-app)用，設定頁沒辦法在容器裡安裝它；或你專案的指令需要的東西 |
+| `RELAY_IMAGE` | `harness-relay:local` | 映像檔的名稱 |
+
+伺服器的其他變數（[環境變數](user-guide.zh-TW.md#環境變數)、[開發者指南的清單](developer-guide.zh-TW.md#環境變數)）寫在 `compose.override.yaml` 的 `environment:` 底下：
+
+```yaml
+services:
+  relay:
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      RELAY_PREVIEW_DOMAIN: preview.example.net
+```
+
+`HOST`、`PORT`、`RELAY_DATA_DIR`、`RELAY_DEFAULT_CWD` 和 `RELAY_KEYRING` 請維持映像檔設定的值。放在環境變數裡的 key 會進到容器的環境，任何能在那台機器上使用 Docker 的人都能用 `docker inspect` 看到；存在設定頁的 key 不會。
+
+## 從另一台電腦連線
+
+連接埠只開在那台機器的 `127.0.0.1`。絕對不要用純 HTTP 把它開在所有位址上（`0.0.0.0:8787:8787`）：任何連得到的人都能對著能寫入的 agent 嘗試登入代碼，也能在途中讀到對話。請改用：
+
+- **SSH tunnel**，從你自己的電腦：`ssh -N -L 8787:127.0.0.1:8787 you@machine`，然後在你的電腦上照印出來的樣子打開登入連結（`http://127.0.0.1:8787/#code=…`）。不用再設定別的。
+- **Tailscale**，裝在那台機器上（不是容器裡），跟[用手機連線](remote-access.zh-TW.md#1-把伺服器分享到-tailnet)一樣：`tailscale serve --bg 8787` 透過 HTTPS 把它分享到你的 tailnet；把它印出的名稱寫進 `.env`（`RELAY_ALLOWED_HOSTS=machine.tail1234.ts.net`），再執行 `docker compose up -d`。打開 `https://machine.tail1234.ts.net`，在登入頁輸入 `docker compose exec relay npm run --silent login` 印出的代碼。設定頁的**讓另一個裝置登入**在容器裡找不到 Tailscale：請改用這個代碼。
+- **HTTPS 反向代理**，在那台機器上、`127.0.0.1:8787` 前面，保留請求的 `Host`，也不要緩衝 Server-Sent Events。[Caddy](https://caddyserver.com) 預設兩者都做到：
+
+  ```
+  relay.example.com {
+    reverse_proxy 127.0.0.1:8787
+  }
+  ```
+
+  再設 `RELAY_ALLOWED_HOSTS=relay.example.com`。用 nginx 的話，設定 `proxy_set_header Host $host;` 和 `proxy_buffering off;`。這會把登入頁放上網際網路：請限制誰能連到它（VPN、雲端業者的防火牆，或代理本身的登入），不要只靠登入代碼。
+
+## 在雲端機器上
+
+任何雲端業者、任何裝了 Docker 的 Linux 虛擬機器都可以：在那裡執行同樣的指令，再照[從另一台電腦連線](#從另一台電腦連線)從你的電腦連過去。需要知道的事：
+
+- **規格**：agent 在那裡執行，每個回合是一個 CLI 加上它跑的指令；一次一兩個的話，2 顆 CPU、4 GB 記憶體可以當起點（沒有實際量過）。
+- **Ubuntu 23.10 以後**（包括很多業者的映像檔用的 24.04）會用 AppArmor 限制 user namespace；機器需要什麼見[容器裡的沙箱](#容器裡的沙箱)。
+- **在你機器上執行 Compose 檔的工具**（自架平台，例如 Coolify、Compose 模式的 Dokploy，或 Portainer 的 stack）只要保留它的 `security_opt`、`devices` 和 volume，就能執行 `compose.yaml`；會拿掉這些的工具，沙箱就缺少需要的東西。這些工具都沒有試過。
+- **替你執行容器的平台**（Cloud Run、AWS Fargate、Azure Container Apps、Railway、Render 之類）通常不讓容器關掉 seccomp 和 AppArmor，也拿不到 `/dev/net/tun`，有些還沒有持久的磁碟：在那裡沙箱無法運作，只剩完全存取能用，容器是唯一的邊界。Harness Relay 沒有在其中任何一個試過，也不是為它們設計的：請用虛擬機器。
+
+## 容器裡的沙箱
+
+權限低於完全存取時，agent 的指令會在 OS 沙箱裡執行，在 Linux 上是 bubblewrap（[各平台的 OS 沙箱](sandboxing.zh-TW.md#docker-與-dev-container)）。映像檔裡有它們需要的東西（bubblewrap、socat 和 ripgrep；Copilot 的還要 slirp4netns、iproute2 和 iptables），`compose.yaml` 也跟 [dev container](codespaces.zh-TW.md) 一樣，給容器 bubblewrap 需要的設定：`seccomp`、`apparmor` 和 `systempaths` 設為 unconfined（user namespace，以及新的 `/proc`），以及給 Copilot 網路用的 `/dev/net/tun`。少了它們，`bwrap` 會停在 *No permissions to create new namespace*，權限低於完全存取的每個指令都會失敗（不會在沙箱外執行）。
+
+要在執行中的容器裡檢查 Harness Relay 自己的沙箱：
+
+```bash
+docker compose exec relay npx tsx scripts/sandbox-check.ts
+```
+
+**在 Ubuntu 23.10 以後**，AppArmor 不讓它沒有限制的程式建立 user namespace（`sysctl kernel.apparmor_restrict_unprivileged_userns` 是 `1`）。如果檢查在那裡因為 namespace 錯誤而失敗，請在機器上（不是容器裡）安裝[各平台的 OS 沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)給的 `/usr/bin/bwrap` AppArmor profile，或用 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` 解除限制（對所有程式，直到下次重新開機；放一個檔案到 `/etc/sysctl.d/` 可以保留）。
+
+**不想放寬容器？**在 `compose.override.yaml` 裡換掉這些設定（Compose 2.24.4 以後）：
+
+```yaml
+services:
+  relay:
+    security_opt: !override ['no-new-privileges=true']
+    devices: !reset []
+```
+
+這樣沙箱都無法啟動，只有完全存取的對話能用：容器是 agent 和機器之間唯一的邊界。
+
+## 安全性
+
+- **只有你的瀏覽器**：連接埠在那台機器的 `127.0.0.1` 上，伺服器會檢查每個請求的 `Host` 和 `Origin`，只接受用一次性代碼登入的瀏覽器（[架構 → 安全性](architecture.zh-TW.md#安全性)）。
+- **不是 root**：一切都以映像檔自己的使用者（`node`，用你的 id）執行，沒有 `sudo`，設了 `no-new-privileges`，映像檔裡 Harness Relay 自己的檔案（`/app`）屬於 root，它改不了。Claude Code 拒絕以 root 使用完全存取；容器被設成以 root 執行時，entrypoint 會提出警告。
+- **容器設定的代價**：seccomp 和 AppArmor 設為 unconfined 後，容器裡的程式可以呼叫所有系統呼叫、建立 user namespace；這是 bubblewrap 需要的，但也讓 agent 的指令能碰到比 Docker 預設更多的 kernel 功能。容器不會拿到 Docker 預設以外的 capability，沒有 `privileged`，也沒有 Docker socket（agent 拿到它就等於拿到整台機器）。請在專門用來做這件事的機器上執行，不要用存著別人資料的機器。
+- **完全存取**：有完全存取的 agent 能做容器使用者能做的任何事：讀寫你的 workspace、home volume 裡各 CLI 的登入、data volume 裡的資料庫和 `secrets.key`（因此也包括你存的 API key），以及連上網路。權限低於完全存取時，沙箱不讓 agent 碰資料資料夾和資料庫（[agent 不能讀寫的地方](sandboxing.zh-TW.md#agent-不能讀寫的地方)）。
+- **你的資料**：data volume 裡有資料庫和替它的密鑰加密的金鑰；home volume 裡有各 CLI 的登入。任何能在那台機器上使用 Docker 的人（`docker` 群組等同 root）都讀得到兩者。
+
+## 有哪些不同
+
+- **沒有桌面 app**：沒有視窗、系統匣選單、登入時開啟、保持喚醒、**分享到手機（Tailscale）…**或自動更新；要[更新](#更新備份移除)就重新建置。設定頁的版本卡片顯示 `source`，沒有 commit（映像檔裡沒有 `.git`）。
+- **沒有選資料夾的對話框**：在新對話裡輸入工作目錄的路徑。
+- **沒有系統管理員權限**：設定頁沒辦法在容器裡安裝系統套件。沙箱需要的東西映像檔裡已經有了；瀏覽器工具要用 `RELAY_APT_PACKAGES=chromium` 建置。
+- **容器裡沒有 Docker**：需要 Docker 引擎的功能在容器裡不能用，而且刻意不把 Docker socket 給它：npm 專案、`Dockerfile` 和 Compose 檔的[應用程式預覽](user-guide.zh-TW.md#預覽應用程式)（靜態網站的預覽可以用），以及 Linux 上的[電腦](user-guide.zh-TW.md#對話的電腦cua)。
+- **Safari 裡的預覽**：Safari 不會在純 HTTP 的 `*.localhost` 上保留 secure cookie，而 Harness Relay 為此準備的替代做法只接受來自伺服器自己 loopback 的連線，經過 publish 的連接埠不算，所以預覽在 Safari 裡可能打不開（依程式碼判斷；沒有試過）。Chrome、Edge 和 Firefox 不受影響。
+- **Copilot 和 Antigravity** 需要用別的方式登入（[加入成員](#加入成員)）。
+
+## 更新、備份、移除
+
+**更新**到最新的正式版：
+
+```bash
+git pull --ff-only
+docker compose up -d --build
+```
+
+每次發布都會把 `latest-release` 往前移。萬一 `git pull` 拒絕，`git fetch origin latest-release && git reset --hard FETCH_HEAD` 會直接採用那一版（你的 `.env` 和 `compose.override.yaml` 不在 git 裡，會留著）。volume 和你的 workspace 都會留著。正在工作的 agent 會隨舊容器停下，等新容器起來後繼續執行，跟伺服器任何一次重新啟動一樣（[架構 → 失敗的回合與停止的伺服器](architecture.zh-TW.md#失敗的回合與停止的伺服器)）。從設定頁安裝的 CLI 留在 data volume 裡：在它們的卡片上更新。
+
+**備份**兩個 volume（先停下它，讓資料庫不在寫入中）：
+
+```bash
+docker compose stop
+docker run --rm -v harness-relay_data:/data -v harness-relay_home:/home/node -v "$PWD":/backup debian:bookworm-slim \
+  tar czf /backup/relay-backup.tgz /data /home/node
+docker compose start
+```
+
+這個封存檔裡有 `secrets.key` 和它能解開的資料庫，以及各 CLI 的登入：請像那台機器一樣保密。
+
+**移除**：`docker compose down` 會停止並移除容器，保留 volume；`docker compose down -v` 連 volume 一起刪除（對話、key 和登入）。兩種做法都會留下你的 workspace 資料夾。`docker image rm harness-relay:local` 移除映像檔。
+
+## 測試過什麼
+
+2026 年 12 月 10 日，在 Linux（x86_64，kernel 6.18）上，Docker Engine 29.9、Compose 5.7：
+
+- `node scripts/docker-check.ts` 通過所有檢查：映像檔能建置並啟動為 healthy，在 `127.0.0.1` 和 publish 的連接埠上印出登入連結，用它的代碼讓瀏覽器登入，拒絕送到其他名稱的請求，`npm run login` 印出的連結沒有 `npm run dev` 的那一行，以指定的 id 而非 root 執行，改不了 `/app`，也沒有 `NODE_ENV`，以擁有者身分寫入 workspace，重新啟動後仍保持登入，在一秒內乾淨地停止，而且在寫不了資料資料夾時說明怎麼修。
+- 用登入連結在 Chromium 打開對話，已登入。
+- 容器裡的 `scripts/sandbox-check.ts` 通過 78 項中的 71 項，並把 agent 的記憶體列在略過的項目中：那台機器的核心沒有 Yama，所以不論在不在沙箱中，指令都讀得到它的 agent 的記憶體（[沙箱 → 沙箱管不到的事](sandboxing.zh-TW.md#沙箱管不到的事)）。另外七項中，兩項在那台機器上不用 Docker 時一樣失敗，因為它只能透過一個代理連上網際網路，而檢查不認得那個代理的憑證；四項需要直接連上網際網路，而那台機器的容器沒有這種連線；還有一項花了 20.4 秒，上限是 20 秒。
+- 沒有那些容器設定時，`bwrap` 停在 *No permissions to create new namespace*。
+- 用 `RELAY_APT_PACKAGES=chromium` 建置後，瀏覽器工具自己會啟動真正瀏覽器的測試（`test/browser.test.ts`，共 21 項）在容器裡、以容器的使用者、用 `compose.yaml` 的設定全部通過，Chromium 跑在它自己的沙箱裡。
+
+[Docker workflow](../.github/workflows/docker.yml) 會在 GitHub 的 Ubuntu runner 上建置映像檔並執行同樣的檢查（包括容器裡的沙箱檢查），每次改到映像檔的組成都會跑。沒有試過：Docker Desktop、arm64、雲端業者的機器、手動在 Ubuntu 23.10 以後的機器上執行、容器裡各 agent CLI 自己的沙箱，以及在那裡登入每個 CLI。

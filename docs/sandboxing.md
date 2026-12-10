@@ -237,6 +237,8 @@ Containers often keep bubblewrap from working: they may block the user namespace
 - With them, `scripts/sandbox-check.ts` passed all 51 checks; Codex's sandbox (`codex sandbox`, workspace-write) wrote the working directory and neither the home folder nor the network; and Copilot's, in a Harness Relay turn in edit mode, could not read the database (`Permission denied`), while what it wrote in the home folder and Harness Relay's folder stayed inside the sandbox, not on disk.
 - Claude Code's sandbox (the same sandbox runtime as Harness Relay's own) was not run with a sign-in.
 
+**This repository's Docker image** (`Dockerfile`, `compose.yaml`, for [Run it with Docker](docker.md)) has the same packages and `compose.yaml` the same options, with `no-new-privileges` added, and runs as a user of its own, not root. Tried on 10 December 2026 on a Linux machine (x86_64, kernel 6.18, Docker Engine 29.9): without the options, `bwrap` stopped with `No permissions to create new namespace`; with them, `scripts/sandbox-check.ts` in the container passed every check that also passed on that machine outside Docker, but for four that needed a direct connection to the internet, which that machine's containers do not have, and one time limit missed by 0.4 seconds; the browser tools' Chromium ran in its own sandbox there. The [Docker workflow](developer-guide.md#continuous-integration) runs the same check on GitHub's Ubuntu runner. The agent CLIs' own sandboxes were not run in it.
+
 ### Windows
 
 - **Codex** has a sandbox of its own, in three implementations (`[windows] sandbox = "…"` in `config.toml`):

@@ -1,0 +1,231 @@
+**English** | [繁體中文](docker.zh-TW.md)
+
+# Run it with Docker
+
+Harness Relay's server and its built UI in a container, on your own computer or on a cloud machine of yours, started with Docker Compose. The agents, your projects and the CLIs' sign-ins stay on that machine, in Docker volumes and a folder you choose. This is not the [desktop app](user-guide.md#desktop-app): there is no window, tray menu or self-update; you open the chat in your browser, as with `npm start`, and update it by rebuilding the image. [What works differently](#what-works-differently) lists the rest.
+
+```mermaid
+flowchart LR
+  B["Your browser"] -- "http://127.0.0.1:8787<br/>(or an SSH tunnel, Tailscale, HTTPS)" --> P["127.0.0.1:8787<br/>on the machine"]
+  P --> R["Harness Relay<br/>(container, user node)"]
+  R --> A["agent CLIs<br/>(installed from Settings)"]
+  R --- D[("data volume<br/>/data")]
+  R --- H[("home volume<br/>/home/node")]
+  R --- W["your folder<br/>/workspace"]
+```
+
+## Contents
+
+- [What you need](#what-you-need)
+- [Start it](#start-it)
+- [Add members](#add-members)
+- [Your projects](#your-projects)
+- [Settings](#settings)
+- [From another computer](#from-another-computer)
+- [On a cloud machine](#on-a-cloud-machine)
+- [The sandboxes in the container](#the-sandboxes-in-the-container)
+- [Security](#security)
+- [What works differently](#what-works-differently)
+- [Update, back up, remove](#update-back-up-remove)
+- [What was tested](#what-was-tested)
+
+## What you need
+
+- **Docker Engine with Compose v2** (`docker compose`) on Linux. It was tried on x86_64; its base image and packages exist for arm64 too, which was not tried. Docker Desktop on macOS and Windows runs the same Linux containers and should work the same way, but was not tried either.
+- **Git**, to get the repository: the image is built from it on your machine (`compose.yaml` and `Dockerfile` at its root).
+- **About 3 GB of disk** for the image (Debian's full Node.js 24 image, with Git, Python and a compiler for the agents' commands), and room for the CLIs you install and your projects.
+
+## Start it
+
+```bash
+git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
+cd harness-relay
+mkdir -p workspace
+docker compose up -d --build
+docker compose logs relay
+```
+
+`latest-release` is the newest release. If it has no `compose.yaml` yet, the release that adds it is not out: clone `main` instead (leave out `--branch latest-release`).
+
+- **On Linux, run it as your own user** first, so that the files agents make in `workspace` are yours and not another user's: put your ids in a `.env` file beside `compose.yaml` before `docker compose up` (Compose reads it by itself; git ignores it):
+
+  ```bash
+  printf 'RELAY_UID=%s\nRELAY_GID=%s\n' "$(id -u)" "$(id -g)" > .env
+  ```
+
+  The default is 1000, the first user on most Linux systems. Root (0) is refused. On macOS and Windows, Docker Desktop gives the files to you whatever the ids.
+- **`mkdir -p workspace` first.** A folder Docker makes for a bind mount belongs to root, and the container's user could not write there. The container says so in its log when that happens.
+- **The first build takes a few minutes** (it installs Harness Relay's packages and builds the UI); later builds reuse what did not change.
+
+`docker compose logs relay` shows the sign-in link:
+
+```
+Harness Relay API listening on http://0.0.0.0:8787
+Sign this browser in (once, within an hour): http://127.0.0.1:8787/#code=ABCD-EF12
+```
+
+Open it in a browser on the same machine. The server listens on every address inside the container, but `compose.yaml` publishes the port on `127.0.0.1` of the machine only, and the server takes only requests addressed to `localhost` or `127.0.0.1` (or a name in `RELAY_ALLOWED_HOSTS`), from browsers that signed in. For another link later (the first is used, or more than an hour old):
+
+```bash
+docker compose exec relay npm run --silent login
+```
+
+It prints a link that works once, within ten minutes, and its code, which you can also type on the sign-in page. Then open **Settings** and add a member, as in the [user guide](user-guide.md#2-sign-in-to-each-agent--settings).
+
+## Add members
+
+The image has no agent CLI: you choose which to install.
+
+- **From Settings** (recommended): **Settings → Members**, the CLI's card, **Install <CLI>**. Harness Relay puts it in the data volume (`/data/clis/<cli>`), so it stays across restarts and rebuilds, and can update or roll it back there ([Installing a CLI from Settings](user-guide.md#installing-a-cli-from-settings)).
+- **In the container's shell**: `docker compose exec relay bash`, then `npm install -g <package>` or a maker's installer. These go into the home volume (`/home/node/.npm-global`, `/home/node/.local/bin`), which is on the `PATH`, and stay too.
+
+**Signing in** happens in the container, where no browser opens. Pick the methods that show a link or a code, as from a phone ([Use it from your phone → step 3](remote-access.md#3-open-it-on-your-phone)): Codex's *ChatGPT device code*, not its browser sign-in; Copilot's *GitHub account (device code)*; Cursor's and Antigravity's links. The CLIs keep their sign-ins in the home volume.
+
+There is no system keyring in a container:
+
+- **API keys** you save in Settings are kept in the database, encrypted with the key in `/data/secrets.key`, as on a Linux server without a desktop ([API keys](user-guide.md#api-keys-optional)). Agents below full access can read neither.
+- **Copilot**'s device sign-in cannot keep its token without a keyring (*Login succeeded, but the token was not saved…*): set `"storeTokenPlaintext": true` in `/home/node/.copilot/settings.json` and sign in again, or save a fine-grained GitHub token with the "Copilot Requests" permission as its API key.
+- **Antigravity**'s Google sign-in is kept in a keyring too: give it a Gemini API key instead.
+
+To give a CLI a key from the environment instead (`ANTHROPIC_API_KEY`, say), see [Settings](#settings): each model key goes only to its own CLI ([Environment variables](user-guide.md#environment-variables)).
+
+## Your projects
+
+The folder `RELAY_WORKSPACE` names (`./workspace` beside `compose.yaml` by default) is `/workspace` in the container, New chat's default working directory. Put your projects in it (`git clone` into it on the machine, or from the container's shell), and pick one in New chat by typing its path, such as `/workspace/my-app`: the container has no folder dialog.
+
+To give the agents more folders, mount them in a `compose.override.yaml` beside `compose.yaml` (Compose adds it to `compose.yaml` by itself; git ignores it):
+
+```yaml
+services:
+  relay:
+    volumes:
+      - /srv/repos:/repos
+```
+
+Each folder must be writable by the container's user for edit mode ([Start it](#start-it), `RELAY_UID`). Harness Relay keeps its snapshots and worktrees in its data volume, never in your repositories' `.git`.
+
+## Settings
+
+Put these in the `.env` file beside `compose.yaml`, then run `docker compose up -d` (add `--build` for those marked *build*):
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `RELAY_PORT` | `8787` | The port, on `127.0.0.1` of the machine and in the container |
+| `RELAY_WORKSPACE` | `./workspace` | The folder of the machine mounted at `/workspace` |
+| `RELAY_UID`, `RELAY_GID` | `1000` | The ids of the user the container runs as (*build*) |
+| `RELAY_ALLOWED_HOSTS` | | Other names the server answers to, comma-separated: a tailnet name, or your HTTPS reverse proxy's ([From another computer](#from-another-computer)) |
+| `RELAY_APT_PACKAGES` | | Debian packages to add to the image, space-separated (*build*): `chromium` for the [browser tools](user-guide.md#common-apps), which Settings cannot install in the container, or what your projects' commands need |
+| `RELAY_IMAGE` | `harness-relay:local` | The image's name |
+
+Any other of the server's variables ([Environment variables](user-guide.md#environment-variables), the [developer guide's list](developer-guide.md#environment-variables)) goes under `environment:` in `compose.override.yaml`:
+
+```yaml
+services:
+  relay:
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      RELAY_PREVIEW_DOMAIN: preview.example.net
+```
+
+Leave `HOST`, `PORT`, `RELAY_DATA_DIR`, `RELAY_DEFAULT_CWD` and `RELAY_KEYRING` as the image sets them. A key in the environment reaches the container's environment, which `docker inspect` shows to anyone who may use Docker on the machine; a key saved in Settings does not.
+
+## From another computer
+
+The port is on `127.0.0.1` of the machine only. Never publish it on every address over plain HTTP (`0.0.0.0:8787:8787`): anyone who reached it could try sign-in codes against agents that can write, and read the chat on the way. Instead:
+
+- **An SSH tunnel**, from your own computer: `ssh -N -L 8787:127.0.0.1:8787 you@machine`, then open the sign-in link on your computer as printed (`http://127.0.0.1:8787/#code=…`). Nothing else to set up.
+- **Tailscale** on the machine (not in the container), as in [Use it from your phone](remote-access.md#1-share-the-server-with-your-tailnet): `tailscale serve --bg 8787` shares it with your tailnet over HTTPS; put the name it prints in `.env` (`RELAY_ALLOWED_HOSTS=machine.tail1234.ts.net`) and run `docker compose up -d`. Open `https://machine.tail1234.ts.net`, and type the code `docker compose exec relay npm run --silent login` prints on the sign-in page. Settings' **Sign in another device** cannot find Tailscale from inside the container: use that code instead.
+- **An HTTPS reverse proxy** on the machine, in front of `127.0.0.1:8787`, keeping the request's `Host` and not buffering Server-Sent Events. With [Caddy](https://caddyserver.com), which does both by itself:
+
+  ```
+  relay.example.com {
+    reverse_proxy 127.0.0.1:8787
+  }
+  ```
+
+  Then `RELAY_ALLOWED_HOSTS=relay.example.com`. With nginx, set `proxy_set_header Host $host;` and `proxy_buffering off;`. This puts the sign-in page on the internet: limit who can reach it (a VPN, the provider's firewall, or the proxy's own sign-in) rather than rely on the sign-in codes alone.
+
+## On a cloud machine
+
+Any Linux virtual machine with Docker will do, from any provider: run the same commands there, and reach it from your computer as in [From another computer](#from-another-computer). Some things to know:
+
+- **Size**: the agents run there, each turn a CLI and the commands it runs; 2 CPUs and 4 GB of memory is a start for one or two at a time (not measured).
+- **Ubuntu 23.10 and later** (including 24.04, the image of many providers) restrict user namespaces with AppArmor; see [The sandboxes in the container](#the-sandboxes-in-the-container) for what the machine needs.
+- **A tool that runs Compose files on your machine** (a self-hosted platform such as Coolify, Dokploy in its Compose mode, or Portainer's stacks) can run `compose.yaml` as long as it keeps its `security_opt`, `devices` and volumes; one that drops them leaves the sandboxes without what they need. Not tried with any of them.
+- **Platforms that run a container for you** (Cloud Run, AWS Fargate, Azure Container Apps, Railway, Render and the like) generally do not let a container turn off seccomp and AppArmor or get `/dev/net/tun`, and some have no lasting disk: there the sandboxes cannot work, so only full access would, with the container as the only boundary. Harness Relay was not tried on any of them, and is not meant to be: use a virtual machine.
+
+## The sandboxes in the container
+
+Below full access, the agents' commands run in an OS sandbox, which on Linux is bubblewrap ([OS sandboxes by platform](sandboxing.md#docker-and-dev-containers)). The image has what they need (bubblewrap, socat and ripgrep; slirp4netns, iproute2 and iptables for Copilot's), and `compose.yaml` gives the container what bubblewrap needs, as the [dev container](codespaces.md) does: `seccomp`, `apparmor` and `systempaths` unconfined (user namespaces, and a fresh `/proc`), and `/dev/net/tun` for Copilot's network. Without them, `bwrap` stops with *No permissions to create new namespace*, and every command below full access fails, closed.
+
+To check Harness Relay's own sandbox in the running container:
+
+```bash
+docker compose exec relay npx tsx scripts/sandbox-check.ts
+```
+
+**On Ubuntu 23.10 and later**, AppArmor keeps programs it does not confine from making user namespaces (`sysctl kernel.apparmor_restrict_unprivileged_userns` is `1`). If the check fails with a namespace error there, install on the machine (not in the container) the AppArmor profile for `/usr/bin/bwrap` that [OS sandboxes by platform → On Linux](sandboxing.md#on-linux) gives, or lift the restriction with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (for every program, until the next restart; a file in `/etc/sysctl.d/` keeps it).
+
+**Rather not loosen the container?** Replace those options in `compose.override.yaml` (Compose 2.24.4 or later):
+
+```yaml
+services:
+  relay:
+    security_opt: !override ['no-new-privileges=true']
+    devices: !reset []
+```
+
+Then no sandbox can start, and only conversations with full access work: the container is the only boundary between the agents and the machine.
+
+## Security
+
+- **Only your browsers**: the port is on `127.0.0.1` of the machine, the server checks each request's `Host` and `Origin`, and takes only browsers signed in with a one-time code ([Architecture → Security](architecture.md#security)).
+- **Not root**: everything runs as the image's own user (`node`, with your ids), without `sudo`, with `no-new-privileges`, and Harness Relay's own files in the image (`/app`) belong to root and cannot be changed by it. Claude Code refuses full access as root, and the entrypoint warns when the container is made to run as root.
+- **What the container options cost**: with seccomp and AppArmor unconfined, a program in the container may make every system call and user namespaces; that is what bubblewrap needs, and it also leaves more of the kernel within reach of the agents' commands than Docker's defaults do. The container gets no capabilities beyond Docker's defaults, no `privileged`, and not the Docker socket (an agent with it would have the machine). Run it on a machine you use for this, not one that holds other people's data.
+- **Full access**: an agent with full access can do anything the container's user can: read and change your workspace, the CLIs' sign-ins in the home volume, the database and `secrets.key` in the data volume (and so your saved API keys), and reach the network. Below full access, the sandboxes keep the data folder and the database from agents ([What agents may not read or write](sandboxing.md#what-agents-may-not-read-or-write)).
+- **Your data**: the data volume holds the database and the key its secrets are encrypted with; the home volume holds the CLIs' sign-ins. Anyone who can use Docker on the machine (the `docker` group is root's equal) can read both.
+
+## What works differently
+
+- **No desktop app**: no window, tray menu, open at login, keep awake, **Share with your phone (Tailscale)…** or self-update; [Update](#update-back-up-remove) by rebuilding. Settings' version card says `source`, without a commit (the image has no `.git`).
+- **No folder dialog**: type the working directory's path in New chat.
+- **No administrator rights**: Settings cannot install system packages in the container. What the sandboxes need is in the image already; for the browser tools, build it with `RELAY_APT_PACKAGES=chromium`.
+- **No Docker inside**: what needs a Docker engine does not work in the container, and the Docker socket is not given to it on purpose: [app previews](user-guide.md#previewing-an-app) of npm projects, `Dockerfile`s and Compose files (a static site's preview works), and the [computer](user-guide.md#the-chats-computer-cua) on Linux.
+- **Previews in Safari**: Safari keeps no secure cookie on plain-HTTP `*.localhost`, and the fallback Harness Relay has for it takes only connections from the server's own loopback, which a published port is not, so a preview may not open in Safari (from the code; not tried). Chrome, Edge and Firefox are not affected.
+- **Copilot and Antigravity** need another way to sign in ([Add members](#add-members)).
+
+## Update, back up, remove
+
+**Update** to the newest release:
+
+```bash
+git pull --ff-only
+docker compose up -d --build
+```
+
+Each release moves `latest-release` forward. Should `git pull` ever refuse, `git fetch origin latest-release && git reset --hard FETCH_HEAD` takes the release as it is (your `.env` and `compose.override.yaml` are not in git, and stay). The volumes and your workspace stay. Agents at work stop with the old container, and their runs carry on once it is back, as after any restart of the server ([Architecture → Failed turns and a stopped server](architecture.md#failed-turns-and-a-stopped-server)). The CLIs installed from Settings stay in the data volume: update them from their cards.
+
+**Back up** the two volumes (stop it first, so that the database is not being written):
+
+```bash
+docker compose stop
+docker run --rm -v harness-relay_data:/data -v harness-relay_home:/home/node -v "$PWD":/backup debian:bookworm-slim \
+  tar czf /backup/relay-backup.tgz /data /home/node
+docker compose start
+```
+
+The archive holds `secrets.key` with the database it unlocks, and the CLIs' sign-ins: keep it as private as the machine.
+
+**Remove** it: `docker compose down` stops and removes the container and keeps the volumes; `docker compose down -v` deletes the volumes too (the conversations, keys and sign-ins). Your workspace folder stays either way. `docker image rm harness-relay:local` removes the image.
+
+## What was tested
+
+On 10 December 2026, on Linux (x86_64, kernel 6.18) with Docker Engine 29.9 and Compose 5.7:
+
+- `node scripts/docker-check.ts` passed all its checks: the image builds and starts healthy, prints a sign-in link on `127.0.0.1` and the published port, signs a browser in with its code and refuses a request addressed to another name, `npm run login` prints a link without `npm run dev`'s, it runs as the given ids and not root, cannot change `/app` and has no `NODE_ENV`, writes the workspace as its owner, keeps the sign-in across a restart, stops cleanly in under a second, and says how to fix a data folder it cannot write.
+- The chat opened in Chromium through the sign-in link, signed in.
+- `scripts/sandbox-check.ts` in the container passed 71 of its 78 checks, and listed the agent's memory among what it skipped: that machine's kernel has no Yama, so a command reads its agent's memory there in the sandbox or not ([Sandboxing → What the sandboxes do not cover](sandboxing.md#what-the-sandboxes-do-not-cover)). Of the other seven, two failed on that machine outside Docker too, because it reaches the internet only through a proxy whose certificate the check does not know, four needed a direct connection to the internet, which that machine's containers do not have, and one took 20.4 seconds against its 20.
+- Without the container options, `bwrap` stopped with *No permissions to create new namespace*.
+- Built with `RELAY_APT_PACKAGES=chromium`, the browser tools' own tests that start a real browser (`test/browser.test.ts`, 21 of them) passed in the container, as its user and with `compose.yaml`'s options, Chromium in its own sandbox.
+
+The [Docker workflow](../.github/workflows/docker.yml) builds the image and runs the same check, the sandbox check in the container included, on GitHub's Ubuntu runner, for each change to what the image is made of. Not tried: Docker Desktop, arm64, a cloud provider's machine, a Ubuntu 23.10 or later machine by hand, the agent CLIs' own sandboxes in the container, and signing in to each CLI there.

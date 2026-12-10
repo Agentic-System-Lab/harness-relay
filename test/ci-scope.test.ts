@@ -146,6 +146,14 @@ describe('needsOf', () => {
     expect(runs('scripts/contributors.ts', '.github/contributors.json')).toEqual(['windows']);
   });
 
+  it('runs none of the gated jobs for the Docker image, which its own workflow builds and checks', () => {
+    expect(runs('Dockerfile', 'compose.yaml', '.dockerignore', 'docker/entrypoint.sh', '.github/workflows/docker.yml')).toEqual([]);
+    // Its check's helpers are tested on Windows too.
+    expect(runs('scripts/docker-check.ts')).toEqual(['windows']);
+    // What the image is made of runs everything as before.
+    expect(runs('package.json', 'Dockerfile')).toEqual(['windows', 'desktop', 'e2e']);
+  });
+
   it('runs everything for a change to the rules, or of no files', () => {
     expect(ALWAYS).toEqual(['scripts/ci-scope.ts']);
     expect(runs('scripts/ci-scope.ts', 'README.md')).toEqual(['windows', 'desktop', 'e2e']);

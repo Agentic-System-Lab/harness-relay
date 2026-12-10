@@ -16,6 +16,8 @@ npm start
 
 手邊沒有能安裝它的電腦？可以[在 GitHub Codespaces 試用](codespaces.zh-TW.md)：GitHub 雲端上一台屬於你的 Linux 機器，已經裝好七個非開源的 agent 並啟動 Harness Relay。
 
+**在伺服器或雲端機器上，用 Docker。** 在 repository 裡執行 `docker compose up -d --build`，會建置一個含有伺服器、建置好的介面與 Linux 沙箱需要的東西的映像檔，並以它自己的使用者執行，資料存在 Docker volume 裡，連接埠只開在機器的 `127.0.0.1`；不需要 Node.js。成員在那裡的設定頁安裝。怎麼做，以及跟 `npm start` 和桌面 app 有哪些不同：[用 Docker 執行](docker.zh-TW.md)。
+
 **在 Windows 上，請用 WSL2。** 在原生 Windows 上，Claude Code 與開源 agent 都沒有沙箱：請改在 WSL2 裡執行 Harness Relay（試過 Ubuntu 24.04）。[桌面 app](#桌面-app) 預設就會替你這樣做（[它的伺服器在 WSL2 中執行](#它的伺服器在-wsl2-中執行windows)）。從原始碼執行時，照上面的步驟在 WSL 裡安裝 Node.js、git 與 Harness Relay，再用 Windows 上的瀏覽器打開登入連結：WSL 會把 `127.0.0.1` 與 `localhost` 轉過去。在 WSL 裡，Harness Relay 執行的是 Linux 版的 CLI，設定頁會把它們裝在 WSL 裡，沙箱也和在 Linux 上一樣設定（[安裝沙箱需要的元件](#安裝沙箱需要的元件)）；你裝在 Windows 上的 CLI 不會被拿來用。詳情見[各平台的作業系統沙箱 → 在 WSL2 上](sandboxing.zh-TW.md#在-wsl2-上)。
 
 打開 `npm start` 在終端機印出的登入連結（`http://127.0.0.1:8787/#code=…`）：Harness Relay 只接受登入過的瀏覽器，所以你電腦上的其他程式，包括 agent 執行的程式碼，都無法操作它。這個連結只能用一次，一小時內有效；之後要讓另一個瀏覽器登入，請執行 `npm run login`，或使用「**設定 → 通知 → 在其他裝置打開 → 讓另一個裝置登入**」。如要查看或登出瀏覽器，請到「**設定 → 進階 → 已登入的瀏覽器**」。還沒登入的瀏覽器會顯示「**在這台裝置繼續**」和怎麼取得連結：把連結（或它的代碼）貼進「**貼上連結或代碼**」，按「**繼續**」。連結已經用過或過期時會這樣說明，並告訴你怎麼取得新的；連不上 Harness Relay 時則說明連不上。`git pull` 之後，請重新執行 `npm install` 和 `npm run build`，再執行 `npm start`。（要開發 Harness Relay 本身，改用 `npm run dev` 並打開 <http://localhost:5173>；詳見[開發者說明](developer-guide.zh-TW.md)。）
