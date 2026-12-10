@@ -29,7 +29,13 @@ export function fileNameProblem(name: string): FileNameProblem | undefined {
   if (/[\\/]/.test(name)) return 'separator';
   if (name === '.' || name === '..') return 'dots';
   if (/[\u0000-\u001f\u007f]/.test(name) || hasLoneSurrogate(name)) return 'control';
-  if (name.toLowerCase().replace(/[. ]+$/, '') === '.git') return 'git';
+  if (
+    name
+      .replace(/\p{Cf}/gu, '')
+      .toLowerCase()
+      .replace(/[. ]+$/, '') === '.git'
+  )
+    return 'git';
   if (/[<>:"|?*]/.test(name) || /[. ]$/.test(name) || WINDOWS_DEVICE.test(name)) return 'reserved';
   if (new TextEncoder().encode(name).length > MAX_FILE_NAME_BYTES) return 'tooLong';
   return undefined;

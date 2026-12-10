@@ -66,6 +66,8 @@ interface Props {
   section?: ProjectSection;
   /** Opened from a project adjustment notification (#/task/<id>/adjustments): expand and jump to the panel. */
   adjustments?: true;
+  /** Refresh the sidebar's conversation list after an action that changes a task's status. */
+  onChanged?: () => void | Promise<void>;
 }
 
 /**
@@ -119,7 +121,7 @@ function ProjectProgress({ cards }: { cards: TaskCard[] }) {
   );
 }
 
-export function TaskBoard({ id, conversations, seen, section, adjustments }: Props) {
+export function TaskBoard({ id, conversations, seen, section, adjustments, onChanged }: Props) {
   const { t, lang } = useI18n();
   const cardTime = useMemo(() => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }), [lang]);
   const k = t.taskGroup;
@@ -258,7 +260,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments }: Pro
       setError(k.failed((e as Error).message));
       done = false;
     }
-    await load();
+    await Promise.all([load(), done ? onChanged?.() : undefined]);
     return done;
   };
 
@@ -442,10 +444,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments }: Pro
             adjustments={board.adjustmentPlan}
             onReviewAdjustments={openAdjustments}
             decisions={decisionThreads(threads)}
+            waiting={board.waiting}
             messages={board.pendingForUser}
             threads={board.threads}
             formatTime={cardTime.format}
             onHandle={(messageId) => act(() => api.handleTaskMessage(board.groupId, messageId))}
+            onReadNow={(convId) => act(() => api.readTaskMessages(id, convId))}
           />
 
           {board.plan && (

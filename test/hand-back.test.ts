@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { handBackNote, handBackOf, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../src/shared/handBack';
+import {
+  handBackNote,
+  handBackOf,
+  handBackReason,
+  handedBack,
+  pendingJobHandBack,
+  relayMade,
+  withoutHandBack,
+} from '../src/shared/handBack';
 import type { ChatMessage, HandBackReason } from '../src/shared/types';
 
 const message = (kind: 'user' | 'agent' | 'system', more: Partial<ChatMessage> = {}, handBack?: string): ChatMessage => ({
@@ -55,6 +63,23 @@ describe('handBackNote', () => {
     const first = limit('relay');
     const second = limit('job-wakes');
     expect(handBackNote([first, message('agent'), second])).toBe(second);
+    expect(handBackReason([first, message('agent'), second, note()])).toBe('job-wakes');
+  });
+
+  it('reads the active reason through handBackReason, taking the first valid handBack part on the latest note', () => {
+    const multi: ChatMessage = {
+      id: 'multi',
+      author: { kind: 'system' },
+      createdAt: 0,
+      parts: [
+        { type: 'text', text: 'first', handBack: 'task-wakes' },
+        { type: 'text', text: 'second', handBack: 'relay' },
+      ],
+      status: 'done',
+    };
+    expect(handBackReason([message('agent'), limit('relay'), multi, note()])).toBe('task-wakes');
+    expect(handBackReason([multi, message('user')])).toBeUndefined();
+    expect(handBackReason([])).toBeUndefined();
   });
 });
 

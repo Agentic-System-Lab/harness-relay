@@ -30,6 +30,12 @@ export function handedBack(messages: readonly Pick<ChatMessage, 'author' | 'part
   return handBackNote(messages) !== undefined;
 }
 
+/** Why the chat still waits for the user after Harness Relay handed it back, else nothing. */
+export function handBackReason(messages: readonly Pick<ChatMessage, 'author' | 'parts'>[]): HandBackReason | undefined {
+  const note = handBackNote(messages);
+  return note ? handBackOf(note) : undefined;
+}
+
 /**
  * Whether Harness Relay sent this message by itself, not the user nor their automation: a background job's
  * end, an automatic team-check fix, a project's wake by another task's member, a lead-written exploration

@@ -1,14 +1,37 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { FILE_CHANGED, FILE_EDIT_LIMITS, FILE_EXISTS, FOLDER_BUSY, type FileEntry, type FilePreview } from '../../shared/types';
 import { ApiError, api } from '../api';
-import { editorText, isDirty, isSaveKey, newFileProblem, uploadPlan, type PickedFile, type UploadRefusal } from '../fileEdit';
+import { canPickFolders, type DroppedEntry } from '../attachments';
+import { isTouchScreen } from '../chat';
+import {
+  editorText,
+  isDirty,
+  isSaveKey,
+  newFileProblem,
+  pickedFromFolderUpload,
+  readDroppedUploads,
+  uploadPlan,
+  type DroppedUploadItem,
+  type PickedFile,
+  type UploadRefusal,
+} from '../fileEdit';
 import { isMarkdown, joinPath } from '../files';
 import { useT } from '../i18n';
 import type { Messages } from '../locales/zh-TW';
 import { toBase64 } from '../util';
 import { CopyButton } from './CopyButton';
 import { DiscardConfirm } from './DiscardConfirm';
-import { CopyIcon, PlusIcon } from './icons';
+import { CopyIcon, FolderIcon, PlusIcon } from './icons';
 import '../filesEdit.css';
 
 /**
@@ -173,46 +196,210 @@ function UploadIcon({ size = 14 }: { size?: number }) {
   );
 }
 
-/** Why a picked file was not sent, for the user. */
+/** Whether this browser can pick a folder (`canPickFolders` in `attachments.ts`). */
+function browserPicksFolders(): boolean {
+  if (typeof document === 'undefined') return false;
+  return canPickFolders({
+    attribute: 'webkitdirectory' in document.createElement('input'),
+    userAgent: navigator.userAgent,
+    maxTouchPoints: navigator.maxTouchPoints ?? 0,
+    touchScreen: isTouchScreen(),
+    iteratorHelpers: typeof (globalThis as { Iterator?: { prototype?: { map?: unknown } } }).Iterator?.prototype?.map === 'function',
+  });
+}
+
+/** Why a picked file or folder was not sent, for the user. */
 function refusalText(t: Messages, r: UploadRefusal): string {
   switch (r.why) {
     case 'name':
       return `${t.filesEdit.badName(r.name)}${t.filesEdit.sentenceGap}${t.filesEdit.nameProblem[r.problem]}`;
     case 'size':
       return t.filesEdit.refusedSize(r.name, FILE_EDIT_LIMITS.maxUploadBytes / 1024 / 1024);
-    case 'folder':
-      return t.filesEdit.refusedFolder(r.name);
     case 'duplicate':
       return t.filesEdit.refusedDuplicate(r.name);
     case 'isFolder':
       return t.filesEdit.refusedIsFolder(r.name);
+    case 'isFile':
+      return t.filesEdit.refusedIsFile(r.conflict);
     case 'tooMany':
       return t.filesEdit.refusedTooMany(FILE_EDIT_LIMITS.maxUploadFiles);
+    case 'tooDeep':
+      return t.filesEdit.refusedTooDeep(FILE_EDIT_LIMITS.maxUploadDepth);
   }
-}
-
-/** The files a drop holds, a dropped folder marked (it cannot go up as such). */
-function droppedFiles(e: DragEvent): { picked: PickedFile[]; files: (File | null)[] } {
-  const items = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
-  if (!items.length) {
-    const files = [...e.dataTransfer.files];
-    return { picked: files.map((f) => ({ name: f.name, size: f.size })), files };
-  }
-  const files = items.map((i) => i.getAsFile());
-  const picked = items.map((i, n) => ({
-    name: files[n]?.name ?? '',
-    size: files[n]?.size ?? 0,
-    ...(i.webkitGetAsEntry?.()?.isDirectory ? { folder: true } : {}),
-  }));
-  return { picked, files };
 }
 
 /**
- * New file, upload and delete for the folder on screen: their buttons (`buttons`, for the row of the
- * folder's actions), the new file's name and what they say (`panel`, below it), the handlers that take
- * files dropped on the list (`dropProps`, `dropping` while files are over it), and `remove`, which
- * deletes one of the folder's files or folders once the user agreed. In a root the panel may not write
- * in (`readOnly`), there are no buttons and the panel says why.
+ * The Upload button in the Files panel: offers Files… or Folder… from a menu where the browser can
+ * pick a folder, or opens the file picker directly otherwise.
+ */
+function FileUploadPicker({
+  folderName,
+  disabled,
+  onFiles,
+  onFolder,
+}: {
+  folderName: string;
+  disabled: boolean;
+  onFiles: (files: File[]) => void;
+  onFolder: (files: File[]) => void;
+}) {
+  const t = useT();
+  const filePicker = useRef<HTMLInputElement>(null);
+  const folderPicker = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [folders] = useState(browserPicksFolders);
+  const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
+
+  const close = (focusButton = false) => {
+    setOpen(false);
+    setPlace(null);
+    if (focusButton) button.current?.focus();
+  };
+
+  useEffect(() => {
+    if (disabled && open) close(false);
+  }, [disabled, open]);
+
+  useLayoutEffect(() => {
+    if (!open || !menu.current || !button.current) return;
+    const b = button.current.getBoundingClientRect();
+    const m = menu.current.getBoundingClientRect();
+    const room = 8;
+    const below = b.bottom + 6;
+    const top = below + m.height > window.innerHeight - room ? Math.max(room, b.top - 6 - m.height) : below;
+    const left = Math.max(room, Math.min(b.left, window.innerWidth - m.width - room));
+    setPlace({ top, left });
+  }, [open]);
+
+  const placed = place !== null;
+  useEffect(() => {
+    if (!open || !placed) return;
+    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+  }, [open, placed]);
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!menu.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) close(false);
+    };
+    const scrolled = (e: Event) => {
+      if (!menu.current?.contains(e.target as Node)) close(false);
+    };
+    const resized = () => close(false);
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('scroll', scrolled, true);
+    window.addEventListener('resize', resized);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('scroll', scrolled, true);
+      window.removeEventListener('resize', resized);
+    };
+  }, [open]);
+
+  const pick = (input: HTMLInputElement | null) => {
+    close(true);
+    input?.click();
+  };
+
+  const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'Escape') {
+      // Only the menu closes, not the Files dialog.
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopImmediatePropagation();
+      close(true);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      items[e.key === 'Home' ? 0 : items.length - 1]?.focus();
+    } else if (e.key === 'Tab') {
+      close(false);
+    }
+  };
+
+  return (
+    <span className="file-upload-picker">
+      <button
+        ref={button}
+        type="button"
+        className="ghost small-button file-action-icon"
+        disabled={disabled}
+        onClick={() => (folders ? (open ? close(false) : setOpen(true)) : filePicker.current?.click())}
+        onKeyDown={(e) => {
+          if (!folders || open || disabled || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+          e.preventDefault();
+          setOpen(true);
+        }}
+        aria-label={folders ? t.filesEdit.uploadFilesOrFolder : t.filesEdit.upload}
+        title={folders ? t.filesEdit.uploadFilesOrFolderHint(folderName) : t.filesEdit.uploadHint(folderName)}
+        {...(folders ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': open } : {})}
+      >
+        <UploadIcon />
+      </button>
+      {open && (
+        <div
+          ref={menu}
+          className="file-upload-menu"
+          role="menu"
+          aria-label={t.filesEdit.uploadFilesOrFolder}
+          onKeyDown={onMenuKey}
+          style={place ? { top: place.top, left: place.left } : { top: 0, left: 0, visibility: 'hidden' }}
+        >
+          <button type="button" role="menuitem" tabIndex={-1} onClick={() => pick(filePicker.current)}>
+            <UploadIcon size={15} />
+            {t.filesEdit.uploadFiles}
+          </button>
+          <button type="button" role="menuitem" tabIndex={-1} onClick={() => pick(folderPicker.current)}>
+            <FolderIcon size={15} />
+            {t.filesEdit.uploadFolder}
+          </button>
+        </div>
+      )}
+      <input
+        ref={filePicker}
+        type="file"
+        multiple
+        hidden
+        aria-label={t.filesEdit.uploadHint(folderName)}
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = '';
+          onFiles(files);
+        }}
+      />
+      {folders && (
+        <input
+          ref={(el) => {
+            folderPicker.current = el;
+            // A folder picker (as `webkitdirectory` in markup: React does not know the attribute).
+            el?.setAttribute('webkitdirectory', '');
+          }}
+          type="file"
+          hidden
+          aria-label={t.filesEdit.uploadFilesOrFolderHint(folderName)}
+          onChange={(e) => {
+            const files = [...(e.target.files ?? [])];
+            e.target.value = '';
+            onFolder(files);
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+/**
+ * New file, upload (files and folders) and delete for the folder on screen: their buttons (`buttons`,
+ * for the row of the folder's actions), the new file's name and what they say (`panel`, below it), the
+ * handlers that take files and folders dropped on the list (`dropProps`, `dropping` while files are over
+ * it), and `remove`, which deletes one of the folder's files or folders once the user agreed. In a root
+ * the panel may not write in (`readOnly`), there are no buttons and the panel says why.
  */
 export function useFolderWrites({
   convId,
@@ -248,13 +435,22 @@ export function useFolderWrites({
   busy: boolean;
 } {
   const t = useT();
-  const picker = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [dropping, setDropping] = useState(false);
+  /** Stop background uploads and prompts if the dialog closes, and avoid writing status onto another folder. */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const location = useRef(`${convId}\0${root}\0${dir}`);
+  location.current = `${convId}\0${root}\0${dir}`;
 
   // Another folder, another root: what was said was about the last one.
   useEffect(() => {
@@ -287,51 +483,118 @@ export function useFolderWrites({
     }
   };
 
-  /** Sends `files` into the folder one at a time, a file there replaced only once the user agreed. */
-  const upload = async (picked: PickedFile[], files: (File | null)[]) => {
-    if (busy) return;
+  /** Sends `files` (and empty folders) into the folder one at a time, replacing existing files only once the user agreed. */
+  const upload = async (
+    picked: PickedFile[],
+    files: (File | null)[],
+    opts: { skippedGit?: boolean; truncated?: boolean; readErrors?: string[]; alreadyBusy?: boolean } = {},
+  ) => {
+    if (!mounted.current || (busy && !opts.alreadyBusy)) return;
+    const targetLoc = `${convId}\0${root}\0${dir}`;
+    const onSameFolder = () => mounted.current && location.current === targetLoc;
     if (!writable) {
-      setErrors(readOnly ? [readOnly] : []);
+      if (onSameFolder()) setErrors(readOnly ? [readOnly] : []);
+      if (opts.alreadyBusy && mounted.current) {
+        setBusy(false);
+        if (onSameFolder()) setStatus('');
+      }
       return;
     }
     const plan = uploadPlan(picked, entries);
-    const problems = plan.refused.filter((r, i, all) => r.why !== 'tooMany' || all.findIndex((x) => x.why === 'tooMany') === i);
-    const said = problems.map((r) => refusalText(t, r));
+    const problems = plan.refused.filter((r, i, all) => {
+      if (r.why === 'tooMany' || r.why === 'tooDeep') return all.findIndex((x) => x.why === r.why) === i;
+      if (r.why === 'isFile') return all.findIndex((x) => x.why === 'isFile' && x.conflict === r.conflict) === i;
+      return true;
+    });
+    const said = [...(opts.readErrors ?? []).map((p) => t.filesEdit.folderReadFailed(p)), ...problems.map((r) => refusalText(t, r))];
+    if (opts.truncated && !problems.some((r) => r.why === 'tooMany')) {
+      said.push(t.filesEdit.refusedTooMany(FILE_EDIT_LIMITS.maxUploadFiles));
+    }
     const replace = plan.replaces.length > 0 && confirm(t.filesEdit.replaceConfirm(plan.replaces));
     const send = plan.send.filter((s) => !s.replace || replace);
-    setErrors(said);
-    if (!send.length) return;
+    if (onSameFolder()) setErrors(said);
+    if (!send.length) {
+      if (opts.alreadyBusy && mounted.current) {
+        setBusy(false);
+        if (onSameFolder()) setStatus('');
+      }
+      return;
+    }
     setBusy(true);
-    let done = 0;
+    let doneFiles = 0;
+    let doneFolders = 0;
+    let replaceNested: boolean | undefined;
     try {
       for (const [n, item] of send.entries()) {
-        const file = files[item.index];
-        setStatus(t.filesEdit.uploading(n + 1, send.length, item.name));
+        if (!mounted.current) break;
+        if (onSameFolder()) setStatus(t.filesEdit.uploading(n + 1, send.length, item.path));
         try {
-          if (!file) throw new Error(t.filesEdit.refusedFolder(item.name));
-          const data = await toBase64(file);
-          const request = { root, dir, name: item.name, data };
-          try {
-            await api.uploadFile(convId, { ...request, replace: item.replace });
-          } catch (err) {
-            // A file of that name the list did not show (another letter case, or new since).
-            if (!(err instanceof ApiError && err.code === FILE_EXISTS) || item.replace || !confirm(t.filesEdit.replaceOne(item.name)))
-              throw err;
-            await api.uploadFile(convId, { ...request, replace: true });
+          if (item.emptyFolder) {
+            await api.createFolder(convId, { root, dir, path: item.path });
+            doneFolders++;
+            continue;
           }
-          done++;
+          const file = files[item.index];
+          if (!file) throw new Error(t.filesEdit.folderReadFailed(item.path));
+          const data = await toBase64(file);
+          if (!mounted.current) break;
+          const request = { root, dir, ...(item.subdir ? { subdir: item.subdir } : {}), name: item.name, data };
+          const forceReplace = item.replace || (Boolean(item.subdir) && replaceNested === true);
+          try {
+            await api.uploadFile(convId, { ...request, replace: forceReplace });
+          } catch (err) {
+            if (!mounted.current) break;
+            // A file of that name the list did not show (inside an existing folder, another letter case, or new since).
+            if (!(err instanceof ApiError && err.code === FILE_EXISTS) || forceReplace) throw err;
+            if (item.subdir) {
+              if (replaceNested === undefined) {
+                const moreNested = send.slice(n + 1).some((x) => !x.emptyFolder && Boolean(x.subdir));
+                replaceNested = confirm(moreNested ? t.filesEdit.replaceInFolder(item.path) : t.filesEdit.replaceOne(item.path));
+              }
+              if (!replaceNested) continue;
+              await api.uploadFile(convId, { ...request, replace: true });
+            } else {
+              if (!confirm(t.filesEdit.replaceOne(item.path))) throw err;
+              await api.uploadFile(convId, { ...request, replace: true });
+            }
+          }
+          doneFiles++;
         } catch (err) {
-          said.push(`${item.name}: ${(err as Error).message}`);
-          setErrors([...said]);
+          said.push(`${item.path}: ${(err as Error).message}`);
+          if (onSameFolder()) setErrors([...said]);
           // A run writes in the folder: the others would be refused too.
           if (err instanceof ApiError && err.code === FOLDER_BUSY) break;
         }
       }
     } finally {
-      setBusy(false);
-      setStatus(done ? t.filesEdit.uploaded(done) : '');
-      if (done) onWritten();
+      if (mounted.current) {
+        setBusy(false);
+        const total = doneFiles + doneFolders;
+        if (onSameFolder()) setStatus(total ? t.filesEdit.uploaded(doneFiles, doneFolders, Boolean(opts.skippedGit)) : '');
+        if (total) onWritten();
+      }
     }
+  };
+
+  /** Uploads a folder chosen from `<input webkitdirectory>`, noting when it has no uploadable files. */
+  const uploadFolderSelection = (selected: File[]) => {
+    if (busy) return;
+    if (!writable) {
+      setErrors(readOnly ? [readOnly] : []);
+      return;
+    }
+    if (!selected.length) {
+      setStatus('');
+      setErrors([t.filesEdit.folderEmpty]);
+      return;
+    }
+    const { picked, files, skippedGit } = pickedFromFolderUpload(selected);
+    if (!picked.length) {
+      setStatus('');
+      setErrors([t.filesEdit.folderEmpty]);
+      return;
+    }
+    void upload(picked, files, { skippedGit });
   };
 
   /** Deletes one of the folder's entries once the user agreed: a folder with all it holds, a link as a link. */
@@ -381,8 +644,51 @@ export function useFolderWrites({
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDropping(false);
-      const { picked, files } = droppedFiles(e);
-      void upload(picked, files);
+      if (busy) return;
+      if (!writable) {
+        setErrors(readOnly ? [readOnly] : []);
+        return;
+      }
+      // Capture entries synchronously: DataTransfer items are cleared once the drop handler returns.
+      const rawItems = [...(e.dataTransfer.items ?? [])].filter((i) => i.kind === 'file');
+      if (!rawItems.length) {
+        const dropped = [...e.dataTransfer.files];
+        void upload(
+          dropped.map((f) => ({ name: f.name, size: f.size })),
+          dropped,
+        );
+        return;
+      }
+      const captured: DroppedUploadItem[] = rawItems.map((i) => ({
+        entry: (i.webkitGetAsEntry?.() ?? null) as DroppedEntry | null,
+        file: i.getAsFile(),
+      }));
+      if (!captured.some((c) => c.entry?.isDirectory)) {
+        const dropped = captured.map((c) => c.file).filter((f): f is File => f !== null);
+        void upload(
+          dropped.map((f) => ({ name: f.name, size: f.size })),
+          dropped,
+        );
+        return;
+      }
+      const dropLoc = `${convId}\0${root}\0${dir}`;
+      setBusy(true);
+      setErrors([]);
+      setStatus(t.filesEdit.readingFolder);
+      void readDroppedUploads(captured).then(
+        ({ picked, files, skippedGit, truncated, readErrors }) => {
+          if (!mounted.current) return;
+          return upload(picked, files, { skippedGit, truncated, readErrors, alreadyBusy: true });
+        },
+        () => {
+          if (!mounted.current) return;
+          setBusy(false);
+          if (location.current === dropLoc) {
+            setStatus('');
+            setErrors([t.filesEdit.folderReadFailed(folderName)]);
+          }
+        },
+      );
     },
   };
 
@@ -407,30 +713,16 @@ export function useFolderWrites({
       >
         <PlusIcon size={14} />
       </button>
-      <button
-        type="button"
-        className="ghost small-button file-action-icon"
+      <FileUploadPicker
+        folderName={folderName}
         disabled={busy}
-        onClick={() => picker.current?.click()}
-        aria-label={t.filesEdit.upload}
-        title={t.filesEdit.uploadHint(folderName)}
-      >
-        <UploadIcon />
-      </button>
-      <input
-        ref={picker}
-        type="file"
-        multiple
-        hidden
-        aria-label={t.filesEdit.uploadHint(folderName)}
-        onChange={(e) => {
-          const files = [...(e.target.files ?? [])];
-          e.target.value = '';
+        onFiles={(files) =>
           void upload(
             files.map((f) => ({ name: f.name, size: f.size })),
             files,
-          );
-        }}
+          )
+        }
+        onFolder={uploadFolderSelection}
       />
     </>
   );

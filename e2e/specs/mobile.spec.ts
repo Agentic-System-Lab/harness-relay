@@ -1971,9 +1971,18 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: 'More', exact: true }).tap();
     await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
     const panel = page.getByRole('dialog', { name: 'Files' });
-    // The list offers a new file and uploads (a file picker on a phone).
+    // The list offers a new file and uploads (Files… / Folder… on Chrome for Android 132+ with 44px touch targets).
     await expect(panel.getByRole('button', { name: 'New file' })).toBeVisible();
-    await expect(panel.getByRole('button', { name: 'Upload files' })).toBeVisible();
+    const uploadBtn = panel.getByRole('button', { name: en.filesEdit.uploadFilesOrFolder });
+    await expect(uploadBtn).toBeVisible();
+    await uploadBtn.tap();
+    const uploadMenu = panel.getByRole('menu', { name: en.filesEdit.uploadFilesOrFolder });
+    await expect(uploadMenu).toBeInViewport({ ratio: 1 });
+    for (const item of await uploadMenu.getByRole('menuitem').all()) {
+      expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await uploadBtn.tap();
+    await expect(uploadMenu).toHaveCount(0);
     await panel.getByTitle('queue.csv', { exact: true }).tap();
     await panel.getByRole('button', { name: 'Edit', exact: true }).tap();
     const box = panel.getByRole('textbox', { name: 'Contents of queue.csv' });
@@ -2042,6 +2051,16 @@ test.describe('on a phone', () => {
       expect(picker.isMultiple()).toBe(true);
       await picker.setFiles(file);
       await expect(page.locator('.attach-tray')).toContainText('packing.md');
+
+      // Files' upload button picks files directly too, with no folder picker.
+      await page.getByRole('button', { name: 'More', exact: true }).tap();
+      await page.locator('.chat-head').getByRole('button', { name: 'Files' }).tap();
+      const panel = page.getByRole('dialog', { name: 'Files' });
+      await expect(panel.locator('input[type=file][webkitdirectory]')).toHaveCount(0);
+      const filesChooser = page.waitForEvent('filechooser');
+      await panel.getByRole('button', { name: en.filesEdit.upload, exact: true }).tap();
+      await expect(panel.getByRole('menu')).toHaveCount(0);
+      expect((await filesChooser).isMultiple()).toBe(true);
     });
   });
 

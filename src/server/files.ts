@@ -90,9 +90,14 @@ export function within(root: string, path: string): string | undefined {
 /**
  * Whether a name is `.git`, in any letter case: on a case-insensitive filesystem (macOS, Windows)
  * `.GIT/config` opens `.git/config`, and `realpathSync` keeps the case it was asked with. Windows also
- * drops a trailing dot or space, so `.git.` opens `.git` there.
+ * drops a trailing dot or space, so `.git.` opens `.git` there, and HFS+ ignores Unicode format
+ * characters (`\p{Cf}`).
  */
-export const isGit = (name: string) => name.toLowerCase().replace(/[. ]+$/, '') === '.git';
+export const isGit = (name: string) =>
+  name
+    .replace(/\p{Cf}/gu, '')
+    .toLowerCase()
+    .replace(/[. ]+$/, '') === '.git';
 
 const hidden = (rel: string) => rel.split('/').some(isGit);
 

@@ -2,6 +2,7 @@ import {
   TASK_CARD_STATUSES,
   type ConversationGroup,
   type ConversationSummary,
+  type HandBackReason,
   type Lang,
   type TaskCard,
   type TaskCardStatus,
@@ -104,6 +105,41 @@ export function offersReadNow(
   decision: TaskDecision | undefined,
 ): boolean {
   return waiting > 0 && !conv.running && !conv.hasQueuedMessages && (!decision || decision === 'handback');
+}
+
+/**
+ * Whether a project task's chat offers to read its pending project messages directly on its active
+ * `task-wakes` hand-back note: idle, connected, with a team, folder not held, nothing queued and no
+ * other user decision waiting (matching the server's `readTaskMessages()` gate).
+ */
+export function offersChatReadNow(o: {
+  inProject: boolean;
+  connected: boolean;
+  hasTeam: boolean;
+  running: boolean;
+  commandRunning: boolean;
+  held: boolean;
+  queued: boolean;
+  paused: boolean;
+  awaitingConfirm: boolean;
+  waitingApproval: boolean;
+  blocked: boolean;
+  reason: HandBackReason | undefined;
+}): boolean {
+  return (
+    o.reason === 'task-wakes' &&
+    o.inProject &&
+    o.connected &&
+    o.hasTeam &&
+    !o.running &&
+    !o.commandRunning &&
+    !o.held &&
+    !o.queued &&
+    !o.paused &&
+    !o.awaitingConfirm &&
+    !o.waitingApproval &&
+    !o.blocked
+  );
 }
 
 /** The threads that wait for the user's decision, in the threads' order: listed first in the board's For me to handle. */

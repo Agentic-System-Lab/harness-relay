@@ -60,6 +60,8 @@ import type {
   FileListing,
   FilePreview,
   FileSaveRequest,
+  FileFolderCreated,
+  FileFolderRequest,
   FileUploadRequest,
   FileDeleteRequest,
   FileDeleted,
@@ -1046,8 +1048,11 @@ export const api = {
     `${filesBase(id)}/files/zip?${fileQuery(root, path)}${unignored ? '&unignored=1' : ''}`,
   /** Saves a text file over the version it was loaded at, or (`version: null`) makes a new one. */
   saveFile: (id: string, file: FileSaveRequest) => request<FileWritten>('PUT', `/api/conversations/${id}/files/text`, file),
-  /** Uploads one file into a folder (base64); `replace` once the user agreed to replace one there. */
+  /** Uploads one file into a folder (and optional `subdir`, base64); `replace` once the user agreed to replace one there. */
   uploadFile: (id: string, file: FileUploadRequest) => request<FileWritten>('POST', `/api/conversations/${id}/files/upload`, file),
+  /** Ensures a relative folder exists under `dir` (for empty folders in a folder upload). */
+  createFolder: (id: string, folder: FileFolderRequest) =>
+    request<FileFolderCreated>('POST', `/api/conversations/${id}/files/folder`, folder),
   /** Deletes a file or a folder (with all it holds) in a working directory. */
   deleteFile: (id: string, file: FileDeleteRequest) => request<FileDeleted>('DELETE', `/api/conversations/${id}/files`, file),
 

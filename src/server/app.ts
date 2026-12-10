@@ -39,6 +39,7 @@ import {
   isFolderAttachment,
   type FileDeleteRequest,
   type FileSaveRequest,
+  type FileFolderRequest,
   type FileUploadRequest,
   keyOnlyAccount,
   GROUP_LIMITS,
@@ -132,7 +133,7 @@ import {
   type AttachmentUpload,
 } from './attachments';
 import { fileInRoot, fileRoots, listFolder, mediaInRoot, previewFile, readPreview, zipPlan, type ZipPlan } from './files';
-import { deletePath, rootReadOnly, saveText, uploadFile } from './fileEdit';
+import { createFolder, deletePath, rootReadOnly, saveText, uploadFile } from './fileEdit';
 import { zipStream } from './zip';
 import { copyGrokTrust, restoreGrokTrustAll, trustGrokFolderAll } from './grokTrust';
 import { NativeSetupService, listedFile, nativeForClient } from './native';
@@ -3598,10 +3599,16 @@ export function createApp({
     return c.json(saveText(writableRoot(c.req.param('id'), b.root), b.path, b.text, b.version));
   });
 
-  // A file uploaded into a folder, base64 as attachments are: one a request, a file there replaced only with `replace`.
+  // A file uploaded into a folder (and optional subfolders under `dir`), base64 as attachments are: one a request, a file there replaced only with `replace`.
   app.post('/api/conversations/:id/files/upload', writeLimit(Math.ceil(FILE_EDIT_LIMITS.maxUploadBytes / 3) * 4 + 64 * 1024), async (c) => {
     const b = await body<Partial<FileUploadRequest>>(c);
-    return c.json(uploadFile(writableRoot(c.req.param('id'), b.root), b.dir ?? '', b.name, b.data, b.replace === true));
+    return c.json(uploadFile(writableRoot(c.req.param('id'), b.root), b.dir ?? '', b.name, b.data, b.replace === true, b.subdir));
+  });
+
+  // A folder (with any missing parents under `dir`) created during a folder upload.
+  app.post('/api/conversations/:id/files/folder', writeLimit(64 * 1024), async (c) => {
+    const b = await body<Partial<FileFolderRequest>>(c);
+    return c.json(createFolder(writableRoot(c.req.param('id'), b.root), b.dir ?? '', b.path));
   });
 
   // A file or a folder (with all it holds) deleted from the working directory; never the root itself.

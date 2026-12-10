@@ -355,7 +355,7 @@ function RelayApp() {
   const refreshConversations = useCallback(() => {
     const n = ++asked.current;
     const askedAt = Date.now();
-    Promise.allSettled([
+    return Promise.allSettled([
       api.listConversations({ id: alerts.id, inFront: alerts.inFront() }),
       api.listGroups(),
       api.notificationSummary(),
@@ -886,6 +886,7 @@ function RelayApp() {
               adjustments={route.adjustments}
               conversations={conversations}
               seen={seen ?? {}}
+              onChanged={refreshConversations}
             />
           )}
           {route.page === 'settings' && (

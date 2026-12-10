@@ -3,14 +3,15 @@ import { suggestedAdjustments } from '../../shared/notify';
 import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskThread } from '../../shared/types';
 import { useT } from '../i18n';
 import { hashFor } from '../route';
-import type { TaskDecision } from '../taskGroups';
+import { offersReadNow, type TaskDecision } from '../taskGroups';
 
 const PREVIEW = 3;
 
 /**
  * The board's For me to handle: suggested project task adjustments (when the lead proposed changes waiting for
  * review), the tasks that wait for the user's decision (an approval, a team to confirm, a question, a goal
- * held up, a team handed back), each linking to its chat, where deciding takes it off; then the messages
+ * held up, or a team handed back at one of Relay's limits), each linking to its chat, where deciding takes it
+ * off (and a handed-back task with pending project messages can process them directly here); then the messages
  * members addressed to the user, the oldest three first, each marked as handled here.
  */
 export function PendingProjectMessages({
@@ -18,19 +19,23 @@ export function PendingProjectMessages({
   adjustments,
   onReviewAdjustments,
   decisions,
+  waiting,
   messages,
   threads,
   formatTime,
   onHandle,
+  onReadNow,
 }: {
   heading: string;
   adjustments?: ProjectAdjustmentPlan;
   onReviewAdjustments?: () => void;
   decisions: { conv: ConversationSummary; status: TaskDecision }[];
+  waiting: Record<string, number>;
   messages: TaskMessage[];
   threads: TaskThread[];
   formatTime: (ms: number) => string;
   onHandle: (messageId: string) => Promise<boolean>;
+  onReadNow: (convId: string) => Promise<boolean>;
 }) {
   const t = useT();
   const k = t.taskGroup;
@@ -38,6 +43,7 @@ export function PendingProjectMessages({
   const title = useRef<HTMLHeadingElement>(null);
   const [all, setAll] = useState(false);
   const [saving, setSaving] = useState<string>();
+  const [reading, setReading] = useState<string>();
   const adjustmentItems = suggestedAdjustments(adjustments);
   const count = (adjustmentItems.length > 0 ? 1 : 0) + decisions.length + messages.length;
   return (
@@ -67,19 +73,48 @@ export function PendingProjectMessages({
               </div>
             </li>
           )}
-          {decisions.map(({ conv, status }) => (
-            <li key={`decision-${conv.id}`} className="project-pending-decision">
-              <div className="project-pending-meta muted small">
-                <span>{conv.title}</span>
-              </div>
-              <p className="task-message-text">{t.sidebar.status[status]}</p>
-              <div className="project-pending-actions">
-                <a href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(k.taskDecision[status], conv.title)}>
-                  {k.taskDecision[status]}
-                </a>
-              </div>
-            </li>
-          ))}
+          {decisions.map(({ conv, status }) => {
+            const waitingCount = waiting[conv.id] ?? 0;
+            const canReadNow = status === 'handback' && offersReadNow(conv, waitingCount, status);
+            const summary = status === 'handback' && conv.handBackReason ? k.handBackReason[conv.handBackReason] : t.sidebar.status[status];
+            return (
+              <li key={`decision-${conv.id}`} className="project-pending-decision">
+                <div className="project-pending-meta muted small">
+                  <span>{conv.title}</span>
+                  {status === 'handback' && waitingCount > 0 && <span>{k.waiting(waitingCount)}</span>}
+                </div>
+                <p className="task-message-text">{summary}</p>
+                <div className="project-pending-actions">
+                  {canReadNow && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={reading !== undefined}
+                      aria-label={k.decideIn(k.readNow, conv.title)}
+                      onClick={async () => {
+                        setReading(conv.id);
+                        try {
+                          const ok = await onReadNow(conv.id);
+                          if (ok) {
+                            requestAnimationFrame(() => {
+                              if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+                            });
+                          }
+                        } finally {
+                          setReading(undefined);
+                        }
+                      }}
+                    >
+                      {k.readNow}
+                    </button>
+                  )}
+                  <a href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(k.taskDecision[status], conv.title)}>
+                    {k.taskDecision[status]}
+                  </a>
+                </div>
+              </li>
+            );
+          })}
           {(all ? messages : messages.slice(0, PREVIEW)).map((message) => {
             const from = message.from;
             const chat = from && threads.find((thread) => thread.id === from.threadId);

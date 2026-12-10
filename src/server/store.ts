@@ -88,6 +88,7 @@ import {
   ALERT_KINDS,
   ATTACHMENT_LIMITS,
   HAND_BACK_REASONS,
+  type HandBackReason,
   FOLDER_MIME_TYPE,
   JOB_STATUSES,
   LANGS,
@@ -121,7 +122,7 @@ import { reviewText } from '../shared/review';
 import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
 import { replyBlocksGoal } from '../shared/tracking';
-import { handedBack } from '../shared/handBack';
+import { handBackReason } from '../shared/handBack';
 import { builtinPresets } from './presets';
 
 /** Fixed SQL identifiers for the two kinds of uploads whose private originals survive a run. */
@@ -1497,23 +1498,23 @@ export class Store {
     );
     // Chats Harness Relay handed back to the user at one of its limits: a note of its own that says so, with a
     // reason this server knows (as `handBackOf()` reads it), after the latest message or reply (`handBackNote()`).
-    // Only the notes after each chat's latest message or reply are looked at; the LIKE only skips the parse of
-    // the others.
-    const handedBackIds = new Set(
-      (
-        this.db
-          .prepare(
-            `SELECT DISTINCT m.conversation_id
-             FROM (SELECT conversation_id, MAX(CASE WHEN author_kind <> 'system' THEN seq END) AS l, MAX(seq) AS s
-                   FROM messages GROUP BY conversation_id) c
-             JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.l, -1)
-             WHERE (c.l IS NULL OR c.s > c.l) AND m.author_kind = 'system'
-               AND EXISTS (SELECT 1 FROM message_parts p WHERE p.message_id = m.id AND p.type = 'text' AND p.data LIKE '%"handBack":%'
-                           AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?)))`,
-          )
-          .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string }[]
-      ).map((r) => r.conversation_id),
-    );
+    // Ordered so the latest hand-back note and its first valid part win, matching `handBackReason()`.
+    const handedBackReasons = new Map<string, HandBackReason>();
+    for (const r of this.db
+      .prepare(
+        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason
+         FROM (SELECT conversation_id, MAX(CASE WHEN author_kind <> 'system' THEN seq END) AS l, MAX(seq) AS s
+               FROM messages GROUP BY conversation_id) c
+         JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.l, -1)
+         JOIN message_parts p ON p.message_id = m.id
+         WHERE (c.l IS NULL OR c.s > c.l) AND m.author_kind = 'system'
+           AND p.type = 'text' AND p.data LIKE '%"handBack":%'
+           AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?))
+         ORDER BY m.seq ASC, p.idx DESC`,
+      )
+      .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason }[]) {
+      handedBackReasons.set(r.conversation_id, r.reason);
+    }
     // Team designs waiting for the user's confirmation (JSON.stringify writes the flag this way).
     const confirming = new Set(
       (
@@ -1553,6 +1554,7 @@ export class Store {
       .map((r) => {
         const live = this.cache.get(r.id);
         const branch = live ? live.branch : branchOf(r.branch).branch;
+        const backReason = live ? handBackReason(live.messages) : handedBackReasons.get(r.id);
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -1564,7 +1566,7 @@ export class Store {
           ...(waiting(r.id) ? { waiting: true } : {}),
           ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
-          ...((live ? handedBack(live.messages) : handedBackIds.has(r.id)) ? { handedBack: true } : {}),
+          ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),

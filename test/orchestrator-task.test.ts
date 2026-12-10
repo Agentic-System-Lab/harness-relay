@@ -11,6 +11,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { handBackOf, handedBack } from '../src/shared/handBack';
+import { ALERT_SNIPPET_MAX, snippet } from '../src/shared/notify';
+import { t } from '../src/server/i18n';
 import { AgentRunError, runners } from '../src/server/agents';
 import { withLang } from '../src/server/i18n';
 import { decodeAttachments } from '../src/server/attachments';
@@ -326,7 +328,12 @@ describe('a project message sent to a chat by name', () => {
     // The wakes ran out: Relay handed the chat back to the user, once, its message waiting for them.
     const note = a.messages.at(-1)!;
     expect(handBackOf(note)).toBe('task-wakes');
-    expect(store.list(() => false).find((c) => c.id === a.id)!.handedBack).toBe(true);
+    expect(store.list(() => false).find((c) => c.id === a.id)).toMatchObject({ handedBack: true, handBackReason: 'task-wakes' });
+    for (const lang of ['zh-TW', 'en'] as const) {
+      const text = withLang(lang, () => t().taskWakeLimit(TASK_LIMITS.wakes));
+      expect(text.length).toBeLessThanOrEqual(ALERT_SNIPPET_MAX);
+      expect(snippet(text)).toBe(text);
+    }
     expect(orchestrator.wakeThread(a.id)).toBe(false);
     expect(a.messages.filter((m) => handBackOf(m))).toEqual([note]);
     // The user writes: the message is read, and a message by name starts it again from the first.
