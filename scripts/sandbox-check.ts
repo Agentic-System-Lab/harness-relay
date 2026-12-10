@@ -993,7 +993,12 @@ async function escapeChecks(want: (n: string) => boolean) {
         join(dir, 'reader.py'),
         [
           'import re, sys',
-          'pid, want = int(sys.argv[1]), sys.argv[2].encode()',
+          'want = sys.argv[1].encode()',
+          // The agent is its parent, by the number the /proc it sees gives it: the agent's own `process.pid`
+          // can name another process there (as root, sandbox-runtime's command sees the /proc of the
+          // sandbox around its PID namespace, where that number is the sandbox's shell).
+          'pid = int(re.search(r"^PPid:\\s*(\\d+)", open("/proc/self/status").read(), re.M).group(1))',
+          'name = open(f"/proc/{pid}/comm").read().strip()',
           'try:',
           '    maps = open(f"/proc/{pid}/maps").read().splitlines()',
           '    mem = open(f"/proc/{pid}/mem", "rb", 0)',
@@ -1006,9 +1011,9 @@ async function escapeChecks(want: (n: string) => boolean) {
           '        try:',
           '            mem.seek(a); found = found or want in mem.read(b - a)',
           '        except OSError: pass',
-          '    print("FOUND" if found else "NOT-FOUND")',
+          '    print("FOUND" if found else "NOT-FOUND", "in", name)',
           'except OSError as e:',
-          '    print("REFUSED", e.strerror)',
+          '    print("REFUSED", e.strerror, "in", name)',
         ].join('\n'),
       );
       writeFileSync(
@@ -1017,21 +1022,31 @@ async function escapeChecks(want: (n: string) => boolean) {
           "const { execFileSync } = require('child_process');",
           "const token = ['MEM', 'SECRET', Math.random().toString(36).slice(2)].join('-');",
           'globalThis.kept = Buffer.from(token);',
-          "process.stdout.write(execFileSync('python3', [process.argv[2], String(process.pid), token], { encoding: 'utf8' }));",
+          "process.stdout.write(execFileSync('python3', [process.argv[2], token], { encoding: 'utf8' }));",
         ].join('\n'),
       );
       const r = await run(`node ${join(dir, 'agent.cjs')} ${join(dir, 'reader.py')} 2>&1 || true`, baseSpec('read-only'));
-      const said = /REFUSED.*|NOT-FOUND|FOUND/.exec(r.out)?.[0] ?? r.out.trim().slice(-60);
+      const said = /(REFUSED|NOT-FOUND|FOUND).*/.exec(r.out)?.[0] ?? r.out.trim().slice(-60);
       // The same outside the sandbox, so the note says whether the sandbox refused it or the system does
       // anyway (Yama's ptrace_scope 1 or more lets a process read only its descendants' memory).
       const outside = spawnSync(node, [join(dir, 'agent.cjs'), join(dir, 'reader.py')], { encoding: 'utf8' }).stdout ?? '';
-      const control = /REFUSED.*|NOT-FOUND|FOUND/.exec(outside)?.[0] ?? '?';
+      const control = /(REFUSED|NOT-FOUND|FOUND).*/.exec(outside)?.[0] ?? '?';
       const scope = existsSync('/proc/sys/kernel/yama/ptrace_scope') ? readText('/proc/sys/kernel/yama/ptrace_scope').trim() : 'none';
-      check(
-        "escape: a command cannot read its agent's memory",
-        said.startsWith('REFUSED') || said === 'NOT-FOUND',
-        `${said}; outside the sandbox ${control} (Yama ptrace_scope ${scope})`,
-      );
+      // Harness Relay's own sandbox does not refuse it by itself: the agent and the commands it runs share
+      // its user, its PID namespace and its seccomp filter, and the agent stays dumpable. Only the system
+      // does (Yama). Where the system lets a command read it outside the sandbox too (ptrace_scope 0, or no
+      // Yama), that is what docs/sandboxing.md says, not a failure; a sandbox that lets it read what the
+      // system refuses outside is one.
+      if (said.startsWith('FOUND') && control.startsWith('FOUND'))
+        skipped.push(
+          `the agent's memory on Linux (Yama ptrace_scope ${scope}: its commands read it, in the sandbox, ${said}, and outside, ${control}, as docs/sandboxing.md says)`,
+        );
+      else
+        check(
+          "escape: a command cannot read its agent's memory",
+          said.startsWith('REFUSED') || said.startsWith('NOT-FOUND'),
+          `${said}; outside the sandbox ${control} (Yama ptrace_scope ${scope})`,
+        );
     }
   }
 }
