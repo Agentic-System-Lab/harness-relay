@@ -14,6 +14,9 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   await chooseToCreate(page, 'New project');
   const dialog = page.getByRole('dialog', { name: en.sidebar.newProject });
   const goal = dialog.getByRole('textbox', { name: en.taskGroup.goalLabel });
+  const guide = dialog.getByRole('link', { name: en.taskGroup.goalExamplesLink });
+  await expect(guide).toHaveAttribute('href', /\/docs\/projects\/#goal-examples$/);
+  await expect(guide).toHaveAttribute('target', '_blank');
   const create = dialog.getByRole('button', { name: en.taskGroup.create });
   const attach = dialog.getByRole('button', { name: en.composer.attachFilesOrFolder });
   const apps = dialog.getByRole('button', { name: en.apps.title, exact: true });

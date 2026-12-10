@@ -23,5 +23,7 @@ describe("the app's links to the website's docs", () => {
     expect(siteDocUrl('zh-TW', 'neonSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/conversations/#neon-setup`);
     expect(siteDocUrl('en', 'voiceSetup')).toBe(`${HARNESS_RELAY_URL}docs/tools/#voice-setup`);
     expect(siteDocUrl('zh-TW', 'voiceSetup')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/tools/#voice-setup`);
+    expect(siteDocUrl('en', 'projectGoal')).toBe(`${HARNESS_RELAY_URL}docs/projects/#goal-examples`);
+    expect(siteDocUrl('zh-TW', 'projectGoal')).toBe(`${HARNESS_RELAY_URL}zh-TW/docs/projects/#goal-examples`);
   });
 });

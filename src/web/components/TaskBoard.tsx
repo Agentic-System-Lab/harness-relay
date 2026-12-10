@@ -7,6 +7,7 @@ import {
   type ConversationSummary,
   type PlannedThread,
   type ProjectPlan,
+  type TaskAutomation,
   type TaskPartAction,
   type TaskBoard as Board,
   type TaskCard,
@@ -17,6 +18,7 @@ import { api, projectFilesId } from '../api';
 import { OPEN_ADJUSTMENTS } from '../alerts';
 import { useI18n, useT } from '../i18n';
 import { hashFor, type ProjectSection } from '../route';
+import { siteDocUrl } from '../siteDocs';
 import {
   CARD_SORTS,
   COLUMN_CARDS,
@@ -28,14 +30,16 @@ import {
   decisionThreads,
   previewCardCount,
   offersReadNow,
+  taskAutomationState,
   taskDecision,
   taskThreads,
   type CardSort,
 } from '../taskGroups';
+import { describeRepeat, scheduleTrouble } from '../schedule';
 import { hasUnshared, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime } from '../util';
 import '../taskBoard.css';
-import { BoardIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
+import { BoardIcon, ClockIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, TrashIcon } from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
 import { ProjectSectionNav } from './ProjectSectionNav';
@@ -117,6 +121,53 @@ function ProjectProgress({ cards }: { cards: TaskCard[] }) {
       ) : (
         <span className="muted small">{k.noProgress}</span>
       )}
+    </section>
+  );
+}
+
+function ProjectAutomations({ automations }: { automations: TaskAutomation[] }) {
+  const { t, lang } = useI18n();
+  const k = t.taskGroup;
+  const heading = useId();
+  if (!automations.length) return null;
+  return (
+    <section className={`project-automations${automations.length === 1 ? ' single' : ''}`} aria-labelledby={heading}>
+      <div className="project-automations-head">
+        <h2 id={heading}>{k.automations}</h2>
+        <span className="group-count">{automations.length}</span>
+      </div>
+      <ul className="project-automation-list">
+        {automations.map((item) => {
+          const when = describeRepeat(item.repeat, t, lang);
+          const trouble = scheduleTrouble(item);
+          const state = taskAutomationState(item, t, lang);
+          return (
+            <li key={item.threadId}>
+              <a
+                className={`project-automation-card${!item.enabled ? ' off' : ''}${trouble ? ' warn' : ''}`}
+                href={hashFor({ page: 'chat', id: item.threadId })}
+                aria-label={k.openAutomation(item.threadTitle, when)}
+              >
+                <div className="project-automation-top">
+                  <span className="project-automation-cadence">
+                    <ClockIcon size={13} />
+                    <span>{when}</span>
+                  </span>
+                  <span className={`project-automation-state${trouble ? ' warn' : !item.enabled ? ' muted' : ''}`}>{state}</span>
+                </div>
+                <p className="project-automation-summary">{item.text}</p>
+                {item.goal && <p className="project-automation-goal muted small">{k.automationGoal(item.goal)}</p>}
+                <div className="project-automation-foot muted small">
+                  <span className="ellipsis">{item.threadTitle}</span>
+                  <span className="project-automation-arrow" aria-hidden="true">
+                    →
+                  </span>
+                </div>
+              </a>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
@@ -426,6 +477,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               )}
             </p>
             <ProjectProgress cards={board.cards} />
+            <ProjectAutomations automations={board.automations} />
           </header>
           {files && board.root && (
             <Deferred onClose={() => setFiles(false)}>
@@ -444,6 +496,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             adjustments={board.adjustmentPlan}
             onReviewAdjustments={openAdjustments}
             decisions={decisionThreads(threads)}
+            scheduleProposals={board.scheduleProposals}
             waiting={board.waiting}
             messages={board.pendingForUser}
             threads={board.threads}
@@ -798,7 +851,7 @@ function GoalEditor({
   onSave: (goal: string) => Promise<boolean>;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const k = t.taskGroup;
   const [draft, setDraft] = useState(goal);
   const [busy, setBusy] = useState(false);
@@ -842,6 +895,9 @@ function GoalEditor({
         }}
       />
       <div className="task-form-actions">
+        <a className="small task-goal-guide-link task-form-guide" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
+          {k.goalExamplesLink}
+        </a>
         <button type="button" className="ghost" onClick={onClose} disabled={busy}>
           {t.common.cancel}
         </button>

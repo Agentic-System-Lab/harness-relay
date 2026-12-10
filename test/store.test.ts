@@ -370,6 +370,195 @@ describe('Store (SQLite)', () => {
     expect(store.taskBoard('demote')).toMatchObject({ pendingForUser: [], messages: [] });
   });
 
+  it('lists project automations and pending schedule proposals from cache and after reopening', () => {
+    let store = new Store(db);
+    store.createGroup({ id: 'proj', name: 'Morning' });
+    store.setTaskGroup('proj', true, 'Say good morning every day at 09:00', 1000);
+    store.createGroup({ id: 'other', name: 'Other' });
+    store.setTaskGroup('other', true, 'Unrelated', 1000);
+
+    const base = sampleConversation();
+    const t1: Conversation = {
+      ...base,
+      id: 't1',
+      title: 'Daily Greeting',
+      createdAt: 1000,
+      updatedAt: 1500,
+      messages: [
+        {
+          id: 'm-pending',
+          author: { kind: 'agent', agentId: 'a1' },
+          agentName: 'OldName',
+          createdAt: 2000,
+          status: 'done',
+          parts: [
+            { type: 'text', text: 'Here is a schedule.' },
+            { type: 'schedule', proposal: { text: 'Say good morning', repeat: { kind: 'daily', time: '09:00' } } },
+          ],
+        },
+        {
+          id: 'm-created',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 2100,
+          status: 'done',
+          parts: [{ type: 'schedule', status: 'created', proposal: { text: 'Already created', repeat: { kind: 'daily', time: '08:00' } } }],
+        },
+        {
+          id: 'm-dismissed',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 2200,
+          status: 'done',
+          parts: [{ type: 'schedule', status: 'dismissed', proposal: { text: 'Dismissed', repeat: { kind: 'daily', time: '07:00' } } }],
+        },
+        {
+          id: 'm-empty',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 2300,
+          status: 'done',
+          parts: [{ type: 'schedule', proposal: { text: '', repeat: { kind: 'daily', time: '06:00' } } }],
+        },
+      ],
+    };
+    const t2: Conversation = {
+      ...base,
+      id: 't2',
+      title: 'Weekly Digest',
+      createdAt: 1100,
+      updatedAt: 1600,
+      messages: [
+        {
+          id: 'm-earlier',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 1900,
+          status: 'done',
+          parts: [{ type: 'schedule', proposal: { text: 'Compile digest', repeat: { kind: 'weekly', days: [5], time: '17:00' } } }],
+        },
+      ],
+    };
+    const outside: Conversation = {
+      ...base,
+      id: 'outside',
+      title: 'Elsewhere',
+      createdAt: 1200,
+      updatedAt: 1700,
+      messages: [
+        {
+          id: 'm-outside',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 1800,
+          status: 'done',
+          parts: [{ type: 'schedule', proposal: { text: 'Other project', repeat: { kind: 'daily', time: '10:00' } } }],
+        },
+      ],
+    };
+    for (const c of [t1, t2, outside]) store.create(c);
+    store.moveToGroup('t1', 'proj');
+    store.moveToGroup('t2', 'proj');
+    store.moveToGroup('outside', 'other');
+
+    t1.schedule = {
+      text: 'Say good morning',
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'Asia/Taipei',
+      lang: 'zh-TW',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 2500,
+      nextRunAt: 9000,
+      goal: 'Greet every morning',
+    };
+    store.saveSchedule(t1);
+    t2.schedule = {
+      text: 'Watch release mail',
+      repeat: { kind: 'event', triggers: [{ source: 'mail', account: 'acc', folder: 'INBOX' }] },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 2600,
+      watches: [{ key: JSON.stringify(['mail', 'acc', 'INBOX']), checkedAt: 2700, nextCheckAt: 3000, error: 'auth failed' }],
+    };
+    store.saveSchedule(t2);
+    outside.schedule = {
+      text: 'Outside schedule',
+      repeat: { kind: 'interval', hours: 4 },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 2600,
+    };
+    store.saveSchedule(outside);
+
+    const expectedAutomations = [
+      {
+        threadId: 't1',
+        threadTitle: 'Daily Greeting',
+        text: 'Say good morning',
+        goal: 'Greet every morning',
+        repeat: { kind: 'daily', time: '09:00' },
+        timeZone: 'Asia/Taipei',
+        enabled: true,
+        nextRunAt: 9000,
+      },
+      {
+        threadId: 't2',
+        threadTitle: 'Weekly Digest',
+        text: 'Watch release mail',
+        repeat: { kind: 'event', triggers: [{ source: 'mail', account: 'acc', folder: 'INBOX' }] },
+        timeZone: 'UTC',
+        enabled: true,
+        watchError: true,
+      },
+    ];
+    const expectedProposals = [
+      {
+        threadId: 't2',
+        threadTitle: 'Weekly Digest',
+        messageId: 'm-earlier',
+        agentName: 'Architect',
+        createdAt: 1900,
+        proposal: { text: 'Compile digest', repeat: { kind: 'weekly', days: [5], time: '17:00' } },
+      },
+      {
+        threadId: 't1',
+        threadTitle: 'Daily Greeting',
+        messageId: 'm-pending',
+        agentName: 'Architect',
+        createdAt: 2000,
+        proposal: { text: 'Say good morning', repeat: { kind: 'daily', time: '09:00' } },
+      },
+    ];
+
+    // Live cache path (conversations still in memory), including skipping in-progress streaming replies.
+    t1.messages.push({
+      id: 'm-streaming',
+      author: { kind: 'agent', agentId: 'a1' },
+      createdAt: 2400,
+      status: 'streaming',
+      parts: [{ type: 'schedule', proposal: { text: 'Still writing', repeat: { kind: 'daily', time: '06:00' } } }],
+    });
+    expect(store.taskBoard('proj')?.automations).toEqual(expectedAutomations);
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual(expectedProposals);
+    t1.messages.pop();
+
+    // Cold SQLite path (fresh store after reopening).
+    store = new Store(reopen());
+    expect(store.taskBoard('proj')?.automations).toEqual(expectedAutomations);
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual(expectedProposals);
+
+    // Removing a task from the project drops both its automation and pending proposal from the board.
+    store.moveToGroup('t2', null);
+    expect(store.taskBoard('proj')?.automations.map((a) => a.threadId)).toEqual(['t1']);
+    expect(store.taskBoard('proj')?.scheduleProposals.map((p) => p.threadId)).toEqual(['t1']);
+  });
+
   it('backfills project activity from creation, cards, messages, plans and chats on upgrade', () => {
     const store = new Store(db);
     for (const group of ['created', 'cards', 'messages', 'plan', 'chats', 'plain']) {

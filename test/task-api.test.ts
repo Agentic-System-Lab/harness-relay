@@ -916,4 +916,84 @@ describe('task groups API', () => {
     expect((await send('POST', `/api/groups/${plain.id}/task/messages`, { text: 'x' })).status).toBe(409);
     expect((await get(`/api/groups/${plain.id}/task/messages`)).status).toBe(409);
   });
+
+  it('surfaces pending schedule proposals and saved automations on the project board across create and dismiss', async () => {
+    const group = await taskGroup('Say good morning every day at 09:00');
+    const c1 = conv('c-auto');
+    const c2 = conv('c-dismiss');
+    await json(await send('PUT', `/api/conversations/${c1.id}/group`, { groupId: group.id, confirmTask: true }));
+    await json(await send('PUT', `/api/conversations/${c2.id}/group`, { groupId: group.id, confirmTask: true }));
+
+    // Add a pending schedule proposal to each task.
+    const live1 = store.get(c1.id)!;
+    live1.messages.push({
+      id: 'm-p1',
+      author: { kind: 'agent', agentId: live1.agents[0]!.id },
+      agentName: live1.agents[0]!.name,
+      createdAt: 2000,
+      status: 'done',
+      parts: [{ type: 'schedule', proposal: { text: 'Say good morning', repeat: { kind: 'daily', time: '09:00' } } }],
+    });
+    store.saveMessage(c1.id, live1.messages.at(-1)!, true);
+
+    const live2 = store.get(c2.id)!;
+    live2.messages.push({
+      id: 'm-p2',
+      author: { kind: 'agent', agentId: live2.agents[0]!.id },
+      agentName: live2.agents[0]!.name,
+      createdAt: 2500,
+      status: 'done',
+      parts: [{ type: 'schedule', proposal: { text: 'Optional evening recap', repeat: { kind: 'daily', time: '21:00' } } }],
+    });
+    store.saveMessage(c2.id, live2.messages.at(-1)!, true);
+
+    const before = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(before.automations).toEqual([]);
+    expect(before.scheduleProposals).toEqual([
+      {
+        threadId: c1.id,
+        threadTitle: c1.title,
+        messageId: 'm-p1',
+        agentName: live1.agents[0]!.name,
+        createdAt: 2000,
+        proposal: { text: 'Say good morning', repeat: { kind: 'daily', time: '09:00' } },
+      },
+      {
+        threadId: c2.id,
+        threadTitle: c2.title,
+        messageId: 'm-p2',
+        agentName: live2.agents[0]!.name,
+        createdAt: 2500,
+        proposal: { text: 'Optional evening recap', repeat: { kind: 'daily', time: '21:00' } },
+      },
+    ]);
+
+    // Accepting c1's proposal creates the automation and removes it from pending proposals.
+    await json(
+      await send('POST', `/api/conversations/${c1.id}/messages/m-p1/schedule`, {
+        action: 'create',
+        timeZone: 'Asia/Taipei',
+      }),
+    );
+    // Dismissing c2's proposal removes it from pending proposals without creating an automation.
+    await json(
+      await send('POST', `/api/conversations/${c2.id}/messages/m-p2/schedule`, {
+        action: 'dismiss',
+        timeZone: 'Asia/Taipei',
+      }),
+    );
+
+    const after = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(after.scheduleProposals).toEqual([]);
+    expect(after.automations).toMatchObject([
+      {
+        threadId: c1.id,
+        threadTitle: c1.title,
+        text: 'Say good morning',
+        repeat: { kind: 'daily', time: '09:00' },
+        timeZone: 'Asia/Taipei',
+        enabled: true,
+      },
+    ]);
+  });
 });

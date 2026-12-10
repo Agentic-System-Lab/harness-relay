@@ -67,6 +67,7 @@ import type {
   SuggestionSource,
   SuggestionState,
   TaskAuthor,
+  TaskAutomation,
   TaskBoard,
   TaskCard,
   TaskCardStatus,
@@ -74,6 +75,7 @@ import type {
   TaskLink,
   TaskMessage,
   TaskPartAction,
+  TaskScheduleProposal,
   TaskThread,
   EventSource,
   JobMetric,
@@ -3324,10 +3326,120 @@ export class Store {
           .all(groupId) as unknown as TaskMessageRow[]
       ).map(messageOfRow),
       waiting: this.taskWaiting(groupId),
+      automations: this.taskAutomations(groupId, threads),
+      scheduleProposals: this.taskScheduleProposals(groupId, threads),
       ...(plan ? { plan } : {}),
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
     };
+  }
+
+  /** Automations saved on the project's tasks, in the tasks' order (live cache wins over disk). */
+  private taskAutomations(groupId: string, threads: readonly TaskThread[]): TaskAutomation[] {
+    if (!threads.length) return [];
+    const stored = new Map<string, ConversationSchedule>();
+    if (threads.some((th) => !this.cache.has(th.id))) {
+      const rows = this.db
+        .prepare('SELECT s.* FROM schedules s JOIN conversations c ON c.id = s.conversation_id WHERE c.group_id = ?')
+        .all(groupId) as unknown as ScheduleRow[];
+      for (const row of rows) {
+        const parsed = toSchedule(row);
+        if (parsed) stored.set(row.conversation_id, parsed);
+      }
+    }
+    const out: TaskAutomation[] = [];
+    for (const th of threads) {
+      const live = this.cache.get(th.id);
+      const s = live ? live.schedule : stored.get(th.id);
+      if (!s) continue;
+      out.push({
+        threadId: th.id,
+        threadTitle: th.title,
+        text: s.text,
+        ...(s.goal ? { goal: s.goal } : {}),
+        repeat: s.repeat,
+        timeZone: s.timeZone,
+        enabled: s.enabled,
+        ...(s.nextRunAt !== undefined ? { nextRunAt: s.nextRunAt } : {}),
+        ...(s.lastRunAt !== undefined ? { lastRunAt: s.lastRunAt } : {}),
+        ...(s.lastResult ? { lastResult: s.lastResult } : {}),
+        ...(s.repeat.kind === 'event' && s.enabled && s.watches?.some((w) => w.error) ? { watchError: true } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** Pending proposed automations in the project's tasks, oldest first (live cache wins over disk). */
+  private taskScheduleProposals(groupId: string, threads: readonly TaskThread[]): TaskScheduleProposal[] {
+    if (!threads.length) return [];
+    const byId = new Map(threads.map((th) => [th.id, th]));
+    const out: TaskScheduleProposal[] = [];
+    let hasUncached = false;
+    for (const th of threads) {
+      const live = this.cache.get(th.id);
+      if (!live) {
+        hasUncached = true;
+        continue;
+      }
+      for (const msg of live.messages) {
+        if (msg.status === 'streaming') continue;
+        const part = msg.parts.find((p) => p.type === 'schedule');
+        if (!part || part.type !== 'schedule' || part.status || !part.proposal.text) continue;
+        const author = msg.author;
+        const agentName = author.kind === 'agent' ? (live.agents.find((a) => a.id === author.agentId)?.name ?? msg.agentName) : undefined;
+        out.push({
+          threadId: th.id,
+          threadTitle: th.title,
+          messageId: msg.id,
+          ...(agentName ? { agentName } : {}),
+          createdAt: msg.createdAt,
+          proposal: part.proposal,
+        });
+      }
+    }
+    if (hasUncached) {
+      const rows = this.db
+        .prepare(
+          `SELECT m.conversation_id, m.id AS message_id, m.author_kind,
+                  COALESCE(a.name, m.agent_name) AS agent_name,
+                  m.created_at, m.status, p.data
+           FROM message_parts p
+           JOIN messages m ON m.id = p.message_id
+           JOIN conversations c ON c.id = m.conversation_id
+           LEFT JOIN conversation_agents a ON a.conversation_id = m.conversation_id AND a.agent_id = m.agent_id
+           WHERE c.group_id = ? AND p.type = 'schedule'
+           ORDER BY m.created_at ASC, m.seq ASC, p.idx ASC`,
+        )
+        .all(groupId) as {
+        conversation_id: string;
+        message_id: string;
+        author_kind: string;
+        agent_name: string | null;
+        created_at: number;
+        status: string;
+        data: string | null;
+      }[];
+      const seenMessages = new Set<string>();
+      for (const r of rows) {
+        if (seenMessages.has(r.message_id)) continue;
+        seenMessages.add(r.message_id);
+        const th = byId.get(r.conversation_id);
+        if (!th || this.cache.has(r.conversation_id) || r.status === 'streaming') continue;
+        const d = parseJson<{ proposal?: unknown; status?: unknown }>(r.data, {});
+        if (d.status === 'created' || d.status === 'dismissed') continue;
+        const proposal = readProposal(d.proposal);
+        if (!proposal || !proposal.text) continue;
+        out.push({
+          threadId: th.id,
+          threadTitle: th.title,
+          messageId: r.message_id,
+          ...(r.author_kind === 'agent' && r.agent_name ? { agentName: r.agent_name } : {}),
+          createdAt: r.created_at,
+          proposal,
+        });
+      }
+    }
+    return out.sort((a, b) => a.createdAt - b.createdAt || a.threadId.localeCompare(b.threadId) || a.messageId.localeCompare(b.messageId));
   }
 
   /** The conversations' working directories (all of each), each once, the most recently used first. */

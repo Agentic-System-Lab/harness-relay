@@ -3,7 +3,14 @@
  * the board's columns and threads, the board's own route, and which chat works in its project's folder.
  */
 import { describe, expect, it } from 'vitest';
-import { HAND_BACK_REASONS, type ConversationGroup, type ConversationSummary, type TaskCard, type TaskMessage } from '../src/shared/types';
+import {
+  HAND_BACK_REASONS,
+  type ConversationGroup,
+  type ConversationSummary,
+  type TaskAutomation,
+  type TaskCard,
+  type TaskMessage,
+} from '../src/shared/types';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import { hashFor, routeFromHash } from '../src/web/route';
@@ -18,6 +25,7 @@ import {
   offersChatReadNow,
   previewCardCount,
   offersReadNow,
+  taskAutomationState,
   taskDecision,
   taskGroupName,
   taskMove,
@@ -389,5 +397,45 @@ describe('searching project messages', () => {
       { day: 'November 30, 2026', rows: [rows[0]] },
       { day: 'December 1, 2026', rows: [rows[1], rows[2]] },
     ]);
+  });
+});
+
+describe('project overview automations & goal copy', () => {
+  const base: TaskAutomation = {
+    threadId: 't1',
+    threadTitle: 'Morning Greeting',
+    text: 'Say good morning',
+    repeat: { kind: 'daily', time: '09:00' },
+    timeZone: 'Asia/Taipei',
+    enabled: true,
+  };
+
+  it('formats automation states across scheduled, manual, event, finished, paused and trouble cases', () => {
+    const nextRunAt = Date.UTC(2026, 11, 12, 1, 0); // 09:00 Asia/Taipei
+    expect(taskAutomationState({ ...base, nextRunAt }, en, 'en')).toContain('09:00');
+    expect(taskAutomationState({ ...base, enabled: false }, en, 'en')).toBe(en.schedule.paused);
+    expect(taskAutomationState({ ...base, repeat: { kind: 'manual' }, enabled: true }, en, 'en')).toBe(en.schedule.manualState);
+    expect(taskAutomationState({ ...base, repeat: { kind: 'manual' }, enabled: false }, en, 'en')).toBe(en.schedule.paused);
+    expect(
+      taskAutomationState({ ...base, repeat: { kind: 'event', triggers: [{ source: 'file', pattern: '*.md' }] }, enabled: true }, en, 'en'),
+    ).toBe(en.taskGroup.automationActive);
+    expect(
+      taskAutomationState(
+        { ...base, repeat: { kind: 'event', triggers: [{ source: 'file', pattern: '*.md' }] }, enabled: true, watchError: true },
+        en,
+        'en',
+      ),
+    ).toBe(en.schedule.sidebar.watchError);
+    expect(taskAutomationState({ ...base, lastResult: 'failed' }, en, 'en')).toBe(en.schedule.sidebar.problem(en.schedule.results.failed));
+    expect(taskAutomationState({ ...base, repeat: { kind: 'once', at: 5000 }, enabled: false, lastRunAt: 5000 }, en, 'en')).toBe(
+      en.schedule.finished,
+    );
+  });
+
+  it('guides users to describe outcomes, files and schedules instead of asking for a sentence or two', () => {
+    expect(zhTW.taskGroup.goalHelp).not.toContain('一兩句話');
+    expect(zhTW.taskGroup.noGoal).not.toContain('一兩句話');
+    expect(en.taskGroup.goalHelp.toLowerCase()).not.toContain('sentence or two');
+    expect(en.taskGroup.noGoal.toLowerCase()).not.toContain('sentence or two');
   });
 });

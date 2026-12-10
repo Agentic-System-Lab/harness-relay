@@ -20,7 +20,8 @@ import { readUploads, type PendingFile } from './MessageFiles';
 import { TaskInput } from './TaskInput';
 import { CwdInput } from './CwdInput';
 import { navigate } from '../App';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
+import { siteDocUrl } from '../siteDocs';
 import type { TaskMove } from '../taskGroups';
 import { DialogShell } from './DialogShell';
 import '../taskBoard.css';
@@ -43,7 +44,7 @@ export function NewProjectDialog(props: ProjectDialogProps) {
  * board opens once it is made.
  */
 export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDialogProps & { group?: ConversationGroup }) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const k = t.taskGroup;
   const initial = group?.task?.goal ?? group?.keptGoal ?? '';
   const [name, setName] = useState('');
@@ -209,9 +210,14 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
         </label>
       )}
       <div className="task-dialog-field">
-        <label className="task-dialog-label" htmlFor={goalId}>
-          {k.goalLabel}
-        </label>
+        <div className="task-dialog-label-row">
+          <label className="task-dialog-label" htmlFor={goalId}>
+            {k.goalLabel}
+          </label>
+          <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
+            {k.goalExamplesLink}
+          </a>
+        </div>
         <span className="muted small" id={goalId + '-help'}>
           {k.goalHelp}
         </span>
