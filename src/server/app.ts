@@ -3979,6 +3979,7 @@ export function createApp({
   // Linux VM), in the background, so that a computer's first start takes seconds; GET /api/computer says how
   // it goes. It also starts by itself once Settings installed Cua.
   app.post('/api/computer/image', async (c) => {
+    computer.refuseDirectImage();
     computer.startImage();
     return c.json(await computer.settingsView(false, () => store.folders()));
   });
@@ -3988,6 +3989,7 @@ export function createApp({
 
   // Settings' Cancel of the desktop image's download: it ends cancelled, and can be started again.
   app.delete('/api/computer/image', (c) => {
+    computer.refuseDirectImage();
     computer.cancelImage();
     return c.json({ image: computer.imageState() ?? null });
   });

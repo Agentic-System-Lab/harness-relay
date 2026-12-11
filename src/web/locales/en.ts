@@ -2087,6 +2087,19 @@ export const en: Messages = {
     start: 'Start',
     stop: 'Turn off',
     shared: (folder) => `Shared by the chats in ${folder}`,
+    direct: {
+      status: {
+        off: 'Not connected',
+        starting: 'Connecting…',
+        ready: 'Connected',
+        stopping: 'Disconnecting…',
+        failed: 'Could not connect',
+      },
+      start: 'Connect',
+      stop: 'Disconnect',
+      off: 'Not connected. It connects the first time a member uses it, or connect now.',
+      shared: (address) => `Every chat shares the computer beside Harness Relay (${address})`,
+    },
     take: 'Take control',
     handBack: 'Hand back to the members',
     notePlaceholder: 'A note for the member (optional)',
@@ -2792,6 +2805,13 @@ export const en: Messages = {
     },
     models: 'Models',
     modelsHint: 'Larger models are more accurate but slower and bigger. Without a GPU, Small is the better choice.',
+    provided: 'The engine and models come with this installation and are used as they are: nothing is downloaded or removed here.',
+    providedMissing:
+      "Voice input's engine and models come with this installation, and nothing is downloaded here: the chosen model's files are not among them, or the engine does not start. See Settings, and pick a model that is included.",
+    engineProvided: 'comes with this installation',
+    notIncluded: 'Not included',
+    included: 'Included',
+    dirProvided: (dir) => `The models and engine that come with it are in ${dir}`,
     model: {
       small: ['Small', 'Fast and usable for Chinese; recommended without GPU acceleration'],
       'large-v3-turbo-q5_0': ['Large v3 Turbo (quantized)', 'Accurate and fast for multiple languages; recommended on Apple silicon'],
@@ -3378,6 +3398,13 @@ export const en: Messages = {
       ready: (detail) => `Can run: ${detail}`,
       notReady: (detail) => `Cannot run yet: ${detail}`,
       computers: "Folders' computers",
+      direct: {
+        title: 'The computer beside Harness Relay',
+        about: (address) =>
+          `Every chat shares the Cua desktop at ${address} (RELAY_COMPUTER). Docker Compose starts and stops it with Harness Relay; here it is only connected to.`,
+        check: 'Check the connection',
+        ready: (address) => `Answers: ${address}`,
+      },
       none: 'No conversation has used a computer yet.',
       noFolder: '(no chat uses it)',
       chats: (n) => (n ? `used by ${n} chat${n === 1 ? '' : 's'}` : 'used by no chat'),
@@ -4987,6 +5014,7 @@ export const en: Messages = {
     sourceScreen: 'Capture screen frames (let the team see slides or video)',
     sourceScreenHint: 'No large video file is saved; attaches a crisp frame snapshot when you snap or ask the team',
     voiceMissingTitle: 'Local voice engine not installed yet',
+    voiceProvidedTitle: 'The included voice input cannot run yet',
     voiceMissingBody: 'Meeting notes transcribe locally with voice input’s engine — audio never leaves this computer.',
     voiceMissingBodyWithDiarization:
       'Meeting notes transcribe locally with voice input’s engine and multi-speaker diarization — audio never leaves this computer.',

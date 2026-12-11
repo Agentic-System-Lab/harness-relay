@@ -2802,6 +2802,11 @@ export interface ComputerView {
   handover?: { id: string; convId: string; agentName: string; reason: string; status: 'pending' | 'active' };
   /** The working directory whose chats share it: one computer per folder. */
   folder?: string;
+  /**
+   * The computer beside Harness Relay (`RELAY_COMPUTER`), every chat's: its address (`host:port`). Harness Relay
+   * only connects to it (Compose starts and stops it), and Cua's viewer does not open for it.
+   */
+  direct?: string;
   /** Cua is installed here, so the computer can be started. */
   available: boolean;
   /**
@@ -2870,8 +2875,16 @@ export interface ComputerSettingsView {
    * Settings installed Cua), while it runs and once it ended.
    */
   image?: { downloadedAt?: number; job?: CliInstallJobView };
-  /** Whether a Linux computer can run here, in `cua runtime doctor`'s words; undefined until checked. */
+  /**
+   * Whether a Linux computer can run here, in `cua runtime doctor`'s words; for the computer beside Harness Relay
+   * (`direct`), whether it answers; undefined until checked.
+   */
   runtime?: { ready: boolean; detail: string };
+  /**
+   * The computer beside Harness Relay (`RELAY_COMPUTER`), every chat's, in place of a computer per working
+   * directory (`computers` is then empty, and there is no desktop image to download): its address and state.
+   */
+  direct?: { address: string; status: ComputerStatus };
   /** Removing Cua (Settings' Remove Cua): its steps, while it runs and once it ended. */
   removal?: CliInstallJobView;
   /**
@@ -5901,6 +5914,8 @@ export interface DiarizationStatus {
   downloadSize?: number;
   dir: string;
   job?: DiarizationJobView;
+  /** Its files come with this installation (`RELAY_VOICE_PROVIDED`): used as they are, never installed or removed here. */
+  provided?: true;
 }
 
 export interface VoiceStatus {
@@ -5919,6 +5934,11 @@ export interface VoiceStatus {
   bin: string;
   /** Where models (and the engine Harness Relay downloads) are kept. */
   dir: string;
+  /**
+   * The engine and models in `dir` come with this installation (`RELAY_VOICE_PROVIDED`, the Docker offline
+   * image's): used as they are; nothing is downloaded, removed or uninstalled there.
+   */
+  provided?: true;
   platform: string;
   /** The current or last install. */
   job?: VoiceJobView;

@@ -10,6 +10,7 @@ import {
   type MailServer,
   type ServerLimits,
 } from '../shared/types';
+import { parseDirectComputer, type DirectComputer } from './computer/direct';
 
 /**
  * What the server's environment sets at startup besides its port, host and data folder
@@ -27,6 +28,19 @@ export interface ServerConfig extends ServerLimits {
   voiceEngineBaseUrl?: string;
   /** Where voice input keeps its models and engine; undefined = `voice` in the data folder. */
   voiceDir?: string;
+  /**
+   * Voice input's files come with this installation (`RELAY_VOICE_PROVIDED=on`, with `RELAY_VOICE_DIR`): the
+   * engine, models and speaker separation's files in that folder (the Docker offline image's, read-only) are
+   * used as they are, and Harness Relay never downloads, removes or uninstalls anything there.
+   */
+  voiceProvided: boolean;
+  /**
+   * The computer beside Harness Relay (`RELAY_COMPUTER=direct:<host>:<port>`, with `RELAY_COMPUTER_TOKEN_FILE`): a
+   * Cua desktop already running there, every chat's computer, which Harness Relay never makes, suspends or
+   * deletes (`computer/direct.ts`; the Docker setup's `computer` service). undefined = a computer per working
+   * directory, made through `cua` on this machine.
+   */
+  computer?: DirectComputer;
   /**
    * The Chromium, Chrome or Edge the browser tools start (`RELAY_BROWSER`), unless Settings sets one; undefined =
    * the first one found (`browser/find.ts`).
@@ -276,6 +290,32 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const generativeUi = onUnlessOff('RELAY_GENERATIVE_UI');
   if (rlmModel && env.RELAY_RUN_CODE?.trim().toLowerCase() === 'off')
     problems.push('RELAY_RLM needs run_code: leave RELAY_RUN_CODE unset, or set it to on.');
+  // Files that come with the installation are in a folder of its own, never the data folder's `voice`.
+  const voiceDir = folder('RELAY_VOICE_DIR');
+  const voiceProvided = onOff('RELAY_VOICE_PROVIDED');
+  if (voiceProvided && !env.RELAY_VOICE_DIR?.trim())
+    problems.push('RELAY_VOICE_PROVIDED=on needs RELAY_VOICE_DIR: the folder that holds the voice engine and models.');
+
+  // The computer beside Harness Relay: `direct:<host>:<port>`, and the file its token is in (both, or neither).
+  const computer = (): DirectComputer | undefined => {
+    const raw = env.RELAY_COMPUTER?.trim();
+    const tokenFile = folder('RELAY_COMPUTER_TOKEN_FILE');
+    if (!raw) {
+      if (env.RELAY_COMPUTER_TOKEN_FILE?.trim()) problems.push('RELAY_COMPUTER_TOKEN_FILE is set without RELAY_COMPUTER.');
+      return undefined;
+    }
+    const at = parseDirectComputer(raw);
+    if (!at) {
+      problems.push(`RELAY_COMPUTER=${raw} must be direct:<host>:<port>, such as direct:computer:3211 (a Cua desktop's cua-spacesd).`);
+      return undefined;
+    }
+    if (!env.RELAY_COMPUTER_TOKEN_FILE?.trim()) {
+      problems.push('RELAY_COMPUTER needs RELAY_COMPUTER_TOKEN_FILE: the file that holds the token its cua-spacesd takes.');
+      return undefined;
+    }
+    return tokenFile ? { ...at, tokenFile } : undefined;
+  };
+  const directComputer = computer();
 
   const maxTeamAgents = whole('RELAY_MAX_TEAM_AGENTS', DEFAULT_LIMITS.maxTeamAgents);
   const autoProblemsBefore = problems.length;
@@ -321,7 +361,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     restartResumes: whole('RELAY_RESTART_RESUMES', DEFAULT_LIMITS.restartResumes),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
-    voiceDir: folder('RELAY_VOICE_DIR'),
+    voiceDir,
+    voiceProvided: voiceProvided && Boolean(voiceDir),
+    ...(directComputer ? { computer: directComputer } : {}),
     browser: folder('RELAY_BROWSER'),
     microsoftLoginUrl: secure('RELAY_MICROSOFT_LOGIN_URL'),
     microsoftGraphUrl: secure('RELAY_MICROSOFT_GRAPH_URL'),

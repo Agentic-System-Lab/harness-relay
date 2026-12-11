@@ -94,6 +94,12 @@ describe('what agents may not read', () => {
       protectedReads({ platform: 'linux', home, dataDir: data, env: { RELAY_SECRETS_KEY_FILE: keyFile } }).map((p) => resolve(p)),
     ).toContain(keyFile);
     expect(protectedReads({ platform: 'win32', home, dataDir: data })).toEqual([]);
+    // The token of the computer beside Harness Relay (RELAY_COMPUTER_TOKEN_FILE): with it anything could drive the computer.
+    const token = join(root, 'secrets', 'relay_computer_token');
+    mkdirSync(join(root, 'secrets'));
+    writeFileSync(token, 'x');
+    expect(protectedReads({ platform: 'linux', home, dataDir: data, computerTokenFile: token }).map((p) => resolve(p))).toContain(token);
+    expect(protectedReads({ platform: 'linux', home, dataDir: data, computerTokenFile: undefined })).not.toContain(token);
   });
 
   it("takes the desktop app's own browser folder, where its window keeps its cookie and key", () => {

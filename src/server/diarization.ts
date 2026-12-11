@@ -16,6 +16,7 @@ import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { DiarizationJobStep, DiarizationJobView, DiarizationStatus, LoginState } from '../shared/types';
+import { CONFIG } from './config';
 import { fileExists } from './executable';
 import { HttpError } from './errors';
 import { t } from './i18n';
@@ -475,6 +476,11 @@ export interface DiarizationHost {
   env: NodeJS.ProcessEnv;
   /** Root folder where `diarization/` lives (under the voice directory). */
   dir: string;
+  /**
+   * Its files come with this installation (`RELAY_VOICE_PROVIDED`, as voice input's do): used as they are,
+   * never installed or removed here.
+   */
+  provided: boolean;
   engineBaseUrl: string;
   segmentationUrl: string;
   embeddingUrl: string;
@@ -596,6 +602,7 @@ export class DiarizationService {
       arch: host.arch ?? process.arch,
       env: host.env ?? process.env,
       dir,
+      provided: host.provided ?? CONFIG.voiceProvided,
       engineBaseUrl: host.engineBaseUrl ?? SHERPA_RELEASE_BASE,
       segmentationUrl: host.segmentationUrl ?? SEGMENTATION_MODEL.url,
       embeddingUrl: host.embeddingUrl ?? EMBEDDING_MODEL.url,
@@ -676,10 +683,17 @@ export class DiarizationService {
       ...(downloadSize !== undefined && { downloadSize }),
       dir: this.host.dir,
       ...(this.job && { job: this.job.view() }),
+      ...(this.host.provided ? { provided: true as const } : {}),
     };
   }
 
+  /** Files that come with this installation are never installed, downloaded or removed here. */
+  private refuseProvided(): void {
+    if (this.host.provided) throw new HttpError(409, t().voiceProvided);
+  }
+
   install(): DiarizationStatus {
+    this.refuseProvided();
     if (this.job?.state === 'running') return this.status();
     const b = this.build();
     if (!b) throw new HttpError(400, t().voiceNoBuild(`${this.host.platform}-${this.host.arch}`));
@@ -713,6 +727,7 @@ export class DiarizationService {
   }
 
   cancel(): DiarizationStatus {
+    this.refuseProvided();
     if (!this.job || this.job.state !== 'running') throw new HttpError(409, t().voiceNoJob);
     this.job.abort.abort();
     return this.status();
@@ -723,6 +738,7 @@ export class DiarizationService {
    * a running sherpa-onnx.exe keeps its files locked, so removing them at once would fail.
    */
   async uninstall(): Promise<DiarizationStatus> {
+    this.refuseProvided();
     if (this.job?.state === 'running' || this.removing) throw new HttpError(409, t().voiceBusy);
     this.removing = true;
     try {

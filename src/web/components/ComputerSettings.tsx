@@ -145,6 +145,9 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
   // Harness Relay's own cua, older than the version it installs now (or too old): Update installs that one over
   // it, once the user said yes to turning off the computers that are on.
   const { offered: updatable } = cuaUpdate(view);
+  const about = [view && (!view.cua || updatable) ? r.installs(view.installs) : '', view && !view.direct ? r.where : '']
+    .filter(Boolean)
+    .join(t.filesEdit.sentenceGap);
   // Asked with the computers on as they are now, not as when the row was loaded.
   const confirmUpdate = async () => {
     const now = await api.computerSettings(false);
@@ -170,9 +173,8 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
         </p>
       )}
       {view?.cua?.outdated && <p className="small">{r.outdated(view.cua.version, view.installs)}</p>}
-      <p className="small muted">
-        {[view && (!view.cua || updatable) ? r.installs(view.installs) : '', r.where].filter(Boolean).join(t.filesEdit.sentenceGap)}
-      </p>
+      {/* Each folder's computer, said only once the view tells it is not the one beside Harness Relay. */}
+      {about && <p className="small muted">{about}</p>}
       {view && (!view.cua || updatable) && !rollingBack && (
         <AppDependencyInstall
           name="cua"
@@ -214,14 +216,31 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
       {view?.cua && view.image && !uninstalling && !updating && (
         <ComputerImage image={view.image} onDownload={() => void downloadImage()} onCancel={() => void cancelImage()} />
       )}
+      {view?.direct && (
+        // The computer beside Harness Relay (RELAY_COMPUTER): every chat's, which Compose starts and stops.
+        <div className="computer-list">
+          <h5>{r.direct.title}</h5>
+          <p className="small muted" dir="auto">
+            {r.direct.about(view.direct.address)}
+          </p>
+          {/* Harness Relay's connection to it, once there is one: "not connected" beside its check's "answers" would read as a fault. */}
+          {view.direct.status !== 'off' && <p className="small muted">{t.computer.direct.status[view.direct.status]}</p>}
+        </div>
+      )}
       {view?.cua && !updating && (
         <div className="computer-runtime">
           <button type="button" className="ghost small-button" disabled={checking} onClick={() => void check()}>
-            {checking ? r.checking : r.check}
+            {checking ? r.checking : view.direct ? r.direct.check : r.check}
           </button>
           {view.runtime && (
             <p className={`small ${view.runtime.ready ? 'muted' : 'error-line'}`} role="status">
-              {view.runtime.ready ? r.ready(view.runtime.detail) : r.notReady(view.runtime.detail)}
+              {view.direct
+                ? view.runtime.ready
+                  ? r.direct.ready(view.runtime.detail)
+                  : view.runtime.detail
+                : view.runtime.ready
+                  ? r.ready(view.runtime.detail)
+                  : r.notReady(view.runtime.detail)}
             </p>
           )}
         </div>
@@ -242,7 +261,7 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
           {r.removeCua}
         </button>
       ) : null}
-      {view?.cua && (
+      {view?.cua && !view.direct && (
         <div className="computer-list">
           <h5>{r.computers}</h5>
           {view.computers.length ? (

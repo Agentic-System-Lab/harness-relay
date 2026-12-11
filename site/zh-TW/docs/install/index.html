@@ -536,7 +536,15 @@
               裡一樣，都在<b>設定</b>中完成。它只在執行它的那台機器上接受連線：要從另一台電腦使用，請透過 SSH 通道或 Tailscale，絕對不要用純 HTTP 把它的連接埠開在所有位址上。
             </p>
             <p>
-              指令、適合哪些雲端機器，以及有哪些不同，請閱讀<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md">用 Docker 執行</a>。
+              正式版也會把映像檔放在 Docker Hub 上，名稱是 <code>agenticsystemlab/harness-relay</code>（它的 tag 列表會列出有哪些），有 x86_64 與 Arm 兩種：從它開始可以省掉建置，也可以直接執行它。它的離線映像檔（tag 是
+              <code>offline</code>）還附帶語音輸入的模型與語者分離，以及電腦工具用的 Cua，電腦的桌面則在它旁邊的容器裡執行。
+            </p>
+            <p>
+              機器連不到網際網路時，先在連得到的機器上把成員（Claude Code、Codex、Copilot 與開源 agent）加進離線映像檔，再從你自己的 registry
+              拉到那台機器，讓成員在你自己的模型伺服器上執行。
+            </p>
+            <p>
+              指令、適合哪些雲端機器、沒有網際網路的機器，以及有哪些不同，請閱讀<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md">用 Docker 執行</a>。
             </p>
           </section>
 

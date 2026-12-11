@@ -100,9 +100,11 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     // files the same way on every system, and its entrypoint's run only where there is a POSIX shell.
     'Dockerfile',
     'compose.yaml',
+    'compose.computer.yaml',
     '.dockerignore',
     'docker/**',
     '.github/workflows/docker.yml',
+    '.github/workflows/docker-publish.yml',
     // The other workflows: the tests only read them.
     '.github/workflows/e2e.yml',
     '.github/workflows/pages.yml',
@@ -125,10 +127,15 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     // The Docker image and its check (docker.yml).
     'Dockerfile',
     'compose.yaml',
+    'compose.computer.yaml',
     '.dockerignore',
     'docker/**',
     'scripts/docker-check.ts',
+    'scripts/docker-clis.ts',
+    'scripts/docker-offline.ts',
+    'scripts/docker-publish.ts',
     '.github/workflows/docker.yml',
+    '.github/workflows/docker-publish.yml',
     'e2e/specs/**',
     'e2e/live/**',
     'e2e/fixtures.ts',
@@ -185,12 +192,14 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '!site/assets/share.js',
     'mirror/**',
     '.devcontainer/**',
-    // The Docker image (docker.yml); its check is among the scripts below.
+    // The Docker image (docker.yml, docker-publish.yml); its check is among the scripts below.
     'Dockerfile',
     'compose.yaml',
+    'compose.computer.yaml',
     '.dockerignore',
     'docker/**',
     '.github/workflows/docker.yml',
+    '.github/workflows/docker-publish.yml',
     'bend/**',
     'LAWS.bend',
     'PROOF.bend',

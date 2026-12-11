@@ -250,6 +250,11 @@ export interface VoiceHost {
    * deletes whole; a folder `RELAY_VOICE_DIR` names keeps everything Harness Relay did not put there.
    */
   ownDir: boolean;
+  /**
+   * The engine and models in `dir` come with this installation (`RELAY_VOICE_PROVIDED`: the Docker offline
+   * image's, read-only): used as they are, and nothing is downloaded, removed or uninstalled there.
+   */
+  provided: boolean;
   /** The folder the models are downloaded from (`RELAY_VOICE_MODEL_BASE_URL`, else Hugging Face). */
   modelBaseUrl: string;
   /** The folder the engines are downloaded from (`RELAY_VOICE_ENGINE_BASE_URL`, else GitHub). */
@@ -466,6 +471,7 @@ export class VoiceService {
       dir: voiceFolder(),
       publicDir: CONFIG.voiceDir ? join(DATA_DIR, 'voice-public') : join(DATA_DIR, 'voice', 'public'),
       ownDir: !CONFIG.voiceDir,
+      provided: CONFIG.voiceProvided,
       modelBaseUrl: CONFIG.voiceModelBaseUrl ?? MODEL_BASE_URL,
       engineBaseUrl: CONFIG.voiceEngineBaseUrl ?? ENGINE_BASE_URL,
       fetch: (...args) => fetch(...args),
@@ -480,6 +486,7 @@ export class VoiceService {
       arch: this.host.arch,
       env: this.host.env,
       dir: join(this.host.dir, 'diarization'),
+      provided: this.host.provided,
       fetch: this.host.fetch,
       run: this.host.run,
       freeBytes: this.host.freeBytes,
@@ -630,6 +637,7 @@ export class VoiceService {
       language,
       bin,
       dir: this.host.dir,
+      ...(this.host.provided ? { provided: true as const } : {}),
       platform: `${this.host.platform}-${this.host.arch}`,
       job: this.job?.view(),
       server: this.proc?.state ?? 'stopped',
@@ -668,6 +676,7 @@ export class VoiceService {
 
   /** Starts a background install of whatever is missing for `model`, which then becomes the selected model. */
   install(model: VoiceModelId): VoiceStatus {
+    this.refuseProvided();
     if (isLegacyVoiceModel(model) && !this.hasModel(model)) throw new HttpError(400, t().invalidField('model'));
     if (this.job?.state === 'running') throw new HttpError(409, t().voiceBusy);
     const engine = this.engine();
@@ -697,13 +706,20 @@ export class VoiceService {
     return this.status();
   }
 
+  /** Files that come with this installation are never installed, downloaded or removed here. */
+  private refuseProvided(): void {
+    if (this.host.provided) throw new HttpError(409, t().voiceProvided);
+  }
+
   cancel(): VoiceStatus {
+    this.refuseProvided();
     if (this.job?.state !== 'running') throw new HttpError(409, t().voiceNoJob);
     this.job.abort.abort();
     return this.status();
   }
 
   deleteModel(id: VoiceModelId): VoiceStatus {
+    this.refuseProvided();
     if (this.job?.state === 'running' && this.job.model === id) throw new HttpError(409, t().voiceModelBusy);
     if (this.proc?.model === id) this.stopServer();
     rmSync(this.modelPath(id), { force: true });
@@ -714,6 +730,7 @@ export class VoiceService {
 
   /** Deletes the models and the engine Harness Relay downloaded (an engine from Homebrew stays). */
   async uninstall(): Promise<VoiceStatus> {
+    this.refuseProvided();
     if (this.job?.state === 'running' || this.diarization.status().job?.state === 'running') throw new HttpError(409, t().voiceBusy);
     this.stopServer();
     await this.diarization.uninstall();

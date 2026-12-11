@@ -617,9 +617,6 @@ function writePrivate(path: string, content: string): void {
  */
 export function prepareOpenhands(ctx: OpenRunContext, uid = process.getuid?.() ?? 0, platform: NodeJS.Platform = process.platform): void {
   const { o, run, env, tmpDir } = ctx;
-  // Its terminal is a pseudo-terminal, which the relay sandbox on macOS can only allow along with the
-  // user's other terminal windows: only when the user said so (Settings, OpenHands' card).
-  if (ctx.sandboxed && openhandsNeedsTerminalSwitch(platform) && !o.sandboxTerminal) throw new AgentRunError(t().openhandsNoTerminal);
   const effort = openhandsSentEffort(openhandsEffort(o.effort), openhandsModelInfo(litellmModelList(o.bin, env)?.data, run));
   const conversations = join(ctx.home.state, 'conversations');
   mkdirSync(conversations, { recursive: true, mode: 0o700 });
@@ -772,7 +769,7 @@ export function openhandsNeedsTerminalSwitch(platform: NodeJS.Platform): boolean
  *   public skills and LiteLLM's price list, are turned off in `prepare`);
  * - `allowPty`: its terminal is a pseudo-terminal (`fork failed` without; checked with srt 0.0.82:
  *   every turn fails, even one with no tools, since OpenHands starts its terminal at once). On macOS
- *   only with the user's switch (`openhandsNeedsTerminalSwitch`; `prepare` refuses the run without it).
+ *   only with the user's switch (`openhandsNeedsTerminalSwitch`; its `sandboxUnsupported` refuses the run without it).
  */
 export function openhandsSandbox(): OpenSandboxNeeds {
   return { allowPty: true };
@@ -1547,6 +1544,11 @@ export const openhandsAcp: AcpAgentSpec = {
   // started in the run's temp folder, it finds none. The session's folder is still the project
   // (`session/new`'s `cwd`, `OPENHANDS_WORK_DIR`), where its tools and terminal work.
   processCwd: (ctx) => ctx.tmpDir,
+  // Its terminal is a pseudo-terminal, which the relay sandbox on macOS can only allow along with the
+  // user's other terminal windows: below full access only when the user said so (Settings, OpenHands'
+  // card), refused before anything starts without it (`startOpenProcess()`, `belowFullAccessRefusal()`).
+  sandboxUnsupported: (platform, set) =>
+    openhandsNeedsTerminalSwitch(platform) && !set.sandboxTerminal ? t().openhandsNoTerminal : undefined,
   // Python's httpx (under LiteLLM) and git read srt's HTTP(S)_PROXY as they are.
   proxyEnv: {},
   emptyEnv: OPENHANDS_EMPTY_ENV,

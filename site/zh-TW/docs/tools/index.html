@@ -576,6 +576,9 @@
           <p>同一個資料夾的對話共用一台電腦：上面的檔案、安裝的應用程式、登入的帳號，以及由誰操作。其他資料夾的對話有自己的一台。第一次使用時才開機。Relay 安裝好 Cua 後，會接著下載桌面映像檔（約 1.4 GB；在 macOS 和 Windows 上下載到 Cua 自己的 Linux 虛擬機裡），在同一列顯示進度並可<b>取消</b>，讓第一次開機也只要幾秒；你自己安裝的
               <code>cua</code> 請按<b>下載桌面映像檔</b>。沒有先下載時，這台電腦上最初那一次開機要下載 Cua 的 Linux 執行環境和桌面映像檔，約 2 GB，只下載一次，不管花多久都會在背景繼續，之後每台電腦開機只要幾秒。閒置 30 分鐘後會暫停。刪除對話不會刪除電腦，它會留給同一個資料夾的其他對話：要刪除請在設定中的這一列操作，那裡會列出每個資料夾的電腦和有幾個對話在用。同一列的<b>移除 Cua</b>
               會把它整個移除：Relay 的電腦、Cua 下載的映像檔、沒有其他 Cua 沙箱需要時 Cua 在 macOS 上自己的 Linux 虛擬機（Linux 上則是 Cua 在 Docker 裡的映像檔；Windows 上，設定會說明如何移除 Cua 的 WSL 發行版），以及 Relay 安裝的 Cua（你自己安裝的會保留）。</p>
+          <p>Relay <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md#電腦工具">在 Docker 裡執行</a>時沒辦法建立電腦，
+              改由 Docker Compose 在它旁邊的容器裡跟著它啟動一台 Cua 桌面。不管資料夾是哪裡，所有對話共用這台電腦。Relay 只會連線到它：設定中的這一列會寫出它，並提供<b>檢查連線</b>；對話的面板則是<b>連線</b>和<b>中斷連線</b>。Cua
+              的程式仍在這一列安裝（Docker 的離線映像檔已附帶）。</p>
           <h3 id="computer-control">觀看與接手</h3>
           <p>在對話中打開 <b>⋯</b> 選單，選<b>電腦</b>：它會開在對話旁邊、應用程式預覽的位置，拖曳邊緣可以調整寬度。你可以看成員在做什麼，也有一份誰做了什麼的紀錄。選<b>接手</b>就能自己操作：你的點擊、拖曳、捲動和按鍵都會傳給它，用手機時也有打字框和<b>按鍵</b>選單可用。這段時間所有成員都會等你，也看不到畫面。完成後選<b>交還給成員</b>，每位成員動手前都會先重新看一次畫面。在執行 Relay 的那台電腦上，<b>用 Cua
               檢視器開啟</b>會在新分頁顯示它，畫面更流暢。分頁跟著誰在操作：你接手後也可以在那裡操作，交還電腦後又只能觀看。</p>
@@ -874,7 +877,7 @@
             <h2 id="voice-setup-title">語音輸入與語音模型設定</h2>
             <p><a href="../conversations/#voice-input">對話提問框的語音輸入</a>與<a href="../meetings/">會議筆記</a>共用同一套語音轉寫引擎，位置在 <b>設定 → 進階 → 語音輸入</b>。你可以選擇在本機用 <code>whisper.cpp</code> 轉寫，或切換成雲端模型，直接複用 <b>設定 → 成員 → 模型連線</b> 裡的 API Key 或 OpenAI 相容端點。</p>
             <h3 id="voice-local">本機轉寫（whisper.cpp）</h3>
-            <p>音訊不會離開這台電腦，轉寫完立即刪除。在 Apple Silicon Mac 上，透過 Homebrew 安裝的版本會自動啟用 Metal GPU 加速（使用 <b>Large v3 Turbo（量化）</b> 約佔 0.8–1.2 GB 記憶體）；沒有 GPU 加速的電腦建議改用 <b>Small</b> 以獲得較快反應，另提供僅支援英語的 <b>Distil-Whisper Large v3.5</b>，每個模型旁都附有 Hugging Face 頁面連結供查閱。未按下 <b>下載並安裝</b> 前不會下載任何檔案。</p>
+            <p>音訊不會離開這台電腦，轉寫完立即刪除。在 Apple Silicon Mac 上，透過 Homebrew 安裝的版本會自動啟用 Metal GPU 加速（使用 <b>Large v3 Turbo（量化）</b> 約佔 0.8–1.2 GB 記憶體）；沒有 GPU 加速的電腦建議改用 <b>Small</b> 以獲得較快反應，另提供僅支援英語的 <b>Distil-Whisper Large v3.5</b>，每個模型旁都附有 Hugging Face 頁面連結供查閱。未按下 <b>下載並安裝</b> 前不會下載任何檔案。Docker 的離線映像檔附帶引擎、三個模型和語者分離：設定頁把它們顯示為已附帶，沒有要下載或移除的東西。</p>
             <figure class="doc-figure">
               <a href="../../../assets/media/docs/voice-local-zh-TW.webp">
                 <img src="../../../assets/media/docs/voice-local-zh-TW.webp" width="720" height="865" alt="設定的進階分類中的語音輸入卡片，處於本機 whisper.cpp 模式：顯示 Homebrew 與 Metal GPU 加速、含 Hugging Face 連結的本機模型清單（Small、Large v3 Turbo 量化、Distil-Whisper Large v3.5）、自動偵測辨識語言，以及選配的本機多人語者區分（sherpa-onnx）。" loading="lazy" />

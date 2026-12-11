@@ -3,14 +3,24 @@ name: Docker
 # The Docker image (Dockerfile, compose.yaml, docs/docker.md), built and run as people run it, and
 # checked by scripts/docker-check.ts: it starts healthy, signs a browser in, refuses other names, runs
 # as its own user, keeps its data across a restart, stops cleanly, and Harness Relay's own sandbox
-# works in it (scripts/sandbox-check.ts, inside the container). For a pull request that touches what
-# the image is made of or how it is checked, each push to main and a run by hand. npm test checks the
-# files themselves (test/docker.test.ts) on every pull request.
+# works in it (scripts/sandbox-check.ts, inside the container). And the image for a machine without
+# internet (docs/docker.md, "Without internet"), built as people build it there, on the offline image
+# Docker Hub has (voice input's files and Cua) with every CLI (RELAY_CLIS=all), and run as such a machine
+# runs it, with the computer beside it (compose.computer.yaml): each CLI answering a turn on a model
+# server beside it, a recording transcribed, a chat connected to the computer (docker-check.ts
+# --offline). Both on x86_64 and on Arm (arm64), each on a runner of its own processor. And the Docker
+# Hub workflow's steps (docker-publish.yml), for both images, against a registry on the runner. For a
+# pull request that touches what the images are made of or how they are checked or published, each
+# push to main and a run by hand. npm test checks the files themselves (test/docker.test.ts,
+# test/docker-publish.test.ts) on every pull request. The files most changes touch are left out of the
+# paths (src/shared/types.ts, whose VOICE_MODELS the offline image comes with; settings.ts): the push to
+# main that brings one checks the images again.
 on:
   pull_request:
     paths:
       - Dockerfile
       - compose.yaml
+      - compose.computer.yaml
       - .dockerignore
       - 'docker/**'
       - package.json
@@ -18,12 +28,31 @@ on:
       - vite.config.ts
       - scripts/oauth-guides.ts
       - scripts/docker-check.ts
+      - scripts/docker-clis.ts
+      - scripts/docker-offline.ts
+      - scripts/docker-publish.ts
+      - scripts/release.ts
+      - scripts/cli-check/model.ts
       - scripts/sandbox-check.ts
       - scripts/login.ts
       - src/server/index.ts
+      - src/server/config.ts
+      - src/server/protect.ts
       - src/server/signin.ts
       - 'src/server/relaySandbox*.ts'
+      - src/server/cliInstall.ts
+      - src/server/cliVersion.ts
+      - src/server/process.ts
+      - src/server/executable.ts
+      - src/server/portableInstall.ts
+      - src/server/voice.ts
+      - src/server/diarization.ts
+      - 'src/server/computer/**'
+      - src/shared/cliVersions.ts
+      - src/server/providers.ts
+      - src/server/agents/open.ts
       - .github/workflows/docker.yml
+      - .github/workflows/docker-publish.yml
   push:
     branches: [main]
   workflow_dispatch:
@@ -37,9 +66,19 @@ concurrency:
 
 jobs:
   image:
-    name: Build the Docker image and check it
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: ${{ matrix.offline && 'Build the image for a machine without internet and check it' || 'Build the Docker image and check it' }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, arm64]
+        offline: [false, true]
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
 
@@ -48,11 +87,20 @@ jobs:
         with:
           node-version: 24
 
-      # As compose.yaml builds it, with the runner's ids, as docs/docker.md says to on Linux.
+      # As compose.yaml builds it, with the runner's ids, as docs/docker.md says to on Linux: from the
+      # checkout; for a machine without internet, on the offline image Docker Hub has (its `offline`
+      # stage, built as the Docker Hub workflow builds it, with Node's own ids), with every CLI it can
+      # come with, the runner's ids given by the last stage.
       - name: Build the image
         env:
           RELAY_IMAGE: harness-relay:check
-        run: RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build
+          OFFLINE: ${{ matrix.offline }}
+        run: |
+          if [ "$OFFLINE" = true ]; then
+            node scripts/docker-publish.ts build --flavor offline --load harness-relay:published-offline
+            export RELAY_BASE=harness-relay:published-offline RELAY_CLIS=all
+          fi
+          RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build
 
       # Harness Relay's own sandbox in the container, with compose.yaml's options. Ubuntu 23.10 and
       # later keep unconfined programs from making user namespaces as they would; newer ones also confine
@@ -105,4 +153,90 @@ jobs:
       - name: Check the image
         env:
           RELAY_IMAGE: harness-relay:check
-        run: node scripts/docker-check.ts --no-build
+          OFFLINE: ${{ matrix.offline && '--offline' || '' }}
+        run: node scripts/docker-check.ts --no-build $OFFLINE
+
+  # The Docker Hub workflow's steps for one platform (docker-publish.yml, scripts/docker-publish.ts),
+  # each image, with a registry on the runner in Docker Hub's place: the image built, started and
+  # checked, pushed by its digest with its provenance and SBOM and compared with the image checked,
+  # published under GitHub's newest release's version, `latest` (`offline`) pointed at it as the
+  # workflow's last job does and read back from there, then pulled from the registry and started again.
+  publish:
+    name: Publish the ${{ matrix.flavor }} image as the Docker Hub workflow does, to a registry on the runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: standard
+            suffix: ''
+            newest: latest
+          - flavor: offline
+            suffix: -offline
+            newest: offline
+    services:
+      registry:
+        image: registry:3
+        ports:
+          - 5000:5000
+    env:
+      DOCKER_IMAGE: localhost:5000/harness-relay
+      FLAVOR: ${{ matrix.flavor }}
+      SUFFIX: ${{ matrix.suffix }}
+      NEWEST: ${{ matrix.newest }}
+      # GitHub's newest release, which `latest` asks about: this image is published as that version here.
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # BuildKit in a container, as on Docker Hub's runners, on the runner's network to reach the registry.
+      - uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: network=host
+
+      - name: Find GitHub's newest release
+        run: echo "VERSION=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" >> "$GITHUB_ENV"
+
+      - name: Build the image
+        run: node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --load harness-relay:publish-check
+
+      - name: Start it and check it
+        run: node scripts/docker-publish.ts smoke harness-relay:publish-check --flavor "$FLAVOR"
+
+      - name: Push it by its digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --push --digest-file "$RUNNER_TEMP/digests/linux-amd64"
+
+      - name: Check that it is the image checked
+        run: node scripts/docker-publish.ts same harness-relay:publish-check --platform linux/amd64 "$RUNNER_TEMP/digests/linux-amd64"
+
+      - name: Publish it under the version
+        run: node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*
+
+      # A run again (by hand, for a release published already) keeps a version's image as it is. Asked
+      # with another version annotation, which an index made again would carry, its bytes stay the same.
+      # (bash: -o pipefail, so that an inspect that fails is not two empty hashes alike.)
+      - name: Publish it again, which keeps it
+        shell: bash
+        run: |
+          before=$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)
+          node scripts/docker-publish.ts merge --version "$VERSION-again" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/* | tee "$RUNNER_TEMP/again.txt"
+          grep -q 'is published already: kept as it is' "$RUNNER_TEMP/again.txt"
+          test "$before" = "$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)"
+
+      # The other flavor is not published here: its tag stays as it is.
+      - name: Point the newest's tag at it
+        run: node scripts/docker-publish.ts latest
+
+      - name: Pull it from the registry and start it
+        run: |
+          docker image rm harness-relay:publish-check
+          node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:$NEWEST" --flavor "$FLAVOR"

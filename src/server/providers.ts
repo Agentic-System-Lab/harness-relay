@@ -24,6 +24,7 @@ import {
 } from './agents/antigravity';
 import { askCopilotModels, copilotHome, copilotLogout, copilotSignedInAs, copilotSignedOut } from './agents/copilot';
 import { openAgents, versionEnv } from './agents/index';
+import { belowFullAccessRefusal, defaultOpenDeps, type OpenProcessDeps } from './agents/open';
 import { museKeyOnly, museProbeEnv } from './agents/muse';
 import { backendLabel } from './backends';
 import { HttpError } from './errors';
@@ -183,6 +184,8 @@ export class ProviderService {
     private settings: SettingsStore,
     /** Asks a CLI about an account's usage (a stand-in in tests). */
     private ask: typeof askUsage = askUsage,
+    /** This computer, for the open agents' refusals below full access (stand-ins in tests). */
+    private here: Pick<OpenProcessDeps, 'platform' | 'sandboxAvailable'> = defaultOpenDeps,
   ) {}
 
   invalidate(p?: Provider): void {
@@ -390,8 +393,33 @@ export class ProviderService {
 
   async statusAll(refresh = false): Promise<ProviderStatus[]> {
     const list = await Promise.all(PROVIDERS.map((p) => this.status(p, refresh)));
-    this.settings.adoptFirstLead(list);
+    if (!this.settings.leadChosen) {
+      const refused = await this.refusedBelowFullAccess(list);
+      this.settings.adoptFirstLead(list, (p) => !refused.has(p));
+    }
     return list;
+  }
+
+  /**
+   * The ready open agents whose runs below full access are refused on this computer
+   * (`belowFullAccessRefusal()`, as `startOpenProcess()` refuses them): the lead member's runs are all
+   * read-only, so none of them is adopted as the lead. One whose check fails counts as refused.
+   */
+  private async refusedBelowFullAccess(list: readonly ProviderStatus[]): Promise<Set<Provider>> {
+    const ready = list
+      .filter((s) => s.installed && s.auth.loggedIn === true)
+      .map((s) => s.provider)
+      .filter(isOpenProvider);
+    const refusals = await Promise.all(
+      ready.map((p) =>
+        belowFullAccessRefusal(openAgents[p].process, {
+          platform: this.here.platform,
+          sandboxTerminal: this.settings.sandboxTerminal(p),
+          sandboxAvailable: () => this.here.sandboxAvailable(),
+        }).catch((err: unknown) => String(err)),
+      ),
+    );
+    return new Set(ready.filter((_, i) => refusals[i]));
   }
 
   // -------------------------------------------------------------------------

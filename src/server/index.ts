@@ -85,10 +85,10 @@ import { DecisionModelManager } from './decisionSetup';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { commonAppDependencies } from './appDependencies';
-import { cuaEnv, cuaRunner, linuxRuntime, removeCuaRuntime } from './computer/cua';
+import { linuxRuntime, removeCuaRuntime } from './computer/cua';
+import { cuaProcesses } from './computer/launch';
 import { cuaAvailable, findCua, previousCua, rollbackCua, uninstallCua, usableCua } from './computer/install';
-import { StdioMcp } from './computer/mcp';
-import { COMPUTER_MCP_PERMISSIONS, ComputerService } from './computer/session';
+import { ComputerService } from './computer/session';
 import { computerTools } from './computer/tools';
 import { GitInstall } from './gitInstall';
 import { serveWebApp, webAppDir } from './web';
@@ -212,27 +212,16 @@ const browser = new BrowserService({
   windowHeadless: CONFIG.headlessWindows,
   turnTimeoutMs: () => settings.limits().turnTimeoutMinutes * 60_000,
 });
-// The chat's computer: a Cua desktop the agents and the user share (`computer/`), through `cua mcp`.
+// The chat's computer: a Cua desktop the agents and the user share (`computer/`), through `cua mcp`. Beside
+// Harness Relay (RELAY_COMPUTER), every chat's, with its token in each `cua` process's environment alone.
 const computer = new ComputerService({
-  run: cuaRunner(() => usableCua()?.bin),
+  ...cuaProcesses({ bin: () => usableCua()?.bin, ...(CONFIG.computer ? { direct: CONFIG.computer } : {}), tmp: () => relayTmpDir() }),
   available: cuaAvailable,
   found: () => findCua(),
   runtime: () => linuxRuntime(process.env, process.platform),
-  startMcp: (ref, onExit) => {
-    const bin = usableCua()?.bin;
-    if (!bin) return Promise.reject(new Error('Cua is not installed'));
-    const env = cuaEnv();
-    return StdioMcp.start({
-      bin,
-      args: ['mcp', '--sandbox', ref, '--permissions', COMPUTER_MCP_PERMISSIONS],
-      env,
-      cwd: env.CUA_HOME ?? relayTmpDir(),
-      onExit,
-    });
-  },
   dataDir: DATA_DIR,
   handovers: browser.handovers,
-  // One computer per working directory: the chats there share it.
+  // One computer per working directory: the chats there share it (but beside Harness Relay, where one is every chat's).
   folderOf: (id) => store.cwdOf(id),
   // Remove Cua's last step: Harness Relay's own copy of cua, and the one kept to roll back to (the user's own stays).
   uninstall: () => uninstallCua(),

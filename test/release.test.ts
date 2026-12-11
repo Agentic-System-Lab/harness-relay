@@ -1472,7 +1472,12 @@ describe('the release workflow', () => {
       'secrets.UPDATES_TOKEN',
       // The check that an app can download them.
       'secrets.UPDATES_READ_TOKEN',
+      // Docker Hub's two, passed on to the Docker Hub workflow alone (docker-publish.yml), in the job
+      // that calls it: neither update token goes there.
+      'secrets.DOCKERHUB_USERNAME',
+      'secrets.DOCKERHUB_TOKEN',
     ]);
+    expect(job('docker')).not.toContain('UPDATES_');
     const release = job('release');
     const step = (name: string) => {
       const from = release.indexOf(`- name: ${name}`);
