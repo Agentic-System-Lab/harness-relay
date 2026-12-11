@@ -119,7 +119,7 @@ docker compose up -d --build
 docker compose logs relay
 ```
 
-在同一台機器上打開它顯示的登入連結（連接埠只開在 `127.0.0.1`；從另一台電腦要透過 SSH tunnel、Tailscale 或 HTTPS），再從「**設定**」安裝成員。正式版也會把映像檔放在 Docker Hub 上（[`agenticsystemlab/harness-relay`](docs/docker.zh-TW.md#docker-hub-上的映像檔)，x86_64 與 arm64；它的 tag 列表會列出有哪些），可以省掉建置；旁邊還有附帶語音輸入模型與 Cua 的離線映像檔。以你自己的使用者執行、它工作的資料夾、瀏覽器工具、旁邊的電腦、雲端機器、沒有網際網路的機器（附帶成員的映像檔，用你自己的模型伺服器），以及有哪些不同：[用 Docker 執行](docs/docker.zh-TW.md)。
+在同一台機器上打開它顯示的登入連結（連接埠只開在 `127.0.0.1`；從另一台電腦要透過 SSH tunnel、Tailscale 或 HTTPS），再從「**設定**」安裝成員。正式版也會把映像檔放在 Docker Hub 上（[`agenticsystemlab/harness-relay`](docs/docker.zh-TW.md#docker-hub-上的映像檔)，x86_64 與 arm64；它的 tag 列表會列出有哪些），可以省掉建置；旁邊還有附帶語音輸入模型與 Cua 程式的離線映像檔。以你自己的使用者執行、它工作的資料夾、瀏覽器工具、旁邊的電腦、雲端機器、沒有網際網路的機器（附帶成員的映像檔，用你自己的模型伺服器），以及有哪些不同：[用 Docker 執行](docs/docker.zh-TW.md)。
 
 <a id="開源-agent-與模型來源"></a>
 <a id="開源-agent-與自定義模型"></a>

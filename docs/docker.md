@@ -2,7 +2,7 @@
 
 # Run it with Docker
 
-Harness Relay's server and its built UI in a container, on your own computer or on a cloud machine of yours, started with Docker Compose. The agents, your projects and the CLIs' sign-ins stay on that machine, in Docker volumes and a folder you choose. This is not the [desktop app](user-guide.md#desktop-app): there is no window, tray menu or self-update; you open the chat in your browser, as with `npm start`, and update it by building the image again, or by taking the release's newer one from [Docker Hub](#the-image-on-docker-hub), where each release also has an offline image, with voice input's files and Cua in it. [What works differently](#what-works-differently) lists the rest.
+Harness Relay's server and its built UI in a container, on your own computer or on a cloud machine of yours, started with Docker Compose. The agents, your projects and the CLIs' sign-ins stay on that machine, in Docker volumes and a folder you choose. This is not the [desktop app](user-guide.md#desktop-app): there is no window, tray menu or self-update; you open the chat in your browser, as with `npm start`, and update it by building the image again, or by taking the release's newer one from [Docker Hub](#the-image-on-docker-hub), where each release also has an offline image, with voice input's files and Cua's program in it (the computer itself runs beside it: [The computer tools](#the-computer-tools)). [What works differently](#what-works-differently) lists the rest.
 
 ```mermaid
 flowchart LR
@@ -35,7 +35,7 @@ flowchart LR
 
 ## What you need
 
-- **Docker Engine with Compose v2** (`docker compose`) on Linux, x86_64 or arm64: the [Docker workflow](../.github/workflows/docker.yml) checks the image on both. It also runs on Docker Desktop on macOS (tried on arm64, with its CLIs built in); not tried on Docker Desktop for Windows.
+- **Docker Engine with Compose v2** (`docker compose`) on Linux, x86_64 or arm64: the [Docker workflow](../.github/workflows/docker.yml) checks the image on both. It also runs on macOS with OrbStack (tried on arm64, with its CLIs built in); not tried on Docker Desktop, for macOS or Windows.
 - **Git**, to get the repository: the image is built from it on your machine, or on [Docker Hub's image](#the-image-on-docker-hub) (`compose.yaml` and `Dockerfile` at its root).
 - **About 3 GB of disk** for the image (Debian's full Node.js 24 image, with Git, Python and a compiler for the agents' commands), and room for the CLIs you install and your projects. The [offline image](#the-image-on-docker-hub) takes about 2.9 GB more, and the [computer](#the-computer-tools)'s desktop about 3.3 GB.
 
@@ -57,7 +57,7 @@ docker compose logs relay
   printf 'RELAY_UID=%s\nRELAY_GID=%s\n' "$(id -u)" "$(id -g)" > .env
   ```
 
-  The default is 1000, the first user on most Linux systems. Root (0) is refused. On macOS and Windows, Docker Desktop gives the files to you whatever the ids.
+  The default is 1000, the first user on most Linux systems. Root (0) is refused. On macOS and Windows, Docker Desktop gives the files to you whatever the ids, and so does OrbStack on macOS.
 - **`mkdir -p workspace` first.** A folder Docker makes for a bind mount belongs to root, and the container's user could not write there. The container says so in its log when that happens.
 - **The first build takes a few minutes** (it installs Harness Relay's packages and builds the UI); later builds reuse what did not change.
 - **Or skip that build**: put `RELAY_BASE=agenticsystemlab/harness-relay:latest` in `.env` too. `docker compose up -d --build` then takes Harness Relay's image from Docker Hub, which the release built and checked, and builds only what is yours on it (your ids), in seconds ([The image on Docker Hub](#the-image-on-docker-hub)). Only once Docker Hub has a release: its [tags](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags) list them.
@@ -82,7 +82,7 @@ It prints a link that works once, within ten minutes, and its code, which you ca
 Each release puts two images on Docker Hub, in [`agenticsystemlab/harness-relay`](https://hub.docker.com/r/agenticsystemlab/harness-relay), each for x86_64 and arm64 (`linux/amd64`, `linux/arm64`):
 
 - **The image**: what `docker compose` builds from the repository (the `Dockerfile`'s `relay` stage), with no agent CLI, its user `node` with Node.js's own ids (1000:1000).
-- **The offline image**: the same, with what a machine without internet cannot download from Settings (the `offline` stage, about 2.9 GB more): [voice input](user-guide.md#voice-input)'s engine, its three models and speaker separation, and Cua's program for the [computer tools](#the-computer-tools). They are installed as Settings installs them, checked on each processor, and read-only in the image: Settings shows them as included, and offers to download or remove none of them. For a machine [without internet](#without-internet), or wherever you want them ready from the start.
+- **The offline image**: the same, with what a machine without internet cannot download from Settings (the `offline` stage, about 2.9 GB more): [voice input](user-guide.md#voice-input)'s engine, its three models and speaker separation, and Cua's program for the [computer tools](#the-computer-tools). The computer itself, the desktop the agents use, does not come with it: `compose.computer.yaml` runs one beside it ([The computer tools](#the-computer-tools)). They are installed as Settings installs them, checked on each processor, and read-only in the image: Settings shows them as included, and offers to download or remove none of them. For a machine [without internet](#without-internet), or wherever you want them ready from the start.
 
 The Release workflow builds each on each processor, checks there that it starts (and, for the offline image, that voice input transcribes with its files and that Cua is the version Settings installs), and publishes it with its provenance and SBOM; never for a release candidate. Docker Hub has only the releases its [tags](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags) list: none made before these images: a release whose commit has no `Dockerfile` with both images (2026-12-10.3 and earlier among them) can never be published there. For a release it does not have, build from the repository, leaving `RELAY_BASE` as it is. A version's tag, once published, never changes: publishing a release again keeps it as it is.
 
@@ -393,7 +393,7 @@ On 10 December 2026, on Linux (x86_64, kernel 6.18) with Docker Engine 29.9 and 
 - Without the container options, `bwrap` stopped with *No permissions to create new namespace*.
 - Built with `RELAY_APT_PACKAGES=chromium`, the browser tools' own tests that start a real browser (`test/browser.test.ts`, 21 of them) passed in the container, as its user and with `compose.yaml`'s options, Chromium in its own sandbox.
 
-The image for a machine without internet, on 11 December 2026, on macOS (arm64) with Docker Desktop (Engine 29.8, Compose 5.5):
+The image for a machine without internet, on 11 December 2026, on macOS (arm64) with OrbStack (Docker Engine 29.8, Compose 5.5):
 
 - Built with `RELAY_CLIS=all`: each of the eight CLIs at the version this release was checked with, in about four minutes of the build (Goose's and OpenHands' downloads the longest), the image 4.3 GB. In it, each answers `--version` as the container's user, who cannot write `/opt/relay-clis`.
 - `node scripts/docker/check.ts --offline` passed all 29 checks: the image's own checks above, then, on a Compose network that reaches nothing else: npm's registry and a bare address refused, the scripted model beside it reached, the eight CLIs on the `PATH`, the model taken as an endpoint, Goose adopted as the lead member, and each of the eight answering a turn on that model within 6 seconds, read-only (OpenCode with full access), the other open agents in Harness Relay's own sandbox.
@@ -417,4 +417,4 @@ The offline image, on 11 December 2026, on Linux (arm64, kernel 7.0) with Docker
 - The `offline` stage built in 13 minutes, most of it speaker separation's 30 MB engine coming slowly from GitHub there; it adds 2.9 GB to the image. Voice input's arm64 engine, the three models, speaker separation and Cua 0.31.7 installed as Settings installs them.
 - `node scripts/docker/publish.ts smoke <image> --flavor offline` passed all its checks: healthy, a sign-in link, Node's own ids, `/app` read-only, no CLI, no `NODE_ENV`, and voice input's engine, three models and speaker separation provided, a recording transcribed with them in 4 seconds, an install refused, Cua 0.31.7 at `/usr/local/bin/cua`, the folders read-only for the container's user.
 
-Not tried: Docker Desktop for Windows, a cloud provider's machine, the agent CLIs' own sandboxes in the container (the offline check's turns run no command), signing in to each CLI there, the computer beside Harness Relay outside GitHub's runners (the arm64 machine above could not download its 3.3 GB image from GitHub's registry), and publishing to Docker Hub itself, which the first release after these images does.
+Not tried: Docker Desktop (for macOS or Windows), a cloud provider's machine, the agent CLIs' own sandboxes in the container (the offline check's turns run no command), signing in to each CLI there, the computer beside Harness Relay outside GitHub's runners (the arm64 machine above could not download its 3.3 GB image from GitHub's registry), and publishing to Docker Hub itself, which the first release after these images does.

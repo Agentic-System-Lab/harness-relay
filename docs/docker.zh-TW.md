@@ -2,7 +2,7 @@
 
 # 用 Docker 執行
 
-把 Harness Relay 的伺服器和建置好的介面放進容器，用 Docker Compose 在你自己的電腦或你的雲端機器上啟動。agent、你的專案和各 CLI 的登入都留在那台機器上，存在 Docker volume 和你選的資料夾裡。這不是[桌面 app](user-guide.zh-TW.md#桌面-app)：沒有視窗、系統匣選單，也不會自己更新；跟 `npm start` 一樣在瀏覽器裡打開對話，要更新就再建置一次映像檔，或從 [Docker Hub](#docker-hub-上的映像檔) 拿新版的映像檔；每個正式版在那裡也有一個離線映像檔，附有語音輸入的檔案和 Cua。其他差異見[有哪些不同](#有哪些不同)。
+把 Harness Relay 的伺服器和建置好的介面放進容器，用 Docker Compose 在你自己的電腦或你的雲端機器上啟動。agent、你的專案和各 CLI 的登入都留在那台機器上，存在 Docker volume 和你選的資料夾裡。這不是[桌面 app](user-guide.zh-TW.md#桌面-app)：沒有視窗、系統匣選單，也不會自己更新；跟 `npm start` 一樣在瀏覽器裡打開對話，要更新就再建置一次映像檔，或從 [Docker Hub](#docker-hub-上的映像檔) 拿新版的映像檔；每個正式版在那裡也有一個離線映像檔，附有語音輸入的檔案和 Cua 的程式（電腦本身在它旁邊執行：[電腦工具](#電腦工具)）。其他差異見[有哪些不同](#有哪些不同)。
 
 ```mermaid
 flowchart LR
@@ -35,7 +35,7 @@ flowchart LR
 
 ## 需要準備
 
-- **Docker Engine 與 Compose v2**（`docker compose`），在 Linux 上，x86_64 或 arm64：[Docker workflow](../.github/workflows/docker.yml) 在這兩種處理器上都會檢查映像檔。macOS 的 Docker Desktop 也能跑（試過 arm64，內建它的 CLI）；Windows 的 Docker Desktop 沒有試過。
+- **Docker Engine 與 Compose v2**（`docker compose`），在 Linux 上，x86_64 或 arm64：[Docker workflow](../.github/workflows/docker.yml) 在這兩種處理器上都會檢查映像檔。macOS 上用 OrbStack 也能跑（試過 arm64，內建它的 CLI）；macOS 和 Windows 的 Docker Desktop 都沒有試過。
 - **Git**，用來取得這個 repository：映像檔在你的機器上從它建置，或建置在 [Docker Hub 的映像檔](#docker-hub-上的映像檔)上（`compose.yaml` 和 `Dockerfile` 在根目錄）。
 - **約 3 GB 的磁碟空間**給映像檔（Debian 完整版的 Node.js 24 映像檔，附有 Git、Python 和編譯器，給 agent 的指令用），另外還要留空間給你安裝的 CLI 和你的專案。[離線映像檔](#docker-hub-上的映像檔)再多約 2.9 GB，[電腦](#電腦工具)的桌面約 3.3 GB。
 
@@ -57,7 +57,7 @@ docker compose logs relay
   printf 'RELAY_UID=%s\nRELAY_GID=%s\n' "$(id -u)" "$(id -g)" > .env
   ```
 
-  預設是 1000，也就是大多數 Linux 系統的第一個使用者。root（0）會被拒絕。在 macOS 和 Windows 上，不論 id 是多少，Docker Desktop 都會把檔案交給你。
+  預設是 1000，也就是大多數 Linux 系統的第一個使用者。root（0）會被拒絕。在 macOS 和 Windows 上，不論 id 是多少，Docker Desktop 都會把檔案交給你；macOS 的 OrbStack 也一樣。
 - **先 `mkdir -p workspace`。** Docker 替 bind mount 建立的資料夾屬於 root，容器的使用者沒辦法寫入。發生這種情況時，容器會在它的 log 裡說明。
 - **第一次建置要幾分鐘**（安裝 Harness Relay 的套件並建置介面）；之後的建置會重用沒變的部分。
 - **也可以省掉這次建置**：在 `.env` 裡也寫上 `RELAY_BASE=agenticsystemlab/harness-relay:latest`。這樣 `docker compose up -d --build` 會從 Docker Hub 拿 Harness Relay 的映像檔（由正式版建置並檢查過），只在它上面建置屬於你的部分（你的 id），幾秒就好（[Docker Hub 上的映像檔](#docker-hub-上的映像檔)）。要等 Docker Hub 有那個正式版：它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)會列出來。
@@ -83,7 +83,7 @@ docker compose exec relay npm run --silent login
 每個正式版都會把兩個映像檔放上 Docker Hub 的 [`agenticsystemlab/harness-relay`](https://hub.docker.com/r/agenticsystemlab/harness-relay)，各有 x86_64 和 arm64 兩種（`linux/amd64`、`linux/arm64`）：
 
 - **映像檔**：就是 `docker compose` 從 repository 建置的映像檔（`Dockerfile` 的 `relay` 階段），沒有 agent CLI，使用者 `node` 用 Node.js 自己的 id（1000:1000）。
-- **離線映像檔**：同一個映像檔，再加上沒有網際網路的機器沒辦法從設定頁下載的東西（`offline` 階段，多約 2.9 GB）：[語音輸入](user-guide.zh-TW.md#語音輸入)的引擎、它的三個模型和語者分離，以及[電腦工具](#電腦工具)用的 Cua 程式。它們跟從設定頁安裝時一樣安裝，在每種處理器上檢查過，在映像檔裡是唯讀的：設定頁把它們顯示為已附帶，不會提供下載或移除。給[沒有網際網路的機器](#沒有網際網路的機器)用，或任何你希望一開始就準備好它們的地方。
+- **離線映像檔**：同一個映像檔，再加上沒有網際網路的機器沒辦法從設定頁下載的東西（`offline` 階段，多約 2.9 GB）：[語音輸入](user-guide.zh-TW.md#語音輸入)的引擎、它的三個模型和語者分離，以及[電腦工具](#電腦工具)用的 Cua 程式。電腦本身（agent 使用的桌面）不在裡面：要用 `compose.computer.yaml` 在它旁邊執行一台（[電腦工具](#電腦工具)）。它們跟從設定頁安裝時一樣安裝，在每種處理器上檢查過，在映像檔裡是唯讀的：設定頁把它們顯示為已附帶，不會提供下載或移除。給[沒有網際網路的機器](#沒有網際網路的機器)用，或任何你希望一開始就準備好它們的地方。
 
 Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。Docker Hub 上只有它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)列出的正式版：沒有這些映像檔之前的正式版：commit 裡沒有含這兩種映像檔的 `Dockerfile` 的正式版（包括 2026-12-10.3 和更早的），永遠沒辦法發布到那裡。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。版本的 tag 一經發布就不會再變：重新發布一個正式版會讓它保持原樣。
 
@@ -393,7 +393,7 @@ docker compose start
 - 沒有那些容器設定時，`bwrap` 停在 *No permissions to create new namespace*。
 - 用 `RELAY_APT_PACKAGES=chromium` 建置後，瀏覽器工具自己會啟動真正瀏覽器的測試（`test/browser.test.ts`，共 21 項）在容器裡、以容器的使用者、用 `compose.yaml` 的設定全部通過，Chromium 跑在它自己的沙箱裡。
 
-給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日，在 macOS（arm64）的 Docker Desktop（Engine 29.8、Compose 5.5）上：
+給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日，在 macOS（arm64）的 OrbStack（Docker Engine 29.8、Compose 5.5）上：
 
 - 用 `RELAY_CLIS=all` 建置：八個 CLI 都是這個版本檢查過的版本，在建置中約花四分鐘（Goose 和 OpenHands 的下載最久），映像檔 4.3 GB。在裡面，每個 CLI 都能以容器的使用者回答 `--version`，而這個使用者不能寫入 `/opt/relay-clis`。
 - `node scripts/docker/check.ts --offline` 的 29 項全部通過：上面映像檔自己的檢查，接著在一個連不到其他地方的 Compose 網路上：連不到 npm 的 registry 和直接的 IP 位址、連得到旁邊的腳本模型、`PATH` 上有八個 CLI、把那個模型加為端點、自動選 Goose 當首席成員，以及八個 CLI 都在那個模型上 6 秒內回答一輪，唯讀（OpenCode 用完全存取），其他開源 agent 在 Harness Relay 自己的沙箱裡。
@@ -417,4 +417,4 @@ docker compose start
 - `offline` 階段花 13 分鐘建置完成，大部分時間是語者分離 30 MB 的引擎在那裡從 GitHub 下載得很慢；它讓映像檔多出 2.9 GB。語音輸入的 arm64 引擎、三個模型、語者分離和 Cua 0.31.7 都照設定頁的方式安裝。
 - `node scripts/docker/publish.ts smoke <映像檔> --flavor offline` 的檢查全部通過：healthy、登入連結、Node 自己的 id、`/app` 唯讀、沒有 CLI、沒有 `NODE_ENV`，以及語音輸入的引擎、三個模型和語者分離都是隨附的，4 秒內用它們轉寫了一段錄音，拒絕安裝，Cua 0.31.7 在 `/usr/local/bin/cua`，這些資料夾對容器的使用者是唯讀的。
 
-沒有試過：Windows 的 Docker Desktop、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令）、在那裡登入每個 CLI，在 GitHub 的 runner 以外接上 Harness Relay 旁邊的電腦（上面那台 arm64 的機器從 GitHub 的 registry 下載不了它 3.3 GB 的映像檔），以及真的發佈到 Docker Hub，這要等這些映像檔之後的第一個正式版。
+沒有試過：Docker Desktop（macOS 和 Windows 的）、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令）、在那裡登入每個 CLI，在 GitHub 的 runner 以外接上 Harness Relay 旁邊的電腦（上面那台 arm64 的機器從 GitHub 的 registry 下載不了它 3.3 GB 的映像檔），以及真的發佈到 Docker Hub，這要等這些映像檔之後的第一個正式版。
