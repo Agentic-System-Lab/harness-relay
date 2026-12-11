@@ -16,6 +16,7 @@ import {
   digestFrom,
   indexContents,
   latestPlan,
+  missingAt,
   mergeArgs,
   platformOfFile,
   publishPlan,
@@ -131,6 +132,25 @@ describe('publishPlan()', () => {
     expect(error(publishPlan(DOCKER_IMAGE, 'v2026-12-11', out, undefined))).toContain('Drop the "v"');
     expect(error(publishPlan(DOCKER_IMAGE, 'latest', out, undefined))).toContain('does not follow the rules');
     expect(error(publishPlan('Agentic/Relay', '2026-12-11', out, '2026-12-11'))).toContain('not a repository');
+  });
+});
+
+describe('missingAt()', () => {
+  const dockerfile = [
+    'FROM node:24 AS build',
+    'FROM node:${NODE_VERSION}-bookworm AS relay',
+    'FROM relay AS offline',
+    'FROM ${RELAY_BASE}',
+  ].join('\n');
+
+  it("takes a release's commit with both images' stages and the script, and names what an older one lacks", () => {
+    expect(missingAt(dockerfile, true)).toBeUndefined();
+    expect(missingAt(undefined, false)).toBe('no Dockerfile');
+    expect(missingAt('FROM node:24 AS relay\nFROM ${RELAY_BASE}', true)).toBe('no offline stage in its Dockerfile');
+    expect(missingAt('FROM node:24\n# AS relay', true)).toBe('no relay or offline stage in its Dockerfile');
+    expect(missingAt(dockerfile, false)).toBe('no scripts/docker-publish.ts');
+    // A stage named so only in passing is not one.
+    expect(missingAt('FROM node:24 AS relay-old\nFROM relay AS offline2', true)).toBe('no relay or offline stage in its Dockerfile');
   });
 });
 
@@ -332,6 +352,16 @@ process.stdout.write(JSON.stringify(answers[path]));`,
     return bin;
   };
   const repo = 'Agentic-System-Lab/harness-relay';
+  /** What GitHub has at the release's commit: its Dockerfile, and this script unless `script` is false. */
+  const atCommit = (dockerfile: string | undefined, script = true) => ({
+    ...(dockerfile === undefined
+      ? {}
+      : {
+          [`repos/${repo}/contents/Dockerfile?ref=${COMMIT}`]: { encoding: 'base64', content: Buffer.from(dockerfile).toString('base64') },
+        }),
+    ...(script ? { [`repos/${repo}/contents/scripts/docker-publish.ts?ref=${COMMIT}`]: { encoding: 'base64', content: '' } } : {}),
+  });
+  const DOCKERFILE = 'FROM node:24-bookworm AS relay\nFROM relay AS offline\nFROM ${RELAY_BASE}\n';
   const out = (file: string) =>
     Object.fromEntries(
       readFileSync(file, 'utf8')
@@ -345,6 +375,7 @@ process.stdout.write(JSON.stringify(answers[path]));`,
       [`repos/${repo}/releases/tags/2026-12-11`]: { tag_name: '2026-12-11', draft: false, prerelease: false },
       [`repos/${repo}/releases/latest`]: { tag_name: '2026-12-11' },
       [`repos/${repo}/git/ref/tags/2026-12-11`]: { object: { type: 'commit', sha: COMMIT } },
+      ...atCommit(DOCKERFILE),
     });
     const file = join(scratch, 'output-latest');
     const r = runScript(['plan', '2026-12-11'], { GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: file }, bin);
@@ -363,6 +394,7 @@ process.stdout.write(JSON.stringify(answers[path]));`,
       [`repos/${repo}/releases/latest`]: { tag_name: '2026-12-11' },
       [`repos/${repo}/git/ref/tags/2026-12-10`]: { object: { type: 'tag', sha: 'f'.repeat(40) } },
       [`repos/${repo}/git/tags/${'f'.repeat(40)}`]: { object: { type: 'commit', sha: COMMIT } },
+      ...atCommit(DOCKERFILE),
     });
     const file = join(scratch, 'output-older');
     const r = runScript(['plan', '2026-12-10'], { GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: file, DOCKER_IMAGE: 'example/relay' }, bin);
@@ -387,6 +419,26 @@ process.stdout.write(JSON.stringify(answers[path]));`,
     expect(() => readFileSync(file)).toThrow();
   });
 
+  it('refuses a release from before the Docker images, which could never be built and checked, writing nothing', () => {
+    const release = {
+      [`repos/${repo}/releases/tags/2026-12-10.3`]: { draft: false, prerelease: false },
+      [`repos/${repo}/releases/latest`]: { tag_name: '2026-12-10.3' },
+      [`repos/${repo}/git/ref/tags/2026-12-10.3`]: { object: { type: 'commit', sha: COMMIT } },
+    };
+    const file = join(scratch, 'output-before');
+    const env = { GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: file };
+    for (const [files, lacks] of [
+      [atCommit(undefined, false), 'no Dockerfile'],
+      [atCommit('FROM node:24-bookworm AS relay\nFROM ${RELAY_BASE}\n'), 'no offline stage in its Dockerfile'],
+      [atCommit(DOCKERFILE, false), 'no scripts/docker-publish.ts'],
+    ] as const) {
+      const r = runScript(['plan', '2026-12-10.3'], env, gh({ ...release, ...files }));
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain(`2026-12-10.3 (${COMMIT}) came before Harness Relay's Docker images, with ${lacks}`);
+    }
+    expect(() => readFileSync(file)).toThrow();
+  });
+
   it("stops on GitHub's other errors rather than taking them for no release", () => {
     const bin = mkdtempSync(join(scratch, 'gh-down-'));
     standIn(bin, 'gh', `process.stderr.write('gh: Server Error (HTTP 502)\\n'); process.exit(1);`);
@@ -399,7 +451,8 @@ process.stdout.write(JSON.stringify(answers[path]));`,
 describe.skipIf(process.platform === 'win32')('scripts/docker-publish.ts build --push, same, merge and latest', () => {
   /**
    * docker, as far as the script asks it: buildx build writes the metadata file it is given, imagetools
-   * create logs its arguments, imagetools inspect --raw answers from INDEX (or INDEX_<tag's last part>).
+   * create logs its arguments, imagetools inspect --raw answers from INDEX (or INDEX_<tag's last part>);
+   * with FRESH, a tag create has not made yet is not found.
    */
   const docker = () => {
     const bin = mkdtempSync(join(scratch, 'docker-'));
@@ -423,7 +476,15 @@ if (a[1] === 'imagetools' && a[2] === 'inspect' && a.includes('{{json .Image}}')
   process.stdout.write(process.env.CONFIG);
   process.exit(0);
 }
+const made = process.env.DOCKER_LOG + '.tags';
+if (a[1] === 'imagetools' && a[2] === 'create') {
+  a.forEach((v, i) => { if (v === '--tag') fs.appendFileSync(made, a[i + 1] + '\\n'); });
+  process.exit(0);
+}
 if (a[1] === 'imagetools' && a[2] === 'inspect') {
+  if (process.env.FRESH && !(fs.existsSync(made) ? fs.readFileSync(made, 'utf8').split('\\n') : []).includes(a.at(-1))) {
+    process.stderr.write('ERROR: ' + a.at(-1) + ': not found'); process.exit(1);
+  }
   const tag = a.at(-1).split(':').at(-1);
   const answer = process.env['INDEX_' + tag.replace(/\\W/g, '_')] ?? process.env.INDEX;
   if (answer === 'missing') { process.stderr.write('ERROR: ' + a.at(-1) + ': not found'); process.exit(1); }
@@ -503,17 +564,65 @@ if (a[1] === 'imagetools' && a[2] === 'inspect') {
     const files = [join(dir, 'linux-amd64'), join(dir, 'linux-arm64')];
     const r = runScript(
       ['merge', '--version', '2026-12-11', '--tags', tags, ...files],
-      { DOCKER_LOG: log, INDEX: index(['linux/amd64', 'linux/arm64']) },
+      { DOCKER_LOG: log, INDEX: index(['linux/amd64', 'linux/arm64']), FRESH: '1' },
       bin,
     );
     expect(r.status, r.stderr).toBe(0);
-    const [create, ...inspects] = calls(log);
+    const inspect = (tag: string) => ['buildx', 'imagetools', 'inspect', '--raw', tag];
+    const [askedFirst, askedSecond, create, ...inspects] = calls(log);
+    // Each tag asked about first: neither published yet.
+    expect([askedFirst, askedSecond]).toEqual([inspect(`${DOCKER_IMAGE}:2026-12-11`), inspect(`${DOCKER_IMAGE}:latest`)]);
     expect(create!.slice(0, 3)).toEqual(['buildx', 'imagetools', 'create']);
     expect(create!.slice(-2)).toEqual([`${DOCKER_IMAGE}@${DIGEST_A}`, `${DOCKER_IMAGE}@${DIGEST_B}`]);
-    expect(inspects).toEqual([
-      ['buildx', 'imagetools', 'inspect', '--raw', `${DOCKER_IMAGE}:2026-12-11`],
-      ['buildx', 'imagetools', 'inspect', '--raw', `${DOCKER_IMAGE}:latest`],
-    ]);
+    expect(inspects).toEqual([inspect(`${DOCKER_IMAGE}:2026-12-11`), inspect(`${DOCKER_IMAGE}:latest`)]);
+  });
+
+  it("never moves a version's tag published already: keeps it, publishes only the tags missing, and stops on one it cannot read or that lacks a platform", () => {
+    const bin = docker();
+    const dir = join(scratch, 'digests-kept');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'linux-amd64'), `${DIGEST_A}\n`);
+    writeFileSync(join(dir, 'linux-arm64'), `${DIGEST_B}\n`);
+    const files = [join(dir, 'linux-amd64'), join(dir, 'linux-arm64')];
+    const both = index(['linux/amd64', 'linux/arm64']);
+    const creates = (log: string) => calls(log).filter((c) => c[2] === 'create');
+    // Published already, whole: kept, nothing created.
+    const keptLog = join(scratch, 'kept.log');
+    const kept = runScript(
+      ['merge', '--version', '2026-12-11', '--tags', `${DOCKER_IMAGE}:2026-12-11`, ...files],
+      { DOCKER_LOG: keptLog, INDEX: both },
+      bin,
+    );
+    expect(kept.status, kept.stderr).toBe(0);
+    expect(kept.stdout).toContain(`${DOCKER_IMAGE}:2026-12-11 is published already: kept as it is`);
+    expect(creates(keptLog)).toEqual([]);
+    // One tag there, one missing: only the missing one is made.
+    const halfLog = join(scratch, 'half.log');
+    const tags = `${DOCKER_IMAGE}:2026-12-11 ${DOCKER_IMAGE}:2026-12-11-offline`;
+    const half = runScript(
+      ['merge', '--tags', tags, ...files],
+      { DOCKER_LOG: halfLog, INDEX: both, INDEX_2026_12_11_offline: 'missing' },
+      bin,
+    );
+    expect(half.status).toBe(1); // the stand-in still answers "missing" after create: read back fails
+    const [made] = creates(halfLog);
+    expect(made!.filter((_, i) => made![i - 1] === '--tag')).toEqual([`${DOCKER_IMAGE}:2026-12-11-offline`]);
+    // A tag there without every platform: refused, nothing made.
+    const partLog = join(scratch, 'part.log');
+    const part = runScript(
+      ['merge', '--tags', `${DOCKER_IMAGE}:2026-12-11`, ...files],
+      { DOCKER_LOG: partLog, INDEX: index(['linux/amd64']) },
+      bin,
+    );
+    expect(part.status).toBe(1);
+    expect(part.stderr).toContain('is published already, with linux/amd64 and 1 attestations: delete it on the registry');
+    expect(creates(partLog)).toEqual([]);
+    // The registry not answering: stops, nothing made.
+    const downLog = join(scratch, 'down.log');
+    const down = runScript(['merge', '--tags', `${DOCKER_IMAGE}:2026-12-11`, ...files], { DOCKER_LOG: downLog, INDEX: 'down' }, bin);
+    expect(down.status).toBe(1);
+    expect(down.stderr).toContain('cannot be read');
+    expect(creates(downLog)).toEqual([]);
   });
 
   it('takes a pushed image for the one checked only when its layers are the same', () => {
@@ -598,7 +707,9 @@ process.stdout.write(JSON.stringify({ tag_name: process.env.NEWEST }));`,
     const dir = join(scratch, 'digests');
     const files = [join(dir, 'linux-amd64'), join(dir, 'linux-arm64')];
     const tags = `${DOCKER_IMAGE}:2026-12-11 ${DOCKER_IMAGE}:latest`;
-    const env = (extra: Record<string, string>) => ({ DOCKER_LOG: join(scratch, 'merge-fail.log'), ...extra });
+    // Each run its own log, and so its own registry: the tags one run made are not there for the next.
+    let runs = 0;
+    const env = (extra: Record<string, string>) => ({ DOCKER_LOG: join(scratch, `merge-fail-${++runs}.log`), FRESH: '1', ...extra });
     const one = runScript(['merge', '--tags', tags, ...files], env({ INDEX: index(['linux/amd64']) }), bin);
     expect(one.status).toBe(1);
     expect(one.stderr).toContain('has linux/amd64 and 1 attestations, not linux/amd64, linux/arm64');

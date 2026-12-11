@@ -102,6 +102,8 @@ CMD ["node", "--import", "tsx", "src/server/index.ts"]
 # "The offline image"): voice input's engine, its three models and speaker separation (about 2.7 GB),
 # and Cua's program for the computer tools, each installed as Settings installs it, by the same code
 # (scripts/docker-offline.ts), checked on this processor, and read-only for the user it runs as.
+# Root's, whatever owner their archives carry (speaker separation's: GitHub's runner's 1001, which the
+# user it runs as can be), and read-only for every other user.
 # Harness Relay uses those files as they are (RELAY_VOICE_PROVIDED) and offers to download or remove
 # none of them; Cua it finds on the PATH. What the installs write besides goes to a scratch folder,
 # never the image's /data. Built from this checkout with RELAY_BASE=offline, or pulled as the
@@ -113,6 +115,7 @@ RUN set -eu; \
   RELAY_DATA_DIR="$scratch/data" TMPDIR="$scratch" HOME="$scratch/home" \
     node --import tsx scripts/docker-offline.ts /opt/relay-voice /opt/relay-cua /usr/local/bin/cua; \
   rm -rf "$scratch"; \
+  chown -R root:root /opt/relay-voice /opt/relay-cua; \
   chmod -R go-w,a+rX /opt/relay-voice /opt/relay-cua
 ENV RELAY_VOICE_DIR=/opt/relay-voice \
     RELAY_VOICE_PROVIDED=on
@@ -130,6 +133,7 @@ FROM ${RELAY_BASE} AS clis
 USER root
 ARG RELAY_CLIS=""
 RUN if [ -n "$RELAY_CLIS" ]; then UV_COMPILE_BYTECODE=1 node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi \
+  && chown -R root:root /opt/relay-clis \
   && chmod -R go-w /opt/relay-clis
 
 # --- What runs: RELAY_BASE, with your ids, packages and CLIs -----------------------------------------

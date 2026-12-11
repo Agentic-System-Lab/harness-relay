@@ -458,17 +458,49 @@ async function checkComputer(
   } catch (err) {
     check(name, false, (err as Error).message);
   }
-  const token = exec([
-    'sh',
-    '-c',
-    'test -r /run/secrets/relay_computer_token && echo file; printenv | grep -c -i -e CUA_ENV_TOKEN -e RELAY_COMPUTER_TOKEN= || true',
-  ]);
+  // Where the token is in the container's running processes, the computer connected: never in a command
+  // line, and in an environment only Cua's (`cua` and what it started), never the server's.
+  const where = exec(['node', '-e', TOKEN_PLACES]);
+  let places: { read: number; server: boolean; cua: number; args: string[]; env: string[] } | undefined;
+  try {
+    places = JSON.parse(where.stdout.trim().split('\n').at(-1) ?? '');
+  } catch {
+    // Said below.
+  }
   check(
-    "its token is a file of Harness Relay's, never in its environment",
-    token.stdout.trim().split('\n').join(' ') === 'file 0',
-    token.stdout.trim() || token.stderr.trim(),
+    "its token is in no process's command line, and in the environment of Cua's processes alone",
+    Boolean(places && places.server && places.cua > 0 && !places.args.length && !places.env.length),
+    places ? JSON.stringify(places) : tail(where),
   );
 }
+
+/**
+ * Run in the container as its user: which processes have the computer's token (read from its file here,
+ * never given on a command line) in their command line or environment. `cua` processes, and theirs, may
+ * have it in their environment; any other process, the server included, may not. Prints one line of JSON.
+ */
+const TOKEN_PLACES = `
+const fs = require('node:fs');
+const token = fs.readFileSync('/run/secrets/relay_computer_token', 'utf8').trim();
+const procs = new Map();
+for (const pid of fs.readdirSync('/proc').filter((p) => /^\\d+$/.test(p) && p !== String(process.pid))) {
+  try {
+    const cmd = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').filter(Boolean);
+    const env = fs.readFileSync('/proc/' + pid + '/environ', 'utf8');
+    const ppid = fs.readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ').at(-1).split(' ')[1];
+    procs.set(pid, { cmd, env, ppid });
+  } catch {}
+}
+const isCua = (p) => p.cmd.some((a) => /(^|\\/)cua$/.test(a));
+const ofCua = (pid) => { for (let p = procs.get(pid), hops = 0; p && hops < 64; p = procs.get(p.ppid), hops++) if (isCua(p)) return true; return false; };
+const out = { read: procs.size, server: false, cua: 0, args: [], env: [] };
+for (const [pid, p] of procs) {
+  if (p.cmd.some((a) => /server\\/index\\.ts$/.test(a))) out.server = !p.env.includes(token);
+  if (p.cmd.some((a) => a.includes(token))) out.args.push(p.cmd[0]);
+  if (p.env.includes(token)) ofCua(pid) ? out.cua++ : out.env.push(p.cmd.join(' ').slice(0, 80));
+}
+console.log(JSON.stringify(out));
+`;
 
 async function main(argv: string[]): Promise<number> {
   if (argv[0] === '--serve-model') return serveModel(Number(argv[1] ?? MODEL_PORT));
@@ -493,7 +525,9 @@ async function main(argv: string[]): Promise<number> {
   chmodSync(workspace, 0o755);
   if (process.getuid?.() === 0) spawnSync('chown', [`${ids.uid}:${ids.gid}`, workspace]);
   const emptyEnv = join(workspace, '..', `${project}.env`);
-  writeFileSync(emptyEnv, '');
+  // In place of .env: nothing but, for the offline check, the computer's token (compose.computer.yaml's
+  // secret, as people give it in .env).
+  writeFileSync(emptyEnv, offline ? `RELAY_COMPUTER_TOKEN=${randomBytes(32).toString('hex')}\n` : '');
   const image = process.env.RELAY_IMAGE?.trim() || 'harness-relay:check';
   // The offline image Docker Hub has, which the image for a machine without internet is built on, as RELAY_BASE.
   const base = `${image.replace(/:[\w][\w.-]*$/, '')}:published-offline`;
@@ -510,7 +544,8 @@ async function main(argv: string[]): Promise<number> {
     RELAY_CLIS: offline ? 'all' : '',
     RELAY_BASE: offline ? base : '',
     // The computer beside Harness Relay (compose.computer.yaml), in the offline check: its token.
-    RELAY_COMPUTER_TOKEN: offline ? randomBytes(32).toString('hex') : '',
+    // Its token comes from the env file, as people put it in .env; never one of the environment's own.
+    RELAY_COMPUTER_TOKEN: undefined,
   };
   const override = join(workspace, '..', `${project}.offline.yaml`);
   if (offline) writeFileSync(override, offlineCompose(port));

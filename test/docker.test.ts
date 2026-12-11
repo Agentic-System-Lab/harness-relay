@@ -373,7 +373,8 @@ describe('Dockerfile', () => {
         });
         const run = (env: Record<string, string>) => {
           rmSync(log, { force: true });
-          const r = spawnSync('/bin/sh', ['-c', script], {
+          // -f: no glob expanded against this machine's own folders (a Linux runner has /var/lib/apt/lists).
+          const r = spawnSync('/bin/sh', ['-f', '-c', script], {
             env: { PATH: bin, RELAY_UID: '1000', RELAY_GID: '1000', RELAY_APT_PACKAGES: '', ...env },
             encoding: 'utf8',
           });
@@ -476,7 +477,8 @@ describe('Dockerfile', () => {
       'if [ -n "$RELAY_CLIS" ]; then UV_COMPILE_BYTECODE=1 node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi',
     );
     // Nothing in it the user it runs as may write, uv's lock files included.
-    expect(install).toMatch(/&& chmod -R go-w \/opt\/relay-clis$/);
+    // Root's first, whatever owner an archive carried (it could be the user it runs as), then read-only.
+    expect(install.replace(/\s+/g, ' ')).toMatch(/&& chown -R root:root \/opt\/relay-clis && chmod -R go-w \/opt\/relay-clis$/);
     // The folder and its bin are the published image's own, so that the PATH names one that is there.
     expect(published.find((i) => i.op === 'RUN' && i.args.includes('install -d /opt/relay-clis/bin'))).toBeDefined();
     // On the PATH, after the home volume's folders: a CLI you install in the container's shell comes first.
@@ -495,7 +497,10 @@ describe("the Dockerfile's offline stage (the -offline tags)", () => {
     expect(offline.filter((i) => i.op === 'USER').map((i) => i.args)).toEqual(['root', 'node']);
     expect(offline.at(-1)).toEqual({ op: 'USER', args: 'node' });
     expect(run).toContain(`node --import tsx scripts/docker-offline.ts ${OFFLINE_VOICE_DIR} /opt/relay-cua ${OFFLINE_CUA}`);
-    expect(run).toContain(`chmod -R go-w,a+rX ${OFFLINE_VOICE_DIR} /opt/relay-cua`);
+    // Root's first, whatever owner an archive carried (speaker separation's: 1001, which RELAY_UID can be).
+    expect(run.replace(/\s+/g, ' ')).toContain(
+      `chown -R root:root ${OFFLINE_VOICE_DIR} /opt/relay-cua; chmod -R go-w,a+rX ${OFFLINE_VOICE_DIR} /opt/relay-cua`,
+    );
     // What the installs write besides goes to a scratch folder, removed: never the image's /data or home.
     expect(run).toMatch(/scratch=\$\(mktemp -d\);/);
     expect(run).toContain('RELAY_DATA_DIR="$scratch/data" TMPDIR="$scratch" HOME="$scratch/home"');
@@ -1034,7 +1039,7 @@ describe('the Docker workflow', () => {
     ]);
   });
 
-  it("runs the Docker Hub workflow's steps against a registry on the runner: built, checked, pushed, compared, published, pointed at, pulled and started", () => {
+  it("runs the Docker Hub workflow's steps against a registry on the runner: built, checked, pushed, compared, published, kept when published again, pointed at, pulled and started", () => {
     const job = jobs.publish!;
     expect(job.services?.registry?.image).toBe('registry:3');
     expect(job.env?.DOCKER_IMAGE).toBe('localhost:5000/harness-relay');
@@ -1051,6 +1056,8 @@ describe('the Docker workflow', () => {
       '--push --digest-file "$RUNNER_TEMP/digests/linux-amd64"',
       'node scripts/docker-publish.ts same harness-relay:publish-check --platform linux/amd64 "$RUNNER_TEMP/digests/linux-amd64"',
       'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*',
+      // Published again: the version's tag kept as it is.
+      "grep -q 'is published already: kept as it is'",
       'node scripts/docker-publish.ts latest',
       'docker image rm harness-relay:publish-check',
       'node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:$NEWEST" --flavor "$FLAVOR"',

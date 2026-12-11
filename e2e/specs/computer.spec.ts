@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
@@ -373,9 +373,13 @@ test.describe('the chat’s computer', () => {
 // The Docker setup's computer (compose.computer.yaml): a Cua desktop beside Harness Relay, its token in a file.
 test.describe('the computer beside Harness Relay (RELAY_COMPUTER)', () => {
   const token = 'e2e-computer-token';
-  const tokenFile = join(mkdtempSync(join(tmpdir(), 'relay-e2e-computer-')), 'token');
-  writeFileSync(tokenFile, token + '\n');
+  // Named when the file loads, as test.use needs it; made only when these tests run (each worker its own).
+  const tokenFile = join(tmpdir(), `relay-e2e-computer-${process.pid}`, 'token');
   test.use({ serverEnv: { RELAY_COMPUTER: 'direct:computer:3211', RELAY_COMPUTER_TOKEN_FILE: tokenFile } });
+  test.beforeAll(() => {
+    mkdirSync(join(tokenFile, '..'), { recursive: true });
+    writeFileSync(tokenFile, token + '\n');
+  });
   test.afterAll(() => rmSync(join(tokenFile, '..'), { recursive: true, force: true }));
 
   test('Settings checks the connection, an agent uses it, the panel connects and disconnects; never made, suspended or deleted', async ({

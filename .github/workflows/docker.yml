@@ -34,6 +34,8 @@ on:
       - scripts/sandbox-check.ts
       - scripts/login.ts
       - src/server/index.ts
+      - src/server/config.ts
+      - src/server/protect.ts
       - src/server/signin.ts
       - 'src/server/relaySandbox*.ts'
       - src/server/cliInstall.ts
@@ -213,6 +215,14 @@ jobs:
 
       - name: Publish it under the version
         run: node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*
+
+      # A run again (by hand, for a release published already) keeps a version's image as it is.
+      - name: Publish it again, which keeps it
+        run: |
+          before=$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)
+          node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/* | tee "$RUNNER_TEMP/again.txt"
+          grep -q 'is published already: kept as it is' "$RUNNER_TEMP/again.txt"
+          test "$before" = "$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)"
 
       # The other flavor is not published here: its tag stays as it is.
       - name: Point the newest's tag at it

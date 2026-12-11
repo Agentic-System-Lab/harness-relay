@@ -60,7 +60,7 @@ docker compose logs relay
   預設是 1000，也就是大多數 Linux 系統的第一個使用者。root（0）會被拒絕。在 macOS 和 Windows 上，不論 id 是多少，Docker Desktop 都會把檔案交給你。
 - **先 `mkdir -p workspace`。** Docker 替 bind mount 建立的資料夾屬於 root，容器的使用者沒辦法寫入。發生這種情況時，容器會在它的 log 裡說明。
 - **第一次建置要幾分鐘**（安裝 Harness Relay 的套件並建置介面）；之後的建置會重用沒變的部分。
-- **也可以省掉這次建置**：在 `.env` 裡也寫上 `RELAY_BASE=agenticsystemlab/harness-relay:latest`。這樣 `docker compose up -d --build` 會從 Docker Hub 拿 Harness Relay 的映像檔（由正式版建置並檢查過），只在它上面建置屬於你的部分（你的 id），幾秒就好（[Docker Hub 上的映像檔](#docker-hub-上的映像檔)）。
+- **也可以省掉這次建置**：在 `.env` 裡也寫上 `RELAY_BASE=agenticsystemlab/harness-relay:latest`。這樣 `docker compose up -d --build` 會從 Docker Hub 拿 Harness Relay 的映像檔（由正式版建置並檢查過），只在它上面建置屬於你的部分（你的 id），幾秒就好（[Docker Hub 上的映像檔](#docker-hub-上的映像檔)）。要等 Docker Hub 有那個正式版：它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)會列出來。
 
 `docker compose logs relay` 會顯示登入連結：
 
@@ -85,7 +85,7 @@ docker compose exec relay npm run --silent login
 - **映像檔**：就是 `docker compose` 從 repository 建置的映像檔（`Dockerfile` 的 `relay` 階段），沒有 agent CLI，使用者 `node` 用 Node.js 自己的 id（1000:1000）。
 - **離線映像檔**：同一個映像檔，再加上沒有網際網路的機器沒辦法從設定頁下載的東西（`offline` 階段，多約 2.9 GB）：[語音輸入](user-guide.zh-TW.md#語音輸入)的引擎、它的三個模型和語者分離，以及[電腦工具](#電腦工具)用的 Cua 程式。它們跟從設定頁安裝時一樣安裝，在每種處理器上檢查過，在映像檔裡是唯讀的：設定頁把它們顯示為已附帶，不會提供下載或移除。給[沒有網際網路的機器](#沒有網際網路的機器)用，或任何你希望一開始就準備好它們的地方。
 
-Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。Docker Hub 上有 2026 年 12 月起的正式版：它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)會列出來。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。
+Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。Docker Hub 上只有它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)列出的正式版：沒有這些映像檔之前的正式版（2026-12-10.3 和更早的，它們的 commit 沒有 `Dockerfile`，永遠沒辦法發布到那裡）。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。版本的 tag 一經發布就不會再變：重新發布一個正式版會讓它保持原樣。
 
 | Tag | 是什麼 |
 | --- | --- |
@@ -347,7 +347,7 @@ services:
 - **容器設定的代價**：seccomp 和 AppArmor 設為 unconfined 後，容器裡的程式可以呼叫所有系統呼叫、建立 user namespace；這是 bubblewrap 需要的，但也讓 agent 的指令能碰到比 Docker 預設更多的 kernel 功能。容器不會拿到 Docker 預設以外的 capability，沒有 `privileged`，也沒有 Docker socket（agent 拿到它就等於拿到整台機器）。請在專門用來做這件事的機器上執行，不要用存著別人資料的機器。
 - **完全存取**：有完全存取的 agent 能做容器使用者能做的任何事：讀寫你的 workspace、home volume 裡各 CLI 的登入、data volume 裡的資料庫和 `secrets.key`（因此也包括你存的 API key），以及連上網路。權限低於完全存取時，沙箱不讓 agent 碰資料資料夾和資料庫（[agent 不能讀寫的地方](sandboxing.zh-TW.md#agent-不能讀寫的地方)）。
 - **你的資料**：data volume 裡有資料庫和替它的密鑰加密的金鑰；home volume 裡有各 CLI 的登入。任何能在那台機器上使用 Docker 的人（`docker` 群組等同 root）都讀得到兩者。
-- **旁邊的電腦**（[電腦工具](#電腦工具)）：它自己的容器，用 Docker 的預設選項加上 `no-new-privileges`，不 publish 連接埠，沒有 Docker socket；Harness Relay 只用它的權杖連到它，而權杖是一個檔案，權限低於完全存取時沙箱不讓 agent 讀。
+- **旁邊的電腦**（[電腦工具](#電腦工具)）：它自己的容器，用 Docker 的預設選項加上 `no-new-privileges`，不 publish 連接埠，沒有 Docker socket；Harness Relay 只用它的權杖連到它，而權杖是一個檔案，權限低於完全存取時沙箱不讓 agent 讀，只讀進 Cua 自己程序的環境變數（[沙箱](sandboxing.zh-TW.md#對話的電腦)說明這還留下什麼）。
 
 ## 有哪些不同
 

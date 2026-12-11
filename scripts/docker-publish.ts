@@ -6,6 +6,7 @@
  *     release's version, and `latest` while that release is GitHub's newest;
  *   - `offline`, its `offline` stage (the same, with voice input's engine, models and speaker separation,
  *     and Cua's program): `<version>-offline`, and `offline` while that release is the newest.
+ * A version's tag, once published, is never moved: a run again keeps it as it is.
  * Each platform is built on a runner of its own processor, never emulated, started and checked there, then
  * pushed by its digest, with its provenance and SBOM, and what was pushed compared with what was checked,
  * layer for layer; the platforms are then put together as one image under the version's tag, and checked
@@ -18,7 +19,8 @@
  *   node scripts/docker-publish.ts plan <version>
  *       the release's commit and each flavor's version tag (`tags`, `offline_tags`), and whether it is the
  *       newest (`latest`), asked of GitHub through gh (GITHUB_REPOSITORY, GH_TOKEN), to $GITHUB_OUTPUT;
- *       refuses a release candidate, a draft, a pre-release and a version GitHub has no release of
+ *       refuses a release candidate, a draft, a pre-release, a version GitHub has no release of, and a
+ *       release whose commit has no Dockerfile with both stages or no copy of this script
  *   node scripts/docker-publish.ts build [--flavor standard|offline] [--platform linux/<arch>] [--version <v>]
  *                                        [--commit <sha>] (--load <name> | --push --digest-file <file>)
  *       the flavor's stage (`standard` by default), loaded into Docker as <name>, or pushed to
@@ -32,7 +34,8 @@
  *       for layer: a build pushed again from the builder's cache, never one built anew
  *   node scripts/docker-publish.ts merge --tags "<ref> <ref>…" <digest file>…
  *       the digests (each file named for its platform, linux-amd64) put together as one image under the
- *       tags, then each tag checked to name it, with every platform and its attestations
+ *       tags the registry does not have yet, then each tag checked to name it, with every platform and its
+ *       attestations; a tag it has already is kept as it is
  *   node scripts/docker-publish.ts latest
  *       `latest` and `offline` pointed at GitHub's newest release's images (GITHUB_REPOSITORY, GH_TOKEN),
  *       once they are published; each left where it is until then
@@ -110,6 +113,19 @@ export function publishPlan(
   if (release.draft) return fail(`The release ${v} is a draft: an image is published only for a release that is out.`);
   if (release.prerelease) return fail(`The release ${v} is a pre-release on GitHub: Docker Hub gets releases only.`);
   return { ok: true, version: v, tags: [`${image}:${v}${FLAVORS[flavor].suffix}`], latest: newest === v };
+}
+
+/**
+ * What a release's commit lacks to be published on Docker Hub, or undefined when it has it all: its
+ * Dockerfile with both images' stages (`relay`, `offline`) and this script, which the workflow runs from
+ * that commit. A release from before them can never be published, and is refused before anything is built.
+ */
+export function missingAt(dockerfile: string | undefined, hasScript: boolean): string | undefined {
+  if (dockerfile === undefined) return 'no Dockerfile';
+  const stages = ['relay', 'offline'].filter((stage) => !new RegExp(`^FROM\\s+\\S+\\s+AS\\s+${stage}\\s*$`, 'im').test(dockerfile));
+  if (stages.length) return `no ${stages.join(' or ')} stage in its Dockerfile`;
+  if (!hasScript) return 'no scripts/docker-publish.ts';
+  return undefined;
 }
 
 /**
@@ -332,6 +348,15 @@ async function plan(version: string | undefined): Promise<number> {
     say(`GitHub has no tag ${v} on a commit.`);
     return 1;
   }
+  // What the release's commit has: the workflow builds it, and runs this script from it.
+  const file = gh(`repos/${repo}/contents/Dockerfile?ref=${commit}`) as { content?: string; encoding?: string } | undefined;
+  const dockerfile =
+    file?.encoding === 'base64' && file.content !== undefined ? Buffer.from(file.content, 'base64').toString('utf8') : undefined;
+  const missing = missingAt(dockerfile, gh(`repos/${repo}/contents/scripts/docker-publish.ts?ref=${commit}`) !== undefined);
+  if (missing) {
+    say(`${v} (${commit}) came before Harness Relay's Docker images, with ${missing}: it cannot be published on Docker Hub.`);
+    return 1;
+  }
   console.log(
     `${v} (${commit}): ${[...p.tags, ...offline.tags].join(', ')}${p.latest ? ', the newest' : `; not the newest, which is ${newest ?? 'no release'}`}`,
   );
@@ -456,29 +481,55 @@ function merge(args: string[]): number {
   const platforms = rest.map(platformOfFile);
   if (new Set(platforms).size !== platforms.length) throw new Error(`One digest file for each platform: ${platforms.join(', ')}`);
   const digests = rest.map((f) => readFileSync(f, 'utf8').trim());
-  const argv = mergeArgs(image(), tags, digests, version);
+  const expected = [...platforms].sort();
+  // A version's image never changes: a tag published already is kept as it is (a run again by hand, for the
+  // flavor its last run did not publish, leaves the other one alone), and one the registry cannot say
+  // stops the run.
+  const fresh: string[] = [];
+  for (const tag of tags) {
+    const known = docker(['buildx', 'imagetools', 'inspect', '--raw', tag]);
+    if (known.status !== 0) {
+      if (!/not found|manifest unknown/i.test(known.stderr)) {
+        say(`${tag} cannot be read: ${known.stderr.trim().slice(-300)}`);
+        return 1;
+      }
+      fresh.push(tag);
+      continue;
+    }
+    const { platforms: has, attestations } = indexContents(known.stdout);
+    if (has.join() !== expected.join() || attestations < expected.length) {
+      say(
+        `${tag} is published already, with ${has.join(', ') || 'no platform'} and ${attestations} attestations: delete it on the registry to publish it again`,
+      );
+      return 1;
+    }
+    console.log(`${tag} is published already: kept as it is, as a version's image never changes`);
+    if (process.env.GITHUB_STEP_SUMMARY)
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`${tag}\` was published already: kept as it is.\n`);
+  }
+  if (!fresh.length) return 0;
+  const argv = mergeArgs(image(), fresh, digests, version);
   console.log(`docker ${argv.join(' ')}`);
   const r = docker(argv, { timeoutMs: 10 * 60_000, quiet: false });
   if (r.status !== 0) {
-    say(`The image was not published under ${tags.join(', ')}`);
+    say(`The image was not published under ${fresh.join(', ')}`);
     return 1;
   }
   // Each tag, as the registry now has it: the same index, with every platform and an attestation each.
   let first: string | undefined;
-  for (const tag of tags) {
+  for (const tag of fresh) {
     const raw = docker(['buildx', 'imagetools', 'inspect', '--raw', tag]);
     if (raw.status !== 0) {
       say(`${tag} cannot be read back: ${raw.stderr.trim().slice(-300)}`);
       return 1;
     }
     const { platforms: has, attestations } = indexContents(raw.stdout);
-    const expected = [...platforms].sort();
     if (has.join() !== expected.join() || attestations < expected.length) {
       say(`${tag} has ${has.join(', ') || 'no platform'} and ${attestations} attestations, not ${expected.join(', ')} with one each`);
       return 1;
     }
     if (first !== undefined && raw.stdout !== first) {
-      say(`${tag} names another image than ${tags[0]}`);
+      say(`${tag} names another image than ${fresh[0]}`);
       return 1;
     }
     first = raw.stdout;
