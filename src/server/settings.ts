@@ -883,6 +883,11 @@ export class SettingsStore {
     return { ...this.leadAgent };
   }
 
+  /** Whether a lead member was saved, by the user or adopted (`adoptFirstLead()`): it is never changed then. */
+  get leadChosen(): boolean {
+    return this.leadSaved;
+  }
+
   setLead(lead: LeadAgentSettings): void {
     this.leadAgent = {
       provider: lead.provider,
@@ -900,8 +905,8 @@ export class SettingsStore {
    * When no lead member has been saved yet (fresh installation), adopts the first ready member as the
    * lead so adding a non-Claude CLI or open-source member first works immediately without a warning.
    * Persists the choice once adopted so later installations never switch the lead unexpectedly.
-   * Never a member whose read-only runs, which are all the lead's, are refused here (`canLead`: an open
-   * agent below full access on native Windows, OpenCode on Linux, `sandboxRefusal()`).
+   * Never a member whose read-only runs, which are all the lead's, are refused here (`canLead`:
+   * `ProviderService.statusAll()` leaves out each open agent `belowFullAccessRefusal()` refuses).
    */
   adoptFirstLead(statuses: readonly ProviderStatus[], canLead: (p: Provider) => boolean = () => true): boolean {
     if (this.leadSaved) return false;

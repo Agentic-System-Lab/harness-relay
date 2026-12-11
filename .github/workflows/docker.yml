@@ -29,6 +29,8 @@ on:
       - 'src/server/relaySandbox*.ts'
       - src/server/cliInstall.ts
       - src/shared/cliVersions.ts
+      - src/server/providers.ts
+      - src/server/agents/open.ts
       - .github/workflows/docker.yml
   push:
     branches: [main]

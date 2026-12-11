@@ -809,6 +809,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | 在 GitHub 和瀏覽器列安裝缺少的工具 | — | 缺少時顯示安裝按鈕，重新整理保留進度，失敗可重試。完成後顯示 GitHub 登入或瀏覽器路徑。 |
 | 全新安裝時會先檢查成員，再展開加入成員 | — | 繁中介面的成員清單在取得狀態前顯示檢查中。所有 CLI 都缺少時，寫著**還沒有成員。**，**＋ 加入成員**自動展開，Codex 列出它還缺什麼，按它的**連接**會打開它的卡片，焦點在卡片標題。 |
+| 第一個就緒的成員成為首席成員，但絕不選低於完全存取的執行在這裡會被拒絕的成員 | OpenCode、Goose | 其他 CLI 都缺少（`missingClis`）、也沒有模型後端時，成員清單寫著**No members yet.**，首席成員的卡片隱藏。存好 OpenAI 金鑰後兩者都就緒，卡片自動出現，選的是第一個能在這裡低於完全存取執行的成員，沒有警告：macOS 上是 OpenCode，Linux 上是 Goose（OpenCode 在那裡只能用完全存取，`belowFull()`）。在 Windows 上或 Harness Relay 自己的沙箱無法使用時兩者都不是：首席成員維持沒安裝的 Claude Code，卡片也這樣說。 |
 | 找到每個 CLI，顯示版本，且已登入 | 各一，同一個測試 | 每張卡片顯示 CLI 的版本，以及**已登入**（Claude Code 附帳號），開源 agent 在假端點上則是**可使用**（Ready）；側邊欄十二個狀態點都正常（「12/12 ready」，開源 agent 的標題是「Model access set up」）；要求時顯示它們的名稱，重新載入後仍保留。 |
 | 版本太舊的 CLI 在設定與側邊欄說明，提供新版，它的回合說明需要哪個版本 | Codex | `E2E_FAKE_TOO_OLD=codex`：它的假程式說自己是 0.0.1，其他指令都會失敗，就像 Codex 0.27 在沒有終端機時那樣。它的狀態點寫著「Too old: needs an update」，**＋ 加入成員**列出它並寫著 **Needs an update**，按它的**連接**打開卡片：卡片與帳號的標籤都是**太舊**（Too old），附上 v0.0.1、需要的版本、使用者自己的那一份不會被動到，以及**安裝 Codex**（Install Codex，不按）；**登入**無法按。它的回覆錯誤說明它太舊、Harness Relay 需要哪個版本，而且除了 `--version` 之外從未啟動 Codex。 |
 | 未安裝的 CLI 在設定與側邊欄顯示未安裝 | Cursor、Antigravity | 設成未安裝（`missingClis`）：它們的狀態點與卡片顯示**未安裝**（Not installed）。成員清單顯示 Claude Code 已可用；Cursor 不在清單裡，卡片也不顯示，直到按**＋ 加入成員**（＋ Add a member）才顯示它的卡片，並列出它、它還缺什麼與**還不能用**（Not ready yet）；再按一次收起時，清單和那張卡片都消失；重新展開後，按它的**連接**（Connect）打開它的卡片。 |

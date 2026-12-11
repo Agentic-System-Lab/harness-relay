@@ -13,7 +13,7 @@
  * else (`internal`), with a model server beside it on that network (the scripted model of
  * scripts/cli-check/model.ts, in a container of the same image), and its port reached through a door
  * of its own (socat, in another). It checks, besides the above, that the container reaches nothing on
- * the internet, that it comes with the CLIs, that the lead member it adopts runs there, and that each
+ * the internet, that it comes with the CLIs, that it adopts an open agent as the lead member, which answers there read-only, and that each
  * of them answers a turn on the model server, as a member of a chat of its own. The sandbox check needs the internet, so it is left out.
  *
  * Usage (Docker Engine with Compose v2.24.4 or later; Linux, or Docker Desktop):
@@ -42,6 +42,27 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
  * holds equal): each one's program is named as the CLI is.
  */
 export const OFFLINE_CLIS = ['claude', 'codex', 'copilot', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const;
+/**
+ * Those of them that are open agents (`OPEN_PROVIDERS`, held equal by test/docker.test.ts): on the
+ * model server alone they are ready, where Claude Code, Codex and Copilot count as not signed in, so
+ * the lead member a fresh installation adopts there is one of them.
+ */
+export const OFFLINE_OPEN_CLIS = ['opencode', 'goose', 'cline', 'openhands', 'pi'] as const;
+
+/**
+ * The CLIs the offline check expects in the image: every one when it builds it (`RELAY_CLIS=all`),
+ * else those `RELAY_CLIS` names (`all`, or names apart, as scripts/docker-clis.ts reads them), else
+ * those the image has.
+ */
+export function expectedClis(build: boolean, named: string | undefined, listed: readonly string[]): string[] {
+  const words = (named ?? '')
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  if (build || words.includes('all')) return [...OFFLINE_CLIS];
+  if (words.length) return OFFLINE_CLIS.filter((c) => words.includes(c));
+  return listed.filter((c) => (OFFLINE_CLIS as readonly string[]).includes(c));
+}
 
 /** The permission each CLI's turn of the offline check runs with: read-only, so that its sandbox runs
  * in the container too, but for OpenCode, which runs on Linux only with full access (docs/open-agents.md,
@@ -60,8 +81,9 @@ export const ENDPOINT_ID = 'stand-in';
  * The Compose file the offline check adds to compose.yaml: Harness Relay on a network that reaches
  * nothing else (no port of its own), the scripted model on that network, and a door (socat) on it and
  * on another, which publishes Harness Relay's port on 127.0.0.1 as compose.yaml does. The lead
- * member's own work is off: its CLI's default model is its maker's, which no machine without internet
- * reaches.
+ * member's work in the background (chat titles, long-term memory, suggestions) is off, so that the
+ * check's chats are the only runs: before a lead member is adopted it is Claude Code on its maker's
+ * model, which no machine without internet reaches.
  */
 export function offlineCompose(port: number): string {
   const image = '${RELAY_IMAGE:-harness-relay:local}';
@@ -355,7 +377,7 @@ async function main(argv: string[]): Promise<number> {
         .split('\n')
         .map((l) => l.trim())
         .filter(Boolean);
-      const expected = build ? [...OFFLINE_CLIS] : clis.filter((c) => (OFFLINE_CLIS as readonly string[]).includes(c));
+      const expected = expectedClis(build, process.env.RELAY_CLIS, clis);
       check(
         'comes with the CLIs (RELAY_CLIS)',
         expected.length > 0 &&
@@ -394,18 +416,15 @@ async function main(argv: string[]): Promise<number> {
       }
 
       // The lead member a fresh installation adopts once a member is ready (the cards asked for, as
-      // Settings asks): one whose runs, read-only, are not refused here, so not OpenCode (Linux).
+      // Settings asks), checked once each CLI has answered below.
+      let lead: string | Error;
       try {
         await api('/api/providers?refresh=1');
-        const lead = ((await api('/api/settings')) as { lead: { provider: string } }).lead.provider;
-        check(
-          'adopts a lead member that runs here, read-only (Settings → Members → Lead member)',
-          expected.includes(lead as (typeof expected)[number]) && offlinePermission(lead) === 'read-only',
-          lead,
-        );
+        lead = ((await api('/api/settings')) as { lead: { provider: string } }).lead.provider;
       } catch (err) {
-        check('adopts a lead member that runs here, read-only (Settings → Members → Lead member)', false, (err as Error).message);
+        lead = err as Error;
       }
+      const answered = new Map<string, string>();
 
       // Each CLI in a chat of its own, all at once: one member on the endpoint's model, read-only in its
       // sandbox (OpenCode with full access, the only way it runs on Linux: offlinePermission()).
@@ -436,9 +455,11 @@ async function main(argv: string[]): Promise<number> {
               reply = lastReply(await api(`/api/conversations/${conv.id}`));
             }
             const took = `${((Date.now() - started) / 1000).toFixed(0)} s`;
+            const ok = reply?.status === 'done' && !reply.error && reply.text.includes(nonce);
+            if (ok) answered.set(cli, offlinePermission(cli));
             check(
               name,
-              reply?.status === 'done' && !reply.error && reply.text.includes(nonce),
+              ok,
               reply ? `${reply.status}, ${took}${reply.error ? `: ${reply.error.slice(0, 300)}` : ''}` : `no reply in ${took}`,
             );
           } catch (err) {
@@ -446,6 +467,20 @@ async function main(argv: string[]): Promise<number> {
           }
         }),
       );
+
+      // Adopted, so an open agent (Claude Code, the lead before one is, counts as not signed in here),
+      // one of the image's, whose turn above answered read-only, as the lead member's runs all are: so
+      // not OpenCode, which runs on Linux with full access only.
+      const leadCheck = 'adopts a lead member that answers here read-only (Settings → Members → Lead member)';
+      if (lead instanceof Error) check(leadCheck, false, lead.message);
+      else {
+        const open = (OFFLINE_OPEN_CLIS as readonly string[]).includes(lead);
+        check(
+          leadCheck,
+          open && expected.includes(lead) && answered.get(lead) === 'read-only',
+          open ? `${lead}, its turn ${answered.get(lead) ?? 'not answered'}` : `${lead}: none adopted`,
+        );
+      }
     }
 
     if (sandbox) {

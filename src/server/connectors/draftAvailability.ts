@@ -8,9 +8,9 @@ import {
   type Provider,
   type RelayToolGroup,
 } from '../../shared/types';
-import { openhandsNeedsTerminalSwitch } from '../agents/openhands';
+import { belowFullAccessRefusal } from '../agents/open';
 import { openAgents } from '../agents/index';
-import { sandboxAvailable } from '../relaySandbox';
+import { sandboxAvailable, type SandboxAvailability } from '../relaySandbox';
 import { NO_HTTP_MCP } from '../agents/acp';
 import { GATEWAY_FULL_ACCESS_ONLY, GATEWAY_OVER_HTTP } from '../gateway';
 import type { OAuthService } from '../oauth/service';
@@ -60,15 +60,14 @@ export function draftAvailability(
     const apps = requested === 'local' ? LOCAL_DRAFT_APPS : requested ? [requested] : DRAFT_APPS;
     const tools = settings.tools;
     const accounts = oauth.store.accounts().filter((a) => a.status === 'connected');
-    let sandboxReady: Promise<boolean> | undefined;
+    let sandboxReady: Promise<SandboxAvailability> | undefined;
+    const sandboxOnce = () => (sandboxReady ??= sandbox());
     const canRun = async (p: Provider) => {
       const configured = await accountsFor(p);
       if (!configured.length) return false;
       if (permission !== 'full' && isOpenProvider(p)) {
-        if (platform === 'win32' || openAgents[p].process.sandboxUnsupported?.(platform)) return false;
-        if (p === 'openhands' && openhandsNeedsTerminalSwitch(platform) && !settings.sandboxTerminal(p)) return false;
-        sandboxReady ??= sandbox().then((s) => s.ok);
-        if (!(await sandboxReady)) return false;
+        const here = { platform, sandboxTerminal: settings.sandboxTerminal(p), sandboxAvailable: sandboxOnce };
+        if (await belowFullAccessRefusal(openAgents[p].process, here)) return false;
       }
       return configured.some((a) => {
         const signedIn = a.auth.loggedIn === true || a.usingStoredApiKey;

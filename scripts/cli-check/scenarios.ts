@@ -952,8 +952,10 @@ export async function runScenarios(
 
   try {
     // A CLI Harness Relay runs only with full access on this system (OpenCode on Linux: its adapter's
-    // `sandboxUnsupported`): its scenarios run with full access, and those below it say nothing.
-    const fullOnly = isOpenProvider(p) ? openAgents[p].process.sandboxUnsupported?.(process.platform) : undefined;
+    // `sandboxUnsupported`; OpenHands has its terminal switch on here): its scenarios run with full
+    // access, and those below it say nothing.
+    const set = { sandboxTerminal: settings.sandboxTerminal(p) };
+    const fullOnly = isOpenProvider(p) ? openAgents[p].process.sandboxUnsupported?.(process.platform, set) : undefined;
     if (fullOnly) console.log(`  ! ${fullOnly.split(':')[0]}: its scenarios run with full access, and those below it are not run`);
     for (const sc of SCENARIOS) {
       if (!want(sc.name)) continue;

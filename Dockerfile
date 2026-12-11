@@ -32,8 +32,9 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 # None unless RELAY_CLIS names some: claude, codex, copilot, opencode, goose, cline, openhands, pi, or
 # all. Each installed as Settings installs it (scripts/docker-clis.ts), at the version Harness Relay was
 # checked with, into /opt/relay-clis/<cli>, with its program linked in /opt/relay-clis/bin, on the
-# PATH. They stay as the image has them, read-only for the user it runs as: a newer one comes with an
-# image built again. Python's compiled files are written now, as they cannot be at run time.
+# PATH. They stay as the image has them, read-only for the user it runs as (uv's lock files, which it
+# makes writable by all, too): a newer one comes with an image built again. Python's compiled files are
+# written now, as they cannot be at run time.
 FROM node:${NODE_VERSION}-bookworm AS clis
 ARG RELAY_CLIS=""
 ENV UV_COMPILE_BYTECODE=1
@@ -43,7 +44,8 @@ COPY --from=packages /app/node_modules ./node_modules
 COPY src ./src
 COPY scripts/docker-clis.ts ./scripts/
 RUN mkdir -p /opt/relay-clis/bin \
-  && if [ -n "$RELAY_CLIS" ]; then node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi
+  && if [ -n "$RELAY_CLIS" ]; then node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi \
+  && chmod -R go-w /opt/relay-clis
 
 # --- What runs ---------------------------------------------------------------------------------------
 # Debian's full Node image, as the dev container's: git, curl, Python and a compiler for the agents'

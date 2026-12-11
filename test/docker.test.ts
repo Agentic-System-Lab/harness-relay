@@ -1,5 +1,16 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { builtinModules } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -17,18 +28,20 @@ import {
   MODEL_ID,
   MODEL_PORT,
   OFFLINE_CLIS,
+  OFFLINE_OPEN_CLIS,
   containerIds,
   cookieOf,
+  expectedClis,
   lastReply,
   offlineCompose,
   offlinePermission,
   sandboxSummary,
   signInFrom,
 } from '../scripts/docker-check';
-import { IMAGE_CLIS, parseClis, refusal } from '../scripts/docker-clis';
+import { IMAGE_CLIS, installClis, parseClis, refusal, type ImageInstaller } from '../scripts/docker-clis';
 import { CLI_RECIPES, installedProgram } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { ENDPOINT_ID_RE, OPEN_PROVIDERS, PROVIDERS, isEndpointCli } from '../src/shared/types';
+import { ENDPOINT_ID_RE, OPEN_PROVIDERS, PROVIDERS, isEndpointCli, type Provider } from '../src/shared/types';
 import { DEFAULT_PORT } from '../src/server/ports';
 import { hostTmpRefusal } from '../src/server/relaySandbox';
 import { loginLines, signInLink } from '../src/server/signin';
@@ -318,6 +331,8 @@ describe('Dockerfile', () => {
     expect(install).toContain('mkdir -p /opt/relay-clis/bin');
     // Only when it names some: the image people build by default installs none.
     expect(install).toContain('if [ -n "$RELAY_CLIS" ]; then node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi');
+    // Nothing in it the user it runs as may write, uv's lock files included.
+    expect(install).toMatch(/&& chmod -R go-w \/opt\/relay-clis$/);
     // On the PATH, after the home volume's folders: a CLI you install in the container's shell comes first.
     const path = imageEnv.PATH!.split(':');
     expect(path.indexOf('/opt/relay-clis/bin')).toBeGreaterThan(path.indexOf('/home/node/.npm-global/bin'));
@@ -571,6 +586,61 @@ describe('scripts/docker-clis.ts', () => {
     for (const p of ['grok', 'cursor', 'antigravity', 'muse']) expect(refusal(p)).toMatch(/Install it from its card in Settings/);
     expect(refusal('nope')).toBe(`nope is not a CLI the image can come with: ${IMAGE_CLIS.join(', ')}, or all.`);
   });
+
+  // Links to the programs, made as the build makes them (not on Windows, where a link needs rights).
+  it.skipIf(process.platform === 'win32')(
+    'links each program it installed, all at once; one refused at once or failing leaves the others, and fails the build',
+    async () => {
+      const folder = mkdtempSync(join(tmpdir(), 'relay-clis-'));
+      try {
+        type Job = { state: 'running' | 'success' | 'failed'; error?: string; log?: string };
+        const jobs = new Map<Provider, Job>();
+        const versions: Partial<Record<Provider, string>> = { goose: CHECKED_VERSIONS.goose, pi: '0.0.1' };
+        const fake = (changed: (p: Provider) => void): ImageInstaller =>
+          ({
+            folder: (p: Provider) => join(folder, p),
+            view: (p: Provider) => ({ job: jobs.get(p), installed: versions[p] ? { version: versions[p] } : undefined }),
+            install: (p: Provider) => {
+              // Refused before anything starts, as Settings' installer refuses a copy there already.
+              if (p === 'codex') throw new Error('Codex is installed already');
+              const job: Job = { state: 'running' };
+              jobs.set(p, job);
+              // Ends later, as a download does: Cline fails, the others are installed.
+              setTimeout(() => {
+                Object.assign(job, p === 'cline' ? { state: 'failed', error: 'npm failed', log: 'npm ERR!' } : { state: 'success' });
+                changed(p);
+              }, 10);
+              return {};
+            },
+          }) as unknown as ImageInstaller;
+        const said: string[] = [];
+        const say = {
+          log: (s: string) => said.push(s),
+          warn: (s: string) => said.push(`warn ${s}`),
+          error: (s: string) => said.push(`error ${s}`),
+        };
+        expect(await installClis(folder, ['codex', 'goose', 'cline', 'pi'], fake, say)).toBe(1);
+        // Each program linked into bin, where the image's PATH finds it.
+        expect(readdirSync(join(folder, 'bin')).sort()).toEqual(['goose', 'pi']);
+        for (const p of ['goose', 'pi'] as const)
+          expect(resolve(join(folder, 'bin'), readlinkSync(join(folder, 'bin', p)))).toBe(
+            installedProgram(CLI_RECIPES[p], join(folder, p), 'linux'),
+          );
+        expect(said).toContain(`error [clis] Codex was not installed: Codex is installed already\n`);
+        expect(said).toContain('error [clis] Cline was not installed: npm failed\nnpm ERR!');
+        // A version other than the one checked only warns.
+        expect(said).toContain(`warn [clis] Pi says it is 0.0.1, not ${CHECKED_VERSIONS.pi}`);
+        expect(said.some((s) => s.startsWith('warn [clis] Goose'))).toBe(false);
+        // Every one installed: 0.
+        jobs.clear();
+        rmSync(join(folder, 'bin'), { recursive: true });
+        versions.pi = CHECKED_VERSIONS.pi;
+        expect(await installClis(folder, ['goose', 'pi'], fake, say)).toBe(0);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("scripts/docker-check.ts's offline check", () => {
@@ -612,11 +682,23 @@ describe("scripts/docker-check.ts's offline check", () => {
   it('runs each turn read-only, in its sandbox, but where an open agent runs on Linux only with full access', () => {
     const linuxOnlyFull = new Set<string>(
       [opencodeAgent, gooseAgent, clineAgent, openhandsAgent, piAgent]
-        .filter((a) => a.process.sandboxUnsupported?.('linux'))
+        .filter((a) => a.process.sandboxUnsupported?.('linux', {}))
         .map((a) => a.provider),
     );
     expect([...linuxOnlyFull]).toEqual(['opencode']);
     for (const cli of OFFLINE_CLIS) expect(offlinePermission(cli)).toBe(linuxOnlyFull.has(cli) ? 'full' : 'read-only');
+  });
+
+  it('expects every CLI when it builds the image, else those RELAY_CLIS names, else those the image has', () => {
+    expect(expectedClis(true, '', [])).toEqual([...OFFLINE_CLIS]);
+    expect(expectedClis(false, 'all', ['goose'])).toEqual([...OFFLINE_CLIS]);
+    // A CLI missing from the image is then noticed.
+    expect(expectedClis(false, 'pi, Goose', ['goose'])).toEqual(['goose', 'pi']);
+    expect(expectedClis(false, undefined, ['pi', 'goose', 'other'])).toEqual(['pi', 'goose']);
+  });
+
+  it('takes the lead member it adopts for one of the open agents among them', () => {
+    expect([...OFFLINE_OPEN_CLIS]).toEqual(OFFLINE_CLIS.filter((c) => (OPEN_PROVIDERS as readonly string[]).includes(c)));
   });
 
   it("reads a chat's last reply by a member: its text, how it ended and its error", () => {
@@ -658,6 +740,9 @@ describe('the Docker workflow', () => {
       'scripts/cli-check/model.ts',
       'src/server/cliInstall.ts',
       'src/shared/cliVersions.ts',
+      // The lead member it adopts there, and how an open agent's run is refused below full access.
+      'src/server/providers.ts',
+      'src/server/agents/open.ts',
     ])
       expect(paths).toContain(path);
     expect(workflow).toContain('RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build');

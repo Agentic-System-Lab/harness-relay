@@ -1547,6 +1547,9 @@ export const openhandsAcp: AcpAgentSpec = {
   // started in the run's temp folder, it finds none. The session's folder is still the project
   // (`session/new`'s `cwd`, `OPENHANDS_WORK_DIR`), where its tools and terminal work.
   processCwd: (ctx) => ctx.tmpDir,
+  // Its terminal needs the user's switch on macOS (`openhandsNeedsTerminalSwitch`): refused before anything starts without it.
+  sandboxUnsupported: (platform, set) =>
+    openhandsNeedsTerminalSwitch(platform) && !set.sandboxTerminal ? t().openhandsNoTerminal : undefined,
   // Python's httpx (under LiteLLM) and git read srt's HTTP(S)_PROXY as they are.
   proxyEnv: {},
   emptyEnv: OPENHANDS_EMPTY_ENV,

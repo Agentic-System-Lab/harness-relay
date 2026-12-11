@@ -61,6 +61,72 @@ async function versionOf(bin: string, signal: AbortSignal): Promise<string | und
   return parseVersion(r.stdout || r.stderr);
 }
 
+/** What `installClis()` needs of Settings' installer (`CliInstaller`; a stand-in in tests). */
+export type ImageInstaller = Pick<CliInstaller, 'install' | 'view' | 'folder'>;
+
+/**
+ * Installs `clis` into `folder`, all at once, with the installer `make` gives (told through `changed`
+ * when each install has ended), and links each program into `<folder>/bin`; says how each went, and
+ * where a long one is now and then. 0 when every one was installed, else 1: one refused before it
+ * starts or failing leaves the others to finish. A version other than the one checked only warns.
+ */
+export async function installClis(
+  folder: string,
+  clis: readonly Provider[],
+  make: (changed: (p: Provider) => void) => ImageInstaller,
+  say: Pick<Console, 'log' | 'warn' | 'error'> = console,
+): Promise<number> {
+  const bin = join(folder, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const ended = new Map<Provider, () => void>();
+  const installer = make((p) => ended.get(p)?.());
+  let failed = 0;
+  // A long install (OpenHands' Python and packages) says where it is now and then, as Settings' card does.
+  const pending = new Set(clis);
+  const progress = setInterval(() => {
+    for (const p of pending) {
+      const last = (installer.view(p).job?.log ?? '').trim().split('\n').at(-1)?.slice(0, 200);
+      say.log(`[clis] ${PROVIDER_LABEL[p]}: still installing${last ? `: ${last}` : ''}`);
+    }
+  }, 30_000);
+  try {
+    await Promise.all(
+      clis.map(async (p) => {
+        const done = new Promise<void>((resolve) => ended.set(p, resolve));
+        say.log(`[clis] ${PROVIDER_LABEL[p]} ${CHECKED_VERSIONS[p]}: installing into ${installer.folder(p)}`);
+        let refusedNow: string | undefined;
+        try {
+          installer.install(p);
+        } catch (err) {
+          // Refused before anything started (a copy there already, a tool it needs missing): the others go on.
+          refusedNow = (err as Error).message;
+        }
+        // Nothing started, so nothing ends: no waiting for it.
+        if (refusedNow !== undefined || installer.view(p).job?.state !== 'running') ended.get(p)?.();
+        await done;
+        pending.delete(p);
+        const job = installer.view(p).job;
+        if (refusedNow !== undefined || job?.state !== 'success') {
+          failed++;
+          say.error(`[clis] ${PROVIDER_LABEL[p]} was not installed: ${refusedNow ?? job?.error ?? 'no install ran'}\n${job?.log ?? ''}`);
+          return;
+        }
+        const program = installedProgram(CLI_RECIPES[p], installer.folder(p), 'linux');
+        const link = join(bin, basename(program));
+        rmSync(link, { force: true });
+        symlinkSync(program, link);
+        const version = installer.view(p).installed?.version;
+        say.log(`[clis] ${PROVIDER_LABEL[p]}: ${link} -> ${program}, version ${version ?? '(not said)'}`);
+        if (version !== CHECKED_VERSIONS[p])
+          say.warn(`[clis] ${PROVIDER_LABEL[p]} says it is ${version ?? 'no version'}, not ${CHECKED_VERSIONS[p]}`);
+      }),
+    );
+  } finally {
+    clearInterval(progress);
+  }
+  return failed ? 1 : 0;
+}
+
 async function main(): Promise<number> {
   const [folder, ...words] = process.argv.slice(2);
   if (!folder) {
@@ -72,50 +138,13 @@ async function main(): Promise<number> {
     for (const word of refused) console.error(refusal(word));
     return 2;
   }
-  const bin = join(folder, 'bin');
-  mkdirSync(bin, { recursive: true });
   // Settings' installer, its executable path setting the only part of Settings it would change: none here.
   const settings = { customBin: () => '', update: () => undefined, env: () => process.env } as unknown as SettingsStore;
-  const ended = new Map<Provider, () => void>();
-  const installer = new CliInstaller(
-    settings,
-    { changed: (p) => ended.get(p)?.() },
-    { dir: folder, version: (_p, b, signal) => versionOf(b, signal) },
+  return installClis(
+    folder,
+    clis,
+    (changed) => new CliInstaller(settings, { changed }, { dir: folder, version: (_p, b, signal) => versionOf(b, signal) }),
   );
-  let failed = 0;
-  // A long install (OpenHands' Python and packages) says where it is now and then, as Settings' card does.
-  const pending = new Set(clis);
-  const progress = setInterval(() => {
-    for (const p of pending) {
-      const last = (installer.view(p).job?.log ?? '').trim().split('\n').at(-1)?.slice(0, 200);
-      console.log(`[clis] ${PROVIDER_LABEL[p]}: still installing${last ? `: ${last}` : ''}`);
-    }
-  }, 30_000);
-  await Promise.all(
-    clis.map(async (p) => {
-      const done = new Promise<void>((resolve) => ended.set(p, resolve));
-      console.log(`[clis] ${PROVIDER_LABEL[p]} ${CHECKED_VERSIONS[p]}: installing into ${installer.folder(p)}`);
-      installer.install(p);
-      await done;
-      pending.delete(p);
-      const job = installer.view(p).job;
-      if (job?.state !== 'success') {
-        failed++;
-        console.error(`[clis] ${PROVIDER_LABEL[p]} was not installed: ${job?.error ?? 'no install ran'}\n${job?.log ?? ''}`);
-        return;
-      }
-      const program = installedProgram(CLI_RECIPES[p], installer.folder(p), 'linux');
-      const link = join(bin, basename(program));
-      rmSync(link, { force: true });
-      symlinkSync(program, link);
-      const version = installer.view(p).installed?.version;
-      console.log(`[clis] ${PROVIDER_LABEL[p]}: ${link} -> ${program}, version ${version ?? '(not said)'}`);
-      if (version !== CHECKED_VERSIONS[p])
-        console.warn(`[clis] ${PROVIDER_LABEL[p]} says it is ${version ?? 'no version'}, not ${CHECKED_VERSIONS[p]}`);
-    }),
-  );
-  clearInterval(progress);
-  return failed ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main();

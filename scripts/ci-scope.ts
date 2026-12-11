@@ -128,6 +128,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.dockerignore',
     'docker/**',
     'scripts/docker-check.ts',
+    'scripts/docker-clis.ts',
     '.github/workflows/docker.yml',
     'e2e/specs/**',
     'e2e/live/**',

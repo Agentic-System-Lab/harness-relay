@@ -451,7 +451,6 @@ function split(text: string): string[] {
 
 // ---------------------------------------------------------------------------
 
-/** Starts the scripted model on 127.0.0.1 (a free port). */
 /**
  * Starts the scripted model, on 127.0.0.1 and a port of its own unless told otherwise: another address
  * serves it to other machines' CLIs (scripts/docker-check.ts's offline check runs it in a container

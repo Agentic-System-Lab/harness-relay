@@ -319,4 +319,6 @@ docker compose start
 
 在 GitHub 的 Ubuntu 26.04 runner 上（x86_64，2026 年 11 月 29 日的映像檔），[Docker workflow](../.github/workflows/docker.yml) 每次改到映像檔的組成都會建置映像檔並執行同樣的檢查。在那裡，`kernel.apparmor_restrict_unprivileged_userns` 是 `1`，Ubuntu 自己給 `/usr/bin/bwrap` 的設定檔也有載入：用 `apparmor=unconfined` 時沙箱起不來（*Failed RTM_NEWADDR*）；用 `RELAY_APPARMOR=harness-relay` 時起得來，AppArmor 像重新開機那樣重新載入設定檔之後也一樣，`docker-check.ts` 的 17 項全部通過，其中沙箱檢查的 80 項也全過（agent 的記憶體在那裡被 Yama 拒絕）。在映像檔把 bubblewrap 放到 `/usr/local/bin` 之前，那裡的沙箱不論用容器的設定檔或解除限制都起不來（*nested userns is capability-restricted*），只有換掉 Ubuntu 的設定檔才行。
 
-沒有試過：在 Docker Desktop 與 arm64 上不帶 `RELAY_CLIS` 的映像檔、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令），以及在那裡登入每個 CLI。給沒有網際網路的機器用的映像檔還沒在 Linux 本身上試過：Docker workflow 的第二個 job 會在每次改動時在那裡檢查它。
+給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日在同一個 runner 上：workflow 的第二個 job 用 `RELAY_CLIS=all` 建置它，八個 CLI 在建置中約花 45 秒，`docker-check.ts --offline` 在那裡的 29 項全部通過（用 `RELAY_APPARMOR=harness-relay`），自動選 Goose 當首席成員。這個 job 在同樣的改動、每次推送到 `main` 與手動時執行。
+
+沒有試過：在 Docker Desktop 與 arm64 上不帶 `RELAY_CLIS` 的映像檔、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令）、在那裡登入每個 CLI，以及給沒有網際網路的機器用的映像檔在 arm64 的 Linux 上。

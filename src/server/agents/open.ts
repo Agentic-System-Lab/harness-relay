@@ -24,6 +24,7 @@ import {
   sandboxCommand,
   type RelaySandboxRunDirs,
   type RelaySandboxSpec,
+  type SandboxAvailability,
 } from '../relaySandbox';
 import { DATA_DIR, OPEN_AGENT_HOME_ENV, OPEN_AGENT_ROOTS_ENV } from '../settings';
 import { AgentRunError, stateKeys, type AgentRunner, type McpServerSpec, type RunOptions, type RunResult } from './types';
@@ -153,10 +154,11 @@ export interface OpenAgentProcess {
   /** Writes the CLI's config in its home before the process starts: provider, model, permissions, briefing… */
   prepare?(ctx: OpenRunContext): void | Promise<void>;
   /**
-   * Why the CLI cannot run in the relay sandbox on this platform, in the user's language, or undefined
-   * when it can: such a run is refused before anything starts (OpenCode on Linux).
+   * Why the CLI cannot run in the relay sandbox here, in the user's language, or undefined when it can:
+   * on this platform (OpenCode on Linux), or as the user set it up (OpenHands on macOS without its
+   * terminal switch, `sandboxTerminal`). Such a run is refused before anything starts.
    */
-  sandboxUnsupported?(platform: NodeJS.Platform): string | undefined;
+  sandboxUnsupported?(platform: NodeJS.Platform, set: { sandboxTerminal?: boolean }): string | undefined;
   /**
    * What the CLI needs from the relay sandbox beyond the defaults, each a narrow opt-in that
    * docs/sandboxing.md describes ("Harness Relay's own sandbox"): its own loopback ports, a
@@ -458,17 +460,37 @@ export interface OpenProcess {
 }
 
 /**
- * Why an open agent cannot run below full access on `platform`, in the user's language, or undefined
- * when it can: on native Windows none can (the relay sandbox is not ready there), and an agent's own
- * `sandboxUnsupported` (OpenCode on Linux). Such a run is refused before anything starts; the lead
- * member, whose runs are read-only, is never adopted on one (`SettingsStore.adoptFirstLead()`).
+ * Why an open agent cannot run below full access on `platform` as the user set it up, in the user's
+ * language, or undefined when it can: on native Windows none can (the relay sandbox is not ready there),
+ * and an agent's own `sandboxUnsupported` (OpenCode on Linux, OpenHands on macOS without its terminal
+ * switch). `belowFullAccessRefusal()` adds whether the relay sandbox starts on this computer.
  */
 export function sandboxRefusal(
   agent: Pick<OpenAgentProcess, 'provider' | 'sandboxUnsupported'>,
   platform: NodeJS.Platform,
+  set: { sandboxTerminal?: boolean },
 ): string | undefined {
   if (platform === 'win32') return t().openNoWindowsSandbox(PROVIDER_LABEL[agent.provider]);
-  return agent.sandboxUnsupported?.(platform);
+  return agent.sandboxUnsupported?.(platform, set);
+}
+
+/**
+ * Why an open agent's run below full access is refused here before anything starts, in the user's
+ * language, or undefined when it starts: `sandboxRefusal()`, then whether the relay sandbox starts on
+ * this computer (`sandboxAvailable()`, whose answer is kept a while). The one test for it:
+ * `startOpenProcess()` refuses the run on it, the lead member, whose runs are all read-only, is never
+ * adopted on such an agent (`ProviderService.statusAll()`), and a draft app is not offered on one
+ * (`draftAvailability()`).
+ */
+export async function belowFullAccessRefusal(
+  agent: Pick<OpenAgentProcess, 'provider' | 'sandboxUnsupported'>,
+  here: { platform: NodeJS.Platform; sandboxTerminal?: boolean; sandboxAvailable: () => Promise<SandboxAvailability> },
+): Promise<string | undefined> {
+  const refused = sandboxRefusal(agent, here.platform, { sandboxTerminal: here.sandboxTerminal });
+  if (refused) return refused;
+  const available = await here.sandboxAvailable();
+  // The reason already says what failed and how to fix it, in the user's language: passed on as it is.
+  return available.ok ? undefined : available.reason;
 }
 
 /**
@@ -494,11 +516,12 @@ export async function startOpenProcess(
   const sandboxed = o.permission !== 'full';
   let protectedPaths: string[] = [];
   if (sandboxed) {
-    const refused = sandboxRefusal(agent, deps.platform);
+    const refused = await belowFullAccessRefusal(agent, {
+      platform: deps.platform,
+      sandboxTerminal: o.sandboxTerminal,
+      sandboxAvailable: () => deps.sandboxAvailable(),
+    });
     if (refused) throw new AgentRunError(refused);
-    const available = await deps.sandboxAvailable();
-    // The reason already says what failed and how to fix it, in the user's language: passed on as it is.
-    if (!available.ok) throw new AgentRunError(available.reason);
     // Harness Relay's own sandbox takes every one as a name, `[` and `*` included (`relaySandboxConfig()`).
     protectedPaths = o.protectedPaths ?? protectedReads();
   }
