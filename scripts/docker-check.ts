@@ -9,7 +9,10 @@
  * (.github/workflows/docker.yml) runs it.
  *
  * With --offline, the image that comes with the agent CLIs (RELAY_CLIS=all; docs/docker.md, "Without
- * internet"), run as a machine without internet runs it: on a network of its own that reaches nothing
+ * internet"), built as people build it there: on Harness Relay's image as Docker Hub has it (the
+ * Dockerfile's `relay` stage, built first as scripts/docker-publish.ts builds it for Docker Hub, with
+ * Node's own ids), named as RELAY_BASE, with every CLI and the given ids added by the last stage. Run as
+ * a machine without internet runs it: on a network of its own that reaches nothing
  * else (`internal`), with a model server beside it on that network (the scripted model of
  * scripts/cli-check/model.ts, in a container of the same image), and its port reached through a door
  * of its own (socat, in another). It checks, besides the above, that the container reaches nothing on
@@ -240,6 +243,8 @@ async function main(argv: string[]): Promise<number> {
   const emptyEnv = join(workspace, '..', `${project}.env`);
   writeFileSync(emptyEnv, '');
   const image = process.env.RELAY_IMAGE?.trim() || 'harness-relay:check';
+  // The image Docker Hub has, which the offline image is built on, as RELAY_BASE.
+  const base = `${image.replace(/:[\w][\w.-]*$/, '')}:published`;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     RELAY_IMAGE: image,
@@ -248,8 +253,10 @@ async function main(argv: string[]): Promise<number> {
     RELAY_UID: String(ids.uid),
     RELAY_GID: String(ids.gid),
     RELAY_ALLOWED_HOSTS: '',
-    // The CLIs the image comes with: none, or for the offline check every one it can.
+    // The CLIs the image comes with: none, or for the offline check every one it can, on the image
+    // Docker Hub has; else built from this checkout.
     RELAY_CLIS: offline ? 'all' : '',
+    RELAY_BASE: offline ? base : '',
   };
   const override = join(workspace, '..', `${project}.offline.yaml`);
   if (offline) writeFileSync(override, offlineCompose(port));
@@ -284,6 +291,11 @@ async function main(argv: string[]): Promise<number> {
     `Project ${project}, image ${image}, port ${port}, workspace ${workspace}, user ${ids.uid}:${ids.gid}${offline ? ', without internet' : ''}`,
   );
   try {
+    if (build && offline) {
+      const b = run(process.execPath, [join(root, 'scripts', 'docker-publish.ts'), 'build', '--load', base], 1_800_000);
+      if (!check("the image Docker Hub has builds (the Dockerfile's relay stage)", b.status === 0, b.status === 0 ? base : tail(b)))
+        return 1;
+    }
     if (build) {
       const b = compose(['build'], 1_800_000, ['--progress', 'plain']);
       if (!check('the image builds', b.status === 0, b.status === 0 ? image : tail(b))) return 1;

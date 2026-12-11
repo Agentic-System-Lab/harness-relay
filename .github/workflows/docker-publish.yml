@@ -1,0 +1,183 @@
+name: Docker Hub
+
+# Harness Relay's image on Docker Hub (docs/docker.md, "The image on Docker Hub"): the Dockerfile's
+# `relay` stage, with no agent CLI, for linux/amd64 and linux/arm64, each built on a runner of its own
+# processor (never emulated), started and checked there, and pushed by its digest with its provenance
+# and SBOM; then published as one image under the release's version, and `latest` while the release is
+# GitHub's newest (scripts/docker-publish.ts). The Release workflow calls it once a release is out,
+# never for a release candidate. Run it by hand (Actions → Docker Hub → Run workflow, from main) for a
+# release that is out: when its publishing failed, or the secrets were not set yet; publishing an older
+# release again never moves `latest` back.
+#
+# The repository is the DOCKERHUB_IMAGE variable, else agenticsystemlab/harness-relay. The secrets:
+# DOCKERHUB_USERNAME, the Docker Hub account or organization that may push there, and DOCKERHUB_TOKEN,
+# its access token with read and write access to it (docs/developer-guide.md, "Releasing"). They are
+# named only by the steps that sign in, after the image is built and checked: npm's packages run only in
+# the build's own containers, which get neither the runner's environment nor Docker's sign-in.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release's version (its tag)
+        required: true
+        type: string
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'The release to publish, as its version (2026-12-11, 2026-12-11.1): a release that is out, never a release candidate'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  DOCKER_IMAGE: ${{ vars.DOCKERHUB_IMAGE || 'agenticsystemlab/harness-relay' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # First, so that a version that cannot be published, or missing secrets, stop it before a build. The
+  # version reaches the script through the environment, never inside the command line itself.
+  plan:
+    name: Check the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Check the release and the image's tags
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          SECRETS_SET: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+        run: |
+          if [ "$SECRETS_SET" != true ]; then
+            echo "::error::DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are not both set as the repository's secrets: nothing was published. Set them (docs/developer-guide.md, \"Releasing\"), then run this workflow by hand with the version $VERSION."
+            exit 1
+          fi
+          node scripts/docker-publish.ts plan "$VERSION"
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            file: linux-amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            file: linux-arm64
+    env:
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      # The release's own commit, whichever ref the workflow runs from.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # BuildKit in a container: what pushes an image by its digest with its attestations.
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the image
+        run: node scripts/docker-publish.ts build --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --load harness-relay:publish
+
+      - name: Start it and check it
+        run: node scripts/docker-publish.ts smoke harness-relay:publish
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # The same build, from the builder's cache, pushed by its digest: no tag yet, so that nothing is
+      # published until both platforms are there.
+      - name: Push it by its digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          node scripts/docker-publish.ts build --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --push --digest-file "$RUNNER_TEMP/digests/${{ matrix.file }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docker-digest-${{ matrix.file }}
+          path: ${{ runner.temp }}/digests/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish ${{ inputs.version }}
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One at a time, the Release workflow's and runs by hand alike: each asks which release is the newest
+    # just before it sets `latest`.
+    concurrency:
+      group: docker-hub-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: docker-digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+
+      # Asked again now, so that `latest` follows the newest release as it is when the tags are set.
+      - name: Check the release and the image's tags again
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: node scripts/docker-publish.ts plan "$VERSION"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Publish the image under its tags
+        env:
+          VERSION: ${{ inputs.version }}
+          TAGS: ${{ steps.plan.outputs.tags }}
+        run: |
+          node scripts/docker-publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/*
+          {
+            echo "Published on Docker Hub: \`${TAGS// /\`, \`}\` (linux/amd64, linux/arm64)."
+          } >> "$GITHUB_STEP_SUMMARY"

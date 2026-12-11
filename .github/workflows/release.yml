@@ -14,7 +14,9 @@ name: Release
 # version's check, scripts/release.ts). Its notes list every commit that came into main since the
 # version before (scripts/release.ts notes), pushed to main or merged from a pull request. When the
 # website has a download mirror (MIRROR in site/assets/downloads.js), a release's installers go there
-# too before it is published, with the MIRROR_ACCESS_KEY_ID and MIRROR_SECRET_ACCESS_KEY secrets.
+# too before it is published, with the MIRROR_ACCESS_KEY_ID and MIRROR_SECRET_ACCESS_KEY secrets. Once a
+# release (never a release candidate) is out, its Docker image goes to Docker Hub (docker-publish.yml),
+# with the DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets.
 on:
   workflow_dispatch:
     inputs:
@@ -740,3 +742,19 @@ jobs:
             echo "Removing $tag from the download mirror."
             aws s3 rm "s3://$MIRROR_BUCKET/$tag/" --recursive --endpoint-url "$MIRROR_ENDPOINT" --only-show-errors || echo "::warning::Could not remove $tag from the download mirror."
           done
+
+  # Harness Relay's image on Docker Hub (docker-publish.yml), for a release only, once it is out:
+  # tagged with its version, and `latest`. Only the two Docker Hub secrets are passed on, never the
+  # others. Its failure leaves the release out as it is: run the Docker Hub workflow by hand for it then.
+  docker:
+    name: Docker Hub
+    needs: [version, release]
+    if: needs.version.outputs.prerelease == 'false' && needs.release.result == 'success'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/docker-publish.yml
+    with:
+      version: ${{ needs.version.outputs.tag }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

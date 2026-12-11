@@ -4,11 +4,17 @@
 #   docker compose logs relay           # the sign-in link
 #   docker compose exec relay npm run --silent login   # another one, later
 #
+# It builds the image from this checkout, or, with RELAY_BASE, on Harness Relay's image from Docker Hub
+# (agenticsystemlab/harness-relay), which only the Dockerfile's last stage is built on.
+#
 # Settings you may change go in a `.env` file beside this one (Compose reads it by itself), or in
 # `compose.override.yaml`, which Compose adds to this file; both are ignored by git, so a `git pull`
 # keeps them:
 #   RELAY_PORT           the port, on 127.0.0.1 of this machine and in the container (8787)
 #   RELAY_WORKSPACE      the folder of this machine the agents work in, at /workspace (./workspace)
+#   RELAY_BASE           the image to build on: Docker Hub's agenticsystemlab/harness-relay:<version>
+#                        (the release this checkout is), instead of building it from this checkout
+#                        (docs/docker.md, "The image on Docker Hub"); rebuild with --build
 #   RELAY_UID, RELAY_GID the user the container runs as (1000): your own (`id -u`, `id -g`) on Linux,
 #                        so that the files agents make in the workspace are yours; rebuild with --build
 #   RELAY_ALLOWED_HOSTS  other names the server answers to, comma-separated: a tailnet name, or the
@@ -28,6 +34,7 @@ services:
     build:
       context: .
       args:
+        RELAY_BASE: ${RELAY_BASE:-relay}
         RELAY_UID: ${RELAY_UID:-1000}
         RELAY_GID: ${RELAY_GID:-1000}
         RELAY_APT_PACKAGES: ${RELAY_APT_PACKAGES:-}

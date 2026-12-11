@@ -2,7 +2,7 @@
 
 # Run it with Docker
 
-Harness Relay's server and its built UI in a container, on your own computer or on a cloud machine of yours, started with Docker Compose. The agents, your projects and the CLIs' sign-ins stay on that machine, in Docker volumes and a folder you choose. This is not the [desktop app](user-guide.md#desktop-app): there is no window, tray menu or self-update; you open the chat in your browser, as with `npm start`, and update it by rebuilding the image. [What works differently](#what-works-differently) lists the rest.
+Harness Relay's server and its built UI in a container, on your own computer or on a cloud machine of yours, started with Docker Compose. The agents, your projects and the CLIs' sign-ins stay on that machine, in Docker volumes and a folder you choose. This is not the [desktop app](user-guide.md#desktop-app): there is no window, tray menu or self-update; you open the chat in your browser, as with `npm start`, and update it by building the image again, or by taking the release's newer one from [Docker Hub](#the-image-on-docker-hub). [What works differently](#what-works-differently) lists the rest.
 
 ```mermaid
 flowchart LR
@@ -18,6 +18,7 @@ flowchart LR
 
 - [What you need](#what-you-need)
 - [Start it](#start-it)
+- [The image on Docker Hub](#the-image-on-docker-hub)
 - [Add members](#add-members)
 - [Your projects](#your-projects)
 - [Settings](#settings)
@@ -32,8 +33,8 @@ flowchart LR
 
 ## What you need
 
-- **Docker Engine with Compose v2** (`docker compose`) on Linux. It was tried on x86_64. The image for a machine without internet was also tried on Docker Desktop on macOS (arm64); the image without the agent CLIs was not tried on arm64 or on Docker Desktop, which runs the same Linux containers and should work the same way, nor on Docker Desktop for Windows.
-- **Git**, to get the repository: the image is built from it on your machine (`compose.yaml` and `Dockerfile` at its root).
+- **Docker Engine with Compose v2** (`docker compose`) on Linux, x86_64 or arm64: the [Docker workflow](../.github/workflows/docker.yml) checks the image on both. It also runs on Docker Desktop on macOS (tried on arm64); not tried on Docker Desktop for Windows.
+- **Git**, to get the repository: the image is built from it on your machine, or on [Docker Hub's image](#the-image-on-docker-hub) (`compose.yaml` and `Dockerfile` at its root).
 - **About 3 GB of disk** for the image (Debian's full Node.js 24 image, with Git, Python and a compiler for the agents' commands), and room for the CLIs you install and your projects.
 
 ## Start it
@@ -57,6 +58,7 @@ docker compose logs relay
   The default is 1000, the first user on most Linux systems. Root (0) is refused. On macOS and Windows, Docker Desktop gives the files to you whatever the ids.
 - **`mkdir -p workspace` first.** A folder Docker makes for a bind mount belongs to root, and the container's user could not write there. The container says so in its log when that happens.
 - **The first build takes a few minutes** (it installs Harness Relay's packages and builds the UI); later builds reuse what did not change.
+- **Or skip that build**: put `RELAY_BASE=agenticsystemlab/harness-relay:latest` in `.env` too. `docker compose up -d --build` then takes Harness Relay's image from Docker Hub, which the release built and checked, and builds only what is yours on it (your ids), in seconds ([The image on Docker Hub](#the-image-on-docker-hub)).
 
 `docker compose logs relay` shows the sign-in link:
 
@@ -72,6 +74,31 @@ docker compose exec relay npm run --silent login
 ```
 
 It prints a link that works once, within ten minutes, and its code, which you can also type on the sign-in page. Then open **Settings** and add a member, as in the [user guide](user-guide.md#2-sign-in-to-each-agent--settings).
+
+## The image on Docker Hub
+
+Each release puts its image on Docker Hub as [`agenticsystemlab/harness-relay`](https://hub.docker.com/r/agenticsystemlab/harness-relay), for x86_64 and arm64 (`linux/amd64`, `linux/arm64`). It is the image `docker compose` builds from the repository (the `Dockerfile`'s `relay` stage), with no agent CLI, its user `node` with Node.js's own ids (1000:1000). The Release workflow builds it on each processor, checks there that it starts, and publishes it with its provenance and SBOM; never for a release candidate.
+
+| Tag | Is |
+| --- | --- |
+| `2026-12-11`, `2026-12-11.1`, … | that release, by its version |
+| `latest` | the newest release |
+
+**Build on it** (recommended), in the repository at the same release (`latest-release` is the newest), with this in `.env`:
+
+```bash
+RELAY_BASE=agenticsystemlab/harness-relay:latest
+```
+
+`docker compose up -d --build` then pulls it and builds only the `Dockerfile`'s last stage on it: your ids (`RELAY_UID`, `RELAY_GID`), your Debian packages (`RELAY_APT_PACKAGES`) and, for a machine without internet, agent CLIs (`RELAY_CLIS`). With none of them, it changes nothing. A newer `latest` comes with `docker compose build --pull` ([Update](#update-back-up-remove)); a version in its place (`agenticsystemlab/harness-relay:2026-12-11`) stays until you change it.
+
+**Or run it as it is**, building nothing, with `compose.yaml` alone (and, on Ubuntu 23.10 and later, `docker/harness-relay.apparmor`: [The sandboxes in the container](#the-sandboxes-in-the-container)), with this in `.env`:
+
+```bash
+RELAY_IMAGE=agenticsystemlab/harness-relay:latest
+```
+
+and `docker compose up -d --no-build` (`docker compose pull` first, for a newer one). It runs as 1000:1000: on Linux, give it the workspace (`sudo chown 1000:1000 workspace`) unless that is you. `RELAY_UID`, `RELAY_GID`, `RELAY_APT_PACKAGES` and `RELAY_CLIS` change nothing then, as they are built. The members you install from Settings work the same either way.
 
 ## Add members
 
@@ -113,12 +140,13 @@ Put these in the `.env` file beside `compose.yaml`, then run `docker compose up 
 | --- | --- | --- |
 | `RELAY_PORT` | `8787` | The port, on `127.0.0.1` of the machine and in the container |
 | `RELAY_WORKSPACE` | `./workspace` | The folder of the machine mounted at `/workspace` |
+| `RELAY_BASE` | `relay` | The image to build on (*build*): Docker Hub's `agenticsystemlab/harness-relay:<version>` or `:latest`, instead of building it from the repository (`relay`, the `Dockerfile`'s own stage) ([The image on Docker Hub](#the-image-on-docker-hub)) |
 | `RELAY_UID`, `RELAY_GID` | `1000` | The ids of the user the container runs as (*build*) |
 | `RELAY_ALLOWED_HOSTS` | | Other names the server answers to, comma-separated: a tailnet name, or your HTTPS reverse proxy's ([From another computer](#from-another-computer)) |
 | `RELAY_APPARMOR` | `unconfined` | The container's AppArmor profile: `harness-relay` on Ubuntu 23.10 and later, once it is loaded ([The sandboxes in the container](#the-sandboxes-in-the-container)) |
 | `RELAY_APT_PACKAGES` | | Debian packages to add to the image, space-separated (*build*): `chromium` for the [browser tools](user-guide.md#common-apps), which Settings cannot install in the container, or what your projects' commands need |
 | `RELAY_CLIS` | | Agent CLIs the image comes with, for a machine without internet (*build*): `all`, or some of `claude codex copilot opencode goose cline openhands pi` ([Without internet](#without-internet)) |
-| `RELAY_IMAGE` | `harness-relay:local` | The image's name, or its name in your registry |
+| `RELAY_IMAGE` | `harness-relay:local` | The image's name, or its name in your registry; Docker Hub's, to run it as it is ([The image on Docker Hub](#the-image-on-docker-hub)) |
 
 Any other of the server's variables ([Environment variables](user-guide.md#environment-variables), the [developer guide's list](developer-guide.md#environment-variables)) goes under `environment:` in `compose.override.yaml`:
 
@@ -174,9 +202,10 @@ For a machine that cannot reach the internet, but reaches a model server of your
 
 vLLM, Ollama, LM Studio and llama.cpp serve all three. A server that serves Chat Completions only runs Copilot and the open agents.
 
-**1. On a machine with internet**, with the same processor as the one without (x86_64 or arm64), in this repository, put in `.env`:
+**1. On a machine with internet**, with the same processor as the one without (x86_64 or arm64), in this repository at the release you take (`latest-release`, or `git checkout 2026-12-11`), put in `.env`:
 
 ```bash
+RELAY_BASE=agenticsystemlab/harness-relay:2026-12-11
 RELAY_CLIS=all
 RELAY_IMAGE=registry.example.internal/harness-relay:2026-12-11
 RELAY_UID=1000
@@ -190,7 +219,8 @@ docker compose build
 docker compose push
 ```
 
-- `RELAY_CLIS`: `all`, or some of `claude codex copilot opencode goose cline openhands pi`, separated by spaces or commas; `all` adds about 2.7 GB to the image (OpenHands, with its own Python, 0.8 GB of it). Each is installed as Settings installs it, at the version this release of Harness Relay was checked with, into `/opt/relay-clis`, on the `PATH`. They are read-only for the container's user and never update themselves: a newer one comes with the next image. Grok, Cursor, Antigravity and Muse Code cannot come with it (the build stops and says so).
+- `RELAY_BASE`: [Docker Hub's image](#the-image-on-docker-hub) of that release. The build adds the CLIs and your ids to it and builds nothing else. Leave it out to build the whole image from the repository instead.
+- `RELAY_CLIS`: `all`, or some of `claude codex copilot opencode goose cline openhands pi`, separated by spaces or commas; `all` adds about 2.7 GB to the image (OpenHands, with its own Python, 0.8 GB of it). Each is installed as Settings installs it, by the base image's own Harness Relay, at the version that release was checked with, into `/opt/relay-clis`, on the `PATH`. They are read-only for the container's user and never update themselves: a newer one comes with the next image. Grok, Cursor, Antigravity and Muse Code cannot come with it (the build stops and says so).
 - `RELAY_UID`, `RELAY_GID`: the ids of the user who owns the workspace on the machine *without* internet (`id -u`, `id -g` there), as the image is built with them ([Start it](#start-it)).
 - `RELAY_IMAGE`: the image's name in your registry, with a tag of its own for each build, so that the machine without internet can go back to the one before.
 - Without a registry: `docker save registry.example.internal/harness-relay:2026-12-11 | gzip > relay.tar.gz`, carry the file over, and `docker load -i relay.tar.gz` there.
@@ -204,7 +234,7 @@ docker compose up -d --no-build
 docker compose logs relay
 ```
 
-Never `--build` there: the build downloads Node.js's image, Debian's packages and npm's, and fails without the internet. The rest is as in [Start it](#start-it): the sign-in link in the log, the AppArmor profile on Ubuntu 23.10 and later ([The sandboxes in the container](#the-sandboxes-in-the-container)).
+Never `--build` there: the build downloads images and packages, and fails without the internet. The rest is as in [Start it](#start-it): the sign-in link in the log, the AppArmor profile on Ubuntu 23.10 and later ([The sandboxes in the container](#the-sandboxes-in-the-container)).
 
 **3. In Settings**, once signed in:
 
@@ -223,7 +253,7 @@ Never `--build` there: the build downloads Node.js's image, Debian's packages an
 
 **What does not work without internet**: whatever reaches a service on the internet. Sharing (GitHub gists), Common apps (mail, calendar, Drive, Slack, GitHub), publishing an app, the browser tools on sites outside your network, the agents' own web search, installing or updating a CLI from Settings, voice input's local engine and models (they are downloaded; a speech model on your own server works, from Model connections), and [app previews](user-guide.md#previewing-an-app) of npm projects, which fetch their packages.
 
-**Updating**: build and push a new tag on the machine with internet, put it in `RELAY_IMAGE` on the machine without, and run `docker compose pull` and `docker compose up -d --no-build` again. The volumes and your workspace stay.
+**Updating**: on the machine with internet, in the repository at the new release, put its version in `RELAY_BASE` and `RELAY_IMAGE`, build and push; put the new `RELAY_IMAGE` on the machine without, and run `docker compose pull` and `docker compose up -d --no-build` again. The volumes and your workspace stay.
 
 ## The sandboxes in the container
 
@@ -269,7 +299,7 @@ Then no sandbox can start, and only conversations with full access work: the con
 
 ## What works differently
 
-- **No desktop app**: no window, tray menu, open at login, keep awake, **Share with your phone (Tailscale)…** or self-update; [Update](#update-back-up-remove) by rebuilding. Settings' version card says `source`, without a commit (the image has no `.git`).
+- **No desktop app**: no window, tray menu, open at login, keep awake, **Share with your phone (Tailscale)…** or self-update; [Update](#update-back-up-remove) by building it again, or by pulling a newer one. Settings' version card says `source`, without a commit (the image has no `.git`).
 - **No folder dialog**: type the working directory's path in New chat.
 - **No administrator rights**: Settings cannot install system packages in the container. What the sandboxes need is in the image already; for the browser tools, build it with `RELAY_APT_PACKAGES=chromium`.
 - **No Docker inside**: what needs a Docker engine does not work in the container, and the Docker socket is not given to it on purpose: [app previews](user-guide.md#previewing-an-app) of npm projects, `Dockerfile`s and Compose files (a static site's preview works), and the [computer](user-guide.md#the-chats-computer-cua) on Linux.
@@ -282,10 +312,11 @@ Then no sandbox can start, and only conversations with full access work: the con
 
 ```bash
 git pull --ff-only
-docker compose up -d --build
+docker compose build --pull
+docker compose up -d
 ```
 
-Each release moves `latest-release` forward. Should `git pull` ever refuse, `git fetch origin latest-release && git reset --hard FETCH_HEAD` takes the release as it is (your `.env` and `compose.override.yaml` are not in git, and stay). The volumes and your workspace stay. Agents at work stop with the old container, and their runs carry on once it is back, as after any restart of the server ([Architecture → Failed turns and a stopped server](architecture.md#failed-turns-and-a-stopped-server)). The CLIs installed from Settings stay in the data volume: update them from their cards.
+Each release moves `latest-release` forward. `--pull` takes the newest image the build starts from: Docker Hub's `latest`, when `RELAY_BASE` names it (with a version there, put the new release's in its place first), else Node.js's. Running Docker Hub's image as it is: `docker compose pull`, then `docker compose up -d --no-build`. Should `git pull` ever refuse, `git fetch origin latest-release && git reset --hard FETCH_HEAD` takes the release as it is (your `.env` and `compose.override.yaml` are not in git, and stay). The volumes and your workspace stay. Agents at work stop with the old container, and their runs carry on once it is back, as after any restart of the server ([Architecture → Failed turns and a stopped server](architecture.md#failed-turns-and-a-stopped-server)). The CLIs installed from Settings stay in the data volume: update them from their cards.
 
 **Back up** the two volumes (stop it first, so that the database is not being written):
 
@@ -298,7 +329,7 @@ docker compose start
 
 The archive holds `secrets.key` with the database it unlocks, and the CLIs' sign-ins: keep it as private as the machine.
 
-**Remove** it: `docker compose down` stops and removes the container and keeps the volumes; `docker compose down -v` deletes the volumes too (the conversations, keys and sign-ins). Your workspace folder stays either way. `docker image rm harness-relay:local` removes the image.
+**Remove** it: `docker compose down` stops and removes the container and keeps the volumes; `docker compose down -v` deletes the volumes too (the conversations, keys and sign-ins). Your workspace folder stays either way. `docker image rm harness-relay:local` removes the image (and `docker image rm agenticsystemlab/harness-relay:latest` Docker Hub's).
 
 ## What was tested
 

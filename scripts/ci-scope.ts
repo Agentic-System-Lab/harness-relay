@@ -103,6 +103,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.dockerignore',
     'docker/**',
     '.github/workflows/docker.yml',
+    '.github/workflows/docker-publish.yml',
     // The other workflows: the tests only read them.
     '.github/workflows/e2e.yml',
     '.github/workflows/pages.yml',
@@ -129,7 +130,9 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     'docker/**',
     'scripts/docker-check.ts',
     'scripts/docker-clis.ts',
+    'scripts/docker-publish.ts',
     '.github/workflows/docker.yml',
+    '.github/workflows/docker-publish.yml',
     'e2e/specs/**',
     'e2e/live/**',
     'e2e/fixtures.ts',
@@ -186,12 +189,13 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '!site/assets/share.js',
     'mirror/**',
     '.devcontainer/**',
-    // The Docker image (docker.yml); its check is among the scripts below.
+    // The Docker image (docker.yml, docker-publish.yml); its check is among the scripts below.
     'Dockerfile',
     'compose.yaml',
     '.dockerignore',
     'docker/**',
     '.github/workflows/docker.yml',
+    '.github/workflows/docker-publish.yml',
     'bend/**',
     'LAWS.bend',
     'PROOF.bend',

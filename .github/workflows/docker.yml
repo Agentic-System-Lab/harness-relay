@@ -4,10 +4,13 @@ name: Docker
 # checked by scripts/docker-check.ts: it starts healthy, signs a browser in, refuses other names, runs
 # as its own user, keeps its data across a restart, stops cleanly, and Harness Relay's own sandbox
 # works in it (scripts/sandbox-check.ts, inside the container). And the image for a machine without
-# internet (RELAY_CLIS=all, docs/docker.md "Without internet"), run as such a machine runs it, each CLI
-# it comes with answering a turn on a model server beside it (docker-check.ts --offline). For a pull
-# request that touches what the image is made of or how it is checked, each push to main and a run by
-# hand. npm test checks the files themselves (test/docker.test.ts) on every pull request.
+# internet (RELAY_CLIS=all, docs/docker.md "Without internet"), built as people build it there, on the
+# image Docker Hub has, and run as such a machine runs it, each CLI it comes with answering a turn on a
+# model server beside it (docker-check.ts --offline). Both on x86_64 and on Arm (arm64), each on a
+# runner of its own processor. And the Docker Hub workflow's steps (docker-publish.yml), against a
+# registry on the runner. For a pull request that touches what the image is made of or how it is
+# checked or published, each push to main and a run by hand. npm test checks the files themselves
+# (test/docker.test.ts, test/docker-publish.test.ts) on every pull request.
 on:
   pull_request:
     paths:
@@ -21,6 +24,8 @@ on:
       - scripts/oauth-guides.ts
       - scripts/docker-check.ts
       - scripts/docker-clis.ts
+      - scripts/docker-publish.ts
+      - scripts/release.ts
       - scripts/cli-check/model.ts
       - scripts/sandbox-check.ts
       - scripts/login.ts
@@ -32,6 +37,7 @@ on:
       - src/server/providers.ts
       - src/server/agents/open.ts
       - .github/workflows/docker.yml
+      - .github/workflows/docker-publish.yml
   push:
     branches: [main]
   workflow_dispatch:
@@ -45,13 +51,19 @@ concurrency:
 
 jobs:
   image:
-    name: ${{ matrix.offline && 'Build the image for a machine without internet and check it' || 'Build the Docker image and check it' }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.offline && 'Build the image for a machine without internet and check it' || 'Build the Docker image and check it' }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
+        arch: [x86_64, arm64]
         offline: [false, true]
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
 
@@ -60,13 +72,20 @@ jobs:
         with:
           node-version: 24
 
-      # As compose.yaml builds it, with the runner's ids, as docs/docker.md says to on Linux; for a
-      # machine without internet, with every CLI it can come with.
+      # As compose.yaml builds it, with the runner's ids, as docs/docker.md says to on Linux: from the
+      # checkout; for a machine without internet, on the image Docker Hub has (its `relay` stage, built
+      # as the Docker Hub workflow builds it, with Node's own ids), with every CLI it can come with, the
+      # runner's ids given by the last stage.
       - name: Build the image
         env:
           RELAY_IMAGE: harness-relay:check
-          RELAY_CLIS: ${{ matrix.offline && 'all' || '' }}
-        run: RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build
+          OFFLINE: ${{ matrix.offline }}
+        run: |
+          if [ "$OFFLINE" = true ]; then
+            node scripts/docker-publish.ts build --load harness-relay:published
+            export RELAY_BASE=harness-relay:published RELAY_CLIS=all
+          fi
+          RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build
 
       # Harness Relay's own sandbox in the container, with compose.yaml's options. Ubuntu 23.10 and
       # later keep unconfined programs from making user namespaces as they would; newer ones also confine
@@ -121,3 +140,52 @@ jobs:
           RELAY_IMAGE: harness-relay:check
           OFFLINE: ${{ matrix.offline && '--offline' || '' }}
         run: node scripts/docker-check.ts --no-build $OFFLINE
+
+  # The Docker Hub workflow's steps for one platform (docker-publish.yml, scripts/docker-publish.ts),
+  # with a registry on the runner in Docker Hub's place: the image built, started and checked, pushed by
+  # its digest with its provenance and SBOM, published under a version's tag and `latest` and read back
+  # from there, then pulled from the registry and started again.
+  publish:
+    name: Publish the image as the Docker Hub workflow does, to a registry on the runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      registry:
+        image: registry:3
+        ports:
+          - 5000:5000
+    env:
+      DOCKER_IMAGE: localhost:5000/harness-relay
+      VERSION: 2026-12-11
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # BuildKit in a container, as on Docker Hub's runners, on the runner's network to reach the registry.
+      - uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: network=host
+
+      - name: Build the image
+        run: node scripts/docker-publish.ts build --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --load harness-relay:publish-check
+
+      - name: Start it and check it
+        run: node scripts/docker-publish.ts smoke harness-relay:publish-check
+
+      - name: Push it by its digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          node scripts/docker-publish.ts build --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --push --digest-file "$RUNNER_TEMP/digests/linux-amd64"
+
+      - name: Publish it under the version and latest
+        run: node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION $DOCKER_IMAGE:latest" "$RUNNER_TEMP"/digests/*
+
+      - name: Pull it from the registry and start it
+        run: |
+          docker image rm harness-relay:publish-check
+          node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:latest"

@@ -147,9 +147,19 @@ describe('needsOf', () => {
   });
 
   it('runs none of the gated jobs for the Docker image, which its own workflow builds and checks', () => {
-    expect(runs('Dockerfile', 'compose.yaml', '.dockerignore', 'docker/entrypoint.sh', '.github/workflows/docker.yml')).toEqual([]);
-    // Its check's helpers are tested on Windows too.
+    expect(
+      runs(
+        'Dockerfile',
+        'compose.yaml',
+        '.dockerignore',
+        'docker/entrypoint.sh',
+        '.github/workflows/docker.yml',
+        '.github/workflows/docker-publish.yml',
+      ),
+    ).toEqual([]);
+    // Its check's and its publishing's helpers are tested on Windows too.
     expect(runs('scripts/docker-check.ts')).toEqual(['windows']);
+    expect(runs('scripts/docker-publish.ts')).toEqual(['windows']);
     // What the image is made of runs everything as before.
     expect(runs('package.json', 'Dockerfile')).toEqual(['windows', 'desktop', 'e2e']);
   });

@@ -99,8 +99,20 @@ function instructions(text: string): { op: string; args: string }[] {
     });
 }
 const dockerfile = instructions(read('Dockerfile'));
-/** The stage that runs: from the last FROM on. */
-const final = dockerfile.slice(dockerfile.findLastIndex((i) => i.op === 'FROM'));
+/** A stage's instructions, from its FROM to the next one. */
+function stageAt(at: number): { op: string; args: string }[] {
+  const next = dockerfile.findIndex((i, n) => n > at && i.op === 'FROM');
+  return dockerfile.slice(at, next < 0 ? undefined : next);
+}
+const stage = (name: string) => {
+  const at = dockerfile.findIndex((i) => i.op === 'FROM' && new RegExp(`\\bAS ${name}$`).test(i.args));
+  expect(at, name).toBeGreaterThan(-1);
+  return stageAt(at);
+};
+/** The image Docker Hub has (docker-publish.yml builds --target relay), which the last stage is built on. */
+const published = stage('relay');
+/** The last stage: RELAY_BASE (`relay`, or that image from a registry) with your ids, packages and CLIs. */
+const final = stageAt(dockerfile.findLastIndex((i) => i.op === 'FROM'));
 /** `ENV a=b c=d` as an object (values without spaces, as ours are). */
 const envOf = (stage: { op: string; args: string }[]) =>
   Object.fromEntries(
@@ -109,7 +121,7 @@ const envOf = (stage: { op: string; args: string }[]) =>
       .flatMap((i) => i.args.split(/\s+/))
       .map((pair) => pair.split('=') as [string, string]),
   );
-const imageEnv = envOf(final);
+const imageEnv = envOf(published);
 
 // --- .dockerignore -----------------------------------------------------------------------------------
 
@@ -198,6 +210,19 @@ describe('compose.yaml', () => {
       expect(relay[key], key).toBeUndefined();
   });
 
+  it("builds from this checkout unless RELAY_BASE names Harness Relay's image from a registry", () => {
+    // The Dockerfile's own default, a stage of its own, before the stages that start from it.
+    const global = dockerfile.slice(
+      0,
+      dockerfile.findIndex((i) => i.op === 'FROM'),
+    );
+    expect(global.map((i) => i.args)).toContain('RELAY_BASE=relay');
+    expect(interpolate(relay.build.args.RELAY_BASE!)).toBe('relay');
+    expect(interpolate(relay.build.args.RELAY_BASE!, { RELAY_BASE: 'agenticsystemlab/harness-relay:2026-12-11' })).toBe(
+      'agenticsystemlab/harness-relay:2026-12-11',
+    );
+  });
+
   it("builds with the user's ids, never root's, as the Dockerfile's defaults", () => {
     expect(relay.build.context).toBe('.');
     expect(interpolate(relay.build.args.RELAY_UID!)).toBe('1000');
@@ -229,16 +254,24 @@ describe('compose.yaml', () => {
 });
 
 describe('Dockerfile', () => {
-  it('builds on the Node.js major package.json supports, in every stage', () => {
+  it('builds on the Node.js major package.json supports; the CLIs and the last stage on RELAY_BASE', () => {
     const major = /(\d+)/.exec(pkg.engines.node)![1];
     expect(dockerfile.find((i) => i.op === 'ARG' && i.args.startsWith('NODE_VERSION='))?.args).toBe(`NODE_VERSION=${major}`);
-    const froms = dockerfile.filter((i) => i.op === 'FROM');
-    expect(froms).toHaveLength(4);
-    for (const from of froms) expect(from.args).toMatch(/^node:\$\{NODE_VERSION\}-bookworm\b/);
+    const froms = dockerfile.filter((i) => i.op === 'FROM').map((i) => i.args);
+    expect(froms).toEqual([
+      'node:${NODE_VERSION}-bookworm AS build',
+      'node:${NODE_VERSION}-bookworm AS packages',
+      'node:${NODE_VERSION}-bookworm AS relay',
+      '${RELAY_BASE} AS clis',
+      '${RELAY_BASE}',
+    ]);
   });
 
   it('runs as its own user, never root, with the server on every address of the container and its data in /data', () => {
-    expect(final.filter((i) => i.op === 'USER').map((i) => i.args)).toEqual(['node']);
+    expect(published.filter((i) => i.op === 'USER').map((i) => i.args)).toEqual(['node']);
+    // The last stage changes things as root, then gives the image back to node.
+    expect(final.filter((i) => i.op === 'USER').map((i) => i.args)).toEqual(['root', 'node']);
+    expect(final.at(-1)).toEqual({ op: 'USER', args: 'node' });
     expect(imageEnv).toMatchObject({
       HOST: '0.0.0.0',
       PORT: String(DEFAULT_PORT),
@@ -252,42 +285,143 @@ describe('Dockerfile', () => {
     expect(hostTmpRefusal(imageEnv.RELAY_DATA_DIR!, 'linux')).toBeUndefined();
     // Agents' commands inherit it: their projects' npm install would leave out development tools.
     expect(Object.keys(envOf(dockerfile))).not.toContain('NODE_ENV');
-    expect(final.find((i) => i.op === 'EXPOSE')?.args).toBe(String(DEFAULT_PORT));
+    expect(published.find((i) => i.op === 'EXPOSE')?.args).toBe(String(DEFAULT_PORT));
   });
 
-  it('installs what the sandboxes need on Linux, as the dev container does, and tini', () => {
-    const install = final.find((i) => i.op === 'RUN' && i.args.includes('apt-get install'))!.args;
+  it('runs the image Docker Hub has as it is: the last stage changes no setting of it', () => {
+    // Its environment, command, health check and port are the published image's, whatever RELAY_BASE is.
+    expect(final.map((i) => i.op).filter((op) => !['FROM', 'USER', 'ARG', 'RUN', 'COPY'].includes(op))).toEqual([]);
+    // Nothing from the build context: building on an image from a registry needs only this Dockerfile.
+    expect(final.filter((i) => i.op === 'COPY').map((i) => i.args)).toEqual(['--from=clis /opt/relay-clis /opt/relay-clis']);
+  });
+
+  it('installs what the sandboxes need on Linux, as the dev container does, and tini; your packages in the last stage', () => {
+    const install = published.find((i) => i.op === 'RUN' && i.args.includes('apt-get install'))!.args;
     const devcontainer = /apt-get install -y --no-install-recommends ([^\n]+)/
       .exec(read('.devcontainer/setup.sh'))![1]!
       .trim()
       .split(/\s+/);
     expect(devcontainer).toEqual(expect.arrayContaining(['bubblewrap', 'socat', 'ripgrep', 'slirp4netns']));
-    for (const p of [...devcontainer, 'tini', '$RELAY_APT_PACKAGES']) expect(install.split(/\s+/), p).toContain(p);
+    for (const p of [...devcontainer, 'tini']) expect(install.split(/\s+/), p).toContain(p);
+    // The image Docker Hub has takes none of yours: the last stage adds them, on either base.
+    expect(install).not.toContain('RELAY_APT_PACKAGES');
+    expect(published.some((i) => i.op === 'ARG' && i.args.startsWith('RELAY_APT_PACKAGES'))).toBe(false);
+    const own = final.find((i) => i.op === 'RUN')!.args.replace(/\s+/g, ' ');
+    expect(final).toContainEqual({ op: 'ARG', args: 'RELAY_APT_PACKAGES=""' });
+    expect(own).toContain('if [ -n "$RELAY_APT_PACKAGES" ]; then');
+    expect(own).toContain('apt-get install -y --no-install-recommends $RELAY_APT_PACKAGES;');
+    expect(own).toContain('rm -rf /var/lib/apt/lists/*;');
   });
 
-  it("keeps bubblewrap off the path an Ubuntu machine's own profile for bwrap attaches to", () => {
-    const install = final.find((i) => i.op === 'RUN' && i.args.includes('apt-get install'))!.args;
+  it("keeps bubblewrap off the path an Ubuntu machine's own profile for bwrap attaches to, also after your packages", () => {
+    const install = published.find((i) => i.op === 'RUN' && i.args.includes('apt-get install'))!.args;
     expect(install).toContain('mv /usr/bin/bwrap /usr/local/bin/bwrap');
     // A program that runs /usr/bin/bwrap runs the moved one: AppArmor matches the path a link leads to.
     expect(install).toContain('ln -s /usr/local/bin/bwrap /usr/bin/bwrap');
+    // A package of yours that brought bubblewrap's own again: moved back.
+    expect(final.find((i) => i.op === 'RUN')!.args.replace(/\s+/g, ' ')).toContain(
+      'if [ ! -L /usr/bin/bwrap ]; then mv /usr/bin/bwrap /usr/local/bin/bwrap; ln -s /usr/local/bin/bwrap /usr/bin/bwrap; fi;',
+    );
+  });
+
+  it("gives the image's user your ids in the last stage, on either base, never root's", () => {
+    // The image Docker Hub has runs as Node's own node (1000:1000): no ids of anyone's built in.
+    expect(published.some((i) => i.op === 'ARG' && /^RELAY_[UG]ID/.test(i.args))).toBe(false);
+    expect(published.some((i) => /usermod|groupmod/.test(i.args))).toBe(false);
+    const made = published.find((i) => i.op === 'RUN' && i.args.includes('install -d -o node -g node'))!.args;
+    expect(made).toContain('install -d -o node -g node /data /workspace /home/node/.local/bin /home/node/.npm-global');
+    expect(made).toContain('chown -R node:node /home/node');
+    expect(final).toContainEqual({ op: 'ARG', args: 'RELAY_UID=1000' });
+    expect(final).toContainEqual({ op: 'ARG', args: 'RELAY_GID=1000' });
+    const own = final.find((i) => i.op === 'RUN')!.args.replace(/\s+/g, ' ');
+    expect(own.startsWith('set -eu;')).toBe(true);
+    expect(own).toContain(
+      'if [ "$RELAY_UID" = 0 ] || [ "$RELAY_GID" = 0 ]; then echo "RELAY_UID and RELAY_GID may not be 0 (root)." >&2; exit 1; fi;',
+    );
+    // Only when they differ from the base's, and then every folder the base gave node is given again.
+    expect(own).toContain('if [ "$(id -u node)" != "$RELAY_UID" ] || [ "$(id -g node)" != "$RELAY_GID" ]; then');
+    expect(own).toContain(
+      'groupmod -o -g "$RELAY_GID" node; usermod -o -u "$RELAY_UID" -g "$RELAY_GID" node; chown -R node:node /home/node /data /workspace;',
+    );
+  });
+
+  // The last stage's script itself, run by /bin/sh with every program it starts a stand-in that only
+  // says it ran (a PATH of those alone): what it does for each base's ids and each RELAY_APT_PACKAGES.
+  it.skipIf(process.platform === 'win32')("changes the ids only when they differ from the base's, and refuses root's", () => {
+    const script = final.find((i) => i.op === 'RUN')!.args;
+    const bin = mkdtempSync(join(tmpdir(), 'relay-last-stage-'));
+    try {
+      const log = join(bin, 'log');
+      for (const name of ['groupmod', 'usermod', 'chown', 'apt-get', 'rm', 'mv', 'ln'])
+        writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log}"\n`, { mode: 0o755 });
+      // The base's node: 1000:1000, as Node's image has it.
+      writeFileSync(join(bin, 'id'), '#!/bin/sh\n[ "$1" = -u ] && echo "${BASE_UID:-1000}" || echo "${BASE_GID:-1000}"\n', { mode: 0o755 });
+      const run = (env: Record<string, string>) => {
+        rmSync(log, { force: true });
+        const r = spawnSync('/bin/sh', ['-c', script], {
+          env: { PATH: bin, RELAY_UID: '1000', RELAY_GID: '1000', RELAY_APT_PACKAGES: '', ...env },
+          encoding: 'utf8',
+        });
+        return { status: r.status, stderr: r.stderr, ran: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
+      };
+      // Docker Hub's image as it is: nothing to do.
+      expect(run({})).toEqual({ status: 0, stderr: '', ran: [] });
+      // Your ids: node gets them, and the folders the base gave it.
+      expect(run({ RELAY_UID: '1001', RELAY_GID: '118' }).ran).toEqual([
+        'groupmod -o -g 118 node',
+        'usermod -o -u 1001 -g 118 node',
+        'chown -R node:node /home/node /data /workspace',
+      ]);
+      // A base built with them already (from this checkout, in an older layout): left as it is.
+      expect(run({ RELAY_UID: '1001', RELAY_GID: '118', BASE_UID: '1001', BASE_GID: '118' }).ran).toEqual([]);
+      // Only the group differs: still both, so that node's primary group follows.
+      expect(run({ RELAY_GID: '20' }).ran[0]).toBe('groupmod -o -g 20 node');
+      // Root's refused, before anything is changed.
+      for (const env of [{ RELAY_UID: '0' }, { RELAY_GID: '0' }] as Record<string, string>[]) {
+        const r = run(env);
+        expect(r.status).toBe(1);
+        expect(r.stderr).toContain('RELAY_UID and RELAY_GID may not be 0 (root).');
+        expect(r.ran).toEqual([]);
+      }
+      // Your packages, then bubblewrap's own program moved back where the base keeps it (on this
+      // machine /usr/bin/bwrap is no link: as when a package replaced the base's).
+      expect(run({ RELAY_APT_PACKAGES: 'chromium fonts-noto' }).ran).toEqual([
+        'apt-get update',
+        'apt-get install -y --no-install-recommends chromium fonts-noto',
+        'rm -rf /var/lib/apt/lists/*',
+        'mv /usr/bin/bwrap /usr/local/bin/bwrap',
+        'ln -s /usr/local/bin/bwrap /usr/bin/bwrap',
+      ]);
+      // A step that fails stops it (set -e): no ids changed after a failed install.
+      writeFileSync(join(bin, 'apt-get'), `#!/bin/sh\necho "apt-get $*" >> "${log}"\nexit 100\n`, { mode: 0o755 });
+      const failed = run({ RELAY_APT_PACKAGES: 'nope', RELAY_UID: '1001' });
+      expect(failed.status).not.toBe(0);
+      expect(failed.ran).toEqual(['apt-get update']);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 
   it('starts the server as npm start does, behind tini and the entrypoint, and checks its health on a route that needs no sign-in', () => {
-    expect(JSON.parse(final.find((i) => i.op === 'ENTRYPOINT')!.args)).toEqual(['/usr/bin/tini', '--', '/usr/local/bin/relay-entrypoint']);
-    expect(final.find((i) => i.op === 'COPY' && i.args.includes('docker/entrypoint.sh'))?.args).toBe(
+    expect(JSON.parse(published.find((i) => i.op === 'ENTRYPOINT')!.args)).toEqual([
+      '/usr/bin/tini',
+      '--',
+      '/usr/local/bin/relay-entrypoint',
+    ]);
+    expect(published.find((i) => i.op === 'COPY' && i.args.includes('docker/entrypoint.sh'))?.args).toBe(
       '--chmod=0755 docker/entrypoint.sh /usr/local/bin/relay-entrypoint',
     );
-    const cmd = JSON.parse(final.find((i) => i.op === 'CMD')!.args) as string[];
+    const cmd = JSON.parse(published.find((i) => i.op === 'CMD')!.args) as string[];
     expect(cmd).toEqual(['node', '--import', 'tsx', 'src/server/index.ts']);
     expect(pkg.scripts.start).toBe(`tsx ${cmd.at(-1)}`);
-    const health = final.find((i) => i.op === 'HEALTHCHECK')!.args;
+    const health = published.find((i) => i.op === 'HEALTHCHECK')!.args;
     expect(health).toContain('"http://127.0.0.1:${PORT}/api/auth"');
     expect(read('src/server/app.ts')).toMatch(/const OPEN = new Set\(\[[^\]]*'GET \/api\/auth'/);
-    expect(final.find((i) => i.op === 'STOPSIGNAL')?.args).toBe('SIGTERM');
+    expect(published.find((i) => i.op === 'STOPSIGNAL')?.args).toBe('SIGTERM');
   });
 
   it('copies into the image only what runs, each from the build context, never the whole repository', () => {
-    const copies = final.filter((i) => i.op === 'COPY');
+    const copies = published.filter((i) => i.op === 'COPY');
     expect(copies.some((c) => /^\.\s/.test(c.args.replace(/^--\S+\s+/, '')))).toBe(false);
     for (const copy of copies.filter((c) => !c.args.includes('--from='))) {
       const sources = copy.args
@@ -303,36 +437,30 @@ describe('Dockerfile', () => {
       expect.arrayContaining([
         '--from=packages /app/node_modules ./node_modules',
         '--from=build /app/dist/web ./dist/web',
-        '--from=clis /opt/relay-clis /opt/relay-clis',
+        'scripts ./scripts',
       ]),
     );
   });
 
-  it('installs the CLIs RELAY_CLIS names as Settings does, in a stage of their own, and puts them on the PATH after your own', () => {
-    const at = dockerfile.findIndex((i) => i.op === 'FROM' && /\bAS clis$/.test(i.args));
-    expect(at).toBeGreaterThan(-1);
-    const stage = dockerfile.slice(
-      at,
-      dockerfile.findIndex((i, n) => n > at && i.op === 'FROM'),
+  it('installs the CLIs RELAY_CLIS names as Settings does, from the base image itself, in a stage of their own, and puts them on the PATH after your own', () => {
+    const clis = stage('clis');
+    expect(clis[0]!.args).toBe('${RELAY_BASE} AS clis');
+    expect(clis.filter((i) => i.op === 'USER').map((i) => i.args)).toEqual(['root']);
+    expect(clis.find((i) => i.op === 'ARG')?.args).toBe('RELAY_CLIS=""');
+    // Nothing from the build context: the base image's own script and packages (tsx runs the script),
+    // which the image Docker Hub has too.
+    expect(clis.filter((i) => i.op === 'COPY')).toEqual([]);
+    expect(existsSync(join(ROOT, 'scripts/docker-clis.ts'))).toBe(true);
+    const install = clis.find((i) => i.op === 'RUN')!.args;
+    // Only when it names some: the image people build by default installs none. Python's compiled
+    // files written at build time: OpenHands' folder is read-only at run time.
+    expect(install).toContain(
+      'if [ -n "$RELAY_CLIS" ]; then UV_COMPILE_BYTECODE=1 node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi',
     );
-    expect(stage.find((i) => i.op === 'ARG')?.args).toBe('RELAY_CLIS=""');
-    // Python's compiled files written at build time: OpenHands' folder is read-only at run time.
-    expect(envOf(stage).UV_COMPILE_BYTECODE).toBe('1');
-    const copies = stage.filter((i) => i.op === 'COPY').map((i) => i.args);
-    // The server's own packages (tsx runs the script), none of the development ones.
-    expect(copies).toContain('--from=packages /app/node_modules ./node_modules');
-    for (const copy of copies.filter((c) => !c.includes('--from='))) {
-      for (const source of copy.split(/\s+/).slice(0, -1)) {
-        expect(existsSync(join(ROOT, source)), source).toBe(true);
-        expect(inContext(source), source).toBe(true);
-      }
-    }
-    const install = stage.find((i) => i.op === 'RUN')!.args;
-    expect(install).toContain('mkdir -p /opt/relay-clis/bin');
-    // Only when it names some: the image people build by default installs none.
-    expect(install).toContain('if [ -n "$RELAY_CLIS" ]; then node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi');
     // Nothing in it the user it runs as may write, uv's lock files included.
     expect(install).toMatch(/&& chmod -R go-w \/opt\/relay-clis$/);
+    // The folder and its bin are the published image's own, so that the PATH names one that is there.
+    expect(published.find((i) => i.op === 'RUN' && i.args.includes('install -d /opt/relay-clis/bin'))).toBeDefined();
     // On the PATH, after the home volume's folders: a CLI you install in the container's shell comes first.
     const path = imageEnv.PATH!.split(':');
     expect(path.indexOf('/opt/relay-clis/bin')).toBeGreaterThan(path.indexOf('/home/node/.npm-global/bin'));
@@ -735,6 +863,10 @@ describe('the Docker workflow', () => {
       'package-lock.json',
       'scripts/docker-check.ts',
       '.github/workflows/docker.yml',
+      // How Docker Hub's image is built and published, which the image without internet is built on.
+      'scripts/docker-publish.ts',
+      'scripts/release.ts',
+      '.github/workflows/docker-publish.yml',
       // What the image for a machine without internet is made of, and its check's model.
       'scripts/docker-clis.ts',
       'scripts/cli-check/model.ts',
@@ -749,17 +881,59 @@ describe('the Docker workflow', () => {
     expect(workflow).toContain('node scripts/docker-check.ts --no-build');
   });
 
-  it('builds and checks the image for a machine without internet too, with every CLI it can come with', () => {
-    const job = (
-      parse(workflow) as {
-        jobs: { image: { strategy: { matrix: { offline: boolean[] } }; steps: { name?: string; env?: Record<string, string> }[] } };
-      }
-    ).jobs.image;
+  type Job = {
+    'runs-on': string;
+    strategy: { matrix: { arch: string[]; offline: boolean[]; include: { arch: string; runner: string }[] } };
+    services?: Record<string, { image: string; ports: string[] }>;
+    env?: Record<string, string>;
+    steps: { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }[];
+  };
+  const jobs = (parse(workflow) as { jobs: Record<string, Job> }).jobs;
+
+  it('builds and checks the image for a machine without internet too, on the image Docker Hub has, with every CLI it can come with', () => {
+    const job = jobs.image!;
     expect(job.strategy.matrix.offline).toEqual([false, true]);
     const step = (name: string) => job.steps.find((s) => s.name === name)!;
-    expect(step('Build the image').env?.RELAY_CLIS).toBe("${{ matrix.offline && 'all' || '' }}");
+    const build = step('Build the image');
+    expect(build.env?.OFFLINE).toBe('${{ matrix.offline }}');
+    // The base built as docker-publish.yml builds it, then the last stage on it, as people do.
+    expect(build.run).toContain('node scripts/docker-publish.ts build --load harness-relay:published');
+    expect(build.run).toContain('export RELAY_BASE=harness-relay:published RELAY_CLIS=all');
+    expect(build.run!.indexOf('export RELAY_BASE')).toBeLessThan(build.run!.indexOf('docker compose --progress plain build'));
     expect(step('Check the image').env?.OFFLINE).toBe("${{ matrix.offline && '--offline' || '' }}");
     expect(workflow).toContain('node scripts/docker-check.ts --no-build $OFFLINE');
+  });
+
+  it('builds and checks both on x86_64 and on Arm, each on a runner of its own processor', () => {
+    const job = jobs.image!;
+    expect(job['runs-on']).toBe('${{ matrix.runner }}');
+    expect(job.strategy.matrix.arch).toEqual(['x86_64', 'arm64']);
+    expect(job.strategy.matrix.include).toEqual([
+      { arch: 'x86_64', runner: 'ubuntu-latest' },
+      { arch: 'arm64', runner: 'ubuntu-24.04-arm' },
+    ]);
+  });
+
+  it("runs the Docker Hub workflow's steps against a registry on the runner: built, checked, pushed, published, pulled and started", () => {
+    const job = jobs.publish!;
+    expect(job.services?.registry?.image).toBe('registry:3');
+    expect(job.env?.DOCKER_IMAGE).toBe('localhost:5000/harness-relay');
+    const runs = job.steps.map((s) => s.run ?? '').filter(Boolean);
+    const order = [
+      'node scripts/docker-publish.ts build --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --load harness-relay:publish-check',
+      'node scripts/docker-publish.ts smoke harness-relay:publish-check',
+      '--push --digest-file "$RUNNER_TEMP/digests/linux-amd64"',
+      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION $DOCKER_IMAGE:latest" "$RUNNER_TEMP"/digests/*',
+      'docker image rm harness-relay:publish-check',
+      'node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:latest"',
+    ].map((text) => runs.findIndex((r) => r.includes(text)));
+    expect(
+      order.every((at) => at > -1),
+      JSON.stringify(order),
+    ).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // BuildKit in a container, which reaches the runner's registry on its network.
+    expect(job.steps.find((s) => s.uses?.startsWith('docker/setup-buildx-action@'))?.with?.['driver-opts']).toBe('network=host');
   });
 
   it("tries the container's own AppArmor profile before it changes the machine's AppArmor", () => {
