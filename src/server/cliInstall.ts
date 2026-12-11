@@ -325,19 +325,19 @@ export function uvInstallArgs(r: Extract<CliRecipe, { method: 'uv' }>, platform:
  * The Node.js `withNode` recipes install with when npm is not on the PATH: a release of its current
  * long-term support line, from nodejs.org, checked against these SHA-256 checksums (its release's
  * `SHASUMS256.txt`, whose signature by a Node.js releaser was checked). To move to a newer release,
- * change both, from that release's `SHASUMS256.txt` once its signature checks. Its npm (11.20) runs a
+ * change both, from that release's `SHASUMS256.txt` once its signature checks. Its npm (11.21) runs a
  * package's install scripts, warning only that `allowScripts` does not cover them yet: Claude Code's
  * postinstall puts its native binary in place of a stub that only says it is missing, so check that
  * a newer npm still does before moving to it.
  */
-export const NODE_VERSION = '26.13.1';
+export const NODE_VERSION = '26.15.0';
 const NODE_SHA256: Readonly<Record<string, string>> = {
-  'darwin-arm64.tar.gz': 'aec2514ea1ceb2ba52455e9ec65986f6749a06dd759e5db2a72e6889668c9735',
-  'darwin-x64.tar.gz': '82bb96078a24ca50b9c9a38f2379e6be6d87171fcd400fc14c8934b3bce96e2f',
-  'linux-arm64.tar.gz': '80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d',
-  'linux-x64.tar.gz': '518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778',
-  'win-arm64.zip': '181ebe431b90787113a9e4fc80d38ce86d37888a353a0386de44d2872e48cb97',
-  'win-x64.zip': 'e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7',
+  'darwin-arm64.tar.gz': '6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406',
+  'darwin-x64.tar.gz': '4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06',
+  'linux-arm64.tar.gz': '7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67',
+  'linux-x64.tar.gz': 'a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0',
+  'win-arm64.zip': 'bc314197252db356d936f0e3d9c5e6f7fe3440769d1e34360994dae99cbdf32b',
+  'win-x64.zip': '879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53',
 };
 
 /** Node.js's build for one system: its archive, its checksum, and what of it goes into a CLI's folder. */
