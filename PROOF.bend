@@ -1650,6 +1650,31 @@ def Laws.stopped_reply_without_new_need_never_alerts(init, nr):
 def Laws.initial_snapshot_without_need_never_alerts(nr, re):
   {==}
 
+def Laws.chat_made_since_last_look_alerts_its_reply(rc):
+  {==}
+
+def Laws.branch_made_since_last_look_copied_no_reply(mk, hr):
+  match mk hr:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.no_reply_is_no_new_reply(mk, br, rc):
+  match mk br:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
 def Laws.hand_back_note_waits_for_the_user(rest):
   {==}
 

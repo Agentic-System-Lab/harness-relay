@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, type Database } from '../src/server/db';
-import { INBOX_CHECK_MS, Inbox, newConversationNews } from '../src/server/inbox';
+import { INBOX_CHECK_MS, Inbox } from '../src/server/inbox';
 import { INBOX_KEPT, Store } from '../src/server/store';
 import { ALERT_KINDS, type AlertKind, type ChatMessage, type Conversation, type ConversationSummary } from '../src/shared/types';
 
@@ -251,7 +251,7 @@ describe('Inbox (the recorder)', () => {
     expect(reads).toBe(3);
   });
 
-  it("keeps the reply of a conversation made and answered between two reads, not a branch's nor one still running", () => {
+  it("keeps the reply of a conversation made and answered between two reads, not a branch's, and once its run is over", () => {
     inbox.check();
     store.create(conversation('c3', 'Third', [reply('r1', 'a1', 'Quick answer.')]));
     store.create(conversation('c4', 'Branch', [reply('r2', 'a1', 'Copied.')]));
@@ -267,9 +267,12 @@ describe('Inbox (the recorder)', () => {
     // Seen now: the same state again is no news.
     inbox.touch();
     expect(inbox.check()).toEqual([]);
-    expect(newConversationNews({ running: false, lastReplyId: 'x', lastStatus: 'error' })).toBe('error');
-    expect(newConversationNews({ running: false, lastReplyId: 'x', lastStatus: 'aborted' })).toBeUndefined();
-    expect(newConversationNews({ running: false, lastStatus: 'done' })).toBeUndefined();
+    // The one still running at that read (its team checks, say) answered in that run: kept once it is over, once.
+    list = list.map((c) => (c.id === 'c5' ? { ...c, running: false, lastStatus: 'done' } : c));
+    inbox.touch();
+    expect(inbox.check().map((x) => [x.conversationId, x.kind, x.text])).toEqual([['c5', 'done', 'First.']]);
+    inbox.touch();
+    expect(inbox.check()).toEqual([]);
   });
 
   describe('in the background', () => {
@@ -301,6 +304,37 @@ describe('Inbox (the recorder)', () => {
       vi.advanceTimersByTime(INBOX_CHECK_MS * 3);
       expect(reads).toBe(2);
     });
+  });
+
+  it('tries a first read that failed again at the next check, idle or not, and starts from the one that goes through', () => {
+    for (const atWork of [false, true]) {
+      reads = 0;
+      let fail = true;
+      const once = new Inbox({
+        list: () => {
+          reads++;
+          if (fail) throw new Error('database is locked');
+          return list;
+        },
+        get: (id) => store.get(id),
+        store,
+        busy: () => atWork,
+      });
+      expect(() => once.check()).toThrow('database is locked');
+      fail = false;
+      // Read all the same, also with no agent at work and no event, as nothing was read yet: where it starts.
+      list = [summary('c1', { waiting: true, lastReplyId: 'm1' }), summary('c2')];
+      expect(once.check()).toEqual([]);
+      expect(reads).toBe(2);
+      // Idle, the next read waits for an event; what changed then is news.
+      if (!atWork) {
+        expect(once.check()).toEqual([]);
+        expect(reads).toBe(2);
+        once.touch();
+      }
+      list = [summary('c1', { waiting: true, lastReplyId: 'm1' }), summary('c2', { confirmTeam: true })];
+      expect(once.check().map((x) => [x.conversationId, x.kind])).toEqual([['c2', 'confirm']]);
+    }
   });
 
   it('keeps nothing for a conversation deleted meanwhile', () => {

@@ -111,7 +111,8 @@ export function alertPayload(
 }
 
 export class AlertWatcher {
-  private tracker = new AlertTracker();
+  /** Every conversation in each list: one made since the last read is news by what it did (`madeSince()`). */
+  private tracker = new AlertTracker(true);
   /** Taken from the states anew at the next check: no browser had subscribed. */
   private idle = true;
   /** A conversation event came since the last read. */

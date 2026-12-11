@@ -4,7 +4,9 @@ import {
   adjustmentSnippet,
   alertDetail,
   alertFor,
+  madeSince,
   needsOf,
+  newConversationNews,
   projectAdjustmentTag,
   projectAdjustmentUrl,
   seenAfter,
@@ -208,6 +210,71 @@ describe('AlertTracker', () => {
     t.reset();
     expect(kinds(t, [summary('a', idle('a1'))])).toEqual([]);
     expect(kinds(t, [summary('a', idle('a2'))])).toEqual([['a', 'done']]);
+  });
+
+  describe('on complete lists (the server’s)', () => {
+    const first = [summary('a', idle('a1'))];
+
+    it('tells of a chat made and answered between two looks, its run over or still ending, and only once', () => {
+      const t = new AlertTracker(true);
+      t.next(first);
+      // Made, answered and over before the next look.
+      expect(kinds(t, [...first, summary('b', idle('b1'))])).toEqual([['b', 'done']]);
+      expect(kinds(t, [...first, summary('b', idle('b1'))])).toEqual([]);
+      // Made and answered, its run still ending at the next look (its team checks): told once it is over.
+      expect(kinds(t, [...first, summary('c', { running: true, lastStatus: 'done', lastReplyId: 'c1' })])).toEqual([]);
+      expect(kinds(t, [...first, summary('c', idle('c1'))])).toEqual([['c', 'done']]);
+      expect(kinds(t, [...first, summary('c', idle('c1'))])).toEqual([]);
+      // Its reply still being written, or not begun: told once the run ends with one.
+      expect(kinds(t, [...first, summary('d', { running: true, lastStatus: 'streaming', lastReplyId: 'd1' })])).toEqual([]);
+      expect(kinds(t, [...first, summary('d', { running: false, lastStatus: 'error', lastReplyId: 'd1' })])).toEqual([['d', 'error']]);
+      expect(kinds(t, [...first, summary('e', { running: true })])).toEqual([]);
+      expect(kinds(t, [...first, summary('e', { running: false })])).toEqual([]);
+    });
+
+    it('tells of what a chat made since the last look needs, not of its reply besides, and nothing of a branch', () => {
+      const t = new AlertTracker(true);
+      t.next(first);
+      expect(kinds(t, [...first, summary('b', { ...idle('b1'), asking: true })])).toEqual([['b', 'answer']]);
+      const branch = { branchFrom: { id: 'a', title: 'a' } };
+      // A branch's replies were copied: its first look is no news, and its run that ends without a reply of its
+      // own is none either.
+      expect(kinds(t, [...first, summary('c', { ...idle('a1'), ...branch })])).toEqual([]);
+      expect(kinds(t, [...first, summary('d', { running: true, lastStatus: 'done', lastReplyId: 'a1', ...branch })])).toEqual([]);
+      expect(kinds(t, [...first, summary('d', { ...idle('a1'), ...branch })])).toEqual([]);
+    });
+
+    it('takes the first list, and the first after reset(), as where it starts, as on the page', () => {
+      const t = new AlertTracker(true);
+      expect(kinds(t, [summary('a', idle('a1')), summary('b', { running: true, lastReplyId: 'b1' })])).toEqual([]);
+      expect(kinds(t, [summary('a', idle('a1')), summary('b', idle('b1'))])).toEqual([]);
+      t.reset();
+      expect(kinds(t, [summary('c', idle('c1'))])).toEqual([]);
+    });
+
+    it('is not how the page’s tracker reads a conversation that only came into its page', () => {
+      const t = new AlertTracker();
+      t.next(first);
+      expect(kinds(t, [...first, summary('b', idle('b1'))])).toEqual([]);
+      expect(kinds(t, [...first, summary('c', { running: true, lastStatus: 'done', lastReplyId: 'c1' })])).toEqual([]);
+      expect(kinds(t, [...first, summary('c', idle('c1'))])).toEqual([]);
+    });
+
+    it('remembers a chat made since the last look as running from no reply of its own, with what it needs', () => {
+      expect(madeSince({ running: true, lastStatus: 'done', lastReplyId: 'c1' })).toEqual({
+        state: { running: true, lastStatus: 'done', lastReplyId: 'c1' },
+        runFrom: {},
+      });
+      expect(madeSince({ running: true, waiting: true }).runFrom).toEqual({ need: 'approval' });
+      // Not running, or a branch: as any conversation first seen.
+      expect(madeSince(idle('c1'))).toEqual(seenAfter(undefined, idle('c1')));
+      const branch: AlertState = { running: true, lastStatus: 'done', lastReplyId: 'a1', branchFrom: { id: 'a', title: 'a' } };
+      expect(madeSince(branch)).toEqual(seenAfter(undefined, branch));
+      expect(newConversationNews({ running: false, lastReplyId: 'x', lastStatus: 'error' })).toBe('error');
+      expect(newConversationNews({ running: false, lastReplyId: 'x', lastStatus: 'aborted' })).toBeUndefined();
+      expect(newConversationNews({ running: false, lastStatus: 'done' })).toBeUndefined();
+      expect(newConversationNews({ running: true, lastReplyId: 'x', lastStatus: 'done' })).toBeUndefined();
+    });
   });
 });
 

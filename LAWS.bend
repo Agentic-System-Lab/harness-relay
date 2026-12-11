@@ -1292,6 +1292,25 @@ law initial_snapshot_without_need_never_alerts:
   for re: Feat.RunEndKind
   {Feat.alert_transition(True{}, False{}, nr, re) == Feat.AlertNone{} : Feat.AlertKind}
 
+# A chat made and answered since the alerts' last look tells of its reply once its run is over, whether or
+# not the reply changed since the look that first saw it (its run still ending then: its team checks, say).
+law chat_made_since_last_look_alerts_its_reply:
+  for rc: Bool
+  {Feat.alert_transition(False{}, False{}, Feat.reply_is_new(True{}, False{}, True{}, rc), Feat.EndDone{}) == Feat.AlertDone{} : Feat.AlertKind}
+
+# A branch's replies were copied: one being new is no reply of its own.
+law branch_made_since_last_look_copied_no_reply:
+  for mk: Bool
+  for hr: Bool
+  {Feat.reply_is_new(mk, True{}, hr, False{}) == False{} : Bool}
+
+# A conversation with no reply has no new reply, made since the last look or not, whatever else changed.
+law no_reply_is_no_new_reply:
+  for mk: Bool
+  for br: Bool
+  for rc: Bool
+  {Feat.reply_is_new(mk, br, False{}, rc) == False{} : Bool}
+
 # A chat Relay handed back at one of its limits waits for the user until a message or a reply comes;
 # Relay's other notes (a review, a stop) leave it waiting.
 law hand_back_note_waits_for_the_user:

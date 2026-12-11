@@ -16,6 +16,7 @@ import {
   permissionLevel,
   type ChatMessage,
   type Conversation,
+  type ConversationSummary,
   type Permission,
   type PermissionLevel,
 } from '../src/shared/types';
@@ -38,7 +39,7 @@ import { SettingsStore } from '../src/server/settings';
 import { autoFixStep, blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
-import { alertFor, needsOf, suggestedAdjustments } from '../src/shared/notify';
+import { AlertTracker, alertFor, needsOf, suggestedAdjustments } from '../src/shared/notify';
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
 import { jobWakesInARow } from '../src/server/jobs';
 
@@ -1716,6 +1717,47 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
     expect(featMod.can_publish_app!(false, true, true)).toBe(false);
+  });
+
+  it('cross-checks a reply of a chat made since the last look, on the server’s complete lists', async () => {
+    const featMod = await load('features');
+    const summary = (o: Partial<ConversationSummary>): ConversationSummary => ({
+      id: 'c',
+      title: 'c',
+      createdAt: 0,
+      updatedAt: 0,
+      agents: [],
+      running: false,
+      ...o,
+    });
+    const other = summary({ id: 'other', lastStatus: 'done', lastReplyId: 'o1' });
+    const modelAlerts = (made: boolean, branch: boolean, hasReply: boolean, changed: boolean) =>
+      (featMod.alert_transition!(false, false, featMod.reply_is_new!(made, branch, hasReply, changed), { $: 'EndDone' }) as { $: string })
+        .$ === 'AlertDone';
+    for (const made of [true, false])
+      for (const branch of [true, false])
+        for (const hasReply of [true, false])
+          for (const changed of [true, false]) {
+            const from = { ...(branch ? { branchFrom: { id: 'other', title: 'other' } } : {}) };
+            // No reply at the end that changed: the one it had is gone (none is news).
+            const start = hasReply || changed ? { lastStatus: 'done' as const, lastReplyId: 'r0' } : {};
+            const end = hasReply ? { lastStatus: 'done' as const, lastReplyId: changed ? 'r1' : 'r0' } : {};
+            // Its run seen going at one look (the first that sees it, when it was made since the last), over at the next.
+            const t = new AlertTracker(true);
+            t.next(made ? [other] : [other, summary({ ...from, ...start })]);
+            expect(t.next([other, summary({ ...from, ...start, running: true })])).toEqual([]);
+            const told = t.next([other, summary({ ...from, ...end })]).some((a) => a.conv.id === 'c' && a.kind === 'done');
+            expect(told, `made ${made}, branch ${branch}, reply ${hasReply}, changed ${changed}`).toBe(
+              modelAlerts(made, branch, hasReply, changed),
+            );
+            // Made and over between two looks: what it left, as the model says of a reply that did not change.
+            if (made && !changed) {
+              const quick = new AlertTracker(true);
+              quick.next([other]);
+              const now = quick.next([other, summary({ ...from, ...end })]).some((a) => a.conv.id === 'c' && a.kind === 'done');
+              expect(now, `made between two looks, branch ${branch}, reply ${hasReply}`).toBe(modelAlerts(true, branch, hasReply, false));
+            }
+          }
   });
 
   it('cross-checks meeting notes lock, lease expiry, conversation scoping and voice cloud routing', async () => {

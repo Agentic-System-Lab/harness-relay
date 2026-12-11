@@ -224,6 +224,25 @@ describe('AlertWatcher', () => {
     expect(sent()).toHaveLength(1);
   });
 
+  it('tells of a chat made and answered between two checks, also one whose run was still ending at the first, once', async () => {
+    push.subscribe(undefined, { endpoint: 'https://web.push.apple.com/nosin', keys: key(3) }, prefs, 'en');
+    await watcher.check();
+    list = [done('c1', 'm0'), done('c2', 'x'), done('c3', 'q1')];
+    await watcher.check();
+    expect(sent()).toEqual([['nosin', 'done', 'Chat c3']]);
+    // Answered, its team checks still running at the first check that sees it: told once they are over.
+    list = [done('c1', 'm0'), done('c2', 'x'), done('c3', 'q1'), busy('c4', 'q2')];
+    await watcher.check();
+    expect(sent()).toHaveLength(1);
+    list = [done('c1', 'm0'), done('c2', 'x'), done('c3', 'q1'), done('c4', 'q2')];
+    await watcher.check();
+    await watcher.check();
+    expect(sent()).toEqual([
+      ['nosin', 'done', 'Chat c3'],
+      ['nosin', 'done', 'Chat c4'],
+    ]);
+  });
+
   it('holds what a browser with a page in front is told by the page, and drops it when that page polls again', async () => {
     push.subscribe('phone', { endpoint: PHONE, keys: key(1) }, prefs, 'en');
     await watcher.check();

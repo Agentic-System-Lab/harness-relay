@@ -1760,7 +1760,10 @@ export class Store {
       .run(request.scope, request.id, request.digest, convId, queued === null ? null : Number(queued));
   }
 
-  /** Save a new conversation: its settings, its team, and the messages it starts with (a branch's copies). */
+  /**
+   * Save a new conversation: its settings, its team, and the messages it starts with (a branch's copies). Only a
+   * branch starts with replies: the alerts take every reply of another new conversation as news (`madeSince()`).
+   */
   create(conv: Conversation, request?: TaskRequest): void {
     transaction(this.db, () => this.insertConversation(conv, request));
     this.cache.set(conv.id, conv);

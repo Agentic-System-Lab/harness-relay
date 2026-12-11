@@ -81,6 +81,20 @@ def alert_transition(
     case _ _ _ _:
       AlertNone{}
 
+# Whether a conversation's latest reply is new since the alerts' last look, its has_new_reply above
+# (`AlertTracker` on the server's complete lists, src/shared/notify.ts): its reply changed since that look;
+# or the conversation was made since then (`madeSince()`, `newConversationNews()`), so the reply it has came
+# since then too, its run over or still ending at the look that first saw it; but not a branch's, whose
+# replies were copied.
+def reply_is_new(made_since: Bool, is_branch: Bool, has_reply: Bool, reply_changed: Bool) -> Bool:
+  match made_since is_branch has_reply:
+    case _ _ False{}:
+      False{}
+    case True{} False{} True{}:
+      True{}
+    case _ _ _:
+      reply_changed
+
 # Harness Relay handing a chat back to the user at one of its limits (`handBackNote()` in
 # src/shared/handBack.ts): the relay's handoffs ran out, jobs or a project's other tasks woke the team too
 # often in a row, or the team checks' automatic fixes ran out. A note the user settled another way (checks
