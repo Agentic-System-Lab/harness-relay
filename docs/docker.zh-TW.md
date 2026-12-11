@@ -85,7 +85,7 @@ docker compose exec relay npm run --silent login
 - **映像檔**：就是 `docker compose` 從 repository 建置的映像檔（`Dockerfile` 的 `relay` 階段），沒有 agent CLI，使用者 `node` 用 Node.js 自己的 id（1000:1000）。
 - **離線映像檔**：同一個映像檔，再加上沒有網際網路的機器沒辦法從設定頁下載的東西（`offline` 階段，多約 2.9 GB）：[語音輸入](user-guide.zh-TW.md#語音輸入)的引擎、它的三個模型和語者分離，以及[電腦工具](#電腦工具)用的 Cua 程式。電腦本身（agent 使用的桌面）不在裡面：要用 `compose.computer.yaml` 在它旁邊執行一台（[電腦工具](#電腦工具)）。它們跟從設定頁安裝時一樣安裝，在每種處理器上檢查過，在映像檔裡是唯讀的：設定頁把它們顯示為已附帶，不會提供下載或移除。給[沒有網際網路的機器](#沒有網際網路的機器)用，或任何你希望一開始就準備好它們的地方。
 
-Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。Docker Hub 上只有它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)列出的正式版：沒有這些映像檔之前的正式版：commit 裡沒有含這兩種映像檔的 `Dockerfile` 的正式版（包括 2026-12-10.3 和更早的），永遠沒辦法發布到那裡。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。版本的 tag 一經發布就不會再變：重新發布一個正式版會讓它保持原樣。
+Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。Docker Hub 上只有它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)列出的正式版：沒有這些映像檔之前的正式版：commit 裡沒有含這兩種映像檔的 `Dockerfile` 的正式版（包括 2026-12-11 和更早的），永遠沒辦法發布到那裡。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。版本的 tag 一經發布就不會再變：重新發布一個正式版會讓它保持原樣。
 
 | Tag | 是什麼 |
 | --- | --- |
@@ -171,6 +171,17 @@ services:
 
 `HOST`、`PORT`、`RELAY_DATA_DIR`、`RELAY_DEFAULT_CWD` 和 `RELAY_KEYRING` 請維持映像檔設定的值。放在環境變數裡的 key 會進到容器的環境，任何能在那台機器上使用 Docker 的人都能用 `docker inspect` 看到；存在設定頁的 key 不會。
 
+**同一台機器上跑兩個**（例如映像檔和離線映像檔）：給第二個一個自己的 Compose 專案（`-p`，它的 volume 也照它命名：`<專案>_data` 和 `<專案>_home`）、連接埠和 workspace。shell 裡設的值優先於兩者都會讀的 `.env`：
+
+```bash
+mkdir -p "$HOME/relay-offline"
+RELAY_BASE=offline RELAY_IMAGE=harness-relay:offline RELAY_PORT=8788 RELAY_WORKSPACE="$HOME/relay-offline" \
+  docker compose -p harness-relay-offline up -d --build
+docker compose -p harness-relay-offline logs relay
+```
+
+之後它的每個指令都要加 `-p harness-relay-offline`（用它的電腦時再加 `-f compose.yaml -f compose.computer.yaml`）；會建置或建立它的容器的指令（`build`、`up`）也要再帶上同樣的變數，否則 Compose 只照 `.env` 建立它，用的是另一個的映像檔和連接埠。瀏覽器對每個主機名稱只保留一個登入，不管連接埠：一個用 `127.0.0.1` 打開，另一個用 `localhost`（`http://localhost:8788/#code=…`），否則登入其中一個，瀏覽器就會從另一個登出。
+
 ## 從另一台電腦連線
 
 連接埠只開在那台機器的 `127.0.0.1`。絕對不要用純 HTTP 把它開在所有位址上（`0.0.0.0:8787:8787`）：任何連得到的人都能對著能寫入的 agent 嘗試登入代碼，也能在途中讀到對話。請改用：
@@ -221,6 +232,7 @@ services:
 - **它的檔案**存在它的容器裡：新的容器（`docker compose -f compose.yaml -f compose.computer.yaml up -d --force-recreate computer`，或較新的映像檔）是空的。想留的東西，先請成員複製到工作目錄（`computer_download`）。
 - **它的網路**：機器上的容器連得到的地方它都連得到，包括網際網路，給它的 Firefox 用。在 Compose 的網路上，它也連得到 Harness Relay 的連接埠，那個網路上的任何東西都一樣；伺服器仍只回應用它自己的名稱連來、已登入的瀏覽器。
 - **它的權杖**：Harness Relay 從檔案（`RELAY_COMPUTER_TOKEN_FILE`，也就是 `/run/secrets/relay_computer_token` 這個 secret）讀出權杖，只交給 Cua 的程式，絕不放進 agent 指令會繼承的環境變數；權限低於完全存取時，沙箱不讓 agent 讀這個檔案。有完全存取的 agent 讀得到它，並能用它操作電腦，就跟它本來就能透過電腦工具操作一樣。
+- **換一個權杖**：在 `.env` 裡用新的取代舊的，再重新建立兩個容器（`docker compose -f compose.yaml -f compose.computer.yaml up -d --force-recreate`）：它們只在建立時讀取權杖，而電腦的檔案會隨它的容器一起清掉。
 
 ## 沒有網際網路的機器
 

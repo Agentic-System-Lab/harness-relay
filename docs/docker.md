@@ -84,7 +84,7 @@ Each release puts two images on Docker Hub, in [`agenticsystemlab/harness-relay`
 - **The image**: what `docker compose` builds from the repository (the `Dockerfile`'s `relay` stage), with no agent CLI, its user `node` with Node.js's own ids (1000:1000).
 - **The offline image**: the same, with what a machine without internet cannot download from Settings (the `offline` stage, about 2.9 GB more): [voice input](user-guide.md#voice-input)'s engine, its three models and speaker separation, and Cua's program for the [computer tools](#the-computer-tools). The computer itself, the desktop the agents use, does not come with it: `compose.computer.yaml` runs one beside it ([The computer tools](#the-computer-tools)). They are installed as Settings installs them, checked on each processor, and read-only in the image: Settings shows them as included, and offers to download or remove none of them. For a machine [without internet](#without-internet), or wherever you want them ready from the start.
 
-The Release workflow builds each on each processor, checks there that it starts (and, for the offline image, that voice input transcribes with its files and that Cua is the version Settings installs), and publishes it with its provenance and SBOM; never for a release candidate. Docker Hub has only the releases its [tags](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags) list: none made before these images: a release whose commit has no `Dockerfile` with both images (2026-12-10.3 and earlier among them) can never be published there. For a release it does not have, build from the repository, leaving `RELAY_BASE` as it is. A version's tag, once published, never changes: publishing a release again keeps it as it is.
+The Release workflow builds each on each processor, checks there that it starts (and, for the offline image, that voice input transcribes with its files and that Cua is the version Settings installs), and publishes it with its provenance and SBOM; never for a release candidate. Docker Hub has only the releases its [tags](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags) list: none made before these images: a release whose commit has no `Dockerfile` with both images (2026-12-11 and earlier among them) can never be published there. For a release it does not have, build from the repository, leaving `RELAY_BASE` as it is. A version's tag, once published, never changes: publishing a release again keeps it as it is.
 
 | Tag | Is |
 | --- | --- |
@@ -171,6 +171,17 @@ services:
 
 Leave `HOST`, `PORT`, `RELAY_DATA_DIR`, `RELAY_DEFAULT_CWD` and `RELAY_KEYRING` as the image sets them. A key in the environment reaches the container's environment, which `docker inspect` shows to anyone who may use Docker on the machine; a key saved in Settings does not.
 
+**Two on one machine** (the image and the offline image, say): give the second a Compose project of its own (`-p`, which also names its volumes, `<project>_data` and `<project>_home`), a port and a workspace. Values in the shell win over `.env`, which both read:
+
+```bash
+mkdir -p "$HOME/relay-offline"
+RELAY_BASE=offline RELAY_IMAGE=harness-relay:offline RELAY_PORT=8788 RELAY_WORKSPACE="$HOME/relay-offline" \
+  docker compose -p harness-relay-offline up -d --build
+docker compose -p harness-relay-offline logs relay
+```
+
+Every later command for it takes `-p harness-relay-offline` (and `-f compose.yaml -f compose.computer.yaml` for its computer); those that build or make its container (`build`, `up`) take the same variables again, or Compose makes it from `.env` alone, with the other one's image and port. A browser keeps one sign-in for each host name, whatever the port: open one at `127.0.0.1` and the other at `localhost` (`http://localhost:8788/#code=…`), or signing in to one signs the browser out of the other.
+
 ## From another computer
 
 The port is on `127.0.0.1` of the machine only. Never publish it on every address over plain HTTP (`0.0.0.0:8787:8787`): anyone who reached it could try sign-in codes against agents that can write, and read the chat on the way. Instead:
@@ -221,6 +232,7 @@ Settings' Computer (Cua) row then names **The computer beside Harness Relay** an
 - **Its files** live in its container: a new one (`docker compose -f compose.yaml -f compose.computer.yaml up -d --force-recreate computer`, or a newer image) starts empty. Have the members copy what you want to keep into a working directory first (`computer_download`).
 - **Its network**: it reaches what the machine's containers reach, the internet included, for its Firefox. On Compose's network it can reach Harness Relay's port too, as anything there can; the server still answers only signed-in browsers that address it by its own names.
 - **Its token**: Harness Relay reads it from its file (`RELAY_COMPUTER_TOKEN_FILE`, the secret at `/run/secrets/relay_computer_token`) into Cua's program alone, never into an environment that agents' commands inherit, and below full access the sandboxes keep the file from agents. An agent with full access can read it, and drive the computer with it, as it could through the computer tools anyway.
+- **A new token**: put it in `.env` in place of the old one and make both containers again (`docker compose -f compose.yaml -f compose.computer.yaml up -d --force-recreate`): each takes it only when it is made, and the computer's files go with its container.
 
 ## Without internet
 
