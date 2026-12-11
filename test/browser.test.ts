@@ -136,6 +136,12 @@ describe('finding a browser', () => {
       fs: fs([], { '/pw': ['chromium-7'] }),
     });
     expect(custom).toContain(posix.join('/pw', 'chromium-7', 'chrome-linux64', 'chrome'));
+    // On arm64, Playwright's own build of Chrome for Testing unpacks into a folder of another name.
+    const arm = posix.join('/pw', 'chromium-7', 'chrome-linux-arm64', 'chrome');
+    expect(custom).toContain(arm);
+    expect(
+      findBrowser({ platform: 'linux', env: { PLAYWRIGHT_BROWSERS_PATH: '/pw' }, home: '/h', fs: fs([arm], { '/pw': ['chromium-7'] }) }),
+    ).toBe(arm);
   });
 });
 

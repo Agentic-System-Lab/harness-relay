@@ -5,8 +5,12 @@
  * Harness Relay itself, writes the workspace as the owner of the folder mounted there, keeps the sign-in
  * across a restart (the volumes), stops within its grace period, says why when it cannot write its data
  * folder, and, unless --no-sandbox, passes Harness Relay's own sandbox check inside the container
- * (scripts/sandbox-check.ts: what bubblewrap needs, from compose.yaml's options). The Docker workflow
- * (.github/workflows/docker.yml) runs it.
+ * (scripts/sandbox-check.ts: what bubblewrap needs, from compose.yaml's options). Built with the browser
+ * tools' Chromium (RELAY_PACKAGES=chromium, as it builds the image, or as RELAY_PACKAGES names it with
+ * --no-build, or as the image has it), it checks that Chromium too: the version
+ * scripts/docker/browser.ts installs, on the PATH, and the browser tools' own code opening a page with it, following a link, taking a screenshot and,
+ * unless --no-sandbox, opening a page of the internet. The Docker workflow (.github/workflows/docker.yml)
+ * runs it.
  *
  * With --offline, the image that comes with the agent CLIs (RELAY_CLIS=all; docs/docker.md, "Without
  * internet"), built as people build it there: on Harness Relay's image as Docker Hub has it (the
@@ -21,7 +25,8 @@
  *
  * Usage (Docker Engine with Compose v2.24.4 or later; Linux, or Docker Desktop):
  *   node scripts/docker/check.ts [--no-build] [--no-sandbox] [--offline] [--keep]
- *     --no-build    use the image built already (RELAY_IMAGE, else harness-relay:check)
+ *     --no-build    use the image built already (RELAY_IMAGE, else harness-relay:check); its Chromium
+ *                   checked when RELAY_PACKAGES names it or the image has it
  *     --no-sandbox  leave out the sandbox check, for a machine whose containers cannot reach the network
  *     --offline     as a machine without internet runs it, with the CLIs the image comes with (above)
  *     --keep        leave the containers, volumes and workspace folder (their names are printed)
@@ -231,6 +236,138 @@ export async function signIn(port: number, code: string, host = `127.0.0.1:${por
 }
 
 type Check = (name: string, ok: boolean, note?: string) => boolean;
+
+/**
+ * The browser tools' own code (src/server/browser/) on the Chromium the image comes with (`chromium` in
+ * RELAY_PACKAGES, scripts/docker/browser.ts), run in the container as its user with `node --import tsx`
+ * from a file in the workspace: the browser it finds, a page of its own (a server on 127.0.0.1 in the
+ * container), a link followed, a screenshot, and with --internet a page of the internet, each through the
+ * browser's own proxy. One JSON line: what it found, and each step's result.
+ */
+export const BROWSER_CHECK = `import { createServer } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BrowserService } from '/app/src/server/browser/session.ts';
+import { findBrowser } from '/app/src/server/browser/find.ts';
+import { browserTools } from '/app/src/server/browser/tools.ts';
+
+const out = { found: findBrowser() ?? null, steps: {} };
+const root = mkdtempSync(join(tmpdir(), 'relay-browser-check-'));
+const server = createServer((req, res) => {
+  res.setHeader('content-type', 'text/html; charset=utf-8');
+  if (req.url === '/next') return res.end('<title>Next</title><h1>第二頁</h1>');
+  res.end('<title>Start</title><h1>Harness Relay</h1><a href="/next">Next page</a>');
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const port = server.address().port;
+const browser = new BrowserService({ dataDir: join(root, 'data'), executable: () => out.found ?? undefined, relayPorts: () => [9], idleMs: 60000 });
+const ctx = {
+  convId: 'check', agentId: 'a', agentName: 'Ada', messageId: 'm', cwd: root, permission: 'edit', unattended: false,
+  lang: 'en', ask: async () => ({ allow: true }), signal: new AbortController().signal,
+};
+const step = async (name, run) => {
+  const started = Date.now();
+  try {
+    out.steps[name] = { ok: true, note: \`\${await run()}, \${Date.now() - started} ms\` };
+  } catch (err) {
+    out.steps[name] = { ok: false, note: String(err && err.message ? err.message : err).slice(0, 400) };
+  }
+};
+const titled = (page, title) => {
+  if (page.title !== title) throw new Error(\`its title is \${JSON.stringify(page.title)}, not \${title}\`);
+  return page.title;
+};
+try {
+  if (out.found) {
+    await step('page', async () => titled(await browser.open(ctx, \`http://127.0.0.1:\${port}/\`), 'Start'));
+    await step('link', async () => titled(await browser.click(ctx, 1), 'Next'));
+    await step('screenshot', async () => {
+      const tool = browserTools(browser).find((t) => t.name === 'browser_screenshot');
+      const shot = await tool.run({}, ctx);
+      const image = shot && shot.images && shot.images[0];
+      if (!image || image.mimeType !== 'image/png' || !image.data) throw new Error('no PNG image');
+      return \`a PNG of \${Math.round((image.data.length * 3) / 4 / 1024)} KB\`;
+    });
+    if (process.argv.includes('--internet'))
+      await step('internet', async () => titled(await browser.open(ctx, 'https://example.com/'), 'Example Domain'));
+  }
+} finally {
+  // Chromium gone before its profile is removed: it writes there while it shuts down.
+  await browser.close('check').catch(() => undefined);
+  browser.closeAll();
+  server.close();
+}
+console.log(JSON.stringify(out));
+try {
+  rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+} catch {
+  // A scratch folder in the container's /tmp, which goes with it.
+}
+`;
+
+export interface BrowserCheckResult {
+  found: string | null;
+  steps: Record<string, { ok: boolean; note: string }>;
+}
+
+/** The last line of the browser check's output, read; undefined when it printed none. */
+export function browserCheckResult(stdout: string): BrowserCheckResult | undefined {
+  const line = stdout.trim().split('\n').pop();
+  try {
+    const r = JSON.parse(line ?? '') as BrowserCheckResult;
+    return typeof r === 'object' && r && 'steps' in r ? r : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether RELAY_PACKAGES (or its name before) names the browser tools' Chromium. */
+export function namesChromium(env: NodeJS.ProcessEnv): boolean {
+  return `${env.RELAY_PACKAGES ?? ''} ${env.RELAY_APT_PACKAGES ?? ''}`.split(/\s+/).includes('chromium');
+}
+
+/**
+ * The image's Chromium (RELAY_PACKAGES=chromium): on the PATH, the version scripts/docker/browser.ts
+ * installs, and the browser tools' own (BROWSER_CHECK) opening pages with it.
+ */
+async function checkBrowser(
+  check: Check,
+  exec: (command: string[], timeoutMs?: number) => SpawnSyncReturns<string>,
+  root: string,
+  workspace: string,
+  internet: boolean,
+): Promise<void> {
+  const version = /version: '([^']+)'/.exec(readFileSync(join(root, 'scripts', 'docker', 'browser.ts'), 'utf8'))?.[1] ?? '?';
+  const said = exec(['sh', '-c', 'chromium --version && readlink -f "$(command -v chromium)"']);
+  const [line, target] = said.stdout.trim().split('\n');
+  check(
+    `comes with the browser tools' Chromium (RELAY_PACKAGES=chromium), ${version}, on the PATH`,
+    said.status === 0 && Boolean(line?.trim().endsWith(` ${version}`)) && target === '/opt/relay-browser/chrome',
+    said.status === 0 ? `${line?.trim()} → ${target}` : `${said.stdout}${said.stderr}`.trim().slice(-300),
+  );
+  const file = join(workspace, '.relay-browser-check.mjs');
+  writeFileSync(file, BROWSER_CHECK);
+  try {
+    const r = exec(['node', '--import', 'tsx', '/workspace/.relay-browser-check.mjs', ...(internet ? ['--internet'] : [])], 300_000);
+    const result = browserCheckResult(r.stdout);
+    const failed = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().slice(-400);
+    check('the browser tools find it', result?.found === '/usr/bin/chromium', result ? String(result.found) : failed);
+    const steps = (names: string[]) => names.map((n) => result?.steps[n]);
+    const local = steps(['page', 'link', 'screenshot']);
+    check(
+      'the browser tools open a page with it, follow a link and take a screenshot',
+      local.every((s) => s?.ok),
+      result ? local.map((s, i) => `${['page', 'link', 'screenshot'][i]}: ${s?.note ?? 'not run'}`).join('; ') : failed,
+    );
+    if (internet) {
+      const [web] = steps(['internet']);
+      check('the browser tools open a page of the internet with it, through their proxy', Boolean(web?.ok), web?.note ?? failed);
+    }
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
 
 /**
  * What the offline image comes with, as Harness Relay in it sees it (its own API): voice input's engine,
@@ -629,6 +766,9 @@ async function main(argv: string[]): Promise<number> {
     // image Docker Hub has; else built from this checkout.
     RELAY_CLIS: offline ? 'all' : '',
     RELAY_BASE: offline ? base : '',
+    // The browser tools' Chromium, in the image built here (but the offline one, which Docker Hub has without it).
+    RELAY_PACKAGES: offline ? '' : 'chromium',
+    RELAY_APT_PACKAGES: '',
     // The computer beside Harness Relay (compose.computer.yaml), in the offline check: its token.
     // Its token comes from the env file, as people put it in .env; never one of the environment's own.
     RELAY_COMPUTER_TOKEN: undefined,
@@ -735,6 +875,14 @@ async function main(argv: string[]): Promise<number> {
     );
     check('cannot change Harness Relay itself (/app)', !rest.includes('app-writable'));
     check('NODE_ENV is not set for agents', !rest.some((l) => l.trim()), rest.join(' '));
+    // Copilot's sandbox drives iptables without privilege, which only the nf_tables backend allows: on the
+    // legacy one, whose lock only root can take, every command it runs is refused.
+    const iptables = exec(['sh', '-c', 'iptables -V; ip6tables -V; iptables-restore -V; ip6tables-restore -V']);
+    check(
+      "Copilot's sandbox can drive its iptables (the nf_tables backend)",
+      iptables.status === 0 && iptables.stdout.trim().split('\n').length === 4 && !/legacy/.test(iptables.stdout),
+      iptables.stdout.trim().split('\n')[0] ?? iptables.stderr.trim(),
+    );
 
     const wrote = exec(['sh', '-c', 'echo from-the-container > /workspace/check.txt']);
     const file = join(workspace, 'check.txt');
@@ -859,6 +1007,11 @@ async function main(argv: string[]): Promise<number> {
         );
       }
     }
+
+    // Built here with it, or by the Docker workflow, which names it as people do (RELAY_PACKAGES), or an
+    // image built with it before (--no-build), which has its folder.
+    const hasBrowser = () => exec(['test', '-e', '/opt/relay-browser/chrome']).status === 0;
+    if (!offline && (build || namesChromium(process.env) || hasBrowser())) await checkBrowser(check, exec, root, workspace, sandbox);
 
     if (sandbox) {
       // In the workspace, where a project's files are, as people run it: on a folder of this computer's,

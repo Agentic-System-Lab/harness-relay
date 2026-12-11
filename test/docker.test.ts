@@ -49,11 +49,14 @@ import { parseDirectComputer } from '../src/server/computer/direct';
 import { readConfig } from '../src/server/config';
 import { wavSeconds } from '../src/server/voice';
 import { IMAGE_CLIS, installClis, parseClis, refusal, type ImageInstaller } from '../scripts/docker/clis';
+import { BROWSER, BROWSER_PACKAGES, browserArch, browserUrls, installBrowser } from '../scripts/docker/browser';
+import { BROWSER_CHECK, browserCheckResult, namesChromium } from '../scripts/docker/check';
 import { CLI_RECIPES, installedProgram } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
 import { ENDPOINT_ID_RE, OPEN_PROVIDERS, PROVIDERS, VOICE_MODELS, isEndpointCli, type Provider } from '../src/shared/types';
 import { DEFAULT_PORT } from '../src/server/ports';
 import { hostTmpRefusal } from '../src/server/relaySandbox';
+import { LINUX_NEEDS } from '../src/server/sandboxSetup';
 import { loginLines, signInLink } from '../src/server/signin';
 
 // The Docker image (Dockerfile, compose.yaml, .dockerignore, docker/entrypoint.sh; docs/docker.md),
@@ -238,12 +241,16 @@ describe('compose.yaml', () => {
     expect(interpolate(relay.build.args.RELAY_UID!)).toBe('1000');
     expect(interpolate(relay.build.args.RELAY_GID!)).toBe('1000');
     expect(interpolate(relay.build.args.RELAY_UID!, { RELAY_UID: '501' })).toBe('501');
-    // Debian packages of the user's choice (chromium for the browser tools), none by default.
-    expect(interpolate(relay.build.args.RELAY_APT_PACKAGES!)).toBe('');
-    expect(interpolate(relay.build.args.RELAY_APT_PACKAGES!, { RELAY_APT_PACKAGES: 'chromium' })).toBe('chromium');
+    // Packages of the user's choice (chromium for the browser tools), none by default; under its name
+    // before too, which a `.env` may still have.
+    for (const name of ['RELAY_PACKAGES', 'RELAY_APT_PACKAGES']) {
+      expect(interpolate(relay.build.args[name]!), name).toBe('');
+      expect(interpolate(relay.build.args[name]!, { [name]: 'chromium' }), name).toBe('chromium');
+    }
     const args = Object.fromEntries(dockerfile.filter((i) => i.op === 'ARG').map((i) => i.args.split('=') as [string, string]));
     expect(args.RELAY_UID).toBe('1000');
     expect(args.RELAY_GID).toBe('1000');
+    expect(args.RELAY_PACKAGES).toBe('""');
     expect(args.RELAY_APT_PACKAGES).toBe('""');
     // The CLIs the image comes with, for a machine without internet: none by default.
     expect(interpolate(relay.build.args.RELAY_CLIS!)).toBe('');
@@ -269,9 +276,10 @@ describe('Dockerfile', () => {
     expect(dockerfile.find((i) => i.op === 'ARG' && i.args.startsWith('NODE_VERSION='))?.args).toBe(`NODE_VERSION=${major}`);
     const froms = dockerfile.filter((i) => i.op === 'FROM').map((i) => i.args);
     expect(froms).toEqual([
-      'node:${NODE_VERSION}-bookworm AS build',
-      'node:${NODE_VERSION}-bookworm AS packages',
-      'node:${NODE_VERSION}-bookworm AS relay',
+      'node:${NODE_VERSION}-trixie AS build',
+      'node:${NODE_VERSION}-trixie AS packages',
+      'node:${NODE_VERSION}-trixie-slim AS node',
+      'cgr.dev/chainguard/wolfi-base:latest AS relay',
       'relay AS offline',
       '${RELAY_BASE} AS clis',
       '${RELAY_BASE}',
@@ -306,32 +314,122 @@ describe('Dockerfile', () => {
     expect(final.filter((i) => i.op === 'COPY').map((i) => i.args)).toEqual(['--from=clis /opt/relay-clis /opt/relay-clis']);
   });
 
+  // The published stage's packages, as Wolfi names them, and the names the sandboxes' setup gives
+  // Debian's where Wolfi's differ.
+  const wolfiInstall = () => published.find((i) => i.op === 'RUN' && i.args.includes('apk add'))!.args;
+  const WOLFI_NAMES: Record<string, string> = { 'util-linux': 'util-linux-misc' };
+
   it('installs what the sandboxes need on Linux, as the dev container does, and tini; your packages in the last stage', () => {
-    const install = published.find((i) => i.op === 'RUN' && i.args.includes('apt-get install'))!.args;
+    const packages = wolfiInstall().split(/\s+/);
     const devcontainer = /apt-get install -y --no-install-recommends ([^\n]+)/
       .exec(read('.devcontainer/setup.sh'))![1]!
       .trim()
       .split(/\s+/);
     expect(devcontainer).toEqual(expect.arrayContaining(['bubblewrap', 'socat', 'ripgrep', 'slirp4netns']));
-    for (const p of [...devcontainer, 'tini']) expect(install.split(/\s+/), p).toContain(p);
+    // Every package Settings' sandbox setup looks for on Linux (Copilot's unshare and nsenter among them).
+    const needs = LINUX_NEEDS.map((n) => (typeof n.pkg === 'string' ? n.pkg : n.pkg.apt));
+    expect(needs).toContain('util-linux');
+    for (const p of [...devcontainer, ...needs, 'tini']) expect(packages, p).toContain(WOLFI_NAMES[p] ?? p);
     // The image Docker Hub has takes none of yours: the last stage adds them, on either base.
-    expect(install).not.toContain('RELAY_APT_PACKAGES');
-    expect(published.some((i) => i.op === 'ARG' && i.args.startsWith('RELAY_APT_PACKAGES'))).toBe(false);
+    expect(wolfiInstall()).not.toMatch(/RELAY_(APT_)?PACKAGES/);
+    expect(published.some((i) => i.op === 'ARG' && /^RELAY_(APT_)?PACKAGES/.test(i.args))).toBe(false);
     const own = final.find((i) => i.op === 'RUN')!.args.replace(/\s+/g, ' ');
+    expect(final).toContainEqual({ op: 'ARG', args: 'RELAY_PACKAGES=""' });
     expect(final).toContainEqual({ op: 'ARG', args: 'RELAY_APT_PACKAGES=""' });
-    expect(own).toContain('if [ -n "$RELAY_APT_PACKAGES" ]; then');
-    expect(own).toContain('apt-get install -y --no-install-recommends $RELAY_APT_PACKAGES;');
+    expect(own).toContain('for name in $RELAY_PACKAGES $RELAY_APT_PACKAGES; do');
+    // With apk on Wolfi; with apt on a Debian base (Docker Hub's images before Wolfi, as RELAY_BASE).
+    expect(own).toContain('if command -v apk >/dev/null 2>&1; then apk add --no-cache $packages;');
+    expect(own).toContain('apt-get install -y --no-install-recommends $packages;');
     expect(own).toContain('rm -rf /var/lib/apt/lists/*;');
   });
 
+  it('publishes an image on Wolfi with every update it has, and nothing it does not run', () => {
+    const install = wolfiInstall();
+    // The updates Wolfi has when it is built, before the packages: a scan finds none it could fix.
+    expect(install.indexOf('apk upgrade --no-cache')).toBeGreaterThanOrEqual(0);
+    expect(install.indexOf('apk upgrade --no-cache')).toBeLessThan(install.indexOf('apk add --no-cache'));
+    const packages = install.split(/\s+/);
+    // What the server, the CLIs' installers (Goose's bzip2, unzip, xz; Antigravity's and Muse Code's
+    // shasum, perl-utils), voice input's engine (ggml's OpenMP, libgomp; libstdc++) and agents' usual
+    // commands run (bash and the GNU tools in place of BusyBox's; getent, posix-libc-utils), and what
+    // makes `node` and gives it your ids (shadow).
+    for (const p of [
+      'bash',
+      'coreutils',
+      'findutils',
+      'grep',
+      'sed',
+      'gawk',
+      'diffutils',
+      'gnutar',
+      'gzip',
+      'ca-certificates-bundle',
+      'curl',
+      'git',
+      'openssl',
+      'perl',
+      'perl-utils',
+      'python-3.13',
+      'procps',
+      'posix-libc-utils',
+      'tzdata',
+      'unzip',
+      'bzip2',
+      'xz',
+      'libstdc++',
+      'libgomp',
+      'shadow',
+    ])
+      expect(packages, p).toContain(p);
+    // A compiler brings the kernel's headers (thousands of CVEs a scan counts on Debian), ssh its own:
+    // RELAY_PACKAGES adds them, as docs/docker.md says.
+    for (const p of ['build-base', 'gcc', 'make', 'linux-headers', 'openssh-client', 'openssh-server'])
+      expect(packages, p).not.toContain(p);
+    expect(read('docs/docker.md')).toContain('RELAY_PACKAGES="build-base openssh-client"');
+    expect(read('docs/docker.zh-TW.md')).toContain('RELAY_PACKAGES="build-base openssh-client"');
+    // Node.js, npm, corepack and Yarn are those of Node's own image of the release line package.json
+    // supports (Wolfi's Node.js 24 lags its security releases, and its npm is another major), as that
+    // image has them, but its entrypoint, which this image does not run.
+    expect(published.filter((i) => i.op === 'COPY' && i.args.startsWith('--from=node')).map((i) => i.args)).toEqual([
+      '--from=node /usr/local /usr/local',
+      '--from=node /opt /opt',
+    ]);
+    expect(install).toContain('rm -f /usr/local/bin/docker-entrypoint.sh');
+    expect(install).toContain('node --version && npm --version && yarn --version && corepack --version');
+    // What those left in /tmp (their compile caches, root's), which the image's user could not use.
+    expect(install.trimEnd().endsWith('rm -rf /tmp/*')).toBe(true);
+    // Copilot's sandbox drives iptables without privilege: the nf_tables backend, as Debian's iptables
+    // is by default (Wolfi's names lead to the legacy one, whose lock only root can take), checked as it
+    // is built (and run by scripts/docker/check.ts).
+    expect(install.replace(/\s+/g, ' ')).toContain(
+      'for name in iptables iptables-restore iptables-save ip6tables ip6tables-restore ip6tables-save; do ln -sf xtables-nft-multi "/usr/bin/$name"; done',
+    );
+    expect(install).toContain('iptables -V | grep -q nf_tables');
+    expect(read('scripts/docker/check.ts')).toContain("Copilot's sandbox can drive its iptables (the nf_tables backend)");
+    // Node's own user, as Node's image has it: 1000:1000, with a home and bash.
+    expect(install).toContain('groupadd -g 1000 node');
+    expect(install).toContain('useradd -u 1000 -g node -m -d /home/node -s /bin/bash node');
+    // The stages that only hand over files keep Node's full Debian image, of the same release as the slim one Node.js comes from.
+    expect(
+      dockerfile.filter((i) => i.op === 'FROM' && /-(trixie|bookworm)/.test(i.args)).map((i) => /-(trixie|bookworm)/.exec(i.args)![1]),
+    ).toEqual(['trixie', 'trixie', 'trixie']);
+    // sandbox-runtime's Windows sandbox ships SBOMs of what Microsoft built it with, which scanners take for
+    // packages the image has.
+    const packagesStage = dockerfile.find((i) => i.op === 'RUN' && i.args.includes('npm ci --omit=dev'))!.args;
+    expect(packagesStage).toContain('rm -rf node_modules/@microsoft/mxc-sdk/bin/*/_manifest');
+    // Where the glob looks, as the installed package has them: a version that moved them would leave them in.
+    const bins = join(ROOT, 'node_modules/@microsoft/mxc-sdk/bin');
+    expect(readdirSync(bins).filter((d) => existsSync(join(bins, d, '_manifest'))).length).toBeGreaterThan(0);
+  });
+
   it("keeps bubblewrap off the path an Ubuntu machine's own profile for bwrap attaches to, also after your packages", () => {
-    const install = published.find((i) => i.op === 'RUN' && i.args.includes('apt-get install'))!.args;
+    const install = wolfiInstall();
     expect(install).toContain('mv /usr/bin/bwrap /usr/local/bin/bwrap');
     // A program that runs /usr/bin/bwrap runs the moved one: AppArmor matches the path a link leads to.
     expect(install).toContain('ln -s /usr/local/bin/bwrap /usr/bin/bwrap');
     // A package of yours that brought bubblewrap's own again: moved back.
     expect(final.find((i) => i.op === 'RUN')!.args.replace(/\s+/g, ' ')).toContain(
-      'if [ ! -L /usr/bin/bwrap ]; then mv /usr/bin/bwrap /usr/local/bin/bwrap; ln -s /usr/local/bin/bwrap /usr/bin/bwrap; fi;',
+      'if [ -n "$packages$browser" ] && [ ! -L /usr/bin/bwrap ]; then mv /usr/bin/bwrap /usr/local/bin/bwrap; ln -s /usr/local/bin/bwrap /usr/bin/bwrap; fi;',
     );
   });
 
@@ -365,17 +463,32 @@ describe('Dockerfile', () => {
       const bin = mkdtempSync(join(tmpdir(), 'relay-last-stage-'));
       try {
         const log = join(bin, 'log');
-        for (const name of ['groupmod', 'usermod', 'chown', 'apt-get', 'rm', 'mv', 'ln'])
+        for (const name of ['groupmod', 'usermod', 'chown', 'apk', 'apt-get', 'rm', 'mv', 'ln'])
           writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log}"\n`, { mode: 0o755 });
+        // The browser's script, with the scratch folder it is given for its caches.
+        const node = (exit: number) =>
+          writeFileSync(join(bin, 'node'), `#!/bin/sh\necho "node $* (TMPDIR=$TMPDIR)" >> "${log}"\nexit ${exit}\n`, { mode: 0o755 });
+        node(0);
+        writeFileSync(join(bin, 'mktemp'), '#!/bin/sh\necho /tmp/relay-scratch\n', { mode: 0o755 });
+        // iptables on the backend IPTABLES says (nf_tables, as the links give it).
+        writeFileSync(join(bin, 'iptables'), '#!/bin/sh\necho "iptables v1.8.13 (${IPTABLES:-nf_tables})"\n', { mode: 0o755 });
         // The base's node: 1000:1000, as Node's image has it.
         writeFileSync(join(bin, 'id'), '#!/bin/sh\n[ "$1" = -u ] && echo "${BASE_UID:-1000}" || echo "${BASE_GID:-1000}"\n', {
           mode: 0o755,
         });
-        const run = (env: Record<string, string>) => {
+        // The base image's /app, where the last stage runs: with the browser's script (an image of this
+        // Dockerfile), or without it (Docker Hub's Debian images).
+        const app = join(bin, 'app');
+        mkdirSync(join(app, 'scripts', 'docker'), { recursive: true });
+        writeFileSync(join(app, 'scripts', 'docker', 'browser.ts'), '');
+        const older = join(bin, 'older');
+        mkdirSync(older);
+        const run = (env: Record<string, string>, cwd = app) => {
           rmSync(log, { force: true });
           // -f: no glob expanded against this machine's own folders (a Linux runner has /var/lib/apt/lists).
           const r = spawnSync('/bin/sh', ['-f', '-c', script], {
-            env: { PATH: bin, RELAY_UID: '1000', RELAY_GID: '1000', RELAY_APT_PACKAGES: '', ...env },
+            cwd,
+            env: { PATH: bin, RELAY_UID: '1000', RELAY_GID: '1000', RELAY_PACKAGES: '', RELAY_APT_PACKAGES: '', ...env },
             encoding: 'utf8',
           });
           return { status: r.status, stderr: r.stderr, ran: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
@@ -399,20 +512,59 @@ describe('Dockerfile', () => {
           expect(r.stderr).toContain('RELAY_UID and RELAY_GID may not be 0 (root).');
           expect(r.ran).toEqual([]);
         }
-        // Your packages, then bubblewrap's own program moved back where the base keeps it (on this
-        // machine /usr/bin/bwrap is no link: as when a package replaced the base's).
-        expect(run({ RELAY_APT_PACKAGES: 'chromium fonts-noto' }).ran).toEqual([
+        // Your packages with Wolfi's apk, then bubblewrap's own program moved back where the base keeps
+        // it (on this machine /usr/bin/bwrap is no link: as when a package replaced the base's).
+        const moved = ['mv /usr/bin/bwrap /usr/local/bin/bwrap', 'ln -s /usr/local/bin/bwrap /usr/bin/bwrap'];
+        // And on Wolfi iptables' names on the nf_tables backend again, should a package have put back its own.
+        const nft = ['iptables', 'iptables-restore', 'iptables-save', 'ip6tables', 'ip6tables-restore', 'ip6tables-save'].map(
+          (name) => `ln -sf xtables-nft-multi /usr/bin/${name}`,
+        );
+        expect(run({ RELAY_PACKAGES: 'git-lfs font-noto' }).ran).toEqual(['apk add --no-cache git-lfs font-noto', ...moved, ...nft]);
+        // chromium: the browser tools' Chromium, by the base image's own script, not Wolfi's package, its
+        // scratch files in a folder of their own, removed after it.
+        const browser = [
+          'node --import tsx scripts/docker/browser.ts /opt/relay-browser /usr/bin/chromium (TMPDIR=/tmp/relay-scratch)',
+          'rm -rf /tmp/relay-scratch',
+        ];
+        expect(run({ RELAY_PACKAGES: 'chromium font-noto' }).ran).toEqual(['apk add --no-cache font-noto', ...browser, ...moved, ...nft]);
+        expect(run({ RELAY_PACKAGES: 'chromium' }).ran).toEqual([...browser, ...moved, ...nft]);
+        // Under the name before, which a `.env` may still have, and with both.
+        expect(run({ RELAY_APT_PACKAGES: 'chromium' }).ran).toEqual([...browser, ...moved, ...nft]);
+        expect(run({ RELAY_PACKAGES: 'chromium', RELAY_APT_PACKAGES: 'git-lfs' }).ran).toEqual([
+          'apk add --no-cache git-lfs',
+          ...browser,
+          ...moved,
+          ...nft,
+        ]);
+        // A base without the script: the package manager's chromium.
+        expect(run({ RELAY_PACKAGES: 'chromium' }, older).ran).toEqual(['apk add --no-cache chromium', ...moved, ...nft]);
+        // iptables still on the legacy backend after that: the build stops, saying why, before the ids change.
+        const legacy = run({ RELAY_PACKAGES: 'git-lfs', RELAY_UID: '1001', IPTABLES: 'legacy' });
+        expect(legacy.status).toBe(1);
+        expect(legacy.stderr).toContain("iptables is missing or not on the nf_tables backend, which Copilot's sandbox needs.");
+        expect(legacy.ran).toEqual(['apk add --no-cache git-lfs', ...moved, ...nft]);
+        // A step that fails stops it (set -e): no ids changed after a failed install, nor after a failed browser.
+        node(1);
+        const noBrowser = run({ RELAY_PACKAGES: 'chromium', RELAY_UID: '1001' });
+        expect(noBrowser.status).not.toBe(0);
+        expect(noBrowser.ran).toEqual([browser[0]]);
+        writeFileSync(join(bin, 'apk'), `#!/bin/sh\necho "apk $*" >> "${log}"\nexit 1\n`, { mode: 0o755 });
+        const failed = run({ RELAY_PACKAGES: 'nope chromium', RELAY_UID: '1001' });
+        expect(failed.status).not.toBe(0);
+        expect(failed.ran).toEqual(['apk add --no-cache nope']);
+        // On a Debian base (an image Docker Hub had before Wolfi, as RELAY_BASE): no apk and no script, so
+        // apt, chromium among them.
+        rmSync(join(bin, 'apk'));
+        expect(run({ RELAY_PACKAGES: 'chromium fonts-noto' }, older).ran).toEqual([
           'apt-get update',
           'apt-get install -y --no-install-recommends chromium fonts-noto',
           'rm -rf /var/lib/apt/lists/*',
-          'mv /usr/bin/bwrap /usr/local/bin/bwrap',
-          'ln -s /usr/local/bin/bwrap /usr/bin/bwrap',
+          ...moved,
         ]);
-        // A step that fails stops it (set -e): no ids changed after a failed install.
         writeFileSync(join(bin, 'apt-get'), `#!/bin/sh\necho "apt-get $*" >> "${log}"\nexit 100\n`, { mode: 0o755 });
-        const failed = run({ RELAY_APT_PACKAGES: 'nope', RELAY_UID: '1001' });
-        expect(failed.status).not.toBe(0);
-        expect(failed.ran).toEqual(['apt-get update']);
+        const failedApt = run({ RELAY_APT_PACKAGES: 'nope', RELAY_UID: '1001' });
+        expect(failedApt.status).not.toBe(0);
+        expect(failedApt.ran).toEqual(['apt-get update']);
       } finally {
         rmSync(bin, { recursive: true, force: true });
       }
@@ -653,6 +805,7 @@ describe('the packages the image installs', () => {
     'scripts/login.ts',
     'scripts/sandbox-check.ts',
     'scripts/docker/clis.ts',
+    'scripts/docker/browser.ts',
     'scripts/docker/check.ts',
     'scripts/cli-check/model.ts',
   ];
@@ -676,7 +829,8 @@ describe('the packages the image installs', () => {
             (p) => existsSync(p) && statSync(p).isFile(),
           );
           if (found && /\.(ts|tsx|js|mjs|cjs)$/.test(found)) queue.push(relative(ROOT, found).split(sep).join('/'));
-        } else if (!spec.startsWith('node:') && !builtinModules.includes(spec)) {
+        } else if (!spec.startsWith('node:') && !spec.startsWith('/') && !builtinModules.includes(spec)) {
+          // Not a package: a built-in module, or a file by its path (the browser check's /app/src/…).
           const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]!;
           if (!packages.has(name)) packages.set(name, file);
         }
@@ -889,6 +1043,126 @@ describe('scripts/docker/clis.ts', () => {
   );
 });
 
+describe('scripts/docker/browser.ts', () => {
+  it('gives the browser tools the Chromium the end-to-end tests run on, as Playwright publishes it, each build with its digest', () => {
+    const browsers = JSON.parse(read('node_modules/playwright-core/browsers.json')) as {
+      browsers: { name: string; browserVersion: string }[];
+    };
+    const playwright = browsers.browsers.find((b) => b.name === 'chromium')!.browserVersion;
+    // A new Playwright comes with a new Chromium: the image's follows it.
+    expect(
+      BROWSER.version,
+      `Playwright runs Chromium ${playwright}: paste what node --import tsx scripts/docker/browser.ts --pin prints`,
+    ).toBe(playwright);
+    const urls = browserUrls(BROWSER.version);
+    for (const arch of ['x64', 'arm64'] as const) {
+      expect(BROWSER.builds[arch].url).toBe(urls[arch]);
+      expect(BROWSER.builds[arch].url.startsWith('https://')).toBe(true);
+      expect(BROWSER.builds[arch].sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(BROWSER.builds[arch].size).toBeGreaterThan(50_000_000);
+    }
+    expect(BROWSER.builds.x64.sha256).not.toBe(BROWSER.builds.arm64.sha256);
+  });
+
+  it('builds for the processors Docker Hub has, and no other', () => {
+    expect(browserArch('x64')).toBe('x64');
+    expect(browserArch('arm64')).toBe('arm64');
+    expect(browserArch('arm')).toBeUndefined();
+    expect(browserArch('ppc64')).toBeUndefined();
+  });
+
+  it("installs the libraries it loads and fonts for Latin text, Chinese, Japanese and Korean, and emoji, never Wolfi's chromium", () => {
+    expect(BROWSER_PACKAGES).toEqual(
+      expect.arrayContaining([
+        'libnss',
+        'libnspr',
+        'mesa-gbm',
+        'pango',
+        'fontconfig',
+        'font-liberation',
+        'font-wqy-zenhei',
+        'font-noto-emoji',
+        'ttf-dejavu',
+      ]),
+    );
+    expect(BROWSER_PACKAGES).not.toContain('chromium');
+    expect(new Set(BROWSER_PACKAGES).size).toBe(BROWSER_PACKAGES.length);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses an archive whose digest is not the one kept, before anything is unpacked or linked',
+    async () => {
+      const bin = mkdtempSync(join(tmpdir(), 'relay-browser-'));
+      const path = process.env.PATH;
+      try {
+        writeFileSync(join(bin, 'apk'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+        // Writes something else where the archive goes.
+        writeFileSync(
+          join(bin, 'curl'),
+          '#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = --output ]; then shift; echo tampered > "$1"; fi; shift; done\n',
+          { mode: 0o755 },
+        );
+        writeFileSync(join(bin, 'unzip'), `#!/bin/sh\necho unzip >> "${join(bin, 'ran')}"\n`, { mode: 0o755 });
+        process.env.PATH = `${bin}:${path}`;
+        const folder = join(bin, 'opt', 'relay-browser');
+        const link = join(bin, 'usr', 'bin', 'chromium');
+        await expect(installBrowser(folder, link, 'arm64')).rejects.toThrow(
+          new RegExp(`SHA-256 is [0-9a-f]{64}, not ${BROWSER.builds.arm64.sha256}`),
+        );
+        expect(existsSync(folder)).toBe(false);
+        expect(existsSync(link)).toBe(false);
+        expect(existsSync(join(bin, 'ran'))).toBe(false);
+        // Nothing left beside the folder either.
+        expect(readdirSync(join(bin, 'opt'))).toEqual([]);
+        // Another program at the link (Wolfi's chromium package): refused before anything is installed.
+        mkdirSync(dirname(link), { recursive: true });
+        writeFileSync(link, '');
+        await expect(installBrowser(folder, link, 'x64')).rejects.toThrow(/is there already, and not a link/);
+        await expect(installBrowser(folder, join(bin, 'other'), 'ppc64')).rejects.toThrow(/\(ppc64\): x64 and arm64 only/);
+      } finally {
+        process.env.PATH = path;
+        rmSync(bin, { recursive: true, force: true });
+      }
+    },
+    slow(30_000),
+  );
+});
+
+describe("scripts/docker/check.ts's browser check", () => {
+  it("runs the browser tools' own code in the container, on the Chromium found, through their own proxy", () => {
+    for (const module of ['session', 'find', 'tools']) expect(BROWSER_CHECK).toContain(`from '/app/src/server/browser/${module}.ts'`);
+    expect(BROWSER_CHECK).toContain('findBrowser()');
+    expect(BROWSER_CHECK).toContain("process.argv.includes('--internet')");
+  });
+
+  it('closes Chromium before it removes its profile, and says its result first', () => {
+    // Chromium writes in its profile while it shuts down: a profile removed under it fails the removal,
+    // and with it the check, whatever the steps found.
+    const order = ["await browser.close('check')", 'browser.closeAll()', 'console.log(JSON.stringify(out))', 'rmSync(root'].map((part) =>
+      BROWSER_CHECK.indexOf(part),
+    );
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(BROWSER_CHECK.split('console.log(').length - 1).toBe(1);
+  });
+
+  it('reads its result from its last line, and nothing from output that is not one', () => {
+    const line = JSON.stringify({ found: '/usr/bin/chromium', steps: { page: { ok: true, note: 'Start, 400 ms' } } });
+    expect(browserCheckResult(`some warning\n${line}\n`)).toEqual(JSON.parse(line));
+    expect(browserCheckResult('Error: Cannot find module\n')).toBeUndefined();
+    expect(browserCheckResult('')).toBeUndefined();
+    expect(browserCheckResult('42')).toBeUndefined();
+  });
+
+  it('is required where RELAY_PACKAGES, or its name before, names chromium', () => {
+    expect(namesChromium({ RELAY_PACKAGES: 'chromium' })).toBe(true);
+    expect(namesChromium({ RELAY_PACKAGES: 'git-lfs  chromium' })).toBe(true);
+    expect(namesChromium({ RELAY_APT_PACKAGES: 'chromium' })).toBe(true);
+    expect(namesChromium({ RELAY_PACKAGES: 'chromium-browser' })).toBe(false);
+    expect(namesChromium({})).toBe(false);
+  });
+});
+
 describe("scripts/docker/check.ts's offline check", () => {
   const yaml = offlineCompose(9123);
   // `!reset` is Compose's, which the YAML parser leaves as it is.
@@ -1004,6 +1278,8 @@ describe('the Docker workflow', () => {
       // The computer beside it (RELAY_COMPUTER) and its token file kept from agents.
       'src/server/config.ts',
       'src/server/protect.ts',
+      // The browser tools, checked on the Chromium the image is built with.
+      'src/server/browser/**',
     ])
       expect(paths).toContain(path);
     expect(workflow).toContain('RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build');
@@ -1031,6 +1307,9 @@ describe('the Docker workflow', () => {
     expect(build.run!.indexOf('export RELAY_BASE')).toBeLessThan(build.run!.indexOf('docker compose --progress plain build'));
     expect(step('Check the image').env?.OFFLINE).toBe("${{ matrix.offline && '--offline' || '' }}");
     expect(workflow).toContain('node scripts/docker/check.ts --no-build $OFFLINE');
+    // The other one with the browser tools' Chromium, as people build it for them, which the check checks.
+    for (const name of ['Build the image', 'Check the image'])
+      expect(step(name).env?.RELAY_PACKAGES).toBe("${{ !matrix.offline && 'chromium' || '' }}");
   });
 
   it('builds and checks both on x86_64 and on Arm, each on a runner of its own processor', () => {

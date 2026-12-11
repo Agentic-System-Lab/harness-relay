@@ -56,7 +56,8 @@ function playwrightExecutables(dir: string, platform: NodeJS.Platform): string[]
     ]);
   }
   if (platform === 'win32') return [join(dir, 'chrome-win64', 'chrome.exe'), join(dir, 'chrome-win', 'chrome.exe')];
-  return [join(dir, 'chrome-linux64', 'chrome'), join(dir, 'chrome-linux', 'chrome')];
+  // Chrome for Testing on x64, Playwright's own build of it on arm64, and older Chromium builds.
+  return [join(dir, 'chrome-linux64', 'chrome'), join(dir, 'chrome-linux-arm64', 'chrome'), join(dir, 'chrome-linux', 'chrome')];
 }
 
 /** Where the browsers' installers put them. */

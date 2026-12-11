@@ -19,8 +19,10 @@
 #                        so that the files agents make in the workspace are yours; rebuild with --build
 #   RELAY_ALLOWED_HOSTS  other names the server answers to, comma-separated: a tailnet name, or the
 #                        HTTPS reverse proxy's (docs/docker.md, "From another computer")
-#   RELAY_APT_PACKAGES   Debian packages to add to the image, space-separated: `chromium` for the
-#                        browser tools; rebuild with --build
+#   RELAY_PACKAGES       packages to add to the image (Wolfi's, apk), space-separated: `chromium` for
+#                        the browser tools (their own Chromium, Chrome for Testing), `build-base` for a
+#                        compiler, `openssh-client` for Git over SSH; rebuild with --build.
+#                        RELAY_APT_PACKAGES, its name before, works too
 #   RELAY_CLIS           agent CLIs the image comes with, for a machine without internet: claude, codex,
 #                        copilot, opencode, goose, cline, openhands, pi, or all; rebuild with --build
 #                        (docs/docker.md, "Without internet")
@@ -37,6 +39,7 @@ services:
         RELAY_BASE: ${RELAY_BASE:-relay}
         RELAY_UID: ${RELAY_UID:-1000}
         RELAY_GID: ${RELAY_GID:-1000}
+        RELAY_PACKAGES: ${RELAY_PACKAGES:-}
         RELAY_APT_PACKAGES: ${RELAY_APT_PACKAGES:-}
         RELAY_CLIS: ${RELAY_CLIS:-}
     image: ${RELAY_IMAGE:-harness-relay:local}
@@ -67,7 +70,7 @@ services:
       - no-new-privileges=true
     devices:
       - /dev/net/tun
-    # Room in /dev/shm for the browser tools' Chromium (RELAY_APT_PACKAGES=chromium): Docker's 64 MB is
+    # Room in /dev/shm for the browser tools' Chromium (RELAY_PACKAGES=chromium): Docker's 64 MB is
     # too little for many pages. Memory is used only as pages need it.
     shm_size: 1gb
     # The server stops its agents and closes its database within 10 seconds of a stop.

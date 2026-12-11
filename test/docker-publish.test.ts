@@ -46,7 +46,7 @@ describe('the images Docker Hub gets', () => {
       standard: { target: 'relay', suffix: '', newest: 'latest' },
       offline: { target: 'offline', suffix: '-offline', newest: 'offline' },
     });
-    expect(read('Dockerfile')).toMatch(/^FROM node:\$\{NODE_VERSION\}-bookworm AS relay$/m);
+    expect(read('Dockerfile')).toMatch(/^FROM cgr\.dev\/chainguard\/wolfi-base:latest AS relay$/m);
     expect(read('Dockerfile')).toMatch(/^FROM relay AS offline$/m);
     expect(read('Dockerfile')).toMatch(/^ARG RELAY_BASE=relay$/m);
     expect(flavorOf(undefined)).toBe('standard');

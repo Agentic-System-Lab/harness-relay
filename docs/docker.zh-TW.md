@@ -37,7 +37,7 @@ flowchart LR
 
 - **Docker Engine 與 Compose v2**（`docker compose`），在 Linux 上，x86_64 或 arm64：[Docker workflow](../.github/workflows/docker.yml) 在這兩種處理器上都會檢查映像檔。macOS 上用 OrbStack 也能跑（試過 arm64，內建它的 CLI）；macOS 和 Windows 的 Docker Desktop 都沒有試過。
 - **Git**，用來取得這個 repository：映像檔在你的機器上從它建置，或建置在 [Docker Hub 的映像檔](#docker-hub-上的映像檔)上（`compose.yaml` 和 `Dockerfile` 在根目錄）。
-- **約 3 GB 的磁碟空間**給映像檔（Debian 完整版的 Node.js 24 映像檔，附有 Git、Python 和編譯器，給 agent 的指令用），另外還要留空間給你安裝的 CLI 和你的專案。[離線映像檔](#docker-hub-上的映像檔)再多約 2.9 GB，[電腦](#電腦工具)的桌面約 3.3 GB。
+- **約 1 GB 的磁碟空間**給映像檔（[Wolfi](https://github.com/wolfi-dev)，Chainguard 的精簡 Linux，Node.js 24 取自 Node 自己的映像檔，附有 Git、curl、Perl 和 Python，給 agent 的指令用；要編譯器和透過 SSH 使用 Git，就用 `RELAY_PACKAGES="build-base openssh-client"` 建置），另外還要留空間給你安裝的 CLI 和你的專案。瀏覽器工具的 Chromium（`RELAY_PACKAGES=chromium`）再多約 0.7 GB，[離線映像檔](#docker-hub-上的映像檔)再多約 2.9 GB，[電腦](#電腦工具)的桌面約 3.3 GB。
 
 ## 啟動
 
@@ -100,7 +100,7 @@ Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢
 RELAY_BASE=agenticsystemlab/harness-relay:latest
 ```
 
-寫成 `agenticsystemlab/harness-relay:offline` 就建置在離線映像檔上。之後 `docker compose up -d --build` 會拉下它，只在它上面建置 `Dockerfile` 的最後一個階段：你的 id（`RELAY_UID`、`RELAY_GID`）、你的 Debian 套件（`RELAY_APT_PACKAGES`），以及給沒有網際網路的機器用的 agent CLI（`RELAY_CLIS`）。這些都沒設時，什麼也不改。較新的 `latest` 要用 `docker compose build --pull` 拿（[更新](#更新備份移除)）；改寫成版本（`agenticsystemlab/harness-relay:<version>`，tag 列表列出的其中一個）的話，在你改掉之前都不會變。只用 repository 的話，`RELAY_BASE=offline` 會自己建置離線映像檔的階段，並下載它的檔案。
+寫成 `agenticsystemlab/harness-relay:offline` 就建置在離線映像檔上。之後 `docker compose up -d --build` 會拉下它，只在它上面建置 `Dockerfile` 的最後一個階段：你的 id（`RELAY_UID`、`RELAY_GID`）、你的套件（`RELAY_PACKAGES`），以及給沒有網際網路的機器用的 agent CLI（`RELAY_CLIS`）。這些都沒設時，什麼也不改。較新的 `latest` 要用 `docker compose build --pull` 拿（[更新](#更新備份移除)）；改寫成版本（`agenticsystemlab/harness-relay:<version>`，tag 列表列出的其中一個）的話，在你改掉之前都不會變。只用 repository 的話，`RELAY_BASE=offline` 會自己建置離線映像檔的階段，並下載它的檔案。
 
 **或直接執行它**，什麼都不建置，只要 `compose.yaml`（在 Ubuntu 23.10 以後，再加上 `docker/harness-relay.apparmor`：[容器裡的沙箱](#容器裡的沙箱)），把這行寫進 `.env`：
 
@@ -108,7 +108,7 @@ RELAY_BASE=agenticsystemlab/harness-relay:latest
 RELAY_IMAGE=agenticsystemlab/harness-relay:latest
 ```
 
-再執行 `docker compose up -d --no-build`（要拿較新的，先 `docker compose pull`）。它以 1000:1000 執行：在 Linux 上，除非那就是你，否則要把 workspace 交給它（`sudo chown 1000:1000 workspace`）。這時 `RELAY_UID`、`RELAY_GID`、`RELAY_APT_PACKAGES` 和 `RELAY_CLIS` 都不起作用，因為它們要建置才會生效。兩種做法下，從設定頁安裝的成員都一樣能用。
+再執行 `docker compose up -d --no-build`（要拿較新的，先 `docker compose pull`）。它以 1000:1000 執行：在 Linux 上，除非那就是你，否則要把 workspace 交給它（`sudo chown 1000:1000 workspace`）。這時 `RELAY_UID`、`RELAY_GID`、`RELAY_PACKAGES` 和 `RELAY_CLIS` 都不起作用，因為它們要建置才會生效。兩種做法下，從設定頁安裝的成員都一樣能用。
 ## 加入成員
 
 映像檔裡沒有任何 agent 的 CLI：由你選要裝哪些。（要給沒有網際網路的機器用，就建置一個附帶它們的映像檔：見[沒有網際網路的機器](#沒有網際網路的機器)。）
@@ -153,7 +153,7 @@ services:
 | `RELAY_UID`、`RELAY_GID` | `1000` | 容器執行時使用者的 id（*建置*） |
 | `RELAY_ALLOWED_HOSTS` | | 伺服器另外接受的名稱，以逗號分隔：tailnet 名稱，或你的 HTTPS 反向代理的名稱（[從另一台電腦連線](#從另一台電腦連線)） |
 | `RELAY_APPARMOR` | `unconfined` | 容器的 AppArmor 設定檔：在 Ubuntu 23.10 以後，載入之後設為 `harness-relay`（[容器裡的沙箱](#容器裡的沙箱)） |
-| `RELAY_APT_PACKAGES` | | 要加進映像檔的 Debian 套件，以空白分隔（*建置*）：`chromium` 給[瀏覽器工具](user-guide.zh-TW.md#常用-app)用，設定頁沒辦法在容器裡安裝它；或你專案的指令需要的東西 |
+| `RELAY_PACKAGES` | | 要加進映像檔的套件，以空白分隔，用 Wolfi 的名稱（*建置*）：`chromium` 給[瀏覽器工具](user-guide.zh-TW.md#常用-app)用，設定頁沒辦法在容器裡安裝它：那是瀏覽器工具自己的 Chromium，也就是 Harness Relay 端對端測試所用版本的 Chrome for Testing（這個版本是 158），附上它要載入的函式庫，以及拉丁文字、中文、日文、韓文與 emoji 的字型，取代落後 Chromium 新版好幾個月的 Wolfi chromium 套件；`build-base` 是編譯器（gcc、make），`openssh-client` 給透過 SSH 使用 Git；或你專案的指令還需要的東西。用 `docker run --rm cgr.dev/chainguard/wolfi-base sh -c 'apk update -q && apk search <名稱>'` 可以找到套件。以前的名稱 `RELAY_APT_PACKAGES` 也一樣會加；在 Debian 的基底上（`RELAY_BASE` 是 Docker Hub 在改用 Wolfi 之前的映像檔）用 apt 安裝 |
 | `RELAY_CLIS` | | 映像檔附帶的 agent CLI，給沒有網際網路的機器用（*建置*）：`all`，或 `claude codex copilot opencode goose cline openhands pi` 中的幾個（[沒有網際網路的機器](#沒有網際網路的機器)） |
 | `RELAY_IMAGE` | `harness-relay:local` | 映像檔的名稱，或它在你的 registry 裡的名稱；寫 Docker Hub 的名稱就直接執行它（[Docker Hub 上的映像檔](#docker-hub-上的映像檔)） |
 | `RELAY_COMPUTER_TOKEN` | | 用 `compose.computer.yaml` 時：Harness Relay 交給旁邊那台電腦的權杖（這時必填；用一個很長的隨機值）（[電腦工具](#電腦工具)） |
@@ -365,7 +365,7 @@ services:
 
 - **沒有桌面 app**：沒有視窗、系統匣選單、登入時開啟、保持喚醒、**分享到手機（Tailscale）…**或自動更新；要[更新](#更新備份移除)就再建置一次，或拉下較新的映像檔。設定頁的版本卡片顯示 `source`，沒有 commit（映像檔裡沒有 `.git`）。
 - **沒有選資料夾的對話框**：在新對話裡輸入工作目錄的路徑。
-- **沒有系統管理員權限**：設定頁沒辦法在容器裡安裝系統套件。沙箱需要的東西映像檔裡已經有了；瀏覽器工具要用 `RELAY_APT_PACKAGES=chromium` 建置。
+- **沒有系統管理員權限**：設定頁沒辦法在容器裡安裝系統套件。沙箱需要的東西映像檔裡已經有了；瀏覽器工具要用 `RELAY_PACKAGES=chromium` 建置，要編譯器（沒有預先編譯版本的原生 npm 或 pip 套件）或透過 SSH 使用 Git，就加上 `build-base` 和 `openssh-client`；映像檔不放它們，讓要持續修補的東西少一點。
 - **容器裡沒有 Docker**：需要 Docker 引擎的功能在容器裡不能用，而且刻意不把 Docker socket 給它：npm 專案、`Dockerfile` 和 Compose 檔的[應用程式預覽](user-guide.zh-TW.md#預覽應用程式)（靜態網站的預覽可以用），以及每個資料夾各一台的[電腦](user-guide.zh-TW.md#對話的電腦cua)：改用[電腦工具](#電腦工具)在它旁邊執行一台。
 - **Safari 裡的預覽**：Safari 不會在純 HTTP 的 `*.localhost` 上保留 secure cookie，而 Harness Relay 為此準備的替代做法只接受來自伺服器自己 loopback 的連線，經過 publish 的連接埠不算，所以預覽在 Safari 裡可能打不開（依程式碼判斷；沒有試過）。Chrome、Edge 和 Firefox 不受影響。
 - **Copilot 和 Antigravity** 需要用別的方式登入（[加入成員](#加入成員)）。
@@ -380,7 +380,14 @@ docker compose build --pull
 docker compose up -d
 ```
 
-每次發布都會把 `latest-release` 往前移。`--pull` 會拿建置所根據的最新映像檔：`RELAY_BASE` 寫的是 Docker Hub 的 `latest` 時就是它（寫的是版本的話，先換成新正式版的版本），否則是 Node.js 的。直接執行 Docker Hub 映像檔的話：`docker compose pull`，再 `docker compose up -d --no-build`。用電腦工具時，除非 `.env` 裡的 `COMPOSE_FILE` 已寫了兩個檔案，每個指令都要加上 `-f compose.yaml -f compose.computer.yaml`。萬一 `git pull` 拒絕，`git fetch origin latest-release && git reset --hard FETCH_HEAD` 會直接採用那一版（你的 `.env` 和 `compose.override.yaml` 不在 git 裡，會留著）。volume 和你的 workspace 都會留著。正在工作的 agent 會隨舊容器停下，等新容器起來後繼續執行，跟伺服器任何一次重新啟動一樣（[架構 → 失敗的回合與停止的伺服器](architecture.zh-TW.md#失敗的回合與停止的伺服器)）。從設定頁安裝的 CLI 留在 data volume 裡：在它們的卡片上更新。
+每次發布都會把 `latest-release` 往前移。`--pull` 會拿建置所根據的最新映像檔：`RELAY_BASE` 寫的是 Docker Hub 的 `latest` 時就是它（寫的是版本的話，先換成新正式版的版本），否則是 Wolfi 和 Node.js 的映像檔，連同它們當時有的更新。直接執行 Docker Hub 映像檔的話：`docker compose pull`，再 `docker compose up -d --no-build`。用電腦工具時，除非 `.env` 裡的 `COMPOSE_FILE` 已寫了兩個檔案，每個指令都要加上 `-f compose.yaml -f compose.computer.yaml`。萬一 `git pull` 拒絕，`git fetch origin latest-release && git reset --hard FETCH_HEAD` 會直接採用那一版（你的 `.env` 和 `compose.override.yaml` 不在 git 裡，會留著）。volume 和你的 workspace 都會留著。正在工作的 agent 會隨舊容器停下，等新容器起來後繼續執行，跟伺服器任何一次重新啟動一樣（[架構 → 失敗的回合與停止的伺服器](architecture.zh-TW.md#失敗的回合與停止的伺服器)）。從設定頁安裝的 CLI 留在 data volume 裡：在它們的卡片上更新。
+
+從 2026-12-11.1 之後的正式版起，映像檔改建置在 Wolfi（Chainguard 的精簡 Linux）上，並套用建置當時它所有的更新，不再是 Debian 12 完整版的 Node.js 映像檔，掃描工具在那裡找到數百個已知漏洞。你的對話、登入和設定頁安裝的 CLI 都在 volume 裡，會留著；改變的是：
+
+- **你的套件是 Wolfi 的**，用 apk 安裝：`RELAY_PACKAGES` 用 Wolfi 的名稱，大多和 Debian 一樣（`openssh-client`、`git-lfs`），但不一定（`build-essential` 是 `build-base`）。以前的名稱 `RELAY_APT_PACKAGES` 仍然有效，同樣用 Wolfi 的名稱。
+- **`chromium` 是瀏覽器工具自己的 Chromium**：端對端測試所用版本（158）的 Chrome for Testing，而不是發行版的套件（Debian 的是 156，Wolfi 的是 149），和以前一樣在 `/usr/bin/chromium`，瀏覽器工具和 agent 的指令都用它，並附上中文、日文、韓文與 emoji 的字型，Debian 的套件沒有（只有 DejaVu）。
+- **附帶的東西變少了**：完整版有的編譯器（gcc、make）、ssh、wget、`file`、`patch`、gpg、Mercurial、Subversion、ImageMagick、`pkg-config` 和函式庫的標頭檔都沒有了。如果你的 agent 會用到，更新時把它們加回來，例如在 `.env` 寫 `RELAY_PACKAGES="build-base openssh-client wget file patch gnupg"`，再 `docker compose up -d --build`。
+- **Python 是 3.13**（以前是 3.11）：用舊版建立的虛擬環境（在你的 workspace 或 home volume 裡）要重新建立；在 home volume 裡用 `npm install -g` 或 `pip install --user` 安裝、會載入完整版有的函式庫的程式，可能要把那個函式庫加進來，或重新安裝。
 
 **備份**兩個 volume（先停下它，讓資料庫不在寫入中）：
 
@@ -396,6 +403,16 @@ docker compose start
 **移除**：`docker compose down` 會停止並移除容器，保留 volume；`docker compose down -v` 連 volume 一起刪除（對話、key 和登入）。兩種做法都會留下你的 workspace 資料夾。`docker image rm harness-relay:local` 移除映像檔（`docker image rm agenticsystemlab/harness-relay:latest` 移除 Docker Hub 的，`:offline` 是它的離線映像檔）。用電腦工具時，`docker compose -f compose.yaml -f compose.computer.yaml down` 也會移除電腦的容器和裡面的一切。
 
 ## 測試過什麼
+
+建置在 Wolfi 上的映像檔，2026 年 12 月 12 日，在 macOS（arm64）的 OrbStack（Docker Engine 29.8、Compose 5.5）上：
+
+- 用 `RELAY_PACKAGES=chromium` 建置，`node scripts/docker/check.ts` 的 23 項全部通過：下面映像檔自己的檢查、Copilot 沙箱的 `iptables` 用 nf_tables 後端、`/usr/bin/chromium` 是 Chrome for Testing 158.0.8127.18，以及瀏覽器工具以容器的使用者、讓 Chromium 跑在它自己的沙箱裡，開啟它自己的網頁、點一個連結、截一張圖，並透過它們的代理開啟 `https://example.com`。容器裡 Harness Relay 自己的沙箱檢查 79 項全部通過。映像檔不含瀏覽器是 869 MB，含瀏覽器是 1.6 GB。
+- Trivy 在 Wolfi 的套件裡（包括瀏覽器的函式庫）找不到任何已知漏洞；在 npm 自己附帶的套件（`tar`、`glob`、`minimatch`）裡找到 22 個 High 與 6 個 Medium，只有它們的新主版本修好了，而目前還沒有任何 npm 版本採用（npm 12.2.3 附帶的也是同樣的版本）。（2026-12-11.1 的 Debian 映像檔：22 個 Critical 與 775 個 High。）
+- 從設定頁，十二個 CLI 都從各自的卡片安裝成功。在網路上另一台機器的模型伺服器上（Ollama 的 Gemma 4 26B），能用模型連線執行的八個（Claude Code、Codex、Copilot、OpenCode、Goose、Cline、OpenHands、Pi）都回答了問題，並且在「編輯」權限下，各自在它的沙箱裡寫了一個檔案、執行了一個指令；Grok 沒有它自己的 xAI 登入就不會啟動。Copilot 的 `iptables` 改用 nf_tables 後端之前，它的沙箱拒絕每個指令，現在映像檔就是這樣設定的。
+- 語音輸入的引擎和它的 `small` 模型從設定頁安裝，6 秒內轉寫完一段錄音。
+- Cua 0.31.7 從設定頁安裝；旁邊有電腦時（`compose.computer.yaml`），一個對話 2 秒內連上它、拿到它的畫面，並把一個檔案傳進去再拿回來。
+
+下面幾項是映像檔改用 Wolfi 之前、在 Debian 上測試的。
 
 2026 年 12 月 10 日，在 Linux（x86_64，kernel 6.18）上，Docker Engine 29.9、Compose 5.7：
 

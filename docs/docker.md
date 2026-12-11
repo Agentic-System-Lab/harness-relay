@@ -37,7 +37,7 @@ flowchart LR
 
 - **Docker Engine with Compose v2** (`docker compose`) on Linux, x86_64 or arm64: the [Docker workflow](../.github/workflows/docker.yml) checks the image on both. It also runs on macOS with OrbStack (tried on arm64, with its CLIs built in); not tried on Docker Desktop, for macOS or Windows.
 - **Git**, to get the repository: the image is built from it on your machine, or on [Docker Hub's image](#the-image-on-docker-hub) (`compose.yaml` and `Dockerfile` at its root).
-- **About 3 GB of disk** for the image (Debian's full Node.js 24 image, with Git, Python and a compiler for the agents' commands), and room for the CLIs you install and your projects. The [offline image](#the-image-on-docker-hub) takes about 2.9 GB more, and the [computer](#the-computer-tools)'s desktop about 3.3 GB.
+- **About 1 GB of disk** for the image ([Wolfi](https://github.com/wolfi-dev), Chainguard's minimal Linux, with Node.js 24 from Node's own image, and Git, curl, Perl and Python for the agents' commands; for a compiler and Git over SSH, build it with `RELAY_PACKAGES="build-base openssh-client"`), and room for the CLIs you install and your projects. The browser tools' Chromium (`RELAY_PACKAGES=chromium`) takes about 0.7 GB more, the [offline image](#the-image-on-docker-hub) about 2.9 GB more, and the [computer](#the-computer-tools)'s desktop about 3.3 GB.
 
 ## Start it
 
@@ -99,7 +99,7 @@ The Release workflow builds each on each processor, checks there that it starts 
 RELAY_BASE=agenticsystemlab/harness-relay:latest
 ```
 
-`agenticsystemlab/harness-relay:offline` there builds on the offline image. `docker compose up -d --build` then pulls it and builds only the `Dockerfile`'s last stage on it: your ids (`RELAY_UID`, `RELAY_GID`), your Debian packages (`RELAY_APT_PACKAGES`) and, for a machine without internet, agent CLIs (`RELAY_CLIS`). With none of them, it changes nothing. A newer `latest` comes with `docker compose build --pull` ([Update](#update-back-up-remove)); a version in its place (`agenticsystemlab/harness-relay:<version>`, one its tags list) stays until you change it. From the repository alone, `RELAY_BASE=offline` builds the offline image's stage itself, downloading its files.
+`agenticsystemlab/harness-relay:offline` there builds on the offline image. `docker compose up -d --build` then pulls it and builds only the `Dockerfile`'s last stage on it: your ids (`RELAY_UID`, `RELAY_GID`), your packages (`RELAY_PACKAGES`) and, for a machine without internet, agent CLIs (`RELAY_CLIS`). With none of them, it changes nothing. A newer `latest` comes with `docker compose build --pull` ([Update](#update-back-up-remove)); a version in its place (`agenticsystemlab/harness-relay:<version>`, one its tags list) stays until you change it. From the repository alone, `RELAY_BASE=offline` builds the offline image's stage itself, downloading its files.
 
 **Or run it as it is**, building nothing, with `compose.yaml` alone (and, on Ubuntu 23.10 and later, `docker/harness-relay.apparmor`: [The sandboxes in the container](#the-sandboxes-in-the-container)), with this in `.env`:
 
@@ -107,7 +107,7 @@ RELAY_BASE=agenticsystemlab/harness-relay:latest
 RELAY_IMAGE=agenticsystemlab/harness-relay:latest
 ```
 
-and `docker compose up -d --no-build` (`docker compose pull` first, for a newer one). It runs as 1000:1000: on Linux, give it the workspace (`sudo chown 1000:1000 workspace`) unless that is you. `RELAY_UID`, `RELAY_GID`, `RELAY_APT_PACKAGES` and `RELAY_CLIS` change nothing then, as they are built. The members you install from Settings work the same either way.
+and `docker compose up -d --no-build` (`docker compose pull` first, for a newer one). It runs as 1000:1000: on Linux, give it the workspace (`sudo chown 1000:1000 workspace`) unless that is you. `RELAY_UID`, `RELAY_GID`, `RELAY_PACKAGES` and `RELAY_CLIS` change nothing then, as they are built. The members you install from Settings work the same either way.
 
 ## Add members
 
@@ -153,7 +153,7 @@ Put these in the `.env` file beside `compose.yaml`, then run `docker compose up 
 | `RELAY_UID`, `RELAY_GID` | `1000` | The ids of the user the container runs as (*build*) |
 | `RELAY_ALLOWED_HOSTS` | | Other names the server answers to, comma-separated: a tailnet name, or your HTTPS reverse proxy's ([From another computer](#from-another-computer)) |
 | `RELAY_APPARMOR` | `unconfined` | The container's AppArmor profile: `harness-relay` on Ubuntu 23.10 and later, once it is loaded ([The sandboxes in the container](#the-sandboxes-in-the-container)) |
-| `RELAY_APT_PACKAGES` | | Debian packages to add to the image, space-separated (*build*): `chromium` for the [browser tools](user-guide.md#common-apps), which Settings cannot install in the container, or what your projects' commands need |
+| `RELAY_PACKAGES` | | Packages to add to the image, space-separated, as Wolfi names them (*build*): `chromium` for the [browser tools](user-guide.md#common-apps), which Settings cannot install in the container: their own Chromium, Chrome for Testing at the version Harness Relay's end-to-end tests run (158 for this release), with the libraries it loads and fonts for Latin text, for Chinese, Japanese and Korean, and for emoji, in place of Wolfi's chromium package, which is months behind Chromium's releases; `build-base` for a compiler (gcc, make), `openssh-client` for Git over SSH; or what else your projects' commands need. `docker run --rm cgr.dev/chainguard/wolfi-base sh -c 'apk update -q && apk search <name>'` finds one. `RELAY_APT_PACKAGES`, its name before, adds them too; on a Debian base (`RELAY_BASE` an image Docker Hub had before Wolfi), with apt |
 | `RELAY_CLIS` | | Agent CLIs the image comes with, for a machine without internet (*build*): `all`, or some of `claude codex copilot opencode goose cline openhands pi` ([Without internet](#without-internet)) |
 | `RELAY_IMAGE` | `harness-relay:local` | The image's name, or its name in your registry; Docker Hub's, to run it as it is ([The image on Docker Hub](#the-image-on-docker-hub)) |
 | `RELAY_COMPUTER_TOKEN` | | With `compose.computer.yaml`: the token Harness Relay gives the computer beside it (required there; a long random one) ([The computer tools](#the-computer-tools)) |
@@ -365,7 +365,7 @@ Then no sandbox can start, and only conversations with full access work: the con
 
 - **No desktop app**: no window, tray menu, open at login, keep awake, **Share with your phone (Tailscale)…** or self-update; [Update](#update-back-up-remove) by building it again, or by pulling a newer one. Settings' version card says `source`, without a commit (the image has no `.git`).
 - **No folder dialog**: type the working directory's path in New chat.
-- **No administrator rights**: Settings cannot install system packages in the container. What the sandboxes need is in the image already; for the browser tools, build it with `RELAY_APT_PACKAGES=chromium`.
+- **No administrator rights**: Settings cannot install system packages in the container. What the sandboxes need is in the image already; for the browser tools, build it with `RELAY_PACKAGES=chromium`, and for a compiler (native npm or pip packages without a prebuilt one) or Git over SSH, with `build-base` and `openssh-client`, which the image leaves out to keep what it has to keep patched small.
 - **No Docker inside**: what needs a Docker engine does not work in the container, and the Docker socket is not given to it on purpose: [app previews](user-guide.md#previewing-an-app) of npm projects, `Dockerfile`s and Compose files (a static site's preview works), and a [computer](user-guide.md#the-chats-computer-cua) for each folder: [The computer tools](#the-computer-tools) runs one beside it instead.
 - **Previews in Safari**: Safari keeps no secure cookie on plain-HTTP `*.localhost`, and the fallback Harness Relay has for it takes only connections from the server's own loopback, which a published port is not, so a preview may not open in Safari (from the code; not tried). Chrome, Edge and Firefox are not affected.
 - **Copilot and Antigravity** need another way to sign in ([Add members](#add-members)).
@@ -380,7 +380,14 @@ docker compose build --pull
 docker compose up -d
 ```
 
-Each release moves `latest-release` forward. `--pull` takes the newest image the build starts from: Docker Hub's `latest`, when `RELAY_BASE` names it (with a version there, put the new release's in its place first), else Node.js's. Running Docker Hub's image as it is: `docker compose pull`, then `docker compose up -d --no-build`. With the computer tools, each command takes `-f compose.yaml -f compose.computer.yaml` too, unless `COMPOSE_FILE` in `.env` names both. Should `git pull` ever refuse, `git fetch origin latest-release && git reset --hard FETCH_HEAD` takes the release as it is (your `.env` and `compose.override.yaml` are not in git, and stay). The volumes and your workspace stay. Agents at work stop with the old container, and their runs carry on once it is back, as after any restart of the server ([Architecture → Failed turns and a stopped server](architecture.md#failed-turns-and-a-stopped-server)). The CLIs installed from Settings stay in the data volume: update them from their cards.
+Each release moves `latest-release` forward. `--pull` takes the newest image the build starts from: Docker Hub's `latest`, when `RELAY_BASE` names it (with a version there, put the new release's in its place first), else Wolfi's and Node.js's images, with the updates they have. Running Docker Hub's image as it is: `docker compose pull`, then `docker compose up -d --no-build`. With the computer tools, each command takes `-f compose.yaml -f compose.computer.yaml` too, unless `COMPOSE_FILE` in `.env` names both. Should `git pull` ever refuse, `git fetch origin latest-release && git reset --hard FETCH_HEAD` takes the release as it is (your `.env` and `compose.override.yaml` are not in git, and stay). The volumes and your workspace stay. Agents at work stop with the old container, and their runs carry on once it is back, as after any restart of the server ([Architecture → Failed turns and a stopped server](architecture.md#failed-turns-and-a-stopped-server)). The CLIs installed from Settings stay in the data volume: update them from their cards.
+
+From the release after 2026-12-11.1 on, the image is built on Wolfi, Chainguard's minimal Linux, with every update it has when it is built, instead of Debian 12's full Node.js image, in which scanners found hundreds of known vulnerabilities. Your conversations, sign-ins and the CLIs Settings installed stay, in their volumes; what changes:
+
+- **Your packages are Wolfi's**, installed with apk: `RELAY_PACKAGES` takes Wolfi's names, mostly Debian's (`openssh-client`, `git-lfs`), not always (`build-base` for `build-essential`). `RELAY_APT_PACKAGES`, its name before, still works, with Wolfi's names.
+- **`chromium` is the browser tools' own Chromium**: Chrome for Testing, the version the end-to-end tests run (158), rather than a distribution's package (Debian's was 156, Wolfi's is 149), at `/usr/bin/chromium` as before, for the browser tools and for agents' commands, with fonts for Chinese, Japanese and Korean and for emoji, which Debian's came without (DejaVu alone).
+- **Less comes with it**: no compiler (gcc, make), ssh, wget, `file`, `patch`, gpg, Mercurial, Subversion, ImageMagick, `pkg-config` nor libraries' headers, which the full image had. If your agents use them, add them when you update, for example `RELAY_PACKAGES="build-base openssh-client wget file patch gnupg"` in `.env`, then `docker compose up -d --build`.
+- **Python is 3.13** (3.11 before): a virtual environment made with the old one (in your workspace, or in the home volume) needs making again; a program installed in the home volume with `npm install -g` or `pip install --user` that loads a library the full image had may need it added, or installing again.
 
 **Back up** the two volumes (stop it first, so that the database is not being written):
 
@@ -396,6 +403,16 @@ The archive holds `secrets.key` with the database it unlocks, and the CLIs' sign
 **Remove** it: `docker compose down` stops and removes the container and keeps the volumes; `docker compose down -v` deletes the volumes too (the conversations, keys and sign-ins). Your workspace folder stays either way. `docker image rm harness-relay:local` removes the image (and `docker image rm agenticsystemlab/harness-relay:latest` Docker Hub's, `:offline` its offline image). With the computer tools, `docker compose -f compose.yaml -f compose.computer.yaml down` removes the computer's container too, and everything in it.
 
 ## What was tested
+
+The image on Wolfi, on 12 December 2026, on macOS (arm64) with OrbStack (Docker Engine 29.8, Compose 5.5):
+
+- Built with `RELAY_PACKAGES=chromium`, `node scripts/docker/check.ts` passed all 23 checks: the image's own checks below, Copilot's sandbox's `iptables` on the nf_tables backend, Chrome for Testing 158.0.8127.18 at `/usr/bin/chromium`, and the browser tools opening a page of their own, following a link, taking a screenshot and opening `https://example.com` through their proxy, as the container's user with Chromium in its own sandbox. Harness Relay's own sandbox check in it passed all 79 of its checks. The image is 869 MB without the browser, 1.6 GB with it.
+- Trivy found no known vulnerability in Wolfi's packages, the browser's libraries included; it found 22 High and 6 Medium in the packages npm itself ships (`tar`, `glob`, `minimatch`), fixed only in their new majors, which no npm release takes yet (npm 12.2.3 bundles the same versions). (In the Debian image of 2026-12-11.1: 22 Critical and 775 High.)
+- From Settings, all twelve CLIs installed from their cards. On a model server on another machine of the network (Gemma 4 26B on Ollama), the eight that run on a model connection (Claude Code, Codex, Copilot, OpenCode, Goose, Cline, OpenHands, Pi) answered a question, and each, in Edit, wrote a file and ran a command in its sandbox; Grok does not start without its own xAI sign-in. Copilot's sandbox refused every command until its `iptables` was on the nf_tables backend, as the image now has it.
+- Voice input's engine and its `small` model installed from Settings, and a recording transcribed in 6 seconds.
+- Cua 0.31.7 installed from Settings; with the computer beside it (`compose.computer.yaml`), a chat connected to it in 2 seconds, got its screen and sent a file in and back.
+
+The entries below were tested with the image on Debian, before it moved to Wolfi.
 
 On 10 December 2026, on Linux (x86_64, kernel 6.18) with Docker Engine 29.9 and Compose 5.7:
 
