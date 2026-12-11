@@ -32,7 +32,7 @@ flowchart LR
 
 ## 需要準備
 
-- **Docker Engine 與 Compose v2**（`docker compose`），在 Linux 上。試過 x86_64；它的基礎映像檔和套件也有 arm64 版，但沒有試過。macOS 和 Windows 上的 Docker Desktop 跑的是同樣的 Linux 容器，應該一樣能用，但也沒有試過。
+- **Docker Engine 與 Compose v2**（`docker compose`），在 Linux 上。試過 x86_64。給沒有網際網路的機器用的映像檔也在 macOS（arm64）的 Docker Desktop 上試過；不含 agent CLI 的映像檔沒有在 arm64 或 Docker Desktop 上試過（Docker Desktop 跑的是同樣的 Linux 容器，應該一樣能用），Windows 的 Docker Desktop 也沒有試過。
 - **Git**，用來取得這個 repository：映像檔在你的機器上從它建置（`compose.yaml` 和 `Dockerfile` 在根目錄）。
 - **約 3 GB 的磁碟空間**給映像檔（Debian 完整版的 Node.js 24 映像檔，附有 Git、Python 和編譯器，給 agent 的指令用），另外還要留空間給你安裝的 CLI 和你的專案。
 

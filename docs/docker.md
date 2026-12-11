@@ -32,7 +32,7 @@ flowchart LR
 
 ## What you need
 
-- **Docker Engine with Compose v2** (`docker compose`) on Linux. It was tried on x86_64; its base image and packages exist for arm64 too, which was not tried. Docker Desktop on macOS and Windows runs the same Linux containers and should work the same way, but was not tried either.
+- **Docker Engine with Compose v2** (`docker compose`) on Linux. It was tried on x86_64. The image for a machine without internet was also tried on Docker Desktop on macOS (arm64); the image without the agent CLIs was not tried on arm64 or on Docker Desktop, which runs the same Linux containers and should work the same way, nor on Docker Desktop for Windows.
 - **Git**, to get the repository: the image is built from it on your machine (`compose.yaml` and `Dockerfile` at its root).
 - **About 3 GB of disk** for the image (Debian's full Node.js 24 image, with Git, Python and a compiler for the agents' commands), and room for the CLIs you install and your projects.
 
