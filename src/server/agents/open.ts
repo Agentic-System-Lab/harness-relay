@@ -458,6 +458,20 @@ export interface OpenProcess {
 }
 
 /**
+ * Why an open agent cannot run below full access on `platform`, in the user's language, or undefined
+ * when it can: on native Windows none can (the relay sandbox is not ready there), and an agent's own
+ * `sandboxUnsupported` (OpenCode on Linux). Such a run is refused before anything starts; the lead
+ * member, whose runs are read-only, is never adopted on one (`SettingsStore.adoptFirstLead()`).
+ */
+export function sandboxRefusal(
+  agent: Pick<OpenAgentProcess, 'provider' | 'sandboxUnsupported'>,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (platform === 'win32') return t().openNoWindowsSandbox(PROVIDER_LABEL[agent.provider]);
+  return agent.sandboxUnsupported?.(platform);
+}
+
+/**
  * Gets an open agent's process ready for one run: refuses an adapter that is not done, reads the run's
  * backend and model, checks the relay sandbox below full access (failing closed, and on native Windows
  * refusing), creates the home, the run's state folder (emptied first with `freshState`) and its own temp
@@ -480,8 +494,7 @@ export async function startOpenProcess(
   const sandboxed = o.permission !== 'full';
   let protectedPaths: string[] = [];
   if (sandboxed) {
-    if (deps.platform === 'win32') throw new AgentRunError(t().openNoWindowsSandbox(cli));
-    const refused = agent.sandboxUnsupported?.(deps.platform);
+    const refused = sandboxRefusal(agent, deps.platform);
     if (refused) throw new AgentRunError(refused);
     const available = await deps.sandboxAvailable();
     // The reason already says what failed and how to fix it, in the user's language: passed on as it is.

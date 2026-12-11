@@ -23,6 +23,7 @@ flowchart LR
 - [設定](#設定)
 - [從另一台電腦連線](#從另一台電腦連線)
 - [在雲端機器上](#在雲端機器上)
+- [沒有網際網路的機器](#沒有網際網路的機器)
 - [容器裡的沙箱](#容器裡的沙箱)
 - [安全性](#安全性)
 - [有哪些不同](#有哪些不同)
@@ -74,7 +75,7 @@ docker compose exec relay npm run --silent login
 
 ## 加入成員
 
-映像檔裡沒有任何 agent 的 CLI：由你選要裝哪些。
+映像檔裡沒有任何 agent 的 CLI：由你選要裝哪些。（要給沒有網際網路的機器用，就建置一個附帶它們的映像檔：見[沒有網際網路的機器](#沒有網際網路的機器)。）
 
 - **從設定頁**（建議）：**設定 → 成員**，該 CLI 的卡片，**安裝 <CLI>**。Harness Relay 會把它放進 data volume（`/data/clis/<cli>`），所以重新啟動和重新建置後都還在，也能在那裡更新或退回（[從設定頁安裝 CLI](user-guide.zh-TW.md#從設定頁安裝-cli)）。
 - **在容器的 shell 裡**：`docker compose exec relay bash`，再 `npm install -g <套件>` 或用原廠的安裝程式。這些會裝進 home volume（`/home/node/.npm-global`、`/home/node/.local/bin`），它們在 `PATH` 上，也會一直留著。
@@ -116,7 +117,8 @@ services:
 | `RELAY_ALLOWED_HOSTS` | | 伺服器另外接受的名稱，以逗號分隔：tailnet 名稱，或你的 HTTPS 反向代理的名稱（[從另一台電腦連線](#從另一台電腦連線)） |
 | `RELAY_APPARMOR` | `unconfined` | 容器的 AppArmor 設定檔：在 Ubuntu 23.10 以後，載入之後設為 `harness-relay`（[容器裡的沙箱](#容器裡的沙箱)） |
 | `RELAY_APT_PACKAGES` | | 要加進映像檔的 Debian 套件，以空白分隔（*建置*）：`chromium` 給[瀏覽器工具](user-guide.zh-TW.md#常用-app)用，設定頁沒辦法在容器裡安裝它；或你專案的指令需要的東西 |
-| `RELAY_IMAGE` | `harness-relay:local` | 映像檔的名稱 |
+| `RELAY_CLIS` | | 映像檔附帶的 agent CLI，給沒有網際網路的機器用（*建置*）：`all`，或 `claude codex copilot opencode goose cline openhands pi` 中的幾個（[沒有網際網路的機器](#沒有網際網路的機器)） |
+| `RELAY_IMAGE` | `harness-relay:local` | 映像檔的名稱，或它在你的 registry 裡的名稱 |
 
 伺服器的其他變數（[環境變數](user-guide.zh-TW.md#環境變數)、[開發者指南的清單](developer-guide.zh-TW.md#環境變數)）寫在 `compose.override.yaml` 的 `environment:` 底下：
 
@@ -154,6 +156,74 @@ services:
 - **Ubuntu 23.10 以後**（包括很多業者的映像檔用的 24.04）會用 AppArmor 限制 user namespace；機器需要什麼見[容器裡的沙箱](#容器裡的沙箱)。
 - **在你機器上執行 Compose 檔的工具**（自架平台，例如 Coolify、Compose 模式的 Dokploy，或 Portainer 的 stack）只要保留它的 `security_opt`、`devices` 和 volume，就能執行 `compose.yaml`；會拿掉這些的工具，沙箱就缺少需要的東西。這些工具都沒有試過。
 - **替你執行容器的平台**（Cloud Run、AWS Fargate、Azure Container Apps、Railway、Render 之類）通常不讓容器關掉 seccomp 和 AppArmor，也拿不到 `/dev/net/tun`，有些還沒有持久的磁碟：在那裡沙箱無法運作，只剩完全存取能用，容器是唯一的邊界。Harness Relay 沒有在其中任何一個試過，也不是為它們設計的：請用虛擬機器。
+
+## 沒有網際網路的機器
+
+機器連不到網際網路，但在它的網路裡連得到你的模型伺服器（vLLM、Ollama、LM Studio、llama.cpp，或任何提供 OpenAI 相容 API 的伺服器）和 Docker registry 時：在連得到網際網路的機器上建置附帶 agent CLI 的映像檔，推到 registry，再到那台機器上拉下來。執行之後就不再下載任何東西。
+
+**在那裡能用的**：在你自己的模型伺服器上、不需要原廠任何服務的 CLI（[模型連線](user-guide.zh-TW.md#模型連線)）。
+
+| CLI | 沒有網際網路時 | 模型伺服器要提供的 API |
+| --- | --- | --- |
+| OpenCode、Goose、Cline、OpenHands、Pi | 能用：它們本來就只用你的模型連線（OpenCode 跟在任何 Linux 上一樣，只能用完全存取：[開源 agent → OpenCode](open-agents.zh-TW.md#opencode)） | Chat Completions（`/v1/chat/completions`） |
+| Claude Code | 能用，不需要登入 | Anthropic Messages（`/v1/messages`） |
+| Codex | 能用，不需要登入 | Responses（`/v1/responses`） |
+| Copilot | 能用：在你的模型上它離線執行，完全不連 GitHub | Chat Completions |
+| Grok | 不能用：啟動時一定要它自己的登入 | |
+| Cursor、Antigravity、Muse Code | 不能用：它們的模型只在自己的服務上執行 | |
+
+vLLM、Ollama、LM Studio 和 llama.cpp 三種都提供。只提供 Chat Completions 的伺服器，能跑 Copilot 和開源 agent。
+
+**1. 在連得到網際網路的機器上**（處理器要和沒有網際網路的那台一樣，x86_64 或 arm64），在這個 repository 裡，把這些寫進 `.env`：
+
+```bash
+RELAY_CLIS=all
+RELAY_IMAGE=registry.example.internal/harness-relay:2026-12-11
+RELAY_UID=1000
+RELAY_GID=1000
+```
+
+再建置映像檔並推上去（registry 要求登入的話，先 `docker login registry.example.internal`）：
+
+```bash
+docker compose build
+docker compose push
+```
+
+- `RELAY_CLIS`：`all`，或 `claude codex copilot opencode goose cline openhands pi` 中的幾個，以空白或逗號分隔；`all` 讓映像檔多出約 2.7 GB（其中 0.8 GB 是附帶自己的 Python 的 OpenHands）。每個都跟從設定頁安裝時一樣，裝這一版 Harness Relay 檢查過的版本，放在 `/opt/relay-clis`，在 `PATH` 上。它們對容器的使用者是唯讀的，不會自己更新：較新的版本跟著下一個映像檔來。Grok、Cursor、Antigravity 和 Muse Code 不能放進去（建置會停下並說明原因）。
+- `RELAY_UID`、`RELAY_GID`：*沒有*網際網路那台機器上、擁有 workspace 的使用者的 id（在那裡執行 `id -u`、`id -g`），因為映像檔是用它們建置的（[啟動](#啟動)）。
+- `RELAY_IMAGE`：映像檔在你的 registry 裡的名稱，每次建置用一個新的 tag，沒有網際網路的機器才能改回前一個。
+- 沒有 registry 時：`docker save registry.example.internal/harness-relay:2026-12-11 | gzip > relay.tar.gz`，把檔案帶過去，在那裡執行 `docker load -i relay.tar.gz`。
+
+**2. 在沒有網際網路的機器上**，放一份這個 repository（需要的是 `compose.yaml` 和 `docker/`）和同一個 `.env`：
+
+```bash
+mkdir -p workspace
+docker compose pull
+docker compose up -d --no-build
+docker compose logs relay
+```
+
+在那裡絕對不要加 `--build`：建置要下載 Node.js 的映像檔、Debian 和 npm 的套件，沒有網際網路就會失敗。其餘和[啟動](#啟動)一樣：log 裡的登入連結；在 Ubuntu 23.10 以後要載入 AppArmor 設定檔（[容器裡的沙箱](#容器裡的沙箱)）。
+
+**3. 在設定頁**，登入之後：
+
+1. **設定 → 成員 → 模型連線 → 自訂端點 → ＋ 新增端點**：填容器連得到的模型伺服器位址，例如 `http://10.0.0.5:8000/v1`，按**載入模型**、勾選，再按**儲存**。`localhost` 是容器自己，不是那台機器：模型伺服器在同一台機器上時，在 `compose.override.yaml` 裡給容器加上 `host.docker.internal`，並讓伺服器聽在 `127.0.0.1` 以外的位址（Ollama 設 `OLLAMA_HOST=0.0.0.0`）：
+
+   ```yaml
+   services:
+     relay:
+       extra_hosts:
+         - host.docker.internal:host-gateway
+   ```
+
+   再用 `http://host.docker.internal:11434/v1`（Ollama 的埠）。
+2. 每位成員的模型，或每個 CLI 卡片上的預設模型，從模型選單的**你自己的端點**選。Claude Code、Codex 和 Copilot 用這些模型不需要登入，但它們的卡片仍會顯示尚未登入，所以[自動組隊](user-guide.zh-TW.md#自動組隊)不會用它們，只用開源 agent：請在你自己設定的團隊或範本裡把它們指派給成員。
+3. **首席成員**（**設定 → 成員 → 首席成員**）：加入模型伺服器之後，Harness Relay 會選第一位能執行首席成員工作（都是唯讀）的就緒成員：Goose，用你伺服器的第一個模型（OpenCode 在 Linux 上只能用完全存取，Claude Code、Codex 和 Copilot 則算尚未登入）。想換的話，可以在那裡改成其他開源 agent 或你的其他模型。
+
+**沒有網際網路時不能用的**：需要連到網際網路上某個服務的功能。分享（GitHub gist）、常用 App（郵件、行事曆、Drive、Slack、GitHub）、發布應用程式、瀏覽器工具開你網路以外的網站、agent 自己的網路搜尋、從設定頁安裝或更新 CLI、語音輸入的本機引擎和模型（要下載；用模型連線接你自己伺服器上的語音模型可以），以及 npm 專案的[應用程式預覽](user-guide.zh-TW.md#預覽應用程式)（要下載套件）。
+
+**更新**：在連得到網際網路的機器上建置並推一個新的 tag，在沒有網際網路的機器上把它寫進 `RELAY_IMAGE`，再執行一次 `docker compose pull` 和 `docker compose up -d --no-build`。volume 和你的 workspace 都會留著。
 
 ## 容器裡的沙箱
 
@@ -240,6 +310,13 @@ docker compose start
 - 沒有那些容器設定時，`bwrap` 停在 *No permissions to create new namespace*。
 - 用 `RELAY_APT_PACKAGES=chromium` 建置後，瀏覽器工具自己會啟動真正瀏覽器的測試（`test/browser.test.ts`，共 21 項）在容器裡、以容器的使用者、用 `compose.yaml` 的設定全部通過，Chromium 跑在它自己的沙箱裡。
 
+給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日，在 macOS（arm64）的 Docker Desktop（Engine 29.8、Compose 5.5）上：
+
+- 用 `RELAY_CLIS=all` 建置：八個 CLI 都是這個版本檢查過的版本，在建置中約花四分鐘（Goose 和 OpenHands 的下載最久），映像檔 4.3 GB。在裡面，每個 CLI 都能以容器的使用者回答 `--version`，而這個使用者不能寫入 `/opt/relay-clis`。
+- `node scripts/docker-check.ts --offline` 的 29 項全部通過：上面映像檔自己的檢查，接著在一個連不到其他地方的 Compose 網路上：連不到 npm 的 registry 和直接的 IP 位址、連得到旁邊的腳本模型、`PATH` 上有八個 CLI、把那個模型加為端點、自動選 Goose 當首席成員，以及八個 CLI 都在那個模型上 6 秒內回答一輪，唯讀（OpenCode 用完全存取），其他開源 agent 在 Harness Relay 自己的沙箱裡。
+- 把那個模型換成轉送到網路上另一台機器的真實 OpenAI 相容伺服器（Qwen4 35B-A3B），容器仍連不到網際網路：自動選的首席成員 Goose 為一個問題設計了三人團隊，他們也在那台伺服器上回答了。
+- `docker compose push` 到同一台機器上的 registry，接著刪掉映像檔，再 `docker compose pull` 與 `docker compose up -d --no-build`：它健康地啟動，附帶它的 CLI，並印出登入連結。（只用 `up --no-build` 也會拉取缺少的映像檔。）
+
 在 GitHub 的 Ubuntu 26.04 runner 上（x86_64，2026 年 11 月 29 日的映像檔），[Docker workflow](../.github/workflows/docker.yml) 每次改到映像檔的組成都會建置映像檔並執行同樣的檢查。在那裡，`kernel.apparmor_restrict_unprivileged_userns` 是 `1`，Ubuntu 自己給 `/usr/bin/bwrap` 的設定檔也有載入：用 `apparmor=unconfined` 時沙箱起不來（*Failed RTM_NEWADDR*）；用 `RELAY_APPARMOR=harness-relay` 時起得來，AppArmor 像重新開機那樣重新載入設定檔之後也一樣，`docker-check.ts` 的 17 項全部通過，其中沙箱檢查的 80 項也全過（agent 的記憶體在那裡被 Yama 拒絕）。在映像檔把 bubblewrap 放到 `/usr/local/bin` 之前，那裡的沙箱不論用容器的設定檔或解除限制都起不來（*nested userns is capability-restricted*），只有換掉 Ubuntu 的設定檔才行。
 
-沒有試過：Docker Desktop、arm64、雲端業者的機器、容器裡各 agent CLI 自己的沙箱，以及在那裡登入每個 CLI。
+沒有試過：在 Docker Desktop 與 arm64 上不帶 `RELAY_CLIS` 的映像檔、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令），以及在那裡登入每個 CLI。給沒有網際網路的機器用的映像檔還沒在 Linux 本身上試過：Docker workflow 的第二個 job 會在每次改動時在那裡檢查它。

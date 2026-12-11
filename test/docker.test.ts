@@ -2,11 +2,33 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { containerIds, cookieOf, sandboxSummary, signInFrom } from '../scripts/docker-check';
+import { MODEL } from '../scripts/cli-check/model';
+import { clineAgent } from '../src/server/agents/cline';
+import { gooseAgent } from '../src/server/agents/goose';
+import { opencodeAgent } from '../src/server/agents/opencode';
+import { openhandsAgent } from '../src/server/agents/openhands';
+import { piAgent } from '../src/server/agents/pi';
+import {
+  ENDPOINT_ID,
+  MODEL_ID,
+  MODEL_PORT,
+  OFFLINE_CLIS,
+  containerIds,
+  cookieOf,
+  lastReply,
+  offlineCompose,
+  offlinePermission,
+  sandboxSummary,
+  signInFrom,
+} from '../scripts/docker-check';
+import { IMAGE_CLIS, parseClis, refusal } from '../scripts/docker-clis';
+import { CLI_RECIPES, installedProgram } from '../src/server/cliInstall';
+import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
+import { ENDPOINT_ID_RE, OPEN_PROVIDERS, PROVIDERS, isEndpointCli } from '../src/shared/types';
 import { DEFAULT_PORT } from '../src/server/ports';
 import { hostTmpRefusal } from '../src/server/relaySandbox';
 import { loginLines, signInLink } from '../src/server/signin';
@@ -175,7 +197,14 @@ describe('compose.yaml', () => {
     expect(args.RELAY_UID).toBe('1000');
     expect(args.RELAY_GID).toBe('1000');
     expect(args.RELAY_APT_PACKAGES).toBe('""');
+    // The CLIs the image comes with, for a machine without internet: none by default.
+    expect(interpolate(relay.build.args.RELAY_CLIS!)).toBe('');
+    expect(interpolate(relay.build.args.RELAY_CLIS!, { RELAY_CLIS: 'all' })).toBe('all');
+    expect(args.RELAY_CLIS).toBe('""');
     expect(interpolate(relay.image)).toBe('harness-relay:local');
+    expect(interpolate(relay.image, { RELAY_IMAGE: 'registry.example.internal/harness-relay:offline' })).toBe(
+      'registry.example.internal/harness-relay:offline',
+    );
     expect(relay.restart).toBe('unless-stopped');
   });
 
@@ -191,7 +220,7 @@ describe('Dockerfile', () => {
     const major = /(\d+)/.exec(pkg.engines.node)![1];
     expect(dockerfile.find((i) => i.op === 'ARG' && i.args.startsWith('NODE_VERSION='))?.args).toBe(`NODE_VERSION=${major}`);
     const froms = dockerfile.filter((i) => i.op === 'FROM');
-    expect(froms).toHaveLength(3);
+    expect(froms).toHaveLength(4);
     for (const from of froms) expect(from.args).toMatch(/^node:\$\{NODE_VERSION\}-bookworm\b/);
   });
 
@@ -258,8 +287,41 @@ describe('Dockerfile', () => {
       }
     }
     expect(copies.map((c) => c.args)).toEqual(
-      expect.arrayContaining(['--from=packages /app/node_modules ./node_modules', '--from=build /app/dist/web ./dist/web']),
+      expect.arrayContaining([
+        '--from=packages /app/node_modules ./node_modules',
+        '--from=build /app/dist/web ./dist/web',
+        '--from=clis /opt/relay-clis /opt/relay-clis',
+      ]),
     );
+  });
+
+  it('installs the CLIs RELAY_CLIS names as Settings does, in a stage of their own, and puts them on the PATH after your own', () => {
+    const at = dockerfile.findIndex((i) => i.op === 'FROM' && /\bAS clis$/.test(i.args));
+    expect(at).toBeGreaterThan(-1);
+    const stage = dockerfile.slice(
+      at,
+      dockerfile.findIndex((i, n) => n > at && i.op === 'FROM'),
+    );
+    expect(stage.find((i) => i.op === 'ARG')?.args).toBe('RELAY_CLIS=""');
+    // Python's compiled files written at build time: OpenHands' folder is read-only at run time.
+    expect(envOf(stage).UV_COMPILE_BYTECODE).toBe('1');
+    const copies = stage.filter((i) => i.op === 'COPY').map((i) => i.args);
+    // The server's own packages (tsx runs the script), none of the development ones.
+    expect(copies).toContain('--from=packages /app/node_modules ./node_modules');
+    for (const copy of copies.filter((c) => !c.includes('--from='))) {
+      for (const source of copy.split(/\s+/).slice(0, -1)) {
+        expect(existsSync(join(ROOT, source)), source).toBe(true);
+        expect(inContext(source), source).toBe(true);
+      }
+    }
+    const install = stage.find((i) => i.op === 'RUN')!.args;
+    expect(install).toContain('mkdir -p /opt/relay-clis/bin');
+    // Only when it names some: the image people build by default installs none.
+    expect(install).toContain('if [ -n "$RELAY_CLIS" ]; then node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi');
+    // On the PATH, after the home volume's folders: a CLI you install in the container's shell comes first.
+    const path = imageEnv.PATH!.split(':');
+    expect(path.indexOf('/opt/relay-clis/bin')).toBeGreaterThan(path.indexOf('/home/node/.npm-global/bin'));
+    expect(path.indexOf('/opt/relay-clis/bin')).toBeLessThan(path.indexOf('$PATH'));
   });
 });
 
@@ -326,7 +388,13 @@ describe('.dockerignore', () => {
 
 describe('the packages the image installs', () => {
   /** What the image runs, besides every file of the server: the scripts started in it (docs/docker.md, scripts/docker-check.ts). */
-  const ENTRIES = ['scripts/login.ts', 'scripts/sandbox-check.ts'];
+  const ENTRIES = [
+    'scripts/login.ts',
+    'scripts/sandbox-check.ts',
+    'scripts/docker-clis.ts',
+    'scripts/docker-check.ts',
+    'scripts/cli-check/model.ts',
+  ];
   const IMPORT = /(?:^|[\s;])(?:import|export)\s+(type\s+)?(?:[^'";]*?\bfrom\s*)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
 
   /** The packages these files import at run time (not their types), with the repository's files they import followed. */
@@ -479,6 +547,99 @@ describe('scripts/docker-check.ts', () => {
   });
 });
 
+describe('scripts/docker-clis.ts', () => {
+  it('can put in the image the CLIs whose install is the version checked: those that run on your own model server with no sign-in', () => {
+    // Claude Code, Codex and Copilot on an endpoint need no sign-in; Grok needs its own to start.
+    expect([...IMAGE_CLIS].sort()).toEqual([...OPEN_PROVIDERS, ...PROVIDERS.filter((p) => isEndpointCli(p) && p !== 'grok')].sort());
+    expect(IMAGE_CLIS).toEqual(PROVIDERS.filter((p) => IMAGE_CLIS.includes(p)));
+    expect([...IMAGE_CLIS]).toEqual([...OFFLINE_CLIS]);
+    // Each one's program named as the CLI is (the offline check finds them so).
+    for (const p of IMAGE_CLIS) expect(basename(installedProgram(CLI_RECIPES[p], '/opt/relay-clis/x', 'linux')), p).toBe(p);
+    for (const p of IMAGE_CLIS) expect(CHECKED_VERSIONS[p], p).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it("reads RELAY_CLIS: names separated by spaces or commas, all for every one, each once, in Settings' order", () => {
+    expect(parseClis(['all'])).toEqual({ clis: [...IMAGE_CLIS], refused: [] });
+    expect(parseClis(['codex,claude', 'Codex'])).toEqual({ clis: ['claude', 'codex'], refused: [] });
+    expect(parseClis(['pi', 'all'])).toEqual({ clis: [...IMAGE_CLIS], refused: [] });
+    expect(parseClis(['claude, openhands ,'])).toEqual({ clis: ['claude', 'openhands'], refused: [] });
+    expect(parseClis([])).toEqual({ clis: [], refused: [] });
+    expect(parseClis(['claude', 'grok', 'nope'])).toEqual({ clis: ['claude'], refused: ['grok', 'nope'] });
+  });
+
+  it('refuses the CLIs that need their own service, pointing to Settings, and a name it does not know', () => {
+    for (const p of ['grok', 'cursor', 'antigravity', 'muse']) expect(refusal(p)).toMatch(/Install it from its card in Settings/);
+    expect(refusal('nope')).toBe(`nope is not a CLI the image can come with: ${IMAGE_CLIS.join(', ')}, or all.`);
+  });
+});
+
+describe("scripts/docker-check.ts's offline check", () => {
+  const yaml = offlineCompose(9123);
+  // `!reset` is Compose's, which the YAML parser leaves as it is.
+  const file = parse(yaml.replace('!reset ', '')) as {
+    services: Record<
+      string,
+      { networks: string[]; ports?: string[]; entrypoint?: string[]; environment?: Record<string, string>; image?: string }
+    >;
+    networks: Record<string, { internal?: boolean } | null>;
+  };
+
+  it('runs Harness Relay on a network that reaches nothing else, with no port of its own', () => {
+    expect(yaml).toContain('    ports: !reset []');
+    expect(file.services.relay!.networks).toEqual(['offline']);
+    expect(file.networks.offline).toEqual({ internal: true });
+    // Its lead member's own work, which its CLI's default model (its maker's) would do, is off.
+    expect(file.services.relay!.environment).toEqual({ RELAY_SUGGESTIONS: 'off', RELAY_LONG_TERM_MEMORY: 'off', RELAY_CHAT_TITLES: 'off' });
+  });
+
+  it('puts the scripted model beside it on that network only, from the same image', () => {
+    const model = file.services.model!;
+    expect(model.networks).toEqual(['offline']);
+    expect(model.image).toBe('${RELAY_IMAGE:-harness-relay:local}');
+    expect(model.entrypoint).toEqual(['node', '--import', 'tsx', 'scripts/docker-check.ts', '--serve-model', String(MODEL_PORT)]);
+    expect(MODEL_ID).toBe(MODEL);
+    expect(ENDPOINT_ID).toMatch(ENDPOINT_ID_RE);
+  });
+
+  it('reaches Harness Relay through a door that publishes its port on 127.0.0.1 only, as compose.yaml does', () => {
+    const door = file.services.door!;
+    expect(door.networks).toEqual(['offline', 'outside']);
+    expect(door.ports).toEqual(['127.0.0.1:9123:9123']);
+    expect(door.entrypoint).toEqual(['socat', 'TCP-LISTEN:9123,fork,reuseaddr', 'TCP:relay:9123']);
+    expect(file.networks.outside).toEqual({});
+  });
+
+  it('runs each turn read-only, in its sandbox, but where an open agent runs on Linux only with full access', () => {
+    const linuxOnlyFull = new Set<string>(
+      [opencodeAgent, gooseAgent, clineAgent, openhandsAgent, piAgent]
+        .filter((a) => a.process.sandboxUnsupported?.('linux'))
+        .map((a) => a.provider),
+    );
+    expect([...linuxOnlyFull]).toEqual(['opencode']);
+    for (const cli of OFFLINE_CLIS) expect(offlinePermission(cli)).toBe(linuxOnlyFull.has(cli) ? 'full' : 'read-only');
+  });
+
+  it("reads a chat's last reply by a member: its text, how it ended and its error", () => {
+    const user = { author: { kind: 'user' }, status: 'done', parts: [{ type: 'text', text: 'Reply [cli-check:reply:abc]' }] };
+    expect(lastReply({ messages: [user] })).toBeUndefined();
+    const reply = {
+      author: { kind: 'agent' },
+      status: 'done',
+      parts: [
+        { type: 'thinking', text: 'x' },
+        { type: 'text', text: 'abc' },
+        { type: 'text', text: '!' },
+      ],
+    };
+    expect(lastReply({ messages: [user, reply] })).toEqual({ status: 'done', text: 'abc!' });
+    expect(lastReply({ messages: [user, { author: { kind: 'agent' }, status: 'error', error: 'no route', parts: [] }] })).toEqual({
+      status: 'error',
+      text: '',
+      error: 'no route',
+    });
+  });
+});
+
 describe('the Docker workflow', () => {
   const workflow = read('.github/workflows/docker.yml');
   it('runs for a change to what the image is made of, and checks the image it built', () => {
@@ -492,10 +653,28 @@ describe('the Docker workflow', () => {
       'package-lock.json',
       'scripts/docker-check.ts',
       '.github/workflows/docker.yml',
+      // What the image for a machine without internet is made of, and its check's model.
+      'scripts/docker-clis.ts',
+      'scripts/cli-check/model.ts',
+      'src/server/cliInstall.ts',
+      'src/shared/cliVersions.ts',
     ])
       expect(paths).toContain(path);
     expect(workflow).toContain('RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build');
     expect(workflow).toContain('node scripts/docker-check.ts --no-build');
+  });
+
+  it('builds and checks the image for a machine without internet too, with every CLI it can come with', () => {
+    const job = (
+      parse(workflow) as {
+        jobs: { image: { strategy: { matrix: { offline: boolean[] } }; steps: { name?: string; env?: Record<string, string> }[] } };
+      }
+    ).jobs.image;
+    expect(job.strategy.matrix.offline).toEqual([false, true]);
+    const step = (name: string) => job.steps.find((s) => s.name === name)!;
+    expect(step('Build the image').env?.RELAY_CLIS).toBe("${{ matrix.offline && 'all' || '' }}");
+    expect(step('Check the image').env?.OFFLINE).toBe("${{ matrix.offline && '--offline' || '' }}");
+    expect(workflow).toContain('node scripts/docker-check.ts --no-build $OFFLINE');
   });
 
   it("tries the container's own AppArmor profile before it changes the machine's AppArmor", () => {

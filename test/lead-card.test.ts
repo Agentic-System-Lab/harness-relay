@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { openAgents } from '../src/server/agents/index';
+import { sandboxRefusal } from '../src/server/agents/open';
 import { openDatabase } from '../src/server/db';
 import { SettingsStore } from '../src/server/settings';
-import type { Provider, ProviderStatus } from '../src/shared/types';
+import { OPEN_PROVIDERS, isOpenProvider, type Provider, type ProviderStatus } from '../src/shared/types';
 import { changes, draftWith, leadCardShown } from '../src/web/leadCard';
 
 const dirs: string[] = [];
@@ -131,6 +133,43 @@ describe('SettingsStore.adoptFirstLead()', () => {
       expect(third.settings.lead).toEqual({ provider: 'cursor', model: undefined, effort: undefined, account: acc });
     } finally {
       third.db.close();
+    }
+  });
+
+  it('never adopts a member whose read-only runs are refused here, as OpenCode on Linux, but the next one ready', () => {
+    const { db, settings } = tempSettings();
+    try {
+      // The image for a machine without internet: Claude Code on an endpoint is not signed in, the open agents are.
+      const ready = [status('claude', { loggedIn: false }), status('opencode', { loggedIn: true }), status('goose', { loggedIn: true })];
+      const onLinux = (p: Provider) => !isOpenProvider(p) || !sandboxRefusal(openAgents[p].process, 'linux');
+      expect(settings.adoptFirstLead(ready, onLinux)).toBe(true);
+      expect(settings.lead.provider).toBe('goose');
+    } finally {
+      db.close();
+    }
+
+    const second = tempSettings();
+    try {
+      // On native Windows none of the open agents runs below full access: none is adopted.
+      const onWindows = (p: Provider) => !isOpenProvider(p) || !sandboxRefusal(openAgents[p].process, 'win32');
+      expect(second.settings.adoptFirstLead([status('opencode', { loggedIn: true }), status('pi', { loggedIn: true })], onWindows)).toBe(
+        false,
+      );
+      expect(second.settings.lead.provider).toBe('claude');
+      expect(second.settings.adoptFirstLead([status('pi', { loggedIn: true }), status('codex', { loggedIn: true })], onWindows)).toBe(true);
+      expect(second.settings.lead.provider).toBe('codex');
+    } finally {
+      second.db.close();
+    }
+  });
+});
+
+describe('sandboxRefusal()', () => {
+  it('refuses every open agent below full access on native Windows, and OpenCode alone on Linux', () => {
+    for (const p of OPEN_PROVIDERS) {
+      expect(sandboxRefusal(openAgents[p].process, 'win32')).toBeTruthy();
+      expect(Boolean(sandboxRefusal(openAgents[p].process, 'linux'))).toBe(p === 'opencode');
+      expect(sandboxRefusal(openAgents[p].process, 'darwin')).toBeUndefined();
     }
   });
 });

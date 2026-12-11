@@ -24,6 +24,7 @@ import {
 } from './agents/antigravity';
 import { askCopilotModels, copilotHome, copilotLogout, copilotSignedInAs, copilotSignedOut } from './agents/copilot';
 import { openAgents, versionEnv } from './agents/index';
+import { sandboxRefusal } from './agents/open';
 import { museKeyOnly, museProbeEnv } from './agents/muse';
 import { backendLabel } from './backends';
 import { HttpError } from './errors';
@@ -390,7 +391,7 @@ export class ProviderService {
 
   async statusAll(refresh = false): Promise<ProviderStatus[]> {
     const list = await Promise.all(PROVIDERS.map((p) => this.status(p, refresh)));
-    this.settings.adoptFirstLead(list);
+    this.settings.adoptFirstLead(list, (p) => !isOpenProvider(p) || !sandboxRefusal(openAgents[p].process, process.platform));
     return list;
   }
 

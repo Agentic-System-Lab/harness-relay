@@ -452,7 +452,12 @@ function split(text: string): string[] {
 // ---------------------------------------------------------------------------
 
 /** Starts the scripted model on 127.0.0.1 (a free port). */
-export async function startModel(scenarios: Scenarios): Promise<ScriptedModel> {
+/**
+ * Starts the scripted model, on 127.0.0.1 and a port of its own unless told otherwise: another address
+ * serves it to other machines' CLIs (scripts/docker-check.ts's offline check runs it in a container
+ * beside Harness Relay's).
+ */
+export async function startModel(scenarios: Scenarios, at: { host?: string; port?: number } = {}): Promise<ScriptedModel> {
   const requests: ModelRequest[] = [];
   const unknown: string[] = [];
   const server: Server = createServer((req, res) => {
@@ -535,10 +540,11 @@ export async function startModel(scenarios: Scenarios): Promise<ScriptedModel> {
     else geminiAnswer(answered, model, stream, send, end);
   }
 
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const host = at.host ?? '127.0.0.1';
+  await new Promise<void>((resolve) => server.listen(at.port ?? 0, host, () => resolve()));
   const port = (server.address() as { port: number }).port;
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: `http://${host}:${port}`,
     requests,
     unknown,
     close: () =>

@@ -23,6 +23,7 @@ flowchart LR
 - [Settings](#settings)
 - [From another computer](#from-another-computer)
 - [On a cloud machine](#on-a-cloud-machine)
+- [Without internet](#without-internet)
 - [The sandboxes in the container](#the-sandboxes-in-the-container)
 - [Security](#security)
 - [What works differently](#what-works-differently)
@@ -74,7 +75,7 @@ It prints a link that works once, within ten minutes, and its code, which you ca
 
 ## Add members
 
-The image has no agent CLI: you choose which to install.
+The image has no agent CLI: you choose which to install. (For a machine without internet, build one that comes with them: [Without internet](#without-internet).)
 
 - **From Settings** (recommended): **Settings → Members**, the CLI's card, **Install <CLI>**. Harness Relay puts it in the data volume (`/data/clis/<cli>`), so it stays across restarts and rebuilds, and can update or roll it back there ([Installing a CLI from Settings](user-guide.md#installing-a-cli-from-settings)).
 - **In the container's shell**: `docker compose exec relay bash`, then `npm install -g <package>` or a maker's installer. These go into the home volume (`/home/node/.npm-global`, `/home/node/.local/bin`), which is on the `PATH`, and stay too.
@@ -116,7 +117,8 @@ Put these in the `.env` file beside `compose.yaml`, then run `docker compose up 
 | `RELAY_ALLOWED_HOSTS` | | Other names the server answers to, comma-separated: a tailnet name, or your HTTPS reverse proxy's ([From another computer](#from-another-computer)) |
 | `RELAY_APPARMOR` | `unconfined` | The container's AppArmor profile: `harness-relay` on Ubuntu 23.10 and later, once it is loaded ([The sandboxes in the container](#the-sandboxes-in-the-container)) |
 | `RELAY_APT_PACKAGES` | | Debian packages to add to the image, space-separated (*build*): `chromium` for the [browser tools](user-guide.md#common-apps), which Settings cannot install in the container, or what your projects' commands need |
-| `RELAY_IMAGE` | `harness-relay:local` | The image's name |
+| `RELAY_CLIS` | | Agent CLIs the image comes with, for a machine without internet (*build*): `all`, or some of `claude codex copilot opencode goose cline openhands pi` ([Without internet](#without-internet)) |
+| `RELAY_IMAGE` | `harness-relay:local` | The image's name, or its name in your registry |
 
 Any other of the server's variables ([Environment variables](user-guide.md#environment-variables), the [developer guide's list](developer-guide.md#environment-variables)) goes under `environment:` in `compose.override.yaml`:
 
@@ -154,6 +156,74 @@ Any Linux virtual machine with Docker will do, from any provider: run the same c
 - **Ubuntu 23.10 and later** (including 24.04, the image of many providers) restrict user namespaces with AppArmor; see [The sandboxes in the container](#the-sandboxes-in-the-container) for what the machine needs.
 - **A tool that runs Compose files on your machine** (a self-hosted platform such as Coolify, Dokploy in its Compose mode, or Portainer's stacks) can run `compose.yaml` as long as it keeps its `security_opt`, `devices` and volumes; one that drops them leaves the sandboxes without what they need. Not tried with any of them.
 - **Platforms that run a container for you** (Cloud Run, AWS Fargate, Azure Container Apps, Railway, Render and the like) generally do not let a container turn off seccomp and AppArmor or get `/dev/net/tun`, and some have no lasting disk: there the sandboxes cannot work, so only full access would, with the container as the only boundary. Harness Relay was not tried on any of them, and is not meant to be: use a virtual machine.
+
+## Without internet
+
+For a machine that cannot reach the internet, but reaches a model server of yours (vLLM, Ollama, LM Studio, llama.cpp, or any server with an OpenAI-compatible API) and a Docker registry on its network: build the image on a machine that can, with the agent CLIs in it, push it to the registry, and pull it there. Nothing else is downloaded once it runs.
+
+**What runs there**: the CLIs that need no service of their maker's on your own model server ([Model connections](user-guide.md#model-connections)).
+
+| CLI | Without internet | What its model server must serve |
+| --- | --- | --- |
+| OpenCode, Goose, Cline, OpenHands, Pi | Yes: they run on your model connections only (OpenCode with full access only, as on any Linux: [Open agents → OpenCode](open-agents.md#opencode)) | Chat Completions (`/v1/chat/completions`) |
+| Claude Code | Yes, with no sign-in | Anthropic Messages (`/v1/messages`) |
+| Codex | Yes, with no sign-in | Responses (`/v1/responses`) |
+| Copilot | Yes: on your models it runs offline and never reaches GitHub | Chat Completions |
+| Grok | No: it needs its own sign-in to start | |
+| Cursor, Antigravity, Muse Code | No: their models run on their own services only | |
+
+vLLM, Ollama, LM Studio and llama.cpp serve all three. A server that serves Chat Completions only runs Copilot and the open agents.
+
+**1. On a machine with internet**, with the same processor as the one without (x86_64 or arm64), in this repository, put in `.env`:
+
+```bash
+RELAY_CLIS=all
+RELAY_IMAGE=registry.example.internal/harness-relay:2026-12-11
+RELAY_UID=1000
+RELAY_GID=1000
+```
+
+then build the image and push it (`docker login registry.example.internal` first, if your registry asks):
+
+```bash
+docker compose build
+docker compose push
+```
+
+- `RELAY_CLIS`: `all`, or some of `claude codex copilot opencode goose cline openhands pi`, separated by spaces or commas; `all` adds about 2.7 GB to the image (OpenHands, with its own Python, 0.8 GB of it). Each is installed as Settings installs it, at the version this release of Harness Relay was checked with, into `/opt/relay-clis`, on the `PATH`. They are read-only for the container's user and never update themselves: a newer one comes with the next image. Grok, Cursor, Antigravity and Muse Code cannot come with it (the build stops and says so).
+- `RELAY_UID`, `RELAY_GID`: the ids of the user who owns the workspace on the machine *without* internet (`id -u`, `id -g` there), as the image is built with them ([Start it](#start-it)).
+- `RELAY_IMAGE`: the image's name in your registry, with a tag of its own for each build, so that the machine without internet can go back to the one before.
+- Without a registry: `docker save registry.example.internal/harness-relay:2026-12-11 | gzip > relay.tar.gz`, carry the file over, and `docker load -i relay.tar.gz` there.
+
+**2. On the machine without internet**, with a copy of this repository (`compose.yaml` and `docker/` are what it needs) and the same `.env`:
+
+```bash
+mkdir -p workspace
+docker compose pull
+docker compose up -d --no-build
+docker compose logs relay
+```
+
+Never `--build` there: the build downloads Node.js's image, Debian's packages and npm's, and fails without the internet. The rest is as in [Start it](#start-it): the sign-in link in the log, the AppArmor profile on Ubuntu 23.10 and later ([The sandboxes in the container](#the-sandboxes-in-the-container)).
+
+**3. In Settings**, once signed in:
+
+1. **Settings → Members → Model connections → Custom endpoints → ＋ Add endpoint**: your model server's address as the container reaches it, such as `http://10.0.0.5:8000/v1`, then **Load models**, tick them, and **Save**. `localhost` is the container itself, not the machine: for a model server on the same machine, add `host.docker.internal` to the container in `compose.override.yaml`, and have the server listen on more than `127.0.0.1` (Ollama: `OLLAMA_HOST=0.0.0.0`):
+
+   ```yaml
+   services:
+     relay:
+       extra_hosts:
+         - host.docker.internal:host-gateway
+   ```
+
+   and use `http://host.docker.internal:11434/v1` (Ollama's port).
+2. Each member's model, or each CLI's default model in its card, from **Your own endpoints** in the model menu. Claude Code, Codex and Copilot need no sign-in for them, but their cards still say they are not signed in, and so [Auto team](user-guide.md#auto-team) leaves them out and staffs the open agents: give them to members in a team you set yourself, or in a template.
+3. The **lead member** (**Settings → Members → Lead member**): once your model server is added, Harness Relay takes the first member ready that can run the lead's turns, which are read-only: Goose, on your server's first model (OpenCode runs on Linux only with full access, and Claude Code, Codex and Copilot count as not signed in). Change it there to another open agent, or to another of your models, if you like.
+
+**What does not work without internet**: whatever reaches a service on the internet. Sharing (GitHub gists), Common apps (mail, calendar, Drive, Slack, GitHub), publishing an app, the browser tools on sites outside your network, the agents' own web search, installing or updating a CLI from Settings, voice input's local engine and models (they are downloaded; a speech model on your own server works, from Model connections), and [app previews](user-guide.md#previewing-an-app) of npm projects, which fetch their packages.
+
+**Updating**: build and push a new tag on the machine with internet, put it in `RELAY_IMAGE` on the machine without, and run `docker compose pull` and `docker compose up -d --no-build` again. The volumes and your workspace stay.
 
 ## The sandboxes in the container
 
@@ -240,6 +310,13 @@ On 10 December 2026, on Linux (x86_64, kernel 6.18) with Docker Engine 29.9 and 
 - Without the container options, `bwrap` stopped with *No permissions to create new namespace*.
 - Built with `RELAY_APT_PACKAGES=chromium`, the browser tools' own tests that start a real browser (`test/browser.test.ts`, 21 of them) passed in the container, as its user and with `compose.yaml`'s options, Chromium in its own sandbox.
 
+The image for a machine without internet, on 11 December 2026, on macOS (arm64) with Docker Desktop (Engine 29.8, Compose 5.5):
+
+- Built with `RELAY_CLIS=all`: each of the eight CLIs at the version this release was checked with, in about four minutes of the build (Goose's and OpenHands' downloads the longest), the image 4.3 GB. In it, each answers `--version` as the container's user, who cannot write `/opt/relay-clis`.
+- `node scripts/docker-check.ts --offline` passed all 29 checks: the image's own checks above, then, on a Compose network that reaches nothing else: npm's registry and a bare address refused, the scripted model beside it reached, the eight CLIs on the `PATH`, the model taken as an endpoint, Goose adopted as the lead member, and each of the eight answering a turn on that model within 6 seconds, read-only (OpenCode with full access), the other open agents in Harness Relay's own sandbox.
+- With that model replaced by a forwarder to a real OpenAI-compatible server on another machine of the network (Qwen4 35B-A3B), the container still reaching nothing on the internet: the lead member, Goose as adopted, designed a team of three for a question, and they answered on that server.
+- `docker compose push` to a registry on the same machine, the image then removed, `docker compose pull` and `docker compose up -d --no-build`: it started healthy, with its CLIs, and printed a sign-in link. (`up --no-build` alone also pulls an image that is missing.)
+
 On GitHub's Ubuntu 26.04 runner (x86_64, its image of 29 November 2026), the [Docker workflow](../.github/workflows/docker.yml) builds the image and runs the same check for each change to what the image is made of. There, with `kernel.apparmor_restrict_unprivileged_userns` at `1` and Ubuntu's own profile for `/usr/bin/bwrap` loaded: with `apparmor=unconfined` the sandbox did not start (*Failed RTM_NEWADDR*); with `RELAY_APPARMOR=harness-relay` it did, also once AppArmor had loaded its profiles again as at a restart, and `docker-check.ts` passed all 17 checks, the sandbox check's 80 included (the agent's memory refused there, by Yama). Before the image kept bubblewrap at `/usr/local/bin`, its sandbox did not start there with the container's profile nor with the restriction lifted (*nested userns is capability-restricted*), only with Ubuntu's profile replaced.
 
-Not tried: Docker Desktop, arm64, a cloud provider's machine, the agent CLIs' own sandboxes in the container, and signing in to each CLI there.
+Not tried: the image without `RELAY_CLIS` on Docker Desktop and arm64, a cloud provider's machine, the agent CLIs' own sandboxes in the container (the offline check's turns run no command), and signing in to each CLI there. The image for a machine without internet, not on Linux itself yet: the Docker workflow's second job checks it there for each change.

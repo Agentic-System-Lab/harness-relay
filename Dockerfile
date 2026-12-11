@@ -6,7 +6,9 @@
 #
 # Not the desktop app's way: no tray menu, no updates of its own (rebuild it on a newer release), no
 # folder dialog. The agent CLIs are not in the image: install them from their cards in Settings, which
-# puts each in the data volume (/data/clis), or in the container's shell, into the home volume.
+# puts each in the data volume (/data/clis), or in the container's shell, into the home volume. For a
+# machine without internet, RELAY_CLIS builds an image that comes with them (docs/docker.md, "Without
+# internet").
 
 ARG NODE_VERSION=24
 
@@ -25,6 +27,23 @@ FROM node:${NODE_VERSION}-bookworm AS packages
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+
+# --- The agent CLIs the image comes with (RELAY_CLIS), for a machine without internet ---------------
+# None unless RELAY_CLIS names some: claude, codex, copilot, opencode, goose, cline, openhands, pi, or
+# all. Each installed as Settings installs it (scripts/docker-clis.ts), at the version Harness Relay was
+# checked with, into /opt/relay-clis/<cli>, with its program linked in /opt/relay-clis/bin, on the
+# PATH. They stay as the image has them, read-only for the user it runs as: a newer one comes with an
+# image built again. Python's compiled files are written now, as they cannot be at run time.
+FROM node:${NODE_VERSION}-bookworm AS clis
+ARG RELAY_CLIS=""
+ENV UV_COMPILE_BYTECODE=1
+WORKDIR /app
+COPY package.json tsconfig.json ./
+COPY --from=packages /app/node_modules ./node_modules
+COPY src ./src
+COPY scripts/docker-clis.ts ./scripts/
+RUN mkdir -p /opt/relay-clis/bin \
+  && if [ -n "$RELAY_CLIS" ]; then node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi
 
 # --- What runs ---------------------------------------------------------------------------------------
 # Debian's full Node image, as the dev container's: git, curl, Python and a compiler for the agents'
@@ -65,6 +84,7 @@ COPY src ./src
 COPY scripts ./scripts
 COPY --from=build /app/dist/web ./dist/web
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/relay-entrypoint
+COPY --from=clis /opt/relay-clis /opt/relay-clis
 
 # Listening on every address of the container, which only compose.yaml's port (127.0.0.1 on the host)
 # reaches; the server still takes only requests addressed to localhost or RELAY_ALLOWED_HOSTS, from a
@@ -72,8 +92,9 @@ COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/relay-entrypoint
 # home folder (the CLIs' sign-ins and settings) are volumes; /workspace is where your projects go. No
 # system keyring in a container: API keys are kept in the database, encrypted with /data/secrets.key.
 # A CLI installed in the container's shell (`npm install -g`, a maker's installer) goes into the home
-# volume and is on the PATH; npm says nothing of its own updates. NODE_ENV is left unset: agents'
-# commands inherit the environment, and their projects' `npm install` would leave out development tools.
+# volume and is on the PATH, before those the image comes with (RELAY_CLIS); npm says nothing of its own
+# updates. NODE_ENV is left unset: agents' commands inherit the environment, and their projects'
+# `npm install` would leave out development tools.
 ENV HOST=0.0.0.0 \
     PORT=8787 \
     RELAY_DATA_DIR=/data \
@@ -81,7 +102,7 @@ ENV HOST=0.0.0.0 \
     RELAY_KEYRING=off \
     NPM_CONFIG_PREFIX=/home/node/.npm-global \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
-    PATH=/home/node/.local/bin:/home/node/.npm-global/bin:$PATH
+    PATH=/home/node/.local/bin:/home/node/.npm-global/bin:/opt/relay-clis/bin:$PATH
 
 USER node
 EXPOSE 8787

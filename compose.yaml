@@ -15,7 +15,10 @@
 #                        HTTPS reverse proxy's (docs/docker.md, "From another computer")
 #   RELAY_APT_PACKAGES   Debian packages to add to the image, space-separated: `chromium` for the
 #                        browser tools; rebuild with --build
-#   RELAY_IMAGE          the image's name (harness-relay:local)
+#   RELAY_CLIS           agent CLIs the image comes with, for a machine without internet: claude, codex,
+#                        copilot, opencode, goose, cline, openhands, pi, or all; rebuild with --build
+#                        (docs/docker.md, "Without internet")
+#   RELAY_IMAGE          the image's name (harness-relay:local), or its name in your registry
 #   RELAY_APPARMOR       the container's AppArmor profile (unconfined): `harness-relay` on Ubuntu 23.10
 #                        and later, once docker/harness-relay.apparmor is loaded on this machine
 name: harness-relay
@@ -28,6 +31,7 @@ services:
         RELAY_UID: ${RELAY_UID:-1000}
         RELAY_GID: ${RELAY_GID:-1000}
         RELAY_APT_PACKAGES: ${RELAY_APT_PACKAGES:-}
+        RELAY_CLIS: ${RELAY_CLIS:-}
     image: ${RELAY_IMAGE:-harness-relay:local}
     restart: unless-stopped
     # This machine only. Never publish it on every address over plain http: reach it from elsewhere

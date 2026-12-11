@@ -8,10 +8,19 @@
  * (scripts/sandbox-check.ts: what bubblewrap needs, from compose.yaml's options). The Docker workflow
  * (.github/workflows/docker.yml) runs it.
  *
- * Usage (Docker Engine with Compose v2; Linux, or Docker Desktop):
- *   node scripts/docker-check.ts [--no-build] [--no-sandbox] [--keep]
+ * With --offline, the image that comes with the agent CLIs (RELAY_CLIS=all; docs/docker.md, "Without
+ * internet"), run as a machine without internet runs it: on a network of its own that reaches nothing
+ * else (`internal`), with a model server beside it on that network (the scripted model of
+ * scripts/cli-check/model.ts, in a container of the same image), and its port reached through a door
+ * of its own (socat, in another). It checks, besides the above, that the container reaches nothing on
+ * the internet, that it comes with the CLIs, that the lead member it adopts runs there, and that each
+ * of them answers a turn on the model server, as a member of a chat of its own. The sandbox check needs the internet, so it is left out.
+ *
+ * Usage (Docker Engine with Compose v2.24.4 or later; Linux, or Docker Desktop):
+ *   node scripts/docker-check.ts [--no-build] [--no-sandbox] [--offline] [--keep]
  *     --no-build    use the image built already (RELAY_IMAGE, else harness-relay:check)
  *     --no-sandbox  leave out the sandbox check, for a machine whose containers cannot reach the network
+ *     --offline     as a machine without internet runs it, with the CLIs the image comes with (above)
  *     --keep        leave the containers, volumes and workspace folder (their names are printed)
  *
  * It runs its own Compose project (`relay-check-…`) on a free port, with a workspace folder of its own
@@ -27,6 +36,74 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+/**
+ * The CLIs an image can come with (scripts/docker-clis.ts's `IMAGE_CLIS`, which test/docker.test.ts
+ * holds equal): each one's program is named as the CLI is.
+ */
+export const OFFLINE_CLIS = ['claude', 'codex', 'copilot', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const;
+
+/** The permission each CLI's turn of the offline check runs with: read-only, so that its sandbox runs
+ * in the container too, but for OpenCode, which runs on Linux only with full access (docs/open-agents.md,
+ * "OpenCode"); the check's workspace is a scratch folder of its own. */
+export function offlinePermission(cli: string): 'read-only' | 'full' {
+  return cli === 'opencode' ? 'full' : 'read-only';
+}
+
+/** The port the offline check's model server listens on, in its container. */
+export const MODEL_PORT = 8000;
+/** The model it serves (scripts/cli-check/model.ts's `MODEL`), and the id of its endpoint in Settings. */
+export const MODEL_ID = 'cli-check-model';
+export const ENDPOINT_ID = 'stand-in';
+
+/**
+ * The Compose file the offline check adds to compose.yaml: Harness Relay on a network that reaches
+ * nothing else (no port of its own), the scripted model on that network, and a door (socat) on it and
+ * on another, which publishes Harness Relay's port on 127.0.0.1 as compose.yaml does. The lead
+ * member's own work is off: its CLI's default model is its maker's, which no machine without internet
+ * reaches.
+ */
+export function offlineCompose(port: number): string {
+  const image = '${RELAY_IMAGE:-harness-relay:local}';
+  return [
+    'services:',
+    '  relay:',
+    '    ports: !reset []',
+    '    networks: [offline]',
+    '    environment:',
+    "      RELAY_SUGGESTIONS: 'off'",
+    "      RELAY_LONG_TERM_MEMORY: 'off'",
+    "      RELAY_CHAT_TITLES: 'off'",
+    '  model:',
+    `    image: ${image}`,
+    '    init: true',
+    `    entrypoint: [node, --import, tsx, scripts/docker-check.ts, --serve-model, '${MODEL_PORT}']`,
+    '    healthcheck: { disable: true }',
+    '    networks: [offline]',
+    '  door:',
+    `    image: ${image}`,
+    '    init: true',
+    `    entrypoint: [socat, 'TCP-LISTEN:${port},fork,reuseaddr', 'TCP:relay:${port}']`,
+    '    healthcheck: { disable: true }',
+    `    ports: ['127.0.0.1:${port}:${port}']`,
+    '    networks: [offline, outside]',
+    'networks:',
+    '  offline:',
+    '    internal: true',
+    '  outside: {}',
+    '',
+  ].join('\n');
+}
+
+/** The text of a chat's last reply by a member, how it ended, and its error. */
+export function lastReply(conv: {
+  messages?: { author?: { kind?: string }; status?: string; error?: string; parts?: { type?: string; text?: string }[] }[];
+}): { status: string; text: string; error?: string } | undefined {
+  const m = (conv.messages ?? []).filter((x) => x.author?.kind === 'agent').at(-1);
+  if (!m) return undefined;
+  const text = (m.parts ?? []).flatMap((p) => (p.type === 'text' && p.text ? [p.text] : [])).join('');
+  return { status: m.status ?? '', text, ...(m.error ? { error: m.error } : {}) };
+}
 
 /** The sign-in link the server prints at start (src/server/signin.ts), and its code. */
 export function signInFrom(logs: string): { url: string; port: number; code: string } | undefined {
@@ -107,15 +184,27 @@ function freePort(): Promise<number> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** The offline check's model server, in its container: the scripted model, every address, until stopped. */
+async function serveModel(port: number): Promise<number> {
+  const { startModel } = await import('./cli-check/model.ts');
+  const model = await startModel({ reply: {} }, { host: '0.0.0.0', port });
+  console.log(`[model] ${MODEL_ID} at ${model.url}`);
+  await new Promise(() => undefined);
+  return 0;
+}
+
 async function main(argv: string[]): Promise<number> {
-  const known = ['--no-build', '--no-sandbox', '--keep'];
+  if (argv[0] === '--serve-model') return serveModel(Number(argv[1] ?? MODEL_PORT));
+  const known = ['--no-build', '--no-sandbox', '--offline', '--keep'];
   const unknown = argv.filter((a) => !known.includes(a));
   if (unknown.length) {
     console.error(`Unknown option ${unknown.join(', ')}. Usage: node scripts/docker-check.ts [${known.join('] [')}]`);
     return 2;
   }
   const build = !argv.includes('--no-build');
-  const sandbox = !argv.includes('--no-sandbox');
+  const offline = argv.includes('--offline');
+  // It needs the internet (docs/docker.md, "Tested").
+  const sandbox = !argv.includes('--no-sandbox') && !offline;
   const keep = argv.includes('--keep');
 
   const root = fileURLToPath(new URL('..', import.meta.url));
@@ -137,7 +226,11 @@ async function main(argv: string[]): Promise<number> {
     RELAY_UID: String(ids.uid),
     RELAY_GID: String(ids.gid),
     RELAY_ALLOWED_HOSTS: '',
+    // The CLIs the image comes with: none, or for the offline check every one it can.
+    RELAY_CLIS: offline ? 'all' : '',
   };
+  const override = join(workspace, '..', `${project}.offline.yaml`);
+  if (offline) writeFileSync(override, offlineCompose(port));
 
   const results: { name: string; ok: boolean; note: string }[] = [];
   const check = (name: string, ok: boolean, note = '') => {
@@ -148,8 +241,9 @@ async function main(argv: string[]): Promise<number> {
   const run = (bin: string, args: string[], timeoutMs = 120_000): SpawnSyncReturns<string> =>
     spawnSync(bin, args, { cwd: root, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
   // The repository's compose.yaml alone, with no .env: never a file of the user's.
+  const files = ['-f', join(root, 'compose.yaml'), ...(offline ? ['-f', override] : [])];
   const compose = (args: string[], timeoutMs?: number, flags: string[] = []) =>
-    run('docker', ['compose', ...flags, '-p', project, '-f', join(root, 'compose.yaml'), '--env-file', emptyEnv, ...args], timeoutMs);
+    run('docker', ['compose', ...flags, '-p', project, ...files, '--env-file', emptyEnv, ...args], timeoutMs);
   const exec = (command: string[], timeoutMs?: number) => compose(['exec', '-T', 'relay', ...command], timeoutMs);
   const tail = (r: SpawnSyncReturns<string>) => `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? String(r.error) : ''}`.trim().slice(-600);
 
@@ -164,7 +258,9 @@ async function main(argv: string[]): Promise<number> {
     return status || 'none';
   };
 
-  console.log(`Project ${project}, image ${image}, port ${port}, workspace ${workspace}, user ${ids.uid}:${ids.gid}`);
+  console.log(
+    `Project ${project}, image ${image}, port ${port}, workspace ${workspace}, user ${ids.uid}:${ids.gid}${offline ? ', without internet' : ''}`,
+  );
   try {
     if (build) {
       const b = compose(['build'], 1_800_000, ['--progress', 'plain']);
@@ -239,6 +335,119 @@ async function main(argv: string[]): Promise<number> {
       wrote.status === 0 ? `owner ${owner}` : tail(wrote),
     );
 
+    if (offline) {
+      // Nothing on the internet, by name or by address; the model server, by its name on the network.
+      const out = exec([
+        'sh',
+        '-c',
+        'for u in https://registry.npmjs.org/ http://1.1.1.1/; do curl -sS -m 8 -o /dev/null "$u" 2>/dev/null && echo "reached $u"; done; true',
+      ]);
+      check(
+        'reaches nothing on the internet',
+        out.status === 0 && !out.stdout.includes('reached'),
+        out.stdout.trim() || 'npm and 1.1.1.1 refused',
+      );
+      const models = exec(['curl', '-sS', '-m', '8', `http://model:${MODEL_PORT}/v1/models`]);
+      check('reaches the model server beside it', models.stdout.includes(MODEL_ID), tail(models));
+
+      const listed = exec(['ls', '/opt/relay-clis/bin']);
+      const clis = listed.stdout
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const expected = build ? [...OFFLINE_CLIS] : clis.filter((c) => (OFFLINE_CLIS as readonly string[]).includes(c));
+      check(
+        'comes with the CLIs (RELAY_CLIS)',
+        expected.length > 0 &&
+          expected.every((c) => clis.includes(c)) &&
+          clis.every((c) => (OFFLINE_CLIS as readonly string[]).includes(c)),
+        clis.join(' ') || tail(listed),
+      );
+
+      const origin = `http://127.0.0.1:${port}`;
+      const api = async (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<any> => {
+        const r = await http(port, path, {
+          method,
+          headers: {
+            cookie,
+            'x-relay-key': key,
+            'x-relay-lang': 'en',
+            origin,
+            ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        if (r.status < 200 || r.status >= 300) throw new Error(`${method} ${path}: ${r.status} ${r.body.slice(0, 300)}`);
+        return r.body ? JSON.parse(r.body) : undefined;
+      };
+      try {
+        await api(
+          `/api/backends/endpoints/${ENDPOINT_ID}`,
+          { name: 'Stand-in', baseUrl: `http://model:${MODEL_PORT}/v1`, models: [MODEL_ID] },
+          'PUT',
+        );
+        // OpenHands needs a terminal in Harness Relay's own sandbox (docs/open-agents.md).
+        if (expected.includes('openhands')) await api('/api/settings/providers/openhands', { sandboxTerminal: true }, 'PUT');
+        check('takes the model server as an endpoint (Settings → Members → Model connections)', true, `http://model:${MODEL_PORT}/v1`);
+      } catch (err) {
+        check('takes the model server as an endpoint (Settings → Members → Model connections)', false, (err as Error).message);
+      }
+
+      // The lead member a fresh installation adopts once a member is ready (the cards asked for, as
+      // Settings asks): one whose runs, read-only, are not refused here, so not OpenCode (Linux).
+      try {
+        await api('/api/providers?refresh=1');
+        const lead = ((await api('/api/settings')) as { lead: { provider: string } }).lead.provider;
+        check(
+          'adopts a lead member that runs here, read-only (Settings → Members → Lead member)',
+          expected.includes(lead as (typeof expected)[number]) && offlinePermission(lead) === 'read-only',
+          lead,
+        );
+      } catch (err) {
+        check('adopts a lead member that runs here, read-only (Settings → Members → Lead member)', false, (err as Error).message);
+      }
+
+      // Each CLI in a chat of its own, all at once: one member on the endpoint's model, read-only in its
+      // sandbox (OpenCode with full access, the only way it runs on Linux: offlinePermission()).
+      await Promise.all(
+        expected.map(async (cli) => {
+          const nonce = randomBytes(6)
+            .toString('hex')
+            .replace(/[^0-9a-z]/g, '');
+          const name = `${cli} answers a turn on the model server, without internet`;
+          const started = Date.now();
+          try {
+            const conv = await api('/api/conversations', {
+              title: `Offline ${cli}`,
+              agents: [{ id: 'm1', name: 'Ada', provider: cli, role: '', model: `${ENDPOINT_ID}/${MODEL_ID}` }],
+              settings: {
+                mode: 'roundtable',
+                rounds: 1,
+                maxHops: 2,
+                permission: offlinePermission(cli),
+                approvals: 'deny',
+                cwd: '/workspace',
+              },
+              firstMessage: `Reply with the marker only. [cli-check:reply:${nonce}]`,
+            });
+            let reply = lastReply(conv);
+            while (Date.now() - started < 8 * 60_000 && (!reply || reply.status === 'streaming')) {
+              await sleep(2000);
+              reply = lastReply(await api(`/api/conversations/${conv.id}`));
+            }
+            const took = `${((Date.now() - started) / 1000).toFixed(0)} s`;
+            check(
+              name,
+              reply?.status === 'done' && !reply.error && reply.text.includes(nonce),
+              reply ? `${reply.status}, ${took}${reply.error ? `: ${reply.error.slice(0, 300)}` : ''}` : `no reply in ${took}`,
+            );
+          } catch (err) {
+            check(name, false, (err as Error).message);
+          }
+        }),
+      );
+    }
+
     if (sandbox) {
       // In the workspace, where a project's files are, as people run it: on a folder of this computer's,
       // not the container's own layered file system, where a run told the most protected paths takes
@@ -273,6 +482,7 @@ async function main(argv: string[]): Promise<number> {
       rmSync(workspace, { recursive: true, force: true });
     }
     rmSync(emptyEnv, { force: true });
+    if (!keep) rmSync(override, { force: true });
   }
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
