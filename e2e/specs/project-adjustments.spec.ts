@@ -1,11 +1,19 @@
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import type { Page } from '@playwright/test';
 import type { ConversationGroup, TaskBoard } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
 import { finishedReply, newGroup, openTeamChat, rowMenu, send, showTaskList } from '../support/app';
 
 const k = en.taskGroup.adjustments;
+
+/**
+ * A task's row on the board, by its title alone: another row names it too once it depends on it
+ * ("Depends on: …"), and may be on the list by then or not, as the runner is faster or slower.
+ */
+const taskRow = (page: Page, title: string) =>
+  page.locator('.task-thread').filter({ has: page.locator('.task-thread-title', { hasText: title }) });
 
 test('reviews project changes from the lead and applies only the changes the user selects', async ({ page, relay }) => {
   const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
@@ -82,7 +90,7 @@ test('reviews project changes from the lead and applies only the changes the use
   await review.getByRole('button', { name: k.apply(1) }).click();
   await expect(review.getByRole('status')).toHaveText(k.applied(1));
   await showTaskList(page);
-  const added = page.locator('.task-thread').filter({ hasText: 'Verify decision owners' });
+  const added = taskRow(page, 'Verify decision owners');
   await expect(added).toBeVisible();
   // Depending on the summary from the start: on its row, and on the board for its members.
   await expect(added.locator('.task-depends-line')).toHaveText(en.taskGroup.depends.line(['Write the summary']));
@@ -326,12 +334,11 @@ test('converting a group with existing chats plans and adjusts tasks using the g
   await review.getByRole('button', { name: k.apply(2) }).click();
   await expect(review.getByRole('status')).toHaveText(k.applied(2));
   await showTaskList(page);
-  await expect(page.locator('.task-thread').filter({ hasText: 'Auth flow' })).toContainText(
-    'Align existing work with the new project goal.',
-  );
-  const added = page.locator('.task-thread').filter({ hasText: 'Complete remaining work and verification' });
+  // The new task first, so that its "Depends on: Auth flow" is on the list when the existing one is found by its title.
+  const added = taskRow(page, 'Complete remaining work and verification');
   await expect(added).toBeVisible();
   await expect(added.locator('.task-depends-line')).toHaveText(en.taskGroup.depends.line(['Auth flow']));
+  await expect(taskRow(page, 'Auth flow')).toContainText('Align existing work with the new project goal.');
 });
 
 test('converting a group supports manual start (empty or non-empty) and preserves initial planning on retry after failure', async ({
