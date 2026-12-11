@@ -402,11 +402,19 @@ docker compose start
 
 在 GitHub 的 Ubuntu 26.04 runner 上（x86_64，2026 年 11 月 29 日的映像檔），[Docker workflow](../.github/workflows/docker.yml) 每次改到映像檔的組成都會建置映像檔並執行同樣的檢查。在那裡，`kernel.apparmor_restrict_unprivileged_userns` 是 `1`，Ubuntu 自己給 `/usr/bin/bwrap` 的設定檔也有載入：用 `apparmor=unconfined` 時沙箱起不來（*Failed RTM_NEWADDR*）；用 `RELAY_APPARMOR=harness-relay` 時起得來，AppArmor 像重新開機那樣重新載入設定檔之後也一樣，`docker-check.ts` 的 17 項全部通過，其中沙箱檢查的 80 項也全過（agent 的記憶體在那裡被 Yama 拒絕）。在映像檔把 bubblewrap 放到 `/usr/local/bin` 之前，那裡的沙箱不論用容器的設定檔或解除限制都起不來（*nested userns is capability-restricted*），只有換掉 Ubuntu 的設定檔才行。
 
-給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日在同一個 runner 上：workflow 的第二個 job 用 `RELAY_CLIS=all` 建置它，八個 CLI 在建置中約花 45 秒，`docker-check.ts --offline` 在那裡的 29 項全部通過（用 `RELAY_APPARMOR=harness-relay`），自動選 Goose 當首席成員。這個 job 在同樣的改動、每次推送到 `main` 與手動時執行。
+給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日在那個 runner 與 GitHub 的 Arm runner 上（Ubuntu 24.04，arm64，2026 年 12 月 7 日的映像檔，那裡的 `kernel.apparmor_restrict_unprivileged_userns` 也是 `1`）：workflow 的第二個 job 以離線映像檔為基礎、用 `RELAY_CLIS=all` 建置它，八個 CLI 在建置中花 40 到 50 秒，再用 `compose.computer.yaml` 執行，`docker-check.ts --offline` 的 39 項在兩邊都全部通過（用 `RELAY_APPARMOR=harness-relay`）：
+
+- 上面那 29 項，自動選 Goose 當首席成員，開源 agent 的各輪在 Harness Relay 自己的沙箱裡；
+- 語音輸入的引擎、三個模型和語者分離都是隨附的，用它們轉寫了一段錄音（x86_64 上 10 秒、arm64 上 27 秒），拒絕安裝，Cua 0.31.7 是設定頁會安裝的版本，這些資料夾對容器的使用者是唯讀的；
+- 2 秒內連上旁邊的 Cua 桌面（`ghcr.io/trycua/linux`），它的畫面出現在對話的面板上，用 Cua 的 `sb cp` 把一個檔案傳進去再原樣拿回來，它的權杖照 `.env` 的方式由 env 檔給，不在任何程序的指令列上，除了 `cua` 的程序以外也不在任何環境變數裡。
+
+它們第一次執行時，發現語音輸入引擎所在的資料夾屬於使用者 1001（壓縮檔裡就是這樣），而那正是 runner 的使用者，也就是容器的使用者（`RELAY_UID`）：它可以寫入那些資料夾。映像檔現在會先把它們和 CLI 的資料夾交給 root，再設成唯讀。這個 job 在同樣的改動、每次推送到 `main` 與手動時執行。
+
+發佈的 job 也在同樣的改動時在那裡演練，每種映像檔在自己的 runner 上、旁邊放一個 registry：建置、檢查、依 digest 推送、組成 GitHub 最新正式版的 tag、再發佈一次而那個 tag 一個位元組都沒變，接著把它的移動 tag（`latest`、`offline`）指向它，另一種的因為還沒發佈而留在原處。2026 年 12 月 11 日都通過了。
 
 離線映像檔，2026 年 12 月 11 日在 Linux（arm64，kernel 7.0）上，Docker Engine 29.6 與 Compose 5.2：
 
 - `offline` 階段花 13 分鐘建置完成，大部分時間是語者分離 30 MB 的引擎在那裡從 GitHub 下載得很慢；它讓映像檔多出 2.9 GB。語音輸入的 arm64 引擎、三個模型、語者分離和 Cua 0.31.7 都照設定頁的方式安裝。
 - `node scripts/docker-publish.ts smoke <映像檔> --flavor offline` 的檢查全部通過：healthy、登入連結、Node 自己的 id、`/app` 唯讀、沒有 CLI、沒有 `NODE_ENV`，以及語音輸入的引擎、三個模型和語者分離都是隨附的，4 秒內用它們轉寫了一段錄音，拒絕安裝，Cua 0.31.7 在 `/usr/local/bin/cua`，這些資料夾對容器的使用者是唯讀的。
 
-沒有試過：Windows 的 Docker Desktop、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令）、在那裡登入每個 CLI，以及給沒有網際網路的機器用的映像檔在 arm64 的 Linux 上連同開源 agent 的各輪（那台機器限制 user namespace，也沒辦法在那裡載入設定檔）。
+沒有試過：Windows 的 Docker Desktop、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令）、在那裡登入每個 CLI，在 GitHub 的 runner 以外接上 Harness Relay 旁邊的電腦（上面那台 arm64 的機器從 GitHub 的 registry 下載不了它 3.3 GB 的映像檔），以及真的發佈到 Docker Hub，這要等這些映像檔之後的第一個正式版。

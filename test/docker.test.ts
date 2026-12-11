@@ -512,7 +512,8 @@ describe("the Dockerfile's offline stage (the -offline tags)", () => {
     const env = envOf(offline);
     expect(env).toEqual({ RELAY_VOICE_DIR: OFFLINE_VOICE_DIR, RELAY_VOICE_PROVIDED: 'on' });
     expect(readConfig({ ...imageEnv, ...env })).toMatchObject({
-      config: { voiceDir: OFFLINE_VOICE_DIR, voiceProvided: true },
+      // The image's path as this system resolves it (D:\opt\relay-voice on Windows).
+      config: { voiceDir: resolve(OFFLINE_VOICE_DIR), voiceProvided: true },
       problems: [],
     });
     expect(dirname(OFFLINE_CUA)).toBe('/usr/local/bin');
