@@ -4217,6 +4217,8 @@ export interface ConversationGroup {
   keptGoal?: string;
   /** The folder it had as a project, offered again when it is made one (a project's folder is set once). */
   keptRoot?: string;
+  /** The default file permission level it had as a project, offered again when it is made one. */
+  keptPermission?: PermissionLevel;
 }
 
 /** The longest group name, and the most groups there can be. */
@@ -4237,6 +4239,11 @@ export interface TaskGroupInfo {
    * its own worktree of it. Absent for a project made before folders, until the user sets one.
    */
   root?: string;
+  /**
+   * Default file permission level for new tasks started in this project (`read-only`, `edit`, `auto`, `full`).
+   * Absent on older projects: defaults to `auto` (Approve for me).
+   */
+  permission?: PermissionLevel;
 }
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
@@ -4397,6 +4404,8 @@ export interface TaskBoard {
   adjustmentPlan?: ProjectAdjustmentPlan;
   /** The project's folder (`TaskGroupInfo.root`). */
   root?: string;
+  /** The project's default file permission level for new tasks (`TaskGroupInfo.permission`). */
+  permission?: PermissionLevel;
 }
 
 /**

@@ -785,7 +785,7 @@ export const en: Messages = {
       legend: 'How it starts',
       review: {
         label: 'The lead member plans the tasks; I look first',
-        hint: 'It proposes a direction and the tasks to start (one or more); you look them over and pick before they start.',
+        hint: 'It proposes a direction and the tasks to start (one or more); you can review, pick, or directly edit and adjust the planned tasks before they start.',
       },
       auto: {
         label: 'The lead member plans the tasks and starts them',

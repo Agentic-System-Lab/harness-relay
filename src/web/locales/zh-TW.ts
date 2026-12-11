@@ -825,7 +825,10 @@ export const zhTW = {
     noRoot: '這個專案還沒有資料夾：任務在各自的工作目錄裡工作。',
     start: {
       legend: '怎麼開始',
-      review: { label: '首席成員規劃任務，我先看過', hint: '它提出方向和各項任務，你看過、勾選後再開始。' },
+      review: {
+        label: '首席成員規劃任務，我先看過',
+        hint: '它提出方向和各項任務，你可以先看過、勾選，或直接編輯調整任務規劃後再開始。',
+      },
       auto: { label: '首席成員規劃任務，直接開始', hint: '規劃好就開始，不等你看；你隨時可以介入任何一個任務。' },
       manual: { label: '我自己建立任務', hint: '用專案頁「任務」旁的「新任務」開始，或從側邊欄移入既有對話。' },
       /** In place of the choice once the goal picks skills with `/`: the project starts with one task that uses them. */

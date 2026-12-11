@@ -17,6 +17,16 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   const guide = dialog.getByRole('link', { name: en.taskGroup.goalExamplesLink });
   await expect(guide).toHaveAttribute('href', /\/docs\/projects\/#goal-examples$/);
   await expect(guide).toHaveAttribute('target', '_blank');
+  // Review start mode explains that users can edit and adjust planned tasks before starting.
+  await expect(dialog.getByText(en.taskGroup.start.review.hint)).toBeVisible();
+  // File permission sits below Project folder and defaults to Approve for me.
+  const permGroup = dialog.getByRole('group', { name: en.team.permission });
+  await expect(permGroup.getByRole('button', { name: en.permissions.auto.label, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  const [folderBox, permBox] = await Promise.all([
+    dialog.getByLabel(en.taskGroup.rootLabel, { exact: true }).boundingBox(),
+    permGroup.boundingBox(),
+  ]);
+  expect(folderBox!.y + folderBox!.height).toBeLessThanOrEqual(permBox!.y + 1);
   const create = dialog.getByRole('button', { name: en.taskGroup.create });
   const attach = dialog.getByRole('button', { name: en.composer.attachFilesOrFolder });
   const apps = dialog.getByRole('button', { name: en.apps.title, exact: true });
@@ -71,6 +81,12 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   await dialog.getByRole('checkbox', { name: 'Google Drive' }).press('Escape');
   await dialog.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Planning');
   await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
+  // Picking Read-only persists on the project and becomes the default for New task inside it.
+  await permGroup.getByRole('button', { name: en.permissions['read-only'].label, exact: true }).click();
+  await expect(permGroup.getByRole('button', { name: en.permissions['read-only'].label, exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await expect(create).toBeDisabled();
   await goal.fill('x'.repeat(TASK_LIMITS.goalChars));
   await expect(dialog.getByRole('alert')).toHaveText(en.taskGroup.goalTooLong(TASK_LIMITS.goalChars));
@@ -91,12 +107,17 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   await create.click();
   expect((await request).postDataJSON()).toMatchObject({
     goal: 'Review the brief\n\nPlease use Google Drive for this task.',
+    permission: 'read-only',
     attachments: [
       { name: 'brief.txt', data: Buffer.from('The brief').toString('base64') },
       { name: 'references', mimeType: FOLDER_MIME_TYPE, files: [{ path: 'notes.txt', data: Buffer.from('The notes').toString('base64') }] },
     ],
   });
   await expect(page.locator('.task-goal')).toContainText('Please use Google Drive for this task.');
+  // New task opened from the project board inherits the project's Read-only default permission.
+  await page.getByRole('link', { name: en.taskGroup.newTaskIn('Planning') }).click();
+  await expect(page.locator('.chat-options > summary')).toContainText(en.permissions['read-only'].label);
+  await page.goBack();
   // GoalEditor on the project overview also links directly to the goal examples docs section.
   await page.getByRole('button', { name: en.taskGroup.projectActions }).click();
   await page.getByRole('menuitem', { name: en.taskGroup.editGoal }).click();

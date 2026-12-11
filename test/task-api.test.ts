@@ -1033,4 +1033,47 @@ describe('task groups API', () => {
       },
     ]);
   });
+
+  it('validates and persists project default file permission and applies it to planned tasks', async () => {
+    const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'PermProj' }));
+    const projectDir = join(root, 'perm-proj-root');
+    // Invalid permission or permission on task: false is refused.
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Review', permission: 'invalid' })).status).toBe(400);
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: false, permission: 'read-only' })).status).toBe(400);
+
+    const saved = await json<ConversationGroup>(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Review docs',
+        root: projectDir,
+        createRoot: true,
+        permission: 'edit',
+      }),
+    );
+    expect(saved.task?.permission).toBe('edit');
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).permission).toBe('edit');
+
+    // Goal-only update preserves permission.
+    await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Review all docs' }));
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).permission).toBe('edit');
+
+    // Planned tasks started in this project inherit its permission level (`edit` -> permission: 'edit', approvals undefined).
+    const started = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/plan/start`, {
+        threads: [{ title: 'Audit', purpose: 'Check docs', message: 'Check the docs' }],
+      }),
+    );
+    const created = store.get(started.ids[0]!)!;
+    expect(created.settings.permission).toBe('edit');
+    expect(created.settings.approvals).toBeUndefined();
+
+    // Changing to read-only starts subsequent planned tasks read-only.
+    await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, permission: 'read-only' }));
+    const ro = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/plan/start`, {
+        threads: [{ title: 'ReadOnlyAudit', purpose: 'Read only', message: 'Inspect only' }],
+      }),
+    );
+    expect(store.get(ro.ids[0]!)!.settings.permission).toBe('read-only');
+  });
 });

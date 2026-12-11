@@ -53,7 +53,7 @@ function restoreProjectSchema54(): void {
            ALTER TABLE task_cards DROP COLUMN source_message_id;
            ALTER TABLE task_cards DROP COLUMN source_thread_id;
            ALTER TABLE messages DROP COLUMN ui_reply;
-           ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted;`);
+           ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission;`);
 }
 
 function sampleConversation(): Conversation {
@@ -236,7 +236,7 @@ describe('Store (SQLite)', () => {
     db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
       ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested;
       ALTER TABLE task_cards DROP COLUMN source_message_id; ALTER TABLE task_cards DROP COLUMN source_thread_id;
-      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; PRAGMA user_version = 57;`);
+      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = 57;`);
     const read = new Store(reopen());
     for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
       expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
@@ -648,6 +648,30 @@ describe('Store (SQLite)', () => {
     expect(store.taskBoard('proj')?.scheduleProposals).toEqual([]);
   });
 
+  it('persists a project default permission level across reopening and keeps it when demoted', () => {
+    let store = new Store(db);
+    store.createGroup({ id: 'perm', name: 'Read Only Project' });
+    store.setTaskGroup('perm', true, 'Audit logs', 1000, { permission: 'read-only' });
+    expect(store.getGroup('perm')?.task?.permission).toBe('read-only');
+    expect(store.taskBoard('perm')?.permission).toBe('read-only');
+
+    // Editing goal alone leaves the saved permission intact.
+    store.setTaskGroup('perm', true, 'Audit security logs', 2000);
+    store = new Store(reopen());
+    expect(store.getGroup('perm')?.task?.permission).toBe('read-only');
+    expect(store.taskBoard('perm')?.permission).toBe('read-only');
+
+    // Demoting keeps the permission for re-promotion.
+    store.setTaskGroup('perm', false);
+    store = new Store(reopen());
+    expect(store.getGroup('perm')).toMatchObject({ keptGoal: 'Audit security logs', keptPermission: 'read-only' });
+
+    // Unknown stored values are ignored cleanly.
+    db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run('bogus', 'perm');
+    store = new Store(reopen());
+    expect(store.getGroup('perm')?.keptPermission).toBeUndefined();
+  });
+
   it('backfills project activity from creation, cards, messages, plans and chats on upgrade', () => {
     const store = new Store(db);
     for (const group of ['created', 'cards', 'messages', 'plan', 'chats', 'plain']) {
@@ -1033,6 +1057,7 @@ describe('Store (SQLite)', () => {
       DROP TABLE notifications;
       ALTER TABLE notifications_v67 RENAME TO notifications;
       CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
+      ALTER TABLE conversation_groups DROP COLUMN task_permission;
       PRAGMA user_version = 67;
     `);
     const migrated = new Store(reopen());
@@ -1502,7 +1527,7 @@ describe('Store (SQLite)', () => {
     const hasUiReply = () => Boolean(db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'").get());
 
     db.exec(
-      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; PRAGMA user_version = ${version};`,
+      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = ${version};`,
     );
     expect(hasUiReply()).toBe(false);
 

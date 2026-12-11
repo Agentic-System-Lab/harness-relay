@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { t as serverT, withLang } from '../src/server/i18n';
+import { autoTeam } from '../src/web/autoTeam';
 import {
   HAND_BACK_REASONS,
   type ConversationGroup,
@@ -458,5 +459,14 @@ describe('project overview automations & goal copy', () => {
     expect(en.taskGroup.noGoal.toLowerCase()).not.toContain('sentence or two');
     expect(withLang('zh-TW', () => serverT().taskGoalRequired)).not.toContain('一兩句話');
     expect(withLang('en', () => serverT().taskGoalRequired).toLowerCase()).not.toContain('sentence or two');
+    expect(zhTW.taskGroup.start.review.hint).toContain('編輯調整');
+    expect(en.taskGroup.start.review.hint.toLowerCase()).toContain('edit');
+  });
+
+  it('autoTeam honors an explicit project permission level', () => {
+    expect(autoTeam(['/tmp/p'], true, undefined, false).settings).toMatchObject({ permission: 'edit', approvals: 'auto' });
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'read-only').settings).toMatchObject({ permission: 'read-only' });
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'edit').settings.approvals).toBeUndefined();
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'full').settings).toMatchObject({ permission: 'full' });
   });
 });

@@ -33,6 +33,7 @@ import type {
   MessagePart,
   Mode,
   Permission,
+  PermissionLevel,
   ProgressStatus,
   ProjectPlan,
   PlannedThread,
@@ -96,6 +97,7 @@ import {
   LANGS,
   MEMORY_BASES,
   MEMORY_STATES,
+  PERMISSION_LEVELS,
   PERMISSION_ORDER,
   SUGGESTION_LIMITS,
   PROGRESS_STATUSES,
@@ -357,22 +359,38 @@ interface GroupRow {
   task_updated_at: number | null;
   task_goal: string | null;
   task_root: string | null;
+  task_permission: string | null;
   cards_total: number;
   cards_done: number;
 }
 
 /** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root,
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
 
+function parsePermissionLevel(value: string | null): PermissionLevel | undefined {
+  return PERMISSION_LEVELS.find((p) => p === value);
+}
+
 function groupOfRow(r: GroupRow): ConversationGroup {
+  const permission = parsePermissionLevel(r.task_permission);
   if (r.task_since !== null) {
     const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
     const root = r.task_root ? { root: r.task_root } : {};
-    return { id: r.id, name: r.name, task: { goal: r.task_goal ?? '', since: r.task_since, ...progress, ...root } };
+    return {
+      id: r.id,
+      name: r.name,
+      task: { goal: r.task_goal ?? '', since: r.task_since, ...progress, ...root, ...(permission ? { permission } : {}) },
+    };
   }
-  return { id: r.id, name: r.name, ...(r.task_goal ? { keptGoal: r.task_goal } : {}), ...(r.task_root ? { keptRoot: r.task_root } : {}) };
+  return {
+    id: r.id,
+    name: r.name,
+    ...(r.task_goal ? { keptGoal: r.task_goal } : {}),
+    ...(r.task_root ? { keptRoot: r.task_root } : {}),
+    ...(permission ? { keptPermission: permission } : {}),
+  };
 }
 
 /** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
@@ -2685,7 +2703,7 @@ export class Store {
     on: boolean,
     goal?: string,
     now = Date.now(),
-    options: { root?: string; attachments?: AttachmentData[] } = {},
+    options: { root?: string; permission?: PermissionLevel; attachments?: AttachmentData[] } = {},
   ): boolean {
     return transaction(this.db, () => {
       const was = this.getGroup(id);
@@ -2720,6 +2738,9 @@ export class Store {
         }
       }
       if (options.root) this.setTaskRoot(id, options.root);
+      if (options.permission !== undefined) {
+        this.db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run(options.permission, id);
+      }
       if (!was.task) {
         const newest = this.newestTaskSeq(id);
         this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE group_id = ?').run(newest, newest, id);
@@ -3331,6 +3352,7 @@ export class Store {
       ...(plan ? { plan } : {}),
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
+      ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
     };
   }
 

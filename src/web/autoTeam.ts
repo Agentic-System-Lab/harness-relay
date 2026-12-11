@@ -17,9 +17,15 @@ export const startingPermission = (editRefused = false): Permission => levelSett
  * time: only the user turns it on, there or later in the chat), and with Settings' default team checks
  * (`checksDefault`), there to change or remove.
  */
-export function autoTeam(cwds: string[], autoConfirm: boolean, checksDefault?: CheckList, editRefused = false): Team {
+export function autoTeam(
+  cwds: string[],
+  autoConfirm: boolean,
+  checksDefault?: CheckList,
+  editRefused = false,
+  level?: PermissionLevel,
+): Team {
   const checks = startingChecks(checksDefault);
-  const { permission, approvals } = levelSettings(startingLevel(editRefused), {});
+  const { permission, approvals } = levelSettings(level ?? startingLevel(editRefused), {});
   return {
     agents: [],
     settings: {

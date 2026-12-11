@@ -4914,7 +4914,8 @@ export class Orchestrator {
 
   private plannedChats(groupId: string, threads: readonly PlannedThread[]): Conversation[] {
     // In the project's folder when it has one, its team in its own worktree of it; else the default folders.
-    const root = this.store.getGroup(groupId)?.task?.root;
+    const task = this.store.getGroup(groupId)?.task;
+    const root = task?.root;
     const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const checks = this.settings.checksDefault;
     const base = {
@@ -4925,8 +4926,9 @@ export class Orchestrator {
       autoConfirm: true,
       ...(checks ? { checks: { ...structuredClone(checks), fromDefault: true } } : {}),
     };
-    let settings = validateSettings({ ...base, ...levelSettings('auto', {}) }, where);
-    if (relayFolderRefusal(settings, agentFolderOptions(this.settings)) !== undefined) {
+    const level = task?.permission ?? 'auto';
+    let settings = validateSettings({ ...base, ...levelSettings(level, {}) }, where);
+    if (level !== 'read-only' && relayFolderRefusal(settings, agentFolderOptions(this.settings)) !== undefined) {
       settings = validateSettings({ ...base, permission: 'read-only' }, where);
     }
     const now = Date.now();
