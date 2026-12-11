@@ -3,13 +3,14 @@ name: Docker Hub
 # Harness Relay's images on Docker Hub (docs/docker.md, "The image on Docker Hub"), two flavors of one
 # repository: the Dockerfile's `relay` stage, with no agent CLI, and its `offline` stage, which adds
 # voice input's engine, models and speaker separation, and Cua's program. Each for linux/amd64 and
-# linux/arm64, built on a runner of its own processor (never emulated), started and checked there, and
-# pushed by its digest with its provenance and SBOM; then published as one image under the release's
-# version (`<version>-offline`), and `latest` (`offline`) while the release is GitHub's newest
-# (scripts/docker-publish.ts). The Release workflow calls it once a release is out,
-# never for a release candidate. Run it by hand (Actions → Docker Hub → Run workflow, from main) for a
-# release that is out: when its publishing failed, or the secrets were not set yet; publishing an older
-# release again never moves `latest` back.
+# linux/arm64, built on a runner of its own processor (never emulated), started and checked there,
+# pushed by its digest with its provenance and SBOM, and what was pushed compared with what was checked;
+# then published as one image under the release's version (`<version>-offline`), and last `latest`
+# (`offline`) pointed at GitHub's newest release's images, whichever release the run published
+# (scripts/docker-publish.ts). The Release workflow calls it once a release is out, never for a release
+# candidate. Run it by hand (Actions → Docker Hub → Run workflow, from main) for a release that is out:
+# when its publishing failed, or the secrets were not set yet; publishing an older release again never
+# moves `latest` back.
 #
 # The repository is the DOCKERHUB_IMAGE variable, else agenticsystemlab/harness-relay. The secrets:
 # DOCKERHUB_USERNAME, the Docker Hub account or organization that may push there, and DOCKERHUB_TOKEN,
@@ -138,6 +139,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/digests"
           node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --push --digest-file "$RUNNER_TEMP/digests/${{ matrix.file }}"
 
+      # What was pushed is the image checked, layer for layer: a build the builder's cache no longer held
+      # would have been built again, unchecked, and is never published.
+      - name: Check that it is the image checked
+        run: node scripts/docker-publish.ts same harness-relay:publish --platform "$PLATFORM" "$RUNNER_TEMP/digests/${{ matrix.file }}"
+
       - uses: actions/upload-artifact@v7
         with:
           name: docker-digest-${{ matrix.flavor }}-${{ matrix.file }}
@@ -145,16 +151,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The version's tags, which no other run sets: never held by another run, so never cancelled waiting.
   publish:
     name: Publish ${{ inputs.version }}
     needs: [plan, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # One at a time, the Release workflow's and runs by hand alike: each asks which release is the newest
-    # just before it sets `latest`.
-    concurrency:
-      group: docker-hub-publish
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -177,7 +179,6 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/digests/offline
 
-      # Asked again now, so that `latest` follows the newest release as it is when the tags are set.
       - name: Check the release and the image's tags again
         id: plan
         env:
@@ -203,3 +204,36 @@ jobs:
           {
             echo "Published on Docker Hub: \`${TAGS// /\`, \`}\`, and the offline image \`${OFFLINE_TAGS// /\`, \`}\` (linux/amd64, linux/arm64)."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # `latest` and `offline`, pointed at GitHub's newest release's images whichever release this run
+  # published: one run at a time, each asking which release is the newest just before it moves them, so
+  # that every run leaves them there, and a run GitHub cancels while it waits (a newer one queued behind
+  # it) loses nothing, as the next does the same.
+  latest:
+    name: Point latest at the newest release
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: docker-hub-latest
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Point latest and offline at the newest release's images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/docker-publish.ts latest

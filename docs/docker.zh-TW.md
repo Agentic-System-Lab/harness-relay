@@ -35,7 +35,7 @@ flowchart LR
 
 ## 需要準備
 
-- **Docker Engine 與 Compose v2**（`docker compose`），在 Linux 上，x86_64 或 arm64：[Docker workflow](../.github/workflows/docker.yml) 在這兩種處理器上都會檢查映像檔。macOS 的 Docker Desktop 也能跑（試過 arm64）；Windows 的 Docker Desktop 沒有試過。
+- **Docker Engine 與 Compose v2**（`docker compose`），在 Linux 上，x86_64 或 arm64：[Docker workflow](../.github/workflows/docker.yml) 在這兩種處理器上都會檢查映像檔。macOS 的 Docker Desktop 也能跑（試過 arm64，內建它的 CLI）；Windows 的 Docker Desktop 沒有試過。
 - **Git**，用來取得這個 repository：映像檔在你的機器上從它建置，或建置在 [Docker Hub 的映像檔](#docker-hub-上的映像檔)上（`compose.yaml` 和 `Dockerfile` 在根目錄）。
 - **約 3 GB 的磁碟空間**給映像檔（Debian 完整版的 Node.js 24 映像檔，附有 Git、Python 和編譯器，給 agent 的指令用），另外還要留空間給你安裝的 CLI 和你的專案。[離線映像檔](#docker-hub-上的映像檔)再多約 2.9 GB，[電腦](#電腦工具)的桌面約 3.3 GB。
 
@@ -85,7 +85,7 @@ docker compose exec relay npm run --silent login
 - **映像檔**：就是 `docker compose` 從 repository 建置的映像檔（`Dockerfile` 的 `relay` 階段），沒有 agent CLI，使用者 `node` 用 Node.js 自己的 id（1000:1000）。
 - **離線映像檔**：同一個映像檔，再加上沒有網際網路的機器沒辦法從設定頁下載的東西（`offline` 階段，多約 2.9 GB）：[語音輸入](user-guide.zh-TW.md#語音輸入)的引擎、它的三個模型和語者分離，以及[電腦工具](#電腦工具)用的 Cua 程式。它們跟從設定頁安裝時一樣安裝，在每種處理器上檢查過，在映像檔裡是唯讀的：設定頁把它們顯示為已附帶，不會提供下載或移除。給[沒有網際網路的機器](#沒有網際網路的機器)用，或任何你希望一開始就準備好它們的地方。
 
-Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。
+Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。Docker Hub 上有 2026 年 12 月起的正式版：它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)會列出來。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。
 
 | Tag | 是什麼 |
 | --- | --- |
@@ -404,4 +404,9 @@ docker compose start
 
 給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日在同一個 runner 上：workflow 的第二個 job 用 `RELAY_CLIS=all` 建置它，八個 CLI 在建置中約花 45 秒，`docker-check.ts --offline` 在那裡的 29 項全部通過（用 `RELAY_APPARMOR=harness-relay`），自動選 Goose 當首席成員。這個 job 在同樣的改動、每次推送到 `main` 與手動時執行。
 
-沒有試過：在 Docker Desktop 與 arm64 上不帶 `RELAY_CLIS` 的映像檔、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令）、在那裡登入每個 CLI，以及給沒有網際網路的機器用的映像檔在 arm64 的 Linux 上。
+離線映像檔，2026 年 12 月 11 日在 Linux（arm64，kernel 7.0）上，Docker Engine 29.6 與 Compose 5.2：
+
+- `offline` 階段花 13 分鐘建置完成，大部分時間是語者分離 30 MB 的引擎在那裡從 GitHub 下載得很慢；它讓映像檔多出 2.9 GB。語音輸入的 arm64 引擎、三個模型、語者分離和 Cua 0.31.7 都照設定頁的方式安裝。
+- `node scripts/docker-publish.ts smoke <映像檔> --flavor offline` 的檢查全部通過：healthy、登入連結、Node 自己的 id、`/app` 唯讀、沒有 CLI、沒有 `NODE_ENV`，以及語音輸入的引擎、三個模型和語者分離都是隨附的，4 秒內用它們轉寫了一段錄音，拒絕安裝，Cua 0.31.7 在 `/usr/local/bin/cua`，這些資料夾對容器的使用者是唯讀的。
+
+沒有試過：Windows 的 Docker Desktop、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令）、在那裡登入每個 CLI，以及給沒有網際網路的機器用的映像檔在 arm64 的 Linux 上連同開源 agent 的各輪（那台機器限制 user namespace，也沒辦法在那裡載入設定檔）。

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 
 /*
  * The computer beside Harness Relay (`RELAY_COMPUTER=direct:<host>:<port>`): a Cua desktop that is already
@@ -40,8 +40,31 @@ export const directAddress = (c: Pick<DirectComputer, 'host' | 'port'>) => `${c.
 /** Its token could not be read: why, in English (the panel says it in the user's language, `ComputerError`). */
 export class ComputerTokenError extends Error {}
 
+/** The longest token taken: a token file is read this far and no further. */
+export const TOKEN_MAX = 4096;
+
+/**
+ * A token file's text, read as a regular file only and no further than a token can be: a pipe or a device
+ * named for it (`/dev/zero`) never holds the server's event loop, which reads it each time `cua` starts. A link
+ * is followed, as Compose's and Kubernetes' secrets can be links.
+ */
+export function readTokenFile(path: string): string {
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!fstatSync(fd).isFile()) throw Object.assign(new Error('not a file'), { code: 'not a regular file' });
+    // A token and its line's end (\r\n) fit; a file that fills the buffer holds more than one token can be.
+    const buf = Buffer.alloc(TOKEN_MAX + 3);
+    let n = 0;
+    for (let got = 1; got > 0 && n < buf.length; n += got) got = readSync(fd, buf, n, buf.length - n, null);
+    if (n === buf.length) throw Object.assign(new Error('too long'), { code: 'longer than a token' });
+    return buf.subarray(0, n).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** The computer's token, from its file (its whitespace trimmed); thrown when there is none. */
-export function readComputerToken(file: string, read: (path: string) => string = (p) => readFileSync(p, 'utf8')): string {
+export function readComputerToken(file: string, read: (path: string) => string = readTokenFile): string {
   let text: string;
   try {
     text = read(file);
@@ -50,7 +73,7 @@ export function readComputerToken(file: string, read: (path: string) => string =
   }
   const token = text.trim();
   if (!token) throw new ComputerTokenError(`${file} is empty`);
-  if (/\s/.test(token) || token.length > 4096) throw new ComputerTokenError(`${file} does not hold one token`);
+  if (/\s/.test(token) || token.length > TOKEN_MAX) throw new ComputerTokenError(`${file} does not hold one token`);
   return token;
 }
 

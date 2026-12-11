@@ -44,7 +44,7 @@ import {
   silentWav,
 } from '../scripts/docker-check';
 import { IMAGE_VOICE_MODELS, buildSettings } from '../scripts/docker-offline';
-import { publishPlan } from '../scripts/docker-publish';
+import { FLAVORS } from '../scripts/docker-publish';
 import { parseDirectComputer } from '../src/server/computer/direct';
 import { readConfig } from '../src/server/config';
 import { wavSeconds } from '../src/server/voice';
@@ -1034,26 +1034,26 @@ describe('the Docker workflow', () => {
     ]);
   });
 
-  it("runs the Docker Hub workflow's steps against a registry on the runner: built, checked, pushed, published, pulled and started", () => {
+  it("runs the Docker Hub workflow's steps against a registry on the runner: built, checked, pushed, compared, published, pointed at, pulled and started", () => {
     const job = jobs.publish!;
     expect(job.services?.registry?.image).toBe('registry:3');
     expect(job.env?.DOCKER_IMAGE).toBe('localhost:5000/harness-relay');
-    // Each image, under the tags the Docker Hub workflow gives it (publishPlan()), the newest's last.
-    expect((job.strategy.matrix as unknown as { include: { flavor: string; tags: string }[] }).include).toEqual(
-      (['standard', 'offline'] as const).map((flavor) => {
-        const plan = publishPlan('localhost:5000/harness-relay', '2026-12-11', { draft: false, prerelease: false }, '2026-12-11', flavor);
-        return { flavor, tags: plan.ok ? plan.tags.map((t) => t.split(':').at(-1)).join(' ') : '' };
-      }),
+    // Each image, under its version's tag and the tag that follows the newest release (FLAVORS).
+    expect((job.strategy.matrix as unknown as { include: Record<string, string>[] }).include).toEqual(
+      (['standard', 'offline'] as const).map((flavor) => ({ flavor, suffix: FLAVORS[flavor].suffix, newest: FLAVORS[flavor].newest })),
     );
     expect(job.env?.FLAVOR).toBe('${{ matrix.flavor }}');
     const runs = job.steps.map((s) => s.run ?? '').filter(Boolean);
     const order = [
+      'gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name',
       'node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --load harness-relay:publish-check',
       'node scripts/docker-publish.ts smoke harness-relay:publish-check --flavor "$FLAVOR"',
       '--push --digest-file "$RUNNER_TEMP/digests/linux-amd64"',
-      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$tags" "$RUNNER_TEMP"/digests/*',
+      'node scripts/docker-publish.ts same harness-relay:publish-check --platform linux/amd64 "$RUNNER_TEMP/digests/linux-amd64"',
+      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*',
+      'node scripts/docker-publish.ts latest',
       'docker image rm harness-relay:publish-check',
-      'node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:${TAGS##* }" --flavor "$FLAVOR"',
+      'node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:$NEWEST" --flavor "$FLAVOR"',
     ].map((text) => runs.findIndex((r) => r.includes(text)));
     expect(
       order.every((at) => at > -1),

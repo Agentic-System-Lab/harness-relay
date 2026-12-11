@@ -145,6 +145,9 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
   // Harness Relay's own cua, older than the version it installs now (or too old): Update installs that one over
   // it, once the user said yes to turning off the computers that are on.
   const { offered: updatable } = cuaUpdate(view);
+  const about = [view && (!view.cua || updatable) ? r.installs(view.installs) : '', view && !view.direct ? r.where : '']
+    .filter(Boolean)
+    .join(t.filesEdit.sentenceGap);
   // Asked with the computers on as they are now, not as when the row was loaded.
   const confirmUpdate = async () => {
     const now = await api.computerSettings(false);
@@ -170,11 +173,8 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
         </p>
       )}
       {view?.cua?.outdated && <p className="small">{r.outdated(view.cua.version, view.installs)}</p>}
-      <p className="small muted">
-        {[view && (!view.cua || updatable) ? r.installs(view.installs) : '', view?.direct ? '' : r.where]
-          .filter(Boolean)
-          .join(t.filesEdit.sentenceGap)}
-      </p>
+      {/* Each folder's computer, said only once the view tells it is not the one beside Harness Relay. */}
+      {about && <p className="small muted">{about}</p>}
       {view && (!view.cua || updatable) && !rollingBack && (
         <AppDependencyInstall
           name="cua"

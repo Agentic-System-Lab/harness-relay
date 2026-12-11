@@ -1095,6 +1095,9 @@ export class ComputerService {
     this.updating = true;
     const rollback = this.rollingBack();
     const words = () => (rollback ? t().computer.rollback : t().computer.update);
+    // The computer beside Harness Relay keeps running: only Harness Relay's connection to it ends.
+    const direct = this.deps.direct;
+    const note = () => (!direct ? words().note : rollback ? t().computer.direct.rollbackNote : t().computer.direct.updateNote);
     this.imageStopped = this.imageJob?.state === 'running';
     this.imageJob?.abort.abort();
     const starting = [...this.computers.values()].filter((c) => c.starting);
@@ -1106,21 +1109,21 @@ export class ComputerService {
       if (c.status === 'failed') {
         c.status = 'off';
         c.error = undefined;
-        this.note(c, () => words().note, 'relay');
+        this.note(c, note, 'relay');
       }
     }
     for (const c of this.computers.values()) {
       c.viewer?.close();
       c.viewer = undefined;
       if (c.status !== 'ready') continue;
-      job.append(words().off(c.folder ?? c.name) + '\n');
+      job.append((direct ? t().computer.direct.off(direct.address) : words().off(c.folder ?? c.name)) + '\n');
       // A hand-over ends with it (there is no computer to take over), and control goes back to the agents.
       if (c.handover) c.handover.ticket.wake(c.handover.ticket.status === 'pending' ? { action: 'gone' } : { action: 'done' });
       if (c.control === 'user') {
         c.control = 'agents';
         c.userAt = ++c.seq;
       }
-      this.note(c, () => words().note, 'relay');
+      this.note(c, note, 'relay');
       await this.suspend(c);
     }
     // This data folder's computers Cua still lists running (one a server stopped without suspending it, which
@@ -1321,6 +1324,11 @@ export class ComputerService {
     }
     if (state === 'gone') this.forgetImage();
     else if ((state === 'here' || computers) && !this.imageDownloaded()) this.recordImage();
+  }
+
+  /** Settings' asks about the desktop image, refused for the computer beside Harness Relay, whose image Compose pulls. */
+  refuseDirectImage(): void {
+    if (this.deps.direct) throw new HttpError(409, t().computer.direct.noImage);
   }
 
   /** Stops Settings' download of the desktop image (its Cancel): it ends `cancelled`, and can be started again. */

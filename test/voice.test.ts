@@ -777,12 +777,12 @@ describe('voice HTTP API', () => {
     body: JSON.stringify(body),
   });
 
-  function app() {
+  function app(host = fakeHost(dir).host) {
     const db = openDatabase(':memory:');
     settings = new SettingsStore(db);
     const store = new Store(db);
     const hub = new Hub();
-    const voice = service(fakeHost(dir).host);
+    const voice = service(host);
     return createApp({
       auth: null,
       store,
@@ -793,6 +793,28 @@ describe('voice HTTP API', () => {
       voice,
     });
   }
+
+  it('refuses every install, cancel and removal of the files that come with the installation', async () => {
+    const a = app(fakeHost(dir, { ownDir: false, publicDir: join(root, `voice-public-http-${n}`), provided: true }).host);
+    const listing = () => (readdirSync(dir, { recursive: true }) as string[]).sort();
+    const before = listing();
+    for (const [method, path, body] of [
+      ['POST', '/api/voice/install', { model: 'small' }],
+      ['DELETE', '/api/voice/install'],
+      ['DELETE', '/api/voice/models/small'],
+      ['DELETE', '/api/voice'],
+      ['POST', '/api/voice/diarization/install'],
+      ['DELETE', '/api/voice/diarization/install'],
+      ['DELETE', '/api/voice/diarization'],
+    ] as const) {
+      const req = json(method, body ?? {});
+      const res = await a.request(path, { ...req, headers: { ...req.headers, 'x-relay-lang': 'en' } });
+      expect(res.status, `${method} ${path}`).toBe(409);
+      expect(await res.json(), `${method} ${path}`).toMatchObject({ error: expect.stringContaining('RELAY_VOICE_PROVIDED') });
+    }
+    expect(listing()).toEqual(before);
+    expect(await (await a.request('/api/voice', { headers: HOST })).json()).toMatchObject({ provided: true });
+  });
 
   it('reports the status and validates settings', async () => {
     const a = app();

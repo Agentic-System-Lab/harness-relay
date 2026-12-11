@@ -151,8 +151,9 @@ jobs:
 
   # The Docker Hub workflow's steps for one platform (docker-publish.yml, scripts/docker-publish.ts),
   # each image, with a registry on the runner in Docker Hub's place: the image built, started and
-  # checked, pushed by its digest with its provenance and SBOM, published under a version's tag and
-  # `latest` (`offline`) and read back from there, then pulled from the registry and started again.
+  # checked, pushed by its digest with its provenance and SBOM and compared with the image checked,
+  # published under GitHub's newest release's version, `latest` (`offline`) pointed at it as the
+  # workflow's last job does and read back from there, then pulled from the registry and started again.
   publish:
     name: Publish the ${{ matrix.flavor }} image as the Docker Hub workflow does, to a registry on the runner
     runs-on: ubuntu-latest
@@ -162,9 +163,11 @@ jobs:
       matrix:
         include:
           - flavor: standard
-            tags: 2026-12-11 latest
+            suffix: ''
+            newest: latest
           - flavor: offline
-            tags: 2026-12-11-offline offline
+            suffix: -offline
+            newest: offline
     services:
       registry:
         image: registry:3
@@ -172,9 +175,11 @@ jobs:
           - 5000:5000
     env:
       DOCKER_IMAGE: localhost:5000/harness-relay
-      VERSION: 2026-12-11
       FLAVOR: ${{ matrix.flavor }}
-      TAGS: ${{ matrix.tags }}
+      SUFFIX: ${{ matrix.suffix }}
+      NEWEST: ${{ matrix.newest }}
+      # GitHub's newest release, which `latest` asks about: this image is published as that version here.
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -189,6 +194,9 @@ jobs:
         with:
           driver-opts: network=host
 
+      - name: Find GitHub's newest release
+        run: echo "VERSION=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" >> "$GITHUB_ENV"
+
       - name: Build the image
         run: node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --load harness-relay:publish-check
 
@@ -200,13 +208,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/digests"
           node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --push --digest-file "$RUNNER_TEMP/digests/linux-amd64"
 
-      - name: Publish it under the version and the newest's tag
-        run: |
-          tags=""
-          for t in $TAGS; do tags="$tags $DOCKER_IMAGE:$t"; done
-          node scripts/docker-publish.ts merge --version "$VERSION" --tags "$tags" "$RUNNER_TEMP"/digests/*
+      - name: Check that it is the image checked
+        run: node scripts/docker-publish.ts same harness-relay:publish-check --platform linux/amd64 "$RUNNER_TEMP/digests/linux-amd64"
+
+      - name: Publish it under the version
+        run: node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*
+
+      # The other flavor is not published here: its tag stays as it is.
+      - name: Point the newest's tag at it
+        run: node scripts/docker-publish.ts latest
 
       - name: Pull it from the registry and start it
         run: |
           docker image rm harness-relay:publish-check
-          node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:${TAGS##* }" --flavor "$FLAVOR"
+          node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:$NEWEST" --flavor "$FLAVOR"

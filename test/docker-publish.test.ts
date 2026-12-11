@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -10,12 +11,15 @@ import {
   FLAVORS,
   PLATFORMS,
   buildArgs,
+  configLayers,
   flavorOf,
   digestFrom,
   indexContents,
+  latestPlan,
   mergeArgs,
   platformOfFile,
   publishPlan,
+  sameLayers,
   validImage,
 } from '../scripts/docker-publish';
 
@@ -76,24 +80,24 @@ describe('the images Docker Hub gets', () => {
 describe('publishPlan()', () => {
   const out = { draft: false, prerelease: false };
 
-  it('tags a release with its version, and latest while it is the newest', () => {
+  it('tags a release with its version, and says whether it is the newest (latest is moved apart)', () => {
     expect(publishPlan(DOCKER_IMAGE, '2026-12-11', out, '2026-12-11')).toEqual({
       ok: true,
       version: '2026-12-11',
-      tags: [`${DOCKER_IMAGE}:2026-12-11`, `${DOCKER_IMAGE}:latest`],
+      tags: [`${DOCKER_IMAGE}:2026-12-11`],
       latest: true,
     });
     expect(publishPlan(DOCKER_IMAGE, ' 2026-12-11.1 ', out, '2026-12-11.1')).toMatchObject({
       ok: true,
-      tags: [`${DOCKER_IMAGE}:2026-12-11.1`, `${DOCKER_IMAGE}:latest`],
+      tags: [`${DOCKER_IMAGE}:2026-12-11.1`],
     });
   });
 
-  it('tags the offline image with its version and -offline, and offline while it is the newest', () => {
+  it('tags the offline image with its version and -offline', () => {
     expect(publishPlan(DOCKER_IMAGE, '2026-12-11', out, '2026-12-11', 'offline')).toEqual({
       ok: true,
       version: '2026-12-11',
-      tags: [`${DOCKER_IMAGE}:2026-12-11-offline`, `${DOCKER_IMAGE}:offline`],
+      tags: [`${DOCKER_IMAGE}:2026-12-11-offline`],
       latest: true,
     });
     expect(publishPlan(DOCKER_IMAGE, '2026-12-11.2', out, '2026-12-12', 'offline')).toEqual({
@@ -106,7 +110,7 @@ describe('publishPlan()', () => {
     expect(publishPlan(DOCKER_IMAGE, '2026-12-11-rc', out, undefined, 'offline')).toMatchObject({ ok: false });
   });
 
-  it('never moves latest back: an older release published again gets its version alone', () => {
+  it('an older release published again gets its version alone', () => {
     expect(publishPlan(DOCKER_IMAGE, '2026-12-10', out, '2026-12-11')).toEqual({
       ok: true,
       version: '2026-12-10',
@@ -127,6 +131,55 @@ describe('publishPlan()', () => {
     expect(error(publishPlan(DOCKER_IMAGE, 'v2026-12-11', out, undefined))).toContain('Drop the "v"');
     expect(error(publishPlan(DOCKER_IMAGE, 'latest', out, undefined))).toContain('does not follow the rules');
     expect(error(publishPlan('Agentic/Relay', '2026-12-11', out, '2026-12-11'))).toContain('not a repository');
+  });
+});
+
+describe('latestPlan()', () => {
+  it("points latest and offline at GitHub's newest release's images, whichever release a run published", () => {
+    expect(latestPlan(DOCKER_IMAGE, '2026-12-11', 'standard')).toEqual({
+      version: '2026-12-11',
+      from: `${DOCKER_IMAGE}:2026-12-11`,
+      to: `${DOCKER_IMAGE}:latest`,
+    });
+    expect(latestPlan(DOCKER_IMAGE, '2026-12-11.2', 'offline')).toEqual({
+      version: '2026-12-11.2',
+      from: `${DOCKER_IMAGE}:2026-12-11.2-offline`,
+      to: `${DOCKER_IMAGE}:offline`,
+    });
+  });
+
+  it('moves nothing without a newest release, for one that is no release version, or for a repository that is not one', () => {
+    expect(latestPlan(DOCKER_IMAGE, undefined, 'standard')).toBeUndefined();
+    for (const bad of ['2026-12-11-rc', '2026-12-11.1-rc.2', 'v2026-12-11', ' 2026-12-11', 'latest', ''])
+      expect(latestPlan(DOCKER_IMAGE, bad, 'standard'), bad).toBeUndefined();
+    expect(latestPlan('Agentic/Relay', '2026-12-11', 'standard')).toBeUndefined();
+  });
+});
+
+describe('configLayers() and sameLayers()', () => {
+  const ids = [`sha256:${'1'.repeat(64)}`, `sha256:${'2'.repeat(64)}`];
+  const config = { architecture: 'amd64', os: 'linux', rootfs: { type: 'layers', diff_ids: ids } };
+
+  it("reads an image's layers from its config, of one platform or the platform's of several", () => {
+    expect(configLayers(JSON.stringify(config), 'linux/amd64')).toEqual(ids);
+    expect(
+      configLayers(JSON.stringify({ 'linux/amd64': config, 'linux/arm64': { rootfs: { diff_ids: [ids[0]] } } }), 'linux/arm64'),
+    ).toEqual([ids[0]]);
+    for (const bad of [
+      {},
+      { rootfs: {} },
+      { rootfs: { diff_ids: [] } },
+      { rootfs: { diff_ids: ['sha256:00'] } },
+      { 'linux/arm64': config },
+    ])
+      expect(() => configLayers(JSON.stringify(bad), 'linux/amd64'), JSON.stringify(bad)).toThrow('No layers of linux/amd64');
+  });
+
+  it('takes two images for one only when every layer is the same, in order', () => {
+    expect(sameLayers(ids, [...ids])).toBe(true);
+    expect(sameLayers(ids, [...ids].reverse())).toBe(false);
+    expect(sameLayers(ids, ids.slice(0, 1))).toBe(false);
+    expect(sameLayers(ids, [...ids, ids[0]!])).toBe(false);
   });
 });
 
@@ -287,7 +340,7 @@ process.stdout.write(JSON.stringify(answers[path]));`,
         .map((l) => l.split(/=(.*)/s).slice(0, 2)),
     );
 
-  it("writes the release's commit and the tags, with latest while it is GitHub's newest", () => {
+  it("writes the release's commit, its version's tags, and whether it is GitHub's newest", () => {
     const bin = gh({
       [`repos/${repo}/releases/tags/2026-12-11`]: { tag_name: '2026-12-11', draft: false, prerelease: false },
       [`repos/${repo}/releases/latest`]: { tag_name: '2026-12-11' },
@@ -298,8 +351,8 @@ process.stdout.write(JSON.stringify(answers[path]));`,
     expect(r.status, r.stderr).toBe(0);
     expect(out(file)).toEqual({
       commit: COMMIT,
-      tags: `${DOCKER_IMAGE}:2026-12-11 ${DOCKER_IMAGE}:latest`,
-      offline_tags: `${DOCKER_IMAGE}:2026-12-11-offline ${DOCKER_IMAGE}:offline`,
+      tags: `${DOCKER_IMAGE}:2026-12-11`,
+      offline_tags: `${DOCKER_IMAGE}:2026-12-11-offline`,
       latest: 'true',
     });
   });
@@ -343,7 +396,7 @@ process.stdout.write(JSON.stringify(answers[path]));`,
   });
 });
 
-describe.skipIf(process.platform === 'win32')('scripts/docker-publish.ts build --push and merge', () => {
+describe.skipIf(process.platform === 'win32')('scripts/docker-publish.ts build --push, same, merge and latest', () => {
   /**
    * docker, as far as the script asks it: buildx build writes the metadata file it is given, imagetools
    * create logs its arguments, imagetools inspect --raw answers from INDEX (or INDEX_<tag's last part>).
@@ -361,9 +414,21 @@ if (a[0] === 'buildx' && a[1] === 'build') {
   if (m > -1) fs.writeFileSync(a[m + 1], JSON.stringify({ 'containerimage.digest': process.env.DIGEST }));
   process.exit(Number(process.env.BUILD_EXIT || 0));
 }
+if (a[0] === 'image' && a[1] === 'inspect') {
+  if (!process.env.LOADED) { process.stderr.write('Error: No such image'); process.exit(1); }
+  process.stdout.write(process.env.LOADED);
+  process.exit(0);
+}
+if (a[1] === 'imagetools' && a[2] === 'inspect' && a.includes('{{json .Image}}')) {
+  process.stdout.write(process.env.CONFIG);
+  process.exit(0);
+}
 if (a[1] === 'imagetools' && a[2] === 'inspect') {
   const tag = a.at(-1).split(':').at(-1);
-  process.stdout.write(process.env['INDEX_' + tag.replace(/\\W/g, '_')] || process.env.INDEX);
+  const answer = process.env['INDEX_' + tag.replace(/\\W/g, '_')] ?? process.env.INDEX;
+  if (answer === 'missing') { process.stderr.write('ERROR: ' + a.at(-1) + ': not found'); process.exit(1); }
+  if (answer === 'down') { process.stderr.write('ERROR: failed to do request: connection refused'); process.exit(1); }
+  process.stdout.write(answer);
 }`,
     );
     return bin;
@@ -449,6 +514,83 @@ if (a[1] === 'imagetools' && a[2] === 'inspect') {
       ['buildx', 'imagetools', 'inspect', '--raw', `${DOCKER_IMAGE}:2026-12-11`],
       ['buildx', 'imagetools', 'inspect', '--raw', `${DOCKER_IMAGE}:latest`],
     ]);
+  });
+
+  it('takes a pushed image for the one checked only when its layers are the same', () => {
+    const bin = docker();
+    const file = join(scratch, 'same-linux-arm64');
+    writeFileSync(file, `${DIGEST_A}\n`);
+    const layers = [`sha256:${'1'.repeat(64)}`, `sha256:${'2'.repeat(64)}`];
+    const config = (ids: string[]) => JSON.stringify({ architecture: 'arm64', os: 'linux', rootfs: { type: 'layers', diff_ids: ids } });
+    const log = join(scratch, 'same.log');
+    const env = (extra: Record<string, string>) => ({
+      DOCKER_LOG: log,
+      DOCKER_IMAGE: 'localhost:5000/harness-relay',
+      GITHUB_ACTIONS: 'true',
+      ...extra,
+    });
+    const args = ['same', 'harness-relay:publish', '--platform', 'linux/arm64', file];
+    const ok = runScript(args, env({ LOADED: JSON.stringify(layers), CONFIG: config(layers) }), bin);
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout).toContain('is harness-relay:publish, the image checked: 2 layers, the same');
+    expect(calls(log).slice(-2)).toEqual([
+      ['image', 'inspect', '--format', '{{json .RootFS.Layers}}', 'harness-relay:publish'],
+      ['buildx', 'imagetools', 'inspect', '--format', '{{json .Image}}', `localhost:5000/harness-relay@${DIGEST_A}`],
+    ]);
+    // Built again (another layer): not the image checked, and the job stops before its digest goes on.
+    const rebuilt = runScript(args, env({ LOADED: JSON.stringify(layers), CONFIG: config([layers[0]!, `sha256:${'3'.repeat(64)}`]) }), bin);
+    expect(rebuilt.status).toBe(1);
+    expect(rebuilt.stderr).toContain(`::error::localhost:5000/harness-relay@${DIGEST_A} is not the image checked`);
+    const gone = runScript(args, env({ CONFIG: config(layers) }), bin);
+    expect(gone.status).toBe(1);
+    expect(gone.stderr).toContain('harness-relay:publish cannot be read');
+    writeFileSync(file, 'nothing\n');
+    expect(runScript(args, env({}), bin).stderr).toContain('holds no digest');
+    expect(runScript(['same', 'harness-relay:publish', file], env({}), bin).stderr).toContain('Usage');
+  });
+
+  it("points latest and offline at GitHub's newest release's images, leaving one that is not published yet where it is", () => {
+    const bin = docker();
+    const gh = mkdtempSync(join(scratch, 'gh-latest-'));
+    standIn(
+      gh,
+      'gh',
+      `if (process.argv[3] !== 'repos/Agentic-System-Lab/harness-relay/releases/latest') process.exit(1);
+process.stdout.write(JSON.stringify({ tag_name: process.env.NEWEST }));`,
+    );
+    const both = index(['linux/amd64', 'linux/arm64']);
+    const log = join(scratch, 'latest.log');
+    const env = (extra: Record<string, string>) => ({
+      DOCKER_LOG: log,
+      GITHUB_REPOSITORY: 'Agentic-System-Lab/harness-relay',
+      NEWEST: '2026-12-11',
+      ...extra,
+    });
+    const run = (extra: Record<string, string>) => runScript(['latest'], env(extra), `${gh}${delimiter}${bin}`);
+    const r = run({ INDEX: both, INDEX_2026_12_11_offline: 'missing' });
+    expect(r.status, r.stderr).toBe(0);
+    const digest = `sha256:${createHash('sha256').update(both).digest('hex')}`;
+    const create = calls(log).find((c) => c[2] === 'create')!;
+    expect(create).toEqual(mergeArgs(DOCKER_IMAGE, [`${DOCKER_IMAGE}:latest`], [digest], '2026-12-11'));
+    expect(calls(log).filter((c) => c[2] === 'create')).toHaveLength(1);
+    expect(r.stdout).toContain(`${DOCKER_IMAGE}:latest is ${DOCKER_IMAGE}:2026-12-11: linux/amd64, linux/arm64, 2 attestations`);
+    expect(r.stdout).toContain(`${DOCKER_IMAGE}:2026-12-11-offline is not published yet: ${DOCKER_IMAGE}:offline stays where it is`);
+    // A registry that cannot be reached is no image not published yet: it fails.
+    const down = run({ INDEX: 'down' });
+    expect(down.status).toBe(1);
+    expect(down.stderr).toContain('cannot be read');
+    // Read back with another platform than the newest's: it fails.
+    const apart = run({ INDEX: both, INDEX_latest: index(['linux/amd64']), INDEX_offline: index(['linux/amd64']) });
+    expect(apart.status).toBe(1);
+    expect(apart.stderr).toContain(`${DOCKER_IMAGE}:latest has linux/amd64, not ${DOCKER_IMAGE}:2026-12-11's linux/amd64, linux/arm64`);
+    // No newest release, or a newest that is no release version: nothing moves.
+    writeFileSync(log, '');
+    for (const newest of ['', '2026-12-11-rc']) {
+      const none = run({ NEWEST: newest, INDEX: both });
+      expect(none.status, none.stderr).toBe(0);
+      expect(none.stdout).toContain(`${DOCKER_IMAGE}:latest stays where it is`);
+    }
+    expect(readFileSync(log, 'utf8')).toBe('');
   });
 
   it('fails when a tag lacks a platform or its attestation, or names another image than the first', () => {
@@ -567,13 +709,10 @@ describe('the Docker Hub workflow', () => {
     expect(named.sort()).toEqual(
       [
         "${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}",
-        '${{ secrets.DOCKERHUB_USERNAME }}',
-        '${{ secrets.DOCKERHUB_TOKEN }}',
-        '${{ secrets.DOCKERHUB_USERNAME }}',
-        '${{ secrets.DOCKERHUB_TOKEN }}',
+        ...['build', 'publish', 'latest'].flatMap(() => ['${{ secrets.DOCKERHUB_USERNAME }}', '${{ secrets.DOCKERHUB_TOKEN }}']),
       ].sort(),
     );
-    for (const job of ['build', 'publish']) {
+    for (const job of ['build', 'publish', 'latest']) {
       for (const s of steps(job)) {
         const uses = JSON.stringify(s).includes('secrets.');
         expect(uses, `${job}: ${s.name ?? s.uses}`).toBe(s.uses?.startsWith('docker/login-action@') ?? false);
@@ -581,9 +720,10 @@ describe('the Docker Hub workflow', () => {
     }
   });
 
-  it('publishes under the tags only once both platforms are pushed, asking again just before which release is the newest, one run at a time', () => {
+  it('publishes under the version only once both platforms are pushed and compared, never waiting on another run', () => {
     expect(jobs.publish!.needs).toEqual(['plan', 'build']);
-    expect(jobs.publish!.concurrency).toEqual({ group: 'docker-hub-publish', 'cancel-in-progress': false });
+    // No other run sets a version's tags: a run of its own never waits, so GitHub never cancels it.
+    expect(jobs.publish!.concurrency).toBeUndefined();
     const plan = at('publish', (s) => s.id === 'plan');
     const merge = at('publish', (s) => s.name === 'Publish the images under their tags');
     expect(plan).toBeGreaterThan(-1);
@@ -603,6 +743,26 @@ describe('the Docker Hub workflow', () => {
       { pattern: 'docker-digest-standard-*', 'merge-multiple': true, path: '${{ runner.temp }}/digests/standard' },
       { pattern: 'docker-digest-offline-*', 'merge-multiple': true, path: '${{ runner.temp }}/digests/offline' },
     ]);
+  });
+
+  it('uploads a digest only once what was pushed is the image checked', () => {
+    const push = at('build', (s) => s.name === 'Push it by its digest');
+    const same = at('build', (s) => s.name === 'Check that it is the image checked');
+    const upload = at('build', (s) => s.uses?.startsWith('actions/upload-artifact@') ?? false);
+    expect(push).toBeLessThan(same);
+    expect(same).toBeLessThan(upload);
+    expect(steps('build')[same]!.run).toBe(
+      'node scripts/docker-publish.ts same harness-relay:publish --platform "$PLATFORM" "$RUNNER_TEMP/digests/${{ matrix.file }}"',
+    );
+  });
+
+  it('points latest and offline at the newest release last, one run at a time, whichever release the run published', () => {
+    expect(jobs.latest!.needs).toBe('publish');
+    expect(jobs.latest!.concurrency).toEqual({ group: 'docker-hub-latest', 'cancel-in-progress': false });
+    const step = steps('latest').find((s) => s.run?.includes('docker-publish.ts latest'))!;
+    expect(step.run).toBe('node scripts/docker-publish.ts latest');
+    expect(step.env?.GH_TOKEN).toBe('${{ github.token }}');
+    expect(Object.keys(jobs)).toEqual(['plan', 'build', 'publish', 'latest']);
   });
 });
 

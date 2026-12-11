@@ -100,6 +100,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     // files the same way on every system, and its entrypoint's run only where there is a POSIX shell.
     'Dockerfile',
     'compose.yaml',
+    'compose.computer.yaml',
     '.dockerignore',
     'docker/**',
     '.github/workflows/docker.yml',
@@ -126,10 +127,12 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     // The Docker image and its check (docker.yml).
     'Dockerfile',
     'compose.yaml',
+    'compose.computer.yaml',
     '.dockerignore',
     'docker/**',
     'scripts/docker-check.ts',
     'scripts/docker-clis.ts',
+    'scripts/docker-offline.ts',
     'scripts/docker-publish.ts',
     '.github/workflows/docker.yml',
     '.github/workflows/docker-publish.yml',
@@ -192,6 +195,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     // The Docker image (docker.yml, docker-publish.yml); its check is among the scripts below.
     'Dockerfile',
     'compose.yaml',
+    'compose.computer.yaml',
     '.dockerignore',
     'docker/**',
     '.github/workflows/docker.yml',

@@ -401,8 +401,9 @@ async function checkComputer(
   check: Check,
   port: number,
   headers: Record<string, string>,
-  exec: (command: string[]) => SpawnSyncReturns<string>,
+  exec: (command: string[], timeoutMs?: number) => SpawnSyncReturns<string>,
 ): Promise<void> {
+  const tail = (r: SpawnSyncReturns<string>) => `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? String(r.error) : ''}`.trim().slice(-400);
   const name = 'connects a chat to the computer beside it (compose.computer.yaml)';
   try {
     // A chat of its own, with no message: the panel's Connect alone.
@@ -439,6 +440,21 @@ async function checkComputer(
       !(frame instanceof Error),
       frame instanceof Error ? frame.message : `${frame.width}×${frame.height}`,
     );
+    // A file into the computer and back, as computer_upload and computer_download copy one: Cua's own
+    // `sb cp` with the computer's direct sandbox, the token in that cua's environment alone, as the server
+    // gives it (computer/launch.ts).
+    const copy = exec(
+      [
+        'sh',
+        '-c',
+        'set -e; d=$(mktemp -d); echo "relay $$" > "$d/in.txt"; ' +
+          'CUA_ENV_TOKEN=$(cat /run/secrets/relay_computer_token) cua sb cp "$d/in.txt" direct:computer:3211:/tmp/relay-check.txt; ' +
+          'CUA_ENV_TOKEN=$(cat /run/secrets/relay_computer_token) cua sb cp direct:computer:3211:/tmp/relay-check.txt "$d/out.txt"; ' +
+          'cmp "$d/in.txt" "$d/out.txt" && echo same; rm -rf "$d"',
+      ],
+      120_000,
+    );
+    check("a file goes into it and comes back the same (Cua's sb cp, direct)", copy.stdout.trim().endsWith('same'), tail(copy));
   } catch (err) {
     check(name, false, (err as Error).message);
   }

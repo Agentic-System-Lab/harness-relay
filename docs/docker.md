@@ -35,7 +35,7 @@ flowchart LR
 
 ## What you need
 
-- **Docker Engine with Compose v2** (`docker compose`) on Linux, x86_64 or arm64: the [Docker workflow](../.github/workflows/docker.yml) checks the image on both. It also runs on Docker Desktop on macOS (tried on arm64); not tried on Docker Desktop for Windows.
+- **Docker Engine with Compose v2** (`docker compose`) on Linux, x86_64 or arm64: the [Docker workflow](../.github/workflows/docker.yml) checks the image on both. It also runs on Docker Desktop on macOS (tried on arm64, with its CLIs built in); not tried on Docker Desktop for Windows.
 - **Git**, to get the repository: the image is built from it on your machine, or on [Docker Hub's image](#the-image-on-docker-hub) (`compose.yaml` and `Dockerfile` at its root).
 - **About 3 GB of disk** for the image (Debian's full Node.js 24 image, with Git, Python and a compiler for the agents' commands), and room for the CLIs you install and your projects. The [offline image](#the-image-on-docker-hub) takes about 2.9 GB more, and the [computer](#the-computer-tools)'s desktop about 3.3 GB.
 
@@ -84,7 +84,7 @@ Each release puts two images on Docker Hub, in [`agenticsystemlab/harness-relay`
 - **The image**: what `docker compose` builds from the repository (the `Dockerfile`'s `relay` stage), with no agent CLI, its user `node` with Node.js's own ids (1000:1000).
 - **The offline image**: the same, with what a machine without internet cannot download from Settings (the `offline` stage, about 2.9 GB more): [voice input](user-guide.md#voice-input)'s engine, its three models and speaker separation, and Cua's program for the [computer tools](#the-computer-tools). They are installed as Settings installs them, checked on each processor, and read-only in the image: Settings shows them as included, and offers to download or remove none of them. For a machine [without internet](#without-internet), or wherever you want them ready from the start.
 
-The Release workflow builds each on each processor, checks there that it starts (and, for the offline image, that voice input transcribes with its files and that Cua is the version Settings installs), and publishes it with its provenance and SBOM; never for a release candidate.
+The Release workflow builds each on each processor, checks there that it starts (and, for the offline image, that voice input transcribes with its files and that Cua is the version Settings installs), and publishes it with its provenance and SBOM; never for a release candidate. Docker Hub has the releases from December 2026 on: its [tags](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags) list them. For a release it does not have, build from the repository, leaving `RELAY_BASE` as it is.
 
 | Tag | Is |
 | --- | --- |
@@ -404,4 +404,9 @@ On GitHub's Ubuntu 26.04 runner (x86_64, its image of 29 November 2026), the [Do
 
 The image for a machine without internet, on the same runner, on 11 December 2026: the workflow's second job built it with `RELAY_CLIS=all`, the eight CLIs in about 45 seconds of the build, and `docker-check.ts --offline` passed all 29 checks there, with `RELAY_APPARMOR=harness-relay`, Goose adopted as the lead member. That job runs for the same changes, each push to `main` and by hand.
 
-Not tried: the image without `RELAY_CLIS` on Docker Desktop and arm64, a cloud provider's machine, the agent CLIs' own sandboxes in the container (the offline check's turns run no command), signing in to each CLI there, and the image for a machine without internet on arm64 Linux.
+The offline image, on 11 December 2026, on Linux (arm64, kernel 7.0) with Docker Engine 29.6 and Compose 5.2:
+
+- The `offline` stage built in 13 minutes, most of it speaker separation's 30 MB engine coming slowly from GitHub there; it adds 2.9 GB to the image. Voice input's arm64 engine, the three models, speaker separation and Cua 0.31.7 installed as Settings installs them.
+- `node scripts/docker-publish.ts smoke <image> --flavor offline` passed all its checks: healthy, a sign-in link, Node's own ids, `/app` read-only, no CLI, no `NODE_ENV`, and voice input's engine, three models and speaker separation provided, a recording transcribed with them in 4 seconds, an install refused, Cua 0.31.7 at `/usr/local/bin/cua`, the folders read-only for the container's user.
+
+Not tried: Docker Desktop for Windows, a cloud provider's machine, the agent CLIs' own sandboxes in the container (the offline check's turns run no command), signing in to each CLI there, and the image for a machine without internet on arm64 Linux with its open agents' turns (that machine restricts user namespaces, and its profile could not be loaded there).

@@ -2480,6 +2480,33 @@ describe('the computer beside Harness Relay (RELAY_COMPUTER)', () => {
     expect(runs.every((r) => r.join(' ') === `--json sb info ${DIRECT.ref}`)).toBe(true);
   });
 
+  it('only disconnects for an update of Cua, and connects again once it is done', async () => {
+    const { service, runs, mcpRefs } = setup({ direct: DIRECT, info: running() });
+    await service.call(ctx(), 'computer_screenshot', {}, 'screenshot');
+    service.takeControl('c1');
+    runs.length = 0;
+    const guard = service.installGuard();
+    const job = new InstallJob();
+    await withLang('en', () => guard.begin(job));
+    // Nothing suspended or listed: the computer runs on, Compose's.
+    expect(runs).toEqual([]);
+    expect(service.view('c1')).toMatchObject({ status: 'off', control: 'agents', direct: DIRECT.address });
+    expect(job.view().log).toContain('Disconnecting from the computer beside Harness Relay (computer:3211)');
+    expect(job.view().log).not.toContain('direct');
+    await withLang('en', async () => {
+      expect(service.view('c1').recent.at(-1)?.what).toBe('Disconnected for the update of Cua');
+      await expect(service.call(ctx(), 'computer_screenshot', {}, 'screenshot')).rejects.toThrow(/Cua is being updated/);
+    });
+    guard.end(true);
+    // No desktop image after it either, and the next use connects again.
+    expect(service.imageState()).toBeUndefined();
+    await service.call(ctx(), 'computer_screenshot', {}, 'screenshot');
+    expect(service.view('c1').status).toBe('ready');
+    expect(mcpRefs).toEqual([DIRECT.ref, DIRECT.ref]);
+    expect(runs).toEqual([['--json', 'sb', 'info', DIRECT.ref]]);
+    await service.shutdown();
+  });
+
   it('says why it cannot connect, and makes no computer instead', async () => {
     const refused = setup({ direct: DIRECT, info: fail('cua: unauthenticated: missing or invalid bearer token (Unauthenticated)') });
     await withLang('en', async () => {

@@ -2812,6 +2812,8 @@ export const zhTW = {
     models: '模型',
     modelsHint: '模型越大越準，但越慢、越佔空間。沒有 GPU 的電腦建議用 Small。',
     provided: '引擎與模型隨這次安裝附帶，直接使用；這裡不會下載或移除任何檔案。',
+    providedMissing:
+      '語音輸入的引擎與模型隨這次安裝附帶，這裡不會下載：所選模型的檔案不在其中，或引擎無法啟動。請到設定查看，選一個已附帶的模型。',
     engineProvided: '隨安裝附帶',
     notIncluded: '未附帶',
     included: '已附帶',
@@ -4987,6 +4989,7 @@ export const zhTW = {
     sourceScreen: '同步擷取畫面（讓團隊看得到簡報或影片內容）',
     sourceScreenHint: '不存大型影片檔；問團隊或按「擷取畫面」時附上當下截圖一起討論',
     voiceMissingTitle: '還沒安裝本機語音引擎',
+    voiceProvidedTitle: '附帶的語音輸入還不能用',
     voiceMissingBody: '會議筆記使用語音輸入的本機引擎轉寫，音訊不會離開這台電腦。',
     voiceMissingBodyWithDiarization: '會議筆記使用本機語音輸入引擎與多人語者區分，安裝後會自動啟用並預熱，音訊不會離開這台電腦。',
     voiceInstallAction: '安裝語音引擎',

@@ -1196,7 +1196,7 @@ When installing locally, click **Download and install** and keep working: it ins
 
 In **Settings → Advanced → Voice input** you can also install the local engine from scratch, download and switch models (**Download and use**, **Use**, **Remove**), choose the spoken language (follow the UI language, auto-detect, Chinese written in Traditional characters, or English), point to your own `whisper-server`, and **Remove voice input** to delete what was downloaded. The local engine starts the first time you speak and stops after 10 idle minutes, which frees the memory the model takes.
 
-**Files that come with the installation.** The [Docker offline image](docker.md#the-image-on-docker-hub) comes with the engine, the three models and speaker separation (`RELAY_VOICE_PROVIDED`): **Settings → Advanced → Voice input** shows them as included and lets you pick the model and the language, with nothing to download, remove or uninstall, and voice input and meeting notes work without the internet.
+**Files that come with the installation.** The [Docker offline image](docker.md#the-image-on-docker-hub) comes with the engine, the three models and speaker separation (`RELAY_VOICE_PROVIDED`): **Settings → Advanced → Voice input** shows them as included and lets you pick the model and the language, with nothing to download, remove or uninstall, and voice input and meeting notes work without the internet. If the model chosen is not among them, or the engine does not start, the microphone and a meeting note say so and lead to Settings, where you pick one that is included.
 
 ### Meeting notes
 

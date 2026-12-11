@@ -2790,6 +2790,8 @@ export const en: Messages = {
     models: 'Models',
     modelsHint: 'Larger models are more accurate but slower and bigger. Without a GPU, Small is the better choice.',
     provided: 'The engine and models come with this installation and are used as they are: nothing is downloaded or removed here.',
+    providedMissing:
+      "Voice input's engine and models come with this installation, and nothing is downloaded here: the chosen model's files are not among them, or the engine does not start. See Settings, and pick a model that is included.",
     engineProvided: 'comes with this installation',
     notIncluded: 'Not included',
     included: 'Included',
@@ -4996,6 +4998,7 @@ export const en: Messages = {
     sourceScreen: 'Capture screen frames (let the team see slides or video)',
     sourceScreenHint: 'No large video file is saved; attaches a crisp frame snapshot when you snap or ask the team',
     voiceMissingTitle: 'Local voice engine not installed yet',
+    voiceProvidedTitle: 'The included voice input cannot run yet',
     voiceMissingBody: 'Meeting notes transcribe locally with voice input’s engine — audio never leaves this computer.',
     voiceMissingBodyWithDiarization:
       'Meeting notes transcribe locally with voice input’s engine and multi-speaker diarization — audio never leaves this computer.',

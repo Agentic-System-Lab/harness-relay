@@ -151,6 +151,7 @@ describe('needsOf', () => {
       runs(
         'Dockerfile',
         'compose.yaml',
+        'compose.computer.yaml',
         '.dockerignore',
         'docker/entrypoint.sh',
         '.github/workflows/docker.yml',
@@ -160,6 +161,7 @@ describe('needsOf', () => {
     // Its check's and its publishing's helpers are tested on Windows too.
     expect(runs('scripts/docker-check.ts')).toEqual(['windows']);
     expect(runs('scripts/docker-publish.ts')).toEqual(['windows']);
+    expect(runs('scripts/docker-offline.ts')).toEqual(['windows']);
     // What the image is made of runs everything as before.
     expect(runs('package.json', 'Dockerfile')).toEqual(['windows', 'desktop', 'e2e']);
   });

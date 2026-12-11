@@ -7,16 +7,18 @@
  *   - `offline`, its `offline` stage (the same, with voice input's engine, models and speaker separation,
  *     and Cua's program): `<version>-offline`, and `offline` while that release is the newest.
  * Each platform is built on a runner of its own processor, never emulated, started and checked there, then
- * pushed by its digest, with its provenance and SBOM; the platforms are then put together as one image
- * under the tags, and checked there. The Docker workflow (docker.yml) runs the same steps against a
+ * pushed by its digest, with its provenance and SBOM, and what was pushed compared with what was checked,
+ * layer for layer; the platforms are then put together as one image under the version's tag, and checked
+ * there; last, `latest` and `offline` are pointed at GitHub's newest release's images, whichever release
+ * the run published. The Docker workflow (docker.yml) runs the same steps against a
  * registry on its runner, and builds with `build --flavor offline --load` the image the check of a machine
  * without internet builds on (scripts/docker-check.ts --offline).
  *
  * Usage (plain node: Node's own modules and erasable TypeScript):
  *   node scripts/docker-publish.ts plan <version>
- *       the release's commit and each flavor's tags (`tags`, `offline_tags`), asked of GitHub through gh
- *       (GITHUB_REPOSITORY, GH_TOKEN), to $GITHUB_OUTPUT; refuses a release candidate, a draft, a
- *       pre-release and a version GitHub has no release of
+ *       the release's commit and each flavor's version tag (`tags`, `offline_tags`), and whether it is the
+ *       newest (`latest`), asked of GitHub through gh (GITHUB_REPOSITORY, GH_TOKEN), to $GITHUB_OUTPUT;
+ *       refuses a release candidate, a draft, a pre-release and a version GitHub has no release of
  *   node scripts/docker-publish.ts build [--flavor standard|offline] [--platform linux/<arch>] [--version <v>]
  *                                        [--commit <sha>] (--load <name> | --push --digest-file <file>)
  *       the flavor's stage (`standard` by default), loaded into Docker as <name>, or pushed to
@@ -25,15 +27,21 @@
  *       starts it as it is and checks it: healthy, a sign-in link, Node's own ids, /app read-only, no
  *       agent CLI, no NODE_ENV; for `offline`, signed in, what it comes with as Harness Relay sees it
  *       (docker-check.ts's checkOfflineImage: voice input transcribing with its files, Cua)
+ *   node scripts/docker-publish.ts same <image> --platform linux/<arch> <digest file>
+ *       whether the image pushed by the digest in the file is <image>, the one loaded and checked, layer
+ *       for layer: a build pushed again from the builder's cache, never one built anew
  *   node scripts/docker-publish.ts merge --tags "<ref> <ref>…" <digest file>…
  *       the digests (each file named for its platform, linux-amd64) put together as one image under the
  *       tags, then each tag checked to name it, with every platform and its attestations
+ *   node scripts/docker-publish.ts latest
+ *       `latest` and `offline` pointed at GitHub's newest release's images (GITHUB_REPOSITORY, GH_TOKEN),
+ *       once they are published; each left where it is until then
  *
  * DOCKER_IMAGE names the repository: agenticsystemlab/harness-relay unless set (the workflow's
  * DOCKERHUB_IMAGE variable; a registry on the runner in docker.yml).
  */
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -80,10 +88,10 @@ export interface ReleaseFacts {
 export type Plan = { ok: true; version: string; tags: string[]; latest: boolean } | { ok: false; error: string };
 
 /**
- * The tags a release's image of a flavor gets: its version (with the flavor's suffix, `-offline`), and
- * `latest` (`offline`) when it is GitHub's newest release (`newest`, the latest release's tag), so that
- * publishing an older release again never moves them back. Only a release that is out: never a release
- * candidate, a draft or a pre-release.
+ * The tag a release's image of a flavor is published under: its version (with the flavor's suffix,
+ * `-offline`); and whether it is GitHub's newest release (`newest`, the latest release's tag), whose images
+ * `latest` and `offline` follow (`latestPlan()`, moved by the workflow's last job, never by this plan).
+ * Only a release that is out: never a release candidate, a draft or a pre-release.
  */
 export function publishPlan(
   image: string,
@@ -101,9 +109,25 @@ export function publishPlan(
   if (!release) return fail(`GitHub has no release ${v}: an image is published only for a release that is out.`);
   if (release.draft) return fail(`The release ${v} is a draft: an image is published only for a release that is out.`);
   if (release.prerelease) return fail(`The release ${v} is a pre-release on GitHub: Docker Hub gets releases only.`);
-  const latest = newest === v;
+  return { ok: true, version: v, tags: [`${image}:${v}${FLAVORS[flavor].suffix}`], latest: newest === v };
+}
+
+/**
+ * Where a flavor's moving tag goes (`latest`, `offline`): the image of GitHub's newest release (`newest`, the
+ * latest release's tag), whichever release a run published, so that the runs, one at a time, always leave it
+ * there, and a run GitHub cancels while it waits for its turn loses nothing. Undefined while there is none,
+ * or for a tag that is not a release's version.
+ */
+export function latestPlan(
+  image: string,
+  newest: string | undefined,
+  flavor: Flavor,
+): { version: string; from: string; to: string } | undefined {
+  if (!validImage(image) || !newest) return undefined;
+  const parsed = parseVersion(newest);
+  if (!parsed.ok || parsed.value.rc || parsed.value.version !== newest) return undefined;
   const { suffix, newest: moving } = FLAVORS[flavor];
-  return { ok: true, version: v, tags: [`${image}:${v}${suffix}`, ...(latest ? [`${image}:${moving}`] : [])], latest };
+  return { version: newest, from: `${image}:${newest}${suffix}`, to: `${image}:${moving}` };
 }
 
 export interface BuildOptions {
@@ -203,6 +227,25 @@ export function mergeArgs(image: string, tags: readonly string[], digests: reado
   ];
 }
 
+/**
+ * An image's layers (their diff IDs, sha256 of each layer's contents), from its config as
+ * `imagetools inspect --format '{{json .Image}}'` gives it: the config itself for an image of one platform,
+ * else the platform's of a map of them.
+ */
+export function configLayers(json: string, platform: string): string[] {
+  const parsed = JSON.parse(json) as { rootfs?: { diff_ids?: unknown } } & Record<string, { rootfs?: { diff_ids?: unknown } }>;
+  const config = parsed && typeof parsed === 'object' && 'rootfs' in parsed ? parsed : parsed?.[platform];
+  const ids = config?.rootfs?.diff_ids;
+  if (!Array.isArray(ids) || !ids.length || !ids.every((d) => typeof d === 'string' && /^sha256:[0-9a-f]{64}$/.test(d)))
+    throw new Error(`No layers of ${platform} in the image's config`);
+  return ids as string[];
+}
+
+/** Whether two images' layers are the same, in the same order: one image, whatever registry or store holds it. */
+export function sameLayers(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((d, i) => d === b[i]);
+}
+
 /** An image index as a registry gives it (`imagetools inspect --raw`): its platforms and attestations. */
 export function indexContents(raw: string): { platforms: string[]; attestations: number } {
   const index = JSON.parse(raw) as {
@@ -290,7 +333,7 @@ async function plan(version: string | undefined): Promise<number> {
     return 1;
   }
   console.log(
-    `${v} (${commit}): ${[...p.tags, ...offline.tags].join(', ')}${p.latest ? '' : `; not the newest, which is ${newest ?? 'no release'}`}`,
+    `${v} (${commit}): ${[...p.tags, ...offline.tags].join(', ')}${p.latest ? ', the newest' : `; not the newest, which is ${newest ?? 'no release'}`}`,
   );
   output({ commit, tags: p.tags.join(' '), offline_tags: offline.tags.join(' '), latest: String(p.latest) });
   return 0;
@@ -444,18 +487,95 @@ function merge(args: string[]): number {
   return 0;
 }
 
+function same(args: string[]): number {
+  const rest = [...args];
+  const platform = option(rest, '--platform');
+  const [local, file, ...more] = rest;
+  if (!local || !file || more.length || !platform)
+    throw new Error('Usage: node scripts/docker-publish.ts same <image> --platform linux/<arch> <digest file>');
+  const digest = readFileSync(file, 'utf8').trim();
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error(`${file} holds no digest`);
+  const pushed = `${image()}@${digest}`;
+  const loaded = docker(['image', 'inspect', '--format', '{{json .RootFS.Layers}}', local]);
+  if (loaded.status !== 0) throw new Error(`${local} cannot be read: ${loaded.stderr.trim().slice(-300)}`);
+  const config = docker(['buildx', 'imagetools', 'inspect', '--format', '{{json .Image}}', pushed]);
+  if (config.status !== 0) throw new Error(`${pushed} cannot be read back: ${config.stderr.trim().slice(-300)}`);
+  const checked = JSON.parse(loaded.stdout) as string[];
+  const published = configLayers(config.stdout, platform);
+  if (!sameLayers(checked, published)) {
+    say(
+      `${pushed} is not the image checked (${local}): its layers differ, so it was built again rather than pushed from the build checked`,
+    );
+    return 1;
+  }
+  console.log(`${pushed} is ${local}, the image checked: ${published.length} layers, the same`);
+  return 0;
+}
+
+async function latest(): Promise<number> {
+  const repo = process.env.GITHUB_REPOSITORY;
+  if (!repo) {
+    say('Usage: node scripts/docker-publish.ts latest, with GITHUB_REPOSITORY (and GH_TOKEN) set');
+    return 2;
+  }
+  const newest = (gh(`repos/${repo}/releases/latest`) as { tag_name?: string } | undefined)?.tag_name;
+  let failed = 0;
+  for (const flavor of Object.keys(FLAVORS) as Flavor[]) {
+    const p = latestPlan(image(), newest, flavor);
+    const moving = `${image()}:${FLAVORS[flavor].newest}`;
+    if (!p) {
+      console.log(`GitHub's newest release is ${newest || 'none'}: ${moving} stays where it is.`);
+      continue;
+    }
+    const found = docker(['buildx', 'imagetools', 'inspect', '--raw', p.from]);
+    if (found.status !== 0) {
+      // Not published yet (its run is still going, and moves it once it is), or not readable now.
+      if (/not found|manifest unknown/i.test(found.stderr)) {
+        console.log(`${p.from} is not published yet: ${p.to} stays where it is, and that release's own run moves it.`);
+        continue;
+      }
+      say(`${p.from} cannot be read: ${found.stderr.trim().slice(-300)}`);
+      failed++;
+      continue;
+    }
+    const digest = `sha256:${createHash('sha256').update(found.stdout).digest('hex')}`;
+    const argv = mergeArgs(image(), [p.to], [digest], p.version);
+    console.log(`docker ${argv.join(' ')}`);
+    const r = docker(argv, { timeoutMs: 10 * 60_000, quiet: false });
+    const back = r.status === 0 ? docker(['buildx', 'imagetools', 'inspect', '--raw', p.to]) : undefined;
+    if (!back || back.status !== 0) {
+      say(`${p.to} was not pointed at ${p.from}`);
+      failed++;
+      continue;
+    }
+    const want = indexContents(found.stdout);
+    const has = indexContents(back.stdout);
+    if (has.platforms.join() !== want.platforms.join() || has.attestations !== want.attestations) {
+      say(`${p.to} has ${has.platforms.join(', ')}, not ${p.from}'s ${want.platforms.join(', ')}`);
+      failed++;
+      continue;
+    }
+    console.log(`${p.to} is ${p.from}: ${has.platforms.join(', ')}, ${has.attestations} attestations`);
+    if (process.env.GITHUB_STEP_SUMMARY)
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`${p.to}\` is \`${p.from}\`, GitHub's newest release.\n`);
+  }
+  return failed ? 1 : 0;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   try {
     if (command === 'plan') return await plan(args[0]);
     if (command === 'build') return build(args);
     if (command === 'smoke') return await smoke(args);
+    if (command === 'same') return same(args);
     if (command === 'merge') return merge(args);
+    if (command === 'latest') return await latest();
   } catch (err) {
     say(err instanceof Error ? err.message : String(err));
     return 1;
   }
-  say('Usage: node scripts/docker-publish.ts plan|build|smoke|merge … (see the comment at its top)');
+  say('Usage: node scripts/docker-publish.ts plan|build|smoke|same|merge|latest … (see the comment at its top)');
   return 2;
 }
 

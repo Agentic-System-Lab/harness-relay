@@ -15,6 +15,7 @@ import {
   voiceMode,
   voicePill,
 } from '../src/web/voice';
+import { meetingSetupAsks } from '../src/web/meetingSetup';
 
 function status(over: Partial<VoiceStatus> = {}): VoiceStatus {
   return {
@@ -189,6 +190,25 @@ describe('voice status in the UI', () => {
     expect(diarizationActions({ ...d, installed: true })).toEqual({ install: false, remove: true, notIncluded: false });
     expect(diarizationActions({ ...d, provided: true })).toEqual({ install: false, remove: false, notIncluded: true });
     expect(diarizationActions({ ...d, installed: true, provided: true })).toEqual({ install: false, remove: false, notIncluded: false });
+  });
+
+  it('asks a meeting note for what voice input and speaker separation still need, never an install of provided files', () => {
+    expect(meetingSetupAsks(null)).toEqual({});
+    expect(meetingSetupAsks(status())).toEqual({ voice: 'install' });
+    expect(meetingSetupAsks(status({ mode: 'cloud' }))).toEqual({ voice: 'cloud' });
+    // Files that come with the installation: Settings alone, as nothing here installs them.
+    expect(meetingSetupAsks(status({ provided: true }))).toEqual({ voice: 'provided' });
+    const d = { ready: false, enabled: false, installed: false, supported: true, dir: '/x' };
+    expect(meetingSetupAsks(status({ ready: true }))).toEqual({});
+    expect(meetingSetupAsks(status({ ready: true, diarization: d }))).toEqual({ diarization: 'install' });
+    expect(meetingSetupAsks(status({ ready: true, diarization: { ...d, installed: true } }))).toEqual({ diarization: 'enable' });
+    expect(meetingSetupAsks(status({ ready: true, diarization: { ...d, installed: true, enabled: true } }))).toEqual({});
+    expect(meetingSetupAsks(status({ ready: true, diarization: { ...d, supported: false } }))).toEqual({});
+    // Not included with the installation's files: nothing to ask for.
+    expect(meetingSetupAsks(status({ ready: true, provided: true, diarization: { ...d, provided: true } }))).toEqual({});
+    expect(meetingSetupAsks(status({ ready: true, provided: true, diarization: { ...d, provided: true, installed: true } }))).toEqual({
+      diarization: 'enable',
+    });
   });
 
   it('shows download progress', () => {
