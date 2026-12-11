@@ -477,7 +477,7 @@ type TokenPlaces = {
   agents: number;
   args: string[];
   env: string[];
-  /** Processes that keep themselves unreadable (not dumpable: Codex's own hardening), by their command. */
+  /** Processes that keep themselves unreadable (not dumpable: the sandbox's seccomp helper), by command. */
   selfKept: string[];
   unread: string[];
 };
@@ -545,14 +545,15 @@ for (const pid of fs.readdirSync('/proc').filter((p) => /^\\d+$/.test(p) && p !=
     procs.set(pid, { cmd, env, ppid });
   } catch (err) {
     if (err.code === 'ENOENT' || err.code === 'ESRCH') continue;
-    // A process that is not dumpable (PR_SET_DUMPABLE 0, as Codex makes itself) has the files in its /proc
-    // folder given to root while it runs as another user: no process of the container's user reads its
-    // environment.
-    // Named by its command; any other process that cannot be read fails the check.
+    // A process that is not dumpable (PR_SET_DUMPABLE 0: sandbox-runtime's apply-seccomp, in Harness Relay's
+    // own sandbox, until it starts the command it wraps) has the files in its /proc folder given to root
+    // while it runs as another user: no process of the container's user reads its environment. Named by its
+    // command (its name when it has none); any other process that cannot be read fails the check.
     let cmd = '';
     let own = false;
     try {
       cmd = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').filter(Boolean).join(' ').slice(0, 80);
+      cmd ||= '[' + fs.readFileSync('/proc/' + pid + '/comm', 'utf8').trim() + ']';
       const uid = Number(/^Uid:\\s+(\\d+)/m.exec(fs.readFileSync('/proc/' + pid + '/status', 'utf8'))[1]);
       own = err.code === 'EACCES' && fs.statSync('/proc/' + pid + '/environ').uid === 0 && uid !== 0;
     } catch {}
