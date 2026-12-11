@@ -326,9 +326,9 @@ test('converting a group with existing chats plans and adjusts tasks using the g
   await review.getByRole('button', { name: k.apply(2) }).click();
   await expect(review.getByRole('status')).toHaveText(k.applied(2));
   await showTaskList(page);
-  await expect(page.locator('.task-thread').filter({ hasText: 'Auth flow' })).toContainText(
-    'Align existing work with the new project goal.',
-  );
+  // By its title: the task added depends on it, so its row says "Auth flow" too once it is there.
+  const authRow = page.locator('.task-thread').filter({ has: page.locator('.conv-title-text', { hasText: /^Auth flow$/ }) });
+  await expect(authRow).toContainText('Align existing work with the new project goal.');
   const added = page.locator('.task-thread').filter({ hasText: 'Complete remaining work and verification' });
   await expect(added).toBeVisible();
   await expect(added.locator('.task-depends-line')).toHaveText(en.taskGroup.depends.line(['Auth flow']));
