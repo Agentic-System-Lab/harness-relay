@@ -98,7 +98,10 @@ export interface NodeRelease {
   security: boolean;
 }
 
-/** nodejs.org's releases, as `dist/index.json` lists them; what is not a release of numbers left out. */
+/** A date as nodejs.org writes them (`2026-12-11`): nothing else of theirs goes into an issue, nor is compared. */
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** nodejs.org's releases, as `dist/index.json` lists them; what is not a release of numbers left out, a date not one. */
 export function readNodeIndex(body: string): NodeRelease[] {
   const j = JSON.parse(body) as unknown;
   if (!Array.isArray(j)) throw new Error('not a list of releases');
@@ -107,19 +110,26 @@ export function readNodeIndex(body: string): NodeRelease[] {
     if (!r || typeof r !== 'object') continue;
     const e = r as Record<string, unknown>;
     if (typeof e.version !== 'string' || !VERSION.test(bare(e.version))) continue;
-    out.push({ version: bare(e.version), date: typeof e.date === 'string' ? e.date : '', security: e.security === true });
+    out.push({
+      version: bare(e.version),
+      date: typeof e.date === 'string' && DATE.test(e.date) ? e.date : '',
+      security: e.security === true,
+    });
   }
   if (!out.length) throw new Error('no release in it');
   return out;
 }
 
-/** Each line's end of life (`v24` → `2028-04-30`), as nodejs/Release's schedule says. */
+/** Each line's end of life (`v24` → `2028-04-30`), as nodejs/Release's schedule says; one not a date left out. */
 export function readNodeSchedule(body: string): Record<string, string> {
   const j = JSON.parse(body) as unknown;
   if (!j || typeof j !== 'object') throw new Error('not a schedule');
   const out: Record<string, string> = {};
   for (const [line, v] of Object.entries(j as Record<string, unknown>))
-    if (v && typeof v === 'object' && typeof (v as { end?: unknown }).end === 'string') out[line] = (v as { end: string }).end;
+    if (v && typeof v === 'object') {
+      const end = (v as { end?: unknown }).end;
+      if (typeof end === 'string' && DATE.test(end)) out[line] = end;
+    }
   return out;
 }
 
@@ -191,7 +201,7 @@ export function nodeFindings(pin: NodePin, releases: readonly NodeRelease[], sch
       body: [
         `${pin.label[0]!.toUpperCase()}${pin.label.slice(1)} runs Node.js ${pin.version}. Node.js has published security releases of its ${m}.x line since:`,
         '',
-        ...security.map((r) => `- [${r.version}](${releaseNote(r.version)}) (${r.date})`),
+        ...security.map((r) => `- [${r.version}](${releaseNote(r.version)})${r.date ? ` (${r.date})` : ''}`),
         '',
         `The newest of the line is ${newest}. ${pin.howTo}`,
       ].join('\n'),
@@ -376,8 +386,14 @@ export type Scans = Record<string, Vulnerability[]>;
 
 const SEVERITY_ORDER = (s: string) => (SEVERITIES as readonly string[]).indexOf(s);
 const short = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
-/** Text from Trivy in a table cell: one cell (its pipes escaped, one line), and no one mentioned. */
-const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ').replace(/@/g, '@\u200b').trim();
+/**
+ * Text put in a table cell, kept in it and shown as it was: its pipes escaped (a table splits its cells at a pipe
+ * first, in a code span too), and its backslashes, so that one before a pipe shows (GitHub would take it for the
+ * pipe's escape) and no Markdown that counts them ends the cell. In a code span a backslash then shows doubled.
+ */
+const inCell = (s: string) => s.replace(/[\\|]/g, '\\$&');
+/** Text from Trivy in a table cell: one cell (one line), and no one mentioned. */
+const cell = (s: string) => inCell(s.replace(/\s+/g, ' ').replace(/@/g, '@\u200b').trim());
 /** At most `n` characters, counted as code points, so that no pair is cut in two. */
 const clip = (s: string, n: number) => {
   const cps = [...s];
@@ -447,7 +463,7 @@ export function imageFindings(scans: Scans): Checked {
     ];
     const lines = list.map(
       (v) =>
-        `| ${named(v.id, linkOf(v))}${v.title ? ` ${cell(clip(v.title, 80))}` : ''} | ${v.severity.toLowerCase()} | ${cell(clip(v.pkg, 80))} | ${cell(clip(v.installed, 40))} | ${cell(clip(v.fixed, 80))} | ${v.images.join(', ')} | ${v.where === 'os' ? 'system' : code(v.where, 120).replace(/\|/g, '\\|')} |`,
+        `| ${named(v.id, linkOf(v))}${v.title ? ` ${cell(clip(v.title, 80))}` : ''} | ${v.severity.toLowerCase()} | ${cell(clip(v.pkg, 80))} | ${cell(clip(v.installed, 40))} | ${cell(clip(v.fixed, 80))} | ${v.images.join(', ')} | ${v.where === 'os' ? 'system' : inCell(code(v.where, 120))} |`,
     );
     // Every vulnerability named once more when some rows are left out, so that an update tells only of new ones:
     // as many as fit, when even no row leaves room for them all.

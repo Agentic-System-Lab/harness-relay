@@ -82,18 +82,23 @@ describe('Node.js', () => {
     const index = JSON.stringify([
       { version: 'v24.25.0', date: '2026-12-14', security: true, lts: 'Krypton' },
       { version: 'v24.24.0', date: '2026-12-01', security: false },
+      { version: 'v24.23.0', date: '[x](https://example.com) @someone', security: true },
       { version: 'v27.0.0-nightly', date: '2026-12-01' },
       'nonsense',
     ]);
+    // A date that is not one is left out: none goes into an issue but a date.
     expect(readNodeIndex(index)).toEqual([
       { version: '24.25.0', date: '2026-12-14', security: true },
       { version: '24.24.0', date: '2026-12-01', security: false },
+      { version: '24.23.0', date: '', security: true },
     ]);
     expect(() => readNodeIndex('{}')).toThrow('not a list');
     expect(() => readNodeIndex('[]')).toThrow('no release');
-    expect(readNodeSchedule(JSON.stringify({ v24: { start: '2025-05-06', end: '2028-04-30' }, v27: { alpha: '2026-10-28' } }))).toEqual({
-      v24: '2028-04-30',
-    });
+    expect(
+      readNodeSchedule(
+        JSON.stringify({ v24: { start: '2025-05-06', end: '2028-04-30' }, v25: { end: '@someone' }, v27: { alpha: '2026-10-28' } }),
+      ),
+    ).toEqual({ v24: '2028-04-30' });
   });
 
   it('pins what Harness Relay installs, as its code says', () => {
@@ -328,6 +333,15 @@ describe('the images', () => {
     // A path is a code span, its pipes escaped all the same (a table splits its cells at them first).
     const piped = imageFindings({ [IMAGES[0]]: [vuln({ where: 'usr/local/lib/node_modules/npm/a|b`c' })] }).findings[0]!;
     expect(piped.body).toContain("| `usr/local/lib/node_modules/npm/a\\|b'c` |");
+    // A backslash of Trivy's before a pipe shows, and the row keeps its seven cells however a backslash is read.
+    const slashed = imageFindings({
+      [IMAGES[0]]: [vuln({ title: 'a\\|b \\', pkg: 'p\\', installed: '1\\|', where: 'x\\|y\\' })],
+    }).findings[0]!;
+    const row = slashed.body.split('\n').find((l) => l.startsWith('| [CVE-2026-1]'))!;
+    // As a Markdown that counts backslashes reads it: a pipe ends a cell where an even number of them comes before it.
+    expect(row.match(/(?<!\\)(?:\\\\)*\|/g)).toHaveLength(8);
+    expect(row).toContain('a\\\\\\|b \\\\');
+    expect(row).toContain('`x\\\\\\|y\\\\`');
     expect(f.body).not.toMatch(/(^|[^\u200b])@someone/);
     expect(f.body).toContain('[CVE-2026-1](https://avd.aquasec.com/nvd/cve-2026-1)');
     expect(f.body).not.toContain('javascript:');
