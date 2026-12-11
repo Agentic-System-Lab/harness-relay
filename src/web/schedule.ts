@@ -460,7 +460,7 @@ export function scheduleTrouble(
       })
     | undefined,
 ): boolean {
-  if ((s?.watches?.some((w) => w.error) && s.enabled !== false) || s?.watchError) return true;
+  if ((s?.watches?.some((w) => w.error) || s?.watchError) && s.enabled !== false) return true;
   return s?.lastResult === 'missed' || s?.lastResult === 'skipped' || s?.lastResult === 'failed';
 }
 

@@ -165,6 +165,10 @@ export interface StartOptions {
 }
 
 const STARTUP_MS = 60_000;
+/** On Windows, a transient runner/Defender pause can stall one spawn without output; retry once with a fresh temp dir. */
+const STARTUP_ATTEMPTS = process.platform === 'win32' ? 2 : 1;
+
+class ServerStartupTimeoutError extends Error {}
 
 /** This worker said once that the server's bundle is older than its files (`startRelay`). */
 let staleNoted = false;
@@ -258,6 +262,17 @@ async function startFakeEndpoint(log: string): Promise<{ endpoint: FakeEndpoint;
 }
 
 export async function startRelay(o: StartOptions): Promise<RelayServer> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startRelayOnce(o);
+    } catch (err) {
+      if (!(err instanceof ServerStartupTimeoutError) || attempt >= STARTUP_ATTEMPTS) throw err;
+      console.warn(`[e2e] ${err.message.split('\n')[0]} (attempt ${attempt}/${STARTUP_ATTEMPTS}); retrying with a fresh server…`);
+    }
+  }
+}
+
+async function startRelayOnce(o: StartOptions): Promise<RelayServer> {
   if (!existsSync(join(WEB_DIR, 'index.html'))) throw new Error(`The UI is not built in ${WEB_DIR}: run \`npm run build\`.`);
   const notInstalled = o.missingClis ?? notInstalledBut();
   if (!o.live) {
@@ -454,8 +469,17 @@ export async function startRelay(o: StartOptions): Promise<RelayServer> {
   }
 
   async function signIn(): Promise<RelayServer> {
+    const mode = bundled ? 'bundled' : 'source';
     const link = await new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`The server did not start in ${STARTUP_MS / 1000} s:\n${output}`)), STARTUP_MS);
+      const timer = setTimeout(
+        () =>
+          reject(
+            new ServerStartupTimeoutError(
+              `The server (${mode}, pid=${child.pid ?? 'none'}) did not start in ${STARTUP_MS / 1000} s:\n${output}`,
+            ),
+          ),
+        STARTUP_MS,
+      );
       const take = (chunk: Buffer) => {
         output += chunk.toString('utf8');
         const m = /Sign this browser in[^:]*: (http:\/\/\S+)/.exec(output);

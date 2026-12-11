@@ -2084,4 +2084,51 @@ test.describe('projects', () => {
     const docsRow = page.locator('.task-thread').filter({ has: page.getByRole('link', { name: 'Docs', exact: true }) });
     await expect(docsRow.locator('.task-thread-cards')).toHaveCount(0);
   });
+
+  test('shows proposed automations in For me to handle and saved automations on the project overview, jumping directly to the task', async ({
+    page,
+    relay,
+  }) => {
+    const { id, chats } = await projectWithChats(relay, 'Daily Check', ['Build Watcher']);
+    const watcherId = chats['Build Watcher']!;
+
+    // Trigger a reply that proposes a daily 08:00 automation ("Check the build").
+    await relay.api(`/api/conversations/${watcherId}/messages`, { body: { text: 'e2e:propose Set up a daily build check' } });
+    await expect
+      .poll(async () => (await relay.api<TaskBoard>(`/api/groups/${id}/task`)).scheduleProposals.length, { timeout: TURN_MS })
+      .toBe(1);
+
+    await page.goto(`${relay.base}/#/task/${id}`);
+
+    // Before creation: no saved automations section yet; the proposal appears in For me to handle.
+    await expect(page.locator('.project-automations')).toHaveCount(0);
+    const pending = page.getByRole('region', { name: 'For me to handle' });
+    const proposalItem = pending.locator('.project-pending-schedule');
+    await expect(proposalItem).toBeVisible();
+    await expect(proposalItem).toContainText('Build Watcher');
+    await expect(proposalItem).toContainText('Every day at 08:00');
+    await expect(proposalItem).toContainText('Check the build');
+
+    // Clicking Review automation jumps straight into the task at the proposal message.
+    await proposalItem.getByRole('link', { name: 'Review automation: Build Watcher' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${watcherId}/`));
+    const proposalCard = page.locator('.schedule-proposal');
+    await expect(proposalCard).toBeVisible();
+    await proposalCard.getByRole('button', { name: 'Create automation' }).click();
+    await expect(proposalCard).toContainText('Automation created');
+
+    // Back on the project overview: For me to handle is clear, and Automations shows the summary & cadence.
+    await page.goto(`${relay.base}/#/task/${id}`);
+    await expect(pending.locator('.project-pending-schedule')).toHaveCount(0);
+    const automations = page.getByRole('region', { name: 'Automations' });
+    await expect(automations).toBeVisible();
+    const card = automations.locator('.project-automation-card');
+    await expect(card).toContainText('Every day at 08:00');
+    await expect(card).toContainText('Check the build');
+    await expect(card).toContainText('Build Watcher');
+
+    // Clicking the automation card jumps directly into the corresponding task.
+    await card.click();
+    await expect(page).toHaveURL(new RegExp(`#/c/${watcherId}$`));
+  });
 });

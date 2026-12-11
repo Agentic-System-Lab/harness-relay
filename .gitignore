@@ -28,3 +28,8 @@ coverage/
 # locally, not in the repository.
 design/out/
 design/usability/designlead/
+
+# Docker Compose (compose.yaml, docs/docker.md): your own settings, and the default workspace folder
+.env
+compose.override.yaml
+/workspace/

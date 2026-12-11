@@ -93,11 +93,14 @@ export function NewChat({
     onDraft(next);
   };
 
-  // In a project with a folder: its folder, on Approve for me (edit mode is allowed there: it was checked when it
-  // was set), its team in its own worktree of it. A team set on another page (New chat's own, another project's)
-  // is not used here, nor one set here on those.
+  // In a project with a folder: its folder, with the project's default permission (Approve for me by default; edit
+  // mode is allowed there: it was checked when the folder was set), its team in its own worktree of it. A team set
+  // on another page (New chat's own, another project's) is not used here, nor one set here on those.
   const root = project?.task?.root;
-  const team = draft.team && draft.teamFor === root ? draft.team : defaults;
+  const projectId = project?.id;
+  const projectPermission = project?.task?.permission;
+  const teamKey = projectId ? `${projectId}:${root ?? ''}:${projectPermission ?? ''}` : undefined;
+  const team = draft.team && draft.teamFor === teamKey ? draft.team : defaults;
   const appChoices = useDraftApps(appStatus, draft.apps ?? [], (apps) => onDraft({ ...draft, apps }), team?.settings.permission);
 
   useEffect(() => {
@@ -108,12 +111,14 @@ export function NewChat({
         if (!current) return;
         setLead(settings.lead);
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
+        const editRefused = root ? false : settings.defaultEditRefused;
         setDefaults(
           autoTeam(
             root ? [root] : cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
             lastAutoConfirm(),
             settings.checksDefault,
-            root ? false : settings.defaultEditRefused,
+            editRefused,
+            projectId && !editRefused ? (projectPermission ?? (root ? 'auto' : undefined)) : undefined,
           ),
         );
       })
@@ -123,7 +128,7 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [lang, root]);
+  }, [lang, root, projectId, projectPermission]);
 
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
@@ -250,7 +255,7 @@ export function NewChat({
         </summary>
         <CreationOptions
           team={team}
-          onTeam={(next) => update({ team: next, teamFor: root })}
+          onTeam={(next) => update({ team: next, teamFor: teamKey })}
           providers={providers}
           catalog={catalog}
           onDrafting={setDrafting}
@@ -260,13 +265,13 @@ export function NewChat({
         {/* How the team starts and its review, then its templates, then the team checks. */}
         <CreationTeamOptions
           team={team}
-          onTeam={(next) => onDraft({ ...draft, team: next, teamFor: root })}
+          onTeam={(next) => onDraft({ ...draft, team: next, teamFor: teamKey })}
           automaticLabel={t.newChat.startImmediately}
         />
         <TemplateLibrary providers={providers} catalog={catalog} />
         <CreationChecks
           team={team}
-          onTeam={(next) => update({ team: next, teamFor: root })}
+          onTeam={(next) => update({ team: next, teamFor: teamKey })}
           providers={providers}
           catalog={catalog}
           onDrafting={setDrafting}

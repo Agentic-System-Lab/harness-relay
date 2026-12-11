@@ -11,6 +11,7 @@ export const SITE_DOCS = {
   renderSetup: { page: 'conversations', anchor: 'render-setup' },
   neonSetup: { page: 'conversations', anchor: 'neon-setup' },
   voiceSetup: { page: 'tools', anchor: 'voice-setup' },
+  projectGoal: { page: 'projects', anchor: 'goal-examples' },
 } as const;
 
 /** A docs section's address on the website, in `lang` (the Chinese pages are under `zh-TW/`). */

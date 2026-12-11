@@ -45,6 +45,7 @@ import type {
   CheckList,
   CheckOutcome,
   Permission,
+  PermissionLevel,
   Conversation,
   ConversationGroup,
   PlannedThread,
@@ -548,12 +549,21 @@ export const api = {
   // task groups
   /** Make a group a task group (with its goal, when given) or a plain group again. */
   /** `root`: the project's folder (set once); `createRoot`: make it, when it is not there. */
-  setTaskGroup: (id: string, task: boolean, goal?: string, root?: string, createRoot = false, attachments?: AttachmentUpload[]) =>
+  setTaskGroup: (
+    id: string,
+    task: boolean,
+    goal?: string,
+    root?: string,
+    createRoot = false,
+    attachments?: AttachmentUpload[],
+    permission?: PermissionLevel,
+  ) =>
     request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
       task,
       ...(goal !== undefined ? { goal } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
+      ...(permission !== undefined ? { permission } : {}),
     }),
   taskBoard: (id: string) => request<TaskBoard>('GET', `/api/groups/${encodeURIComponent(id)}/task`),
   goalAttachment: async (id: string, fileId: string): Promise<Blob> => {
@@ -584,10 +594,11 @@ export const api = {
   /** The folder New project suggests for a project named `name` (in the default folder, or beside its repository). */
   projectFolder: (name: string) => request<{ path: string }>('GET', `/api/project-folder?name=${encodeURIComponent(name)}`),
   dropProjectPlan: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/plan`),
-  reviewProject: (id: string, version: string | null, context: string) =>
+  reviewProject: (id: string, version: string | null, context: string, initial = false) =>
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments`, {
       version,
       ...(context ? { request: context } : {}),
+      ...(initial ? { initial: true } : {}),
     }),
   applyProjectAdjustments: (id: string, version: string, ids: string[]) =>
     request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments/apply`, { version, ids }),

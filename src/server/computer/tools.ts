@@ -41,7 +41,7 @@ export function computerTools(computer: ComputerService, tmpDir: () => string): 
       group: 'computer',
       tier: 'read',
       description:
-        "Take a screenshot of the computer of this conversation's working directory: a Linux desktop (Ubuntu with Xfce and Firefox) that the agents and the user share, with every chat in that folder. The first call starts it (the first time, its image is downloaded: minutes). Coordinates of the other computer tools are pixels of the latest screenshot. Take one before acting, and again after acting to see what changed. Returns the image and the file's path: put ![What it shows](<that path>) in your reply to show it to the user. While the user has taken control of the computer, every computer tool is refused: wait for them to hand it back.",
+        "Take a screenshot of this conversation's computer: a Linux desktop (Ubuntu with Xfce and Firefox) that the agents and the user share, with every chat in this working directory (every chat at all, for a computer set up beside Harness Relay). The first call starts it or connects to it (the first time, its image may be downloaded: minutes). Coordinates of the other computer tools are pixels of the latest screenshot. Take one before acting, and again after acting to see what changed. Returns the image and the file's path: put ![What it shows](<that path>) in your reply to show it to the user. While the user has taken control of the computer, every computer tool is refused: wait for them to hand it back.",
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       describe: () => ({ title: t().computer.gw.screenshot }),
       unavailable,

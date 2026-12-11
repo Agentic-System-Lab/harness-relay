@@ -65,14 +65,16 @@ export class AdjustmentReviews {
     if (refused) throw refused;
   }
 
-  request(id: string, request: string, version: string | null): void {
+  request(id: string, request: string, version: string | null, initial = false): void {
     const current = this.store.storedAdjustments(id);
     const visible = current && !current.launch?.complete ? current.version : null;
     if (version !== visible) throw new HttpError(409, t().projectAdjustmentPlanChanged, 'adjustment-plan-changed');
-    this.startReview(id, request, false);
+    // Retrying a failed initial group-to-project review keeps its initial planning & adjustment prompt.
+    const keepInitial = initial || Boolean(current?.state === 'failed' && current.initial);
+    this.startReview(id, request, false, keepInitial);
   }
 
-  private startReview(id: string, request: string, automatic: boolean): void {
+  private startReview(id: string, request: string, automatic: boolean, initial = false): void {
     this.ensureAvailable(id);
     const board = this.store.adjustmentBoard(id);
     if (!board) throw new HttpError(404, t().groupNotFound);
@@ -81,7 +83,7 @@ export class AdjustmentReviews {
     this.planning.get(id)?.abort();
     const controller = new AbortController();
     this.planning.set(id, controller);
-    const plan: ProjectAdjustmentPlan = { version: randomUUID(), state: 'planning', at: Date.now() };
+    const plan: ProjectAdjustmentPlan = { version: randomUUID(), state: 'planning', at: Date.now(), ...(initial ? { initial: true } : {}) };
     this.store.setAdjustments(id, plan, true);
     this.store.readNotifications({ groupId: id });
     const mine = () => this.planning.get(id) === controller && this.store.storedAdjustments(id)?.version === plan.version;
@@ -94,7 +96,7 @@ export class AdjustmentReviews {
     }, 3 * 60_000);
     timer.unref();
     const review = this.drafts
-      .adjustments(board, request, controller.signal)
+      .adjustments(board, request, controller.signal, initial)
       .then((items) => {
         if (!mine()) return;
         const group = this.store.getGroup(id);

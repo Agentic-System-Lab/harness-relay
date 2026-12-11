@@ -900,6 +900,8 @@ test.describe('files and changes', () => {
     await menu.getByRole('menuitem', { name: 'Folder…' }).click();
     await (await chooser3).setFiles(site);
     await expect.poll(() => readFileSync(join(relay.workDir, 'site', 'index.html'), 'utf8')).toBe('<h1>Updated</h1>\n');
+    // The upload over (the panel takes no drop while one runs): the file on disk can come before the rest.
+    await expect(browser.getByRole('status')).toHaveText(/^Uploaded 3 files( \(\.git was skipped\))?\.$/);
 
     // Drag-and-drop a folder with nested files, an empty subfolder and a `.git` folder.
     await browser.locator('.file-pane').evaluate((el) => {

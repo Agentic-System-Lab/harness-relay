@@ -1,0 +1,44 @@
+# The computer tools with Docker Compose (docs/docker.md, "The computer tools"): a Cua desktop in a
+# container of its own beside Harness Relay, which every chat uses as its computer. Harness Relay in a
+# container cannot make computers itself (that would take this machine's Docker), so Compose runs this one,
+# and Harness Relay only connects to it, with a token both are given.
+#
+#   echo "RELAY_COMPUTER_TOKEN=$(openssl rand -hex 32)" >> .env
+#   docker compose -f compose.yaml -f compose.computer.yaml up -d
+#
+# or put COMPOSE_FILE=compose.yaml:compose.computer.yaml in `.env`, so that plain `docker compose` takes
+# both. Harness Relay still needs Cua's program: install it in Settings → Apps → Computer (Cua), or use
+# the offline image, which comes with it (docs/docker.md, "The offline image").
+#
+# Settings for it, in `.env` too:
+#   RELAY_COMPUTER_TOKEN  the token Harness Relay gives the computer (required): a long random one, as above
+#   RELAY_COMPUTER_IMAGE  the desktop's image (Cua's own Linux desktop, at the version checked): your
+#                         registry's copy of it, on a machine without internet
+services:
+  relay:
+    environment:
+      RELAY_COMPUTER: direct:computer:3211
+      # A file, never a variable of the server's, which agents' commands would inherit.
+      RELAY_COMPUTER_TOKEN_FILE: /run/secrets/relay_computer_token
+    secrets:
+      - relay_computer_token
+    depends_on:
+      - computer
+
+  computer:
+    image: ${RELAY_COMPUTER_IMAGE:-ghcr.io/trycua/linux:24.04@sha256:b5f4912eb32839b2bd86bb37dc8c601e06b6dac0e11888ce7882dae0cec18eed}
+    restart: unless-stopped
+    # Its cua-spacesd takes the token from this file. No port is published: only Harness Relay, on
+    # Compose's network, reaches it (computer:3211).
+    secrets:
+      - source: relay_computer_token
+        target: /etc/cua/env-token
+    security_opt:
+      - no-new-privileges=true
+    # Its browser's room in /dev/shm.
+    shm_size: 2gb
+    stop_grace_period: 15s
+
+secrets:
+  relay_computer_token:
+    environment: RELAY_COMPUTER_TOKEN

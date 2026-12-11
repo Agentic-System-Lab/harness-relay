@@ -162,10 +162,11 @@ describe.skipIf(process.platform === 'win32')("the Release workflow's Codespaces
   });
 
   it('runs once the release is published, with the token that may write this repository', () => {
-    // The release job, the last one, whose token may write this repository's contents.
+    // The release job, whose token may write this repository's contents, up to the job after it (Docker Hub's).
     const workflow = releaseWorkflow();
-    const job = workflow.slice(workflow.indexOf('\n  release:\n') + '\n  release:\n'.length);
-    expect(job).not.toMatch(/\n {2}[a-z-]+:\n/);
+    const rest = workflow.slice(workflow.indexOf('\n  release:\n') + '\n  release:\n'.length);
+    const next = rest.search(/\n {2}[a-z-]+:\n/);
+    const job = next < 0 ? rest : rest.slice(0, next);
     expect(job).toContain('\n    permissions:\n      contents: write\n');
     const step = job.indexOf('- name: Point GitHub Codespaces at the release\n');
     expect(step).toBeGreaterThan(job.indexOf('- name: Publish\n'));

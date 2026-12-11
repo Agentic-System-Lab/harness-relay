@@ -303,6 +303,20 @@ function VoiceSetupDialog({
               </button>
             </div>
           </>
+        ) : status.provided ? (
+          // Its files come with the installation: nothing here installs them, Settings says what is there.
+          <>
+            <p>{t.voice.providedMissing}</p>
+            {engine.problem && <p className="warn-line">{engine.problem}</p>}
+            <div className="button-row end">
+              <button className="ghost" onClick={onClose}>
+                {t.common.close}
+              </button>
+              <button className="primary" onClick={() => openSettings('voice')}>
+                {t.voice.openSettings}
+              </button>
+            </div>
+          </>
         ) : (
           <>
             {job && <JobProgress job={job} />}

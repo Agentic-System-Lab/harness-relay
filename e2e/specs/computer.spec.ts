@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
@@ -11,7 +12,8 @@ import type { RelayServer } from '../support/relay';
  * `e2e:mcp`), its panel beside the chat (the screen, taking control, the user's clicks and keys, handing it
  * back), an agent refused while the user has it, the agent's hand-over through its card, and deleting it;
  * Settings' download of the desktop image, with its progress; Settings' Roll back to the copy of Cua an update
- * kept; Cua's own viewer through Harness Relay's proxy, its powers following control.
+ * kept; Cua's own viewer through Harness Relay's proxy, its powers following control; and the computer beside
+ * Harness Relay (`RELAY_COMPUTER`, the Docker setup's), which every chat shares and Harness Relay only connects to.
  * The fake Cua CLI (`e2e/fake-cli/fake-cua.cjs`) stands in for cua and its computer: it is linked into the
  * server's own Cua folder, as Settings' install puts it there; each of its starts and tool calls is in the
  * fake log. Installing Cua itself downloads from GitHub, which these tests never do: test/computer.test.ts
@@ -365,5 +367,69 @@ test.describe('the chat’s computer', () => {
     await expect(page).toHaveURL(/#\/settings\/apps\/computer$/);
     await expect(row.locator('.app-options')).toHaveAttribute('open', '');
     await expect(row.getByRole('button', { name: 'Install Cua' })).toBeInViewport();
+  });
+});
+
+// The Docker setup's computer (compose.computer.yaml): a Cua desktop beside Harness Relay, its token in a file.
+test.describe('the computer beside Harness Relay (RELAY_COMPUTER)', () => {
+  const token = 'e2e-computer-token';
+  // Named when the file loads, as test.use needs it; made only when these tests run (each worker its own).
+  const tokenFile = join(tmpdir(), `relay-e2e-computer-${process.pid}`, 'token');
+  test.use({ serverEnv: { RELAY_COMPUTER: 'direct:computer:3211', RELAY_COMPUTER_TOKEN_FILE: tokenFile } });
+  test.beforeAll(() => {
+    mkdirSync(join(tokenFile, '..'), { recursive: true });
+    writeFileSync(tokenFile, token + '\n');
+  });
+  test.afterAll(() => rmSync(join(tokenFile, '..'), { recursive: true, force: true }));
+
+  test('Settings checks the connection, an agent uses it, the panel connects and disconnects; never made, suspended or deleted', async ({
+    page,
+    relay,
+    fakeBinDir,
+  }) => {
+    installFakeCua(relay, fakeBinDir);
+    await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { computer: ['claude'] } } });
+    await page.goto(`${relay.base}/#/settings/apps`);
+    const row = page.locator('.app-row').filter({ hasText: 'Computer (Cua)' });
+    await row.locator('summary').first().click();
+    await expect(row).toContainText('The computer beside Harness Relay');
+    await expect(row).toContainText('Every chat shares the Cua desktop at computer:3211 (RELAY_COMPUTER).');
+    // Nothing of a computer per folder: no desktop image to download, no list of this machine's computers.
+    await expect(row.getByRole('button', { name: 'Download the desktop image' })).toHaveCount(0);
+    await expect(row.getByRole('heading', { name: "Folders' computers" })).toHaveCount(0);
+    await row.getByRole('button', { name: 'Check the connection' }).click();
+    await expect(row).toContainText('Answers: computer:3211');
+    // Harness Relay's own connection is said only once there is one: never "Not connected" beside "Answers".
+    await expect(row).not.toContainText('Not connected');
+
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Beside');
+    await send(page, 'Look at the computer {} e2e:mcp=computer_screenshot');
+    const reply = await finishedReply(page, 'Claude', 60_000);
+    await expect(reply).toContainText('The computer_screenshot tool said: Saved the screenshot as');
+
+    const panel = await openComputer(page);
+    await expect(panel.locator('.computer-status')).toHaveText('Connected');
+    await expect(panel).toContainText('Every chat shares the computer beside Harness Relay (computer:3211)');
+    await expect(panel.locator('.computer-screen img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+    await expect(panel.getByRole('button', { name: "Open in Cua's viewer" })).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await expect(panel.locator('.computer-status')).toHaveText('Not connected');
+    await expect(panel).toContainText('Not connected. It connects the first time a member uses it, or connect now.');
+    await panel.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(panel.locator('.computer-status')).toHaveText('Connected');
+    await page.goto(`${relay.base}/#/settings/apps/computer`);
+    await expect(row.locator('.app-options')).toHaveAttribute('open', '');
+    await expect(row).toContainText('Connected');
+
+    const log = cuaLog(relay) as { args?: string[]; directToken?: string | null }[];
+    const lines = log.flatMap((e) => (e.args ? [e.args.join(' ')] : []));
+    expect(lines.some((l) => l.startsWith('mcp --sandbox direct:computer:3211'))).toBe(true);
+    // Only connected to: nothing made, suspended, resumed or deleted, no image pulled.
+    expect(lines.filter((l) => /\bsb (create|suspend|resume|restart|rm)\b|\bimage pull\b/.test(l))).toEqual([]);
+    // Its token reached cua in its environment, each time, and never on a command line.
+    const tokens = log.filter((e) => 'directToken' in e).map((e) => e.directToken);
+    expect(tokens.length).toBeGreaterThan(0);
+    expect(new Set(tokens)).toEqual(new Set([token]));
+    expect(lines.some((l) => l.includes(token))).toBe(false);
   });
 });

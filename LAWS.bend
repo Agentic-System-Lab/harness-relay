@@ -162,6 +162,17 @@ law non_proposed_adjustment_never_surfaces:
     Bool.or(Proj.surfaces_adjustment(Proj.AdjApplying{}, has_items, is_retry), Proj.surfaces_adjustment(Proj.AdjFailed{}, has_items, is_retry))
   ) == False{} : Bool}
 
+law group_with_chats_never_auto_starts:
+  {Proj.effective_project_start(Proj.StartAuto{}, True{}) == Proj.StartReview{} : Proj.ProjectStartMode}
+
+law empty_group_keeps_start_mode:
+  for mode: Proj.ProjectStartMode
+  {Proj.effective_project_start(mode, False{}) == mode : Proj.ProjectStartMode}
+
+law manual_start_stays_manual:
+  for has_chats: Bool
+  {Proj.effective_project_start(Proj.StartManual{}, has_chats) == Proj.StartManual{} : Proj.ProjectStartMode}
+
 law stale_plan_version_is_never_edited:
   for proposed: Bool
   for reserved: Bool

@@ -1,7 +1,7 @@
 // Voice input helpers without the DOM, so they can be tested: WAV encoding, silence, inserting the
 // transcript at the caret, and the install job's progress.
 
-import type { VoiceJobView, VoiceStatus } from '../shared/types';
+import type { DiarizationStatus, VoiceJobView, VoiceModelInfo, VoiceStatus } from '../shared/types';
 
 /** The sample rate whisper.cpp works at. */
 export const WHISPER_RATE = 16_000;
@@ -118,4 +118,45 @@ export function voicePill(s: VoiceStatus): VoicePill {
   if (s.ready) return 'ready';
   if (s.engine.problem) return 'broken';
   return s.engine.installed ? 'needsModel' : 'off';
+}
+
+/**
+ * Whether Settings offers to install what voice input still needs for its model (the engine where Harness
+ * Relay downloads it, the model): never when its files come with the installation (`provided`).
+ */
+export function offersInstall(s: VoiceStatus): boolean {
+  const canInstall = s.engine.installed || (s.engine.installer !== 'none' && !s.engine.problem);
+  return !s.provided && !s.ready && s.job?.state !== 'running' && canInstall;
+}
+
+/**
+ * What a model's row in Settings offers: Use (on disk, not the one in use), Download and use, Remove; with
+ * files that come with the installation (`provided`), nothing to download or remove, and a model that is not
+ * there is said to be not included.
+ */
+export function modelActions(
+  s: VoiceStatus,
+  m: VoiceModelInfo,
+): { use: boolean; download: boolean; remove: boolean; notIncluded: boolean } {
+  const provided = Boolean(s.provided);
+  return {
+    use: m.downloaded && m.id !== s.model,
+    download: !m.downloaded && !provided,
+    remove: m.downloaded && !provided,
+    notIncluded: !m.downloaded && provided,
+  };
+}
+
+/**
+ * What speaker separation's row in Settings offers: its install (supported here, not installed, none
+ * running), its removal; neither when its files come with the installation (`provided`), which then says
+ * whether they are included.
+ */
+export function diarizationActions(d: DiarizationStatus): { install: boolean; remove: boolean; notIncluded: boolean } {
+  const provided = Boolean(d.provided);
+  return {
+    install: !provided && !d.installed && d.supported && d.job?.state !== 'running',
+    remove: !provided && d.installed,
+    notIncluded: provided && !d.installed,
+  };
 }

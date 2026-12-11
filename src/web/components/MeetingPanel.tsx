@@ -17,7 +17,7 @@ import {
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { captureFailure, detectCaptureEnvironment, systemAudioDeniedHint } from '../meetingCapture';
-import { installsDiarizationWithVoice, warmsSpeechEngines } from '../meetingSetup';
+import { installsDiarizationWithVoice, meetingSetupAsks, warmsSpeechEngines } from '../meetingSetup';
 import { meetingManager, type MeetingClientSnapshot } from '../meetingManager';
 import { settingsHref } from '../route';
 import { formatBytes } from '../util';
@@ -194,6 +194,7 @@ export function MeetingPanel({
   const diarization = voiceStatus?.diarization;
   const diarizationInstalling = diarization?.job?.state === 'running';
   const diarizationReady = Boolean(diarization?.installed && diarization.enabled);
+  const asks = meetingSetupAsks(voiceStatus);
   const noticeText = meetingNoticeText(lang, voiceCloudLabel);
 
   // Warm up local whisper-server (and multi-speaker diarization when enabled) as soon as a meeting
@@ -638,9 +639,9 @@ export function MeetingPanel({
 
           {isPrep ? (
             <>
-              {voiceStatus && (!voiceReady || (diarization?.supported && !diarizationReady)) && (
+              {voiceStatus && (asks.voice || asks.diarization) && (
                 <div className="meeting-box">
-                  {voiceCloud && !voiceReady ? (
+                  {asks.voice === 'cloud' ? (
                     <>
                       <strong>{m.voiceCloudMissingTitle}</strong>
                       <span className="muted">{voiceStatus.cloud.problem}</span>
@@ -655,7 +656,19 @@ export function MeetingPanel({
                     </>
                   ) : (
                     <>
-                      {!voiceReady && (
+                      {asks.voice === 'provided' && (
+                        // Its files come with the installation: nothing here installs them, Settings says what is there.
+                        <>
+                          <strong>{m.voiceProvidedTitle}</strong>
+                          <span className="muted">{t.voice.providedMissing}</span>
+                          <div className="button-row">
+                            <a className="ghost small-button voice-link-btn" href={settingsHref('voice')}>
+                              {m.voiceOpenSettings}
+                            </a>
+                          </div>
+                        </>
+                      )}
+                      {asks.voice === 'install' && (
                         <>
                           <strong>{m.voiceMissingTitle}</strong>
                           <span className="muted">
@@ -684,9 +697,9 @@ export function MeetingPanel({
                           )}
                         </>
                       )}
-                      {voiceReady && diarization?.supported && !diarizationReady && (
+                      {asks.diarization && diarization && (
                         <>
-                          {!diarization.installed ? (
+                          {asks.diarization === 'install' ? (
                             <>
                               <strong>{m.diarizationMissingTitle}</strong>
                               <span className="muted">{m.diarizationMissingBody}</span>

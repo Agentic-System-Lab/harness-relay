@@ -306,7 +306,7 @@ function deps(t: Turn): Partial<AcpTurnDeps> {
   };
 }
 
-const play = (t: Turn) => openhandsRunnerFor(deps(t)).run(t.o);
+const play = (t: Turn, platform?: NodeJS.Platform) => openhandsRunnerFor({ ...deps(t), ...(platform ? { platform } : {}) }).run(t.o);
 const sent = (t: Turn, method: string) => t.log().filter((m) => m.method === method);
 const started = (t: Turn) => t.log().find((m) => m.start) as { argv: string[]; cwd: string; env: Record<string, string | undefined> };
 
@@ -730,19 +730,21 @@ describe('the run home and settings', () => {
   });
 
   it("below full access on macOS, runs only with the user's switch for a terminal in the sandbox; the refusal names it", () => {
-    for (const permission of ['read-only', 'edit'] as Permission[]) {
-      const off = runCtx({ permission, sandboxTerminal: false });
-      expect(() => withLang('en', () => prepareOpenhands(off, 501, 'darwin'))).toThrow(
-        'Below full access OpenHands runs only with a terminal in the sandbox: turn on "Let OpenHands use a terminal in the sandbox: its commands can then read and write your other terminal windows" under Settings → OpenHands (its commands can then print text into your other terminal windows, read what you type there and change their settings, but still cannot type into them), or give this conversation full access.',
-      );
-      expect(() => withLang('zh-TW', () => prepareOpenhands(runCtx({ permission }), 501, 'darwin'))).not.toThrow();
-    }
-    expect(() => withLang('zh-TW', () => prepareOpenhands(runCtx({ sandboxTerminal: undefined }), 501, 'darwin'))).toThrow(
+    // The adapter's refusal, which startOpenProcess() asks before anything starts below full access.
+    const refused = (platform: NodeJS.Platform, set: { sandboxTerminal?: boolean }) => openhandsAcp.sandboxUnsupported?.(platform, set);
+    expect(openhandsAgent.process.sandboxUnsupported).toBe(openhandsAcp.sandboxUnsupported);
+    expect(withLang('en', () => refused('darwin', { sandboxTerminal: false }))).toBe(
+      'Below full access OpenHands runs only with a terminal in the sandbox: turn on "Let OpenHands use a terminal in the sandbox: its commands can then read and write your other terminal windows" under Settings → OpenHands (its commands can then print text into your other terminal windows, read what you type there and change their settings, but still cannot type into them), or give this conversation full access.',
+    );
+    expect(refused('darwin', { sandboxTerminal: true })).toBeUndefined();
+    expect(withLang('zh-TW', () => refused('darwin', {}))).toMatch(
       /請到「設定 → OpenHands」打開「讓 OpenHands 在沙箱裡使用終端機：它的指令因此可以讀寫你其他的終端機視窗」/,
     );
-    // Full access: no sandbox, no switch. Linux: the sandbox's terminals are its own (a private /dev/pts).
-    expect(() => prepareOpenhands(runCtx({ permission: 'full', sandboxTerminal: false }), 501, 'darwin')).not.toThrow();
-    expect(() => prepareOpenhands(runCtx({ sandboxTerminal: false }), 501, 'linux')).not.toThrow();
+    // Linux: the sandbox's terminals are its own (a private /dev/pts). Full access asks nothing.
+    expect(refused('linux', { sandboxTerminal: false })).toBeUndefined();
+    // Writing the run's home refuses nothing: the run was refused before it, where it had to be.
+    for (const permission of ['read-only', 'edit', 'full'] as Permission[])
+      expect(() => prepareOpenhands(runCtx({ permission, sandboxTerminal: false }), 501, 'darwin')).not.toThrow();
     expect(openhandsNeedsTerminalSwitch('darwin')).toBe(true);
     expect(openhandsNeedsTerminalSwitch('linux')).toBe(false);
     // The refusal names the switch as OpenHands' card in Settings shows it, in both languages.
@@ -1940,19 +1942,17 @@ describe('turns replayed from the real CLI', () => {
   it.skipIf(process.platform === 'win32')(
     "below full access, without the user's switch, it does not start where the sandbox needs one (macOS)",
     async () => {
-      const t = turn('read-edit-bash-allowed-vllm', {
-        model: 'homelab/muse-glimmer-30b-nvfp4',
-        permission: 'edit',
-        sandboxTerminal: false,
-      });
-      if (openhandsNeedsTerminalSwitch(process.platform)) {
-        await expect(withLang('en', () => play(t))).rejects.toThrow(/turn on "Let OpenHands use a terminal in the sandbox/);
-        expect(t.log()).toEqual([]);
-        expect(t.specs).toEqual([]);
-      } else {
-        await play(t);
-        expect(t.specs[0]!.allowPty).toBe(true);
-      }
+      const o = { model: 'homelab/muse-glimmer-30b-nvfp4', permission: 'edit', sandboxTerminal: false } as const;
+      // As the run's platform says (startOpenProcess()'s deps), whichever this computer is.
+      expect(openhandsNeedsTerminalSwitch('darwin')).toBe(true);
+      const mac = turn('read-edit-bash-allowed-vllm', o);
+      await expect(withLang('en', () => play(mac, 'darwin'))).rejects.toThrow(/turn on "Let OpenHands use a terminal in the sandbox/);
+      expect(mac.log()).toEqual([]);
+      expect(mac.specs).toEqual([]);
+      expect(openhandsNeedsTerminalSwitch('linux')).toBe(false);
+      const linux = turn('read-edit-bash-allowed-vllm', o);
+      await play(linux, 'linux');
+      expect(linux.specs[0]!.allowPty).toBe(true);
     },
   );
 

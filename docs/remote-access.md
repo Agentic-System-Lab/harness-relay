@@ -85,6 +85,8 @@ npm start
 
 Put several names in one list, separated by commas. On the computer itself, http://127.0.0.1:8787 keeps working. Use `npm start` (the built UI and the API on one port), not `npm run dev`.
 
+With [Docker](docker.md), put the name in the `.env` file beside `compose.yaml` instead (`RELAY_ALLOWED_HOSTS=my-computer.tail1234.ts.net`) and run `docker compose up -d`; `tailscale serve` runs on the machine, not in the container ([Run it with Docker → From another computer](docker.md#from-another-computer)).
+
 ## 3. Open it on your phone
 
 Turn Tailscale on in the phone and open the address from step 1, for example `https://my-computer.tail1234.ts.net`. The first time, it shows the sign-in page: on the computer, open **Settings → Notifications → Open on another device → Sign in another device**, and on the phone paste its link or type its code under **Paste the link or code**, then press **Continue** (or open the link there). The chat, **Settings** and voice input then work as they do on the computer, in a layout made for small screens.

@@ -775,6 +775,8 @@ describe('MeetingService & HTTP routes', () => {
     // Installed and turned off by the user: the voice engine's button leaves it off.
     expect(installsDiarizationWithVoice({ ...d, installed: true })).toBe(false);
     expect(installsDiarizationWithVoice({ ...d, supported: false })).toBe(false);
+    // Files that come with the installation are never installed here.
+    expect(installsDiarizationWithVoice({ ...d, provided: true })).toBe(false);
     expect(installsDiarizationWithVoice(undefined)).toBe(false);
   });
 

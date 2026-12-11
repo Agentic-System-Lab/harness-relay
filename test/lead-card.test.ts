@@ -1,10 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { openAgents } from '../src/server/agents/index';
+import { belowFullAccessRefusal, sandboxRefusal } from '../src/server/agents/open';
 import { openDatabase } from '../src/server/db';
+import { ProviderService } from '../src/server/providers';
+import type { SandboxAvailability } from '../src/server/relaySandbox';
 import { SettingsStore } from '../src/server/settings';
-import type { Provider, ProviderStatus } from '../src/shared/types';
+import { OPEN_PROVIDERS, type Provider, type ProviderStatus } from '../src/shared/types';
 import { changes, draftWith, leadCardShown } from '../src/web/leadCard';
 
 const dirs: string[] = [];
@@ -132,5 +136,144 @@ describe('SettingsStore.adoptFirstLead()', () => {
     } finally {
       third.db.close();
     }
+  });
+
+  it('passes over a member `canLead` refuses for the next one ready', () => {
+    const { db, settings } = tempSettings();
+    try {
+      const ready = [status('opencode', { loggedIn: true }), status('goose', { loggedIn: true })];
+      expect(settings.leadChosen).toBe(false);
+      expect(settings.adoptFirstLead(ready, (p) => p !== 'opencode')).toBe(true);
+      expect(settings.lead.provider).toBe('goose');
+      expect(settings.leadChosen).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('the lead member adopted by ProviderService.statusAll()', () => {
+  type Here = { platform: NodeJS.Platform; sandbox?: () => Promise<SandboxAvailability>; terminal?: Provider[] };
+  /** A ProviderService whose CLIs answer `list`, on `here`; how often the sandbox was asked about. */
+  function service(settings: SettingsStore, list: ProviderStatus[], here: Here) {
+    let asked = 0;
+    const sandbox = here.sandbox ?? (async () => ({ ok: true as const }));
+    const providers = new ProviderService(settings, undefined, {
+      platform: here.platform,
+      sandboxAvailable: async () => {
+        asked++;
+        return sandbox();
+      },
+    });
+    for (const p of here.terminal ?? []) settings.update(p, { sandboxTerminal: true });
+    const byProvider = new Map(list.map((s) => [s.provider, s]));
+    vi.spyOn(providers, 'status').mockImplementation(async (p) => byProvider.get(p) ?? status(p, { installed: false }));
+    return { providers, asked: () => asked };
+  }
+
+  it('never adopts OpenCode on Linux, which runs there with full access only, but the next one ready', async () => {
+    const { db, settings } = tempSettings();
+    try {
+      // The image for a machine without internet: Claude Code on an endpoint is not signed in, the open agents are.
+      const list = [status('claude', { loggedIn: false }), status('opencode', { loggedIn: true }), status('goose', { loggedIn: true })];
+      await service(settings, list, { platform: 'linux' }).providers.statusAll();
+      expect(settings.lead.provider).toBe('goose');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('never adopts an open agent on native Windows, but a CLI with a sign-in', async () => {
+    const { db, settings } = tempSettings();
+    try {
+      const svc = service(settings, [status('opencode', { loggedIn: true }), status('pi', { loggedIn: true })], { platform: 'win32' });
+      await svc.providers.statusAll();
+      expect(settings.leadChosen).toBe(false);
+      expect(settings.lead.provider).toBe('claude');
+      // Refused before the sandbox is asked about.
+      expect(svc.asked()).toBe(0);
+      await service(settings, [status('pi', { loggedIn: true }), status('codex', { loggedIn: true })], {
+        platform: 'win32',
+      }).providers.statusAll();
+      expect(settings.lead.provider).toBe('codex');
+    } finally {
+      db.close();
+    }
+  });
+
+  it("never adopts an open agent where Harness Relay's own sandbox does not start, nor when asking fails", async () => {
+    const { db, settings } = tempSettings();
+    try {
+      const list = [status('goose', { loggedIn: true }), status('cline', { loggedIn: true })];
+      await service(settings, list, {
+        platform: 'linux',
+        sandbox: async () => ({ ok: false, reason: 'no bubblewrap' }),
+      }).providers.statusAll();
+      expect(settings.leadChosen).toBe(false);
+      await service(settings, list, {
+        platform: 'linux',
+        sandbox: async () => {
+          throw new Error('probe failed');
+        },
+      }).providers.statusAll();
+      expect(settings.leadChosen).toBe(false);
+      // Once it starts, the first one ready is adopted.
+      await service(settings, list, { platform: 'linux' }).providers.statusAll();
+      expect(settings.lead.provider).toBe('goose');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('adopts OpenHands on macOS only once its terminal switch is on', async () => {
+    const { db, settings } = tempSettings();
+    try {
+      const list = [status('openhands', { loggedIn: true })];
+      await service(settings, list, { platform: 'darwin' }).providers.statusAll();
+      expect(settings.leadChosen).toBe(false);
+      await service(settings, list, { platform: 'darwin', terminal: ['openhands'] }).providers.statusAll();
+      expect(settings.lead.provider).toBe('openhands');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('asks nothing more once a lead member is chosen, and never changes it', async () => {
+    const { db, settings } = tempSettings();
+    try {
+      settings.setLead({ provider: 'opencode' });
+      const svc = service(settings, [status('goose', { loggedIn: true })], { platform: 'linux' });
+      await svc.providers.statusAll();
+      expect(settings.lead.provider).toBe('opencode');
+      expect(svc.asked()).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('sandboxRefusal() and belowFullAccessRefusal()', () => {
+  it('refuses every open agent below full access on native Windows, OpenCode alone on Linux, OpenHands on macOS without its switch', () => {
+    for (const p of OPEN_PROVIDERS) {
+      const agent = openAgents[p].process;
+      expect(sandboxRefusal(agent, 'win32', { sandboxTerminal: true })).toBeTruthy();
+      expect(Boolean(sandboxRefusal(agent, 'linux', {}))).toBe(p === 'opencode');
+      expect(Boolean(sandboxRefusal(agent, 'darwin', {}))).toBe(p === 'openhands');
+      expect(sandboxRefusal(agent, 'darwin', { sandboxTerminal: true })).toBeUndefined();
+    }
+  });
+
+  it("adds Harness Relay's own sandbox, in its own words, asked only when nothing refused before", async () => {
+    let asked = 0;
+    const unavailable = async () => {
+      asked++;
+      return { ok: false as const, reason: 'bubblewrap is missing' };
+    };
+    const goose = openAgents.goose.process;
+    expect(await belowFullAccessRefusal(goose, { platform: 'linux', sandboxAvailable: unavailable })).toBe('bubblewrap is missing');
+    expect(await belowFullAccessRefusal(goose, { platform: 'linux', sandboxAvailable: async () => ({ ok: true }) })).toBeUndefined();
+    asked = 0;
+    expect(await belowFullAccessRefusal(openAgents.opencode.process, { platform: 'linux', sandboxAvailable: unavailable })).toBeTruthy();
+    expect(asked).toBe(0);
   });
 });

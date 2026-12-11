@@ -134,6 +134,32 @@ test.describe('what the sandboxes need', () => {
     await expect(card.getByRole('button', { name: 'Install', exact: true })).toHaveCount(0);
   });
 
+  test('turning off Ubuntu’s own profile for bwrap is said first, and fits a narrow phone', async ({ page }) => {
+    const apparmor = {
+      kind: 'apparmor' as const,
+      items: ['/etc/apparmor.d/harness-relay-bwrap', '/etc/apparmor.d/bwrap-userns-restrict'],
+      for: ['claude' as const, 'open' as const],
+      command:
+        'sudo mkdir -p /etc/apparmor.d/disable\nsudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/\nsudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict\nsudo apparmor_parser -r /etc/apparmor.d/harness-relay-bwrap',
+      blocked: 'admin' as const,
+    };
+    await page.setViewportSize({ width: 320, height: 640 });
+    await answer(page, [{ platform: 'linux', needs: [apparmor] }]);
+    // The sidebar is a drawer at this width.
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await newChat(page);
+    const d = dialog(page);
+    await expect(d).toContainText('The AppArmor profile that lets bubblewrap make user namespaces (/etc/apparmor.d/harness-relay-bwrap)');
+    await expect(d).toContainText("with the system's own profile for bubblewrap (/etc/apparmor.d/bwrap-userns-restrict) turned off");
+    await expect(d).toContainText('every program here that runs /usr/bin/bwrap may make user namespaces');
+    await expect(d.locator('pre')).toHaveText(apparmor.command);
+    // Its long paths wrap: nothing past the dialog's edge, and the page does not scroll sideways.
+    const item = d.locator('.sandbox-needs li').first();
+    const [box, edge] = await Promise.all([item.boundingBox(), d.boundingBox()]);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(edge!.x + edge!.width + 0.5);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+
   test('with nothing missing, New chat asks nothing, and Settings says the sandboxes have everything', async ({ page }) => {
     await answer(page, [{ platform: 'linux', needs: [] }]);
     await newChat(page);

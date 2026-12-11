@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { VoiceJobView, VoiceStatus } from '../src/shared/types';
 import {
+  diarizationActions,
   encodeWav,
   formatClock,
   insertTranscript,
   isSilent,
   jobPercent,
   jobSecondsLeft,
+  modelActions,
+  offersInstall,
   setupBytes,
   toBase64,
   voiceMode,
   voicePill,
 } from '../src/web/voice';
+import { meetingSetupAsks } from '../src/web/meetingSetup';
 
 function status(over: Partial<VoiceStatus> = {}): VoiceStatus {
   return {
@@ -156,6 +160,55 @@ describe('voice status in the UI', () => {
     const engine = { installed: false, installer: 'download' as const, accel: 'cpu' as const, downloadSize: 9 };
     expect(setupBytes(status({ engine }))).toBe(509);
     expect(setupBytes(status({ engine: { ...engine, installed: true } }))).toBe(500);
+  });
+
+  it('offers to install, download and remove only files Harness Relay installs itself', () => {
+    const engine = { installed: true, installer: 'download' as const, accel: 'cpu' as const };
+    expect(offersInstall(status())).toBe(true);
+    expect(offersInstall(status({ engine }))).toBe(true);
+    expect(offersInstall(status({ ready: true }))).toBe(false);
+    expect(offersInstall(status({ job: job() }))).toBe(false);
+    expect(offersInstall(status({ engine: { installed: false, installer: 'none', accel: 'cpu' } }))).toBe(false);
+    expect(offersInstall(status({ engine: { installed: false, installer: 'download', accel: 'cpu', problem: 'x' } }))).toBe(false);
+    expect(offersInstall(status({ engine, provided: true }))).toBe(false);
+    expect(offersInstall(status({ provided: true }))).toBe(false);
+
+    const [base, small] = status().models as [VoiceStatus['models'][number], VoiceStatus['models'][number]];
+    // `small` is the model chosen; `base` is on disk.
+    expect(modelActions(status(), base)).toEqual({ use: true, download: false, remove: true, notIncluded: false });
+    expect(modelActions(status(), small)).toEqual({ use: false, download: true, remove: false, notIncluded: false });
+    expect(modelActions(status({ model: 'base' }), base)).toEqual({ use: false, download: false, remove: true, notIncluded: false });
+    // Provided with the installation: used, never downloaded or removed, and one missing is not included.
+    expect(modelActions(status({ provided: true }), base)).toEqual({ use: true, download: false, remove: false, notIncluded: false });
+    expect(modelActions(status({ provided: true }), small)).toEqual({ use: false, download: false, remove: false, notIncluded: true });
+
+    const d = { ready: false, enabled: false, installed: false, supported: true, dir: '/x' };
+    expect(diarizationActions(d)).toEqual({ install: true, remove: false, notIncluded: false });
+    const installing = { id: 'd', state: 'running' as const, steps: ['engine' as const], step: 'engine' as const, startedAt: 0, log: '' };
+    expect(diarizationActions({ ...d, job: installing })).toEqual({ install: false, remove: false, notIncluded: false });
+    expect(diarizationActions({ ...d, supported: false })).toEqual({ install: false, remove: false, notIncluded: false });
+    expect(diarizationActions({ ...d, installed: true })).toEqual({ install: false, remove: true, notIncluded: false });
+    expect(diarizationActions({ ...d, provided: true })).toEqual({ install: false, remove: false, notIncluded: true });
+    expect(diarizationActions({ ...d, installed: true, provided: true })).toEqual({ install: false, remove: false, notIncluded: false });
+  });
+
+  it('asks a meeting note for what voice input and speaker separation still need, never an install of provided files', () => {
+    expect(meetingSetupAsks(null)).toEqual({});
+    expect(meetingSetupAsks(status())).toEqual({ voice: 'install' });
+    expect(meetingSetupAsks(status({ mode: 'cloud' }))).toEqual({ voice: 'cloud' });
+    // Files that come with the installation: Settings alone, as nothing here installs them.
+    expect(meetingSetupAsks(status({ provided: true }))).toEqual({ voice: 'provided' });
+    const d = { ready: false, enabled: false, installed: false, supported: true, dir: '/x' };
+    expect(meetingSetupAsks(status({ ready: true }))).toEqual({});
+    expect(meetingSetupAsks(status({ ready: true, diarization: d }))).toEqual({ diarization: 'install' });
+    expect(meetingSetupAsks(status({ ready: true, diarization: { ...d, installed: true } }))).toEqual({ diarization: 'enable' });
+    expect(meetingSetupAsks(status({ ready: true, diarization: { ...d, installed: true, enabled: true } }))).toEqual({});
+    expect(meetingSetupAsks(status({ ready: true, diarization: { ...d, supported: false } }))).toEqual({});
+    // Not included with the installation's files: nothing to ask for.
+    expect(meetingSetupAsks(status({ ready: true, provided: true, diarization: { ...d, provided: true } }))).toEqual({});
+    expect(meetingSetupAsks(status({ ready: true, provided: true, diarization: { ...d, provided: true, installed: true } }))).toEqual({
+      diarization: 'enable',
+    });
   });
 
   it('shows download progress', () => {

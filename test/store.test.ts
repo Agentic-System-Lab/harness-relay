@@ -53,7 +53,7 @@ function restoreProjectSchema54(): void {
            ALTER TABLE task_cards DROP COLUMN source_message_id;
            ALTER TABLE task_cards DROP COLUMN source_thread_id;
            ALTER TABLE messages DROP COLUMN ui_reply;
-           ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted;`);
+           ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission;`);
 }
 
 function sampleConversation(): Conversation {
@@ -236,7 +236,7 @@ describe('Store (SQLite)', () => {
     db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
       ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested;
       ALTER TABLE task_cards DROP COLUMN source_message_id; ALTER TABLE task_cards DROP COLUMN source_thread_id;
-      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; PRAGMA user_version = 57;`);
+      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = 57;`);
     const read = new Store(reopen());
     for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
       expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
@@ -368,6 +368,308 @@ describe('Store (SQLite)', () => {
     store = new Store(reopen());
     expect(store.taskMessages('delete', 'all')).toEqual([]);
     expect(store.taskBoard('demote')).toMatchObject({ pendingForUser: [], messages: [] });
+  });
+
+  it('lists project automations and pending schedule proposals from cache and after reopening', () => {
+    let store = new Store(db);
+    store.createGroup({ id: 'proj', name: 'Morning' });
+    store.setTaskGroup('proj', true, 'Say good morning every day at 09:00', 1000);
+    store.createGroup({ id: 'other', name: 'Other' });
+    store.setTaskGroup('other', true, 'Unrelated', 1000);
+
+    const base = sampleConversation();
+    const t1: Conversation = {
+      ...base,
+      id: 't1',
+      title: 'Daily Greeting',
+      createdAt: 1000,
+      updatedAt: 1500,
+      messages: [
+        {
+          id: 'm-pending',
+          author: { kind: 'agent', agentId: 'a1' },
+          agentName: 'OldName',
+          createdAt: 2000,
+          status: 'done',
+          parts: [
+            { type: 'text', text: 'Here is a schedule.' },
+            { type: 'schedule', proposal: { text: 'Say good morning', repeat: { kind: 'daily', time: '09:00' } } },
+          ],
+        },
+        {
+          id: 'm-created',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 2100,
+          status: 'done',
+          parts: [{ type: 'schedule', status: 'created', proposal: { text: 'Already created', repeat: { kind: 'daily', time: '08:00' } } }],
+        },
+        {
+          id: 'm-dismissed',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 2200,
+          status: 'done',
+          parts: [{ type: 'schedule', status: 'dismissed', proposal: { text: 'Dismissed', repeat: { kind: 'daily', time: '07:00' } } }],
+        },
+        {
+          id: 'm-empty',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 2300,
+          status: 'done',
+          parts: [{ type: 'schedule', proposal: { text: '', repeat: { kind: 'daily', time: '06:00' } } }],
+        },
+      ],
+    };
+    const t2: Conversation = {
+      ...base,
+      id: 't2',
+      title: 'Weekly Digest',
+      createdAt: 1100,
+      updatedAt: 1600,
+      messages: [
+        {
+          id: 'm-earlier',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 1900,
+          status: 'done',
+          parts: [{ type: 'schedule', proposal: { text: 'Compile digest', repeat: { kind: 'weekly', days: [5], time: '17:00' } } }],
+        },
+      ],
+    };
+    const outside: Conversation = {
+      ...base,
+      id: 'outside',
+      title: 'Elsewhere',
+      createdAt: 1200,
+      updatedAt: 1700,
+      messages: [
+        {
+          id: 'm-outside',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 1800,
+          status: 'done',
+          parts: [{ type: 'schedule', proposal: { text: 'Other project', repeat: { kind: 'daily', time: '10:00' } } }],
+        },
+      ],
+    };
+    for (const c of [t1, t2, outside]) store.create(c);
+    store.moveToGroup('t1', 'proj');
+    store.moveToGroup('t2', 'proj');
+    store.moveToGroup('outside', 'other');
+
+    t1.schedule = {
+      text: 'Say good morning',
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'Asia/Taipei',
+      lang: 'zh-TW',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 2500,
+      nextRunAt: 9000,
+      goal: 'Greet every morning',
+    };
+    store.saveSchedule(t1);
+    t2.schedule = {
+      text: 'Watch release mail',
+      repeat: { kind: 'event', triggers: [{ source: 'mail', account: 'acc', folder: 'INBOX' }] },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 2600,
+      watches: [{ key: JSON.stringify(['mail', 'acc', 'INBOX']), checkedAt: 2700, nextCheckAt: 3000, error: 'auth failed' }],
+    };
+    store.saveSchedule(t2);
+    outside.schedule = {
+      text: 'Outside schedule',
+      repeat: { kind: 'interval', hours: 4 },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 2600,
+    };
+    store.saveSchedule(outside);
+
+    const expectedAutomations = [
+      {
+        threadId: 't1',
+        threadTitle: 'Daily Greeting',
+        text: 'Say good morning',
+        goal: 'Greet every morning',
+        repeat: { kind: 'daily', time: '09:00' },
+        timeZone: 'Asia/Taipei',
+        enabled: true,
+        nextRunAt: 9000,
+      },
+      {
+        threadId: 't2',
+        threadTitle: 'Weekly Digest',
+        text: 'Watch release mail',
+        repeat: { kind: 'event', triggers: [{ source: 'mail', account: 'acc', folder: 'INBOX' }] },
+        timeZone: 'UTC',
+        enabled: true,
+        watchError: true,
+      },
+    ];
+    const expectedProposals = [
+      {
+        threadId: 't2',
+        threadTitle: 'Weekly Digest',
+        messageId: 'm-earlier',
+        agentName: 'Architect',
+        createdAt: 1900,
+        proposal: { text: 'Compile digest', repeat: { kind: 'weekly', days: [5], time: '17:00' } },
+      },
+      {
+        threadId: 't1',
+        threadTitle: 'Daily Greeting',
+        messageId: 'm-pending',
+        agentName: 'Architect',
+        createdAt: 2000,
+        proposal: { text: 'Say good morning', repeat: { kind: 'daily', time: '09:00' } },
+      },
+    ];
+
+    // Live cache path (conversations still in memory), including skipping in-progress streaming replies.
+    t1.messages.push({
+      id: 'm-streaming',
+      author: { kind: 'agent', agentId: 'a1' },
+      createdAt: 2400,
+      status: 'streaming',
+      parts: [{ type: 'schedule', proposal: { text: 'Still writing', repeat: { kind: 'daily', time: '06:00' } } }],
+    });
+    expect(store.taskBoard('proj')?.automations).toEqual(expectedAutomations);
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual(expectedProposals);
+    t1.messages.pop();
+
+    // Cold SQLite path (fresh store after reopening).
+    store = new Store(reopen());
+    expect(store.taskBoard('proj')?.automations).toEqual(expectedAutomations);
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual(expectedProposals);
+
+    // Mixed live-cache + cold-SQLite state: t1 loaded & edited in cache while t2 stays cold on disk.
+    const cached1 = store.get('t1')!;
+    cached1.schedule = undefined;
+    store.saveSchedule(cached1);
+    const pendingPart = cached1.messages.find((m) => m.id === 'm-pending')!.parts.find((p) => p.type === 'schedule')!;
+    if (pendingPart.type === 'schedule') pendingPart.status = 'dismissed';
+    store.saveMessage(
+      't1',
+      cached1.messages.find((m) => m.id === 'm-pending')!,
+      true,
+    );
+    expect(store.taskBoard('proj')?.automations.map((a) => a.threadId)).toEqual(['t2']);
+    expect(store.taskBoard('proj')?.scheduleProposals.map((p) => p.threadId)).toEqual(['t2']);
+
+    // Edge cases on cold SQLite + live cache:
+    // - cold streaming message skipped; aborted reply with valid proposal kept
+    // - multiple proposals in one task + multiple schedule parts in one message (first wins, matching proposalOf)
+    // - removed agent falls back to msg.agentName; non-agent message omits agentName
+    const t3: Conversation = {
+      ...base,
+      id: 't3',
+      title: 'Edge Cases',
+      createdAt: 1300,
+      updatedAt: 1800,
+      agents: [], // agent a1 removed -> should fall back to msg.agentName
+      messages: [
+        {
+          id: 'm-aborted',
+          author: { kind: 'agent', agentId: 'a1' },
+          agentName: 'FallbackBot',
+          createdAt: 2600,
+          status: 'aborted',
+          parts: [
+            { type: 'schedule', proposal: { text: 'First part wins', repeat: { kind: 'daily', time: '11:00' } } },
+            { type: 'schedule', proposal: { text: 'Second part ignored', repeat: { kind: 'daily', time: '12:00' } } },
+          ],
+        },
+        {
+          id: 'm-system',
+          author: { kind: 'system' },
+          createdAt: 2700,
+          status: 'done',
+          parts: [{ type: 'schedule', proposal: { text: 'System proposal', repeat: { kind: 'interval', hours: 3 } } }],
+        },
+      ],
+    };
+    store.create(t3);
+    store.moveToGroup('t3', 'proj');
+    const expectedEdgeProposals = [
+      {
+        threadId: 't2',
+        threadTitle: 'Weekly Digest',
+        messageId: 'm-earlier',
+        agentName: 'Architect',
+        createdAt: 1900,
+        proposal: { text: 'Compile digest', repeat: { kind: 'weekly', days: [5], time: '17:00' } },
+      },
+      {
+        threadId: 't3',
+        threadTitle: 'Edge Cases',
+        messageId: 'm-aborted',
+        agentName: 'FallbackBot',
+        createdAt: 2600,
+        proposal: { text: 'First part wins', repeat: { kind: 'daily', time: '11:00' } },
+      },
+      {
+        threadId: 't3',
+        threadTitle: 'Edge Cases',
+        messageId: 'm-system',
+        createdAt: 2700,
+        proposal: { text: 'System proposal', repeat: { kind: 'interval', hours: 3 } },
+      },
+    ];
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual(expectedEdgeProposals);
+    store = new Store(reopen());
+    // Also insert a synthetic cold streaming row directly into SQLite (bypassing Store startup recovery) to verify SQLite filter.
+    db.prepare(
+      `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at, status)
+       VALUES ('m-cold-stream', 't3', 99, 'agent', 'a1', 'Bot', 'claude', 2800, 'streaming')`,
+    ).run();
+    db.prepare(`INSERT INTO message_parts (message_id, idx, type, data) VALUES ('m-cold-stream', 0, 'schedule', ?)`).run(
+      JSON.stringify({ proposal: { text: 'Cold streaming', repeat: { kind: 'daily', time: '13:00' } } }),
+    );
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual(expectedEdgeProposals);
+
+    // Deleting a task removes both its automation and proposals from the board.
+    store.delete('t3');
+    expect(store.taskBoard('proj')?.scheduleProposals.map((p) => p.threadId)).toEqual(['t2']);
+
+    // Removing a task from the project drops both its automation and pending proposal from the board.
+    store.moveToGroup('t2', null);
+    expect(store.taskBoard('proj')?.automations).toEqual([]);
+    expect(store.taskBoard('proj')?.scheduleProposals).toEqual([]);
+  });
+
+  it('persists a project default permission level across reopening and keeps it when demoted', () => {
+    let store = new Store(db);
+    store.createGroup({ id: 'perm', name: 'Read Only Project' });
+    store.setTaskGroup('perm', true, 'Audit logs', 1000, { permission: 'read-only' });
+    expect(store.getGroup('perm')?.task?.permission).toBe('read-only');
+    expect(store.taskBoard('perm')?.permission).toBe('read-only');
+
+    // Editing goal alone leaves the saved permission intact.
+    store.setTaskGroup('perm', true, 'Audit security logs', 2000);
+    store = new Store(reopen());
+    expect(store.getGroup('perm')?.task?.permission).toBe('read-only');
+    expect(store.taskBoard('perm')?.permission).toBe('read-only');
+
+    // Demoting keeps the permission for re-promotion.
+    store.setTaskGroup('perm', false);
+    store = new Store(reopen());
+    expect(store.getGroup('perm')).toMatchObject({ keptGoal: 'Audit security logs', keptPermission: 'read-only' });
+
+    // Unknown stored values are ignored cleanly.
+    db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run('bogus', 'perm');
+    store = new Store(reopen());
+    expect(store.getGroup('perm')?.keptPermission).toBeUndefined();
   });
 
   it('backfills project activity from creation, cards, messages, plans and chats on upgrade', () => {
@@ -755,6 +1057,7 @@ describe('Store (SQLite)', () => {
       DROP TABLE notifications;
       ALTER TABLE notifications_v67 RENAME TO notifications;
       CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
+      ALTER TABLE conversation_groups DROP COLUMN task_permission;
       PRAGMA user_version = 67;
     `);
     const migrated = new Store(reopen());
@@ -1224,7 +1527,7 @@ describe('Store (SQLite)', () => {
     const hasUiReply = () => Boolean(db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'").get());
 
     db.exec(
-      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; PRAGMA user_version = ${version};`,
+      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = ${version};`,
     );
     expect(hasUiReply()).toBe(false);
 

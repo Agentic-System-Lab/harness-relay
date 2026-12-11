@@ -20,6 +20,7 @@ import {
   WARM_AGAIN_MS,
 } from '../src/server/diarization';
 import { Hub } from '../src/server/hub';
+import { withLang } from '../src/server/i18n';
 import { MeetingService } from '../src/server/meetings';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
@@ -219,6 +220,53 @@ describe('DiarizationService & MeetingService integration', () => {
     expect(svc.isInstalled()).toBe(false);
     // Sanity check unused buffers referenced cleanly
     expect(createHash('sha256').update(segBytes).digest('hex')).not.toBe(createHash('sha256').update(embBytes).digest('hex'));
+  });
+
+  it('uses the files that come with the installation (RELAY_VOICE_PROVIDED), and never installs or removes them', async () => {
+    const dir = join(tmp, 'diarization');
+    const build = SHERPA_BUILDS['darwin-arm64']!;
+    const binPath = join(dir, 'engine', 'v2.0.3', build.bin);
+    mkdirSync(join(dir, 'models'), { recursive: true });
+    mkdirSync(dirname(binPath), { recursive: true });
+    writeFileSync(binPath, '#!/bin/sh\n');
+    writeFileSync(join(dir, 'models', SEGMENTATION_MODEL.file), 'seg');
+    writeFileSync(join(dir, 'models', EMBEDDING_MODEL.file), 'emb');
+    const fetched: string[] = [];
+    const svc = new DiarizationService(settings, {
+      platform: 'darwin',
+      arch: 'arm64',
+      dir,
+      provided: true,
+      freeBytes: () => 10 * 1024 * 1024 * 1024,
+      fetch: async (url) => {
+        fetched.push(String(url));
+        return new Response('nothing', { status: 404 });
+      },
+    });
+    expect(svc.status()).toMatchObject({ installed: true, provided: true, supported: true });
+    for (const attempt of [() => svc.install(), () => svc.cancel()])
+      expect(() => withLang('en', attempt)).toThrow(
+        expect.objectContaining({ status: 409, message: expect.stringContaining('RELAY_VOICE_PROVIDED') }),
+      );
+    await expect(withLang('en', () => svc.uninstall())).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('RELAY_VOICE_PROVIDED'),
+    });
+    // Turning it on and off is the user's setting, not a file of the folder.
+    settings.setVoice({ diarization: true });
+    expect(svc.status()).toMatchObject({ ready: true, enabled: true });
+    expect(existsSync(binPath)).toBe(true);
+    expect(existsSync(join(dir, 'models', SEGMENTATION_MODEL.file))).toBe(true);
+    expect(existsSync(join(dir, 'models', EMBEDDING_MODEL.file))).toBe(true);
+    expect(fetched).toEqual([]);
+
+    // Files the installation lacks are not included: nothing offered to download them.
+    const empty = new DiarizationService(settings, { platform: 'darwin', arch: 'arm64', dir: join(tmp, 'none'), provided: true });
+    expect(empty.status()).toMatchObject({ installed: false, provided: true });
+    expect(() => empty.install()).toThrow(expect.objectContaining({ status: 409 }));
+    expect(existsSync(join(tmp, 'none'))).toBe(false);
+    svc.shutdown();
+    empty.shutdown();
   });
 
   it('splits a multi-speaker `them` chunk in MeetingService into separate labeled segments while leaving `me` untouched', async () => {

@@ -85,6 +85,8 @@ npm start
 
 有多個名稱時，用逗號隔開放在同一個值裡。在電腦本機上，http://127.0.0.1:8787 照樣可以用。請用 `npm start`（建置好的介面和 API 在同一個 port），不要用 `npm run dev`。
 
+用 [Docker](docker.zh-TW.md) 的話，改把名稱寫進 `compose.yaml` 旁邊的 `.env` 檔（`RELAY_ALLOWED_HOSTS=my-computer.tail1234.ts.net`），再執行 `docker compose up -d`；`tailscale serve` 在機器上執行，不是在容器裡（[用 Docker 執行 → 從另一台電腦連線](docker.zh-TW.md#從另一台電腦連線)）。
+
 ## 3. 用手機打開
 
 在手機上開啟 Tailscale，打開第 1 步的網址，例如 `https://my-computer.tail1234.ts.net`。第一次會顯示登入頁：在電腦上打開「**設定 → 通知 → 在其他裝置打開 → 讓另一個裝置登入**」，在手機上把它的連結貼進或把代碼打進「**貼上連結或代碼**」，按「**繼續**」（或在手機上打開它的連結）。之後聊天、**設定**和語音輸入都跟在電腦上一樣，版面會配合小螢幕調整。

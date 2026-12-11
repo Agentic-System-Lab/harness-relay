@@ -765,7 +765,9 @@ export const en: Messages = {
       'Members may copy what their own chat holds (what you pasted, files or mail they read) into project messages or cards, which the members of every other chat in the project read. Keep out any chat holding what the others should not know (personal data, another client’s information, a password pasted into the chat).',
     goalLabel: 'Goal of the project',
     goalTooLong: (max) => `Shorten the project goal to ${max} characters, including the requested apps.`,
-    goalHelp: 'A sentence or two on what the work should achieve; members split the work by it.',
+    goalHelp:
+      'Describe the outcome, deliverables, audience, or schedule you want (including recurring automations) so members can plan and split the work. Put reference files in the project folder or attach them below for members to read.',
+    goalExamplesLink: 'See goal examples',
     rootLabel: 'Project folder',
     rootPlaceholder: 'Choose a folder',
     rootHelp:
@@ -783,7 +785,7 @@ export const en: Messages = {
       legend: 'How it starts',
       review: {
         label: 'The lead member plans the tasks; I look first',
-        hint: 'It proposes a direction and the tasks to start (one or more); you look them over and pick before they start.',
+        hint: 'It proposes a direction and the tasks to start (one or more); you can review, pick, or directly edit and adjust the planned tasks before they start.',
       },
       auto: {
         label: 'The lead member plans the tasks and starts them',
@@ -792,6 +794,14 @@ export const en: Messages = {
       manual: {
         label: 'I’ll start the tasks myself',
         hint: 'Start them with New task beside Tasks on the project page, or move existing chats in.',
+      },
+      convertReview: {
+        label: 'The lead member plans and adjusts tasks; I look first',
+        hint: 'It reviews the goal, project files, and existing chats in this group, then suggests adjustments to existing tasks or new tasks for you to choose and apply.',
+      },
+      convertManual: {
+        label: 'I’ll manage the tasks myself',
+        hint: 'Keep existing chats as they are for now; you can ask the lead to review tasks or add new ones on the project page anytime.',
       },
       skills:
         'With skills picked, the project starts with one task that sends the goal with them (one skill straight to its member, several to the team the lead member designs). The goal is kept without the skills’ names; start more tasks with New task on the project page.',
@@ -857,7 +867,8 @@ export const en: Messages = {
           : `The lead member suggested ${count} task adjustments for your review.`,
       pendingItem: (action, title) => `${action} “${title}”`,
     },
-    goalPlaceholder: 'e.g. Turn this week’s meeting notes into a one-page summary and send it to the team',
+    goalPlaceholder:
+      'e.g. Review the meeting notes in the folder and send a one-page summary of decisions to the team every Friday at 17:00',
     makeFailed: (message) => `Could not make it a project: ${message}`,
     startFailed: (message) => `The project was made, but its first task could not start: ${message}`,
     moveIntoTitle: (title, name) => `Move "${title}" into the project "${name}"?`,
@@ -879,7 +890,7 @@ export const en: Messages = {
     moveOut: 'Move out of the project',
     moveAcross: 'Move to the other project',
     goal: 'Goal',
-    noGoal: 'No goal yet. Write a sentence or two; members split the work by it.',
+    noGoal: 'No goal yet. Describe the outcome, deliverables, or schedule so members can plan and split the work.',
     projectActions: 'Project actions',
     goalChangeReview: 'Saving a new goal asks the lead member to review the division of work.',
     editGoal: 'Edit project goal',
@@ -891,6 +902,11 @@ export const en: Messages = {
     hideCardForm: 'Hide card form',
     projectProgress: 'Project progress',
     noProgress: 'No cards yet',
+    automations: 'Automations',
+    automationActive: 'Listening',
+    automationGoal: (goal) => `Goal: ${goal}`,
+    scheduleProposal: 'Proposed automation',
+    reviewProposal: 'Review automation',
     projectCreated: 'Created',
     projectUpdated: 'Last updated',
     threads: 'Tasks',
@@ -2071,6 +2087,19 @@ export const en: Messages = {
     start: 'Start',
     stop: 'Turn off',
     shared: (folder) => `Shared by the chats in ${folder}`,
+    direct: {
+      status: {
+        off: 'Not connected',
+        starting: 'Connecting…',
+        ready: 'Connected',
+        stopping: 'Disconnecting…',
+        failed: 'Could not connect',
+      },
+      start: 'Connect',
+      stop: 'Disconnect',
+      off: 'Not connected. It connects the first time a member uses it, or connect now.',
+      shared: (address) => `Every chat shares the computer beside Harness Relay (${address})`,
+    },
     take: 'Take control',
     handBack: 'Hand back to the members',
     notePlaceholder: 'A note for the member (optional)',
@@ -2776,6 +2805,13 @@ export const en: Messages = {
     },
     models: 'Models',
     modelsHint: 'Larger models are more accurate but slower and bigger. Without a GPU, Small is the better choice.',
+    provided: 'The engine and models come with this installation and are used as they are: nothing is downloaded or removed here.',
+    providedMissing:
+      "Voice input's engine and models come with this installation, and nothing is downloaded here: the chosen model's files are not among them, or the engine does not start. See Settings, and pick a model that is included.",
+    engineProvided: 'comes with this installation',
+    notIncluded: 'Not included',
+    included: 'Included',
+    dirProvided: (dir) => `The models and engine that come with it are in ${dir}`,
     model: {
       small: ['Small', 'Fast and usable for Chinese; recommended without GPU acceleration'],
       'large-v3-turbo-q5_0': ['Large v3 Turbo (quantized)', 'Accurate and fast for multiple languages; recommended on Apple silicon'],
@@ -3362,6 +3398,13 @@ export const en: Messages = {
       ready: (detail) => `Can run: ${detail}`,
       notReady: (detail) => `Cannot run yet: ${detail}`,
       computers: "Folders' computers",
+      direct: {
+        title: 'The computer beside Harness Relay',
+        about: (address) =>
+          `Every chat shares the Cua desktop at ${address} (RELAY_COMPUTER). Docker Compose starts and stops it with Harness Relay; here it is only connected to.`,
+        check: 'Check the connection',
+        ready: (address) => `Answers: ${address}`,
+      },
       none: 'No conversation has used a computer yet.',
       noFolder: '(no chat uses it)',
       chats: (n) => (n ? `used by ${n} chat${n === 1 ? '' : 's'}` : 'used by no chat'),
@@ -4653,6 +4696,8 @@ export const en: Messages = {
       packages: (items) => `Linux packages: ${items}`,
       apparmor: (file) =>
         `The AppArmor profile that lets bubblewrap make user namespaces (${file}), which Ubuntu 23.10 and later do not allow by default; with it, that restriction of Ubuntu's no longer applies to bubblewrap`,
+      apparmorOff: (file, off) =>
+        `The AppArmor profile that lets bubblewrap make user namespaces (${file}), with the system's own profile for bubblewrap (${off}) turned off: that one leaves what bubblewrap starts without any capability, so the sandboxes cannot make the namespaces they need. Once it is off, every program here that runs /usr/bin/bwrap may make user namespaces, as on Ubuntu 24.04 with the profile`,
       node: (version) =>
         `Node.js${version ? ` ${version}` : ''} for Harness Relay's own sandbox, put into Harness Relay's folder without administrator rights`,
     },
@@ -4969,6 +5014,7 @@ export const en: Messages = {
     sourceScreen: 'Capture screen frames (let the team see slides or video)',
     sourceScreenHint: 'No large video file is saved; attaches a crisp frame snapshot when you snap or ask the team',
     voiceMissingTitle: 'Local voice engine not installed yet',
+    voiceProvidedTitle: 'The included voice input cannot run yet',
     voiceMissingBody: 'Meeting notes transcribe locally with voice input’s engine — audio never leaves this computer.',
     voiceMissingBodyWithDiarization:
       'Meeting notes transcribe locally with voice input’s engine and multi-speaker diarization — audio never leaves this computer.',

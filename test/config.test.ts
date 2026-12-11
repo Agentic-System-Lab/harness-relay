@@ -25,6 +25,7 @@ describe('server configuration from the environment', () => {
       voiceModelBaseUrl: undefined,
       voiceEngineBaseUrl: undefined,
       voiceDir: undefined,
+      voiceProvided: false,
       runCode: false,
       chatTitles: true,
       focusReading: true,
@@ -49,6 +50,7 @@ describe('server configuration from the environment', () => {
       RELAY_MODEL_SWITCHES: '',
       RELAY_RESTART_RESUMES: ' ',
       RELAY_VOICE_DIR: '  ',
+      RELAY_VOICE_PROVIDED: ' ',
       RELAY_VOICE_MODEL_BASE_URL: '',
       RELAY_RUN_CODE: ' ',
       RELAY_CHAT_TITLES: ' ',
@@ -391,6 +393,71 @@ describe('server configuration from the environment', () => {
     expect(relative.config.voiceDir).toBeUndefined();
     expect(relative.problems).toEqual(['RELAY_VOICE_DIR=voice-models is not an absolute path (or one starting with ~/).']);
     expect(readConfig({ RELAY_VOICE_DIR: '~someone/voice' }).problems).toHaveLength(1);
+  });
+
+  it('takes the computer beside Harness Relay with the file its token is in, both or neither', () => {
+    expect(readConfig({}).config.computer).toBeUndefined();
+    expect(
+      readConfig({ RELAY_COMPUTER: ' direct:Computer:3211 ', RELAY_COMPUTER_TOKEN_FILE: '/run/secrets/relay_computer_token' }),
+    ).toMatchObject({
+      config: { computer: { host: 'computer', port: 3211, tokenFile: resolve('/run/secrets/relay_computer_token') } },
+      problems: [],
+    });
+    expect(readConfig({ RELAY_COMPUTER: ' ', RELAY_COMPUTER_TOKEN_FILE: ' ' })).toMatchObject({ problems: [] });
+    expect(readConfig({ RELAY_COMPUTER_TOKEN_FILE: '/run/secrets/t' }).problems).toEqual([
+      'RELAY_COMPUTER_TOKEN_FILE is set without RELAY_COMPUTER.',
+    ]);
+    const tokenless = readConfig({ RELAY_COMPUTER: 'direct:computer:3211' });
+    expect(tokenless.config.computer).toBeUndefined();
+    expect(tokenless.problems).toEqual([
+      'RELAY_COMPUTER needs RELAY_COMPUTER_TOKEN_FILE: the file that holds the token its cua-spacesd takes.',
+    ]);
+    for (const bad of [
+      'computer:3211',
+      'local:computer',
+      'direct:computer',
+      'direct:computer:0',
+      'direct:computer:70000',
+      'direct:-x:3211',
+      'direct:a b:3211',
+      'direct:[::1]:3211',
+    ]) {
+      const r = readConfig({ RELAY_COMPUTER: bad, RELAY_COMPUTER_TOKEN_FILE: '/run/secrets/t' });
+      expect(r.config.computer).toBeUndefined();
+      expect(r.problems).toEqual([
+        `RELAY_COMPUTER=${bad} must be direct:<host>:<port>, such as direct:computer:3211 (a Cua desktop's cua-spacesd).`,
+      ]);
+    }
+    // A token file that is not an absolute path is refused, and no computer taken.
+    const relative = readConfig({ RELAY_COMPUTER: 'direct:computer:3211', RELAY_COMPUTER_TOKEN_FILE: 'token' });
+    expect(relative.config.computer).toBeUndefined();
+    expect(relative.problems).toHaveLength(1);
+  });
+
+  it("takes voice input's files as provided with the installation only with RELAY_VOICE_DIR, and refuses a value that is neither on nor off", () => {
+    expect(readConfig({}).config.voiceProvided).toBe(false);
+    expect(readConfig({ RELAY_VOICE_DIR: '/opt/voice', RELAY_VOICE_PROVIDED: 'off' })).toMatchObject({
+      config: { voiceProvided: false },
+      problems: [],
+    });
+    expect(readConfig({ RELAY_VOICE_DIR: '/opt/voice', RELAY_VOICE_PROVIDED: 'on' })).toMatchObject({
+      config: { voiceDir: resolve('/opt/voice'), voiceProvided: true },
+      problems: [],
+    });
+    // Without its folder it would mean the data folder's, where Harness Relay installs: refused.
+    for (const dir of [undefined, ' ']) {
+      const lone = readConfig({ RELAY_VOICE_PROVIDED: 'on', ...(dir === undefined ? {} : { RELAY_VOICE_DIR: dir }) });
+      expect(lone.config.voiceProvided).toBe(false);
+      expect(lone.problems).toEqual(['RELAY_VOICE_PROVIDED=on needs RELAY_VOICE_DIR: the folder that holds the voice engine and models.']);
+    }
+    // A folder that is not valid is reported, and nothing is taken as provided.
+    const relative = readConfig({ RELAY_VOICE_DIR: 'voice', RELAY_VOICE_PROVIDED: 'on' });
+    expect(relative.config.voiceProvided).toBe(false);
+    expect(relative.problems).toHaveLength(1);
+    const wrong = readConfig({ RELAY_VOICE_DIR: '/opt/voice', RELAY_VOICE_PROVIDED: 'yes' });
+    expect(wrong.config.voiceProvided).toBe(false);
+    expect(wrong.problems).toHaveLength(1);
+    expect(wrong.problems[0]).toContain('RELAY_VOICE_PROVIDED');
   });
 
   it("reads this server's environment once, which the tests leave unset", () => {

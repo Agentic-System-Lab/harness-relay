@@ -912,6 +912,13 @@ html:not(.js) .theme-toggle {
   color: var(--text);
 }
 
+/* Its tap area is 44px: the 34px square drawn, and 5px around it, which stays inside the block. */
+.copy::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+
 .copy svg {
   width: 17px;
   height: 17px;
@@ -5097,6 +5104,29 @@ html:has(.doc-toc) {
 
 .doc-table tbody th {
   font-weight: 650;
+}
+
+/* Commands to copy (the install page's Docker section): spaced as a paragraph, and a long line wraps at
+   any width rather than scrolling, what it wraps onto indented under its command, past its $. The copy
+   button's room is kept only beside it, its tap area's height (a float), so that the lines under it take
+   the block's whole width: on a phone a command then breaks less often. */
+.doc-body .cmd {
+  margin: 0 0 16px;
+  padding-right: 16px;
+}
+
+.doc-body .cmd pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-indent: 2ch each-line hanging;
+}
+
+.doc-body .cmd pre::before {
+  content: '';
+  float: right;
+  /* From the text's edge to 5px past the button's tap area, down to its bottom (8 + 34 + 5 - 13). */
+  width: 36px;
+  height: 34px;
 }
 
 /* The download cards, as on the landing page's quick start, with room under them. */

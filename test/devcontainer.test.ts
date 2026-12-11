@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { MIRROR, REPO } from '../site/assets/downloads.js';
 import { DEFAULT_HOST, DEFAULT_PORT } from '../src/server/ports';
-import { signInLink } from '../src/server/signin';
+import { loginLines, signInLink } from '../src/server/signin';
 import { slow } from './timeouts';
 
 // The dev container for GitHub Codespaces (.devcontainer/, docs/codespaces.md). The scripts run in bash,
@@ -339,11 +339,13 @@ describe('the dev container', { timeout: slow(20_000) }, () => {
         '  (or type this code on the sign-in page: WXYZ-9876)\n',
     );
     expect(calls.at(-1)).toBe('npm run --silent login');
-    // What scripts/login.ts prints is what the stand-in prints.
-    const login = read('scripts/login.ts');
-    expect(login).toContain('`Sign a browser in (once, within ten minutes): ${signInLink(');
-    expect(login).toContain('`With npm run dev: ${');
-    expect(login).toContain('`Or type the code on the sign-in page: ${code}`');
+    // What scripts/login.ts prints in a codespace (the UI built, Vite installed) is what the stand-in prints.
+    expect(read('scripts/login.ts')).toContain('loginLines(code, { host, port, built, devTools })');
+    expect(loginLines('WXYZ-9876', { host: DEFAULT_HOST, port: DEFAULT_PORT, built: true, devTools: true })).toEqual([
+      `Sign a browser in (once, within ten minutes): ${serverLink('WXYZ-9876')}`,
+      `With npm run dev: ${signInLink('WXYZ-9876', { host: DEFAULT_HOST, port: DEFAULT_PORT, dev: true })}`,
+      'Or type the code on the sign-in page: WXYZ-9876',
+    ]);
   });
 
   it.skipIf(!posix)('keeps the hosts already allowed', () => {

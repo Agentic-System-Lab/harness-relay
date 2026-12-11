@@ -105,7 +105,9 @@ export function ProjectAdjustments({
           className="project-adjustment-request"
           onSubmit={(e) => {
             e.preventDefault();
-            void change(() => api.reviewProject(id, plan?.version ?? null, context.trim()));
+            void change(() =>
+              api.reviewProject(id, plan?.version ?? null, context.trim(), Boolean(plan?.state === 'failed' && plan.initial)),
+            );
           }}
         >
           <input

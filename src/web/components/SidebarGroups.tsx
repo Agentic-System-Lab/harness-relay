@@ -681,7 +681,15 @@ export function SidebarGroups({
           }}
         />
       )}
-      {making && <TaskGroupDialog appStatus={appStatus} group={making} onClose={() => setMaking(null)} onDone={onChanged} />}
+      {making && (
+        <TaskGroupDialog
+          appStatus={appStatus}
+          group={making}
+          existingChats={conversations.filter((c) => c.groupId === making.id).length}
+          onClose={() => setMaking(null)}
+          onDone={onChanged}
+        />
+      )}
       {removing && (
         <DeleteGroupDialog
           group={removing}

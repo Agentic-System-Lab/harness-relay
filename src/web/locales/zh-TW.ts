@@ -809,7 +809,9 @@ export const zhTW = {
       '成員可能把自己對話裡的內容（你貼上的資料、讀過的檔案或郵件）寫進專案訊息或卡片，群組裡其他對話的成員都讀得到。有不該讓其他對話知道的內容（私人資料、其他客戶的資訊、直接貼在對話裡的密碼），就不要放進這個專案。',
     goalLabel: '專案目標',
     goalTooLong: (max: number) => `專案目標含所選 App 在內，最多 ${max} 個字。`,
-    goalHelp: '一兩句話說明這件事要做到什麼，成員會照著它分工。',
+    goalHelp:
+      '清楚說明想達成的成果、預期產出、對象或排程頻率（例如每天定時執行），成員會照著它規劃與分工。若有背景文件或參考資料，可先放進專案資料夾，或在下方附上檔案供成員後續讀取。',
+    goalExamplesLink: '查看目標寫法範例',
     rootLabel: '專案資料夾',
     rootPlaceholder: '選一個資料夾',
     rootHelp: '專案裡的任務都在這個資料夾裡工作：成員讀得到它，但只改自己任務的 git worktree，再分享到這裡。',
@@ -823,13 +825,27 @@ export const zhTW = {
     noRoot: '這個專案還沒有資料夾：任務在各自的工作目錄裡工作。',
     start: {
       legend: '怎麼開始',
-      review: { label: '首席成員規劃任務，我先看過', hint: '它提出方向和各項任務，你看過、勾選後再開始。' },
+      review: {
+        label: '首席成員規劃任務，我先看過',
+        hint: '它提出方向和各項任務，你可以先看過、勾選，或直接編輯調整任務規劃後再開始。',
+      },
       auto: { label: '首席成員規劃任務，直接開始', hint: '規劃好就開始，不等你看；你隨時可以介入任何一個任務。' },
       manual: { label: '我自己建立任務', hint: '用專案頁「任務」旁的「新任務」開始，或從側邊欄移入既有對話。' },
+      convertReview: {
+        label: '首席成員規劃與調整任務，我先看過',
+        hint: '它會參考專案目標、目前檔案內容與群組裡既有的對話，提出調整既有任務分工或新增任務的建議，由你勾選套用。',
+      },
+      convertManual: {
+        label: '我自己管理任務',
+        hint: '先保持既有對話不變；之後可隨時在專案頁用「調整任務」或「新任務」管理。',
+      },
       /** In place of the choice once the goal picks skills with `/`: the project starts with one task that uses them. */
       skills:
         '選了技能，專案就從一個任務開始：用這些技能送出目標（一個技能直接交給它的成員，多個由首席成員組隊）。目標存下時不含技能名稱；之後的任務可在專案頁用「新任務」開始。',
-    } as Record<'review' | 'auto' | 'manual', { label: string; hint: string }> & { legend: string; skills: string },
+    } as Record<'review' | 'auto' | 'manual' | 'convertReview' | 'convertManual', { label: string; hint: string }> & {
+      legend: string;
+      skills: string;
+    },
     plan: {
       title: '首席成員的規劃',
       planning: '首席成員正在規劃這個專案需要哪些任務…',
@@ -885,7 +901,7 @@ export const zhTW = {
       pendingSummary: (count: number) => `首席成員提出 ${count} 項調整建議，等你決定是否套用。`,
       pendingItem: (action: string, title: string) => `${action}「${title}」`,
     },
-    goalPlaceholder: '例如：本週把會議筆記整理成一頁摘要，寄給團隊',
+    goalPlaceholder: '例如：整理資料夾裡的會議紀錄，每週五 17:00 產出一頁決議摘要並寄給團隊',
     makeFailed: (message: string) => `無法轉成專案：${message}`,
     /** The project was made, but its first task (the skills picked in its goal) could not start. */
     startFailed: (message: string) => `專案已建立，但第一個任務沒能開始：${message}`,
@@ -908,7 +924,7 @@ export const zhTW = {
     moveOut: '移出專案',
     moveAcross: '移到另一個專案',
     goal: '目標',
-    noGoal: '還沒寫目標。寫一兩句話，成員會照著它分工。',
+    noGoal: '還沒寫目標。說明想達成的成果、產出或排程，成員會照著它規劃與分工。',
     projectActions: '專案選單',
     goalChangeReview: '儲存新目標後，首席成員會重新檢視目前的任務分工。',
     editGoal: '編輯專案目標',
@@ -920,6 +936,11 @@ export const zhTW = {
     hideCardForm: '收合新增卡片',
     projectProgress: '專案進度',
     noProgress: '尚無卡片',
+    automations: '自動任務',
+    automationActive: '監聽中',
+    automationGoal: (goal: string) => `目標：${goal}`,
+    scheduleProposal: '提議建立自動任務',
+    reviewProposal: '檢視自動任務',
     projectCreated: '建立時間',
     projectUpdated: '更新時間',
     threads: '任務',
@@ -2095,6 +2116,13 @@ export const zhTW = {
     start: '開機',
     stop: '關機',
     shared: (folder: string) => `資料夾 ${folder} 的對話共用這台電腦`,
+    direct: {
+      status: { off: '未連線', starting: '連線中…', ready: '已連線', stopping: '中斷連線中…', failed: '無法連線' },
+      start: '連線',
+      stop: '中斷連線',
+      off: '還沒連上這台電腦。成員第一次用它時會自動連線，也可以現在連線。',
+      shared: (address: string) => `所有對話共用 Harness Relay 旁邊的這台電腦（${address}）`,
+    },
     take: '接手',
     handBack: '交還給成員',
     notePlaceholder: '給成員的話（選填）',
@@ -2804,6 +2832,13 @@ export const zhTW = {
     server: { stopped: '未執行（第一次使用時啟動，閒置 10 分鐘後停止）', starting: '啟動中、載入模型…', running: '執行中' },
     models: '模型',
     modelsHint: '模型越大越準，但越慢、越佔空間。沒有 GPU 的電腦建議用 Small。',
+    provided: '引擎與模型隨這次安裝附帶，直接使用；這裡不會下載或移除任何檔案。',
+    providedMissing:
+      '語音輸入的引擎與模型隨這次安裝附帶，這裡不會下載：所選模型的檔案不在其中，或引擎無法啟動。請到設定查看，選一個已附帶的模型。',
+    engineProvided: '隨安裝附帶',
+    notIncluded: '未附帶',
+    included: '已附帶',
+    dirProvided: (dir: string) => `附帶的模型與引擎在 ${dir}`,
     model: {
       small: ['Small', '快，中文堪用；沒有 GPU 加速時的推薦'],
       'large-v3-turbo-q5_0': ['Large v3 Turbo（量化）', '多語言準確又快；Apple Silicon 的推薦'],
@@ -3392,6 +3427,13 @@ export const zhTW = {
       ready: (detail: string) => `可以執行：${detail}`,
       notReady: (detail: string) => `還不能執行：${detail}`,
       computers: '資料夾的電腦',
+      direct: {
+        title: 'Harness Relay 旁邊的電腦',
+        about: (address: string) =>
+          `所有對話共用位在 ${address} 的 Cua 桌面（RELAY_COMPUTER）。它跟著 Harness Relay 一起由 Docker Compose 啟動和停止，這裡只會連線到它。`,
+        check: '檢查連線',
+        ready: (address: string) => `連得上：${address}`,
+      },
       none: '還沒有對話用過電腦。',
       noFolder: '（沒有對話使用的電腦）',
       chats: (n: number) => (n ? `${n} 個對話使用` : '沒有對話使用'),
@@ -4649,6 +4691,9 @@ export const zhTW = {
       packages: (items: string) => `Linux 套件：${items}`,
       apparmor: (file: string) =>
         `讓 bubblewrap 能建立 user namespace 的 AppArmor 設定檔（${file}）：Ubuntu 23.10 以後預設不允許，加了之後 Ubuntu 的這項限制就不再管 bubblewrap`,
+      /** The same, when the system has a profile of its own that confines bubblewrap (Ubuntu 26.04's own), which the install turns off. */
+      apparmorOff: (file: string, off: string) =>
+        `讓 bubblewrap 能建立 user namespace 的 AppArmor 設定檔（${file}），並關掉系統自己給 bubblewrap 的設定檔（${off}）：那個設定檔讓 bubblewrap 啟動的程式沒有任何 capability，沙箱就建不了它需要的 namespace。關掉之後，這台電腦上每個用 /usr/bin/bwrap 的程式都能建立 user namespace，和 Ubuntu 24.04 加了設定檔時一樣`,
       node: (version: string) =>
         `Harness Relay 自己的沙箱要用的 Node.js${version ? ` ${version}` : ''}，放進 Harness Relay 的資料夾，不需要系統管理員權限`,
     },
@@ -4965,6 +5010,7 @@ export const zhTW = {
     sourceScreen: '同步擷取畫面（讓團隊看得到簡報或影片內容）',
     sourceScreenHint: '不存大型影片檔；問團隊或按「擷取畫面」時附上當下截圖一起討論',
     voiceMissingTitle: '還沒安裝本機語音引擎',
+    voiceProvidedTitle: '附帶的語音輸入還不能用',
     voiceMissingBody: '會議筆記使用語音輸入的本機引擎轉寫，音訊不會離開這台電腦。',
     voiceMissingBodyWithDiarization: '會議筆記使用本機語音輸入引擎與多人語者區分，安裝後會自動啟用並預熱，音訊不會離開這台電腦。',
     voiceInstallAction: '安裝語音引擎',

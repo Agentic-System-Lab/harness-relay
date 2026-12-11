@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { HttpError } from './errors';
-import { projectTitleKey } from './projectPlan';
+import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { keptDepends } from '../shared/taskDepends';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
@@ -33,6 +33,7 @@ import type {
   MessagePart,
   Mode,
   Permission,
+  PermissionLevel,
   ProgressStatus,
   ProjectPlan,
   PlannedThread,
@@ -67,6 +68,7 @@ import type {
   SuggestionSource,
   SuggestionState,
   TaskAuthor,
+  TaskAutomation,
   TaskBoard,
   TaskCard,
   TaskCardStatus,
@@ -74,6 +76,7 @@ import type {
   TaskLink,
   TaskMessage,
   TaskPartAction,
+  TaskScheduleProposal,
   TaskThread,
   EventSource,
   JobMetric,
@@ -94,6 +97,7 @@ import {
   LANGS,
   MEMORY_BASES,
   MEMORY_STATES,
+  PERMISSION_LEVELS,
   PERMISSION_ORDER,
   SUGGESTION_LIMITS,
   PROGRESS_STATUSES,
@@ -355,22 +359,38 @@ interface GroupRow {
   task_updated_at: number | null;
   task_goal: string | null;
   task_root: string | null;
+  task_permission: string | null;
   cards_total: number;
   cards_done: number;
 }
 
 /** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root,
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
 
+function parsePermissionLevel(value: string | null): PermissionLevel | undefined {
+  return PERMISSION_LEVELS.find((p) => p === value);
+}
+
 function groupOfRow(r: GroupRow): ConversationGroup {
+  const permission = parsePermissionLevel(r.task_permission);
   if (r.task_since !== null) {
     const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
     const root = r.task_root ? { root: r.task_root } : {};
-    return { id: r.id, name: r.name, task: { goal: r.task_goal ?? '', since: r.task_since, ...progress, ...root } };
+    return {
+      id: r.id,
+      name: r.name,
+      task: { goal: r.task_goal ?? '', since: r.task_since, ...progress, ...root, ...(permission ? { permission } : {}) },
+    };
   }
-  return { id: r.id, name: r.name, ...(r.task_goal ? { keptGoal: r.task_goal } : {}), ...(r.task_root ? { keptRoot: r.task_root } : {}) };
+  return {
+    id: r.id,
+    name: r.name,
+    ...(r.task_goal ? { keptGoal: r.task_goal } : {}),
+    ...(r.task_root ? { keptRoot: r.task_root } : {}),
+    ...(permission ? { keptPermission: permission } : {}),
+  };
 }
 
 /** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
@@ -2674,16 +2694,17 @@ export class Store {
   /**
    * Makes a group a task group (`on`), keeping when it first became one, or a plain group again, which
    * deletes its cards and messages and takes its conversations out of the task (their purposes cleared);
-   * its goal is kept (`keptGoal`). Its conversations, as threads of the task, get only the messages sent
-   * from now on. `goal`: a new goal; none given keeps the one it had (the route refuses a task group
-   * without one). Returns whether there was such a group.
+   * its goal and default permission are kept (`keptGoal`, `keptPermission`). Its conversations, as threads
+   * of the task, get only the messages sent from now on. `goal`: a new goal; none given keeps the one it
+   * had (the route refuses a task group without one). `options.permission`: default file permission for new
+   * tasks; omitted keeps the one it had. Returns whether there was such a group.
    */
   setTaskGroup(
     id: string,
     on: boolean,
     goal?: string,
     now = Date.now(),
-    options: { root?: string; attachments?: AttachmentData[] } = {},
+    options: { root?: string; permission?: PermissionLevel; attachments?: AttachmentData[] } = {},
   ): boolean {
     return transaction(this.db, () => {
       const was = this.getGroup(id);
@@ -2718,6 +2739,9 @@ export class Store {
         }
       }
       if (options.root) this.setTaskRoot(id, options.root);
+      if (options.permission !== undefined) {
+        this.db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run(options.permission, id);
+      }
       if (!was.task) {
         const newest = this.newestTaskSeq(id);
         this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE group_id = ?').run(newest, newest, id);
@@ -2768,6 +2792,34 @@ export class Store {
           titles.map((title) => byTitle.get(projectTitleKey(title))!),
         );
     }
+  }
+
+  /** Bounded, redacted recent message excerpts for existing project threads, for lead planning and reviews. */
+  threadExcerpts(threadIds: readonly string[]): Record<string, ThreadExcerptMessage[]> {
+    const out: Record<string, ThreadExcerptMessage[]> = {};
+    let total = 0;
+    for (const id of threadIds.slice(-40)) {
+      if (total >= THREAD_EXCERPT_LIMITS.totalChars) break;
+      const conv = this.get(id);
+      if (!conv?.messages.length) continue;
+      const recent = threadExcerpt(conv.messages);
+      if (!recent.length) continue;
+      const kept: ThreadExcerptMessage[] = [];
+      let hitBudget = false;
+      for (let i = recent.length - 1; i >= 0; i--) {
+        const entry = recent[i]!;
+        const len = [...entry.text].length;
+        if (total + len > THREAD_EXCERPT_LIMITS.totalChars) {
+          hitBudget = true;
+          break;
+        }
+        kept.unshift(entry);
+        total += len;
+      }
+      if (kept.length) out[id] = kept;
+      if (hitBudget) break;
+    }
+    return out;
   }
 
   /** The lead reviews recent board activity without loading the full user inbox, goal files or chat histories. */
@@ -3324,10 +3376,125 @@ export class Store {
           .all(groupId) as unknown as TaskMessageRow[]
       ).map(messageOfRow),
       waiting: this.taskWaiting(groupId),
+      automations: this.taskAutomations(groupId, threads),
+      scheduleProposals: this.taskScheduleProposals(threads),
       ...(plan ? { plan } : {}),
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
+      ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
     };
+  }
+
+  /** Automations saved on the project's tasks, in the tasks' order (live cache wins over disk). */
+  private taskAutomations(groupId: string, threads: readonly TaskThread[]): TaskAutomation[] {
+    if (!threads.length) return [];
+    const stored = new Map<string, ConversationSchedule>();
+    if (threads.some((th) => !this.cache.has(th.id))) {
+      const rows = this.db
+        .prepare('SELECT s.* FROM schedules s JOIN conversations c ON c.id = s.conversation_id WHERE c.group_id = ?')
+        .all(groupId) as unknown as ScheduleRow[];
+      for (const row of rows) {
+        const parsed = toSchedule(row);
+        if (parsed) stored.set(row.conversation_id, parsed);
+      }
+    }
+    const out: TaskAutomation[] = [];
+    for (const th of threads) {
+      const live = this.cache.get(th.id);
+      const s = live ? live.schedule : stored.get(th.id);
+      if (!s) continue;
+      out.push({
+        threadId: th.id,
+        threadTitle: th.title,
+        text: s.text,
+        ...(s.goal ? { goal: s.goal } : {}),
+        repeat: s.repeat,
+        timeZone: s.timeZone,
+        enabled: s.enabled,
+        ...(s.nextRunAt !== undefined ? { nextRunAt: s.nextRunAt } : {}),
+        ...(s.lastRunAt !== undefined ? { lastRunAt: s.lastRunAt } : {}),
+        ...(s.lastResult ? { lastResult: s.lastResult } : {}),
+        ...(s.repeat.kind === 'event' && s.enabled && s.watches?.some((w) => w.error) ? { watchError: true } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** Pending proposed automations in the project's tasks, oldest first (live cache wins over disk). */
+  private taskScheduleProposals(threads: readonly TaskThread[]): TaskScheduleProposal[] {
+    if (!threads.length) return [];
+    const byId = new Map(threads.map((th) => [th.id, th]));
+    const out: TaskScheduleProposal[] = [];
+    const uncachedIds: string[] = [];
+    for (const th of threads) {
+      const live = this.cache.get(th.id);
+      if (!live) {
+        uncachedIds.push(th.id);
+        continue;
+      }
+      for (const msg of live.messages) {
+        if (msg.status === 'streaming') continue;
+        const part = msg.parts.find((p) => p.type === 'schedule');
+        if (!part || part.type !== 'schedule' || part.status || !part.proposal.text) continue;
+        const author = msg.author;
+        const agentName = author.kind === 'agent' ? (live.agents.find((a) => a.id === author.agentId)?.name ?? msg.agentName) : undefined;
+        out.push({
+          threadId: th.id,
+          threadTitle: th.title,
+          messageId: msg.id,
+          ...(agentName ? { agentName } : {}),
+          createdAt: msg.createdAt,
+          proposal: part.proposal,
+        });
+      }
+    }
+    if (uncachedIds.length) {
+      // Query only uncached threads via messages_by_conversation → sqlite_autoindex_message_parts_1 (never scanning all message_parts).
+      const seenMessages = new Set<string>();
+      for (let i = 0; i < uncachedIds.length; i += 400) {
+        const chunk = uncachedIds.slice(i, i + 400);
+        const placeholders = chunk.map(() => '?').join(', ');
+        const rows = this.db
+          .prepare(
+            `SELECT m.conversation_id, m.id AS message_id, m.author_kind,
+                    COALESCE(a.name, m.agent_name) AS agent_name,
+                    m.created_at, m.status, p.data
+             FROM messages m
+             CROSS JOIN message_parts p ON p.message_id = m.id
+             LEFT JOIN conversation_agents a ON a.conversation_id = m.conversation_id AND a.agent_id = m.agent_id
+             WHERE m.conversation_id IN (${placeholders}) AND p.type = 'schedule'
+             ORDER BY m.created_at ASC, m.seq ASC, p.idx ASC`,
+          )
+          .all(...chunk) as {
+          conversation_id: string;
+          message_id: string;
+          author_kind: string;
+          agent_name: string | null;
+          created_at: number;
+          status: string;
+          data: string | null;
+        }[];
+        for (const r of rows) {
+          if (seenMessages.has(r.message_id)) continue;
+          seenMessages.add(r.message_id);
+          const th = byId.get(r.conversation_id);
+          if (!th || r.status === 'streaming') continue;
+          const d = parseJson<{ proposal?: unknown; status?: unknown }>(r.data, {});
+          if (d.status === 'created' || d.status === 'dismissed') continue;
+          const proposal = readProposal(d.proposal);
+          if (!proposal || !proposal.text) continue;
+          out.push({
+            threadId: th.id,
+            threadTitle: th.title,
+            messageId: r.message_id,
+            ...(r.author_kind === 'agent' && r.agent_name ? { agentName: r.agent_name } : {}),
+            createdAt: r.created_at,
+            proposal,
+          });
+        }
+      }
+    }
+    return out.sort((a, b) => a.createdAt - b.createdAt || a.threadId.localeCompare(b.threadId) || a.messageId.localeCompare(b.messageId));
   }
 
   /** The conversations' working directories (all of each), each once, the most recently used first. */

@@ -54,6 +54,8 @@ describe('the computer over the HTTP API', () => {
     available = true,
     appDependencies?: InstanceType<typeof AppDependencies>,
     kept?: { previous: () => { version: string } | undefined; rollback: () => Promise<string> },
+    // The computer beside Harness Relay (RELAY_COMPUTER): running, Compose's.
+    direct = false,
   ) => {
     const db = openDatabase(':memory:');
     const settings = new SettingsStore(db);
@@ -79,7 +81,12 @@ describe('the computer over the HTTP API', () => {
             aborted: false,
           } as SpawnResult;
         if (args[1] === 'image') return { code: 0, stdout: '{}', stderr: '', timedOut: false, aborted: false } as SpawnResult;
-        if (args.includes('info')) return { code: 1, stdout: '', stderr: 'not found', timedOut: false, aborted: false } as SpawnResult;
+        if (args.includes('info'))
+          return (
+            direct
+              ? { code: 0, stdout: '{"location":"direct","state":"running","status":"ready"}', stderr: '', timedOut: false, aborted: false }
+              : { code: 1, stdout: '', stderr: 'not found', timedOut: false, aborted: false }
+          ) as SpawnResult;
         if (args.includes('view'))
           return {
             code: 0,
@@ -113,6 +120,7 @@ describe('the computer over the HTTP API', () => {
       }),
       found: () => (available ? { bin: '/x/cua', version: '0.31.7', own: true } : undefined),
       ...kept,
+      ...(direct ? { direct: { ref: 'direct:computer:3211', address: 'computer:3211' } } : {}),
       dataDir: join(root, 'data'),
       imageRecord: join(root, 'image-' + Math.random().toString(36).slice(2) + '.json'),
       handovers,
@@ -195,6 +203,28 @@ describe('the computer over the HTTP API', () => {
     await expect.poll(async () => computer.view('c1').status).toBe('ready');
     expect((await post('/api/conversations/c1/computer/viewer', {})).status).toBe(502);
     await computer.shutdown();
+  });
+
+  it('refuses what the computer beside Harness Relay has none of: a desktop image to download, Cua’s viewer, a name to delete', async () => {
+    const { app, computer, headers, post, view, runs } = await setup(true, undefined, undefined, true);
+    const json = { ...headers, 'content-type': 'application/json', 'x-relay-lang': 'en' };
+    const image = await post('/api/computer/image', {}, json);
+    expect(image.status).toBe(409);
+    expect(await image.json()).toMatchObject({ error: expect.stringMatching(/Docker Compose pulls/) });
+    expect((await app.request('/api/computer/image', { method: 'DELETE', headers: json })).status).toBe(409);
+    expect((await post('/api/conversations/c1/computer', { action: 'start' })).status).toBe(200);
+    await expect.poll(async () => (await view()).status).toBe('ready');
+    expect(await view()).toMatchObject({ direct: 'computer:3211' });
+    expect((await post('/api/conversations/c1/computer/viewer', {}, json)).status).toBe(409);
+    expect(await (await app.request('/api/computer', { headers })).json()).toMatchObject({
+      direct: { address: 'computer:3211', status: 'ready' },
+      computers: [],
+    });
+    expect((await app.request('/api/computers/direct', { method: 'DELETE', headers: json })).status).toBe(404);
+    // Only asked whether it answers: nothing made, pulled, listed, suspended or deleted.
+    expect(runs).toEqual([['--json', 'sb', 'info', 'direct:computer:3211']]);
+    await computer.shutdown();
+    expect(runs).toHaveLength(1);
   });
 
   it('deletes the computer, and gives Settings this data folder’s computers with their chats', async () => {

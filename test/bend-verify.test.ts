@@ -51,6 +51,7 @@ import { checkRandomScans } from './scanTrees';
 import { attemptsOf } from './turnAttempts';
 import { messageTarget, splitTask } from '../src/shared/task';
 import { applyTaskOps, wakesInARow } from '../src/server/taskGroups';
+import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import { adjustmentTarget } from '../src/server/projectAdjustments';
@@ -293,6 +294,65 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const made = store.taskThreads(group).find((th) => th.title === 'Receipt test');
         expect(Boolean(made)).toBe(projects.applies_adjustment!(true, true, targetsCurrent));
         if (made) expect(made.dependsOn).toEqual([payment.id]);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks group-to-project start mode normalization against Bend effective_project_start', async () => {
+    const projects = await load('projects');
+    const modes = [
+      ['review', 'StartReview'],
+      ['auto', 'StartAuto'],
+      ['manual', 'StartManual'],
+    ] as const;
+    const toTs = (v: unknown) =>
+      (v as { $?: string })?.$ === 'StartReview' ? 'review' : (v as { $?: string })?.$ === 'StartAuto' ? 'auto' : 'manual';
+    for (const hasExistingChats of [false, true]) {
+      for (const [mode, tag] of modes) {
+        const expected = toTs(projects.effective_project_start!({ $: tag }, hasExistingChats));
+        expect(normalizeProjectStart(mode, hasExistingChats)).toBe(expected);
+        if (hasExistingChats) {
+          expect(projectStartOptions(true)).not.toContain('auto');
+          expect(normalizeProjectStart(mode, true)).not.toBe('auto');
+        }
+      }
+    }
+    // Cross-check server-side Orchestrator.planProject() against Bend effective_project_start.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      vi.spyOn(orchestrator.drafts, 'project').mockImplementation(() => new Promise(() => {}));
+      for (const hasExistingChats of [false, true]) {
+        for (const [mode, tag] of [
+          ['review', 'StartReview'],
+          ['auto', 'StartAuto'],
+        ] as const) {
+          const group = `start-${hasExistingChats}-${mode}`;
+          store.createGroup({ id: group, name: group });
+          store.setTaskGroup(group, true, 'Plan work', 1);
+          if (hasExistingChats) {
+            const convId = `chat-${group}`;
+            store.create({
+              id: convId,
+              title: 'Existing',
+              createdAt: 1,
+              updatedAt: 1,
+              agents: [],
+              messages: [],
+              agentState: {},
+              worktrees: {},
+              settings: { mode: 'relay', autoTeam: true, rounds: 1, maxHops: 5, permission: 'read-only', cwd: outDir },
+            });
+            store.moveToGroup(convId, group);
+          }
+          orchestrator.planProject(group, mode);
+          const expected = toTs(projects.effective_project_start!({ $: tag }, hasExistingChats));
+          expect(store.taskPlan(group)?.mode).toBe(expected);
+          orchestrator.dropProjectPlan(group);
+        }
       }
     } finally {
       db.close();

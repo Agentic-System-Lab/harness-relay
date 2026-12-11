@@ -246,6 +246,25 @@ def Laws.proposed_non_empty_adjustment_surfaces():
 def Laws.non_proposed_adjustment_never_surfaces(has_items, is_retry):
   {==}
 
+def Laws.group_with_chats_never_auto_starts():
+  {==}
+
+def Laws.empty_group_keeps_start_mode(mode):
+  match mode:
+    case Proj.StartReview{}:
+      {==}
+    case Proj.StartAuto{}:
+      {==}
+    case Proj.StartManual{}:
+      {==}
+
+def Laws.manual_start_stays_manual(has_chats):
+  match has_chats:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
 def Laws.stale_plan_version_is_never_edited(proposed, reserved):
   {==}
 

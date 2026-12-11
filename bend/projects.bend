@@ -119,6 +119,22 @@ def surfaces_adjustment(state: AdjustmentState, has_items: Bool, is_retry: Bool)
     case _ _ _:
       False{}
 
+# Project start mode when creating a new project or converting a sidebar group into a project
+# (`normalizeProjectStart()` in src/web/taskGroups.ts). Converting a group that already holds
+# conversations NEVER auto-starts or auto-mutates tasks without user review: `StartAuto` falls
+# back to `StartReview`, while `StartReview` and `StartManual` stay as chosen.
+type ProjectStartMode is Data:
+  StartReview{}
+  StartAuto{}
+  StartManual{}
+
+def effective_project_start(chosen: ProjectStartMode, has_existing_chats: Bool) -> ProjectStartMode:
+  match chosen has_existing_chats:
+    case StartAuto{} True{}:
+      StartReview{}
+    case mode _:
+      mode
+
 # The user changes a chat of the lead member's plan by hand only on the version the
 # page shows, while the plan is proposed and none of its chats is reserved (a start
 # under way or one to retry has made them): never a newer plan, never chats that exist.

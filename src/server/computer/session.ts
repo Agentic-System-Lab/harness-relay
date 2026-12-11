@@ -42,6 +42,7 @@ import { cuaFailure, cuaLogLine, DESKTOP_IMAGE, desktopImage, lastJson, PULL_LOG
 import type { InstallGuard } from '../appDependencies';
 import { CUA_VERSION, cuaOutdated, type findCua } from './install';
 import type { McpToolResult } from './mcp';
+import { ComputerTokenError } from './direct';
 import { cuaViewerTicket, ViewerProxy, type CuaViewerTicket } from './viewer';
 
 /*
@@ -81,6 +82,12 @@ export interface ComputerDeps {
   startMcp: (ref: string, onExit: (why: string) => void) => Promise<ComputerMcp>;
   /** The data folder, which names this server's computers apart from another's on the same Cua home. */
   dataDir: string;
+  /**
+   * The computer beside Harness Relay (`RELAY_COMPUTER`, `direct.ts`): every chat's, never made, suspended or
+   * deleted here, only connected to (`cua` with its token); its address (`host:port`) and the sandbox `cua`
+   * drives (`direct:<host>:<port>`). Undefined: a computer per working directory, made here.
+   */
+  direct?: { ref: string; address: string };
   /** The hand-overs of this server (the browser's), whose routes answer `computer_hand_over` too. */
   handovers: Handovers;
   /** A conversation's working directory, which names its computer (the chats in one folder share it). */
@@ -119,6 +126,9 @@ export interface ComputerDeps {
   shotsDir?: (convId: string) => string;
   now?: () => number;
 }
+
+/** The key and name of the computer beside Harness Relay (`ComputerDeps.direct`): every chat's. */
+const DIRECT_KEY = 'direct';
 
 /** What `cua mcp` is let do: the computer tools (Harness Relay offers the agents only its own, `tools.ts`). */
 export const COMPUTER_MCP_PERMISSIONS = 'computer:all';
@@ -236,9 +246,11 @@ class Computer {
     readonly key: string,
     readonly name: string,
     readonly folder?: string,
+    /** The computer beside Harness Relay's sandbox (`direct:<host>:<port>`), instead of one of this machine's. */
+    private readonly directRef?: string,
   ) {}
   get ref() {
-    return 'local:' + this.name;
+    return this.directRef ?? 'local:' + this.name;
   }
 }
 
@@ -256,8 +268,9 @@ export class ComputerService {
     this.idleTimer.unref?.();
   }
 
-  /** A conversation's computer's key and folder: its working directory's. */
+  /** A conversation's computer's key and folder: its working directory's; every chat's, beside Harness Relay. */
   private keyOf(convId: string): { key: string; folder?: string } {
+    if (this.deps.direct) return { key: DIRECT_KEY };
     const folder = this.deps.folderOf?.(convId);
     if (!folder) return { key: 'conversation:' + convId };
     const key = folderKey(folder);
@@ -268,7 +281,8 @@ export class ComputerService {
     const { key, folder } = this.keyOf(convId);
     let c = this.computers.get(key);
     if (!c) {
-      c = new Computer(key, computerName(this.deps.dataDir, key), folder);
+      const direct = this.deps.direct;
+      c = direct ? new Computer(key, DIRECT_KEY, undefined, direct.ref) : new Computer(key, computerName(this.deps.dataDir, key), folder);
       this.computers.set(key, c);
     }
     return c;
@@ -308,6 +322,7 @@ export class ComputerService {
         : {}),
       available: this.deps.available(),
       ...(folder ? { folder } : {}),
+      ...(this.deps.direct ? { direct: this.deps.direct.address } : {}),
       ...(c?.status === 'starting' && c.waitingForImage && this.imageJob?.state === 'running'
         ? { image: this.imageJob.view().progress ?? { done: 0 } }
         : {}),
@@ -425,7 +440,12 @@ export class ComputerService {
       c.mcp = undefined;
       const info = await this.deps.run(['--json', 'sb', 'info', c.ref], { signal, timeoutMs: 60_000 });
       const state = info.code === 0 ? sandboxState(lastJson(info.stdout)) : undefined;
-      if (state === 'suspended') await this.cua(['sb', 'resume', c.ref], () => t().computer.stepResume, signal);
+      const direct = this.deps.direct;
+      // The computer beside Harness Relay is never made, woken or restarted here: Compose keeps it running.
+      if (direct) {
+        if (state !== 'running')
+          throw new ComputerError(() => t().computer.direct.unreachable(direct.address, cuaFailure(info, t().computer.direct.step)));
+      } else if (state === 'suspended') await this.cua(['sb', 'resume', c.ref], () => t().computer.stepResume, signal);
       else if (state === 'stopped') await this.cua(['sb', 'restart', c.ref], () => t().computer.stepRestart, signal);
       else if (!state) {
         this.note(c, () => t().computer.making, 'relay');
@@ -460,7 +480,12 @@ export class ComputerService {
       if (c.watchers.size) this.scheduleFrame(c, 0);
     } catch (err) {
       c.status = 'failed';
-      c.error = err instanceof ComputerError ? err.render : () => (err as Error).message;
+      c.error =
+        err instanceof ComputerError
+          ? err.render
+          : err instanceof ComputerTokenError
+            ? () => t().computer.direct.token(err.message)
+            : () => (err as Error).message;
       this.changed(c);
       throw err;
     }
@@ -883,6 +908,8 @@ export class ComputerService {
    */
   async viewerLink(convId: string): Promise<{ url: string; viewOnly: boolean }> {
     if (this.stopping) throw new HttpError(503, t().shuttingDown);
+    // Its viewer is on the computer's own address, which no browser outside Harness Relay's network reaches.
+    if (this.deps.direct) throw new HttpError(409, t().computer.direct.noViewer);
     if (this.removal?.state === 'running') throw new HttpError(409, t().computer.removal.busy);
     if (this.updating) throw new HttpError(409, this.swapBusy());
     const c = this.find(convId);
@@ -943,10 +970,12 @@ export class ComputerService {
    */
   async settingsView(check: boolean, conversations: () => { id: string; title: string; cwd: string }[]): Promise<ComputerSettingsView> {
     const found = this.deps.found?.();
+    const direct = this.deps.direct;
     if (check && found && !found.tooOld && !this.updating)
-      this.runtime = await this.doctor().catch((err: Error) => ({ ready: false, detail: err.message }));
+      this.runtime = await (direct ? this.reach(direct) : this.doctor()).catch((err: Error) => ({ ready: false, detail: err.message }));
     let computers: ComputerSettingsView['computers'] = [];
-    if (found && !found.tooOld) {
+    // Beside Harness Relay: no computer of this machine's to list, and no image to download for one.
+    if (found && !found.tooOld && !direct) {
       const folders = new Map<string, { folder: string; chats: string[] }>();
       for (const conv of conversations()) {
         const key = folderKey(conv.cwd);
@@ -982,7 +1011,8 @@ export class ComputerService {
       installs: CUA_VERSION,
       ...(previous ? { previous: previous.version } : {}),
       ...(this.updating ? { updating: true } : {}),
-      ...(found && !found.tooOld ? { image: this.imageView() } : {}),
+      ...(found && !found.tooOld && !direct ? { image: this.imageView() } : {}),
+      ...(direct ? { direct: { address: direct.address, status: this.computers.get(DIRECT_KEY)?.status ?? 'off' } } : {}),
       ...(this.runtime ? { runtime: this.runtime } : {}),
       ...(this.removal ? { removal: this.removal.view() } : {}),
       ...(this.rollbackJob ? { rollback: this.rollbackJob.view() } : {}),
@@ -1065,6 +1095,9 @@ export class ComputerService {
     this.updating = true;
     const rollback = this.rollingBack();
     const words = () => (rollback ? t().computer.rollback : t().computer.update);
+    // The computer beside Harness Relay keeps running: only Harness Relay's connection to it ends.
+    const direct = this.deps.direct;
+    const note = () => (!direct ? words().note : rollback ? t().computer.direct.rollbackNote : t().computer.direct.updateNote);
     this.imageStopped = this.imageJob?.state === 'running';
     this.imageJob?.abort.abort();
     const starting = [...this.computers.values()].filter((c) => c.starting);
@@ -1076,21 +1109,21 @@ export class ComputerService {
       if (c.status === 'failed') {
         c.status = 'off';
         c.error = undefined;
-        this.note(c, () => words().note, 'relay');
+        this.note(c, note, 'relay');
       }
     }
     for (const c of this.computers.values()) {
       c.viewer?.close();
       c.viewer = undefined;
       if (c.status !== 'ready') continue;
-      job.append(words().off(c.folder ?? c.name) + '\n');
+      job.append((direct ? t().computer.direct.off(direct.address) : words().off(c.folder ?? c.name)) + '\n');
       // A hand-over ends with it (there is no computer to take over), and control goes back to the agents.
       if (c.handover) c.handover.ticket.wake(c.handover.ticket.status === 'pending' ? { action: 'gone' } : { action: 'done' });
       if (c.control === 'user') {
         c.control = 'agents';
         c.userAt = ++c.seq;
       }
-      this.note(c, () => words().note, 'relay');
+      this.note(c, note, 'relay');
       await this.suspend(c);
     }
     // This data folder's computers Cua still lists running (one a server stopped without suspending it, which
@@ -1243,7 +1276,7 @@ export class ComputerService {
    */
   imageState(): ComputerSettingsView['image'] {
     const found = this.deps.found?.();
-    return found && !found.tooOld ? this.imageView() : undefined;
+    return found && !found.tooOld && !this.deps.direct ? this.imageView() : undefined;
   }
 
   /** The desktop image in the `cua` found's catalog (`cua --json images info linux`); its words when it has none. */
@@ -1293,6 +1326,11 @@ export class ComputerService {
     else if ((state === 'here' || computers) && !this.imageDownloaded()) this.recordImage();
   }
 
+  /** Settings' asks about the desktop image, refused for the computer beside Harness Relay, whose image Compose pulls. */
+  refuseDirectImage(): void {
+    if (this.deps.direct) throw new HttpError(409, t().computer.direct.noImage);
+  }
+
   /** Stops Settings' download of the desktop image (its Cancel): it ends `cancelled`, and can be started again. */
   cancelImage(): void {
     if (this.imageJob?.state === 'running') this.imageJob.abort.abort();
@@ -1305,6 +1343,8 @@ export class ComputerService {
    * it (`PullProgress`). One at a time, never while Cua is being removed; stopped at shutdown.
    */
   startImage(): void {
+    // The computer beside Harness Relay comes from its own image, which Compose pulls: nothing to download here.
+    if (this.deps.direct) return;
     if (this.imageJob?.state === 'running') return;
     if (this.stopping) throw new HttpError(503, t().shuttingDown);
     if (this.removal?.state === 'running') throw new HttpError(409, t().computer.image.removing);
@@ -1402,7 +1442,17 @@ export class ComputerService {
         c.viewer = undefined;
         if (c.frameTimer) clearTimeout(c.frameTimer);
       }
-      if (this.deps.available()) {
+      if (this.deps.direct) {
+        // Nothing of Cua's on this machine but its program: the computer beside Harness Relay is Compose's.
+        for (const c of this.computers.values()) {
+          c.status = 'off';
+          c.recent = [];
+          c.frame = undefined;
+          c.frameHash = '';
+          this.changed(c);
+        }
+        this.computers.clear();
+      } else if (this.deps.available()) {
         const ours = await this.list();
         for (const x of ours) await step(r.computer(x.name), ['sb', 'rm', 'local:' + x.name, '--force'], 180_000);
         for (const c of this.computers.values()) {
@@ -1459,6 +1509,19 @@ export class ComputerService {
     }
   }
 
+  /** Whether the computer beside Harness Relay answers (Settings' check): `cua sb info` with its token. */
+  private async reach(direct: NonNullable<ComputerDeps['direct']>): Promise<{ ready: boolean; detail: string }> {
+    let r: Awaited<ReturnType<CuaRunner>>;
+    try {
+      r = await this.deps.run(['--json', 'sb', 'info', direct.ref], { timeoutMs: 60_000 });
+    } catch (err) {
+      if (err instanceof ComputerTokenError) return { ready: false, detail: t().computer.direct.token(err.message) };
+      throw err;
+    }
+    if (r.code === 0 && sandboxState(lastJson(r.stdout)) === 'running') return { ready: true, detail: direct.address };
+    return { ready: false, detail: t().computer.direct.unreachable(direct.address, cuaFailure(r, t().computer.direct.step)) };
+  }
+
   private async doctor(): Promise<{ ready: boolean; detail: string }> {
     const r = await this.deps.run(['--json', 'runtime', 'doctor'], { timeoutMs: 120_000 });
     const summary = runtimeSummary(lastJson(r.stdout), this.deps.runtime?.());
@@ -1485,7 +1548,8 @@ export class ComputerService {
         this.changed(c);
         c.mcp?.close();
         c.mcp = undefined;
-        const suspending = this.cua(['sb', 'suspend', c.ref], () => t().computer.stepSuspend);
+        // The computer beside Harness Relay keeps running (Compose's): only Harness Relay's connection to it ends.
+        const suspending = this.deps.direct ? Promise.resolve() : this.cua(['sb', 'suspend', c.ref], () => t().computer.stepSuspend);
         c.suspending = suspending.catch(() => undefined);
         try {
           await suspending;
@@ -1559,7 +1623,7 @@ export class ComputerService {
 
   /** Harness Relay's computers on this Cua home that belong to this data folder: their names and states. */
   async list(): Promise<{ name: string; state: 'running' | 'suspended' | 'stopped' }[]> {
-    if (!this.deps.available()) return [];
+    if (!this.deps.available() || this.deps.direct) return [];
     const r = await this.deps.run(['--json', 'sb', 'ls', '--local', '--no-size'], { timeoutMs: 60_000 });
     if (r.code !== 0) throw new Error(cuaFailure(r, t().computer.stepList));
     const prefix = this.prefix();
@@ -1587,7 +1651,7 @@ export class ComputerService {
       c.viewer = undefined;
     }
     await Promise.allSettled([
-      ...on.map((c) => this.deps.run(['sb', 'suspend', c.ref], { timeoutMs: 30_000 })),
+      ...(this.deps.direct ? [] : on.map((c) => this.deps.run(['sb', 'suspend', c.ref], { timeoutMs: 30_000 }))),
       this.imageJob?.ended,
       this.rollbackJob?.ended,
     ]);

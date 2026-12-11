@@ -1,0 +1,35 @@
+# What `docker build` (Dockerfile, compose.yaml) leaves out of its context: what is made or installed
+# here, what is yours, and what the image never uses. The image installs its own packages and builds
+# its own UI.
+**/node_modules
+dist/
+data/
+workspace/
+.env
+compose.override.yaml
+.git
+.claude/
+.codex/
+.grok/
+.agy/
+desktop/
+test/
+e2e/
+docs/
+design/
+bend/
+mirror/
+share-link/
+test-results/
+playwright-report/
+playwright-report-live/
+coverage/
+*.log
+.DS_Store
+.wrangler/
+# The website, but for what the UI build reads (scripts/oauth-guides.ts): the two OAuth setup guides
+# and their pictures.
+site/
+!site/docs/tools/index.html
+!site/zh-TW/docs/tools/index.html
+!site/assets/media/docs/

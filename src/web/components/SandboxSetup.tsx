@@ -18,7 +18,9 @@ function NeedItem({ need }: { need: SandboxNeedView }) {
     need.kind === 'packages'
       ? s.needs.packages(need.items.join(s.sep))
       : need.kind === 'apparmor'
-        ? s.needs.apparmor(need.items[0] ?? '')
+        ? need.items.length > 1
+          ? s.needs.apparmorOff(need.items[0] ?? '', need.items.slice(1).join(s.sep))
+          : s.needs.apparmor(need.items[0] ?? '')
         : s.needs.node(need.items[0] ?? '');
   return (
     <li>

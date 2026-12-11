@@ -97,6 +97,23 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
+      # Windows Defender's real-time scanner inspects newly built unsigned Node SEA fake CLIs, the
+      # bundled server, tsx/esbuild reads and each test's temporary SQLite files, which can stall
+      # freshly spawned Node servers past their startup timeout on a busy Windows runner.
+      - name: Exclude test folders from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:TEMP,
+            $env:RUNNER_TEMP,
+            (Split-Path (Get-Command node).Source)
+          ) | Where-Object { $_ } | Select-Object -Unique
+          foreach ($p in $paths) {
+            try { Add-MpPreference -ExclusionPath $p } catch { Write-Warning "Could not exclude ${p}: $_" }
+          }
+
       - name: Install
         run: npm ci
 

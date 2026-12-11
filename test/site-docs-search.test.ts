@@ -252,7 +252,8 @@ describe('a docs page as Markdown', () => {
       for (const section of indexPage(html).sections) {
         if (section.heading) expect(markdown, `${page.file} #${section.id}`).toContain(`## ${section.heading}`);
       }
-      expect(markdown, page.file).not.toMatch(/<[a-z]/i);
+      // No tag left, outside the code blocks (a heredoc's `<<EOF` is a command's).
+      expect(markdown.replace(/^```[^\n]*\n[\s\S]*?^```$/gm, ''), page.file).not.toMatch(/<[a-z]/i);
       expect(markdown, page.file).not.toContain('Copy page');
       expect(markdown, page.file).not.toContain('Search the docs');
       expect(markdown, page.file).not.toContain('複製本頁');
@@ -281,6 +282,28 @@ describe('a docs page as Markdown', () => {
     const install = pageToMarkdown(read('site/docs/install/index.html'), 'https://harnessrelay.app/docs/install/');
     expect(install).toContain('**System Settings → Privacy & Security**');
     expect(install).not.toContain('&amp;');
+  });
+
+  it('copies commands as a fenced block, their lines kept, without the prompts or the copy button', () => {
+    const html = `<header class="doc-head"><h1>Fixture</h1></header><div class="doc-body"><section id="s" aria-labelledby="s-title">
+      <h2 id="s-title">Run</h2><div class="cmd">
+        <pre id="c"><span class="prompt">$ </span>echo "A=\`x\`" &gt; .env
+<span class="prompt">$ </span>docker compose up -d</pre>
+        <button class="copy" type="button" data-copy="c" aria-label="Copy commands"><svg><use href="#i-copy" /></svg></button>
+      </div><pre>plain  text</pre></section></div>`;
+    expect(pageToMarkdown(html, '')).toBe(
+      '# Fixture\n\n## Run\n\n```bash\necho "A=`x`" > .env\ndocker compose up -d\n```\n\n```\nplain  text\n```\n',
+    );
+
+    const install = pageToMarkdown(read('site/docs/install/index.html'), 'https://harnessrelay.app/docs/install/');
+    expect(install).toContain(
+      '```bash\ngit clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay\ncd harness-relay\n',
+    );
+    expect(install).toContain(
+      'cat > .env <<EOF\nRELAY_UID=$(id -u)\nRELAY_GID=$(id -g)\nRELAY_BASE=agenticsystemlab/harness-relay:offline\n',
+    );
+    expect(install).not.toContain('$ git');
+    expect(install).not.toContain('Copy commands');
   });
 
   it('leaves out the previous and next links', () => {

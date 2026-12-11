@@ -14,7 +14,7 @@ import {
   startChat,
   confirmTeam,
 } from '../support/app';
-import { chatWith, CLIS, eachCli, faked, member, OPEN, SIGNED_IN, withClis, withEveryCli } from '../support/clis';
+import { belowFull, chatWith, CLIS, eachCli, faked, member, OPEN, SIGNED_IN, withClis, withEveryCli } from '../support/clis';
 import { notInstalledBut } from '../support/fake-cli';
 import { APPS_ITEMS, LIBRARY_ITEMS, itemHref, itemId, itemTab, type SettingsItem } from '../../src/web/route';
 
@@ -181,25 +181,38 @@ test.describe('assistant setup on a fresh installation', () => {
 });
 
 test.describe('first ready member becomes lead automatically', () => {
-  test.use({ openBackend: false, missingClis: PROVIDERS.filter((p) => p !== 'opencode') });
+  // OpenCode, then Goose: the first ready, unless its runs below full access are refused here.
+  test.use({ openBackend: false, missingClis: PROVIDERS.filter((p) => p !== 'opencode' && p !== 'goose') });
 
-  test('hides Lead member while none are ready, then reveals it with the first ready member selected', async ({ page, relay }) => {
+  test('hides Lead member while none are ready, then reveals it with the first ready member that runs below full access here selected', async ({
+    page,
+    relay,
+  }) => {
     await page.goto(`${relay.base}/#/settings`);
     await expect(page.locator('#settings-overview').getByRole('status')).toHaveText('No members yet.');
     await expect(page.locator('#settings-lead')).toHaveCount(0);
 
-    // Connect a model backend so OpenCode becomes the first ready member.
+    // Connect a model backend so OpenCode and Goose become ready members.
     const backends = page.locator('#settings-backends');
     await backends.locator('.backend-keys > summary').click();
     await backends.getByLabel('OpenAI API keys').fill('sk-test-lead-first-member');
     await backends.locator('.backend-keys').getByRole('button', { name: 'Save', exact: true }).first().click();
 
-    // Lead member card appears automatically with OpenCode already selected and no warning.
+    // Lead member card appears automatically. The lead member's runs are all read-only, so it is never
+    // one whose runs below full access are refused here: OpenCode on Linux, an open agent on Windows or
+    // without Harness Relay's own sandbox.
     const lead = page.locator('#settings-lead');
     await expect(lead).toBeVisible();
-    await expect(lead.getByRole('radio', { name: 'OpenCode', exact: true })).toBeChecked();
-    await expect(lead.locator('.warn-line')).toHaveCount(0);
-    expect((await relay.api<{ lead: { provider: string } }>('/api/settings')).lead.provider).toBe('opencode');
+    const adopted = (['opencode', 'goose'] as const).find((p) => belowFull(p));
+    if (adopted) {
+      await expect(lead.getByRole('radio', { name: adopted === 'opencode' ? 'OpenCode' : 'Goose', exact: true })).toBeChecked();
+      await expect(lead.locator('.warn-line')).toHaveCount(0);
+    } else {
+      // None adopted: the lead member stays the default, Claude Code, which is not installed here, and the card says so.
+      await expect(lead.getByRole('radio', { name: 'Claude Code', exact: true })).toBeChecked();
+      await expect(lead.locator('.warn-line')).toBeVisible();
+    }
+    expect((await relay.api<{ lead: { provider: string } }>('/api/settings')).lead.provider).toBe(adopted ?? 'claude');
   });
 });
 

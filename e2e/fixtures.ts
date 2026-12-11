@@ -79,7 +79,8 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         await relay.stop();
       }
     },
-    { timeout: 120_000 },
+    // On Windows a transient OS/antivirus pause can stall a freshly spawned server; `startRelay()` retries once on startup timeout.
+    { timeout: process.platform === 'win32' ? 180_000 : 120_000 },
   ],
 
   page: async ({ page, relay, lang, signIn, tour, sandboxAsk, envNotice }, use) => {
