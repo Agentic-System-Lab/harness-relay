@@ -111,6 +111,8 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.github/workflows/release.yml',
     '.github/workflows/cli-versions.yml',
     '.github/workflows/contributors.yml',
+    '.github/workflows/security-watch.yml',
+    '.github/dependabot.yml',
   ],
   // The packaged app is the server and the UI (src/), the app itself (desktop/), the installers'
   // names (site/assets/downloads.js), the LICENSE it ships, the scripts it imports (release.ts,
@@ -166,6 +168,10 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.github/workflows/release.yml',
     '.github/workflows/cli-versions.yml',
     '.github/workflows/contributors.yml',
+    // The security watch, and Dependabot's settings.
+    'scripts/security-watch.ts',
+    '.github/workflows/security-watch.yml',
+    '.github/dependabot.yml',
   ],
   // The end-to-end tests are the server and the UI (src/), the specs and the fake CLIs (e2e/), the
   // website's viewer of shared conversations, which they open shares on (site/share/,
@@ -214,6 +220,8 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.github/workflows/release.yml',
     '.github/workflows/cli-versions.yml',
     '.github/workflows/contributors.yml',
+    '.github/workflows/security-watch.yml',
+    '.github/dependabot.yml',
   ],
 };
 

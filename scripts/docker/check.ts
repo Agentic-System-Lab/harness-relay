@@ -1,27 +1,28 @@
 /**
  * Harness Relay's Docker image, built and run as people run it (compose.yaml, docs/docker.md), and
  * checked: it starts healthy, prints a sign-in link that opens as printed, signs a browser in, refuses
- * a request addressed to another name, runs as its own user (not root) without write access to
- * Harness Relay itself, writes the workspace as the owner of the folder mounted there, keeps the sign-in
- * across a restart (the volumes), stops within its grace period, says why when it cannot write its data
+ * a request addressed to another name, runs as its own user (not root) without write access to Harness
+ * Relay itself, writes the workspace as the owner of the folder mounted there, keeps the sign-in across
+ * a restart (the volumes), stops within its grace period, says why when it cannot write its data
  * folder, and, unless --no-sandbox, passes Harness Relay's own sandbox check inside the container
- * (scripts/sandbox-check.ts: what bubblewrap needs, from compose.yaml's options). Built with the browser
- * tools' Chromium (RELAY_PACKAGES=chromium, as it builds the image, or as RELAY_PACKAGES names it with
- * --no-build, or as the image has it), it checks that Chromium too: the version
- * scripts/docker/browser.ts installs, on the PATH, and the browser tools' own code opening a page with it, following a link, taking a screenshot and,
- * unless --no-sandbox, opening a page of the internet. The Docker workflow (.github/workflows/docker.yml)
- * runs it.
+ * (scripts/sandbox-check.ts: what bubblewrap needs, from compose.yaml's options). Built with the
+ * browser tools' Chromium (RELAY_PACKAGES=chromium, as it builds the image, or as RELAY_PACKAGES names
+ * it with --no-build, or as the image has it), it checks that Chromium too: the version
+ * scripts/docker/browser.ts installs, on the PATH, and the browser tools' own code opening a page with
+ * it, following a link, taking a screenshot and, unless --no-sandbox, opening a page of the internet.
+ * The Docker workflow (.github/workflows/docker.yml) runs it.
  *
  * With --offline, the image that comes with the agent CLIs (RELAY_CLIS=all; docs/docker.md, "Without
  * internet"), built as people build it there: on Harness Relay's image as Docker Hub has it (the
  * Dockerfile's `relay` stage, built first as scripts/docker/publish.ts builds it for Docker Hub, with
- * Node's own ids), named as RELAY_BASE, with every CLI and the given ids added by the last stage. Run as
- * a machine without internet runs it: on a network of its own that reaches nothing
- * else (`internal`), with a model server beside it on that network (the scripted model of
- * scripts/cli-check/model.ts, in a container of the same image), and its port reached through a door
- * of its own (socat, in another). It checks, besides the above, that the container reaches nothing on
- * the internet, that it comes with the CLIs, that it adopts an open agent as the lead member, which answers there read-only, and that each
- * of them answers a turn on the model server, as a member of a chat of its own. The sandbox check needs the internet, so it is left out.
+ * Node's own ids), named as RELAY_BASE, with every CLI and the given ids added by the last stage. Run
+ * as a machine without internet runs it: on a network of its own that reaches nothing else
+ * (`internal`), with a model server beside it on that network (the scripted model of
+ * scripts/cli-check/model.ts, in a container of the same image), and its port reached through a door of
+ * its own (socat, in another). It checks, besides the above, that the container reaches nothing on the
+ * internet, that it comes with the CLIs, that it adopts an open agent as the lead member, which answers
+ * there read-only, and that each of them answers a turn on the model server, as a member of a chat of
+ * its own. The sandbox check needs the internet, so it is left out.
  *
  * Usage (Docker Engine with Compose v2.24.4 or later; Linux, or Docker Desktop):
  *   node scripts/docker/check.ts [--no-build] [--no-sandbox] [--offline] [--keep]

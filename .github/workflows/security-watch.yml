@@ -1,0 +1,88 @@
+name: Security watch
+
+# Every day, whether what Harness Relay ships has a known security fix it does not have yet
+# (scripts/security-watch.ts): the Node.js releases it pins (the Windows app's server in WSL2, the one
+# Settings installs CLIs with, the published Docker image's) against nodejs.org's security releases and
+# their lines' end of life, the desktop app's Electron against the three majors Electron supports, and
+# the published Docker images (latest and offline) scanned with Trivy for vulnerabilities that have a
+# fixed version. One issue for each thing to do (label security-watch): opened once, updated when it
+# changes, closed once a run no longer finds it. A check that could not run fails the run. Electron's
+# newer versions come as Dependabot's pull requests (.github/dependabot.yml).
+# A pull request that changes the watch runs it, reads the issues and changes none.
+on:
+  schedule:
+    # 08:41 in Taiwan.
+    - cron: '41 0 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/security-watch.ts'
+      # What it reads issues and versions with.
+      - 'scripts/cli-check/issues.ts'
+      - 'scripts/cli-check/versions.ts'
+      - '.github/workflows/security-watch.yml'
+
+# Each job asks for what it needs; none by default.
+permissions: {}
+
+# One run at a time, so that two never open the same issue; a pull request's newer push replaces its run.
+concurrency:
+  group: security-watch-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  watch:
+    name: Security watch
+    # Not in a fork: its issues are not the project's. Not for a pull request: the next job.
+    if: github.repository == 'Agentic-System-Lab/harness-relay' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # Its token, which can write issues, is not left in .git/config for what npm ci runs.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # Trivy scans the images from the registry, pulling nothing; the scanned latest is run once by its digest to read
+      # its Node.js, then removed. gh keeps the issues.
+      - name: Watch and keep the issues
+        run: npx tsx scripts/security-watch.ts --issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  try:
+    name: Security watch (dry run)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Watch, and say what it would do with the issues
+        run: npx tsx scripts/security-watch.ts --issues --dry-run
+        env:
+          GH_TOKEN: ${{ github.token }}

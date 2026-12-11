@@ -359,6 +359,7 @@ services:
 - **容器設定的代價**：seccomp 和 AppArmor 設為 unconfined 後，容器裡的程式可以呼叫所有系統呼叫、建立 user namespace；這是 bubblewrap 需要的，但也讓 agent 的指令能碰到比 Docker 預設更多的 kernel 功能。容器不會拿到 Docker 預設以外的 capability，沒有 `privileged`，也沒有 Docker socket（agent 拿到它就等於拿到整台機器）。請在專門用來做這件事的機器上執行，不要用存著別人資料的機器。
 - **完全存取**：有完全存取的 agent 能做容器使用者能做的任何事：讀寫你的 workspace、home volume 裡各 CLI 的登入、data volume 裡的資料庫和 `secrets.key`（因此也包括你存的 API key），以及連上網路。權限低於完全存取時，沙箱不讓 agent 碰資料資料夾和資料庫（[agent 不能讀寫的地方](sandboxing.zh-TW.md#agent-不能讀寫的地方)）。
 - **你的資料**：data volume 裡有資料庫和替它的密鑰加密的金鑰；home volume 裡有各 CLI 的登入。任何能在那台機器上使用 Docker 的人（`docker` 群組等同 root）都讀得到兩者。
+- **已知漏洞**：每個正式版都會用套件的最新版本重新建置映像檔。專案每天掃描發布的映像檔，為可修正的漏洞維護 issue，每個來源一個（[開發者指南](developer-guide.zh-TW.md#持續整合ci)的安全性監看）；`docker compose pull`（或 `--build --pull`）會拿到較新正式版的映像檔。
 - **旁邊的電腦**（[電腦工具](#電腦工具)）：它自己的容器，用 Docker 的預設選項加上 `no-new-privileges`，不 publish 連接埠，沒有 Docker socket；Harness Relay 只用它的權杖連到它，而權杖是一個檔案，權限低於完全存取時沙箱不讓 agent 讀，只讀進 Cua 自己程序的環境變數（[沙箱](sandboxing.zh-TW.md#對話的電腦)說明這還留下什麼）。
 
 ## 有哪些不同
