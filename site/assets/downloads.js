@@ -110,7 +110,7 @@ export function isInstallerUrl(url) {
  * this module, downloads its updates from there first too (`mirrorCopyUrl`). Empty: no mirror, and the
  * buttons point at GitHub. An https origin, with no path (docs/developer-guide.md, "Releasing").
  */
-export const MIRROR = 'https://harness-relay-downloads.chihyu-jimmy-yeh.workers.dev';
+export const MIRROR = 'https://downloads.harnessrelay.app';
 
 /** Whether `mirror` is a mirror's address: an https origin as written, no user name, port or path. */
 export function isMirror(mirror) {

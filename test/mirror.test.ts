@@ -359,8 +359,12 @@ describe('the download mirror', () => {
     );
     const workflow = readFileSync('.github/workflows/release.yml', 'utf8');
     expect(workflow).toMatch(/^ {2}MIRROR_BUCKET: harness-relay-mirror$/m);
-    // The website's mirror is none, or an https origin the workflow can upload to.
-    expect(MIRROR === '' || isMirror(MIRROR)).toBe(true);
+    // The website's mirror is an https origin on its own custom domain, with workers.dev kept on for older builds.
+    expect(isMirror(MIRROR)).toBe(true);
+    expect(MIRROR).toBe('https://downloads.harnessrelay.app');
+    const host = new URL(MIRROR).host.replaceAll('.', '\\.');
+    expect(config).toMatch(new RegExp(`^routes = \\[\\{ pattern = "${host}", custom_domain = true \\}\\]$`, 'm'));
+    expect(config).toMatch(/^workers_dev = true$/m);
   });
 });
 

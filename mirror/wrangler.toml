@@ -5,10 +5,13 @@
 name = "harness-relay-downloads"
 main = "worker.ts"
 compatibility_date = "2026-07-01"
-# Served at https://harness-relay-downloads.<your workers.dev subdomain>.workers.dev: that address goes
-# into MIRROR in site/assets/downloads.js. A custom domain can take its place (routes).
+# Served at https://downloads.harnessrelay.app (MIRROR in site/assets/downloads.js): harnessrelay.app's
+# zone is on the same Cloudflare account, so deploying makes the DNS record and the certificate for it.
+# workers_dev stays on for desktop apps built before this domain was added (and latest-release Codespaces
+# until the next release), which still check the old workers.dev address first.
 workers_dev = true
 preview_urls = false
+routes = [{ pattern = "downloads.harnessrelay.app", custom_domain = true }]
 
 # In Western North America (WNAM): Cloudflare served the Worker to a HiNet connection in Taiwan from
 # San Jose, where this bucket read faster than one in Asia-Pacific (docs/developer-guide.md, "Releasing").
