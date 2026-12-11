@@ -916,4 +916,164 @@ describe('task groups API', () => {
     expect((await send('POST', `/api/groups/${plain.id}/task/messages`, { text: 'x' })).status).toBe(409);
     expect((await get(`/api/groups/${plain.id}/task/messages`)).status).toBe(409);
   });
+
+  it('surfaces pending schedule proposals and saved automations on the project board across create and dismiss', async () => {
+    const group = await taskGroup('Say good morning every day at 09:00');
+    const c1 = conv('c-auto');
+    const c2 = conv('c-dismiss');
+    await json(await send('PUT', `/api/conversations/${c1.id}/group`, { groupId: group.id, confirmTask: true }));
+    await json(await send('PUT', `/api/conversations/${c2.id}/group`, { groupId: group.id, confirmTask: true }));
+
+    // Add a pending schedule proposal to each task.
+    const live1 = store.get(c1.id)!;
+    live1.messages.push({
+      id: 'm-p1',
+      author: { kind: 'agent', agentId: live1.agents[0]!.id },
+      agentName: live1.agents[0]!.name,
+      createdAt: 2000,
+      status: 'done',
+      parts: [{ type: 'schedule', proposal: { text: 'Say good morning', repeat: { kind: 'daily', time: '09:00' } } }],
+    });
+    store.saveMessage(c1.id, live1.messages.at(-1)!, true);
+
+    const live2 = store.get(c2.id)!;
+    live2.messages.push({
+      id: 'm-p2',
+      author: { kind: 'agent', agentId: live2.agents[0]!.id },
+      agentName: live2.agents[0]!.name,
+      createdAt: 2500,
+      status: 'done',
+      parts: [{ type: 'schedule', proposal: { text: 'Optional evening recap', repeat: { kind: 'daily', time: '21:00' } } }],
+    });
+    store.saveMessage(c2.id, live2.messages.at(-1)!, true);
+
+    const before = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(before.automations).toEqual([]);
+    expect(before.scheduleProposals).toEqual([
+      {
+        threadId: c1.id,
+        threadTitle: c1.title,
+        messageId: 'm-p1',
+        agentName: live1.agents[0]!.name,
+        createdAt: 2000,
+        proposal: { text: 'Say good morning', repeat: { kind: 'daily', time: '09:00' } },
+      },
+      {
+        threadId: c2.id,
+        threadTitle: c2.title,
+        messageId: 'm-p2',
+        agentName: live2.agents[0]!.name,
+        createdAt: 2500,
+        proposal: { text: 'Optional evening recap', repeat: { kind: 'daily', time: '21:00' } },
+      },
+    ]);
+
+    // Accepting c1's proposal creates the automation and removes it from pending proposals.
+    await json(
+      await send('POST', `/api/conversations/${c1.id}/messages/m-p1/schedule`, {
+        action: 'create',
+        timeZone: 'Asia/Taipei',
+      }),
+    );
+    // Dismissing c2's proposal removes it from pending proposals without creating an automation.
+    await json(
+      await send('POST', `/api/conversations/${c2.id}/messages/m-p2/schedule`, {
+        action: 'dismiss',
+        timeZone: 'Asia/Taipei',
+      }),
+    );
+
+    const after = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(after.scheduleProposals).toEqual([]);
+    expect(after.automations).toMatchObject([
+      {
+        threadId: c1.id,
+        threadTitle: c1.title,
+        text: 'Say good morning',
+        repeat: { kind: 'daily', time: '09:00' },
+        timeZone: 'Asia/Taipei',
+        enabled: true,
+      },
+    ]);
+
+    // Deleting c1's schedule clears it from the project board's automations.
+    await json(await send('DELETE', `/api/conversations/${c1.id}/schedule`));
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).automations).toEqual([]);
+
+    // Saving a schedule via PUT with fromProposal clears the pending proposal and adds the edited automation.
+    live2.messages.push({
+      id: 'm-p3',
+      author: { kind: 'agent', agentId: live2.agents[0]!.id },
+      agentName: live2.agents[0]!.name,
+      createdAt: 3000,
+      status: 'done',
+      parts: [{ type: 'schedule', proposal: { text: 'Draft summary', repeat: { kind: 'daily', time: '18:00' } } }],
+    });
+    store.saveMessage(c2.id, live2.messages.at(-1)!, true);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).scheduleProposals).toHaveLength(1);
+    await json(
+      await send('PUT', `/api/conversations/${c2.id}/schedule`, {
+        text: 'Edited summary',
+        repeat: { kind: 'weekly', days: [5], time: '17:00' },
+        timeZone: 'Asia/Taipei',
+        enabled: true,
+        approvals: 'deny',
+        missed: 'skip',
+        newChat: false,
+        fromProposal: 'm-p3',
+      }),
+    );
+    const edited = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(edited.scheduleProposals).toEqual([]);
+    expect(edited.automations).toMatchObject([
+      {
+        threadId: c2.id,
+        text: 'Edited summary',
+        repeat: { kind: 'weekly', days: [5], time: '17:00' },
+      },
+    ]);
+  });
+
+  it('validates and persists project default file permission and applies it to planned tasks', async () => {
+    const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'PermProj' }));
+    const projectDir = join(root, 'perm-proj-root');
+    // Invalid permission or permission on task: false is refused.
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Review', permission: 'invalid' })).status).toBe(400);
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: false, permission: 'read-only' })).status).toBe(400);
+
+    const saved = await json<ConversationGroup>(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Review docs',
+        root: projectDir,
+        createRoot: true,
+        permission: 'edit',
+      }),
+    );
+    expect(saved.task?.permission).toBe('edit');
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).permission).toBe('edit');
+
+    // Goal-only update preserves permission.
+    await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Review all docs' }));
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).permission).toBe('edit');
+
+    // Planned tasks started in this project inherit its permission level (`edit` -> permission: 'edit', approvals undefined).
+    const started = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/plan/start`, {
+        threads: [{ title: 'Audit', purpose: 'Check docs', message: 'Check the docs' }],
+      }),
+    );
+    const created = store.get(started.ids[0]!)!;
+    expect(created.settings.permission).toBe('edit');
+    expect(created.settings.approvals).toBeUndefined();
+
+    // Changing to read-only starts subsequent planned tasks read-only.
+    await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, permission: 'read-only' }));
+    const ro = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/plan/start`, {
+        threads: [{ title: 'ReadOnlyAudit', purpose: 'Read only', message: 'Inspect only' }],
+      }),
+    );
+    expect(store.get(ro.ids[0]!)!.settings.permission).toBe('read-only');
+  });
 });

@@ -87,9 +87,11 @@ import {
   type TeamPreset,
   type WorkingDirectories,
   type ZipCheck,
+  PERMISSION_LEVELS,
   PERMISSION_ORDER,
   CWD_MISSING,
   type Permission,
+  type PermissionLevel,
   type GenerativeUiSettingsView,
   type JobsSettingsView,
   UI_LIMITS,
@@ -1877,7 +1879,14 @@ export function createApp({
 
   // Make a group a task group (`task: true`, with its goal when given) or a plain group again.
   app.put('/api/groups/:id/task', async (c) => {
-    const b = await body<{ task?: unknown; goal?: unknown; root?: unknown; createRoot?: unknown; attachments?: unknown }>(c);
+    const b = await body<{
+      task?: unknown;
+      goal?: unknown;
+      root?: unknown;
+      createRoot?: unknown;
+      permission?: unknown;
+      attachments?: unknown;
+    }>(c);
     const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
     // Validate goal BEFORE any folder creation / git init side effects.
@@ -1885,6 +1894,14 @@ export function createApp({
     // A task group needs a goal: given now, or the one it has (never cleared).
     if (b.task && !(goal ?? group.task?.goal)) throw new HttpError(400, t().taskGoalRequired);
     if (!b.task && b.attachments !== undefined) throw new HttpError(400, t().invalidField('attachments'));
+    if (!b.task && b.permission !== undefined) throw new HttpError(400, t().invalidField('permission'));
+    const permission: PermissionLevel | undefined =
+      b.permission === undefined
+        ? undefined
+        : (PERMISSION_LEVELS.find((p) => p === b.permission) ??
+          (() => {
+            throw new HttpError(400, t().invalidField('permission'));
+          })());
     const attachments = b.attachments === undefined ? undefined : decodeAttachments(b.attachments);
     if (attachments?.length) checkFolderNames(attachments);
     // Its folder (docs/architecture.md, "Project folders"), set once: a folder where edit mode is allowed, made a
@@ -1921,7 +1938,8 @@ export function createApp({
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
-    if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, attachments })) throw new HttpError(404, t().groupNotFound);
+    if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, permission, attachments }))
+      throw new HttpError(404, t().groupNotFound);
     if (b.task && goal !== undefined) orchestrator.adjustments.changedGoal(group.id);
     return c.json(store.getGroup(group.id));
   });

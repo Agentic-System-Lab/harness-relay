@@ -1,15 +1,18 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   GROUP_LIMITS,
+  PERMISSION_LEVELS,
   PROJECT_STARTS,
   TASK_LIMITS,
+  levelSettings,
   type ConversationGroup,
   type ConversationSummary,
+  type PermissionLevel,
   type ProjectStart,
 } from '../../shared/types';
 import type { DraftApp } from '../../shared/apps';
 import { api, orCreateCwd } from '../api';
-import { autoTeam, startingPermission } from '../autoTeam';
+import { autoTeam } from '../autoTeam';
 import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
 import { skillRequests, typedPicks, withoutPicks, type SkillPick } from '../skills';
 import { newChatSkills } from './SkillMenu';
@@ -20,7 +23,8 @@ import { readUploads, type PendingFile } from './MessageFiles';
 import { TaskInput } from './TaskInput';
 import { CwdInput } from './CwdInput';
 import { navigate } from '../App';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
+import { siteDocUrl } from '../siteDocs';
 import type { TaskMove } from '../taskGroups';
 import { DialogShell } from './DialogShell';
 import '../taskBoard.css';
@@ -43,12 +47,16 @@ export function NewProjectDialog(props: ProjectDialogProps) {
  * board opens once it is made.
  */
 export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDialogProps & { group?: ConversationGroup }) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const k = t.taskGroup;
   const initial = group?.task?.goal ?? group?.keptGoal ?? '';
+  const initialPermission: PermissionLevel = group?.task?.permission ?? group?.keptPermission ?? 'auto';
   const [name, setName] = useState('');
   const [goal, setGoal] = useState(initial);
+  const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
   const goalId = useId();
+  const permId = useId();
+  const effectivePermission = levelSettings(permission, {}).permission;
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [apps, setApps] = useState<DraftApp[]>([]);
   const [error, setError] = useState('');
@@ -59,7 +67,7 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
       setApps(next);
       setError('');
     },
-    startingPermission(),
+    effectivePermission,
   );
   const fullGoal = taskWithApps(goal, apps, t);
   const overLimit = fullGoal.length > TASK_LIMITS.goalChars;
@@ -121,7 +129,7 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
             id = (await api.createGroup(name.trim())).id;
             made.current = id;
           }
-          return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments);
+          return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments, permission);
         },
         (missing) => confirm(k.confirmCreateRoot(missing)),
       );
@@ -136,7 +144,7 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
       // Its first task, in its folder as New task starts one there, the goal sent with the skills picked.
       try {
         const settings = await api.getSettings();
-        const team = autoTeam([folder], lastAutoConfirm(), settings.checksDefault, false);
+        const team = autoTeam([folder], lastAutoConfirm(), settings.checksDefault, false, permission);
         const skills = skillRequests(fullGoal, picks);
         const chat = await api.createConversation({
           firstMessage: fullGoal,
@@ -169,7 +177,13 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
     <DialogShell
       title={group ? k.makeTitle(group.name) : t.sidebar.newProject}
       onClose={onClose}
-      dirty={goal.trim() !== initial || Boolean(name.trim() || files.length || apps.length) || root[0] !== kept || start !== 'review'}
+      dirty={
+        goal.trim() !== initial ||
+        Boolean(name.trim() || files.length || apps.length) ||
+        root[0] !== kept ||
+        permission !== initialPermission ||
+        start !== 'review'
+      }
       closeDisabled={busy}
       portal
       className="task-dialog"
@@ -209,9 +223,14 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
         </label>
       )}
       <div className="task-dialog-field">
-        <label className="task-dialog-label" htmlFor={goalId}>
-          {k.goalLabel}
-        </label>
+        <div className="task-dialog-label-row">
+          <label className="task-dialog-label" htmlFor={goalId}>
+            {k.goalLabel}
+          </label>
+          <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
+            {k.goalExamplesLink}
+          </a>
+        </div>
         <span className="muted small" id={goalId + '-help'}>
           {k.goalHelp}
         </span>
@@ -238,9 +257,7 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
           }}
           apps={appChoices.selection}
           skills={
-            group
-              ? undefined
-              : newChatSkills({ cwd: folder || undefined, extraCwds: [], permission: startingPermission() }, picks, setPicks)
+            group ? undefined : newChatSkills({ cwd: folder || undefined, extraCwds: [], permission: effectivePermission }, picks, setPicks)
           }
         />
         {overLimit && (
@@ -258,6 +275,31 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
           setError('');
         }}
       />
+      <div className="task-dialog-field">
+        <span className="task-dialog-label" id={permId}>
+          {t.team.permission}
+        </span>
+        <div className="segmented wide levels" role="group" aria-labelledby={permId}>
+          {PERMISSION_LEVELS.map((p) => (
+            <button
+              key={p}
+              type="button"
+              disabled={busy}
+              className={`${permission === p ? 'on' : ''} ${p === 'full' ? 'danger' : ''}`}
+              aria-pressed={permission === p}
+              onClick={() => {
+                if (p === 'full' && permission !== 'full' && !confirm(t.team.fullInProject)) return;
+                setPermission(p);
+                setError('');
+              }}
+            >
+              {t.permissions[p].label}
+            </button>
+          ))}
+        </div>
+        <span className={`small ${permission === 'full' ? 'danger-text' : 'muted'}`}>{t.permissions[permission].hint}</span>
+        {permission !== 'read-only' && <span className="small muted">{t.team.gitInitNote}</span>}
+      </div>
       {!group && skilled && (
         <p className="muted small task-start-skills" role="note">
           {k.start.skills}

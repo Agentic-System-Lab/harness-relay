@@ -45,6 +45,7 @@ import type {
   CheckList,
   CheckOutcome,
   Permission,
+  PermissionLevel,
   Conversation,
   ConversationGroup,
   PlannedThread,
@@ -548,12 +549,21 @@ export const api = {
   // task groups
   /** Make a group a task group (with its goal, when given) or a plain group again. */
   /** `root`: the project's folder (set once); `createRoot`: make it, when it is not there. */
-  setTaskGroup: (id: string, task: boolean, goal?: string, root?: string, createRoot = false, attachments?: AttachmentUpload[]) =>
+  setTaskGroup: (
+    id: string,
+    task: boolean,
+    goal?: string,
+    root?: string,
+    createRoot = false,
+    attachments?: AttachmentUpload[],
+    permission?: PermissionLevel,
+  ) =>
     request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
       task,
       ...(goal !== undefined ? { goal } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
+      ...(permission !== undefined ? { permission } : {}),
     }),
   taskBoard: (id: string) => request<TaskBoard>('GET', `/api/groups/${encodeURIComponent(id)}/task`),
   goalAttachment: async (id: string, fileId: string): Promise<Blob> => {

@@ -4217,6 +4217,8 @@ export interface ConversationGroup {
   keptGoal?: string;
   /** The folder it had as a project, offered again when it is made one (a project's folder is set once). */
   keptRoot?: string;
+  /** The default file permission level it had as a project, offered again when it is made one. */
+  keptPermission?: PermissionLevel;
 }
 
 /** The longest group name, and the most groups there can be. */
@@ -4237,6 +4239,11 @@ export interface TaskGroupInfo {
    * its own worktree of it. Absent for a project made before folders, until the user sets one.
    */
   root?: string;
+  /**
+   * Default file permission level for new tasks started in this project (`read-only`, `edit`, `auto`, `full`).
+   * Absent on older projects: defaults to `auto` (Approve for me).
+   */
+  permission?: PermissionLevel;
 }
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
@@ -4319,6 +4326,54 @@ export interface TaskLink {
   last: number;
 }
 
+/**
+ * An automation saved on one of a project's tasks (`TaskBoard.automations`): its summary text, cadence, and status
+ * so the project overview can display it and jump directly to its task.
+ */
+export interface TaskAutomation {
+  /** The task (conversation) this automation belongs to. */
+  threadId: string;
+  /** That task's title as it is now. */
+  threadTitle: string;
+  /** The message/prompt the automation sends each run (its summary). */
+  text: string;
+  /** Optional tracked goal of this automation. */
+  goal?: string;
+  /** Cadence or event trigger (`ScheduleRepeat`). */
+  repeat: ScheduleRepeat;
+  /** IANA time zone its times are in. */
+  timeZone: string;
+  /** Whether the automation is on (`true`) or paused (`false`). */
+  enabled: boolean;
+  /** When it sends next, if scheduled and enabled. */
+  nextRunAt?: number;
+  /** When it last came due, if any. */
+  lastRunAt?: number;
+  /** How the last run went, if any. */
+  lastResult?: ScheduleResult;
+  /** True when an enabled event automation has a failing watch check. */
+  watchError?: boolean;
+}
+
+/**
+ * A proposed automation (`<schedule>` block) in one of a project's tasks waiting for the user to create or dismiss
+ * it (`TaskBoard.scheduleProposals`), oldest first.
+ */
+export interface TaskScheduleProposal {
+  /** The task (conversation) where the proposal was made. */
+  threadId: string;
+  /** That task's title as it is now. */
+  threadTitle: string;
+  /** The message carrying the proposal card (for jumping directly to it). */
+  messageId: string;
+  /** The agent that proposed it (absent if not an agent message). */
+  agentName?: string;
+  /** When the proposal reply was written. */
+  createdAt: number;
+  /** The proposed schedule details (text/summary, repeat cadence, optional goal/command). */
+  proposal: ScheduleProposal;
+}
+
 /** A task group's board (`GET /api/groups/:id/task`); its threads are the group's conversations. */
 export interface TaskBoard {
   /** The files and folders the user attached to the project's goal. */
@@ -4340,11 +4395,17 @@ export interface TaskBoard {
   pendingForUser: TaskMessage[];
   /** How many messages wait for each thread (by its id): sent to it, or to every thread, since its agents last took theirs. */
   waiting: Record<string, number>;
+  /** Automations saved on the project's tasks, in the tasks' order. */
+  automations: TaskAutomation[];
+  /** Proposed automations in the project's tasks waiting for the user to create or dismiss, oldest first. */
+  scheduleProposals: TaskScheduleProposal[];
   /** The lead member's plan for its chats, while it is being made, waits for the user, or failed. */
   plan?: ProjectPlan;
   adjustmentPlan?: ProjectAdjustmentPlan;
   /** The project's folder (`TaskGroupInfo.root`). */
   root?: string;
+  /** The project's default file permission level for new tasks (`TaskGroupInfo.permission`). */
+  permission?: PermissionLevel;
 }
 
 /**

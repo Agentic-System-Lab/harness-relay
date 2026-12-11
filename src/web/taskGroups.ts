@@ -4,10 +4,13 @@ import {
   type ConversationSummary,
   type HandBackReason,
   type Lang,
+  type TaskAutomation,
   type TaskCard,
   type TaskCardStatus,
 } from '../shared/types';
+import type { Messages } from './i18n';
 import type { ConvStatus } from './locales/zh-TW';
+import { formatWhen, scheduleTrouble, shownZone } from './schedule';
 import { familyIds } from './sidebar';
 import { convStatus } from './util';
 
@@ -265,4 +268,21 @@ export function taskGroupName(
 ): string | undefined {
   const groupId = conversations.find((c) => c.id === convId)?.groupId;
   return groupId ? groups.find((g) => g.id === groupId && g.task)?.name : undefined;
+}
+
+/** Concise status label for a project overview automation card: problem, next run, listening/manual, finished, or paused. */
+export function taskAutomationState(item: TaskAutomation, t: Messages, lang: string): string {
+  if (item.watchError && item.enabled) return t.schedule.sidebar.watchError;
+  if (scheduleTrouble(item) && item.lastResult && item.lastResult !== 'sent' && item.lastResult !== 'queued') {
+    return t.schedule.sidebar.problem(t.schedule.results[item.lastResult]);
+  }
+  if (item.repeat.kind === 'manual') return item.enabled ? t.schedule.manualState : t.schedule.paused;
+  if (item.repeat.kind === 'event') return item.enabled ? t.taskGroup.automationActive : t.schedule.paused;
+  if (item.enabled && item.nextRunAt !== undefined) {
+    return t.schedule.next(formatWhen(item.nextRunAt, lang, shownZone(item)));
+  }
+  if (item.repeat.kind === 'once' && item.lastRunAt !== undefined && item.lastRunAt >= item.repeat.at) {
+    return t.schedule.finished;
+  }
+  return t.schedule.paused;
 }

@@ -275,9 +275,13 @@
           <ul>
             <li>
               <b>Make one</b>: choose <b>New project</b> in the <b>▾</b> beside <b>New chat</b>. The dialog says what
-              changes. Write the <b>Project name</b> and the <b>Goal of the
-              project</b> (the members split the work by it; it needs both), optionally attach files or folders, choose apps, or dictate your goal, then click <b>Create project</b>: the project’s
-              page opens. To turn a group you have into a project, choose <b>Make it a project</b> in the group's <b>⋯</b>.
+              changes. Write the <b>Project name</b> and the <b>Goal of the project</b> (describe the outcome, deliverables,
+              audience, or recurring schedule you want so members can plan and split the work; it needs both). Place
+              reference files in the project folder or attach files and folders directly in the dialog so members can read
+              them when planning tasks. You can also choose apps or dictate your goal, check the <b>Project folder</b> and
+              its default <b>File permission</b> (<b>Approve for me</b> by default, shared by new tasks in the project), then
+              click <b>Create project</b>: the project’s page opens. To turn a group you have into a project, choose
+              <b>Make it a project</b> in the group's <b>⋯</b>.
             </li>
             <li>
               <b>The lead member’s plan</b>: under <b>How it starts</b>, choose <b>The lead member plans the tasks; I look first</b>,
@@ -297,6 +301,32 @@
               (for example 1/5). Its <b>⋯</b> has <b>Rename project</b>, <b>Make it a plain group</b> and <b>Delete project</b>.
             </li>
           </ul>
+          <div class="doc-note" id="goal-examples">
+            <svg aria-hidden="true"><use href="#i-info" /></svg>
+            <div>
+              <p>
+                <b>Examples of clear project goals</b> (put background docs in the project folder or attach them upfront so
+                members can plan more accurate tasks):
+              </p>
+              <ul>
+                <li>
+                  <b>Deliverable with reference files</b>: “Use the Q3 launch brief and customer interview notes in the
+                  project folder to draft a landing page spec, review messaging risks, and prepare a launch checklist for the
+                  product team.”
+                </li>
+                <li>
+                  <b>Project with a scheduled automation</b>: “Check our release notes folder and summarize open blockers
+                  every weekday at 09:00, then send me a morning briefing. Set up a weekday automation for the morning
+                  check-in.”
+                </li>
+              </ul>
+              <p>
+                When a goal calls for recurring work, a task’s member can propose an automation right in its reply—the
+                proposal appears in <b>For me to handle</b> on the project page for you to confirm, and once created it shows
+                up under <b>Automations</b> in the project overview.
+              </p>
+            </div>
+          </div>
           <figure class="doc-figure">
             <img src="../../assets/media/docs/conversations-project-goal-en.webp" width="448" height="372" loading="lazy" alt="New project with the goal and folder descriptions above their controls, a launch brief attached, and a suggested folder." />
             <figcaption>Write the outcome you want the team to achieve, then choose the folder where the tasks share their work.</figcaption>
@@ -307,12 +337,14 @@
           <h2 id="progress-title">See progress and what needs you</h2>
           <ul>
             <li>
-              Open a project to see its progress, creation and update times, and what waits for you in
-              <b>For me to handle</b>: suggested project adjustments from the lead member (with <b>Review suggestions</b>
-              to expand them), the tasks that need your decision, each with a link to its chat, and requests
-              from members. Open the source task for context or mark a request as handled. A task Harness Relay stopped
-              at one of its limits says <b>Back to you</b>, with <b>Pick it up</b>: it leaves the list once you let its
-              team continue. Until then, a message another task sends it by name waits for you; one you send it from the
+              Open a project to see its progress, creation and update times, any saved <b>Automations</b> (showing each
+              automation’s summary, cadence, and status—click any item to jump straight to its task), and what waits for you
+              in <b>For me to handle</b>: suggested project adjustments from the lead member (with <b>Review suggestions</b>
+              to expand them), tasks that need your decision, proposed automations waiting to be created or dismissed (with
+              their cadence, summary, and <b>Review automation</b> linking directly to the proposal in that task), and
+              requests from members. Open the source task for context or mark a request as handled. A task Harness Relay
+              stopped at one of its limits says <b>Back to you</b>, with <b>Pick it up</b>: it leaves the list once you let
+              its team continue. Until then, a message another task sends it by name waits for you; one you send it from the
               board starts it.
             </li>
             <li>

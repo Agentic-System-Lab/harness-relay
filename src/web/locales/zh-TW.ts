@@ -809,7 +809,9 @@ export const zhTW = {
       '成員可能把自己對話裡的內容（你貼上的資料、讀過的檔案或郵件）寫進專案訊息或卡片，群組裡其他對話的成員都讀得到。有不該讓其他對話知道的內容（私人資料、其他客戶的資訊、直接貼在對話裡的密碼），就不要放進這個專案。',
     goalLabel: '專案目標',
     goalTooLong: (max: number) => `專案目標含所選 App 在內，最多 ${max} 個字。`,
-    goalHelp: '一兩句話說明這件事要做到什麼，成員會照著它分工。',
+    goalHelp:
+      '清楚說明想達成的成果、預期產出、對象或排程頻率（例如每天定時執行），成員會照著它規劃與分工。若有背景文件或參考資料，可先放進專案資料夾，或在下方附上檔案供成員後續讀取。',
+    goalExamplesLink: '查看目標寫法範例',
     rootLabel: '專案資料夾',
     rootPlaceholder: '選一個資料夾',
     rootHelp: '專案裡的任務都在這個資料夾裡工作：成員讀得到它，但只改自己任務的 git worktree，再分享到這裡。',
@@ -823,7 +825,10 @@ export const zhTW = {
     noRoot: '這個專案還沒有資料夾：任務在各自的工作目錄裡工作。',
     start: {
       legend: '怎麼開始',
-      review: { label: '首席成員規劃任務，我先看過', hint: '它提出方向和各項任務，你看過、勾選後再開始。' },
+      review: {
+        label: '首席成員規劃任務，我先看過',
+        hint: '它提出方向和各項任務，你可以先看過、勾選，或直接編輯調整任務規劃後再開始。',
+      },
       auto: { label: '首席成員規劃任務，直接開始', hint: '規劃好就開始，不等你看；你隨時可以介入任何一個任務。' },
       manual: { label: '我自己建立任務', hint: '用專案頁「任務」旁的「新任務」開始，或從側邊欄移入既有對話。' },
       /** In place of the choice once the goal picks skills with `/`: the project starts with one task that uses them. */
@@ -885,7 +890,7 @@ export const zhTW = {
       pendingSummary: (count: number) => `首席成員提出 ${count} 項調整建議，等你決定是否套用。`,
       pendingItem: (action: string, title: string) => `${action}「${title}」`,
     },
-    goalPlaceholder: '例如：本週把會議筆記整理成一頁摘要，寄給團隊',
+    goalPlaceholder: '例如：整理資料夾裡的會議紀錄，每週五 17:00 產出一頁決議摘要並寄給團隊',
     makeFailed: (message: string) => `無法轉成專案：${message}`,
     /** The project was made, but its first task (the skills picked in its goal) could not start. */
     startFailed: (message: string) => `專案已建立，但第一個任務沒能開始：${message}`,
@@ -908,7 +913,7 @@ export const zhTW = {
     moveOut: '移出專案',
     moveAcross: '移到另一個專案',
     goal: '目標',
-    noGoal: '還沒寫目標。寫一兩句話，成員會照著它分工。',
+    noGoal: '還沒寫目標。說明想達成的成果、產出或排程，成員會照著它規劃與分工。',
     projectActions: '專案選單',
     goalChangeReview: '儲存新目標後，首席成員會重新檢視目前的任務分工。',
     editGoal: '編輯專案目標',
@@ -920,6 +925,11 @@ export const zhTW = {
     hideCardForm: '收合新增卡片',
     projectProgress: '專案進度',
     noProgress: '尚無卡片',
+    automations: '自動任務',
+    automationActive: '監聽中',
+    automationGoal: (goal: string) => `目標：${goal}`,
+    scheduleProposal: '提議建立自動任務',
+    reviewProposal: '檢視自動任務',
     projectCreated: '建立時間',
     projectUpdated: '更新時間',
     threads: '任務',
