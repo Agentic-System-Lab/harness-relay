@@ -537,28 +537,42 @@ const token = fs.readFileSync('/run/secrets/relay_computer_token', 'utf8').trim(
 const procs = new Map();
 const unread = [];
 const selfKept = [];
+const gone = (err) => err.code === 'ENOENT' || err.code === 'ESRCH';
+const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const read = (pid, file) => fs.readFileSync('/proc/' + pid + '/' + file, 'utf8');
 for (const pid of fs.readdirSync('/proc').filter((p) => /^\\d+$/.test(p) && p !== String(process.pid))) {
-  try {
-    const cmd = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').filter(Boolean);
-    const env = fs.readFileSync('/proc/' + pid + '/environ', 'utf8');
-    const ppid = fs.readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ').at(-1).split(' ')[1];
-    procs.set(pid, { cmd, env, ppid });
-  } catch (err) {
-    if (err.code === 'ENOENT' || err.code === 'ESRCH') continue;
-    // A process that is not dumpable (PR_SET_DUMPABLE 0: sandbox-runtime's apply-seccomp, in Harness Relay's
-    // own sandbox, until it starts the command it wraps) has the files in its /proc folder given to root
-    // while it runs as another user: no process of the container's user reads its environment. Named by its
-    // command (its name when it has none); any other process that cannot be read fails the check.
-    let cmd = '';
-    let own = false;
+  // A process can be unreadable for a moment (starting a program, or ending): read again a few times.
+  for (let tries = 1; ; tries++) {
     try {
-      cmd = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').filter(Boolean).join(' ').slice(0, 80);
-      cmd ||= '[' + fs.readFileSync('/proc/' + pid + '/comm', 'utf8').trim() + ']';
-      const uid = Number(/^Uid:\\s+(\\d+)/m.exec(fs.readFileSync('/proc/' + pid + '/status', 'utf8'))[1]);
-      own = err.code === 'EACCES' && fs.statSync('/proc/' + pid + '/environ').uid === 0 && uid !== 0;
-    } catch {}
-    if (own) selfKept.push(cmd);
-    else unread.push(pid + ' ' + err.code + ' ' + cmd);
+      const cmd = read(pid, 'cmdline').split('\\0').filter(Boolean);
+      const env = read(pid, 'environ');
+      const ppid = read(pid, 'stat').split(') ').at(-1).split(' ')[1];
+      procs.set(pid, { cmd, env, ppid });
+      break;
+    } catch (err) {
+      if (gone(err)) break;
+      if (tries < 6) {
+        nap(50);
+        continue;
+      }
+      // A process that is not dumpable (PR_SET_DUMPABLE 0: sandbox-runtime's apply-seccomp, in Harness
+      // Relay's own sandbox, until it starts the command it wraps) has the files in its /proc folder given
+      // to root while it runs as another user: no process of the container's user reads its environment.
+      // Named by its command (its name when it has none); any other process that cannot be read fails the
+      // check, and one that ended meanwhile is left out.
+      let cmd = '';
+      let own = false;
+      try {
+        cmd = read(pid, 'cmdline').split('\\0').filter(Boolean).join(' ').slice(0, 80) || '[' + read(pid, 'comm').trim() + ']';
+        const uid = Number(/^Uid:\\s+(\\d+)/m.exec(read(pid, 'status'))[1]);
+        own = err.code === 'EACCES' && fs.statSync('/proc/' + pid + '/environ').uid === 0 && uid !== 0;
+      } catch (again) {
+        if (gone(again)) break;
+      }
+      if (own) selfKept.push(cmd);
+      else unread.push(pid + ' ' + err.code + ' ' + cmd);
+      break;
+    }
   }
 }
 const above = (pid, test) => { for (let p = procs.get(pid), hops = 0; p && hops < 64; p = procs.get(p.ppid), hops++) if (test(p)) return true; return false; };
