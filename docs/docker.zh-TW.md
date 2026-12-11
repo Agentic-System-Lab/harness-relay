@@ -387,22 +387,22 @@ docker compose start
 
 2026 年 12 月 10 日，在 Linux（x86_64，kernel 6.18）上，Docker Engine 29.9、Compose 5.7：
 
-- `node scripts/docker-check.ts` 通過所有檢查：映像檔能建置並啟動為 healthy，在 `127.0.0.1` 和 publish 的連接埠上印出登入連結，用它的代碼讓瀏覽器登入，拒絕送到其他名稱的請求，`npm run login` 印出的連結沒有 `npm run dev` 的那一行，以指定的 id 而非 root 執行，改不了 `/app`，也沒有 `NODE_ENV`，以擁有者身分寫入 workspace，重新啟動後仍保持登入，在一秒內乾淨地停止，而且在寫不了資料資料夾時說明怎麼修。
+- `node scripts/docker/check.ts` 通過所有檢查：映像檔能建置並啟動為 healthy，在 `127.0.0.1` 和 publish 的連接埠上印出登入連結，用它的代碼讓瀏覽器登入，拒絕送到其他名稱的請求，`npm run login` 印出的連結沒有 `npm run dev` 的那一行，以指定的 id 而非 root 執行，改不了 `/app`，也沒有 `NODE_ENV`，以擁有者身分寫入 workspace，重新啟動後仍保持登入，在一秒內乾淨地停止，而且在寫不了資料資料夾時說明怎麼修。
 - 用登入連結在 Chromium 打開對話，已登入。
-- 容器裡的 `scripts/sandbox-check.ts`，照 `docker-check.ts` 的方式在 `/workspace` 執行，通過 78 項中的 72 項，並把 agent 的記憶體列在略過的項目中：那台機器的核心沒有 Yama，所以不論在不在沙箱中，指令都讀得到它的 agent 的記憶體（[沙箱 → 沙箱管不到的事](sandboxing.zh-TW.md#沙箱管不到的事)）。另外六項中，兩項在那台機器上不用 Docker 時一樣失敗，因為它只能透過一個代理連上網際網路，而檢查不認得那個代理的憑證；四項需要直接連上網際網路，而那台機器的容器沒有這種連線。改在容器自己的 `/tmp`（overlay 檔案系統）執行時，最慢的專案祕密情境會超過它的 20 秒上限（兩次分別是 20.4 與 22.1 秒；在 `/workspace` 是 3.3 秒）。
+- 容器裡的 `scripts/sandbox-check.ts`，照 `scripts/docker/check.ts` 的方式在 `/workspace` 執行，通過 78 項中的 72 項，並把 agent 的記憶體列在略過的項目中：那台機器的核心沒有 Yama，所以不論在不在沙箱中，指令都讀得到它的 agent 的記憶體（[沙箱 → 沙箱管不到的事](sandboxing.zh-TW.md#沙箱管不到的事)）。另外六項中，兩項在那台機器上不用 Docker 時一樣失敗，因為它只能透過一個代理連上網際網路，而檢查不認得那個代理的憑證；四項需要直接連上網際網路，而那台機器的容器沒有這種連線。改在容器自己的 `/tmp`（overlay 檔案系統）執行時，最慢的專案祕密情境會超過它的 20 秒上限（兩次分別是 20.4 與 22.1 秒；在 `/workspace` 是 3.3 秒）。
 - 沒有那些容器設定時，`bwrap` 停在 *No permissions to create new namespace*。
 - 用 `RELAY_APT_PACKAGES=chromium` 建置後，瀏覽器工具自己會啟動真正瀏覽器的測試（`test/browser.test.ts`，共 21 項）在容器裡、以容器的使用者、用 `compose.yaml` 的設定全部通過，Chromium 跑在它自己的沙箱裡。
 
 給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日，在 macOS（arm64）的 Docker Desktop（Engine 29.8、Compose 5.5）上：
 
 - 用 `RELAY_CLIS=all` 建置：八個 CLI 都是這個版本檢查過的版本，在建置中約花四分鐘（Goose 和 OpenHands 的下載最久），映像檔 4.3 GB。在裡面，每個 CLI 都能以容器的使用者回答 `--version`，而這個使用者不能寫入 `/opt/relay-clis`。
-- `node scripts/docker-check.ts --offline` 的 29 項全部通過：上面映像檔自己的檢查，接著在一個連不到其他地方的 Compose 網路上：連不到 npm 的 registry 和直接的 IP 位址、連得到旁邊的腳本模型、`PATH` 上有八個 CLI、把那個模型加為端點、自動選 Goose 當首席成員，以及八個 CLI 都在那個模型上 6 秒內回答一輪，唯讀（OpenCode 用完全存取），其他開源 agent 在 Harness Relay 自己的沙箱裡。
+- `node scripts/docker/check.ts --offline` 的 29 項全部通過：上面映像檔自己的檢查，接著在一個連不到其他地方的 Compose 網路上：連不到 npm 的 registry 和直接的 IP 位址、連得到旁邊的腳本模型、`PATH` 上有八個 CLI、把那個模型加為端點、自動選 Goose 當首席成員，以及八個 CLI 都在那個模型上 6 秒內回答一輪，唯讀（OpenCode 用完全存取），其他開源 agent 在 Harness Relay 自己的沙箱裡。
 - 把那個模型換成轉送到網路上另一台機器的真實 OpenAI 相容伺服器（Qwen4 35B-A3B），容器仍連不到網際網路：自動選的首席成員 Goose 為一個問題設計了三人團隊，他們也在那台伺服器上回答了。
 - `docker compose push` 到同一台機器上的 registry，接著刪掉映像檔，再 `docker compose pull` 與 `docker compose up -d --no-build`：它健康地啟動，附帶它的 CLI，並印出登入連結。（只用 `up --no-build` 也會拉取缺少的映像檔。）
 
-在 GitHub 的 Ubuntu 26.04 runner 上（x86_64，2026 年 11 月 29 日的映像檔），[Docker workflow](../.github/workflows/docker.yml) 每次改到映像檔的組成都會建置映像檔並執行同樣的檢查。在那裡，`kernel.apparmor_restrict_unprivileged_userns` 是 `1`，Ubuntu 自己給 `/usr/bin/bwrap` 的設定檔也有載入：用 `apparmor=unconfined` 時沙箱起不來（*Failed RTM_NEWADDR*）；用 `RELAY_APPARMOR=harness-relay` 時起得來，AppArmor 像重新開機那樣重新載入設定檔之後也一樣，`docker-check.ts` 的 17 項全部通過，其中沙箱檢查的 80 項也全過（agent 的記憶體在那裡被 Yama 拒絕）。在映像檔把 bubblewrap 放到 `/usr/local/bin` 之前，那裡的沙箱不論用容器的設定檔或解除限制都起不來（*nested userns is capability-restricted*），只有換掉 Ubuntu 的設定檔才行。
+在 GitHub 的 Ubuntu 26.04 runner 上（x86_64，2026 年 11 月 29 日的映像檔），[Docker workflow](../.github/workflows/docker.yml) 每次改到映像檔的組成都會建置映像檔並執行同樣的檢查。在那裡，`kernel.apparmor_restrict_unprivileged_userns` 是 `1`，Ubuntu 自己給 `/usr/bin/bwrap` 的設定檔也有載入：用 `apparmor=unconfined` 時沙箱起不來（*Failed RTM_NEWADDR*）；用 `RELAY_APPARMOR=harness-relay` 時起得來，AppArmor 像重新開機那樣重新載入設定檔之後也一樣，`scripts/docker/check.ts` 的 17 項全部通過，其中沙箱檢查的 80 項也全過（agent 的記憶體在那裡被 Yama 拒絕）。在映像檔把 bubblewrap 放到 `/usr/local/bin` 之前，那裡的沙箱不論用容器的設定檔或解除限制都起不來（*nested userns is capability-restricted*），只有換掉 Ubuntu 的設定檔才行。
 
-給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日在那個 runner 與 GitHub 的 Arm runner 上（Ubuntu 24.04，arm64，2026 年 12 月 7 日的映像檔，那裡的 `kernel.apparmor_restrict_unprivileged_userns` 也是 `1`）：workflow 的第二個 job 以離線映像檔為基礎、用 `RELAY_CLIS=all` 建置它，八個 CLI 在建置中花 40 到 50 秒，再用 `compose.computer.yaml` 執行，`docker-check.ts --offline` 的 40 項在兩邊都全部通過（用 `RELAY_APPARMOR=harness-relay`）：
+給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日在那個 runner 與 GitHub 的 Arm runner 上（Ubuntu 24.04，arm64，2026 年 12 月 7 日的映像檔，那裡的 `kernel.apparmor_restrict_unprivileged_userns` 也是 `1`）：workflow 的第二個 job 以離線映像檔為基礎、用 `RELAY_CLIS=all` 建置它，八個 CLI 在建置中花 40 到 50 秒，再用 `compose.computer.yaml` 執行，`scripts/docker/check.ts --offline` 的 40 項在兩邊都全部通過（用 `RELAY_APPARMOR=harness-relay`）：
 
 - 上面那 29 項，自動選 Goose 當首席成員，開源 agent 的各輪在 Harness Relay 自己的沙箱裡；
 - 語音輸入的引擎、三個模型和語者分離都是隨附的，用它們轉寫了一段錄音（x86_64 上 5 到 10 秒、arm64 上 26 到 27 秒），拒絕安裝，Cua 0.31.7 是設定頁會安裝的版本，這些資料夾對容器的使用者是唯讀的；
@@ -415,6 +415,6 @@ docker compose start
 離線映像檔，2026 年 12 月 11 日在 Linux（arm64，kernel 7.0）上，Docker Engine 29.6 與 Compose 5.2：
 
 - `offline` 階段花 13 分鐘建置完成，大部分時間是語者分離 30 MB 的引擎在那裡從 GitHub 下載得很慢；它讓映像檔多出 2.9 GB。語音輸入的 arm64 引擎、三個模型、語者分離和 Cua 0.31.7 都照設定頁的方式安裝。
-- `node scripts/docker-publish.ts smoke <映像檔> --flavor offline` 的檢查全部通過：healthy、登入連結、Node 自己的 id、`/app` 唯讀、沒有 CLI、沒有 `NODE_ENV`，以及語音輸入的引擎、三個模型和語者分離都是隨附的，4 秒內用它們轉寫了一段錄音，拒絕安裝，Cua 0.31.7 在 `/usr/local/bin/cua`，這些資料夾對容器的使用者是唯讀的。
+- `node scripts/docker/publish.ts smoke <映像檔> --flavor offline` 的檢查全部通過：healthy、登入連結、Node 自己的 id、`/app` 唯讀、沒有 CLI、沒有 `NODE_ENV`，以及語音輸入的引擎、三個模型和語者分離都是隨附的，4 秒內用它們轉寫了一段錄音，拒絕安裝，Cua 0.31.7 在 `/usr/local/bin/cua`，這些資料夾對容器的使用者是唯讀的。
 
 沒有試過：Windows 的 Docker Desktop、雲端業者的機器、容器裡各 agent CLI 自己的沙箱（離線檢查的各輪不執行指令）、在那裡登入每個 CLI，在 GitHub 的 runner 以外接上 Harness Relay 旁邊的電腦（上面那台 arm64 的機器從 GitHub 的 registry 下載不了它 3.3 GB 的映像檔），以及真的發佈到 Docker Hub，這要等這些映像檔之後的第一個正式版。

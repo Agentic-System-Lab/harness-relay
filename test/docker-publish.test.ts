@@ -23,16 +23,16 @@ import {
   publishPlan,
   sameLayers,
   validImage,
-} from '../scripts/docker-publish';
+} from '../scripts/docker/publish';
 
-// Harness Relay's image on Docker Hub (scripts/docker-publish.ts, .github/workflows/docker-publish.yml,
+// Harness Relay's image on Docker Hub (scripts/docker/publish.ts, .github/workflows/docker-publish.yml,
 // called by release.yml): what is published, under which tags, and that the workflows do it in the
 // order that keeps a broken image or a release candidate off Docker Hub. The Docker workflow
 // (docker.yml) runs the same steps for real against a registry on its runner.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
-const SCRIPT = join(ROOT, 'scripts', 'docker-publish.ts');
+const SCRIPT = join(ROOT, 'scripts', 'docker', 'publish.ts');
 const DIGEST_A = `sha256:${'a'.repeat(64)}`;
 const DIGEST_B = `sha256:${'b'.repeat(64)}`;
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -149,7 +149,7 @@ describe('missingAt()', () => {
     expect(missingAt(undefined, false)).toBe('no Dockerfile');
     expect(missingAt('FROM node:24 AS relay\nFROM ${RELAY_BASE}', true)).toBe('no offline stage in its Dockerfile');
     expect(missingAt('FROM node:24\n# AS relay', true)).toBe('no relay or offline stage in its Dockerfile');
-    expect(missingAt(dockerfile, false)).toBe('no scripts/docker-publish.ts');
+    expect(missingAt(dockerfile, false)).toBe('no scripts/docker/publish.ts');
     // A stage named so only in passing is not one.
     expect(missingAt('FROM node:24 AS relay-old\nFROM relay AS offline2', true)).toBe('no relay or offline stage in its Dockerfile');
   });
@@ -352,7 +352,7 @@ function runScript(args: string[], env: Record<string, string>, bin: string) {
   });
 }
 
-describe.skipIf(process.platform === 'win32')('scripts/docker-publish.ts plan', () => {
+describe.skipIf(process.platform === 'win32')('scripts/docker/publish.ts plan', () => {
   /** gh api <path>, answered from a map of paths to JSON (a path missing: GitHub's 404). */
   const gh = (answers: Record<string, unknown>) => {
     const bin = mkdtempSync(join(scratch, 'gh-'));
@@ -374,7 +374,7 @@ process.stdout.write(JSON.stringify(answers[path]));`,
       : {
           [`repos/${repo}/contents/Dockerfile?ref=${COMMIT}`]: { encoding: 'base64', content: Buffer.from(dockerfile).toString('base64') },
         }),
-    ...(script ? { [`repos/${repo}/contents/scripts/docker-publish.ts?ref=${COMMIT}`]: { encoding: 'base64', content: '' } } : {}),
+    ...(script ? { [`repos/${repo}/contents/scripts/docker/publish.ts?ref=${COMMIT}`]: { encoding: 'base64', content: '' } } : {}),
   });
   const DOCKERFILE = 'FROM node:24-bookworm AS relay\nFROM relay AS offline\nFROM ${RELAY_BASE}\n';
   const out = (file: string) =>
@@ -445,7 +445,7 @@ process.stdout.write(JSON.stringify(answers[path]));`,
     for (const [files, lacks] of [
       [atCommit(undefined, false), 'no Dockerfile'],
       [atCommit('FROM node:24-bookworm AS relay\nFROM ${RELAY_BASE}\n'), 'no offline stage in its Dockerfile'],
-      [atCommit(DOCKERFILE, false), 'no scripts/docker-publish.ts'],
+      [atCommit(DOCKERFILE, false), 'no scripts/docker/publish.ts'],
     ] as const) {
       const r = runScript(['plan', '2026-12-10.3'], env, gh({ ...release, ...files }));
       expect(r.status).toBe(1);
@@ -463,7 +463,7 @@ process.stdout.write(JSON.stringify(answers[path]));`,
   });
 });
 
-describe.skipIf(process.platform === 'win32')('scripts/docker-publish.ts build --push, same, merge and latest', () => {
+describe.skipIf(process.platform === 'win32')('scripts/docker/publish.ts build --push, same, merge and latest', () => {
   /**
    * docker, as far as the script asks it: buildx build writes the metadata file it is given, imagetools
    * create logs its arguments, imagetools inspect --raw answers from INDEX (or INDEX_<tag's last part>:
@@ -810,8 +810,8 @@ describe('the Docker Hub workflow', () => {
     expect(jobs.build!.needs).toBe('plan');
     const plan = steps('plan').find((s) => s.id === 'plan')!;
     expect(plan.env?.VERSION).toBe('${{ inputs.version }}');
-    expect(plan.run).toContain('node scripts/docker-publish.ts plan "$VERSION"');
-    expect(plan.run!.indexOf('SECRETS_SET')).toBeLessThan(plan.run!.indexOf('docker-publish.ts plan'));
+    expect(plan.run).toContain('node scripts/docker/publish.ts plan "$VERSION"');
+    expect(plan.run!.indexOf('SECRETS_SET')).toBeLessThan(plan.run!.indexOf('scripts/docker/publish.ts plan'));
     const checkout = steps('build').find((s) => s.uses?.startsWith('actions/checkout@'))!;
     expect(checkout.with?.ref).toBe('${{ needs.plan.outputs.commit }}');
     expect(jobs.plan!.outputs?.commit).toBe('${{ steps.plan.outputs.commit }}');
@@ -842,7 +842,7 @@ describe('the Docker Hub workflow', () => {
     expect(login).toBeLessThan(push);
     expect(steps('build')[build]!.run).toContain('build --flavor "$FLAVOR" --platform "$PLATFORM"');
     expect(steps('build')[build]!.run).toContain('--load harness-relay:publish');
-    expect(steps('build')[smoke]!.run).toBe('node scripts/docker-publish.ts smoke harness-relay:publish --flavor "$FLAVOR"');
+    expect(steps('build')[smoke]!.run).toBe('node scripts/docker/publish.ts smoke harness-relay:publish --flavor "$FLAVOR"');
     expect(steps('build')[push]!.run).toContain('build --flavor "$FLAVOR"');
     expect(steps('build')[push]!.run).toContain('--push --digest-file "$RUNNER_TEMP/digests/${{ matrix.file }}"');
     expect(jobs.build!.env?.FLAVOR).toBe('${{ matrix.flavor }}');
@@ -880,10 +880,10 @@ describe('the Docker Hub workflow', () => {
     expect(step.env?.TAGS).toBe('${{ steps.plan.outputs.tags }}');
     expect(step.env?.OFFLINE_TAGS).toBe('${{ steps.plan.outputs.offline_tags }}');
     expect(step.run).toContain(
-      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/standard/*',
+      'node scripts/docker/publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/standard/*',
     );
     expect(step.run).toContain(
-      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$OFFLINE_TAGS" "$RUNNER_TEMP"/digests/offline/*',
+      'node scripts/docker/publish.ts merge --version "$VERSION" --tags "$OFFLINE_TAGS" "$RUNNER_TEMP"/digests/offline/*',
     );
     // Each flavor's digests apart, so that neither image is put together from the other's.
     const downloads = steps('publish').filter((s) => s.uses?.startsWith('actions/download-artifact@'));
@@ -900,15 +900,15 @@ describe('the Docker Hub workflow', () => {
     expect(push).toBeLessThan(same);
     expect(same).toBeLessThan(upload);
     expect(steps('build')[same]!.run).toBe(
-      'node scripts/docker-publish.ts same harness-relay:publish --platform "$PLATFORM" "$RUNNER_TEMP/digests/${{ matrix.file }}"',
+      'node scripts/docker/publish.ts same harness-relay:publish --platform "$PLATFORM" "$RUNNER_TEMP/digests/${{ matrix.file }}"',
     );
   });
 
   it('points latest and offline at the newest release last, one run at a time, whichever release the run published', () => {
     expect(jobs.latest!.needs).toBe('publish');
     expect(jobs.latest!.concurrency).toEqual({ group: 'docker-hub-latest', 'cancel-in-progress': false });
-    const step = steps('latest').find((s) => s.run?.includes('docker-publish.ts latest'))!;
-    expect(step.run).toBe('node scripts/docker-publish.ts latest');
+    const step = steps('latest').find((s) => s.run?.includes('scripts/docker/publish.ts latest'))!;
+    expect(step.run).toBe('node scripts/docker/publish.ts latest');
     expect(step.env?.GH_TOKEN).toBe('${{ github.token }}');
     expect(Object.keys(jobs)).toEqual(['plan', 'build', 'publish', 'latest']);
   });

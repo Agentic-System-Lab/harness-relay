@@ -13,30 +13,30 @@
  * there; last, `latest` and `offline` are pointed at GitHub's newest release's images, whichever release
  * the run published. The Docker workflow (docker.yml) runs the same steps against a
  * registry on its runner, and builds with `build --flavor offline --load` the image the check of a machine
- * without internet builds on (scripts/docker-check.ts --offline).
+ * without internet builds on (scripts/docker/check.ts --offline).
  *
  * Usage (plain node: Node's own modules and erasable TypeScript):
- *   node scripts/docker-publish.ts plan <version>
+ *   node scripts/docker/publish.ts plan <version>
  *       the release's commit and each flavor's version tag (`tags`, `offline_tags`), and whether it is the
  *       newest (`latest`), asked of GitHub through gh (GITHUB_REPOSITORY, GH_TOKEN), to $GITHUB_OUTPUT;
  *       refuses a release candidate, a draft, a pre-release, a version GitHub has no release of, and a
  *       release whose commit has no Dockerfile with both stages or no copy of this script
- *   node scripts/docker-publish.ts build [--flavor standard|offline] [--platform linux/<arch>] [--version <v>]
+ *   node scripts/docker/publish.ts build [--flavor standard|offline] [--platform linux/<arch>] [--version <v>]
  *                                        [--commit <sha>] (--load <name> | --push --digest-file <file>)
  *       the flavor's stage (`standard` by default), loaded into Docker as <name>, or pushed to
  *       DOCKER_IMAGE by its digest, which is written to <file>
- *   node scripts/docker-publish.ts smoke <image> [--flavor standard|offline]
+ *   node scripts/docker/publish.ts smoke <image> [--flavor standard|offline]
  *       starts it as it is and checks it: healthy, a sign-in link, Node's own ids, /app read-only, no
  *       agent CLI, no NODE_ENV; for `offline`, signed in, what it comes with as Harness Relay sees it
- *       (docker-check.ts's checkOfflineImage: voice input transcribing with its files, Cua)
- *   node scripts/docker-publish.ts same <image> --platform linux/<arch> <digest file>
+ *       (check.ts's checkOfflineImage: voice input transcribing with its files, Cua)
+ *   node scripts/docker/publish.ts same <image> --platform linux/<arch> <digest file>
  *       whether the image pushed by the digest in the file is <image>, the one loaded and checked, layer
  *       for layer: a build pushed again from the builder's cache, never one built anew
- *   node scripts/docker-publish.ts merge --tags "<ref> <ref>…" <digest file>…
+ *   node scripts/docker/publish.ts merge --tags "<ref> <ref>…" <digest file>…
  *       the digests (each file named for its platform, linux-amd64) put together as one image under the
  *       tags the registry does not have yet, then each tag checked to name it, with every platform and its
  *       attestations; a tag it has already is kept as it is
- *   node scripts/docker-publish.ts latest
+ *   node scripts/docker/publish.ts latest
  *       `latest` and `offline` pointed at GitHub's newest release's images (GITHUB_REPOSITORY, GH_TOKEN),
  *       once they are published; each left where it is until then
  *
@@ -49,8 +49,8 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { apiOf, checkOfflineImage, signIn, signInFrom } from './docker-check.ts';
-import { actionsData, parseVersion } from './release.ts';
+import { apiOf, checkOfflineImage, signIn, signInFrom } from './check.ts';
+import { actionsData, parseVersion } from '../release.ts';
 
 /** Docker Hub's repository the Release workflow publishes to, unless DOCKER_IMAGE names another. */
 export const DOCKER_IMAGE = 'agenticsystemlab/harness-relay';
@@ -124,7 +124,7 @@ export function missingAt(dockerfile: string | undefined, hasScript: boolean): s
   if (dockerfile === undefined) return 'no Dockerfile';
   const stages = ['relay', 'offline'].filter((stage) => !new RegExp(`^FROM\\s+\\S+\\s+AS\\s+${stage}\\s*$`, 'im').test(dockerfile));
   if (stages.length) return `no ${stages.join(' or ')} stage in its Dockerfile`;
-  if (!hasScript) return 'no scripts/docker-publish.ts';
+  if (!hasScript) return 'no scripts/docker/publish.ts';
   return undefined;
 }
 
@@ -295,7 +295,7 @@ export function indexContents(raw: string): { platforms: string[]; attestations:
 
 type Run = (args: string[], options?: { timeoutMs?: number; quiet?: boolean }) => SpawnSyncReturns<string>;
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const root = fileURLToPath(new URL('../..', import.meta.url));
 
 const docker: Run = (args, { timeoutMs = 120_000, quiet = true } = {}) =>
   spawnSync('docker', args, {
@@ -336,7 +336,7 @@ function gh(path: string): unknown {
 async function plan(version: string | undefined): Promise<number> {
   const repo = process.env.GITHUB_REPOSITORY;
   if (!version || !repo) {
-    say('Usage: node scripts/docker-publish.ts plan <version>, with GITHUB_REPOSITORY (and GH_TOKEN) set');
+    say('Usage: node scripts/docker/publish.ts plan <version>, with GITHUB_REPOSITORY (and GH_TOKEN) set');
     return 2;
   }
   const parsed = parseVersion(version);
@@ -366,7 +366,7 @@ async function plan(version: string | undefined): Promise<number> {
   const file = gh(`repos/${repo}/contents/Dockerfile?ref=${commit}`) as { content?: string; encoding?: string } | undefined;
   const dockerfile =
     file?.encoding === 'base64' && file.content !== undefined ? Buffer.from(file.content, 'base64').toString('utf8') : undefined;
-  const missing = missingAt(dockerfile, gh(`repos/${repo}/contents/scripts/docker-publish.ts?ref=${commit}`) !== undefined);
+  const missing = missingAt(dockerfile, gh(`repos/${repo}/contents/scripts/docker/publish.ts?ref=${commit}`) !== undefined);
   if (missing) {
     say(`${v} (${commit}) came before Harness Relay's Docker images, with ${missing}: it cannot be published on Docker Hub.`);
     return 1;
@@ -433,7 +433,7 @@ async function smoke(args: string[]): Promise<number> {
   const flavor = flavorOf(option(rest, '--flavor'));
   const [name, ...extra] = rest;
   if (!name || extra.length) {
-    say('Usage: node scripts/docker-publish.ts smoke <image> [--flavor standard|offline]');
+    say('Usage: node scripts/docker/publish.ts smoke <image> [--flavor standard|offline]');
     return 2;
   }
   const container = `relay-publish-check-${randomBytes(4).toString('hex')}`;
@@ -563,7 +563,7 @@ function same(args: string[]): number {
   const platform = option(rest, '--platform');
   const [local, file, ...more] = rest;
   if (!local || !file || more.length || !platform)
-    throw new Error('Usage: node scripts/docker-publish.ts same <image> --platform linux/<arch> <digest file>');
+    throw new Error('Usage: node scripts/docker/publish.ts same <image> --platform linux/<arch> <digest file>');
   const digest = readFileSync(file, 'utf8').trim();
   if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error(`${file} holds no digest`);
   const pushed = `${image()}@${digest}`;
@@ -586,7 +586,7 @@ function same(args: string[]): number {
 async function latest(): Promise<number> {
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo) {
-    say('Usage: node scripts/docker-publish.ts latest, with GITHUB_REPOSITORY (and GH_TOKEN) set');
+    say('Usage: node scripts/docker/publish.ts latest, with GITHUB_REPOSITORY (and GH_TOKEN) set');
     return 2;
   }
   const newest = (gh(`repos/${repo}/releases/latest`) as { tag_name?: string } | undefined)?.tag_name;
@@ -646,7 +646,7 @@ async function main(argv: string[]): Promise<number> {
     say(err instanceof Error ? err.message : String(err));
     return 1;
   }
-  say('Usage: node scripts/docker-publish.ts plan|build|smoke|same|merge|latest … (see the comment at its top)');
+  say('Usage: node scripts/docker/publish.ts plan|build|smoke|same|merge|latest … (see the comment at its top)');
   return 2;
 }
 

@@ -13,19 +13,19 @@
  * their maker's newest, which updates itself: Settings installs those.
  *
  * Usage, in the image's build (as root):
- *   node --import tsx scripts/docker-clis.ts <folder> <cli>...
+ *   node --import tsx scripts/docker/clis.ts <folder> <cli>...
  *     <cli>  claude, codex, copilot, opencode, goose, cline, openhands, pi, or `all` for the eight;
  *            separated by spaces or commas, as RELAY_CLIS is
  */
 import { mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../src/shared/types';
-import { CLI_RECIPES, CliInstaller, INSTALLS_CHECKED, installedProgram } from '../src/server/cliInstall';
-import { parseVersion } from '../src/server/cliVersion';
-import { runProcess } from '../src/server/process';
-import type { SettingsStore } from '../src/server/settings';
+import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
+import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { CLI_RECIPES, CliInstaller, INSTALLS_CHECKED, installedProgram } from '../../src/server/cliInstall';
+import { parseVersion } from '../../src/server/cliVersion';
+import { runProcess } from '../../src/server/process';
+import type { SettingsStore } from '../../src/server/settings';
 
 /** The CLIs an image can come with, in Settings' order: those whose install is the version checked. */
 export const IMAGE_CLIS: readonly Provider[] = PROVIDERS.filter((p) => INSTALLS_CHECKED.has(p));
@@ -130,7 +130,7 @@ export async function installClis(
 async function main(): Promise<number> {
   const [folder, ...words] = process.argv.slice(2);
   if (!folder) {
-    console.error('Usage: node --import tsx scripts/docker-clis.ts <folder> <cli>...');
+    console.error('Usage: node --import tsx scripts/docker/clis.ts <folder> <cli>...');
     return 2;
   }
   const { clis, refused } = parseClis(words);

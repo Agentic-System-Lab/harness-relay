@@ -42,13 +42,13 @@ import {
   sandboxSummary,
   signInFrom,
   silentWav,
-} from '../scripts/docker-check';
-import { IMAGE_VOICE_MODELS, buildSettings } from '../scripts/docker-offline';
-import { FLAVORS } from '../scripts/docker-publish';
+} from '../scripts/docker/check';
+import { IMAGE_VOICE_MODELS, buildSettings } from '../scripts/docker/offline';
+import { FLAVORS } from '../scripts/docker/publish';
 import { parseDirectComputer } from '../src/server/computer/direct';
 import { readConfig } from '../src/server/config';
 import { wavSeconds } from '../src/server/voice';
-import { IMAGE_CLIS, installClis, parseClis, refusal, type ImageInstaller } from '../scripts/docker-clis';
+import { IMAGE_CLIS, installClis, parseClis, refusal, type ImageInstaller } from '../scripts/docker/clis';
 import { CLI_RECIPES, installedProgram } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
 import { ENDPOINT_ID_RE, OPEN_PROVIDERS, PROVIDERS, VOICE_MODELS, isEndpointCli, type Provider } from '../src/shared/types';
@@ -58,7 +58,7 @@ import { loginLines, signInLink } from '../src/server/signin';
 
 // The Docker image (Dockerfile, compose.yaml, .dockerignore, docker/entrypoint.sh; docs/docker.md),
 // as written: what the Docker workflow (.github/workflows/docker.yml) builds and runs for real with
-// scripts/docker-check.ts, here checked offline against the server it packs.
+// scripts/docker/check.ts, here checked offline against the server it packs.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
@@ -469,12 +469,12 @@ describe('Dockerfile', () => {
     // Nothing from the build context: the base image's own script and packages (tsx runs the script),
     // which the image Docker Hub has too.
     expect(clis.filter((i) => i.op === 'COPY')).toEqual([]);
-    expect(existsSync(join(ROOT, 'scripts/docker-clis.ts'))).toBe(true);
+    expect(existsSync(join(ROOT, 'scripts/docker/clis.ts'))).toBe(true);
     const install = clis.find((i) => i.op === 'RUN')!.args;
     // Only when it names some: the image people build by default installs none. Python's compiled
     // files written at build time: OpenHands' folder is read-only at run time.
     expect(install).toContain(
-      'if [ -n "$RELAY_CLIS" ]; then UV_COMPILE_BYTECODE=1 node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi',
+      'if [ -n "$RELAY_CLIS" ]; then UV_COMPILE_BYTECODE=1 node --import tsx scripts/docker/clis.ts /opt/relay-clis $RELAY_CLIS; fi',
     );
     // Nothing in it the user it runs as may write, uv's lock files included.
     // Root's first, whatever owner an archive carried (it could be the user it runs as), then read-only.
@@ -496,7 +496,7 @@ describe("the Dockerfile's offline stage (the -offline tags)", () => {
     expect(offline[0]).toEqual({ op: 'FROM', args: 'relay AS offline' });
     expect(offline.filter((i) => i.op === 'USER').map((i) => i.args)).toEqual(['root', 'node']);
     expect(offline.at(-1)).toEqual({ op: 'USER', args: 'node' });
-    expect(run).toContain(`node --import tsx scripts/docker-offline.ts ${OFFLINE_VOICE_DIR} /opt/relay-cua ${OFFLINE_CUA}`);
+    expect(run).toContain(`node --import tsx scripts/docker/offline.ts ${OFFLINE_VOICE_DIR} /opt/relay-cua ${OFFLINE_CUA}`);
     // Root's first, whatever owner an archive carried (speaker separation's: 1001, which RELAY_UID can be).
     expect(run.replace(/\s+/g, ' ')).toContain(
       `chown -R root:root ${OFFLINE_VOICE_DIR} /opt/relay-cua; chmod -R go-w,a+rX ${OFFLINE_VOICE_DIR} /opt/relay-cua`,
@@ -504,7 +504,7 @@ describe("the Dockerfile's offline stage (the -offline tags)", () => {
     // What the installs write besides goes to a scratch folder, removed: never the image's /data or home.
     expect(run).toMatch(/scratch=\$\(mktemp -d\);/);
     expect(run).toContain('RELAY_DATA_DIR="$scratch/data" TMPDIR="$scratch" HOME="$scratch/home"');
-    expect(run.indexOf('rm -rf "$scratch"')).toBeGreaterThan(run.indexOf('docker-offline.ts'));
+    expect(run.indexOf('rm -rf "$scratch"')).toBeGreaterThan(run.indexOf('scripts/docker/offline.ts'));
     expect(run).toMatch(/^set -eu;/);
   });
 
@@ -648,12 +648,12 @@ describe('.dockerignore', () => {
 });
 
 describe('the packages the image installs', () => {
-  /** What the image runs, besides every file of the server: the scripts started in it (docs/docker.md, scripts/docker-check.ts). */
+  /** What the image runs, besides every file of the server: the scripts started in it (docs/docker.md, scripts/docker/check.ts). */
   const ENTRIES = [
     'scripts/login.ts',
     'scripts/sandbox-check.ts',
-    'scripts/docker-clis.ts',
-    'scripts/docker-check.ts',
+    'scripts/docker/clis.ts',
+    'scripts/docker/check.ts',
     'scripts/cli-check/model.ts',
   ];
   const IMPORT = /(?:^|[\s;])(?:import|export)\s+(type\s+)?(?:[^'";]*?\bfrom\s*)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
@@ -760,7 +760,7 @@ describe('docker/entrypoint.sh', () => {
   });
 });
 
-describe('scripts/docker-check.ts', () => {
+describe('scripts/docker/check.ts', () => {
   it('finds the sign-in link the server prints in the container, and the one npm run login prints', () => {
     const logs = [
       `Harness Relay API listening on http://0.0.0.0:9001`,
@@ -808,7 +808,7 @@ describe('scripts/docker-check.ts', () => {
   });
 });
 
-describe('scripts/docker-clis.ts', () => {
+describe('scripts/docker/clis.ts', () => {
   it('can put in the image the CLIs whose install is the version checked: those that run on your own model server with no sign-in', () => {
     // Claude Code, Codex and Copilot on an endpoint need no sign-in; Grok needs its own to start.
     expect([...IMAGE_CLIS].sort()).toEqual([...OPEN_PROVIDERS, ...PROVIDERS.filter((p) => isEndpointCli(p) && p !== 'grok')].sort());
@@ -889,7 +889,7 @@ describe('scripts/docker-clis.ts', () => {
   );
 });
 
-describe("scripts/docker-check.ts's offline check", () => {
+describe("scripts/docker/check.ts's offline check", () => {
   const yaml = offlineCompose(9123);
   // `!reset` is Compose's, which the YAML parser leaves as it is.
   const file = parse(yaml.replace('!reset ', '')) as {
@@ -914,7 +914,7 @@ describe("scripts/docker-check.ts's offline check", () => {
     const model = file.services.model!;
     expect(model.networks).toEqual(['offline']);
     expect(model.image).toBe('${RELAY_IMAGE:-harness-relay:local}');
-    expect(model.entrypoint).toEqual(['node', '--import', 'tsx', 'scripts/docker-check.ts', '--serve-model', String(MODEL_PORT)]);
+    expect(model.entrypoint).toEqual(['node', '--import', 'tsx', 'scripts/docker/check.ts', '--serve-model', String(MODEL_PORT)]);
     expect(MODEL_ID).toBe(MODEL);
     expect(ENDPOINT_ID).toMatch(ENDPOINT_ID_RE);
   });
@@ -981,15 +981,12 @@ describe('the Docker workflow', () => {
       'docker/**',
       'package.json',
       'package-lock.json',
-      'scripts/docker-check.ts',
+      'scripts/docker/**',
       '.github/workflows/docker.yml',
       // How Docker Hub's image is built and published, which the image without internet is built on.
-      'scripts/docker-publish.ts',
       'scripts/release.ts',
       '.github/workflows/docker-publish.yml',
       // What the image for a machine without internet is made of, and its check's model.
-      'scripts/docker-clis.ts',
-      'scripts/docker-offline.ts',
       'compose.computer.yaml',
       'src/server/voice.ts',
       'src/server/diarization.ts',
@@ -1010,7 +1007,7 @@ describe('the Docker workflow', () => {
     ])
       expect(paths).toContain(path);
     expect(workflow).toContain('RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build');
-    expect(workflow).toContain('node scripts/docker-check.ts --no-build');
+    expect(workflow).toContain('node scripts/docker/check.ts --no-build');
   });
 
   type Job = {
@@ -1029,11 +1026,11 @@ describe('the Docker workflow', () => {
     const build = step('Build the image');
     expect(build.env?.OFFLINE).toBe('${{ matrix.offline }}');
     // The offline image built as docker-publish.yml builds it, then the last stage on it, as people do.
-    expect(build.run).toContain('node scripts/docker-publish.ts build --flavor offline --load harness-relay:published-offline');
+    expect(build.run).toContain('node scripts/docker/publish.ts build --flavor offline --load harness-relay:published-offline');
     expect(build.run).toContain('export RELAY_BASE=harness-relay:published-offline RELAY_CLIS=all');
     expect(build.run!.indexOf('export RELAY_BASE')).toBeLessThan(build.run!.indexOf('docker compose --progress plain build'));
     expect(step('Check the image').env?.OFFLINE).toBe("${{ matrix.offline && '--offline' || '' }}");
-    expect(workflow).toContain('node scripts/docker-check.ts --no-build $OFFLINE');
+    expect(workflow).toContain('node scripts/docker/check.ts --no-build $OFFLINE');
   });
 
   it('builds and checks both on x86_64 and on Arm, each on a runner of its own processor', () => {
@@ -1058,19 +1055,19 @@ describe('the Docker workflow', () => {
     const runs = job.steps.map((s) => s.run ?? '').filter(Boolean);
     const order = [
       'gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name',
-      'node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --load harness-relay:publish-check',
-      'node scripts/docker-publish.ts smoke harness-relay:publish-check --flavor "$FLAVOR"',
+      'node scripts/docker/publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --load harness-relay:publish-check',
+      'node scripts/docker/publish.ts smoke harness-relay:publish-check --flavor "$FLAVOR"',
       '--push --digest-file "$RUNNER_TEMP/digests/linux-amd64"',
-      'node scripts/docker-publish.ts same harness-relay:publish-check --platform linux/amd64 "$RUNNER_TEMP/digests/linux-amd64"',
-      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*',
+      'node scripts/docker/publish.ts same harness-relay:publish-check --platform linux/amd64 "$RUNNER_TEMP/digests/linux-amd64"',
+      'node scripts/docker/publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*',
       // Published again, asked with another version annotation that a new index would carry: the tag kept
       // as it is, byte for byte.
-      'node scripts/docker-publish.ts merge --version "$VERSION-again" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX"',
+      'node scripts/docker/publish.ts merge --version "$VERSION-again" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX"',
       "grep -q 'is published already: kept as it is'",
       'test "$before" = "$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)"',
-      'node scripts/docker-publish.ts latest',
+      'node scripts/docker/publish.ts latest',
       'docker image rm harness-relay:publish-check',
-      'node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:$NEWEST" --flavor "$FLAVOR"',
+      'node scripts/docker/publish.ts smoke "$DOCKER_IMAGE:$NEWEST" --flavor "$FLAVOR"',
     ].map((text) => runs.findIndex((r) => r.includes(text)));
     expect(
       order.every((at) => at > -1),

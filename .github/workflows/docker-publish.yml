@@ -7,7 +7,7 @@ name: Docker Hub
 # pushed by its digest with its provenance and SBOM, and what was pushed compared with what was checked;
 # then published as one image under the release's version (`<version>-offline`), and last `latest`
 # (`offline`) pointed at GitHub's newest release's images, whichever release the run published
-# (scripts/docker-publish.ts). The Release workflow calls it once a release is out, never for a release
+# (scripts/docker/publish.ts). The Release workflow calls it once a release is out, never for a release
 # candidate. Run it by hand (Actions → Docker Hub → Run workflow, from main) for a release that is out:
 # when its publishing failed, or the secrets were not set yet; publishing an older release again never
 # moves `latest` back.
@@ -75,7 +75,7 @@ jobs:
             echo "::error::DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are not both set as the repository's secrets: nothing was published. Set them (docs/developer-guide.md, \"Releasing\"), then run this workflow by hand with the version $VERSION."
             exit 1
           fi
-          node scripts/docker-publish.ts plan "$VERSION"
+          node scripts/docker/publish.ts plan "$VERSION"
 
   build:
     name: Build (${{ matrix.flavor }}, ${{ matrix.platform }})
@@ -122,10 +122,10 @@ jobs:
       - uses: docker/setup-buildx-action@v4
 
       - name: Build the image
-        run: node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --load harness-relay:publish
+        run: node scripts/docker/publish.ts build --flavor "$FLAVOR" --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --load harness-relay:publish
 
       - name: Start it and check it
-        run: node scripts/docker-publish.ts smoke harness-relay:publish --flavor "$FLAVOR"
+        run: node scripts/docker/publish.ts smoke harness-relay:publish --flavor "$FLAVOR"
 
       - uses: docker/login-action@v4
         with:
@@ -137,12 +137,12 @@ jobs:
       - name: Push it by its digest
         run: |
           mkdir -p "$RUNNER_TEMP/digests"
-          node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --push --digest-file "$RUNNER_TEMP/digests/${{ matrix.file }}"
+          node scripts/docker/publish.ts build --flavor "$FLAVOR" --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --push --digest-file "$RUNNER_TEMP/digests/${{ matrix.file }}"
 
       # What was pushed is the image checked, layer for layer: a build the builder's cache no longer held
       # would have been built again, unchecked, and is never published.
       - name: Check that it is the image checked
-        run: node scripts/docker-publish.ts same harness-relay:publish --platform "$PLATFORM" "$RUNNER_TEMP/digests/${{ matrix.file }}"
+        run: node scripts/docker/publish.ts same harness-relay:publish --platform "$PLATFORM" "$RUNNER_TEMP/digests/${{ matrix.file }}"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -188,7 +188,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-        run: node scripts/docker-publish.ts plan "$VERSION"
+        run: node scripts/docker/publish.ts plan "$VERSION"
 
       - uses: docker/setup-buildx-action@v4
 
@@ -203,8 +203,8 @@ jobs:
           TAGS: ${{ steps.plan.outputs.tags }}
           OFFLINE_TAGS: ${{ steps.plan.outputs.offline_tags }}
         run: |
-          node scripts/docker-publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/standard/*
-          node scripts/docker-publish.ts merge --version "$VERSION" --tags "$OFFLINE_TAGS" "$RUNNER_TEMP"/digests/offline/*
+          node scripts/docker/publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/standard/*
+          node scripts/docker/publish.ts merge --version "$VERSION" --tags "$OFFLINE_TAGS" "$RUNNER_TEMP"/digests/offline/*
           {
             echo "On Docker Hub: \`${TAGS// /\`, \`}\`, and the offline image \`${OFFLINE_TAGS// /\`, \`}\` (linux/amd64, linux/arm64), published by this run but for a tag said above to be kept as it was."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -240,4 +240,4 @@ jobs:
       - name: Point latest and offline at the newest release's images
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/docker-publish.ts latest
+        run: node scripts/docker/publish.ts latest

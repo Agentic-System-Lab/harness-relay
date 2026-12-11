@@ -453,7 +453,7 @@ function split(text: string): string[] {
 
 /**
  * Starts the scripted model, on 127.0.0.1 and a port of its own unless told otherwise: another address
- * serves it to other machines' CLIs (scripts/docker-check.ts's offline check runs it in a container
+ * serves it to other machines' CLIs (scripts/docker/check.ts's offline check runs it in a container
  * beside Harness Relay's).
  */
 export async function startModel(scenarios: Scenarios, at: { host?: string; port?: number } = {}): Promise<ScriptedModel> {

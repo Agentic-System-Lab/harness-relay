@@ -8,7 +8,7 @@
  * checks (voice input's engine started with each model and answering), on the image's own processor.
  *
  * Usage, in the image's build (as root):
- *   node --import tsx scripts/docker-offline.ts <voice folder> <Cua's folder> <Cua's link>
+ *   node --import tsx scripts/docker/offline.ts <voice folder> <Cua's folder> <Cua's link>
  *
  * With RELAY_DATA_DIR and TMPDIR set to scratch folders of the build's own: what the installs write
  * besides (voice input's served folder, downloads in progress) goes there, never in the image's /data.
@@ -17,13 +17,13 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } fr
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { VOICE_MODELS, type VoiceModelId } from '../src/shared/types';
-import { InstallJob } from '../src/server/cliInstall';
-import { CUA_VERSION, installCua, parseCuaVersion } from '../src/server/computer/install';
-import { withLang } from '../src/server/i18n';
-import { runProcess } from '../src/server/process';
-import type { SettingsStore, VoiceSettings } from '../src/server/settings';
-import { VoiceService } from '../src/server/voice';
+import { VOICE_MODELS, type VoiceModelId } from '../../src/shared/types';
+import { InstallJob } from '../../src/server/cliInstall';
+import { CUA_VERSION, installCua, parseCuaVersion } from '../../src/server/computer/install';
+import { withLang } from '../../src/server/i18n';
+import { runProcess } from '../../src/server/process';
+import type { SettingsStore, VoiceSettings } from '../../src/server/settings';
+import { VoiceService } from '../../src/server/voice';
 
 /** The models the image comes with: every one Settings offers (`VOICE_MODELS`), none of the older ones. */
 export const IMAGE_VOICE_MODELS: readonly VoiceModelId[] = VOICE_MODELS;
@@ -131,7 +131,7 @@ export async function installCuaProgram(folder: string, link: string): Promise<v
 async function main(argv: string[]): Promise<number> {
   const [voiceDir, cuaDir, cuaLink, ...rest] = argv;
   if (!voiceDir || !cuaDir || !cuaLink || rest.length || ![voiceDir, cuaDir, cuaLink].every(isAbsolute)) {
-    console.error('Usage: node --import tsx scripts/docker-offline.ts <voice folder> <Cua folder> <Cua link> (absolute paths)');
+    console.error('Usage: node --import tsx scripts/docker/offline.ts <voice folder> <Cua folder> <Cua link> (absolute paths)');
     return 2;
   }
   if (existsSync(cuaLink) && !lstatSync(cuaLink).isSymbolicLink()) {

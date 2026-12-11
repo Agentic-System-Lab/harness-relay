@@ -10,7 +10,7 @@
  *
  * With --offline, the image that comes with the agent CLIs (RELAY_CLIS=all; docs/docker.md, "Without
  * internet"), built as people build it there: on Harness Relay's image as Docker Hub has it (the
- * Dockerfile's `relay` stage, built first as scripts/docker-publish.ts builds it for Docker Hub, with
+ * Dockerfile's `relay` stage, built first as scripts/docker/publish.ts builds it for Docker Hub, with
  * Node's own ids), named as RELAY_BASE, with every CLI and the given ids added by the last stage. Run as
  * a machine without internet runs it: on a network of its own that reaches nothing
  * else (`internal`), with a model server beside it on that network (the scripted model of
@@ -20,7 +20,7 @@
  * of them answers a turn on the model server, as a member of a chat of its own. The sandbox check needs the internet, so it is left out.
  *
  * Usage (Docker Engine with Compose v2.24.4 or later; Linux, or Docker Desktop):
- *   node scripts/docker-check.ts [--no-build] [--no-sandbox] [--offline] [--keep]
+ *   node scripts/docker/check.ts [--no-build] [--no-sandbox] [--offline] [--keep]
  *     --no-build    use the image built already (RELAY_IMAGE, else harness-relay:check)
  *     --no-sandbox  leave out the sandbox check, for a machine whose containers cannot reach the network
  *     --offline     as a machine without internet runs it, with the CLIs the image comes with (above)
@@ -41,7 +41,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /**
- * The CLIs an image can come with (scripts/docker-clis.ts's `IMAGE_CLIS`, which test/docker.test.ts
+ * The CLIs an image can come with (scripts/docker/clis.ts's `IMAGE_CLIS`, which test/docker.test.ts
  * holds equal): each one's program is named as the CLI is.
  */
 export const OFFLINE_CLIS = ['claude', 'codex', 'copilot', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const;
@@ -54,7 +54,7 @@ export const OFFLINE_OPEN_CLIS = ['opencode', 'goose', 'cline', 'openhands', 'pi
 
 /**
  * The CLIs the offline check expects in the image: every one when it builds it (`RELAY_CLIS=all`),
- * else those `RELAY_CLIS` names (`all`, or names apart, as scripts/docker-clis.ts reads them), else
+ * else those `RELAY_CLIS` names (`all`, or names apart, as scripts/docker/clis.ts reads them), else
  * those the image has.
  */
 export function expectedClis(build: boolean, named: string | undefined, listed: readonly string[]): string[] {
@@ -105,7 +105,7 @@ export function offlineCompose(port: number): string {
     '  model:',
     `    image: ${image}`,
     '    init: true',
-    `    entrypoint: [node, --import, tsx, scripts/docker-check.ts, --serve-model, '${MODEL_PORT}']`,
+    `    entrypoint: [node, --import, tsx, scripts/docker/check.ts, --serve-model, '${MODEL_PORT}']`,
     '    healthcheck: { disable: true }',
     '    networks: [offline]',
     '  door:',
@@ -384,7 +384,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The offline check's model server, in its container: the scripted model, every address, until stopped. */
 async function serveModel(port: number): Promise<number> {
-  const { startModel } = await import('./cli-check/model.ts');
+  const { startModel } = await import('../cli-check/model.ts');
   const model = await startModel({ reply: {} }, { host: '0.0.0.0', port });
   console.log(`[model] ${MODEL_ID} at ${model.url}`);
   await new Promise(() => undefined);
@@ -593,7 +593,7 @@ async function main(argv: string[]): Promise<number> {
   const known = ['--no-build', '--no-sandbox', '--offline', '--keep'];
   const unknown = argv.filter((a) => !known.includes(a));
   if (unknown.length) {
-    console.error(`Unknown option ${unknown.join(', ')}. Usage: node scripts/docker-check.ts [${known.join('] [')}]`);
+    console.error(`Unknown option ${unknown.join(', ')}. Usage: node scripts/docker/check.ts [${known.join('] [')}]`);
     return 2;
   }
   const build = !argv.includes('--no-build');
@@ -602,7 +602,7 @@ async function main(argv: string[]): Promise<number> {
   const sandbox = !argv.includes('--no-sandbox') && !offline;
   const keep = argv.includes('--keep');
 
-  const root = fileURLToPath(new URL('..', import.meta.url));
+  const root = fileURLToPath(new URL('../..', import.meta.url));
   const project = `relay-check-${randomBytes(4).toString('hex')}`;
   const port = await freePort();
   const ids = containerIds(process.getuid?.(), process.getgid?.());
@@ -669,7 +669,7 @@ async function main(argv: string[]): Promise<number> {
     if (build && offline) {
       const b = run(
         process.execPath,
-        [join(root, 'scripts', 'docker-publish.ts'), 'build', '--flavor', 'offline', '--load', base],
+        [join(root, 'scripts', 'docker', 'publish.ts'), 'build', '--flavor', 'offline', '--load', base],
         2_400_000,
       );
       if (

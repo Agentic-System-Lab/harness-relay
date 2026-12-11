@@ -101,7 +101,7 @@ CMD ["node", "--import", "tsx", "src/server/index.ts"]
 # The `relay` stage with what a machine without internet cannot download from Settings (docs/docker.md,
 # "The offline image"): voice input's engine, its three models and speaker separation (about 2.7 GB),
 # and Cua's program for the computer tools, each installed as Settings installs it, by the same code
-# (scripts/docker-offline.ts), checked on this processor, and read-only for the user it runs as.
+# (scripts/docker/offline.ts), checked on this processor, and read-only for the user it runs as.
 # Root's, whatever owner their archives carry (speaker separation's: GitHub's runner's 1001, which the
 # user it runs as can be), and read-only for every other user.
 # Harness Relay uses those files as they are (RELAY_VOICE_PROVIDED) and offers to download or remove
@@ -113,7 +113,7 @@ USER root
 RUN set -eu; \
   scratch=$(mktemp -d); \
   RELAY_DATA_DIR="$scratch/data" TMPDIR="$scratch" HOME="$scratch/home" \
-    node --import tsx scripts/docker-offline.ts /opt/relay-voice /opt/relay-cua /usr/local/bin/cua; \
+    node --import tsx scripts/docker/offline.ts /opt/relay-voice /opt/relay-cua /usr/local/bin/cua; \
   rm -rf "$scratch"; \
   chown -R root:root /opt/relay-voice /opt/relay-cua; \
   chmod -R go-w,a+rX /opt/relay-voice /opt/relay-cua
@@ -123,7 +123,7 @@ USER node
 
 # --- The agent CLIs the image comes with (RELAY_CLIS), for a machine without internet ---------------
 # None unless RELAY_CLIS names some: claude, codex, copilot, opencode, goose, cline, openhands, pi, or
-# all. Each installed as Settings installs it (scripts/docker-clis.ts, from the base image itself), at
+# all. Each installed as Settings installs it (scripts/docker/clis.ts, from the base image itself), at
 # the version that image was checked with, into /opt/relay-clis/<cli>, with its program linked in
 # /opt/relay-clis/bin. In a stage of its own, so that only that folder reaches the image, not the
 # installers' downloads and caches. They stay as the image has them, read-only for the user it runs as
@@ -132,7 +132,7 @@ USER node
 FROM ${RELAY_BASE} AS clis
 USER root
 ARG RELAY_CLIS=""
-RUN if [ -n "$RELAY_CLIS" ]; then UV_COMPILE_BYTECODE=1 node --import tsx scripts/docker-clis.ts /opt/relay-clis $RELAY_CLIS; fi \
+RUN if [ -n "$RELAY_CLIS" ]; then UV_COMPILE_BYTECODE=1 node --import tsx scripts/docker/clis.ts /opt/relay-clis $RELAY_CLIS; fi \
   && chown -R root:root /opt/relay-clis \
   && chmod -R go-w /opt/relay-clis
 
