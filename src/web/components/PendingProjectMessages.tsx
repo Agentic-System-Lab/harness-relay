@@ -1,24 +1,28 @@
 import { useId, useRef, useState } from 'react';
 import { suggestedAdjustments } from '../../shared/notify';
-import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskThread } from '../../shared/types';
-import { useT } from '../i18n';
+import { proposalUpdate } from '../../shared/scheduleProposal';
+import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskScheduleProposal, TaskThread } from '../../shared/types';
+import { useI18n } from '../i18n';
 import { hashFor } from '../route';
+import { browserTimeZone, describeRepeat } from '../schedule';
 import { offersReadNow, type TaskDecision } from '../taskGroups';
+import { ClockIcon } from './icons';
 
 const PREVIEW = 3;
 
 /**
  * The board's For me to handle: suggested project task adjustments (when the lead proposed changes waiting for
  * review), the tasks that wait for the user's decision (an approval, a team to confirm, a question, a goal
- * held up, or a team handed back at one of Relay's limits), each linking to its chat, where deciding takes it
- * off (and a handed-back task with pending project messages can process them directly here); then the messages
- * members addressed to the user, the oldest three first, each marked as handled here.
+ * held up, or a team handed back at one of Relay's limits), proposed automations waiting to be created or
+ * dismissed, each linking straight to its task (and proposal message), and the messages members addressed to
+ * the user, the oldest three first, each marked as handled here.
  */
 export function PendingProjectMessages({
   heading,
   adjustments,
   onReviewAdjustments,
   decisions,
+  scheduleProposals = [],
   waiting,
   messages,
   threads,
@@ -30,6 +34,7 @@ export function PendingProjectMessages({
   adjustments?: ProjectAdjustmentPlan;
   onReviewAdjustments?: () => void;
   decisions: { conv: ConversationSummary; status: TaskDecision }[];
+  scheduleProposals?: TaskScheduleProposal[];
   waiting: Record<string, number>;
   messages: TaskMessage[];
   threads: TaskThread[];
@@ -37,15 +42,16 @@ export function PendingProjectMessages({
   onHandle: (messageId: string) => Promise<boolean>;
   onReadNow: (convId: string) => Promise<boolean>;
 }) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const k = t.taskGroup;
   const list = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const [all, setAll] = useState(false);
   const [saving, setSaving] = useState<string>();
   const [reading, setReading] = useState<string>();
+  const zone = browserTimeZone();
   const adjustmentItems = suggestedAdjustments(adjustments);
-  const count = (adjustmentItems.length > 0 ? 1 : 0) + decisions.length + messages.length;
+  const count = (adjustmentItems.length > 0 ? 1 : 0) + decisions.length + scheduleProposals.length + messages.length;
   return (
     <section className="project-pending" aria-labelledby={heading}>
       <div className="project-pending-head">
@@ -110,6 +116,33 @@ export function PendingProjectMessages({
                   )}
                   <a href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(k.taskDecision[status], conv.title)}>
                     {k.taskDecision[status]}
+                  </a>
+                </div>
+              </li>
+            );
+          })}
+          {scheduleProposals.map((item) => {
+            const when = describeRepeat(proposalUpdate(item.proposal, zone).repeat, t, lang);
+            return (
+              <li key={`schedule-${item.threadId}-${item.messageId}`} className="project-pending-schedule">
+                <div className="project-pending-meta muted small">
+                  <span>{item.agentName ? `${item.threadTitle} · @${item.agentName}` : item.threadTitle}</span>
+                  <time dateTime={new Date(item.createdAt).toISOString()}>{formatTime(item.createdAt)}</time>
+                </div>
+                <div className="project-pending-schedule-cadence">
+                  <span className="project-automation-cadence">
+                    <ClockIcon size={12} />
+                    <span>{when}</span>
+                  </span>
+                  <span className="muted small">{k.scheduleProposal}</span>
+                </div>
+                <p className="task-message-text">{item.proposal.text}</p>
+                <div className="project-pending-actions">
+                  <a
+                    href={hashFor({ page: 'chat', id: item.threadId, messageId: item.messageId })}
+                    aria-label={k.decideIn(k.reviewProposal, item.threadTitle)}
+                  >
+                    {k.reviewProposal}
                   </a>
                 </div>
               </li>

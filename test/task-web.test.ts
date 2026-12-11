@@ -3,7 +3,16 @@
  * the board's columns and threads, the board's own route, and which chat works in its project's folder.
  */
 import { describe, expect, it } from 'vitest';
-import { HAND_BACK_REASONS, type ConversationGroup, type ConversationSummary, type TaskCard, type TaskMessage } from '../src/shared/types';
+import { t as serverT, withLang } from '../src/server/i18n';
+import { autoTeam } from '../src/web/autoTeam';
+import {
+  HAND_BACK_REASONS,
+  type ConversationGroup,
+  type ConversationSummary,
+  type TaskAutomation,
+  type TaskCard,
+  type TaskMessage,
+} from '../src/shared/types';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import { hashFor, routeFromHash } from '../src/web/route';
@@ -15,9 +24,12 @@ import {
   chatProjectFolder,
   columnCardsHeight,
   decisionThreads,
+  normalizeProjectStart,
   offersChatReadNow,
   previewCardCount,
+  projectStartOptions,
   offersReadNow,
+  taskAutomationState,
   taskDecision,
   taskGroupName,
   taskMove,
@@ -389,5 +401,85 @@ describe('searching project messages', () => {
       { day: 'November 30, 2026', rows: [rows[0]] },
       { day: 'December 1, 2026', rows: [rows[1], rows[2]] },
     ]);
+  });
+});
+
+describe('project overview automations & goal copy', () => {
+  const base: TaskAutomation = {
+    threadId: 't1',
+    threadTitle: 'Morning Greeting',
+    text: 'Say good morning',
+    repeat: { kind: 'daily', time: '09:00' },
+    timeZone: 'Asia/Taipei',
+    enabled: true,
+  };
+
+  it('formats automation states across scheduled, manual, event, finished, paused and trouble cases', () => {
+    const nextRunAt = Date.UTC(2026, 11, 12, 1, 0); // 09:00 Asia/Taipei
+    expect(taskAutomationState({ ...base, nextRunAt }, en, 'en')).toContain('09:00');
+    expect(taskAutomationState({ ...base, repeat: { kind: 'weekly', days: [1, 3, 5], time: '09:00' }, nextRunAt }, en, 'en')).toContain(
+      '09:00',
+    );
+    expect(taskAutomationState({ ...base, repeat: { kind: 'interval', hours: 6 }, nextRunAt }, en, 'en')).toContain('next ');
+    expect(taskAutomationState({ ...base, enabled: false }, en, 'en')).toBe(en.schedule.paused);
+    expect(taskAutomationState({ ...base, repeat: { kind: 'manual' }, enabled: true }, en, 'en')).toBe(en.schedule.manualState);
+    expect(taskAutomationState({ ...base, repeat: { kind: 'manual' }, enabled: false }, en, 'en')).toBe(en.schedule.paused);
+    expect(
+      taskAutomationState({ ...base, repeat: { kind: 'event', triggers: [{ source: 'file', pattern: '*.md' }] }, enabled: true }, en, 'en'),
+    ).toBe(en.taskGroup.automationActive);
+    expect(
+      taskAutomationState(
+        { ...base, repeat: { kind: 'event', triggers: [{ source: 'file', pattern: '*.md' }] }, enabled: false },
+        en,
+        'en',
+      ),
+    ).toBe(en.schedule.paused);
+    expect(
+      taskAutomationState(
+        { ...base, repeat: { kind: 'event', triggers: [{ source: 'file', pattern: '*.md' }] }, enabled: true, watchError: true },
+        en,
+        'en',
+      ),
+    ).toBe(en.schedule.sidebar.watchError);
+    for (const res of ['failed', 'missed', 'skipped'] as const) {
+      expect(taskAutomationState({ ...base, lastResult: res }, en, 'en')).toBe(en.schedule.sidebar.problem(en.schedule.results[res]));
+    }
+    expect(taskAutomationState({ ...base, nextRunAt, lastResult: 'sent' }, en, 'en')).toContain('09:00');
+    expect(taskAutomationState({ ...base, nextRunAt, lastResult: 'queued' }, en, 'en')).toContain('09:00');
+    expect(taskAutomationState({ ...base, repeat: { kind: 'once', at: 5000 }, enabled: false, lastRunAt: 5000 }, en, 'en')).toBe(
+      en.schedule.finished,
+    );
+    expect(taskAutomationState({ ...base, repeat: { kind: 'once', at: 5000 }, enabled: false, lastRunAt: 4000 }, en, 'en')).toBe(
+      en.schedule.paused,
+    );
+  });
+
+  it('guides users to describe outcomes, files and schedules instead of asking for a sentence or two', () => {
+    expect(zhTW.taskGroup.goalHelp).not.toContain('一兩句話');
+    expect(zhTW.taskGroup.noGoal).not.toContain('一兩句話');
+    expect(en.taskGroup.goalHelp.toLowerCase()).not.toContain('sentence or two');
+    expect(en.taskGroup.noGoal.toLowerCase()).not.toContain('sentence or two');
+    expect(withLang('zh-TW', () => serverT().taskGoalRequired)).not.toContain('一兩句話');
+    expect(withLang('en', () => serverT().taskGoalRequired).toLowerCase()).not.toContain('sentence or two');
+    expect(zhTW.taskGroup.start.review.hint).toContain('編輯調整');
+    expect(en.taskGroup.start.review.hint.toLowerCase()).toContain('edit');
+  });
+
+  it('autoTeam honors an explicit project permission level', () => {
+    expect(autoTeam(['/tmp/p'], true, undefined, false).settings).toMatchObject({ permission: 'edit', approvals: 'auto' });
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'read-only').settings).toMatchObject({ permission: 'read-only' });
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'edit').settings.approvals).toBeUndefined();
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'full').settings).toMatchObject({ permission: 'full' });
+  });
+
+  it('restricts group-to-project start choices to review or manual when the group already has conversations', () => {
+    expect(projectStartOptions(false)).toEqual(['review', 'auto', 'manual']);
+    expect(projectStartOptions(true)).toEqual(['review', 'manual']);
+    expect(normalizeProjectStart('review', false)).toBe('review');
+    expect(normalizeProjectStart('auto', false)).toBe('auto');
+    expect(normalizeProjectStart('manual', false)).toBe('manual');
+    expect(normalizeProjectStart('review', true)).toBe('review');
+    expect(normalizeProjectStart('auto', true)).toBe('review');
+    expect(normalizeProjectStart('manual', true)).toBe('manual');
   });
 });

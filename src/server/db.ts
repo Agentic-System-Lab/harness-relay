@@ -876,6 +876,8 @@ const MIGRATIONS: string[] = [
   ALTER TABLE notifications_new RENAME TO notifications;
   CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
   CREATE INDEX notifications_by_group ON notifications(group_id);`,
+  // 69: default file permission level for a project's new tasks (`TaskGroupInfo.permission`: 'read-only' | 'edit' | 'auto' | 'full').
+  `ALTER TABLE conversation_groups ADD COLUMN task_permission TEXT;`,
 ];
 
 /**

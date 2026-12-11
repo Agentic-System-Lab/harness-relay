@@ -4767,11 +4767,13 @@ export class Orchestrator {
     if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    // A project that already has conversations never auto-starts new tasks without user review (`effective_project_start`).
+    const effectiveMode: 'review' | 'auto' = mode === 'auto' && this.store.taskThreads(groupId).length > 0 ? 'review' : mode;
     this.planning.get(groupId)?.abort();
     const abort = new AbortController();
     this.planning.set(groupId, abort);
     const version = randomUUID();
-    this.store.setTaskPlan(groupId, { state: 'planning', mode, version, at: Date.now() });
+    this.store.setTaskPlan(groupId, { state: 'planning', mode: effectiveMode, version, at: Date.now() });
     const mine = () => this.planning.get(groupId) === abort;
     void (async () => {
       try {
@@ -4779,18 +4781,18 @@ export class Orchestrator {
         if (!mine() || !this.store.getGroup(groupId)?.task) return;
         this.store.setTaskPlan(groupId, {
           state: 'proposed',
-          mode,
+          mode: effectiveMode,
           version,
           direction: plan.direction,
           threads: plan.threads,
           at: Date.now(),
         });
-        if (mode === 'auto') await this.startPlannedThreads(groupId, plan.threads, true, version);
+        if (effectiveMode === 'auto') await this.startPlannedThreads(groupId, plan.threads, true, version);
       } catch (err) {
         if (!mine() || abort.signal.aborted || !this.store.getGroup(groupId)?.task) return;
         // A start that already reserved chats has its own retryable state and keeps their identities.
         if (!this.store.storedTaskPlan(groupId)?.launch) {
-          this.store.setTaskPlan(groupId, { state: 'failed', mode, version, error: (err as Error).message, at: Date.now() });
+          this.store.setTaskPlan(groupId, { state: 'failed', mode: effectiveMode, version, error: (err as Error).message, at: Date.now() });
         }
       } finally {
         if (mine()) this.planning.delete(groupId);
@@ -4914,7 +4916,8 @@ export class Orchestrator {
 
   private plannedChats(groupId: string, threads: readonly PlannedThread[]): Conversation[] {
     // In the project's folder when it has one, its team in its own worktree of it; else the default folders.
-    const root = this.store.getGroup(groupId)?.task?.root;
+    const task = this.store.getGroup(groupId)?.task;
+    const root = task?.root;
     const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const checks = this.settings.checksDefault;
     const base = {
@@ -4925,8 +4928,9 @@ export class Orchestrator {
       autoConfirm: true,
       ...(checks ? { checks: { ...structuredClone(checks), fromDefault: true } } : {}),
     };
-    let settings = validateSettings({ ...base, ...levelSettings('auto', {}) }, where);
-    if (relayFolderRefusal(settings, agentFolderOptions(this.settings)) !== undefined) {
+    const level = task?.permission ?? 'auto';
+    let settings = validateSettings({ ...base, ...levelSettings(level, {}) }, where);
+    if (level !== 'read-only' && relayFolderRefusal(settings, agentFolderOptions(this.settings)) !== undefined) {
       settings = validateSettings({ ...base, permission: 'read-only' }, where);
     }
     const now = Date.now();
