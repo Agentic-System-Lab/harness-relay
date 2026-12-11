@@ -538,8 +538,31 @@ function quote(markdown) {
     .join('\n');
 }
 
+/** A `pre`'s text as it is written, line breaks kept, without what the page draws only (the `$ ` prompts). */
+function preText(node) {
+  if (node.tag === '#text') return node.text;
+  if (SKIP.has(node.tag) || hasClass(node, 'prompt')) return '';
+  if (node.tag === 'br') return '\n';
+  return node.children.map(preText).join('');
+}
+
+/** A `pre` as a fenced code block, its fence longer than any run of backticks in it. */
+function renderPre(node, lang = '') {
+  const text = preText(node).replace(/^\n+/, '').replace(/\s+$/, '');
+  if (!text) return '';
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return `${fence}${lang}\n${text}\n${fence}`;
+}
+
 function renderBlock(node, ctx) {
   if (node.tag === '#text') return collapse(node.text);
+  // Commands to copy (`.cmd`): a shell's, its copy button left out.
+  if (hasClass(node, 'cmd')) {
+    const pre = node.children.find((child) => child.tag === 'pre');
+    return pre ? renderPre(pre, 'bash') : '';
+  }
+  if (node.tag === 'pre') return renderPre(node);
   if (SKIP.has(node.tag) || hasClass(node, 'doc-actions') || hasClass(node, 'doc-search') || hasClass(node, 'doc-state')) return '';
   // The previous and next links, and the breadcrumbs above the title, are the page's chrome.
   if (node.tag === 'nav' && (hasClass(node, 'doc-pager') || hasClass(node, 'doc-crumbs'))) return '';

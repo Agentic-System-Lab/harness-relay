@@ -131,6 +131,9 @@
           <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
           <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
         </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </symbol>
       </defs>
     </svg>
 
@@ -281,7 +284,18 @@
               <summary>Advanced</summary>
               <ol>
                 <li><a href="#use-codespaces">No computer to install it on?</a></li>
-                <li><a href="#use-docker">On a server or a cloud machine?</a></li>
+                <li>
+                  <details>
+                    <summary>On a server or a cloud machine?</summary>
+                    <ol>
+                      <li><a href="#use-docker" aria-label="On a server or a cloud machine? overview">Overview</a></li>
+                      <li><a href="#docker-image">The image</a></li>
+                      <li><a href="#docker-offline">The offline image</a></li>
+                      <li><a href="#docker-open">Open it</a></li>
+                      <li><a href="#docker-ubuntu">On Ubuntu 23.10 and later</a></li>
+                    </ol>
+                  </details>
+                </li>
                 <li><a href="#sandbox-requirements">What the sandboxes need</a></li>
               </ol>
             </details>
@@ -580,24 +594,101 @@
             <h2 id="use-docker-title">On a server or a cloud machine?</h2>
             <p>
               Run Harness Relay with Docker instead of the desktop app: on your own computer, a server at home or a Linux machine you
-              rent in the cloud, wherever Docker and Docker Compose run. It starts from the newest release, keeps your chats and
-              settings across restarts and updates, and works on the projects in one folder you give it. Install the members and sign
-              in to them in <b>Settings</b>, as in the app. It listens only on the machine it runs on: reach it from another computer
-              through an SSH tunnel or Tailscale, never by publishing its port on every address over plain HTTP.
+              rent in the cloud, wherever Docker and Docker Compose run. It keeps your chats and settings across restarts and
+              updates, and works on the projects in one folder you give it. Install the members in <b>Settings</b>, as in the app;
+              to sign in to one, pick a way that shows a link or a code, since no browser opens in the container.
             </p>
             <p>
-              Releases put their image on Docker Hub too, as <code>agenticsystemlab/harness-relay</code> (its tags list which), for x86_64 and Arm: start from
-              it to skip the build, or run it as it is. Its offline image, tagged <code>offline</code>, also comes with voice input's
-              models and speaker separation, and Cua for the computer tools, whose desktop then runs in a container beside it.
+              Each release puts two images on Docker Hub, as <code>agenticsystemlab/harness-relay</code>, for x86_64 and Arm. Pick
+              one and paste its commands, once, into a terminal on that machine (Linux, or macOS with OrbStack), as your own user
+              in the <code>docker</code> group, not root, which the container never runs as; the machine needs Git and Docker with
+              Compose v2. They get the newest release into a new <code>harness-relay</code> folder, put your settings in its
+              <code>.env</code> file, start it and print its sign-in link. On Ubuntu 23.10 and later, also
+              <a href="#docker-ubuntu">load its AppArmor profile</a>. To update it or change images later, don't paste a block
+              again, which would write a new <code>.env</code>: follow <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md#update-back-up-remove">Update, back up, remove</a>
+              or <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md#the-image-on-docker-hub">The image on Docker Hub</a>.
+              <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md">Run it with Docker</a> has the rest: its settings, which cloud machines it suits, and what
+              works differently there.
             </p>
+
+            <h3 id="docker-image">The image</h3>
             <p>
-              On a machine without internet, add the members to the offline image on one that has it (Claude Code, Codex, Copilot
-              and the open-source agents), pull it there from your own registry, and run them on your own model server.
+              Harness Relay alone, tagged <code>latest</code>: about 3 GB, with no member in it. For most servers: install the
+              members you want from Settings.
             </p>
+            <div class="cmd">
+              <pre id="cmd-docker-image"><span class="prompt">$ </span>git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
+<span class="prompt">$ </span>cd harness-relay
+<span class="prompt">$ </span>mkdir -p workspace
+<span class="prompt">$ </span>cat &gt; .env &lt;&lt;EOF
+RELAY_UID=$(id -u)
+RELAY_GID=$(id -g)
+RELAY_BASE=agenticsystemlab/harness-relay:latest
+EOF
+<span class="prompt">$ </span>docker compose up --build --wait
+<span class="prompt">$ </span>docker compose logs relay</pre>
+              <button class="copy" type="button" data-copy="cmd-docker-image" aria-label="Copy commands" data-done="Copied">
+                <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+              </button>
+            </div>
+
+            <h3 id="docker-offline">The offline image</h3>
             <p>
-              Read <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md">Run it with Docker</a> for the commands, which cloud machines it suits, a
-              machine without internet, and what works differently there.
+              The same, tagged <code>offline</code>, with what Settings would otherwise download ready from the start: voice input's
+              engine, its three models and speaker separation, and Cua for the computer tools (about 2.9 GB more). These commands
+              also start the computer's desktop in a container beside it, which every chat shares (about 1.4 GB to download, 3.3 GB
+              on disk). Choose the members that may use it in <b>Settings → Apps → Computer (Cua)</b>.
             </p>
+            <div class="cmd">
+              <pre id="cmd-docker-offline"><span class="prompt">$ </span>git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
+<span class="prompt">$ </span>cd harness-relay
+<span class="prompt">$ </span>mkdir -p workspace
+<span class="prompt">$ </span>cat &gt; .env &lt;&lt;EOF
+RELAY_UID=$(id -u)
+RELAY_GID=$(id -g)
+RELAY_BASE=agenticsystemlab/harness-relay:offline
+COMPOSE_FILE=compose.yaml:compose.computer.yaml
+RELAY_COMPUTER_TOKEN=$(openssl rand -hex 32)
+EOF
+<span class="prompt">$ </span>docker compose up --build --wait
+<span class="prompt">$ </span>docker compose logs relay</pre>
+              <button class="copy" type="button" data-copy="cmd-docker-offline" aria-label="Copy commands" data-done="Copied">
+                <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+              </button>
+            </div>
+            <p>
+              On a machine without internet, build it on one that has it with the members added (Claude Code, Codex, Copilot and
+              the open-source agents), pull it there from your own registry, and run them on your own model server:
+              <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md#without-internet">Without internet</a>.
+            </p>
+
+            <h3 id="docker-open">Open it</h3>
+            <p>
+              The last command prints the sign-in link, <code>http://127.0.0.1:8787/#code=…</code>. Harness Relay listens only on
+              that machine: open the link in a browser there, or from your own computer through an SSH tunnel
+              (<code>ssh -N -L 8787:127.0.0.1:8787 you@machine</code>, then the link as printed) or
+              <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md#from-another-computer">Tailscale</a>. Never publish its
+              port on every address over plain HTTP. For another link later, run
+              <code>docker compose exec relay npm run --silent login</code> in the same folder.
+            </p>
+
+            <h3 id="docker-ubuntu">On Ubuntu 23.10 and later</h3>
+            <p>
+              Ubuntu 23.10 and later (24.04 too, which many cloud machines run) need the container's AppArmor profile, or every
+              command below full access fails. Load it once, in the same folder:
+            </p>
+            <div class="cmd">
+              <pre id="cmd-docker-ubuntu"><span class="prompt">$ </span>sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
+<span class="prompt">$ </span>sudo apparmor_parser -r /etc/apparmor.d/harness-relay
+<span class="prompt">$ </span>echo "RELAY_APPARMOR=harness-relay" &gt;&gt; .env
+<span class="prompt">$ </span>docker compose up -d</pre>
+              <button class="copy" type="button" data-copy="cmd-docker-ubuntu" aria-label="Copy commands" data-done="Copied">
+                <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+              </button>
+            </div>
           </section>
 
           <section id="sandbox-requirements" aria-labelledby="sandbox-requirements-title">

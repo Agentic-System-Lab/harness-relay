@@ -128,6 +128,9 @@
           <rect x="8.5" y="8.5" width="11" height="12" rx="2" />
           <path d="M15.5 8.5V6.2A1.7 1.7 0 0 0 13.8 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v9.3a1.7 1.7 0 0 0 1.7 1.7H8.5" />
         </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 12.5l4.5 4.5L19 7.5" />
+        </symbol>
       </defs>
     </svg>
 
@@ -278,7 +281,18 @@
               <summary>進階</summary>
               <ol>
                 <li><a href="#use-codespaces">手邊沒有能安裝它的電腦？</a></li>
-                <li><a href="#use-docker">在伺服器或雲端機器上？</a></li>
+                <li>
+                  <details>
+                    <summary>在伺服器或雲端機器上？</summary>
+                    <ol>
+                      <li><a href="#use-docker" aria-label="在伺服器或雲端機器上？概覽">概覽</a></li>
+                      <li><a href="#docker-image">一般映像檔</a></li>
+                      <li><a href="#docker-offline">離線映像檔</a></li>
+                      <li><a href="#docker-open">打開它</a></li>
+                      <li><a href="#docker-ubuntu">在 Ubuntu 23.10 以後的版本上</a></li>
+                    </ol>
+                  </details>
+                </li>
                 <li><a href="#sandbox-requirements">沙箱需要的東西</a></li>
               </ol>
             </details>
@@ -532,20 +546,85 @@
             <h2 id="use-docker-title">在伺服器或雲端機器上？</h2>
             <p>
               不用桌面 app，改用 Docker 執行 Harness Relay：在你自己的電腦、家裡的伺服器，或你在雲端租的 Linux 機器上，只要能執行 Docker 與 Docker
-              Compose 就行。它從最新的發佈版本啟動，對話與設定在重新啟動和更新後都會保留，並處理你交給它的一個資料夾裡的專案。成員的安裝與登入和在 app
-              裡一樣，都在<b>設定</b>中完成。它只在執行它的那台機器上接受連線：要從另一台電腦使用，請透過 SSH 通道或 Tailscale，絕對不要用純 HTTP 把它的連接埠開在所有位址上。
+              Compose 就行。對話與設定在重新啟動和更新後都會保留，並處理你交給它的一個資料夾裡的專案。成員和在 app 裡一樣，在<b>設定</b>中安裝；登入時請選會顯示連結或代碼的方式，因為容器裡不會打開瀏覽器。
             </p>
             <p>
-              正式版也會把映像檔放在 Docker Hub 上，名稱是 <code>agenticsystemlab/harness-relay</code>（它的 tag 列表會列出有哪些），有 x86_64 與 Arm 兩種：從它開始可以省掉建置，也可以直接執行它。它的離線映像檔（tag 是
-              <code>offline</code>）還附帶語音輸入的模型與語者分離，以及電腦工具用的 Cua，電腦的桌面則在它旁邊的容器裡執行。
+              每個正式版都會在 Docker Hub 放兩種映像檔，名稱都是 <code>agenticsystemlab/harness-relay</code>，各有 x86_64 與 Arm 版。選一種，把它的指令貼到那台機器的終端機（Linux，或裝了
+              OrbStack 的 macOS）執行一次，用你自己在 <code>docker</code> 群組裡的使用者，不要用 root（容器從不以 root 執行）；機器需要 Git，以及有 Compose v2 的
+              Docker。這些指令會把最新的正式版取得到新的 <code>harness-relay</code> 資料夾、把你的設定寫進它的 <code>.env</code> 檔、啟動它，並印出登入連結。在 Ubuntu 23.10
+              以後的版本上，還要<a href="#docker-ubuntu">載入它的 AppArmor 設定檔</a>。之後要更新或換映像檔，不要再貼一次指令（那會寫出新的 <code>.env</code>），請照<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md#更新備份移除">更新、備份、移除</a>或<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md#docker-hub-上的映像檔">Docker Hub 上的映像檔</a>做。設定、適合哪些雲端機器，以及有哪些不同，請閱讀<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md">用 Docker 執行</a>。
             </p>
+
+            <h3 id="docker-image">一般映像檔</h3>
             <p>
-              機器連不到網際網路時，先在連得到的機器上把成員（Claude Code、Codex、Copilot 與開源 agent）加進離線映像檔，再從你自己的 registry
-              拉到那台機器，讓成員在你自己的模型伺服器上執行。
+              只有 Harness Relay 本身，tag 是 <code>latest</code>：大約 3 GB，裡面沒有成員。適合大多數伺服器：想要的成員再從設定安裝。
             </p>
+            <div class="cmd">
+              <pre id="cmd-docker-image"><span class="prompt">$ </span>git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
+<span class="prompt">$ </span>cd harness-relay
+<span class="prompt">$ </span>mkdir -p workspace
+<span class="prompt">$ </span>cat &gt; .env &lt;&lt;EOF
+RELAY_UID=$(id -u)
+RELAY_GID=$(id -g)
+RELAY_BASE=agenticsystemlab/harness-relay:latest
+EOF
+<span class="prompt">$ </span>docker compose up --build --wait
+<span class="prompt">$ </span>docker compose logs relay</pre>
+              <button class="copy" type="button" data-copy="cmd-docker-image" aria-label="複製指令" data-done="已複製">
+                <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+              </button>
+            </div>
+
+            <h3 id="docker-offline">離線映像檔</h3>
             <p>
-              指令、適合哪些雲端機器、沒有網際網路的機器，以及有哪些不同，請閱讀<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md">用 Docker 執行</a>。
+              和一般映像檔一樣，tag 是 <code>offline</code>，但一開始就附帶原本要從設定下載的東西：語音輸入的引擎、三個模型與語者分離，以及電腦工具用的 Cua（多約 2.9
+              GB）。這些指令也會在它旁邊的容器裡啟動電腦的桌面，所有對話共用這台電腦（下載約 1.4 GB，佔磁碟約 3.3 GB）。在<b>設定 → App 連線 → 電腦（Cua）</b>選擇哪些成員可以使用它。
             </p>
+            <div class="cmd">
+              <pre id="cmd-docker-offline"><span class="prompt">$ </span>git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
+<span class="prompt">$ </span>cd harness-relay
+<span class="prompt">$ </span>mkdir -p workspace
+<span class="prompt">$ </span>cat &gt; .env &lt;&lt;EOF
+RELAY_UID=$(id -u)
+RELAY_GID=$(id -g)
+RELAY_BASE=agenticsystemlab/harness-relay:offline
+COMPOSE_FILE=compose.yaml:compose.computer.yaml
+RELAY_COMPUTER_TOKEN=$(openssl rand -hex 32)
+EOF
+<span class="prompt">$ </span>docker compose up --build --wait
+<span class="prompt">$ </span>docker compose logs relay</pre>
+              <button class="copy" type="button" data-copy="cmd-docker-offline" aria-label="複製指令" data-done="已複製">
+                <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+              </button>
+            </div>
+            <p>
+              機器連不到網際網路時，先在連得到的機器上建置它並加進成員（Claude Code、Codex、Copilot 與開源 agent），再從你自己的 registry
+              拉到那台機器，讓成員在你自己的模型伺服器上執行：見<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md#沒有網際網路的機器">沒有網際網路的機器</a>。
+            </p>
+
+            <h3 id="docker-open">打開它</h3>
+            <p>
+              最後一個指令會印出登入連結 <code>http://127.0.0.1:8787/#code=…</code>。Harness Relay 只在那台機器上接受連線：在那台機器的瀏覽器打開連結，或從你自己的電腦透過 SSH
+              通道（<code>ssh -N -L 8787:127.0.0.1:8787 you@machine</code>，再照印出的樣子打開連結）或 <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md#從另一台電腦連線">Tailscale</a> 打開。絕對不要用純 HTTP 把它的連接埠開在所有位址上。之後要另一個連結，在同一個資料夾執行
+              <code>docker compose exec relay npm run --silent login</code>。
+            </p>
+
+            <h3 id="docker-ubuntu">在 Ubuntu 23.10 以後的版本上</h3>
+            <p>
+              Ubuntu 23.10 以後的版本（包括許多雲端機器用的 24.04）需要容器的 AppArmor 設定檔，否則完全存取以下的每個指令都會失敗。在同一個資料夾載入一次：
+            </p>
+            <div class="cmd">
+              <pre id="cmd-docker-ubuntu"><span class="prompt">$ </span>sudo install -m 644 docker/harness-relay.apparmor /etc/apparmor.d/harness-relay
+<span class="prompt">$ </span>sudo apparmor_parser -r /etc/apparmor.d/harness-relay
+<span class="prompt">$ </span>echo "RELAY_APPARMOR=harness-relay" &gt;&gt; .env
+<span class="prompt">$ </span>docker compose up -d</pre>
+              <button class="copy" type="button" data-copy="cmd-docker-ubuntu" aria-label="複製指令" data-done="已複製">
+                <svg class="i-copy" aria-hidden="true"><use href="#i-copy" /></svg>
+                <svg class="i-check" aria-hidden="true"><use href="#i-check" /></svg>
+              </button>
+            </div>
           </section>
 
           <section id="sandbox-requirements" aria-labelledby="sandbox-requirements-title">
