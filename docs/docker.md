@@ -406,7 +406,7 @@ The image for a machine without internet, on 11 December 2026, on that runner an
 
 - the 29 above, Goose adopted as the lead member and the open agents' turns in Harness Relay's own sandbox;
 - voice input's engine, its three models and speaker separation provided, a recording transcribed with them (in 10 seconds on x86_64, 27 on arm64), an install refused, Cua 0.31.7 at the version Settings installs, and those folders read-only for the container's user;
-- the Cua desktop beside it (`ghcr.io/trycua/linux`) connected to in 2 seconds, its screen in the chat's panel, a file sent into it and back unchanged with Cua's `sb cp`, and its token, given in the env file as `.env` gives it, in no process's command line and in no environment but the `cua` processes' (the agents' looked at while they answered).
+- the Cua desktop beside it (`ghcr.io/trycua/linux`) connected to in 2 seconds, its screen in the chat's panel, a file sent into it and back unchanged with Cua's `sb cp`, and its token, given in the env file as `.env` gives it, in no process's command line and in no environment but the `cua` processes' (the agents' looked at while they answered; Codex's, which keep themselves unreadable, not dumpable, named rather than read).
 
 Their first run found the folders voice input's engines came in owned by user 1001, as their archives had them, which is the runner's user and so the container's (`RELAY_UID`): it could write them. The image now gives them, and the CLIs' folder, to root before making them read-only. That job runs for the same changes, each push to `main` and by hand.
 

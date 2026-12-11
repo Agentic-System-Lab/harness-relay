@@ -477,6 +477,8 @@ type TokenPlaces = {
   agents: number;
   args: string[];
   env: string[];
+  /** Processes that keep themselves unreadable (not dumpable: Codex's own hardening), by their command. */
+  selfKept: string[];
   unread: string[];
 };
 
@@ -511,10 +513,14 @@ async function watchTokenPlaces(
   } while (!settled);
   const bad = looks.find((p) => !('read' in p) || !tokenKept(p));
   const agents = Math.max(0, ...looks.map((p) => ('agents' in p ? p.agents : 0)));
+  const selfKept = [...new Set(looks.flatMap((p) => ('selfKept' in p ? p.selfKept : [])))];
   check(
     "its token is in no agent's environment while the CLIs answer",
     !bad && agents > 0,
-    bad ? JSON.stringify(bad) : `${looks.length} looks, up to ${agents} of the agents' processes at once`,
+    bad
+      ? JSON.stringify(bad)
+      : `${looks.length} looks, up to ${agents} of the agents' processes at once` +
+          (selfKept.length ? `; not dumpable, so not read: ${selfKept.join(', ')}` : ''),
   );
 }
 
@@ -522,13 +528,15 @@ async function watchTokenPlaces(
  * Run in the container as its user: which processes have the computer's token (read from its file here,
  * never given on a command line) in their command line or environment. `cua` processes, and theirs, may
  * have it in their environment; any other process, the server and its agents included, may not. A
- * process it cannot read is named (one that ended meanwhile is not). Prints one line of JSON.
+ * process it cannot read is named (one that ended meanwhile is not), apart from one that keeps itself
+ * unreadable. Prints one line of JSON.
  */
 const TOKEN_PLACES = `
 const fs = require('node:fs');
 const token = fs.readFileSync('/run/secrets/relay_computer_token', 'utf8').trim();
 const procs = new Map();
 const unread = [];
+const selfKept = [];
 for (const pid of fs.readdirSync('/proc').filter((p) => /^\\d+$/.test(p) && p !== String(process.pid))) {
   try {
     const cmd = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').filter(Boolean);
@@ -536,13 +544,26 @@ for (const pid of fs.readdirSync('/proc').filter((p) => /^\\d+$/.test(p) && p !=
     const ppid = fs.readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ').at(-1).split(' ')[1];
     procs.set(pid, { cmd, env, ppid });
   } catch (err) {
-    if (err.code !== 'ENOENT' && err.code !== 'ESRCH') unread.push(pid + ' ' + err.code);
+    if (err.code === 'ENOENT' || err.code === 'ESRCH') continue;
+    // A process that is not dumpable (PR_SET_DUMPABLE 0, as Codex makes itself) has the files in its /proc
+    // folder given to root while it runs as another user: no process of the container's user reads its
+    // environment.
+    // Named by its command; any other process that cannot be read fails the check.
+    let cmd = '';
+    let own = false;
+    try {
+      cmd = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').filter(Boolean).join(' ').slice(0, 80);
+      const uid = Number(/^Uid:\\s+(\\d+)/m.exec(fs.readFileSync('/proc/' + pid + '/status', 'utf8'))[1]);
+      own = err.code === 'EACCES' && fs.statSync('/proc/' + pid + '/environ').uid === 0 && uid !== 0;
+    } catch {}
+    if (own) selfKept.push(cmd);
+    else unread.push(pid + ' ' + err.code + ' ' + cmd);
   }
 }
 const above = (pid, test) => { for (let p = procs.get(pid), hops = 0; p && hops < 64; p = procs.get(p.ppid), hops++) if (test(p)) return true; return false; };
 const isCua = (p) => p.cmd.some((a) => /(^|\\/)cua$/.test(a));
 const isServer = (p) => p.cmd.some((a) => /server\\/index\\.ts$/.test(a));
-const out = { read: procs.size, server: false, cua: 0, agents: 0, args: [], env: [], unread };
+const out = { read: procs.size, server: false, cua: 0, agents: 0, args: [], env: [], selfKept, unread };
 for (const [pid, p] of procs) {
   if (isServer(p)) out.server = !p.env.includes(token);
   else if (above(p.ppid, isServer) && !above(pid, isCua)) out.agents++;
