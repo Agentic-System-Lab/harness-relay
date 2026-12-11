@@ -746,10 +746,13 @@ jobs:
   # Harness Relay's image on Docker Hub (docker-publish.yml), for a release only, once it is out:
   # tagged with its version, and `latest`. Only the two Docker Hub secrets are passed on, never the
   # others. Its failure leaves the release out as it is: run the Docker Hub workflow by hand for it then.
+  # Its condition says !cancelled(): without it GitHub adds success(), which is false once any job before
+  # it was skipped, even one it does not need itself, and a release always skips the end-to-end tests.
   docker:
     name: Docker Hub
     needs: [version, release]
-    if: needs.version.outputs.prerelease == 'false' && needs.release.result == 'success'
+    if: >-
+      !cancelled() && needs.version.outputs.prerelease == 'false' && needs.release.result == 'success'
     permissions:
       contents: read
     uses: ./.github/workflows/docker-publish.yml

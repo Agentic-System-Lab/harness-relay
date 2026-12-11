@@ -921,7 +921,8 @@ describe('the Release workflow', () => {
   it('publishes the image on Docker Hub for a release once it is out, never for a release candidate', () => {
     expect(docker.uses).toBe('./.github/workflows/docker-publish.yml');
     expect(docker.needs).toEqual(['version', 'release']);
-    expect(docker.if).toBe("needs.version.outputs.prerelease == 'false' && needs.release.result == 'success'");
+    // !cancelled(), or GitHub's own success() skips it: a release skips the end-to-end tests before it.
+    expect(docker.if).toBe("!cancelled() && needs.version.outputs.prerelease == 'false' && needs.release.result == 'success'");
     expect(docker.with).toEqual({ version: '${{ needs.version.outputs.tag }}' });
     expect(docker.permissions).toEqual({ contents: 'read' });
   });
