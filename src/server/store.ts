@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { HttpError } from './errors';
-import { projectTitleKey } from './projectPlan';
+import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { keptDepends } from '../shared/taskDepends';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
@@ -2792,6 +2792,34 @@ export class Store {
           titles.map((title) => byTitle.get(projectTitleKey(title))!),
         );
     }
+  }
+
+  /** Bounded, redacted recent message excerpts for existing project threads, for lead planning and reviews. */
+  threadExcerpts(threadIds: readonly string[]): Record<string, ThreadExcerptMessage[]> {
+    const out: Record<string, ThreadExcerptMessage[]> = {};
+    let total = 0;
+    for (const id of threadIds.slice(-40)) {
+      if (total >= THREAD_EXCERPT_LIMITS.totalChars) break;
+      const conv = this.get(id);
+      if (!conv?.messages.length) continue;
+      const recent = threadExcerpt(conv.messages);
+      if (!recent.length) continue;
+      const kept: ThreadExcerptMessage[] = [];
+      let hitBudget = false;
+      for (let i = recent.length - 1; i >= 0; i--) {
+        const entry = recent[i]!;
+        const len = [...entry.text].length;
+        if (total + len > THREAD_EXCERPT_LIMITS.totalChars) {
+          hitBudget = true;
+          break;
+        }
+        kept.unshift(entry);
+        total += len;
+      }
+      if (kept.length) out[id] = kept;
+      if (hitBudget) break;
+    }
+    return out;
   }
 
   /** The lead reviews recent board activity without loading the full user inbox, goal files or chat histories. */

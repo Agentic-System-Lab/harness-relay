@@ -795,6 +795,14 @@ export const en: Messages = {
         label: 'I’ll start the tasks myself',
         hint: 'Start them with New task beside Tasks on the project page, or move existing chats in.',
       },
+      convertReview: {
+        label: 'The lead member plans and adjusts tasks; I look first',
+        hint: 'It reviews the goal, project files, and existing chats in this group, then suggests adjustments to existing tasks or new tasks for you to choose and apply.',
+      },
+      convertManual: {
+        label: 'I’ll manage the tasks myself',
+        hint: 'Keep existing chats as they are for now; you can ask the lead to review tasks or add new ones on the project page anytime.',
+      },
       skills:
         'With skills picked, the project starts with one task that sends the goal with them (one skill straight to its member, several to the team the lead member designs). The goal is kept without the skills’ names; start more tasks with New task on the project page.',
     },

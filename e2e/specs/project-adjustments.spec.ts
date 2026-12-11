@@ -1,7 +1,9 @@
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { ConversationGroup, TaskBoard } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
-import { finishedReply, openTeamChat, send, showTaskList } from '../support/app';
+import { finishedReply, newGroup, openTeamChat, rowMenu, send, showTaskList } from '../support/app';
 
 const k = en.taskGroup.adjustments;
 
@@ -255,4 +257,137 @@ test('suggested project adjustments appear in notifications and For me to handle
   // Dismissing clears it from For me to handle.
   await review.getByRole('button', { name: k.discard }).click();
   await expect(pending).toContainText(en.taskGroup.noneForMe);
+});
+
+test('converting a group with existing chats plans and adjusts tasks using the goal, project files, and existing conversations', async ({
+  page,
+  relay,
+}) => {
+  const existing = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Auth flow');
+  await send(page, 'Implemented OAuth middleware in src/auth.ts');
+  await finishedReply(page, 'Claude');
+  const group = await newGroup(page, 'Mobile App');
+  const groupId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Mobile App')!.id;
+  await relay.api(`/api/conversations/${existing}/group`, { method: 'PUT', body: { groupId } });
+  await page.reload();
+  await expect(group).toBeVisible();
+  await expect(group).toContainText('Auth flow');
+
+  // Prepare an existing project folder (outside any git repository) with source files before converting the group.
+  const folder = join(dirname(relay.workDir), 'mobile-app-repo');
+  await mkdir(join(folder, 'src'), { recursive: true });
+  await writeFile(join(folder, 'README.md'), '# Mobile App\n');
+  await writeFile(join(folder, 'src', 'auth.ts'), 'export const auth = true;\n');
+  const realFolder = await realpath(folder);
+
+  await (await rowMenu(page, group)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const dialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Mobile App') });
+  // Non-empty group offers review (default) and manual, never auto-start without review.
+  await expect(dialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.convertReview.label) })).toBeChecked();
+  await expect(dialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.convertManual.label) })).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: /starts them/ })).toHaveCount(0);
+
+  await dialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Ship Mobile App v1 with auth and home feed.');
+  const rootInput = dialog.getByLabel(en.taskGroup.rootLabel, { exact: true });
+  await rootInput.fill(folder);
+  await rootInput.press('Enter');
+  const attach = dialog.getByRole('button', { name: en.composer.attachFilesOrFolder });
+  await attach.click();
+  const pickFile = page.waitForEvent('filechooser');
+  await dialog.getByRole('menuitem', { name: en.composer.attachFiles }).click();
+  await (await pickFile).setFiles({ name: 'roadmap.txt', mimeType: 'text/plain', buffer: Buffer.from('Home feed after auth') });
+
+  await dialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`#/task/${groupId}/adjustments$`));
+
+  const review = page.getByRole('region', { name: k.title });
+  await expect(review).toBeVisible();
+  const choices = review.getByRole('checkbox');
+  await expect(choices).toHaveCount(2, { timeout: 15_000 });
+  await expect(review).toContainText('Auth flow');
+  await expect(review).toContainText('Complete remaining work and verification');
+  await expect(review).toContainText(en.taskGroup.depends.line(['Auth flow']));
+
+  // Verify the lead member received the goal, project folder, goal attachment, and existing conversation excerpt.
+  const reviewTurn = relay
+    .fakeLog()
+    .find((turn) => turn.prompt?.startsWith('Review this project for initial task planning and adjustments.'));
+  expect(reviewTurn).toBeDefined();
+  expect(reviewTurn!.briefing).toContain('Read the project folder');
+  expect(reviewTurn!.prompt).toContain(realFolder);
+  expect(reviewTurn!.prompt).toContain('Ship Mobile App v1 with auth and home feed.');
+  expect(reviewTurn!.prompt).toContain('Implemented OAuth middleware in src/auth.ts');
+  expect(reviewTurn!.prompt).toContain('roadmap.txt');
+
+  // Apply both suggestions: updates existing task purpose and starts the follow-up task depending on it.
+  await choices.nth(0).check();
+  await choices.nth(1).check();
+  await review.getByRole('button', { name: k.apply(2) }).click();
+  await expect(review.getByRole('status')).toHaveText(k.applied(2));
+  await showTaskList(page);
+  await expect(page.locator('.task-thread').filter({ hasText: 'Auth flow' })).toContainText(
+    'Align existing work with the new project goal.',
+  );
+  const added = page.locator('.task-thread').filter({ hasText: 'Complete remaining work and verification' });
+  await expect(added).toBeVisible();
+  await expect(added.locator('.task-depends-line')).toHaveText(en.taskGroup.depends.line(['Auth flow']));
+});
+
+test('converting a group supports manual start (empty or non-empty) and preserves initial planning on retry after failure', async ({
+  page,
+  relay,
+}) => {
+  // 1. Converting an empty group offers all three start options; choosing manual opens #/task/<id> without planning.
+  const emptyGroup = await newGroup(page, 'Empty Group');
+  const emptyId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Empty Group')!.id;
+  await (await rowMenu(page, emptyGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const emptyDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Empty Group') });
+  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeChecked();
+  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.auto.label) })).toBeVisible();
+  await emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.manual.label) }).check();
+  await emptyDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Empty group manual start.');
+  await emptyDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(emptyDialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`#/task/${emptyId}$`));
+  expect((await relay.api<TaskBoard>(`/api/groups/${emptyId}/task`)).plan).toBeUndefined();
+
+  // 2. Converting a non-empty group with manual skips review and opens #/task/<id> directly.
+  const chatA = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Existing manual task');
+  const manualGroup = await newGroup(page, 'Manual Group');
+  const manualId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Manual Group')!.id;
+  await relay.api(`/api/conversations/${chatA}/group`, { method: 'PUT', body: { groupId: manualId } });
+  await page.reload();
+  await expect(manualGroup).toBeVisible();
+  await (await rowMenu(page, manualGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const manualDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Manual Group') });
+  await manualDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.convertManual.label) }).check();
+  await manualDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Keep existing task untouched.');
+  await manualDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(manualDialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`#/task/${manualId}$`));
+  expect((await relay.api<TaskBoard>(`/api/groups/${manualId}/task`)).adjustmentPlan).toBeUndefined();
+
+  // 3. Retrying a failed initial conversion review keeps initial planning mode and proposes suggestions.
+  const chatB = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Draft backend');
+  const retryGroup = await newGroup(page, 'Retry Group');
+  const retryId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Retry Group')!.id;
+  await relay.api(`/api/conversations/${chatB}/group`, { method: 'PUT', body: { groupId: retryId } });
+  await page.reload();
+  await expect(retryGroup).toBeVisible();
+  await (await rowMenu(page, retryGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const retryDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Retry Group') });
+  await retryDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Ship retry project. e2e:adjustments=fail');
+  await retryDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(page).toHaveURL(new RegExp(`#/task/${retryId}/adjustments$`));
+  const review = page.getByRole('region', { name: k.title });
+  await expect(review.getByRole('alert')).toContainText(k.failed, { timeout: 15_000 });
+  expect((await relay.api<TaskBoard>(`/api/groups/${retryId}/task`)).adjustmentPlan).toMatchObject({
+    state: 'failed',
+    initial: true,
+  });
+  // Clicking Retry forwards `initial: true` so the retried review still uses initial group-to-project planning.
+  const retryReq = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith(`/api/groups/${retryId}/task/adjustments`));
+  await review.getByRole('button', { name: en.dialogs.retry }).click();
+  expect((await retryReq).postDataJSON()).toMatchObject({ initial: true });
 });

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { withLang } from '../src/server/i18n';
 import {
   copyChatFiles,
+  hasProjectRootFiles,
   projectHead,
   projectReadDirs,
   projectRoot,
@@ -310,5 +311,25 @@ describe('names', () => {
       expect(secretFile(n)).toBe(true);
     }
     for (const n of ['.env.example', '.gitignore', '.github', 'tokenizer.ts', 'README.md']) expect(secretFile(n)).toBe(false);
+  });
+
+  it('detects whether a project root holds any non-.git, non-secret entry worth reading', () => {
+    const base = mkdtempSync(join(tmpdir(), 'relay-root-files-'));
+    try {
+      expect(hasProjectRootFiles(join(base, 'missing'))).toBe(false);
+      const empty = join(base, 'empty');
+      mkdirSync(empty);
+      expect(hasProjectRootFiles(empty)).toBe(false);
+      mkdirSync(join(empty, '.git'));
+      writeFileSync(join(empty, '.env'), 'SECRET=1\n');
+      writeFileSync(join(empty, 'server.pem'), 'key\n');
+      mkdirSync(join(empty, 'secrets'));
+      expect(hasProjectRootFiles(empty)).toBe(false);
+      // An example env template or regular source file counts as readable content.
+      writeFileSync(join(empty, '.env.example'), 'SECRET=\n');
+      expect(hasProjectRootFiles(empty)).toBe(true);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });
