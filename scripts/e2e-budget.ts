@@ -32,13 +32,22 @@ export const SYSTEMS = ['Linux', 'macOS', 'Windows'] as const;
 export type System = (typeof SYSTEMS)[number];
 
 /**
- * Minutes of test time the whole suite may take on each system, in Chromium (both halves). Set from
- * the runs around the pull request that added this check (2026-11-27): Linux 39.3 to 44.8 before it,
- * and 39.3 to 44.5 with it (runs 46016782311, 46023478808, 46028020230), macOS 46.7 to 57.1 and 48.8
- * to 56.0, Windows 81.2 to 126.2; with room for a runner's day (Linux's, the one enforced, about a
- * quarter over the slowest of those runs).
+ * Minutes of test time the whole suite may take on each system, in Chromium (both halves). First set
+ * from the runs around the pull request that added this check (2026-11-27, 658 tests in Chromium):
+ * Linux 39.3 to 44.8 before it, and 39.3 to 44.5 with it (runs 46016782311, 46023478808, 46028020230),
+ * macOS 46.7 to 57.1 and 48.8 to 56.0, Windows 81.2 to 126.2; with room for a runner's day (Linux's,
+ * the one enforced, about a quarter over the slowest of those runs).
+ *
+ * Raised on 2026-12-11 for the tests added since (802 in Chromium, 167 of them new, about 12 to 14
+ * minutes of test time on Linux), which had used up that room: the 635 tests still there took 0.87
+ * (run 48696984778) to 1.11 times (run 48712387236) their time of run 46028020230 on Linux, as the
+ * runner was faster or slower, so no helper every test uses had grown slower. The eleven runs from
+ * 2026-12-08 to 2026-12-11 (48008237116 to 48712387236, nearly the same tests) took Linux 47.9 to
+ * 60.5 (the slowest with every spec file slower, about a quarter in all, than the fastest), macOS
+ * 58.6 to 83.0, Windows 86.7 to 146.0; set by the same rule: Linux a quarter over its slowest, macOS
+ * and Windows as far over theirs as before.
  */
-export const BUDGET_MINUTES: Record<System, number> = { Linux: 56, macOS: 70, Windows: 130 };
+export const BUDGET_MINUTES: Record<System, number> = { Linux: 75, macOS: 100, Windows: 150 };
 
 /** The systems whose budget fails the check; the others' is reported. */
 export const ENFORCED: readonly System[] = ['Linux'];
