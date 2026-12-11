@@ -831,10 +831,21 @@ export const zhTW = {
       },
       auto: { label: '首席成員規劃任務，直接開始', hint: '規劃好就開始，不等你看；你隨時可以介入任何一個任務。' },
       manual: { label: '我自己建立任務', hint: '用專案頁「任務」旁的「新任務」開始，或從側邊欄移入既有對話。' },
+      convertReview: {
+        label: '首席成員規劃與調整任務，我先看過',
+        hint: '它會參考專案目標、目前檔案內容與群組裡既有的對話，提出調整既有任務分工或新增任務的建議，由你勾選套用。',
+      },
+      convertManual: {
+        label: '我自己管理任務',
+        hint: '先保持既有對話不變；之後可隨時在專案頁用「調整任務」或「新任務」管理。',
+      },
       /** In place of the choice once the goal picks skills with `/`: the project starts with one task that uses them. */
       skills:
         '選了技能，專案就從一個任務開始：用這些技能送出目標（一個技能直接交給它的成員，多個由首席成員組隊）。目標存下時不含技能名稱；之後的任務可在專案頁用「新任務」開始。',
-    } as Record<'review' | 'auto' | 'manual', { label: string; hint: string }> & { legend: string; skills: string },
+    } as Record<'review' | 'auto' | 'manual' | 'convertReview' | 'convertManual', { label: string; hint: string }> & {
+      legend: string;
+      skills: string;
+    },
     plan: {
       title: '首席成員的規劃',
       planning: '首席成員正在規劃這個專案需要哪些任務…',

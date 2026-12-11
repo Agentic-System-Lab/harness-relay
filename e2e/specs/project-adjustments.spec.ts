@@ -1,7 +1,9 @@
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { ConversationGroup, TaskBoard } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
-import { finishedReply, openTeamChat, send, showTaskList } from '../support/app';
+import { finishedReply, newGroup, openTeamChat, rowMenu, send, showTaskList } from '../support/app';
 
 const k = en.taskGroup.adjustments;
 
@@ -255,4 +257,79 @@ test('suggested project adjustments appear in notifications and For me to handle
   // Dismissing clears it from For me to handle.
   await review.getByRole('button', { name: k.discard }).click();
   await expect(pending).toContainText(en.taskGroup.noneForMe);
+});
+
+test('converting a group with existing chats plans and adjusts tasks using the goal, project files, and existing conversations', async ({
+  page,
+  relay,
+}) => {
+  const existing = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Auth flow');
+  await send(page, 'Implemented OAuth middleware in src/auth.ts');
+  await finishedReply(page, 'Claude');
+  const group = await newGroup(page, 'Mobile App');
+  const groupId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Mobile App')!.id;
+  await relay.api(`/api/conversations/${existing}/group`, { method: 'PUT', body: { groupId } });
+  await page.reload();
+  await expect(group).toBeVisible();
+  await expect(group).toContainText('Auth flow');
+
+  // Prepare an existing project folder (outside any git repository) with source files before converting the group.
+  const folder = join(dirname(relay.workDir), 'mobile-app-repo');
+  await mkdir(join(folder, 'src'), { recursive: true });
+  await writeFile(join(folder, 'README.md'), '# Mobile App\n');
+  await writeFile(join(folder, 'src', 'auth.ts'), 'export const auth = true;\n');
+  const realFolder = await realpath(folder);
+
+  await (await rowMenu(page, group)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const dialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Mobile App') });
+  // Non-empty group offers review (default) and manual, never auto-start without review.
+  await expect(dialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.convertReview.label) })).toBeChecked();
+  await expect(dialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.convertManual.label) })).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: /starts them/ })).toHaveCount(0);
+
+  await dialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Ship Mobile App v1 with auth and home feed.');
+  const rootInput = dialog.getByLabel(en.taskGroup.rootLabel, { exact: true });
+  await rootInput.fill(folder);
+  await rootInput.press('Enter');
+  const attach = dialog.getByRole('button', { name: en.composer.attachFilesOrFolder });
+  await attach.click();
+  const pickFile = page.waitForEvent('filechooser');
+  await dialog.getByRole('menuitem', { name: en.composer.attachFiles }).click();
+  await (await pickFile).setFiles({ name: 'roadmap.txt', mimeType: 'text/plain', buffer: Buffer.from('Home feed after auth') });
+
+  await dialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`#/task/${groupId}/adjustments$`));
+
+  const review = page.getByRole('region', { name: k.title });
+  await expect(review).toBeVisible();
+  const choices = review.getByRole('checkbox');
+  await expect(choices).toHaveCount(2, { timeout: 15_000 });
+  await expect(review).toContainText('Auth flow');
+  await expect(review).toContainText('Complete remaining work and verification');
+  await expect(review).toContainText(en.taskGroup.depends.line(['Auth flow']));
+
+  // Verify the lead member received the goal, project folder, goal attachment, and existing conversation excerpt.
+  const reviewTurn = relay
+    .fakeLog()
+    .find((turn) => turn.prompt?.startsWith('Review this project for initial task planning and adjustments.'));
+  expect(reviewTurn).toBeDefined();
+  expect(reviewTurn!.briefing).toContain('Read the project folder');
+  expect(reviewTurn!.prompt).toContain(realFolder);
+  expect(reviewTurn!.prompt).toContain('Ship Mobile App v1 with auth and home feed.');
+  expect(reviewTurn!.prompt).toContain('Implemented OAuth middleware in src/auth.ts');
+  expect(reviewTurn!.prompt).toContain('roadmap.txt');
+
+  // Apply both suggestions: updates existing task purpose and starts the follow-up task depending on it.
+  await choices.nth(0).check();
+  await choices.nth(1).check();
+  await review.getByRole('button', { name: k.apply(2) }).click();
+  await expect(review.getByRole('status')).toHaveText(k.applied(2));
+  await showTaskList(page);
+  await expect(page.locator('.task-thread').filter({ hasText: 'Auth flow' })).toContainText(
+    'Align existing work with the new project goal.',
+  );
+  const added = page.locator('.task-thread').filter({ hasText: 'Complete remaining work and verification' });
+  await expect(added).toBeVisible();
+  await expect(added.locator('.task-depends-line')).toHaveText(en.taskGroup.depends.line(['Auth flow']));
 });

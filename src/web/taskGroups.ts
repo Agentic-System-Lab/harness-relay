@@ -1,9 +1,11 @@
 import {
+  PROJECT_STARTS,
   TASK_CARD_STATUSES,
   type ConversationGroup,
   type ConversationSummary,
   type HandBackReason,
   type Lang,
+  type ProjectStart,
   type TaskAutomation,
   type TaskCard,
   type TaskCardStatus,
@@ -258,6 +260,20 @@ export function cardsByThread(cards: readonly TaskCard[]): Map<string, TaskCard[
  */
 export function previewCardCount(total: number, max: number): number {
   return total <= max ? total : Math.max(1, max - 1);
+}
+
+/**
+ * Which start options `TaskGroupDialog` offers: converting a group that already contains conversations
+ * never auto-starts or auto-mutates tasks without user review (`review` and `manual` only); a new project
+ * or an empty group offers all three (`PROJECT_STARTS`).
+ */
+export function projectStartOptions(hasExistingChats: boolean): readonly ProjectStart[] {
+  return hasExistingChats ? (['review', 'manual'] as const) : PROJECT_STARTS;
+}
+
+/** Normalizes a selected project start mode against whether the group already contains conversations. */
+export function normalizeProjectStart(start: ProjectStart, hasExistingChats: boolean): ProjectStart {
+  return hasExistingChats && start === 'auto' ? 'review' : start;
 }
 
 /** The name of the task group a conversation is a thread of (the sidebar's list says its group); undefined when none. */

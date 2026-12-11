@@ -51,6 +51,7 @@ import { checkRandomScans } from './scanTrees';
 import { attemptsOf } from './turnAttempts';
 import { messageTarget, splitTask } from '../src/shared/task';
 import { applyTaskOps, wakesInARow } from '../src/server/taskGroups';
+import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import { adjustmentTarget } from '../src/server/projectAdjustments';
@@ -296,6 +297,27 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     } finally {
       db.close();
+    }
+  });
+
+  it('cross-checks group-to-project start mode normalization against Bend effective_project_start', async () => {
+    const projects = await load('projects');
+    const modes = [
+      ['review', 'StartReview'],
+      ['auto', 'StartAuto'],
+      ['manual', 'StartManual'],
+    ] as const;
+    const toTs = (v: unknown) =>
+      (v as { $?: string })?.$ === 'StartReview' ? 'review' : (v as { $?: string })?.$ === 'StartAuto' ? 'auto' : 'manual';
+    for (const hasExistingChats of [false, true]) {
+      for (const [mode, tag] of modes) {
+        const expected = toTs(projects.effective_project_start!({ $: tag }, hasExistingChats));
+        expect(normalizeProjectStart(mode, hasExistingChats)).toBe(expected);
+        if (hasExistingChats) {
+          expect(projectStartOptions(true)).not.toContain('auto');
+          expect(normalizeProjectStart(mode, true)).not.toBe('auto');
+        }
+      }
     }
   });
 

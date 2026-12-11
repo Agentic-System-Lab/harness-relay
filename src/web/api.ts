@@ -594,10 +594,11 @@ export const api = {
   /** The folder New project suggests for a project named `name` (in the default folder, or beside its repository). */
   projectFolder: (name: string) => request<{ path: string }>('GET', `/api/project-folder?name=${encodeURIComponent(name)}`),
   dropProjectPlan: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/plan`),
-  reviewProject: (id: string, version: string | null, context: string) =>
+  reviewProject: (id: string, version: string | null, context: string, initial = false) =>
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments`, {
       version,
       ...(context ? { request: context } : {}),
+      ...(initial ? { initial: true } : {}),
     }),
   applyProjectAdjustments: (id: string, version: string, ids: string[]) =>
     request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments/apply`, { version, ids }),

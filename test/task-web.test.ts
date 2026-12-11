@@ -24,8 +24,10 @@ import {
   chatProjectFolder,
   columnCardsHeight,
   decisionThreads,
+  normalizeProjectStart,
   offersChatReadNow,
   previewCardCount,
+  projectStartOptions,
   offersReadNow,
   taskAutomationState,
   taskDecision,
@@ -468,5 +470,16 @@ describe('project overview automations & goal copy', () => {
     expect(autoTeam(['/tmp/p'], true, undefined, false, 'read-only').settings).toMatchObject({ permission: 'read-only' });
     expect(autoTeam(['/tmp/p'], true, undefined, false, 'edit').settings.approvals).toBeUndefined();
     expect(autoTeam(['/tmp/p'], true, undefined, false, 'full').settings).toMatchObject({ permission: 'full' });
+  });
+
+  it('restricts group-to-project start choices to review or manual when the group already has conversations', () => {
+    expect(projectStartOptions(false)).toEqual(['review', 'auto', 'manual']);
+    expect(projectStartOptions(true)).toEqual(['review', 'manual']);
+    expect(normalizeProjectStart('review', false)).toBe('review');
+    expect(normalizeProjectStart('auto', false)).toBe('auto');
+    expect(normalizeProjectStart('manual', false)).toBe('manual');
+    expect(normalizeProjectStart('review', true)).toBe('review');
+    expect(normalizeProjectStart('auto', true)).toBe('review');
+    expect(normalizeProjectStart('manual', true)).toBe('manual');
   });
 });

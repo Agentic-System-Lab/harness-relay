@@ -12,10 +12,22 @@ import {
   settings,
   store,
 } from './orchestrator-harness';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { TEAM_WORKTREE } from '../src/shared/types';
 import { describe, expect, it, vi } from 'vitest';
 import { userMessages } from '../src/server/approvalReview';
-import { ADJUSTMENT_COOLDOWN, adjustmentContext, decideAdjustments } from '../src/server/projectAdjustments';
+import { decodeAttachments } from '../src/server/attachments';
+import {
+  ADJUSTMENT_COOLDOWN,
+  ADJUSTMENT_FILES_BRIEFING,
+  adjustmentContext,
+  adjustmentPrompt,
+  decideAdjustments,
+} from '../src/server/projectAdjustments';
+import { projectRoot } from '../src/server/projectFolders';
+import { PROJECT_FILES_PLAN_BRIEFING } from '../src/server/projectPlan';
+import { repoStore } from '../src/server/workspace';
 
 function setup() {
   settings.setDefaultCwd(project);
@@ -534,5 +546,145 @@ describe('adjusting an ongoing project', () => {
     expect(store.notificationSummary().unread).toBe(1);
     expect(store.notificationSummary().projectAdjustments).toHaveLength(1);
     expect(store.notificationSummary().projectAdjustments![0]?.text).toBe('Test migration');
+  });
+
+  it('gives an initial group-to-project review the goal, project folder files (with secret denials), goal attachments, and existing chat excerpts', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'conv-proj', name: 'Mobile App' });
+    const rootDir = join(project, 'mobile-app-root');
+    mkdirSync(join(rootDir, 'src'), { recursive: true });
+    writeFileSync(join(rootDir, 'README.md'), '# Mobile App\nExisting codebase.\n');
+    writeFileSync(join(rootDir, 'src', 'auth.ts'), 'export const auth = true;\n');
+    writeFileSync(join(rootDir, '.env'), 'SECRET_KEY=supersecretvalue123\n');
+    const existing = conversation({ mode: 'relay', permission: 'read-only' });
+    existing.title = 'Auth flow';
+    existing.messages.push(
+      {
+        id: 'u1',
+        author: { kind: 'user' },
+        status: 'done',
+        createdAt: 1,
+        parts: [{ type: 'text', text: 'Implement OAuth login with sk-ant-api03-abcdef1234567890abcdef1234567890' }],
+      },
+      {
+        id: 'a1',
+        author: { kind: 'agent', agentId: 'a' },
+        status: 'done',
+        createdAt: 2,
+        parts: [{ type: 'text', text: 'Added JWT verification in src/auth.ts. Frontend login UI is still pending.' }],
+      },
+    );
+    store.saveMeta(existing);
+    for (const m of existing.messages) store.saveMessage(existing.id, m, true);
+    store.moveToGroup(existing.id, 'conv-proj');
+
+    const briefBytes = Buffer.from('Launch checklist v1');
+    const attachments = decodeAttachments([{ name: 'launch-spec.txt', data: briefBytes.toString('base64') }]);
+    const resolvedRoot = await projectRoot(rootDir);
+    store.setTaskGroup('conv-proj', true, 'Ship v1 mobile app with auth and home feed', Date.now(), {
+      root: resolvedRoot,
+      attachments,
+    });
+
+    fake.draftReply = JSON.stringify({
+      items: [
+        {
+          kind: 'purpose',
+          threadId: existing.id,
+          purpose: 'Own OAuth login and JWT backend middleware',
+          reason: 'Existing conversation already built src/auth.ts.',
+        },
+        {
+          kind: 'add',
+          title: 'Build home feed UI',
+          purpose: 'Implement the home feed and login screens',
+          message: 'Build the home feed UI using the Auth flow endpoints.',
+          dependsOn: ['Auth flow'],
+          reason: 'Goal requires home feed UI not covered by Auth flow.',
+        },
+      ],
+    });
+
+    let release!: () => void;
+    fake.draftGate = new Promise((resolve) => (release = resolve));
+    orchestrator.adjustments.request('conv-proj', '', null, true);
+    let attachmentPath = '';
+    try {
+      await vi.waitFor(() => expect(calls.some((c) => c.name === 'drafter')).toBe(true));
+      const draft = calls.find((c) => c.name === 'drafter')!;
+      expect(draft.permission).toBe('read-only');
+      expect(draft.freshState).toBe(true);
+      expect(draft.systemPrompt).toBe(ADJUSTMENT_FILES_BRIEFING);
+      expect(draft.toolless).toBeUndefined();
+      expect(draft.cwd).toBe(resolvedRoot);
+      expect(draft.prompt).toContain('Review this project for initial task planning and adjustments.');
+      expect(draft.prompt).toContain(resolvedRoot);
+      expect(draft.prompt).toContain('Added JWT verification in src/auth.ts.');
+      expect(draft.prompt).not.toContain('sk-ant-api03-abcdef1234567890abcdef1234567890');
+      expect(draft.prompt).toContain('[redacted]');
+      const entry = draft.prompt.split('\n').find((line) => line.startsWith('{"name":"launch-spec.txt"'));
+      expect(entry).toBeDefined();
+      attachmentPath = (JSON.parse(entry!) as { path: string }).path;
+      expect(readFileSync(attachmentPath)).toEqual(briefBytes);
+      if (process.platform !== 'win32') {
+        expect(draft.protectedPaths).toEqual(
+          expect.arrayContaining([join(resolvedRoot, '.env'), join(resolvedRoot, '.git'), repoStore(resolvedRoot)]),
+        );
+        expect(draft.readDirs).toContain(resolvedRoot);
+        expect(draft.readDirs?.some((dir) => attachmentPath.startsWith(dir))).toBe(true);
+      }
+    } finally {
+      fake.draftGate = undefined;
+      release();
+    }
+
+    await orchestrator.adjustments.settled();
+    expect(existsSync(attachmentPath)).toBe(false);
+    const proposed = store.taskBoard('conv-proj')!.adjustmentPlan!;
+    expect(proposed.state).toBe('proposed');
+    expect(proposed.items).toHaveLength(2);
+    const ids = proposed.items!.map((item) => item.id);
+    const createdIds = await orchestrator.adjustments.apply('conv-proj', proposed.version, ids);
+    expect(createdIds).toHaveLength(1);
+    for (const id of createdIds) await finish(id);
+    const threads = store.taskThreads('conv-proj');
+    expect(threads.find((th) => th.id === existing.id)?.purpose).toBe('Own OAuth login and JWT backend middleware');
+    const added = threads.find((th) => th.title === 'Build home feed UI');
+    expect(added).toMatchObject({ purpose: 'Implement the home feed and login screens', dependsOn: [existing.id] });
+  });
+
+  it('gives project planning access to project folder files (with secret denials) and existing tasks', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'plan-root', name: 'Existing Repo' });
+    const rootDir = join(project, 'existing-repo-root');
+    mkdirSync(rootDir, { recursive: true });
+    writeFileSync(join(rootDir, 'package.json'), '{"name":"demo"}\n');
+    writeFileSync(join(rootDir, '.env'), 'API_KEY=secret123\n');
+    const resolvedRoot = await projectRoot(rootDir);
+    store.setTaskGroup('plan-root', true, 'Add tests and docs', Date.now(), { root: resolvedRoot });
+
+    fake.draftReply = JSON.stringify({
+      direction: 'Read existing package.json and split tests from docs.',
+      threads: [{ title: 'Write unit tests', purpose: 'Add tests', message: 'Add Vitest tests' }],
+    });
+    orchestrator.planProject('plan-root', 'review');
+    await vi.waitFor(() => expect(store.taskPlan('plan-root')?.state).toBe('proposed'));
+    const draft = calls.findLast((c) => c.name === 'drafter')!;
+    expect(draft.cwd).toBe(resolvedRoot);
+    expect(draft.systemPrompt).toBe(PROJECT_FILES_PLAN_BRIEFING);
+    expect(draft.prompt).toContain(resolvedRoot);
+    if (process.platform !== 'win32') {
+      expect(draft.protectedPaths).toEqual(
+        expect.arrayContaining([join(resolvedRoot, '.env'), join(resolvedRoot, '.git'), repoStore(resolvedRoot)]),
+      );
+      expect(draft.readDirs).toContain(resolvedRoot);
+    }
+
+    // Ongoing prompt differs from initial conversion prompt.
+    const board = store.taskBoard('plan-root')!;
+    expect(adjustmentPrompt(adjustmentContext(board), '', false)).toMatch(/^Review this ongoing project for adjustments\./);
+    expect(adjustmentPrompt(adjustmentContext(board), '', true)).toMatch(
+      /^Review this project for initial task planning and adjustments\./,
+    );
   });
 });

@@ -65,14 +65,14 @@ export class AdjustmentReviews {
     if (refused) throw refused;
   }
 
-  request(id: string, request: string, version: string | null): void {
+  request(id: string, request: string, version: string | null, initial = false): void {
     const current = this.store.storedAdjustments(id);
     const visible = current && !current.launch?.complete ? current.version : null;
     if (version !== visible) throw new HttpError(409, t().projectAdjustmentPlanChanged, 'adjustment-plan-changed');
-    this.startReview(id, request, false);
+    this.startReview(id, request, false, initial);
   }
 
-  private startReview(id: string, request: string, automatic: boolean): void {
+  private startReview(id: string, request: string, automatic: boolean, initial = false): void {
     this.ensureAvailable(id);
     const board = this.store.adjustmentBoard(id);
     if (!board) throw new HttpError(404, t().groupNotFound);
@@ -94,7 +94,7 @@ export class AdjustmentReviews {
     }, 3 * 60_000);
     timer.unref();
     const review = this.drafts
-      .adjustments(board, request, controller.signal)
+      .adjustments(board, request, controller.signal, initial)
       .then((items) => {
         if (!mine()) return;
         const group = this.store.getGroup(id);

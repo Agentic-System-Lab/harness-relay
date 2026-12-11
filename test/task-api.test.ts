@@ -1076,4 +1076,14 @@ describe('task groups API', () => {
     );
     expect(store.get(ro.ids[0]!)!.settings.permission).toBe('read-only');
   });
+
+  it('validates and forwards initial flag on project adjustment reviews', async () => {
+    const draft = vi.spyOn(orchestrator.drafts, 'adjustments').mockResolvedValue([]);
+    const group = await taskGroup();
+    const path = `/api/groups/${group.id}/task/adjustments`;
+    expect((await send('POST', path, { version: null, initial: 'yes' })).status).toBe(400);
+    await json(await send('POST', path, { version: null, initial: true }));
+    await orchestrator.adjustments.settled();
+    expect(draft).toHaveBeenCalledWith(expect.objectContaining({ groupId: group.id }), '', expect.any(AbortSignal), true);
+  });
 });

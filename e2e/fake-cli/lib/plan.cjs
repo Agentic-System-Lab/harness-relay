@@ -324,13 +324,44 @@ function projectReply(prompt) {
   return json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', threads });
 }
 
-/** A weekly-summary review, referring to live IDs from the board the lead was given. */
+/** A weekly-summary or initial group-to-project review, referring to live IDs from the board the lead was given. */
 function adjustmentReply(prompt) {
   const project = JSON.parse(tag(prompt, 'project_data'));
   const directive = directivesIn(project.goal + ' ' + JSON.parse(tag(prompt, 'review_request'))).adjustments;
   if (directive === 'fail') return 'Review unavailable.';
-  if (!directive) return json({ items: [] });
+  const initial = prompt.startsWith('Review this project for initial task planning and adjustments.');
   const zh = /[\u4e00-\u9fff]/.test(project.goal);
+  if (initial && !directive) {
+    const items = [];
+    const first = project.threads[0];
+    if (first && !first.purpose) {
+      items.push({
+        kind: 'purpose',
+        threadId: first.id,
+        purpose: zh ? '延續既有對話並對齊專案目標。' : 'Align existing work with the new project goal.',
+        reason: zh
+          ? '根據目標、目前檔案內容與既有對話紀錄，為此任務補上明確分工。'
+          : 'Clarify this existing chat’s remit based on the goal, current files, and conversation history.',
+      });
+    }
+    const followUp = zh ? '補齊剩餘實作與驗證' : 'Complete remaining work and verification';
+    if (!project.threads.some((t) => t.title === followUp)) {
+      items.push({
+        kind: 'add',
+        title: followUp,
+        dependsOn: first ? [first.title] : [],
+        purpose: zh ? '接續既有進度完成剩餘項目與驗證。' : 'Build on the existing task and finish remaining deliverables.',
+        message: zh
+          ? '參考專案資料夾目前檔案與既有對話進度，完成剩餘實作並驗證 e2e:team=claude'
+          : 'Inspect the current project files and build on the existing task to finish remaining deliverables e2e:team=claude',
+        reason: zh
+          ? '目標尚有未涵蓋的項目，建議在既有任務基礎上開啟新任務。'
+          : 'The goal includes follow-up work not yet covered by existing tasks.',
+      });
+    }
+    return json({ items });
+  }
+  if (!directive) return json({ items: [] });
   const items = [];
   const title = zh ? '核對決議負責人' : 'Verify decision owners';
   const summary = zh ? '撰寫摘要' : 'Write the summary';
@@ -496,7 +527,8 @@ function repairReply(prompt) {
 }
 
 function plan(prompt, turn) {
-  if (prompt.startsWith('Review this ongoing project for adjustments.')) return [{ type: 'text', text: adjustmentReply(prompt) }];
+  if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt))
+    return [{ type: 'text', text: adjustmentReply(prompt) }];
   if (prompt.includes('Harness Relay checked your reply before the user answers it')) return [{ type: 'text', text: repairReply(prompt) }];
   if (prompt.includes(MODEL_CHECK_PROMPT)) {
     const fails = process.env.E2E_FAIL_MODEL_CHECK_CLIS?.split(',').includes(self.cli());

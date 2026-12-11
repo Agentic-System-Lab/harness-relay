@@ -2061,10 +2061,11 @@ export function createApp({
 
   app.post('/api/groups/:id/task/adjustments', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ request?: unknown; version?: unknown }>(c);
+    const b = await body<{ request?: unknown; version?: unknown; initial?: unknown }>(c);
     if (b.version !== null && (typeof b.version !== 'string' || !b.version)) throw new HttpError(400, t().invalidField('version'));
+    if (b.initial !== undefined && typeof b.initial !== 'boolean') throw new HttpError(400, t().invalidField('initial'));
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
-    orchestrator.adjustments.request(group.id, request, b.version);
+    orchestrator.adjustments.request(group.id, request, b.version, b.initial === true);
     return c.json(store.taskBoard(group.id));
   });
 

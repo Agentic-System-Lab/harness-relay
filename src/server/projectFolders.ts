@@ -24,9 +24,9 @@ import { HttpError } from './errors';
 import { t } from './i18n';
 import type { FileChange } from '../shared/types';
 import { redactKeyFormats } from './redact';
-import { coverPaths, protectedPathsMax, scanTree, scanTreeSync, type ScanJudge, type TreeScan } from './treeScan';
+import { costOf, coverAll, coverPaths, protectedPathsMax, scanTree, scanTreeSync, type ScanJudge, type TreeScan } from './treeScan';
 import { foldCase } from './validate';
-import { DEFAULT_EXCLUDES, addedLinesIn, ensureRepo, filteredSnapshot, snapshot, unignoredFiles } from './workspace';
+import { DEFAULT_EXCLUDES, addedLinesIn, ensureRepo, filteredSnapshot, projectGitPaths, snapshot, unignoredFiles } from './workspace';
 
 /*
  * Project folders (docs/architecture.md, "Project folders"): a project's folder, its root, is a git repository and
@@ -310,6 +310,34 @@ export function secretScan(root: string, legacy = false): Promise<SecretScan> {
 /** What a scan protects: what it named, and the folders it did not read. */
 export function secretScanPaths(scan: TreeScan): string[] {
   return [...scan.named, ...scan.unread, ...scan.unreadable];
+}
+
+/** Whether a project's folder exists and holds at least one non-`.git`, non-secret entry worth reading. */
+export function hasProjectRootFiles(root: string): boolean {
+  try {
+    return readdirSync(root, { withFileTypes: true }).some((e) => e.name.toLowerCase() !== '.git' && !secretFile(e.name));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What a read-only lead run inspecting a project's folder may not read (below full access on macOS and Linux):
+ * every conversation's worktree (`worktreesDir`, when it exists), the project's git folders (`projectGitPaths`),
+ * and the project folder's secret files (`secretScan()`, covered within the same `PROTECTED_PATHS.secrets` budget).
+ */
+export async function projectRootDenials(root: string, literal: boolean, worktreesDir?: string): Promise<string[]> {
+  const resolved = resolve(root);
+  const scan = await secretScan(resolved);
+  const fixed = [...(worktreesDir && existsSync(worktreesDir) ? [worktreesDir] : []), ...projectGitPaths(resolved)];
+  const max = protectedPathsMax().secrets;
+  const used = costOf(resolved, fixed);
+  const cover = await coverAll([{ root: resolved, paths: secretScanPaths(scan), names: literal }], {
+    paths: Math.max(1, max.paths - used.paths),
+    nodes: Math.max(1, max.nodes - used.nodes),
+    bytes: Math.max(Buffer.byteLength(resolved), max.bytes - used.bytes),
+  });
+  return [...fixed, ...cover.paths];
 }
 
 /**

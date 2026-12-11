@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 import {
   GROUP_LIMITS,
   PERMISSION_LEVELS,
-  PROJECT_STARTS,
   TASK_LIMITS,
   levelSettings,
   type ConversationGroup,
@@ -25,7 +24,7 @@ import { CwdInput } from './CwdInput';
 import { navigate } from '../App';
 import { useI18n, useT } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
-import type { TaskMove } from '../taskGroups';
+import { normalizeProjectStart, projectStartOptions, type TaskMove } from '../taskGroups';
 import { DialogShell } from './DialogShell';
 import '../taskBoard.css';
 
@@ -46,7 +45,13 @@ export function NewProjectDialog(props: ProjectDialogProps) {
  * (the one a group had before is offered again). Nothing changes until the user confirms; a new project's
  * board opens once it is made.
  */
-export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDialogProps & { group?: ConversationGroup }) {
+export function TaskGroupDialog({
+  group,
+  existingChats = 0,
+  appStatus,
+  onClose,
+  onDone,
+}: ProjectDialogProps & { group?: ConversationGroup; existingChats?: number }) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
   const initial = group?.task?.goal ?? group?.keptGoal ?? '';
@@ -81,10 +86,13 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
   const keptGoal = skilled ? withoutPicks(fullGoal, typedPicks(goal, picks)).trim() : fullGoal;
   const [busy, setBusy] = useState(false);
   /**
-   * How a new project starts: the lead member plans its chats (for the user's review, or started at once), or
-   * the user starts them. Always the review first, whatever the last project chose.
+   * How a new or converted project starts: the lead member plans its chats (or reviews and adjusts existing
+   * chats when converting a non-empty group), or the user manages tasks manually. Always review first.
    */
   const [start, setStart] = useState<ProjectStart>('review');
+  const hasExistingChats = Boolean(group && existingChats > 0);
+  const startOptions = projectStartOptions(hasExistingChats);
+  const effectiveStart = normalizeProjectStart(start, hasExistingChats);
   /**
    * Its folder (one: the last chosen), required: the one it had as a project, else the server's suggestion
    * for its name (`GET /api/project-folder`), until the user chooses another (`chosen`); a suggested one is
@@ -164,13 +172,17 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
       }
       return;
     }
-    if (!group) {
+    if (hasExistingChats) {
+      // Converting a group with existing chats: the lead reviews the goal, current files and existing chats
+      // to propose adjustments and new tasks for the user to select and apply.
+      if (effectiveStart !== 'manual') await api.reviewProject(id, null, '', true).catch(() => undefined);
+    } else if (effectiveStart !== 'manual') {
       // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
-      if (start !== 'manual') await api.planProject(id, start).catch(() => undefined);
+      await api.planProject(id, effectiveStart).catch(() => undefined);
     }
     onDone();
     onClose();
-    if (!group) navigate({ page: 'task', id });
+    navigate({ page: 'task', id, ...(hasExistingChats && effectiveStart !== 'manual' ? { adjustments: true } : {}) });
   };
 
   return (
@@ -182,7 +194,7 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
         Boolean(name.trim() || files.length || apps.length) ||
         root[0] !== kept ||
         permission !== initialPermission ||
-        start !== 'review'
+        effectiveStart !== 'review'
       }
       closeDisabled={busy}
       portal
@@ -305,18 +317,21 @@ export function TaskGroupDialog({ group, appStatus, onClose, onDone }: ProjectDi
           {k.start.skills}
         </p>
       )}
-      {!group && !skilled && (
+      {!skilled && (
         <fieldset className="task-start-choice">
           <legend className="task-dialog-label">{k.start.legend}</legend>
-          {PROJECT_STARTS.map((s) => (
-            <label key={s}>
-              <input type="radio" name="project-start" checked={start === s} onChange={() => setStart(s)} />
-              <span>
-                <span className="task-start-label">{k.start[s].label}</span>
-                <span className="muted small">{k.start[s].hint}</span>
-              </span>
-            </label>
-          ))}
+          {startOptions.map((s) => {
+            const copy = hasExistingChats ? (s === 'review' ? k.start.convertReview : k.start.convertManual) : k.start[s];
+            return (
+              <label key={s}>
+                <input type="radio" name="project-start" checked={effectiveStart === s} onChange={() => setStart(s)} />
+                <span>
+                  <span className="task-start-label">{copy.label}</span>
+                  <span className="muted small">{copy.hint}</span>
+                </span>
+              </label>
+            );
+          })}
         </fieldset>
       )}
       {error && (
