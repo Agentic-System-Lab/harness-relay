@@ -2694,9 +2694,10 @@ export class Store {
   /**
    * Makes a group a task group (`on`), keeping when it first became one, or a plain group again, which
    * deletes its cards and messages and takes its conversations out of the task (their purposes cleared);
-   * its goal is kept (`keptGoal`). Its conversations, as threads of the task, get only the messages sent
-   * from now on. `goal`: a new goal; none given keeps the one it had (the route refuses a task group
-   * without one). Returns whether there was such a group.
+   * its goal and default permission are kept (`keptGoal`, `keptPermission`). Its conversations, as threads
+   * of the task, get only the messages sent from now on. `goal`: a new goal; none given keeps the one it
+   * had (the route refuses a task group without one). `options.permission`: default file permission for new
+   * tasks; omitted keeps the one it had. Returns whether there was such a group.
    */
   setTaskGroup(
     id: string,

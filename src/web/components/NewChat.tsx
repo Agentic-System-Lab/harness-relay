@@ -111,13 +111,14 @@ export function NewChat({
         if (!current) return;
         setLead(settings.lead);
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
+        const editRefused = root ? false : settings.defaultEditRefused;
         setDefaults(
           autoTeam(
             root ? [root] : cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
             lastAutoConfirm(),
             settings.checksDefault,
-            root ? false : settings.defaultEditRefused,
-            projectId ? (projectPermission ?? (root ? 'auto' : undefined)) : undefined,
+            editRefused,
+            projectId && !editRefused ? (projectPermission ?? (root ? 'auto' : undefined)) : undefined,
           ),
         );
       })
