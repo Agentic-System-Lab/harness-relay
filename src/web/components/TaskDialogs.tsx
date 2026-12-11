@@ -172,17 +172,25 @@ export function TaskGroupDialog({
       }
       return;
     }
-    if (hasExistingChats) {
+    // Re-check authoritative server-side thread count when converting a group, so concurrent moves
+    // between opening the dialog and confirming cannot misroute planning vs initial adjustment review.
+    let actualHasExisting = hasExistingChats;
+    if (group) {
+      const board = await api.taskBoard(id).catch(() => undefined);
+      if (board) actualHasExisting = board.threads.length > 0;
+    }
+    const finalStart = normalizeProjectStart(effectiveStart, actualHasExisting);
+    if (actualHasExisting) {
       // Converting a group with existing chats: the lead reviews the goal, current files and existing chats
       // to propose adjustments and new tasks for the user to select and apply.
-      if (effectiveStart !== 'manual') await api.reviewProject(id, null, '', true).catch(() => undefined);
-    } else if (effectiveStart !== 'manual') {
+      if (finalStart !== 'manual') await api.reviewProject(id, null, '', true).catch(() => undefined);
+    } else if (finalStart !== 'manual') {
       // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
-      await api.planProject(id, effectiveStart).catch(() => undefined);
+      await api.planProject(id, finalStart).catch(() => undefined);
     }
     onDone();
     onClose();
-    navigate({ page: 'task', id, ...(hasExistingChats && effectiveStart !== 'manual' ? { adjustments: true } : {}) });
+    navigate({ page: 'task', id, ...(actualHasExisting && finalStart !== 'manual' ? { adjustments: true } : {}) });
   };
 
   return (

@@ -319,6 +319,44 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+    // Cross-check server-side Orchestrator.planProject() against Bend effective_project_start.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      vi.spyOn(orchestrator.drafts, 'project').mockImplementation(() => new Promise(() => {}));
+      for (const hasExistingChats of [false, true]) {
+        for (const [mode, tag] of [
+          ['review', 'StartReview'],
+          ['auto', 'StartAuto'],
+        ] as const) {
+          const group = `start-${hasExistingChats}-${mode}`;
+          store.createGroup({ id: group, name: group });
+          store.setTaskGroup(group, true, 'Plan work', 1);
+          if (hasExistingChats) {
+            const convId = `chat-${group}`;
+            store.create({
+              id: convId,
+              title: 'Existing',
+              createdAt: 1,
+              updatedAt: 1,
+              agents: [],
+              messages: [],
+              agentState: {},
+              worktrees: {},
+              settings: { mode: 'relay', autoTeam: true, rounds: 1, maxHops: 5, permission: 'read-only', cwd: outDir },
+            });
+            store.moveToGroup(convId, group);
+          }
+          orchestrator.planProject(group, mode);
+          const expected = toTs(projects.effective_project_start!({ $: tag }, hasExistingChats));
+          expect(store.taskPlan(group)?.mode).toBe(expected);
+          orchestrator.dropProjectPlan(group);
+        }
+      }
+    } finally {
+      db.close();
+    }
   });
 
   it('cross-checks a plan changed by hand against the version the page shows, its state and its reserved chats', async () => {

@@ -14,11 +14,12 @@ import {
 } from './orchestrator-harness';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TEAM_WORKTREE } from '../src/shared/types';
+import { NATIVE_OFF_SUPPORT, TEAM_WORKTREE } from '../src/shared/types';
 import { describe, expect, it, vi } from 'vitest';
 import { userMessages } from '../src/server/approvalReview';
 import { decodeAttachments } from '../src/server/attachments';
 import {
+  ADJUSTMENT_BRIEFING,
   ADJUSTMENT_COOLDOWN,
   ADJUSTMENT_FILES_BRIEFING,
   adjustmentContext,
@@ -26,7 +27,7 @@ import {
   decideAdjustments,
 } from '../src/server/projectAdjustments';
 import { projectRoot } from '../src/server/projectFolders';
-import { PROJECT_FILES_PLAN_BRIEFING } from '../src/server/projectPlan';
+import { PROJECT_FILES_PLAN_BRIEFING, THREAD_EXCERPT_LIMITS } from '../src/server/projectPlan';
 import { repoStore } from '../src/server/workspace';
 
 function setup() {
@@ -672,6 +673,7 @@ describe('adjusting an ongoing project', () => {
     const draft = calls.findLast((c) => c.name === 'drafter')!;
     expect(draft.cwd).toBe(resolvedRoot);
     expect(draft.systemPrompt).toBe(PROJECT_FILES_PLAN_BRIEFING);
+    expect(draft.nativeOff).toEqual([...NATIVE_OFF_SUPPORT.claude]);
     expect(draft.prompt).toContain(resolvedRoot);
     if (process.platform !== 'win32') {
       expect(draft.protectedPaths).toEqual(
@@ -686,5 +688,110 @@ describe('adjusting an ongoing project', () => {
     expect(adjustmentPrompt(adjustmentContext(board), '', true)).toMatch(
       /^Review this project for initial task planning and adjustments\./,
     );
+  });
+
+  it('keeps an empty or secret-only project root toolless during adjustments, preserves initial on retry, and enforces server-side non-auto start and excerpt budgets', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'secret-only', name: 'Secret Only' });
+    const secretRoot = join(project, 'secret-only-root');
+    mkdirSync(secretRoot, { recursive: true });
+    writeFileSync(join(secretRoot, '.env'), 'TOKEN=only-secret\n');
+    const resolvedSecretRoot = await projectRoot(secretRoot);
+    store.setTaskGroup('secret-only', true, 'Audit config', Date.now(), { root: resolvedSecretRoot });
+
+    const existing = conversation({ mode: 'relay', permission: 'read-only' });
+    existing.title = 'Config audit';
+    existing.messages.push({
+      id: 'm-1',
+      author: { kind: 'user' },
+      status: 'done',
+      createdAt: 1,
+      parts: [{ type: 'text', text: 'Checked existing deployment config' }],
+    });
+    store.saveMeta(existing);
+    store.saveMessage(existing.id, existing.messages[0]!, true);
+    store.moveToGroup(existing.id, 'secret-only');
+
+    // Initial review fails first; secret-only root does not mount cwd and stays toolless + dataOnly.
+    fake.draftReply = 'invalid json';
+    orchestrator.adjustments.request('secret-only', '', null, true);
+    await orchestrator.adjustments.settled();
+    const firstCall = calls.findLast((c) => c.name === 'drafter')!;
+    expect(firstCall.cwd).not.toBe(resolvedSecretRoot);
+    expect(firstCall.systemPrompt).toBe(ADJUSTMENT_BRIEFING);
+    expect(firstCall.toolless).toBe(true);
+    expect(firstCall.nativeOff).toEqual([...NATIVE_OFF_SUPPORT.claude]);
+    const failedPlan = store.taskBoard('secret-only')!.adjustmentPlan!;
+    expect(failedPlan).toMatchObject({ state: 'failed', initial: true });
+
+    // Retrying a failed initial review (even without passing initial: true) preserves the initial prompt.
+    fake.draftReply = JSON.stringify({
+      items: [{ kind: 'purpose', threadId: existing.id, purpose: 'Audit deployment config', reason: 'Clarify existing task.' }],
+    });
+    orchestrator.adjustments.request('secret-only', '', failedPlan.version, false);
+    await orchestrator.adjustments.settled();
+    const retryCall = calls.findLast((c) => c.name === 'drafter')!;
+    expect(retryCall.prompt).toMatch(/^Review this project for initial task planning and adjustments\./);
+    expect(store.taskBoard('secret-only')!.adjustmentPlan).toMatchObject({ state: 'proposed', initial: true });
+
+    // Server-side planProject('auto') on a project with existing chats normalizes to 'review', passes existing
+    // excerpts, and skips planned titles colliding with existing chats.
+    fake.draftReply = JSON.stringify({
+      direction: 'Keep Config audit and add verification.',
+      threads: [
+        { title: 'config  audit', purpose: 'Dup', message: 'Dup' },
+        { title: 'Run smoke tests', purpose: 'Verify config', message: 'Run smoke tests' },
+      ],
+    });
+    orchestrator.planProject('secret-only', 'auto');
+    await vi.waitFor(() => expect(store.taskPlan('secret-only')?.state).toBe('proposed'));
+    expect(store.taskPlan('secret-only')).toMatchObject({
+      mode: 'review',
+      threads: [{ title: 'Run smoke tests', purpose: 'Verify config', message: 'Run smoke tests' }],
+    });
+    const planCall = calls.findLast((c) => c.name === 'drafter')!;
+    expect(planCall.prompt).toContain('<existing_tasks>');
+    expect(planCall.prompt).toContain('Checked existing deployment config');
+
+    // Store.threadExcerpts enforces totalChars budget across many threads while preserving newest messages.
+    const manyIds: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const c = conversation({ mode: 'relay', permission: 'read-only' });
+      const msgs = [
+        {
+          id: `u-${i}-1`,
+          author: { kind: 'user' as const },
+          status: 'done' as const,
+          createdAt: 1,
+          parts: [{ type: 'text' as const, text: 'a'.repeat(290) }],
+        },
+        {
+          id: `u-${i}-2`,
+          author: { kind: 'user' as const },
+          status: 'done' as const,
+          createdAt: 2,
+          parts: [{ type: 'text' as const, text: 'b'.repeat(290) }],
+        },
+        {
+          id: `u-${i}-3`,
+          author: { kind: 'user' as const },
+          status: 'done' as const,
+          createdAt: 3,
+          parts: [{ type: 'text' as const, text: 'c'.repeat(290) }],
+        },
+      ];
+      c.messages.push(...msgs);
+      for (const m of msgs) store.saveMessage(c.id, m, true);
+      manyIds.push(c.id);
+    }
+    const bounded = store.threadExcerpts(manyIds);
+    const totalChars = Object.values(bounded)
+      .flat()
+      .reduce((sum, entry) => sum + [...entry.text].length, 0);
+    expect(totalChars).toBeLessThanOrEqual(THREAD_EXCERPT_LIMITS.totalChars);
+    expect(totalChars).toBeGreaterThan(THREAD_EXCERPT_LIMITS.totalChars - 900);
+    // The last included thread (partial budget) keeps its newest message ('c'...) rather than oldest ('a'...).
+    const lastIncluded = bounded[Object.keys(bounded).at(-1)!]!;
+    expect(lastIncluded.at(-1)!.text.startsWith('c')).toBe(true);
   });
 });

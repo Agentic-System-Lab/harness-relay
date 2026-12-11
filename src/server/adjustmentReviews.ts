@@ -69,7 +69,9 @@ export class AdjustmentReviews {
     const current = this.store.storedAdjustments(id);
     const visible = current && !current.launch?.complete ? current.version : null;
     if (version !== visible) throw new HttpError(409, t().projectAdjustmentPlanChanged, 'adjustment-plan-changed');
-    this.startReview(id, request, false, initial);
+    // Retrying a failed initial group-to-project review keeps its initial planning & adjustment prompt.
+    const keepInitial = initial || Boolean(current?.state === 'failed' && current.initial);
+    this.startReview(id, request, false, keepInitial);
   }
 
   private startReview(id: string, request: string, automatic: boolean, initial = false): void {
@@ -81,7 +83,7 @@ export class AdjustmentReviews {
     this.planning.get(id)?.abort();
     const controller = new AbortController();
     this.planning.set(id, controller);
-    const plan: ProjectAdjustmentPlan = { version: randomUUID(), state: 'planning', at: Date.now() };
+    const plan: ProjectAdjustmentPlan = { version: randomUUID(), state: 'planning', at: Date.now(), ...(initial ? { initial: true } : {}) };
     this.store.setAdjustments(id, plan, true);
     this.store.readNotifications({ groupId: id });
     const mine = () => this.planning.get(id) === controller && this.store.storedAdjustments(id)?.version === plan.version;

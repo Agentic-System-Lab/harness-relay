@@ -38,7 +38,7 @@ import {
   teamSettings,
   type PlannerContext,
 } from './planner';
-import { RUN_TMP_PREFIXES, agentProtectedReads, protectedReads } from './protect';
+import { RUN_TMP_PREFIXES, agentProtectedReads, patternPath, protectedReads } from './protect';
 import {
   ADJUSTMENT_BRIEFING,
   ADJUSTMENT_FILES_BRIEFING,
@@ -364,10 +364,15 @@ export class LeadDrafts {
         if (process.platform === 'win32') {
           projectRootDir = root;
         } else {
-          rootDenied = await projectRootDenials(root, isOpenProvider(lead.provider), join(DATA_DIR, 'worktrees'));
+          const literal = isOpenProvider(lead.provider);
+          const candidateDenied = await projectRootDenials(root, literal, join(DATA_DIR, 'worktrees'));
           if (signal.aborted) throw stopped();
-          projectRead = projectReadDirs(root, rootDenied);
-          if (projectRead.length) projectRootDir = root;
+          const candidateRead = projectReadDirs(root, candidateDenied);
+          if (candidateRead.length && (literal || !patternPath(candidateDenied))) {
+            projectRootDir = root;
+            rootDenied = candidateDenied;
+            projectRead = candidateRead;
+          }
         }
       }
       if (!projectRootDir && !inputs && !d.cwds?.length) own = questionDir(this.tmp);
@@ -387,7 +392,8 @@ export class LeadDrafts {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...(d.dataOnly
+        // Never load project CLAUDE.md / hooks / MCP / rules when inspecting a project folder as untrusted data.
+        ...(d.dataOnly || projectRootDir
           ? { nativeOff: [...NATIVE_OFF_SUPPORT[lead.provider]], nativeItems: {}, nativeOn: [] }
           : this.settings.runNative(lead.provider, lead.account, 'read-only')),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),

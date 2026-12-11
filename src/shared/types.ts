@@ -4463,6 +4463,8 @@ export interface ProjectAdjustmentPlan {
   error?: string;
   /** Once accepted, only the outstanding openings for this exact selection may be retried. */
   retryIds?: string[];
+  /** True when triggered as the initial planning & adjustment pass right after converting a group into a project. */
+  initial?: true;
 }
 
 /** A plan's sizes: the most chats it proposes, and how long each part may be. */

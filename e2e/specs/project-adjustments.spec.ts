@@ -333,3 +333,61 @@ test('converting a group with existing chats plans and adjusts tasks using the g
   await expect(added).toBeVisible();
   await expect(added.locator('.task-depends-line')).toHaveText(en.taskGroup.depends.line(['Auth flow']));
 });
+
+test('converting a group supports manual start (empty or non-empty) and preserves initial planning on retry after failure', async ({
+  page,
+  relay,
+}) => {
+  // 1. Converting an empty group offers all three start options; choosing manual opens #/task/<id> without planning.
+  const emptyGroup = await newGroup(page, 'Empty Group');
+  const emptyId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Empty Group')!.id;
+  await (await rowMenu(page, emptyGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const emptyDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Empty Group') });
+  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeChecked();
+  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.auto.label) })).toBeVisible();
+  await emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.manual.label) }).check();
+  await emptyDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Empty group manual start.');
+  await emptyDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(emptyDialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`#/task/${emptyId}$`));
+  expect((await relay.api<TaskBoard>(`/api/groups/${emptyId}/task`)).plan).toBeUndefined();
+
+  // 2. Converting a non-empty group with manual skips review and opens #/task/<id> directly.
+  const chatA = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Existing manual task');
+  const manualGroup = await newGroup(page, 'Manual Group');
+  const manualId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Manual Group')!.id;
+  await relay.api(`/api/conversations/${chatA}/group`, { method: 'PUT', body: { groupId: manualId } });
+  await page.reload();
+  await expect(manualGroup).toBeVisible();
+  await (await rowMenu(page, manualGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const manualDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Manual Group') });
+  await manualDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.convertManual.label) }).check();
+  await manualDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Keep existing task untouched.');
+  await manualDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(manualDialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`#/task/${manualId}$`));
+  expect((await relay.api<TaskBoard>(`/api/groups/${manualId}/task`)).adjustmentPlan).toBeUndefined();
+
+  // 3. Retrying a failed initial conversion review keeps initial planning mode and proposes suggestions.
+  const chatB = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Draft backend');
+  const retryGroup = await newGroup(page, 'Retry Group');
+  const retryId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Retry Group')!.id;
+  await relay.api(`/api/conversations/${chatB}/group`, { method: 'PUT', body: { groupId: retryId } });
+  await page.reload();
+  await expect(retryGroup).toBeVisible();
+  await (await rowMenu(page, retryGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const retryDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Retry Group') });
+  await retryDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Ship retry project. e2e:adjustments=fail');
+  await retryDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(page).toHaveURL(new RegExp(`#/task/${retryId}/adjustments$`));
+  const review = page.getByRole('region', { name: k.title });
+  await expect(review.getByRole('alert')).toContainText(k.failed, { timeout: 15_000 });
+  expect((await relay.api<TaskBoard>(`/api/groups/${retryId}/task`)).adjustmentPlan).toMatchObject({
+    state: 'failed',
+    initial: true,
+  });
+  // Clicking Retry forwards `initial: true` so the retried review still uses initial group-to-project planning.
+  const retryReq = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith(`/api/groups/${retryId}/task/adjustments`));
+  await review.getByRole('button', { name: en.dialogs.retry }).click();
+  expect((await retryReq).postDataJSON()).toMatchObject({ initial: true });
+});

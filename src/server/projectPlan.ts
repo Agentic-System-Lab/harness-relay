@@ -62,11 +62,12 @@ export function threadExcerpt(messages: readonly ChatMessage[]): ThreadExcerptMe
     if (!raw) continue;
     const clean = redactSecrets(raw);
     const chars = [...clean];
-    const text =
-      chars.length > THREAD_EXCERPT_LIMITS.messageChars ? chars.slice(0, THREAD_EXCERPT_LIMITS.messageChars).join('') + '…' : clean;
-    if (picked.length > 0 && used + text.length > THREAD_EXCERPT_LIMITS.threadChars) break;
+    const truncated = chars.length > THREAD_EXCERPT_LIMITS.messageChars;
+    const text = truncated ? chars.slice(0, THREAD_EXCERPT_LIMITS.messageChars).join('') + '…' : clean;
+    const textLen = truncated ? THREAD_EXCERPT_LIMITS.messageChars + 1 : chars.length;
+    if (picked.length > 0 && used + textLen > THREAD_EXCERPT_LIMITS.threadChars) break;
     picked.unshift({ from, text });
-    used += text.length;
+    used += textLen;
     if (used >= THREAD_EXCERPT_LIMITS.threadChars) break;
   }
   return picked;

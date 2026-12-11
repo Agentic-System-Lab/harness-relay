@@ -2805,12 +2805,19 @@ export class Store {
       const recent = threadExcerpt(conv.messages);
       if (!recent.length) continue;
       const kept: ThreadExcerptMessage[] = [];
-      for (const entry of recent) {
-        if (total + entry.text.length > THREAD_EXCERPT_LIMITS.totalChars) break;
-        kept.push(entry);
-        total += entry.text.length;
+      let hitBudget = false;
+      for (let i = recent.length - 1; i >= 0; i--) {
+        const entry = recent[i]!;
+        const len = [...entry.text].length;
+        if (total + len > THREAD_EXCERPT_LIMITS.totalChars) {
+          hitBudget = true;
+          break;
+        }
+        kept.unshift(entry);
+        total += len;
       }
       if (kept.length) out[id] = kept;
+      if (hitBudget) break;
     }
     return out;
   }

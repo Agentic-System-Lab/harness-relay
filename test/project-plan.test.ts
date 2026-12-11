@@ -90,6 +90,16 @@ describe('the lead agent’s plan for a project’s chats', () => {
     expect(excerpts[1]!.text).toContain('[redacted]');
     expect(excerpts[2]!.text.endsWith('…')).toBe(true);
     expect([...excerpts[2]!.text].length).toBe(THREAD_EXCERPT_LIMITS.messageChars + 1);
+
+    // Enforces message count cap (newest 4 kept in chronological order) and threadChars cap by code points.
+    const many = Array.from({ length: 6 }, (_, i) =>
+      msg(`c${i}`, i % 2 === 0 ? { kind: 'user' } : { kind: 'agent', agentId: 'a1' }, `msg ${i}`),
+    );
+    expect(threadExcerpt(many).map((e) => e.text)).toEqual(['msg 2', 'msg 3', 'msg 4', 'msg 5']);
+    const astral = Array.from({ length: 4 }, (_, i) => msg(`e${i}`, { kind: 'user' }, '😀'.repeat(280) + i));
+    const bounded = threadExcerpt(astral);
+    expect(bounded.length).toBe(3);
+    expect(bounded.reduce((sum, e) => sum + [...e.text].length, 0)).toBeLessThanOrEqual(THREAD_EXCERPT_LIMITS.threadChars);
   });
 
   it('keeps each chat with a title and a first message once, cut to its limits, at most six', () => {

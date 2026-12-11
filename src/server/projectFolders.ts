@@ -329,6 +329,13 @@ export function hasProjectRootFiles(root: string): boolean {
 export async function projectRootDenials(root: string, literal: boolean, worktreesDir?: string): Promise<string[]> {
   const resolved = resolve(root);
   const scan = await secretScan(resolved);
+  if (worktreesDir && !existsSync(worktreesDir)) {
+    try {
+      mkdirSync(worktreesDir, { recursive: true, mode: 0o700 });
+    } catch {
+      /* read-only parent or race; existsSync below checks whether it can be denied */
+    }
+  }
   const fixed = [...(worktreesDir && existsSync(worktreesDir) ? [worktreesDir] : []), ...projectGitPaths(resolved)];
   const max = protectedPathsMax().secrets;
   const used = costOf(resolved, fixed);
