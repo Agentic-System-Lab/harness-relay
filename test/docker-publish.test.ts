@@ -12,6 +12,7 @@ import {
   PLATFORMS,
   buildArgs,
   configLayers,
+  copyArgs,
   flavorOf,
   digestFrom,
   indexContents,
@@ -297,6 +298,20 @@ describe('the digests and the image put together', () => {
     expect(() => mergeArgs(DOCKER_IMAGE, [`${DOCKER_IMAGE}:latest`], ['latest'])).toThrow('is not a digest');
   });
 
+  it('copies a tag published already to the tags missing, as it is: one source and no annotation', () => {
+    expect(copyArgs(DOCKER_IMAGE, [`${DOCKER_IMAGE}:2026-12-11-offline`], `${DOCKER_IMAGE}:2026-12-11`)).toEqual([
+      'buildx',
+      'imagetools',
+      'create',
+      '--tag',
+      `${DOCKER_IMAGE}:2026-12-11-offline`,
+      `${DOCKER_IMAGE}:2026-12-11`,
+    ]);
+    expect(() => copyArgs(DOCKER_IMAGE, [`${DOCKER_IMAGE}:latest`], 'someone/else:latest')).toThrow('is not a tag of');
+    expect(() => copyArgs(DOCKER_IMAGE, ['someone/else:latest'], `${DOCKER_IMAGE}:latest`)).toThrow('is not a tag of');
+    expect(() => copyArgs(DOCKER_IMAGE, [], `${DOCKER_IMAGE}:latest`)).toThrow('No tag');
+  });
+
   it("reads an image index's platforms and attestations as a registry gives it", () => {
     const index = {
       schemaVersion: 2,
@@ -451,8 +466,9 @@ process.stdout.write(JSON.stringify(answers[path]));`,
 describe.skipIf(process.platform === 'win32')('scripts/docker-publish.ts build --push, same, merge and latest', () => {
   /**
    * docker, as far as the script asks it: buildx build writes the metadata file it is given, imagetools
-   * create logs its arguments, imagetools inspect --raw answers from INDEX (or INDEX_<tag's last part>);
-   * with FRESH, a tag create has not made yet is not found.
+   * create logs its arguments, imagetools inspect --raw answers from INDEX (or INDEX_<tag's last part>:
+   * `unmade`, not found until create made it, then INDEX); with FRESH, a tag create has not made yet is
+   * not found.
    */
   const docker = () => {
     const bin = mkdtempSync(join(scratch, 'docker-'));
@@ -486,7 +502,9 @@ if (a[1] === 'imagetools' && a[2] === 'inspect') {
     process.stderr.write('ERROR: ' + a.at(-1) + ': not found'); process.exit(1);
   }
   const tag = a.at(-1).split(':').at(-1);
-  const answer = process.env['INDEX_' + tag.replace(/\\W/g, '_')] ?? process.env.INDEX;
+  const created = fs.existsSync(made) && fs.readFileSync(made, 'utf8').split('\\n').includes(a.at(-1));
+  let answer = process.env['INDEX_' + tag.replace(/\\W/g, '_')] ?? process.env.INDEX;
+  if (answer === 'unmade') answer = created ? process.env.INDEX : 'missing';
   if (answer === 'missing') { process.stderr.write('ERROR: ' + a.at(-1) + ': not found'); process.exit(1); }
   if (answer === 'down') { process.stderr.write('ERROR: failed to do request: connection refused'); process.exit(1); }
   process.stdout.write(answer);
@@ -596,17 +614,34 @@ if (a[1] === 'imagetools' && a[2] === 'inspect') {
     expect(kept.status, kept.stderr).toBe(0);
     expect(kept.stdout).toContain(`${DOCKER_IMAGE}:2026-12-11 is published already: kept as it is`);
     expect(creates(keptLog)).toEqual([]);
-    // One tag there, one missing: only the missing one is made.
+    // One tag there, one missing: only the missing one is made, from the one there (its index as it is,
+    // not this run's digests), and read back the same as it.
     const halfLog = join(scratch, 'half.log');
     const tags = `${DOCKER_IMAGE}:2026-12-11 ${DOCKER_IMAGE}:2026-12-11-offline`;
     const half = runScript(
       ['merge', '--tags', tags, ...files],
-      { DOCKER_LOG: halfLog, INDEX: both, INDEX_2026_12_11_offline: 'missing' },
+      { DOCKER_LOG: halfLog, INDEX: both, INDEX_2026_12_11_offline: 'unmade' },
       bin,
     );
-    expect(half.status).toBe(1); // the stand-in still answers "missing" after create: read back fails
-    const [made] = creates(halfLog);
-    expect(made!.filter((_, i) => made![i - 1] === '--tag')).toEqual([`${DOCKER_IMAGE}:2026-12-11-offline`]);
+    expect(half.status, half.stderr).toBe(0);
+    expect(creates(halfLog)).toEqual([
+      ['buildx', 'imagetools', 'create', '--tag', `${DOCKER_IMAGE}:2026-12-11-offline`, `${DOCKER_IMAGE}:2026-12-11`],
+    ]);
+    expect(calls(halfLog).at(-1)).toEqual(['buildx', 'imagetools', 'inspect', '--raw', `${DOCKER_IMAGE}:2026-12-11-offline`]);
+    // Made, but naming another index than the one there: refused.
+    const otherLog = join(scratch, 'other.log');
+    const other = runScript(
+      ['merge', '--tags', tags, ...files],
+      {
+        DOCKER_LOG: otherLog,
+        INDEX: index(['linux/amd64', 'linux/arm64'], 3),
+        INDEX_2026_12_11: both,
+        INDEX_2026_12_11_offline: 'unmade',
+      },
+      bin,
+    );
+    expect(other.status).toBe(1);
+    expect(other.stderr).toContain(`${DOCKER_IMAGE}:2026-12-11-offline names another image than ${DOCKER_IMAGE}:2026-12-11`);
     // A tag there without every platform: refused, nothing made.
     const partLog = join(scratch, 'part.log');
     const part = runScript(
@@ -831,10 +866,12 @@ describe('the Docker Hub workflow', () => {
     }
   });
 
-  it('publishes under the version only once both platforms are pushed and compared, never waiting on another run', () => {
+  it("publishes under the version only once both platforms are pushed and compared, never waiting on another version's run", () => {
     expect(jobs.publish!.needs).toEqual(['plan', 'build']);
-    // No other run sets a version's tags: a run of its own never waits, so GitHub never cancels it.
-    expect(jobs.publish!.concurrency).toBeUndefined();
+    // One run at a time for a version (the Release workflow's and one by hand), the later keeping what the
+    // earlier published; another version's run never waits on it.
+    expect(jobs.publish!.concurrency).toEqual({ group: 'docker-hub-${{ inputs.version }}', 'cancel-in-progress': false });
+    expect(jobs.publish!.concurrency!.group).not.toBe(jobs.latest!.concurrency!.group);
     const plan = at('publish', (s) => s.id === 'plan');
     const merge = at('publish', (s) => s.name === 'Publish the images under their tags');
     expect(plan).toBeGreaterThan(-1);

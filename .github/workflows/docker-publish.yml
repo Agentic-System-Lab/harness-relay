@@ -151,12 +151,16 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The version's tags, which no other run sets: never held by another run, so never cancelled waiting.
+  # The version's tags: one run at a time for the same version (the Release workflow's and one by hand),
+  # so that the later finds what the earlier published and keeps it; never held by another version's run.
   publish:
     name: Publish ${{ inputs.version }}
     needs: [plan, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: docker-hub-${{ inputs.version }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -202,7 +206,7 @@ jobs:
           node scripts/docker-publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/standard/*
           node scripts/docker-publish.ts merge --version "$VERSION" --tags "$OFFLINE_TAGS" "$RUNNER_TEMP"/digests/offline/*
           {
-            echo "Published on Docker Hub: \`${TAGS// /\`, \`}\`, and the offline image \`${OFFLINE_TAGS// /\`, \`}\` (linux/amd64, linux/arm64)."
+            echo "On Docker Hub: \`${TAGS// /\`, \`}\`, and the offline image \`${OFFLINE_TAGS// /\`, \`}\` (linux/amd64, linux/arm64), published by this run but for a tag said above to be kept as it was."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # `latest` and `offline`, pointed at GitHub's newest release's images whichever release this run

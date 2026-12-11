@@ -223,12 +223,16 @@ export function platformOfFile(file: string): string {
 }
 
 /** `docker buildx imagetools create` putting the platforms' digests together under the tags. */
-export function mergeArgs(image: string, tags: readonly string[], digests: readonly string[], version?: string): string[] {
+function checkTags(image: string, tags: readonly string[]): void {
   if (!validImage(image)) throw new Error(`"${image}" is not a repository as Docker names one`);
   if (!tags.length) throw new Error('No tag to publish under');
   for (const t of tags)
     if (!t.startsWith(`${image}:`) || !/^[\w][\w.-]{0,127}$/.test(t.slice(image.length + 1)))
       throw new Error(`${t} is not a tag of ${image}`);
+}
+
+export function mergeArgs(image: string, tags: readonly string[], digests: readonly string[], version?: string): string[] {
+  checkTags(image, tags);
   if (!digests.length) throw new Error('No digest to publish');
   for (const d of digests) if (!/^sha256:[0-9a-f]{64}$/.test(d)) throw new Error(`${d} is not a digest`);
   const annotations: [string, string][] = [['org.opencontainers.image.source', SOURCE]];
@@ -241,6 +245,16 @@ export function mergeArgs(image: string, tags: readonly string[], digests: reado
     ...tags.flatMap((t) => ['--tag', t]),
     ...digests.map((d) => `${image}@${d}`),
   ];
+}
+
+/**
+ * `docker buildx imagetools create` for tags that name the image another tag of the version names already:
+ * its index as it is (one source and no annotation, which buildx copies byte for byte).
+ */
+export function copyArgs(image: string, tags: readonly string[], from: string): string[] {
+  checkTags(image, tags);
+  checkTags(image, [from]);
+  return ['buildx', 'imagetools', 'create', ...tags.flatMap((t) => ['--tag', t]), from];
 }
 
 /**
@@ -486,6 +500,7 @@ function merge(args: string[]): number {
   // flavor its last run did not publish, leaves the other one alone), and one the registry cannot say
   // stops the run.
   const fresh: string[] = [];
+  let published: { tag: string; raw: string } | undefined;
   for (const tag of tags) {
     const known = docker(['buildx', 'imagetools', 'inspect', '--raw', tag]);
     if (known.status !== 0) {
@@ -506,17 +521,22 @@ function merge(args: string[]): number {
     console.log(`${tag} is published already: kept as it is, as a version's image never changes`);
     if (process.env.GITHUB_STEP_SUMMARY)
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`${tag}\` was published already: kept as it is.\n`);
+    published ??= { tag, raw: known.stdout };
   }
   if (!fresh.length) return 0;
-  const argv = mergeArgs(image(), fresh, digests, version);
+  // Every tag of a version names one image: those missing are made from one published already, if any,
+  // else from this run's digests.
+  const argv = published ? copyArgs(image(), fresh, published.tag) : mergeArgs(image(), fresh, digests, version);
   console.log(`docker ${argv.join(' ')}`);
   const r = docker(argv, { timeoutMs: 10 * 60_000, quiet: false });
   if (r.status !== 0) {
     say(`The image was not published under ${fresh.join(', ')}`);
     return 1;
   }
-  // Each tag, as the registry now has it: the same index, with every platform and an attestation each.
-  let first: string | undefined;
+  // Each tag, as the registry now has it: the same index (the one published already, if any), with every
+  // platform and an attestation each.
+  let first = published?.raw;
+  const reference = published?.tag ?? fresh[0];
   for (const tag of fresh) {
     const raw = docker(['buildx', 'imagetools', 'inspect', '--raw', tag]);
     if (raw.status !== 0) {
@@ -529,7 +549,7 @@ function merge(args: string[]): number {
       return 1;
     }
     if (first !== undefined && raw.stdout !== first) {
-      say(`${tag} names another image than ${fresh[0]}`);
+      say(`${tag} names another image than ${reference}`);
       return 1;
     }
     first = raw.stdout;

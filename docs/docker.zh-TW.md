@@ -85,13 +85,13 @@ docker compose exec relay npm run --silent login
 - **映像檔**：就是 `docker compose` 從 repository 建置的映像檔（`Dockerfile` 的 `relay` 階段），沒有 agent CLI，使用者 `node` 用 Node.js 自己的 id（1000:1000）。
 - **離線映像檔**：同一個映像檔，再加上沒有網際網路的機器沒辦法從設定頁下載的東西（`offline` 階段，多約 2.9 GB）：[語音輸入](user-guide.zh-TW.md#語音輸入)的引擎、它的三個模型和語者分離，以及[電腦工具](#電腦工具)用的 Cua 程式。它們跟從設定頁安裝時一樣安裝，在每種處理器上檢查過，在映像檔裡是唯讀的：設定頁把它們顯示為已附帶，不會提供下載或移除。給[沒有網際網路的機器](#沒有網際網路的機器)用，或任何你希望一開始就準備好它們的地方。
 
-Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。Docker Hub 上只有它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)列出的正式版：沒有這些映像檔之前的正式版（2026-12-10.3 和更早的，它們的 commit 沒有 `Dockerfile`，永遠沒辦法發布到那裡）。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。版本的 tag 一經發布就不會再變：重新發布一個正式版會讓它保持原樣。
+Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。Docker Hub 上只有它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)列出的正式版：沒有這些映像檔之前的正式版：commit 裡沒有含這兩種映像檔的 `Dockerfile` 的正式版（包括 2026-12-10.3 和更早的），永遠沒辦法發布到那裡。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。版本的 tag 一經發布就不會再變：重新發布一個正式版會讓它保持原樣。
 
 | Tag | 是什麼 |
 | --- | --- |
-| `2026-12-11`、`2026-12-11.1`、… | 那個正式版的映像檔，以它的版本命名 |
+| `<version>`（`YYYY-MM-DD` 或 `YYYY-MM-DD.N`） | 那個正式版的映像檔，以它的版本命名 |
 | `latest` | 最新正式版的映像檔 |
-| `2026-12-11-offline`、`2026-12-11.1-offline`、… | 那個正式版的離線映像檔 |
+| `<version>-offline` | 那個正式版的離線映像檔 |
 | `offline` | 最新正式版的離線映像檔 |
 
 **建置在它上面**（建議）：在同一個正式版的 repository 裡（`latest-release` 是最新的），把這行寫進 `.env`：
@@ -100,7 +100,7 @@ Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢
 RELAY_BASE=agenticsystemlab/harness-relay:latest
 ```
 
-寫成 `agenticsystemlab/harness-relay:offline` 就建置在離線映像檔上。之後 `docker compose up -d --build` 會拉下它，只在它上面建置 `Dockerfile` 的最後一個階段：你的 id（`RELAY_UID`、`RELAY_GID`）、你的 Debian 套件（`RELAY_APT_PACKAGES`），以及給沒有網際網路的機器用的 agent CLI（`RELAY_CLIS`）。這些都沒設時，什麼也不改。較新的 `latest` 要用 `docker compose build --pull` 拿（[更新](#更新備份移除)）；改寫成版本（`agenticsystemlab/harness-relay:2026-12-11`）的話，在你改掉之前都不會變。只用 repository 的話，`RELAY_BASE=offline` 會自己建置離線映像檔的階段，並下載它的檔案。
+寫成 `agenticsystemlab/harness-relay:offline` 就建置在離線映像檔上。之後 `docker compose up -d --build` 會拉下它，只在它上面建置 `Dockerfile` 的最後一個階段：你的 id（`RELAY_UID`、`RELAY_GID`）、你的 Debian 套件（`RELAY_APT_PACKAGES`），以及給沒有網際網路的機器用的 agent CLI（`RELAY_CLIS`）。這些都沒設時，什麼也不改。較新的 `latest` 要用 `docker compose build --pull` 拿（[更新](#更新備份移除)）；改寫成版本（`agenticsystemlab/harness-relay:<version>`，tag 列表列出的其中一個）的話，在你改掉之前都不會變。只用 repository 的話，`RELAY_BASE=offline` 會自己建置離線映像檔的階段，並下載它的檔案。
 
 **或直接執行它**，什麼都不建置，只要 `compose.yaml`（在 Ubuntu 23.10 以後，再加上 `docker/harness-relay.apparmor`：[容器裡的沙箱](#容器裡的沙箱)），把這行寫進 `.env`：
 
@@ -239,12 +239,12 @@ services:
 
 vLLM、Ollama、LM Studio 和 llama.cpp 三種都提供。只提供 Chat Completions 的伺服器，能跑 Copilot 和開源 agent。
 
-**1. 在連得到網際網路的機器上**（處理器要和沒有網際網路的那台一樣，x86_64 或 arm64），在這個 repository 你要用的那個正式版上（`latest-release`，或 `git checkout 2026-12-11`），把這些寫進 `.env`：
+**1. 在連得到網際網路的機器上**（處理器要和沒有網際網路的那台一樣，x86_64 或 arm64），在這個 repository 你要用的那個正式版上（`latest-release`，或 `git checkout <version>`），把這些寫進 `.env`，`<version>` 換成那個正式版的版本，也就是它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)列出的其中一個：
 
 ```bash
-RELAY_BASE=agenticsystemlab/harness-relay:2026-12-11-offline
+RELAY_BASE=agenticsystemlab/harness-relay:<version>-offline
 RELAY_CLIS=all
-RELAY_IMAGE=registry.example.internal/harness-relay:2026-12-11
+RELAY_IMAGE=registry.example.internal/harness-relay:<version>
 RELAY_UID=1000
 RELAY_GID=1000
 ```
@@ -256,11 +256,11 @@ docker compose build
 docker compose push
 ```
 
-- `RELAY_BASE`：那個正式版的 [Docker Hub 離線映像檔](#docker-hub-上的映像檔)，附有語音輸入的引擎、模型和語者分離，以及 Cua。建置只在它上面加上 CLI 和你的 id，其他什麼都不建置。`agenticsystemlab/harness-relay:2026-12-11` 是沒有它們的同一個映像檔，小約 2.9 GB；寫 `offline` 則改成從 repository 建置離線映像檔。
+- `RELAY_BASE`：那個正式版的 [Docker Hub 離線映像檔](#docker-hub-上的映像檔)，附有語音輸入的引擎、模型和語者分離，以及 Cua。建置只在它上面加上 CLI 和你的 id，其他什麼都不建置。`agenticsystemlab/harness-relay:<version>` 是沒有它們的同一個映像檔，小約 2.9 GB；寫 `offline` 則改成從 repository 建置離線映像檔。
 - `RELAY_CLIS`：`all`，或 `claude codex copilot opencode goose cline openhands pi` 中的幾個，以空白或逗號分隔；`all` 讓映像檔多出約 2.7 GB（其中 0.8 GB 是附帶自己的 Python 的 OpenHands）。每個都跟從設定頁安裝時一樣，由基底映像檔自己的 Harness Relay 安裝那個正式版檢查過的版本，放在 `/opt/relay-clis`，在 `PATH` 上。它們對容器的使用者是唯讀的，不會自己更新：較新的版本跟著下一個映像檔來。Grok、Cursor、Antigravity 和 Muse Code 不能放進去（建置會停下並說明原因）。
 - `RELAY_UID`、`RELAY_GID`：*沒有*網際網路那台機器上、擁有 workspace 的使用者的 id（在那裡執行 `id -u`、`id -g`），因為映像檔是用它們建置的（[啟動](#啟動)）。
 - `RELAY_IMAGE`：映像檔在你的 registry 裡的名稱，每次建置用一個新的 tag，沒有網際網路的機器才能改回前一個。
-- 沒有 registry 時：`docker save registry.example.internal/harness-relay:2026-12-11 | gzip > relay.tar.gz`，把檔案帶過去，在那裡執行 `docker load -i relay.tar.gz`。
+- 沒有 registry 時：`docker save registry.example.internal/harness-relay:<version> | gzip > relay.tar.gz`，把檔案帶過去，在那裡執行 `docker load -i relay.tar.gz`。
 
 要用[電腦工具](#電腦工具)的話，也把 Cua 的桌面映像檔帶過去（同一種處理器），用你 registry 裡的名稱，並把它和電腦的權杖寫進 `.env`（兩台機器都要）：
 
@@ -402,11 +402,11 @@ docker compose start
 
 在 GitHub 的 Ubuntu 26.04 runner 上（x86_64，2026 年 11 月 29 日的映像檔），[Docker workflow](../.github/workflows/docker.yml) 每次改到映像檔的組成都會建置映像檔並執行同樣的檢查。在那裡，`kernel.apparmor_restrict_unprivileged_userns` 是 `1`，Ubuntu 自己給 `/usr/bin/bwrap` 的設定檔也有載入：用 `apparmor=unconfined` 時沙箱起不來（*Failed RTM_NEWADDR*）；用 `RELAY_APPARMOR=harness-relay` 時起得來，AppArmor 像重新開機那樣重新載入設定檔之後也一樣，`docker-check.ts` 的 17 項全部通過，其中沙箱檢查的 80 項也全過（agent 的記憶體在那裡被 Yama 拒絕）。在映像檔把 bubblewrap 放到 `/usr/local/bin` 之前，那裡的沙箱不論用容器的設定檔或解除限制都起不來（*nested userns is capability-restricted*），只有換掉 Ubuntu 的設定檔才行。
 
-給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日在那個 runner 與 GitHub 的 Arm runner 上（Ubuntu 24.04，arm64，2026 年 12 月 7 日的映像檔，那裡的 `kernel.apparmor_restrict_unprivileged_userns` 也是 `1`）：workflow 的第二個 job 以離線映像檔為基礎、用 `RELAY_CLIS=all` 建置它，八個 CLI 在建置中花 40 到 50 秒，再用 `compose.computer.yaml` 執行，`docker-check.ts --offline` 的 39 項在兩邊都全部通過（用 `RELAY_APPARMOR=harness-relay`）：
+給沒有網際網路的機器用的映像檔，2026 年 12 月 11 日在那個 runner 與 GitHub 的 Arm runner 上（Ubuntu 24.04，arm64，2026 年 12 月 7 日的映像檔，那裡的 `kernel.apparmor_restrict_unprivileged_userns` 也是 `1`）：workflow 的第二個 job 以離線映像檔為基礎、用 `RELAY_CLIS=all` 建置它，八個 CLI 在建置中花 40 到 50 秒，再用 `compose.computer.yaml` 執行，`docker-check.ts --offline` 的 40 項在兩邊都全部通過（用 `RELAY_APPARMOR=harness-relay`）：
 
 - 上面那 29 項，自動選 Goose 當首席成員，開源 agent 的各輪在 Harness Relay 自己的沙箱裡；
 - 語音輸入的引擎、三個模型和語者分離都是隨附的，用它們轉寫了一段錄音（x86_64 上 10 秒、arm64 上 27 秒），拒絕安裝，Cua 0.31.7 是設定頁會安裝的版本，這些資料夾對容器的使用者是唯讀的；
-- 2 秒內連上旁邊的 Cua 桌面（`ghcr.io/trycua/linux`），它的畫面出現在對話的面板上，用 Cua 的 `sb cp` 把一個檔案傳進去再原樣拿回來，它的權杖照 `.env` 的方式由 env 檔給，不在任何程序的指令列上，除了 `cua` 的程序以外也不在任何環境變數裡。
+- 2 秒內連上旁邊的 Cua 桌面（`ghcr.io/trycua/linux`），它的畫面出現在對話的面板上，用 Cua 的 `sb cp` 把一個檔案傳進去再原樣拿回來，它的權杖照 `.env` 的方式由 env 檔給，不在任何程序的指令列上，除了 `cua` 的程序以外也不在任何環境變數裡（agent 回答時也查看了它們的程序）。
 
 它們第一次執行時，發現語音輸入引擎所在的資料夾屬於使用者 1001（壓縮檔裡就是這樣），而那正是 runner 的使用者，也就是容器的使用者（`RELAY_UID`）：它可以寫入那些資料夾。映像檔現在會先把它們和 CLI 的資料夾交給 root，再設成唯讀。這個 job 在同樣的改動、每次推送到 `main` 與手動時執行。
 

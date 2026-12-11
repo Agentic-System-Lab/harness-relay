@@ -394,7 +394,8 @@ async function serveModel(port: number): Promise<number> {
 /**
  * The computer beside Harness Relay (compose.computer.yaml: RELAY_COMPUTER, its token in a file), on the
  * offline check's network: a chat connects to it, Settings' check says it answers, its screen comes to
- * the panel, and its token is a file of Harness Relay's, never in its environment.
+ * the panel, a file goes into it and back, and its token is in no command line and in no environment
+ * but the `cua` processes' (the agents' are looked at while they answer: watchTokenPlaces()).
  */
 async function checkComputer(
   api: Api,
@@ -460,44 +461,93 @@ async function checkComputer(
   }
   // Where the token is in the container's running processes, the computer connected: never in a command
   // line, and in an environment only Cua's (`cua` and what it started), never the server's.
-  const where = exec(['node', '-e', TOKEN_PLACES]);
-  let places: { read: number; server: boolean; cua: number; args: string[]; env: string[] } | undefined;
-  try {
-    places = JSON.parse(where.stdout.trim().split('\n').at(-1) ?? '');
-  } catch {
-    // Said below.
-  }
+  const places = tokenPlaces(exec);
   check(
     "its token is in no process's command line, and in the environment of Cua's processes alone",
-    Boolean(places && places.server && places.cua > 0 && !places.args.length && !places.env.length),
-    places ? JSON.stringify(places) : tail(where),
+    'read' in places && tokenKept(places) && places.cua > 0,
+    JSON.stringify(places),
+  );
+}
+
+/** Where the computer's token is in the container's processes at one moment: TOKEN_PLACES's answer. */
+type TokenPlaces = {
+  read: number;
+  server: boolean;
+  cua: number;
+  agents: number;
+  args: string[];
+  env: string[];
+  unread: string[];
+};
+
+function tokenPlaces(exec: (command: string[], timeoutMs?: number) => SpawnSyncReturns<string>): TokenPlaces | { error: string } {
+  const where = exec(['node', '-e', TOKEN_PLACES], 30_000);
+  try {
+    return JSON.parse(where.stdout.trim().split('\n').at(-1) ?? '') as TokenPlaces;
+  } catch {
+    return { error: `${where.stdout ?? ''}${where.stderr ?? ''}${where.error ? String(where.error) : ''}`.trim().slice(-400) };
+  }
+}
+
+/** Every process read, the server's environment without the token, and no other place for it but Cua's. */
+const tokenKept = (p: TokenPlaces) => p.read > 0 && p.server && !p.args.length && !p.env.length && !p.unread.length;
+
+/**
+ * Looks at where the token is again and again until `until` settles (the CLIs answering their turns, the
+ * computer connected): their processes, in Harness Relay's own sandbox or not, may not have it either.
+ * Passes only when every look kept it and at least one saw an agent's process.
+ */
+async function watchTokenPlaces(
+  check: Check,
+  exec: (command: string[], timeoutMs?: number) => SpawnSyncReturns<string>,
+  until: Promise<unknown>,
+): Promise<void> {
+  let settled = false;
+  void until.finally(() => (settled = true));
+  const looks: (TokenPlaces | { error: string })[] = [];
+  do {
+    looks.push(tokenPlaces(exec));
+    await Promise.race([until, sleep(1000)]).catch(() => undefined);
+  } while (!settled);
+  const bad = looks.find((p) => !('read' in p) || !tokenKept(p));
+  const agents = Math.max(0, ...looks.map((p) => ('agents' in p ? p.agents : 0)));
+  check(
+    "its token is in no agent's environment while the CLIs answer",
+    !bad && agents > 0,
+    bad ? JSON.stringify(bad) : `${looks.length} looks, up to ${agents} of the agents' processes at once`,
   );
 }
 
 /**
  * Run in the container as its user: which processes have the computer's token (read from its file here,
  * never given on a command line) in their command line or environment. `cua` processes, and theirs, may
- * have it in their environment; any other process, the server included, may not. Prints one line of JSON.
+ * have it in their environment; any other process, the server and its agents included, may not. A
+ * process it cannot read is named (one that ended meanwhile is not). Prints one line of JSON.
  */
 const TOKEN_PLACES = `
 const fs = require('node:fs');
 const token = fs.readFileSync('/run/secrets/relay_computer_token', 'utf8').trim();
 const procs = new Map();
+const unread = [];
 for (const pid of fs.readdirSync('/proc').filter((p) => /^\\d+$/.test(p) && p !== String(process.pid))) {
   try {
     const cmd = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').filter(Boolean);
     const env = fs.readFileSync('/proc/' + pid + '/environ', 'utf8');
     const ppid = fs.readFileSync('/proc/' + pid + '/stat', 'utf8').split(') ').at(-1).split(' ')[1];
     procs.set(pid, { cmd, env, ppid });
-  } catch {}
+  } catch (err) {
+    if (err.code !== 'ENOENT' && err.code !== 'ESRCH') unread.push(pid + ' ' + err.code);
+  }
 }
+const above = (pid, test) => { for (let p = procs.get(pid), hops = 0; p && hops < 64; p = procs.get(p.ppid), hops++) if (test(p)) return true; return false; };
 const isCua = (p) => p.cmd.some((a) => /(^|\\/)cua$/.test(a));
-const ofCua = (pid) => { for (let p = procs.get(pid), hops = 0; p && hops < 64; p = procs.get(p.ppid), hops++) if (isCua(p)) return true; return false; };
-const out = { read: procs.size, server: false, cua: 0, args: [], env: [] };
+const isServer = (p) => p.cmd.some((a) => /server\\/index\\.ts$/.test(a));
+const out = { read: procs.size, server: false, cua: 0, agents: 0, args: [], env: [], unread };
 for (const [pid, p] of procs) {
-  if (p.cmd.some((a) => /server\\/index\\.ts$/.test(a))) out.server = !p.env.includes(token);
+  if (isServer(p)) out.server = !p.env.includes(token);
+  else if (above(p.ppid, isServer) && !above(pid, isCua)) out.agents++;
   if (p.cmd.some((a) => a.includes(token))) out.args.push(p.cmd[0]);
-  if (p.env.includes(token)) ofCua(pid) ? out.cua++ : out.env.push(p.cmd.join(' ').slice(0, 80));
+  if (p.env.includes(token)) above(pid, isCua) ? out.cua++ : out.env.push(p.cmd.join(' ').slice(0, 80));
 }
 console.log(JSON.stringify(out));
 `;
@@ -716,8 +766,9 @@ async function main(argv: string[]): Promise<number> {
       const answered = new Map<string, string>();
 
       // Each CLI in a chat of its own, all at once: one member on the endpoint's model, read-only in its
-      // sandbox (OpenCode with full access, the only way it runs on Linux: offlinePermission()).
-      await Promise.all(
+      // sandbox (OpenCode with full access, the only way it runs on Linux: offlinePermission()). Where the
+      // computer's token is meanwhile is looked at again and again (watchTokenPlaces()).
+      const turns = Promise.all(
         expected.map(async (cli) => {
           const nonce = randomBytes(6)
             .toString('hex')
@@ -756,6 +807,7 @@ async function main(argv: string[]): Promise<number> {
           }
         }),
       );
+      await watchTokenPlaces(check, exec, turns);
 
       // Adopted, so an open agent (Claude Code, the lead before one is, counts as not signed in here),
       // one of the image's, whose turn above answered read-only, as the lead member's runs all are: so

@@ -12,7 +12,9 @@ name: Docker
 # Hub workflow's steps (docker-publish.yml), for both images, against a registry on the runner. For a
 # pull request that touches what the images are made of or how they are checked or published, each
 # push to main and a run by hand. npm test checks the files themselves (test/docker.test.ts,
-# test/docker-publish.test.ts) on every pull request.
+# test/docker-publish.test.ts) on every pull request. The files most changes touch are left out of the
+# paths (src/shared/types.ts, whose VOICE_MODELS the offline image comes with; settings.ts): the push to
+# main that brings one checks the images again.
 on:
   pull_request:
     paths:
@@ -39,6 +41,9 @@ on:
       - src/server/signin.ts
       - 'src/server/relaySandbox*.ts'
       - src/server/cliInstall.ts
+      - src/server/cliVersion.ts
+      - src/server/process.ts
+      - src/server/executable.ts
       - src/server/portableInstall.ts
       - src/server/voice.ts
       - src/server/diarization.ts
@@ -216,11 +221,14 @@ jobs:
       - name: Publish it under the version
         run: node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*
 
-      # A run again (by hand, for a release published already) keeps a version's image as it is.
+      # A run again (by hand, for a release published already) keeps a version's image as it is. Asked
+      # with another version annotation, which an index made again would carry, its bytes stay the same.
+      # (bash: -o pipefail, so that an inspect that fails is not two empty hashes alike.)
       - name: Publish it again, which keeps it
+        shell: bash
         run: |
           before=$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)
-          node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/* | tee "$RUNNER_TEMP/again.txt"
+          node scripts/docker-publish.ts merge --version "$VERSION-again" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/* | tee "$RUNNER_TEMP/again.txt"
           grep -q 'is published already: kept as it is' "$RUNNER_TEMP/again.txt"
           test "$before" = "$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)"
 

@@ -84,13 +84,13 @@ Each release puts two images on Docker Hub, in [`agenticsystemlab/harness-relay`
 - **The image**: what `docker compose` builds from the repository (the `Dockerfile`'s `relay` stage), with no agent CLI, its user `node` with Node.js's own ids (1000:1000).
 - **The offline image**: the same, with what a machine without internet cannot download from Settings (the `offline` stage, about 2.9 GB more): [voice input](user-guide.md#voice-input)'s engine, its three models and speaker separation, and Cua's program for the [computer tools](#the-computer-tools). They are installed as Settings installs them, checked on each processor, and read-only in the image: Settings shows them as included, and offers to download or remove none of them. For a machine [without internet](#without-internet), or wherever you want them ready from the start.
 
-The Release workflow builds each on each processor, checks there that it starts (and, for the offline image, that voice input transcribes with its files and that Cua is the version Settings installs), and publishes it with its provenance and SBOM; never for a release candidate. Docker Hub has only the releases its [tags](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags) list: none before these images (2026-12-10.3 and earlier, whose commits have no `Dockerfile`, can never be published there). For a release it does not have, build from the repository, leaving `RELAY_BASE` as it is. A version's tag, once published, never changes: publishing a release again keeps it as it is.
+The Release workflow builds each on each processor, checks there that it starts (and, for the offline image, that voice input transcribes with its files and that Cua is the version Settings installs), and publishes it with its provenance and SBOM; never for a release candidate. Docker Hub has only the releases its [tags](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags) list: none made before these images: a release whose commit has no `Dockerfile` with both images (2026-12-10.3 and earlier among them) can never be published there. For a release it does not have, build from the repository, leaving `RELAY_BASE` as it is. A version's tag, once published, never changes: publishing a release again keeps it as it is.
 
 | Tag | Is |
 | --- | --- |
-| `2026-12-11`, `2026-12-11.1`, … | that release's image, by its version |
+| `<version>` (as `YYYY-MM-DD` or `YYYY-MM-DD.N`) | that release's image, by its version |
 | `latest` | the newest release's image |
-| `2026-12-11-offline`, `2026-12-11.1-offline`, … | that release's offline image |
+| `<version>-offline` | that release's offline image |
 | `offline` | the newest release's offline image |
 
 **Build on it** (recommended), in the repository at the same release (`latest-release` is the newest), with this in `.env`:
@@ -99,7 +99,7 @@ The Release workflow builds each on each processor, checks there that it starts 
 RELAY_BASE=agenticsystemlab/harness-relay:latest
 ```
 
-`agenticsystemlab/harness-relay:offline` there builds on the offline image. `docker compose up -d --build` then pulls it and builds only the `Dockerfile`'s last stage on it: your ids (`RELAY_UID`, `RELAY_GID`), your Debian packages (`RELAY_APT_PACKAGES`) and, for a machine without internet, agent CLIs (`RELAY_CLIS`). With none of them, it changes nothing. A newer `latest` comes with `docker compose build --pull` ([Update](#update-back-up-remove)); a version in its place (`agenticsystemlab/harness-relay:2026-12-11`) stays until you change it. From the repository alone, `RELAY_BASE=offline` builds the offline image's stage itself, downloading its files.
+`agenticsystemlab/harness-relay:offline` there builds on the offline image. `docker compose up -d --build` then pulls it and builds only the `Dockerfile`'s last stage on it: your ids (`RELAY_UID`, `RELAY_GID`), your Debian packages (`RELAY_APT_PACKAGES`) and, for a machine without internet, agent CLIs (`RELAY_CLIS`). With none of them, it changes nothing. A newer `latest` comes with `docker compose build --pull` ([Update](#update-back-up-remove)); a version in its place (`agenticsystemlab/harness-relay:<version>`, one its tags list) stays until you change it. From the repository alone, `RELAY_BASE=offline` builds the offline image's stage itself, downloading its files.
 
 **Or run it as it is**, building nothing, with `compose.yaml` alone (and, on Ubuntu 23.10 and later, `docker/harness-relay.apparmor`: [The sandboxes in the container](#the-sandboxes-in-the-container)), with this in `.env`:
 
@@ -239,12 +239,12 @@ For a machine that cannot reach the internet, but reaches a model server of your
 
 vLLM, Ollama, LM Studio and llama.cpp serve all three. A server that serves Chat Completions only runs Copilot and the open agents.
 
-**1. On a machine with internet**, with the same processor as the one without (x86_64 or arm64), in this repository at the release you take (`latest-release`, or `git checkout 2026-12-11`), put in `.env`:
+**1. On a machine with internet**, with the same processor as the one without (x86_64 or arm64), in this repository at the release you take (`latest-release`, or `git checkout <version>`), put in `.env`, with that release's version, one its [tags](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags) list, for `<version>`:
 
 ```bash
-RELAY_BASE=agenticsystemlab/harness-relay:2026-12-11-offline
+RELAY_BASE=agenticsystemlab/harness-relay:<version>-offline
 RELAY_CLIS=all
-RELAY_IMAGE=registry.example.internal/harness-relay:2026-12-11
+RELAY_IMAGE=registry.example.internal/harness-relay:<version>
 RELAY_UID=1000
 RELAY_GID=1000
 ```
@@ -256,11 +256,11 @@ docker compose build
 docker compose push
 ```
 
-- `RELAY_BASE`: [Docker Hub's offline image](#the-image-on-docker-hub) of that release, with voice input's engine, models and speaker separation, and Cua. The build adds the CLIs and your ids to it and builds nothing else. `agenticsystemlab/harness-relay:2026-12-11` is the same without them, about 2.9 GB smaller; `offline` builds the offline image from the repository instead.
+- `RELAY_BASE`: [Docker Hub's offline image](#the-image-on-docker-hub) of that release, with voice input's engine, models and speaker separation, and Cua. The build adds the CLIs and your ids to it and builds nothing else. `agenticsystemlab/harness-relay:<version>` is the same without them, about 2.9 GB smaller; `offline` builds the offline image from the repository instead.
 - `RELAY_CLIS`: `all`, or some of `claude codex copilot opencode goose cline openhands pi`, separated by spaces or commas; `all` adds about 2.7 GB to the image (OpenHands, with its own Python, 0.8 GB of it). Each is installed as Settings installs it, by the base image's own Harness Relay, at the version that release was checked with, into `/opt/relay-clis`, on the `PATH`. They are read-only for the container's user and never update themselves: a newer one comes with the next image. Grok, Cursor, Antigravity and Muse Code cannot come with it (the build stops and says so).
 - `RELAY_UID`, `RELAY_GID`: the ids of the user who owns the workspace on the machine *without* internet (`id -u`, `id -g` there), as the image is built with them ([Start it](#start-it)).
 - `RELAY_IMAGE`: the image's name in your registry, with a tag of its own for each build, so that the machine without internet can go back to the one before.
-- Without a registry: `docker save registry.example.internal/harness-relay:2026-12-11 | gzip > relay.tar.gz`, carry the file over, and `docker load -i relay.tar.gz` there.
+- Without a registry: `docker save registry.example.internal/harness-relay:<version> | gzip > relay.tar.gz`, carry the file over, and `docker load -i relay.tar.gz` there.
 
 For the [computer tools](#the-computer-tools), take Cua's desktop image over too, for the same processor, under a name of your registry's, and add it and the computer's token to `.env` (on both machines):
 
@@ -402,11 +402,11 @@ The image for a machine without internet, on 11 December 2026, on macOS (arm64) 
 
 On GitHub's Ubuntu 26.04 runner (x86_64, its image of 29 November 2026), the [Docker workflow](../.github/workflows/docker.yml) builds the image and runs the same check for each change to what the image is made of. There, with `kernel.apparmor_restrict_unprivileged_userns` at `1` and Ubuntu's own profile for `/usr/bin/bwrap` loaded: with `apparmor=unconfined` the sandbox did not start (*Failed RTM_NEWADDR*); with `RELAY_APPARMOR=harness-relay` it did, also once AppArmor had loaded its profiles again as at a restart, and `docker-check.ts` passed all 17 checks, the sandbox check's 80 included (the agent's memory refused there, by Yama). Before the image kept bubblewrap at `/usr/local/bin`, its sandbox did not start there with the container's profile nor with the restriction lifted (*nested userns is capability-restricted*), only with Ubuntu's profile replaced.
 
-The image for a machine without internet, on 11 December 2026, on that runner and on GitHub's Arm runner (Ubuntu 24.04, arm64, its image of 7 December 2026, `kernel.apparmor_restrict_unprivileged_userns` at `1` there too): the workflow's second job builds it on the offline image with `RELAY_CLIS=all`, the eight CLIs in 40 to 50 seconds of the build, runs it with `compose.computer.yaml`, and `docker-check.ts --offline` passed all 39 checks on both, with `RELAY_APPARMOR=harness-relay`:
+The image for a machine without internet, on 11 December 2026, on that runner and on GitHub's Arm runner (Ubuntu 24.04, arm64, its image of 7 December 2026, `kernel.apparmor_restrict_unprivileged_userns` at `1` there too): the workflow's second job builds it on the offline image with `RELAY_CLIS=all`, the eight CLIs in 40 to 50 seconds of the build, runs it with `compose.computer.yaml`, and `docker-check.ts --offline` passed all 40 checks on both, with `RELAY_APPARMOR=harness-relay`:
 
 - the 29 above, Goose adopted as the lead member and the open agents' turns in Harness Relay's own sandbox;
 - voice input's engine, its three models and speaker separation provided, a recording transcribed with them (in 10 seconds on x86_64, 27 on arm64), an install refused, Cua 0.31.7 at the version Settings installs, and those folders read-only for the container's user;
-- the Cua desktop beside it (`ghcr.io/trycua/linux`) connected to in 2 seconds, its screen in the chat's panel, a file sent into it and back unchanged with Cua's `sb cp`, and its token, given in the env file as `.env` gives it, in no process's command line and in no environment but the `cua` processes'.
+- the Cua desktop beside it (`ghcr.io/trycua/linux`) connected to in 2 seconds, its screen in the chat's panel, a file sent into it and back unchanged with Cua's `sb cp`, and its token, given in the env file as `.env` gives it, in no process's command line and in no environment but the `cua` processes' (the agents' looked at while they answered).
 
 Their first run found the folders voice input's engines came in owned by user 1001, as their archives had them, which is the runner's user and so the container's (`RELAY_UID`): it could write them. The image now gives them, and the CLIs' folder, to root before making them read-only. That job runs for the same changes, each push to `main` and by hand.
 

@@ -997,10 +997,16 @@ describe('the Docker workflow', () => {
       'src/server/computer/**',
       'scripts/cli-check/model.ts',
       'src/server/cliInstall.ts',
+      'src/server/cliVersion.ts',
+      'src/server/process.ts',
+      'src/server/executable.ts',
       'src/shared/cliVersions.ts',
       // The lead member it adopts there, and how an open agent's run is refused below full access.
       'src/server/providers.ts',
       'src/server/agents/open.ts',
+      // The computer beside it (RELAY_COMPUTER) and its token file kept from agents.
+      'src/server/config.ts',
+      'src/server/protect.ts',
     ])
       expect(paths).toContain(path);
     expect(workflow).toContain('RELAY_UID=$(id -u) RELAY_GID=$(id -g) docker compose --progress plain build');
@@ -1012,7 +1018,7 @@ describe('the Docker workflow', () => {
     strategy: { matrix: { arch: string[]; offline: boolean[]; include: { arch: string; runner: string }[] } };
     services?: Record<string, { image: string; ports: string[] }>;
     env?: Record<string, string>;
-    steps: { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }[];
+    steps: { name?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, string> }[];
   };
   const jobs = (parse(workflow) as { jobs: Record<string, Job> }).jobs;
 
@@ -1057,8 +1063,11 @@ describe('the Docker workflow', () => {
       '--push --digest-file "$RUNNER_TEMP/digests/linux-amd64"',
       'node scripts/docker-publish.ts same harness-relay:publish-check --platform linux/amd64 "$RUNNER_TEMP/digests/linux-amd64"',
       'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*',
-      // Published again: the version's tag kept as it is.
+      // Published again, asked with another version annotation that a new index would carry: the tag kept
+      // as it is, byte for byte.
+      'node scripts/docker-publish.ts merge --version "$VERSION-again" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX"',
       "grep -q 'is published already: kept as it is'",
+      'test "$before" = "$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)"',
       'node scripts/docker-publish.ts latest',
       'docker image rm harness-relay:publish-check',
       'node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:$NEWEST" --flavor "$FLAVOR"',
@@ -1068,6 +1077,8 @@ describe('the Docker workflow', () => {
       JSON.stringify(order),
     ).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // Under bash's -o pipefail, so that an inspect that fails is not two empty hashes alike.
+    expect(job.steps.find((s) => s.run?.includes('$VERSION-again'))?.shell).toBe('bash');
     // BuildKit in a container, which reaches the runner's registry on its network.
     expect(job.steps.find((s) => s.uses?.startsWith('docker/setup-buildx-action@'))?.with?.['driver-opts']).toBe('network=host');
   });
