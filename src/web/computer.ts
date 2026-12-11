@@ -12,11 +12,13 @@ import {
 /**
  * What the panel says under "Starting…": the desktop image Settings is downloading, which the start waits for
  * (how far it is, or that it is being prepared, before any byte is counted); the first start's own download
- * when the image is not here; nothing once it is (`imageReady`).
+ * when the image is not here; nothing once it is (`imageReady`), nor for the computer beside Harness Relay
+ * (`direct`), which is only connected to.
  */
 export function startingNote(
-  view: Pick<ComputerView, 'image' | 'imageReady'>,
+  view: Pick<ComputerView, 'image' | 'imageReady' | 'direct'>,
 ): { image: { done: number; total?: number } } | 'preparing' | 'first-time' | undefined {
+  if (view.direct) return undefined;
   if (view.image) return view.image.done || view.image.total ? { image: view.image } : 'preparing';
   return view.imageReady ? undefined : 'first-time';
 }
@@ -168,6 +170,23 @@ export function computerEvent(data: string): ComputerScreenEvent | undefined {
 /** Whether Cua's own viewer can open for this page: it is on the computer Harness Relay runs on (its link is a local port). */
 export function viewerReachable(where: { desktop: boolean; hostname: string }): boolean {
   return where.desktop || /^(localhost|127(\.\d{1,3}){3}|\[?::1\]?)$/i.test(where.hostname);
+}
+
+/** The panel's words for the computer's state and its two buttons, by the panel's locale strings (`t.computer`). */
+export interface ComputerWords {
+  status: Record<ComputerView['status'], string>;
+  start: string;
+  stop: string;
+  off: string;
+}
+
+/**
+ * What the panel says of the computer: turned on and off, or for the computer beside Harness Relay (`direct`),
+ * which Compose keeps running, connected to and disconnected from.
+ */
+export function panelWords(c: ComputerWords & { direct: ComputerWords }, view: Pick<ComputerView, 'direct'> | undefined): ComputerWords {
+  const w = view?.direct ? c.direct : c;
+  return { status: w.status, start: w.start, stop: w.stop, off: w.off };
 }
 
 /** The event that opens the chat's computer panel (from a hand-over's card): its conversation's id. */

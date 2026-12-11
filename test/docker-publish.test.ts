@@ -7,9 +7,10 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
   DOCKER_IMAGE,
+  FLAVORS,
   PLATFORMS,
-  TARGET,
   buildArgs,
+  flavorOf,
   digestFrom,
   indexContents,
   mergeArgs,
@@ -33,11 +34,18 @@ const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const scratch = mkdtempSync(join(tmpdir(), 'relay-docker-publish-test-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-describe('the image Docker Hub gets', () => {
-  it("is the Dockerfile's relay stage, the one the last stage builds on by default", () => {
-    expect(TARGET).toBe('relay');
+describe('the images Docker Hub gets', () => {
+  it("are the Dockerfile's relay stage, the one the last stage builds on by default, and its offline stage on it", () => {
+    expect(FLAVORS).toEqual({
+      standard: { target: 'relay', suffix: '', newest: 'latest' },
+      offline: { target: 'offline', suffix: '-offline', newest: 'offline' },
+    });
     expect(read('Dockerfile')).toMatch(/^FROM node:\$\{NODE_VERSION\}-bookworm AS relay$/m);
+    expect(read('Dockerfile')).toMatch(/^FROM relay AS offline$/m);
     expect(read('Dockerfile')).toMatch(/^ARG RELAY_BASE=relay$/m);
+    expect(flavorOf(undefined)).toBe('standard');
+    expect(flavorOf('offline')).toBe('offline');
+    for (const bad of ['', 'Offline', 'relay', 'toString', '__proto__']) expect(() => flavorOf(bad), bad).toThrow('--flavor');
   });
 
   it('is named as Docker names a repository: namespace/name, or a registry of its own first', () => {
@@ -79,6 +87,23 @@ describe('publishPlan()', () => {
       ok: true,
       tags: [`${DOCKER_IMAGE}:2026-12-11.1`, `${DOCKER_IMAGE}:latest`],
     });
+  });
+
+  it('tags the offline image with its version and -offline, and offline while it is the newest', () => {
+    expect(publishPlan(DOCKER_IMAGE, '2026-12-11', out, '2026-12-11', 'offline')).toEqual({
+      ok: true,
+      version: '2026-12-11',
+      tags: [`${DOCKER_IMAGE}:2026-12-11-offline`, `${DOCKER_IMAGE}:offline`],
+      latest: true,
+    });
+    expect(publishPlan(DOCKER_IMAGE, '2026-12-11.2', out, '2026-12-12', 'offline')).toEqual({
+      ok: true,
+      version: '2026-12-11.2',
+      tags: [`${DOCKER_IMAGE}:2026-12-11.2-offline`],
+      latest: false,
+    });
+    // The same refusals as the other's.
+    expect(publishPlan(DOCKER_IMAGE, '2026-12-11-rc', out, undefined, 'offline')).toMatchObject({ ok: false });
   });
 
   it('never moves latest back: an older release published again gets its version alone', () => {
@@ -142,6 +167,13 @@ describe('buildArgs()', () => {
 
   it("builds for the engine's own platform when none is given (docker.yml's image for a machine without internet)", () => {
     expect(buildArgs({ load: 'harness-relay:published', context: '.' })).not.toContain('--platform');
+  });
+
+  it('builds the offline stage for the offline image, labelled as such', () => {
+    const args = buildArgs({ flavor: 'offline', platform: 'linux/amd64', load: 'x', context: '.' });
+    expect(args.slice(0, 4)).toEqual(['buildx', 'build', '--target', 'offline']);
+    expect(args).toEqual(expect.arrayContaining(['--label', 'org.opencontainers.image.title=Harness Relay (offline)']));
+    expect(buildArgs({ flavor: 'standard', load: 'x', context: '.' }).slice(0, 4)).toEqual(['buildx', 'build', '--target', 'relay']);
   });
 
   it('refuses another platform, a commit that is not a full hash, a version that breaks the rules, and neither or both of load and push', () => {
@@ -264,7 +296,12 @@ process.stdout.write(JSON.stringify(answers[path]));`,
     const file = join(scratch, 'output-latest');
     const r = runScript(['plan', '2026-12-11'], { GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: file }, bin);
     expect(r.status, r.stderr).toBe(0);
-    expect(out(file)).toEqual({ commit: COMMIT, tags: `${DOCKER_IMAGE}:2026-12-11 ${DOCKER_IMAGE}:latest`, latest: 'true' });
+    expect(out(file)).toEqual({
+      commit: COMMIT,
+      tags: `${DOCKER_IMAGE}:2026-12-11 ${DOCKER_IMAGE}:latest`,
+      offline_tags: `${DOCKER_IMAGE}:2026-12-11-offline ${DOCKER_IMAGE}:offline`,
+      latest: 'true',
+    });
   });
 
   it('follows a tag object to its commit, and leaves latest where a newer release has it', () => {
@@ -277,7 +314,12 @@ process.stdout.write(JSON.stringify(answers[path]));`,
     const file = join(scratch, 'output-older');
     const r = runScript(['plan', '2026-12-10'], { GITHUB_REPOSITORY: repo, GITHUB_OUTPUT: file, DOCKER_IMAGE: 'example/relay' }, bin);
     expect(r.status, r.stderr).toBe(0);
-    expect(out(file)).toEqual({ commit: COMMIT, tags: 'example/relay:2026-12-10', latest: 'false' });
+    expect(out(file)).toEqual({
+      commit: COMMIT,
+      tags: 'example/relay:2026-12-10',
+      offline_tags: 'example/relay:2026-12-10-offline',
+      latest: 'false',
+    });
   });
 
   it('refuses a release candidate before asking GitHub, and a version GitHub has no release of, writing nothing', () => {
@@ -356,6 +398,18 @@ if (a[1] === 'imagetools' && a[2] === 'inspect') {
     const [build] = calls(log);
     expect(build).toContain('type=image,name=localhost:5000/harness-relay,push-by-digest=true,name-canonical=true,push=true');
     expect(calls(log)).toHaveLength(1);
+    // The offline image: its own stage, by --flavor; another is refused before anything runs.
+    const offline = runScript(
+      ['build', '--flavor', 'offline', '--push', '--digest-file', join(scratch, 'offline-amd64')],
+      { DOCKER_LOG: log, DIGEST: DIGEST_B },
+      bin,
+    );
+    expect(offline.status, offline.stderr).toBe(0);
+    expect(calls(log)[1]!.slice(0, 4)).toEqual(['buildx', 'build', '--target', 'offline']);
+    const other = runScript(['build', '--flavor', 'cuda', '--load', 'x'], { DOCKER_LOG: log }, bin);
+    expect(other.status).toBe(1);
+    expect(other.stderr).toContain('--flavor cuda: standard or offline');
+    expect(calls(log)).toHaveLength(2);
   });
 
   it('fails when the build does, or when its metadata names no digest', () => {
@@ -435,7 +489,7 @@ type Job = {
   secrets?: Record<string, string> | string;
   permissions?: Record<string, string>;
   concurrency?: { group: string; 'cancel-in-progress': boolean };
-  strategy?: { matrix: { include: Record<string, string>[] } };
+  strategy?: { matrix: { include: Record<string, string>[] }; 'fail-fast'?: boolean };
   env?: Record<string, string>;
   outputs?: Record<string, string>;
   steps?: Step[];
@@ -475,13 +529,15 @@ describe('the Docker Hub workflow', () => {
     expect(jobs.plan!.outputs?.commit).toBe('${{ steps.plan.outputs.commit }}');
   });
 
-  it('builds each platform on a runner of its own processor, never emulated', () => {
+  it('builds each flavor for each platform on a runner of its own processor, never emulated', () => {
     const include = jobs.build!.strategy!.matrix.include;
-    expect(include.map((m) => m.platform)).toEqual([...PLATFORMS]);
-    expect(include).toEqual([
-      { platform: 'linux/amd64', runner: 'ubuntu-latest', file: 'linux-amd64' },
-      { platform: 'linux/arm64', runner: 'ubuntu-24.04-arm', file: 'linux-arm64' },
-    ]);
+    expect(include.map((m) => `${m.flavor} ${m.platform}`)).toEqual(Object.keys(FLAVORS).flatMap((f) => PLATFORMS.map((p) => `${f} ${p}`)));
+    for (const m of include)
+      expect({ runner: m.runner, file: m.file }).toEqual(
+        m.platform === 'linux/amd64'
+          ? { runner: 'ubuntu-latest', file: 'linux-amd64' }
+          : { runner: 'ubuntu-24.04-arm', file: 'linux-arm64' },
+      );
     for (const m of include) expect(platformOfFile(m.file!)).toBe(m.platform);
     expect(jobs.build!['runs-on']).toBe('${{ matrix.runner }}');
     expect(text).not.toMatch(/setup-qemu|--platform linux\/amd64,linux\/arm64/);
@@ -496,9 +552,14 @@ describe('the Docker Hub workflow', () => {
     expect(build).toBeLessThan(smoke);
     expect(smoke).toBeLessThan(login);
     expect(login).toBeLessThan(push);
+    expect(steps('build')[build]!.run).toContain('build --flavor "$FLAVOR" --platform "$PLATFORM"');
     expect(steps('build')[build]!.run).toContain('--load harness-relay:publish');
-    expect(steps('build')[smoke]!.run).toBe('node scripts/docker-publish.ts smoke harness-relay:publish');
+    expect(steps('build')[smoke]!.run).toBe('node scripts/docker-publish.ts smoke harness-relay:publish --flavor "$FLAVOR"');
+    expect(steps('build')[push]!.run).toContain('build --flavor "$FLAVOR"');
     expect(steps('build')[push]!.run).toContain('--push --digest-file "$RUNNER_TEMP/digests/${{ matrix.file }}"');
+    expect(jobs.build!.env?.FLAVOR).toBe('${{ matrix.flavor }}');
+    const upload = steps('build').find((s) => s.uses?.startsWith('actions/upload-artifact@'))!;
+    expect(upload.with?.name).toBe('docker-digest-${{ matrix.flavor }}-${{ matrix.file }}');
   });
 
   it('names the Docker Hub secrets only where it signs in, and checks that they are set as a yes or no', () => {
@@ -524,14 +585,24 @@ describe('the Docker Hub workflow', () => {
     expect(jobs.publish!.needs).toEqual(['plan', 'build']);
     expect(jobs.publish!.concurrency).toEqual({ group: 'docker-hub-publish', 'cancel-in-progress': false });
     const plan = at('publish', (s) => s.id === 'plan');
-    const merge = at('publish', (s) => s.name === 'Publish the image under its tags');
+    const merge = at('publish', (s) => s.name === 'Publish the images under their tags');
     expect(plan).toBeGreaterThan(-1);
     expect(plan).toBeLessThan(merge);
     const step = steps('publish')[merge]!;
     expect(step.env?.TAGS).toBe('${{ steps.plan.outputs.tags }}');
-    expect(step.run).toContain('node scripts/docker-publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/*');
-    const download = steps('publish').find((s) => s.uses?.startsWith('actions/download-artifact@'))!;
-    expect(download.with).toMatchObject({ pattern: 'docker-digest-*', 'merge-multiple': true });
+    expect(step.env?.OFFLINE_TAGS).toBe('${{ steps.plan.outputs.offline_tags }}');
+    expect(step.run).toContain(
+      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/standard/*',
+    );
+    expect(step.run).toContain(
+      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$OFFLINE_TAGS" "$RUNNER_TEMP"/digests/offline/*',
+    );
+    // Each flavor's digests apart, so that neither image is put together from the other's.
+    const downloads = steps('publish').filter((s) => s.uses?.startsWith('actions/download-artifact@'));
+    expect(downloads.map((d) => d.with)).toEqual([
+      { pattern: 'docker-digest-standard-*', 'merge-multiple': true, path: '${{ runner.temp }}/digests/standard' },
+      { pattern: 'docker-digest-offline-*', 'merge-multiple': true, path: '${{ runner.temp }}/digests/offline' },
+    ]);
   });
 });
 

@@ -1,10 +1,12 @@
 name: Docker Hub
 
-# Harness Relay's image on Docker Hub (docs/docker.md, "The image on Docker Hub"): the Dockerfile's
-# `relay` stage, with no agent CLI, for linux/amd64 and linux/arm64, each built on a runner of its own
-# processor (never emulated), started and checked there, and pushed by its digest with its provenance
-# and SBOM; then published as one image under the release's version, and `latest` while the release is
-# GitHub's newest (scripts/docker-publish.ts). The Release workflow calls it once a release is out,
+# Harness Relay's images on Docker Hub (docs/docker.md, "The image on Docker Hub"), two flavors of one
+# repository: the Dockerfile's `relay` stage, with no agent CLI, and its `offline` stage, which adds
+# voice input's engine, models and speaker separation, and Cua's program. Each for linux/amd64 and
+# linux/arm64, built on a runner of its own processor (never emulated), started and checked there, and
+# pushed by its digest with its provenance and SBOM; then published as one image under the release's
+# version (`<version>-offline`), and `latest` (`offline`) while the release is GitHub's newest
+# (scripts/docker-publish.ts). The Release workflow calls it once a release is out,
 # never for a release candidate. Run it by hand (Actions → Docker Hub → Run workflow, from main) for a
 # release that is out: when its publishing failed, or the secrets were not set yet; publishing an older
 # release again never moves `latest` back.
@@ -75,23 +77,34 @@ jobs:
           node scripts/docker-publish.ts plan "$VERSION"
 
   build:
-    name: Build (${{ matrix.platform }})
+    name: Build (${{ matrix.flavor }}, ${{ matrix.platform }})
     needs: plan
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix:
         include:
-          - platform: linux/amd64
+          - flavor: standard
+            platform: linux/amd64
             runner: ubuntu-latest
             file: linux-amd64
-          - platform: linux/arm64
+          - flavor: standard
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            file: linux-arm64
+          - flavor: offline
+            platform: linux/amd64
+            runner: ubuntu-latest
+            file: linux-amd64
+          - flavor: offline
+            platform: linux/arm64
             runner: ubuntu-24.04-arm
             file: linux-arm64
     env:
       VERSION: ${{ inputs.version }}
       COMMIT: ${{ needs.plan.outputs.commit }}
+      FLAVOR: ${{ matrix.flavor }}
       PLATFORM: ${{ matrix.platform }}
     steps:
       # The release's own commit, whichever ref the workflow runs from.
@@ -108,10 +121,10 @@ jobs:
       - uses: docker/setup-buildx-action@v4
 
       - name: Build the image
-        run: node scripts/docker-publish.ts build --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --load harness-relay:publish
+        run: node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --load harness-relay:publish
 
       - name: Start it and check it
-        run: node scripts/docker-publish.ts smoke harness-relay:publish
+        run: node scripts/docker-publish.ts smoke harness-relay:publish --flavor "$FLAVOR"
 
       - uses: docker/login-action@v4
         with:
@@ -123,11 +136,11 @@ jobs:
       - name: Push it by its digest
         run: |
           mkdir -p "$RUNNER_TEMP/digests"
-          node scripts/docker-publish.ts build --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --push --digest-file "$RUNNER_TEMP/digests/${{ matrix.file }}"
+          node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform "$PLATFORM" --version "$VERSION" --commit "$COMMIT" --push --digest-file "$RUNNER_TEMP/digests/${{ matrix.file }}"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: docker-digest-${{ matrix.file }}
+          name: docker-digest-${{ matrix.flavor }}-${{ matrix.file }}
           path: ${{ runner.temp }}/digests/${{ matrix.file }}
           if-no-files-found: error
           retention-days: 1
@@ -151,11 +164,18 @@ jobs:
         with:
           node-version: 24
 
+      # Each flavor's digests in a folder of its own, each file named for its platform.
       - uses: actions/download-artifact@v8
         with:
-          pattern: docker-digest-*
+          pattern: docker-digest-standard-*
           merge-multiple: true
-          path: ${{ runner.temp }}/digests
+          path: ${{ runner.temp }}/digests/standard
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: docker-digest-offline-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests/offline
 
       # Asked again now, so that `latest` follows the newest release as it is when the tags are set.
       - name: Check the release and the image's tags again
@@ -172,12 +192,14 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Publish the image under its tags
+      - name: Publish the images under their tags
         env:
           VERSION: ${{ inputs.version }}
           TAGS: ${{ steps.plan.outputs.tags }}
+          OFFLINE_TAGS: ${{ steps.plan.outputs.offline_tags }}
         run: |
-          node scripts/docker-publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/*
+          node scripts/docker-publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/standard/*
+          node scripts/docker-publish.ts merge --version "$VERSION" --tags "$OFFLINE_TAGS" "$RUNNER_TEMP"/digests/offline/*
           {
-            echo "Published on Docker Hub: \`${TAGS// /\`, \`}\` (linux/amd64, linux/arm64)."
+            echo "Published on Docker Hub: \`${TAGS// /\`, \`}\`, and the offline image \`${OFFLINE_TAGS// /\`, \`}\` (linux/amd64, linux/arm64)."
           } >> "$GITHUB_STEP_SUMMARY"

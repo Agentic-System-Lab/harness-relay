@@ -1311,6 +1311,13 @@ const zhTW = {
     stepView: '無法取得 Cua 檢視器的連結',
     notOn: '電腦還沒開機',
     unknown: '這個 Harness Relay 沒有這台電腦',
+    direct: {
+      step: '連不上電腦',
+      unreachable: (address: string, detail: string) =>
+        `Harness Relay 旁邊的電腦（${address}）沒有回應：它的容器有在執行嗎？權杖和它的一樣嗎？${detail}`,
+      token: (detail: string) => `讀不到 Harness Relay 旁邊那台電腦的權杖（RELAY_COMPUTER_TOKEN_FILE）：${detail}`,
+      noViewer: 'Harness Relay 旁邊的電腦不能用 Cua 的檢視器開啟：請在對話的電腦面板操作它。',
+    },
     image: {
       stepInfo: '無法查到 Cua 的桌面映像檔',
       stepPull: '無法下載桌面映像檔',
@@ -1901,6 +1908,7 @@ const zhTW = {
   voiceCloudMissingEndpoint: (id: string) => `找不到模型連線「${id}」，請到「設定 → 成員 → 模型連線」確認或改選其他連線。`,
   voiceCloudNeedsModel: '請輸入要使用的雲端語音模型名稱。',
   voiceBusy: '語音輸入正在安裝中，請等它完成或先取消。',
+  voiceProvided: '語音輸入的檔案是這次安裝附帶的（RELAY_VOICE_PROVIDED），這裡不能下載或移除模型。',
   voiceNoJob: '目前沒有進行中的安裝',
   voiceNeedsHomebrew:
     '在 macOS 上要透過 Homebrew 安裝 whisper.cpp，但找不到 brew。請先安裝 Homebrew（https://brew.sh），或自行安裝 whisper.cpp 後在下方指定 whisper-server 的路徑。',
@@ -3127,6 +3135,13 @@ const en: ServerMessages = {
     stepView: "Could not get a link to Cua's viewer",
     notOn: 'The computer is not on',
     unknown: 'This Harness Relay has no such computer',
+    direct: {
+      step: 'Could not reach the computer',
+      unreachable: (address, detail) =>
+        `The computer beside Harness Relay (${address}) does not answer: is its container running, and does it take the same token? ${detail}`,
+      token: (detail) => `Could not read the token of the computer beside Harness Relay (RELAY_COMPUTER_TOKEN_FILE): ${detail}`,
+      noViewer: "Cua's viewer does not open for the computer beside Harness Relay: use the computer's panel in the chat.",
+    },
     image: {
       stepInfo: "Could not look up Cua's desktop image",
       stepPull: 'Could not download the desktop image',
@@ -3739,6 +3754,7 @@ const en: ServerMessages = {
     `The model connection "${id}" was not found. Check Settings → Members → Model connections or pick another connection.`,
   voiceCloudNeedsModel: 'Enter a cloud speech model name to use.',
   voiceBusy: 'Voice input is being installed. Wait for it to finish, or cancel it first.',
+  voiceProvided: "Voice input's files come with this installation (RELAY_VOICE_PROVIDED): models cannot be downloaded or removed here.",
   voiceNoJob: 'No install is running',
   voiceNeedsHomebrew:
     'On macOS whisper.cpp is installed with Homebrew, but brew was not found. Install Homebrew (https://brew.sh) first, or install whisper.cpp yourself and set the path to whisper-server below.',

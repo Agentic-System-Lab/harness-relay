@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 65 個 spec 檔、818 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 65 個 spec 檔、820 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -71,7 +71,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [App 設定與確認](#app-設定與確認) | [`app-confirmation.spec.ts`](specs/app-confirmation.spec.ts) | 12 | [使用者說明 → 常用 App](../docs/user-guide.zh-TW.md#常用-app) |
 | [聊天中的 App 存取權](#聊天中的-app-存取權) | [`app-lifecycle.spec.ts`](specs/app-lifecycle.spec.ts) | 7 | [使用者說明 → 常用 App](../docs/user-guide.zh-TW.md#常用-app) |
 | [接手瀏覽器](#接手瀏覽器) | [`handover.spec.ts`](specs/handover.spec.ts) | 4 | [使用者說明 → Harness Relay 的工具](../docs/user-guide.zh-TW.md#harness-relay-的工具瀏覽器郵件與行事曆)、[架構 → Harness Relay 自己的工具](../docs/architecture.zh-TW.md#工具庫) |
-| [對話的電腦](#對話的電腦) | [`computer.spec.ts`](specs/computer.spec.ts) | 6 | [使用者說明 → 對話的電腦](../docs/user-guide.zh-TW.md#對話的電腦cua)、[架構 → 對話的電腦](../docs/architecture.zh-TW.md#對話的電腦) |
+| [對話的電腦](#對話的電腦) | [`computer.spec.ts`](specs/computer.spec.ts) | 7 | [使用者說明 → 對話的電腦](../docs/user-guide.zh-TW.md#對話的電腦cua)、[架構 → 對話的電腦](../docs/architecture.zh-TW.md#對話的電腦) |
 | [用 OAuth 登入的帳號](#用-oauth-登入的帳號) | [`oauth.spec.ts`](specs/oauth.spec.ts) | 13 | [使用者說明 → Harness Relay 的工具](../docs/user-guide.zh-TW.md#harness-relay-的工具瀏覽器郵件與行事曆)、[提案 → OAuth](../docs/proposals/oauth.zh-TW.md) |
 | [直接連結 Microsoft Teams](#直接連結-microsoft-teams) | [`teams.spec.ts`](specs/teams.spec.ts) | 3 | [使用者說明 → 連結 Microsoft Teams](../docs/user-guide.zh-TW.md#連結-microsoft-teams-並發送訊息) |
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
@@ -618,7 +618,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 對話的電腦
 
-[`computer.spec.ts`](specs/computer.spec.ts) 用假的 Cua CLI（[`fake-cli/fake-cua.cjs`](fake-cli/fake-cua.cjs)）測試對話的電腦，它代替 `cua` 與它的電腦，從不啟動容器。它和假 CLI 一起建置，但不在 PATH 上，所以只有測試把它連結到伺服器自己的 Cua 資料夾（`<data>/clis/cua/`，和設定的安裝放的位置一樣）時才算安裝了 Cua；Harness Relay 除了 Cua 的家目錄之外，不會把測試的變數交給 `cua`，所以假的 cua 把沙箱放在 `$CUA_HOME/fake-cua`，並把紀錄（每次啟動、每個 MCP 工具呼叫）寫進測試的紀錄。它說自己是 `cua 0.31.7`，旁邊有 `fake-version` 檔案時則是檔案寫的版本（保留下來可以退回的那一份）。它的截圖是一張真正的 1200×750 PNG；移除 Cua 的 `cache prune` 它回答沒有東西可移除（測試的 Cua 家目錄裡沒有 Cua 自己的執行環境）；它的 `image pull` 在被要求時照 cua 記錄的方式寫出引擎的下載串流（三層，約三秒；`$CUA_HOME/fake-cua-pull.json` 要它慢時會變慢），那個檔案要它失敗時就失敗；它的 `cache ls` 在下載或建立過後列出映像檔。在 Linux 上，移除 Cua 的最後一步會請 Docker 刪掉 Cua 的映像檔，所以這些伺服器的 PATH 最前面是假的 Docker CLI（[`fake-cli/fake-docker.cjs`](fake-cli/fake-docker.cjs)，`test.use({ fakeDocker: true })`）：絕不會碰到執行測試的那台電腦的 Docker。它在 `cua mcp` 旁邊提供電腦檢視器的替身，和 cua-spacesd 提供 Cua 的一樣（同樣政策下的頁面，會把連結的票證存進自己的儲存空間、gRPC-web 呼叫、OpenMedia 的回應、`rcdp.v2` 串流，頁面不管票證是哪種都會送出每個按下的鍵），並記下每個呼叫帶的票證種類，以及每個按鍵所在串流的票證種類。Claude Code 的假 CLI 用 `e2e:mcp` 呼叫電腦工具，在完全存取下。
+[`computer.spec.ts`](specs/computer.spec.ts) 用假的 Cua CLI（[`fake-cli/fake-cua.cjs`](fake-cli/fake-cua.cjs)）測試對話的電腦，它代替 `cua` 與它的電腦，從不啟動容器。它和假 CLI 一起建置，但不在 PATH 上，所以只有測試把它連結到伺服器自己的 Cua 資料夾（`<data>/clis/cua/`，和設定的安裝放的位置一樣）時才算安裝了 Cua；Harness Relay 除了 Cua 的家目錄之外，不會把測試的變數交給 `cua`，所以假的 cua 把沙箱放在 `$CUA_HOME/fake-cua`，並把紀錄（每次啟動、每個 MCP 工具呼叫）寫進測試的紀錄。它說自己是 `cua 0.31.7`，旁邊有 `fake-version` 檔案時則是檔案寫的版本（保留下來可以退回的那一份）。它的截圖是一張真正的 1200×750 PNG；移除 Cua 的 `cache prune` 它回答沒有東西可移除（測試的 Cua 家目錄裡沒有 Cua 自己的執行環境）；它的 `image pull` 在被要求時照 cua 記錄的方式寫出引擎的下載串流（三層，約三秒；`$CUA_HOME/fake-cua-pull.json` 要它慢時會變慢），那個檔案要它失敗時就失敗；它的 `cache ls` 在下載或建立過後列出映像檔。在 Linux 上，移除 Cua 的最後一步會請 Docker 刪掉 Cua 的映像檔，所以這些伺服器的 PATH 最前面是假的 Docker CLI（[`fake-cli/fake-docker.cjs`](fake-cli/fake-docker.cjs)，`test.use({ fakeDocker: true })`）：絕不會碰到執行測試的那台電腦的 Docker。它在 `cua mcp` 旁邊提供電腦檢視器的替身，和 cua-spacesd 提供 Cua 的一樣（同樣政策下的頁面，會把連結的票證存進自己的儲存空間、gRPC-web 呼叫、OpenMedia 的回應、`rcdp.v2` 串流，頁面不管票證是哪種都會送出每個按下的鍵），並記下每個呼叫帶的票證種類，以及每個按鍵所在串流的票證種類。Harness Relay 旁邊的電腦（`direct:<主機>:<連接埠>`）在假的 cua 拿到權杖（`CUA_ENV_TOKEN`）時才算在執行，它把拿到的權杖寫進紀錄（`directToken`），讓測試確認權杖是經由環境變數來的；它絕不是假 cua 自己的沙箱，也沒有檢視器。Claude Code 的假 CLI 用 `e2e:mcp` 呼叫電腦工具，在完全存取下。
 
 | 情境 | 檢查的內容 |
 | --- | --- |
@@ -628,6 +628,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 設定頁把 Cua 退回上次更新保留的那一份 | 假 cua 連結到 `<data>/clis/cua`（0.31.7）與 `<data>/clis/cua.previous`（`fake-version` 寫 0.31.2），有一台電腦開機：那一列寫 **Cua 0.31.2, the version before the update, is kept beside it: if this version gives trouble, you can go back to it.**；**Roll back to Cua 0.31.2** 先問（會先關閉開機中的那台電腦、刪除 Cua 0.31.7，按 **Update** 會再裝回來），關閉電腦（`sb suspend`），接著顯示 **Rolled back to Cua 0.31.2.**；那一列寫 **Cua 0.31.2 (installed by Harness Relay)** 並提供 **Update Cua to 0.31.7**，不再提供退回，`cua.previous` 也不在了。 |
 | Cua 的檢視器經過 Harness Relay 的代理開啟，只有使用者接手時才能輸入 | **Open in Cua's viewer** 在 `127.0.0.1` 上、不是伺服器的 port 開啟分頁，網址與儲存空間裡都沒有 Cua 的票證；它以觀看串流、剪貼簿關閉，按鍵只會送到票證只能看的串流；在面板按 **Take control**：分頁自己重新載入，以能輸入的串流與剪貼簿串流，按鍵送到能輸入的串流；**Hand back to the members**：它重新載入回到觀看，下一個按鍵送到只能看的串流；每個呼叫都帶著 Cua 的票證到達檢視器，頁面也沒有帶瀏覽器的 cookie（127.0.0.1 上其他應用程式的 cookie，瀏覽器會送給代理）；**Turn off**：分頁的網址不再回應。 |
 | 沒有 Cua | 設定的那一列提供 **Install Cua** 並說明會安裝什麼；面板說明沒有安裝 Cua，它的 **Install it in Settings** 開啟 `#/settings/apps/computer`：**Computer (Cua)** 那一列已展開，它的 **Install Cua** 在畫面上。 |
+| Harness Relay 旁邊的電腦（`RELAY_COMPUTER`） | 伺服器設了 `RELAY_COMPUTER=direct:computer:3211` 和一個權杖檔：設定的那一列寫著 **The computer beside Harness Relay** 和它的位址，沒有 **Download the desktop image**，也沒有 **Folders' computers**；**Check the connection** 說 **Answers: computer:3211**，旁邊不會出現 **Not connected**；`computer_screenshot` 經由 `mcp --sandbox direct:computer:3211` 拍下它；面板寫著 **Connected** 和所有對話共用它，沒有 **Open in Cua's viewer**；**Disconnect** 和 **Connect** 改變狀態，之後設定那一列寫著 **Connected**；假的 cua 從沒被要求建立、暫停、恢復、重新啟動或刪除沙箱，也沒下載映像檔；每次都從環境變數拿到權杖，絕不在命令列上。 |
 
 安裝 Cua 會從 GitHub 下載它的發行版，這些測試從不這麼做：`test/computer.test.ts` 用替身壓縮檔安裝它，並回報下載進度；`test/computer-routes.test.ts` 則確認安裝成功後會自動開始下載桌面映像檔。
 

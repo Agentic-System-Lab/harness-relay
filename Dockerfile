@@ -7,17 +7,19 @@
 # Not the desktop app's way: no tray menu, no updates of its own (build it again on a newer release), no
 # folder dialog. Two ways to the same image:
 #   - built from this checkout (RELAY_BASE unset): the `relay` stage below, then the last stage on it;
-#   - on Harness Relay's image from Docker Hub (RELAY_BASE=agenticsystemlab/harness-relay:<version>),
-#     which is the `relay` stage as the Release workflow built it (.github/workflows/docker-publish.yml):
-#     only the last stage is built, in seconds.
+#     with RELAY_BASE=offline, on the `offline` stage, which adds voice input's files and Cua;
+#   - on Harness Relay's image from Docker Hub (RELAY_BASE=agenticsystemlab/harness-relay:<version>, or
+#     :<version>-offline), which is the `relay` (or `offline`) stage as the Release workflow built it
+#     (.github/workflows/docker-publish.yml): only the last stage is built, in seconds.
 # The last stage adds what you choose: your own ids (RELAY_UID, RELAY_GID), Debian packages
 # (RELAY_APT_PACKAGES) and, for a machine without internet, agent CLIs (RELAY_CLIS). The image has no
 # agent CLI otherwise: install them from their cards in Settings, which puts each in the data volume
 # (/data/clis), or in the container's shell, into the home volume.
 
 ARG NODE_VERSION=24
-# The image the last stage starts from: `relay`, the stage below, built from this checkout; or Harness
-# Relay's image from a registry (agenticsystemlab/harness-relay:<version>; docs/docker.md).
+# The image the last stage starts from: `relay` or `offline`, the stages below, built from this checkout;
+# or Harness Relay's image from a registry (agenticsystemlab/harness-relay:<version>[-offline];
+# docs/docker.md).
 ARG RELAY_BASE=relay
 
 # --- The UI, built ---------------------------------------------------------------------------------
@@ -94,6 +96,27 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/api/auth" || exit 1
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/relay-entrypoint"]
 CMD ["node", "--import", "tsx", "src/server/index.ts"]
+
+# --- The offline image (Docker Hub's `<version>-offline` and `offline` tags) -------------------------
+# The `relay` stage with what a machine without internet cannot download from Settings (docs/docker.md,
+# "The offline image"): voice input's engine, its three models and speaker separation (about 2.7 GB),
+# and Cua's program for the computer tools, each installed as Settings installs it, by the same code
+# (scripts/docker-offline.ts), checked on this processor, and read-only for the user it runs as.
+# Harness Relay uses those files as they are (RELAY_VOICE_PROVIDED) and offers to download or remove
+# none of them; Cua it finds on the PATH. What the installs write besides goes to a scratch folder,
+# never the image's /data. Built from this checkout with RELAY_BASE=offline, or pulled as the
+# `-offline` tags (docker-publish.yml builds this stage, --target offline).
+FROM relay AS offline
+USER root
+RUN set -eu; \
+  scratch=$(mktemp -d); \
+  RELAY_DATA_DIR="$scratch/data" TMPDIR="$scratch" HOME="$scratch/home" \
+    node --import tsx scripts/docker-offline.ts /opt/relay-voice /opt/relay-cua /usr/local/bin/cua; \
+  rm -rf "$scratch"; \
+  chmod -R go-w,a+rX /opt/relay-voice /opt/relay-cua
+ENV RELAY_VOICE_DIR=/opt/relay-voice \
+    RELAY_VOICE_PROVIDED=on
+USER node
 
 # --- The agent CLIs the image comes with (RELAY_CLIS), for a machine without internet ---------------
 # None unless RELAY_CLIS names some: claude, codex, copilot, opencode, goose, cline, openhands, pi, or

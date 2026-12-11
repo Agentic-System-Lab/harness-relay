@@ -91,7 +91,10 @@ export const ENDPOINT_ID = 'stand-in';
 export function offlineCompose(port: number): string {
   const image = '${RELAY_IMAGE:-harness-relay:local}';
   return [
+    // compose.computer.yaml's desktop, on the same network, reaching nothing else either.
     'services:',
+    '  computer:',
+    '    networks: [offline]',
     '  relay:',
     '    ports: !reset []',
     '    networks: [offline]',
@@ -161,17 +164,187 @@ export function sandboxSummary(output: string): string | undefined {
   return [count, ...failed, ...skipped].join('\n');
 }
 
-interface Answer {
+/** The voice models the offline image comes with: every one Settings offers (`VOICE_MODELS`, held equal by test/docker.test.ts). */
+export const OFFLINE_VOICE_MODELS = ['small', 'large-v3-turbo-q5_0', 'distil-large-v3.5'] as const;
+
+/** Where the offline image keeps them, and Cua's program (the Dockerfile's `offline` stage). */
+export const OFFLINE_VOICE_DIR = '/opt/relay-voice';
+export const OFFLINE_CUA = '/usr/local/bin/cua';
+
+/** `seconds` of silence as voice input records it (16-bit PCM, mono, 16 kHz WAV), for a transcription. */
+export function silentWav(seconds: number): Buffer {
+  const rate = 16_000;
+  const data = Math.round(seconds * rate) * 2;
+  const wav = Buffer.alloc(44 + data);
+  wav.write('RIFF', 0, 'ascii');
+  wav.writeUInt32LE(36 + data, 4);
+  wav.write('WAVE', 8, 'ascii');
+  wav.write('fmt ', 12, 'ascii');
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36, 'ascii');
+  wav.writeUInt32LE(data, 40);
+  return wav;
+}
+
+/** A signed-in browser's request to Harness Relay's API, as the page sends it: its answer's JSON, or an error with its status. */
+export type Api = (path: string, body?: unknown, method?: string, timeoutMs?: number) => Promise<any>;
+
+/** The API for the browser `cookie` and `key` signed in, at `port` of 127.0.0.1, addressed to `host` (that port's, by default). */
+export function apiOf(port: number, cookie: string, key: string, host = `127.0.0.1:${port}`): Api {
+  return async (path, body, method = body === undefined ? 'GET' : 'POST', timeoutMs) => {
+    const r = await http(port, path, {
+      method,
+      host,
+      headers: {
+        cookie,
+        'x-relay-key': key,
+        'x-relay-lang': 'en',
+        origin: `http://${host}`,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(timeoutMs ? { timeoutMs } : {}),
+    });
+    if (r.status < 200 || r.status >= 300)
+      throw Object.assign(new Error(`${method} ${path}: ${r.status} ${r.body.slice(0, 300)}`), { status: r.status });
+    return r.body ? JSON.parse(r.body) : undefined;
+  };
+}
+
+/** Signs a browser in with a sign-in link's code: its cookie and key, or why not. */
+export async function signIn(port: number, code: string, host = `127.0.0.1:${port}`): Promise<{ cookie: string; key: string } | Error> {
+  const login = await http(port, '/api/auth/login', {
+    method: 'POST',
+    host,
+    headers: { 'content-type': 'application/json', origin: `http://${host}` },
+    body: JSON.stringify({ code }),
+  });
+  const cookie = cookieOf(login.setCookie);
+  const key = login.status === 200 ? String(JSON.parse(login.body).key ?? '') : '';
+  return key && cookie ? { cookie, key } : new Error(`${login.status} ${login.body.slice(0, 200)}`);
+}
+
+type Check = (name: string, ok: boolean, note?: string) => boolean;
+
+/**
+ * What the offline image comes with, as Harness Relay in it sees it (its own API): voice input's engine,
+ * its three models and speaker separation, provided (nothing offered to download or remove, an install
+ * refused), a recording transcribed with them as the user the container runs as; Cua's program at the
+ * version Settings installs; and both folders read-only for that user.
+ */
+export async function checkOfflineImage(api: Api, check: Check, exec: (command: string[]) => SpawnSyncReturns<string>): Promise<void> {
+  try {
+    const voice = await api('/api/voice');
+    const missing = OFFLINE_VOICE_MODELS.filter(
+      (m) => !voice.models?.find((x: { id: string; downloaded?: boolean }) => x.id === m)?.downloaded,
+    );
+    check(
+      "comes with voice input's engine, its three models and speaker separation, provided (RELAY_VOICE_PROVIDED)",
+      voice.provided === true &&
+        voice.dir === OFFLINE_VOICE_DIR &&
+        voice.engine?.installed === true &&
+        !missing.length &&
+        voice.diarization?.installed === true &&
+        voice.diarization?.provided === true,
+      `engine ${voice.engine?.installed ? voice.engine.path : 'missing'}, models ${missing.length ? `missing ${missing.join(', ')}` : 'all'}, speaker separation ${voice.diarization?.installed ? 'there' : 'missing'}`,
+    );
+  } catch (err) {
+    check(
+      "comes with voice input's engine, its three models and speaker separation, provided (RELAY_VOICE_PROVIDED)",
+      false,
+      (err as Error).message,
+    );
+  }
+  try {
+    const started = Date.now();
+    const r = await api('/api/voice/transcribe', { audio: silentWav(2).toString('base64') }, 'POST', 180_000);
+    check(
+      'transcribes a recording with them',
+      typeof r?.text === 'string',
+      `${((Date.now() - started) / 1000).toFixed(0)} s: "${String(r?.text).slice(0, 80)}"`,
+    );
+  } catch (err) {
+    check('transcribes a recording with them', false, (err as Error).message);
+  }
+  const refused = await api('/api/voice/install', { model: 'small' }).then(
+    () => 'installed',
+    (err: Error & { status?: number }) => (err.status === 409 ? 'refused' : err.message),
+  );
+  check('offers no download of its own over them (an install refused)', refused === 'refused', refused);
+  try {
+    const computer = await api('/api/computer');
+    check(
+      'comes with Cua for the computer tools, at the version Settings installs',
+      computer.cua?.path === OFFLINE_CUA && computer.cua.version === computer.installs,
+      computer.cua ? `${computer.cua.version} at ${computer.cua.path}, Settings installs ${computer.installs}` : 'none found',
+    );
+  } catch (err) {
+    check('comes with Cua for the computer tools, at the version Settings installs', false, (err as Error).message);
+  }
+  const ro = exec([
+    'sh',
+    '-c',
+    `for d in ${OFFLINE_VOICE_DIR} /opt/relay-cua; do if [ -w "$d" ] || touch "$d/x" 2>/dev/null; then echo "$d writable"; fi; done; find ${OFFLINE_VOICE_DIR} /opt/relay-cua -writable | head -3`,
+  ]);
+  check('keeps them read-only for the user it runs as', ro.status === 0 && !ro.stdout.trim(), ro.stdout.trim() || ro.stderr.trim());
+}
+
+/** The first frame of the chat's computer that its panel's stream sends (`GET …/computer/screen`), or why none came. */
+export function firstFrame(
+  port: number,
+  path: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<{ width: number; height: number } | Error> {
+  return new Promise((resolve) => {
+    let seen = '';
+    const req = request({ host: '127.0.0.1', port, path, headers: { host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => {
+        seen = (seen + chunk).slice(-4_000_000);
+        for (const line of seen.split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const e = JSON.parse(line.slice(6)) as { type?: string; width?: number; height?: number };
+            if (e.type === 'frame' && e.width && e.height) {
+              clearTimeout(timer);
+              req.destroy();
+              resolve({ width: e.width, height: e.height });
+              return;
+            }
+          } catch {
+            // A line not complete yet.
+          }
+        }
+      });
+      res.on('end', () => resolve(new Error(`the stream ended (${res.statusCode})`)));
+    });
+    const timer = setTimeout(() => {
+      req.destroy();
+      resolve(new Error(`no frame in ${timeoutMs / 1000} s`));
+    }, timeoutMs);
+    req.on('error', (err) => resolve(err));
+    req.end();
+  });
+}
+
+export interface Answer {
   status: number;
   body: string;
   setCookie?: string | string[];
 }
 
 /** One HTTP request to 127.0.0.1, with the Host it names (fetch would not send another). */
-function http(
+export function http(
   port: number,
   path: string,
-  o: { method?: string; host?: string; headers?: Record<string, string>; body?: string } = {},
+  o: { method?: string; host?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number } = {},
 ): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const req = request(
@@ -181,7 +354,7 @@ function http(
         path,
         method: o.method ?? 'GET',
         headers: { host: o.host ?? `127.0.0.1:${port}`, ...o.headers },
-        timeout: 10_000,
+        timeout: o.timeoutMs ?? 10_000,
       },
       (res) => {
         let body = '';
@@ -218,6 +391,69 @@ async function serveModel(port: number): Promise<number> {
   return 0;
 }
 
+/**
+ * The computer beside Harness Relay (compose.computer.yaml: RELAY_COMPUTER, its token in a file), on the
+ * offline check's network: a chat connects to it, Settings' check says it answers, its screen comes to
+ * the panel, and its token is a file of Harness Relay's, never in its environment.
+ */
+async function checkComputer(
+  api: Api,
+  check: Check,
+  port: number,
+  headers: Record<string, string>,
+  exec: (command: string[]) => SpawnSyncReturns<string>,
+): Promise<void> {
+  const name = 'connects a chat to the computer beside it (compose.computer.yaml)';
+  try {
+    // A chat of its own, with no message: the panel's Connect alone.
+    const conv = await api('/api/conversations', {
+      title: 'Computer',
+      agents: [{ id: 'm1', name: 'Ada', provider: 'goose', role: '', model: `${ENDPOINT_ID}/${MODEL_ID}` }],
+      settings: { mode: 'roundtable', rounds: 1, permission: 'read-only', approvals: 'deny', cwd: '/workspace' },
+    });
+    await api(`/api/conversations/${conv.id}/computer`, { action: 'start' });
+    const started = Date.now();
+    let view = await api(`/api/conversations/${conv.id}/computer`);
+    while (Date.now() - started < 180_000 && (view.status === 'starting' || view.status === 'off')) {
+      await sleep(2000);
+      view = await api(`/api/conversations/${conv.id}/computer`);
+    }
+    const took = `${((Date.now() - started) / 1000).toFixed(0)} s`;
+    if (
+      !check(
+        name,
+        view.status === 'ready' && view.direct === 'computer:3211',
+        `${view.status} (${view.direct ?? 'no address'}), ${took}${view.error ? `: ${view.error}` : ''}`,
+      )
+    )
+      return;
+    const settings = await api('/api/computer?check=1', undefined, 'GET', 60_000);
+    check(
+      'Settings says it answers, with no desktop image to download',
+      settings.runtime?.ready === true && settings.direct?.address === 'computer:3211' && !settings.image && !settings.computers?.length,
+      JSON.stringify({ runtime: settings.runtime, direct: settings.direct }),
+    );
+    const frame = await firstFrame(port, `/api/conversations/${conv.id}/computer/screen`, headers, 60_000);
+    check(
+      "its screen comes to the chat's panel",
+      !(frame instanceof Error),
+      frame instanceof Error ? frame.message : `${frame.width}×${frame.height}`,
+    );
+  } catch (err) {
+    check(name, false, (err as Error).message);
+  }
+  const token = exec([
+    'sh',
+    '-c',
+    'test -r /run/secrets/relay_computer_token && echo file; printenv | grep -c -i -e CUA_ENV_TOKEN -e RELAY_COMPUTER_TOKEN= || true',
+  ]);
+  check(
+    "its token is a file of Harness Relay's, never in its environment",
+    token.stdout.trim().split('\n').join(' ') === 'file 0',
+    token.stdout.trim() || token.stderr.trim(),
+  );
+}
+
 async function main(argv: string[]): Promise<number> {
   if (argv[0] === '--serve-model') return serveModel(Number(argv[1] ?? MODEL_PORT));
   const known = ['--no-build', '--no-sandbox', '--offline', '--keep'];
@@ -243,8 +479,8 @@ async function main(argv: string[]): Promise<number> {
   const emptyEnv = join(workspace, '..', `${project}.env`);
   writeFileSync(emptyEnv, '');
   const image = process.env.RELAY_IMAGE?.trim() || 'harness-relay:check';
-  // The image Docker Hub has, which the offline image is built on, as RELAY_BASE.
-  const base = `${image.replace(/:[\w][\w.-]*$/, '')}:published`;
+  // The offline image Docker Hub has, which the image for a machine without internet is built on, as RELAY_BASE.
+  const base = `${image.replace(/:[\w][\w.-]*$/, '')}:published-offline`;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     RELAY_IMAGE: image,
@@ -253,10 +489,12 @@ async function main(argv: string[]): Promise<number> {
     RELAY_UID: String(ids.uid),
     RELAY_GID: String(ids.gid),
     RELAY_ALLOWED_HOSTS: '',
-    // The CLIs the image comes with: none, or for the offline check every one it can, on the image
-    // Docker Hub has; else built from this checkout.
+    // The CLIs the image comes with: none, or for the offline check every one it can, on the offline
+    // image Docker Hub has; else built from this checkout.
     RELAY_CLIS: offline ? 'all' : '',
     RELAY_BASE: offline ? base : '',
+    // The computer beside Harness Relay (compose.computer.yaml), in the offline check: its token.
+    RELAY_COMPUTER_TOKEN: offline ? randomBytes(32).toString('hex') : '',
   };
   const override = join(workspace, '..', `${project}.offline.yaml`);
   if (offline) writeFileSync(override, offlineCompose(port));
@@ -270,7 +508,7 @@ async function main(argv: string[]): Promise<number> {
   const run = (bin: string, args: string[], timeoutMs = 120_000): SpawnSyncReturns<string> =>
     spawnSync(bin, args, { cwd: root, env, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
   // The repository's compose.yaml alone, with no .env: never a file of the user's.
-  const files = ['-f', join(root, 'compose.yaml'), ...(offline ? ['-f', override] : [])];
+  const files = ['-f', join(root, 'compose.yaml'), ...(offline ? ['-f', join(root, 'compose.computer.yaml'), '-f', override] : [])];
   const compose = (args: string[], timeoutMs?: number, flags: string[] = []) =>
     run('docker', ['compose', ...flags, '-p', project, ...files, '--env-file', emptyEnv, ...args], timeoutMs);
   const exec = (command: string[], timeoutMs?: number) => compose(['exec', '-T', 'relay', ...command], timeoutMs);
@@ -292,15 +530,21 @@ async function main(argv: string[]): Promise<number> {
   );
   try {
     if (build && offline) {
-      const b = run(process.execPath, [join(root, 'scripts', 'docker-publish.ts'), 'build', '--load', base], 1_800_000);
-      if (!check("the image Docker Hub has builds (the Dockerfile's relay stage)", b.status === 0, b.status === 0 ? base : tail(b)))
+      const b = run(
+        process.execPath,
+        [join(root, 'scripts', 'docker-publish.ts'), 'build', '--flavor', 'offline', '--load', base],
+        2_400_000,
+      );
+      if (
+        !check("the offline image Docker Hub has builds (the Dockerfile's offline stage)", b.status === 0, b.status === 0 ? base : tail(b))
+      )
         return 1;
     }
     if (build) {
       const b = compose(['build'], 1_800_000, ['--progress', 'plain']);
       if (!check('the image builds', b.status === 0, b.status === 0 ? image : tail(b))) return 1;
     }
-    const up = compose(['up', '-d', '--no-build'], 300_000);
+    const up = compose(['up', '-d', '--no-build'], 900_000);
     if (!check('compose starts it', up.status === 0, up.status === 0 ? '' : tail(up))) return 1;
     const container = compose(['ps', '-q', 'relay']).stdout.trim();
     const started = Date.now();
@@ -323,14 +567,9 @@ async function main(argv: string[]): Promise<number> {
     let cookie = '';
     let key = '';
     if (link) {
-      const login = await http(port, '/api/auth/login', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code: link.code }),
-      });
-      cookie = cookieOf(login.setCookie);
-      key = login.status === 200 ? String(JSON.parse(login.body).key ?? '') : '';
-      check('signs a browser in with the printed code', Boolean(key && cookie), `${login.status}`);
+      const login = await signIn(port, link.code);
+      if (!(login instanceof Error)) ({ cookie, key } = login);
+      check('signs a browser in with the printed code', !(login instanceof Error), login instanceof Error ? login.message : '');
     }
     const signedIn = async () => {
       const r = await http(port, '/api/auth', { headers: { cookie, 'x-relay-key': key } });
@@ -398,22 +637,9 @@ async function main(argv: string[]): Promise<number> {
         clis.join(' ') || tail(listed),
       );
 
-      const origin = `http://127.0.0.1:${port}`;
-      const api = async (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<any> => {
-        const r = await http(port, path, {
-          method,
-          headers: {
-            cookie,
-            'x-relay-key': key,
-            'x-relay-lang': 'en',
-            origin,
-            ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-          },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
-        if (r.status < 200 || r.status >= 300) throw new Error(`${method} ${path}: ${r.status} ${r.body.slice(0, 300)}`);
-        return r.body ? JSON.parse(r.body) : undefined;
-      };
+      const api = apiOf(port, cookie, key);
+      await checkOfflineImage(api, check, exec);
+      await checkComputer(api, check, port, { cookie, 'x-relay-key': key }, exec);
       try {
         await api(
           `/api/backends/endpoints/${ENDPOINT_ID}`,

@@ -13,6 +13,7 @@ import {
   cuaUpdate,
   isDouble,
   mergeComputerInputs,
+  panelWords,
   pressInput,
   startingNote,
   viewerReachable,
@@ -121,6 +122,32 @@ describe('the computer panel in the page', () => {
     expect(startingNote({ image: { done: 0 } })).toBe('preparing');
     expect(startingNote({ image: { done: 0, total: 1000 } })).toEqual({ image: { done: 0, total: 1000 } });
     expect(startingNote({ image: { done: 250 } })).toEqual({ image: { done: 250 } });
+    // The computer beside Harness Relay is only connected to: nothing to download.
+    expect(startingNote({ direct: 'computer:3211' })).toBeUndefined();
+  });
+
+  it('says of the computer beside Harness Relay that it connects, never that it turns on or off', () => {
+    const own = {
+      status: { off: 'Off', starting: 'Starting…', ready: 'On', stopping: 'Stopping…', failed: 'Could not start' },
+      start: 'Start',
+      stop: 'Turn off',
+      off: 'Off.',
+    };
+    const direct = {
+      status: {
+        off: 'Not connected',
+        starting: 'Connecting…',
+        ready: 'Connected',
+        stopping: 'Disconnecting…',
+        failed: 'Could not connect',
+      },
+      start: 'Connect',
+      stop: 'Disconnect',
+      off: 'Not connected.',
+    };
+    expect(panelWords({ ...own, direct }, undefined)).toEqual(own);
+    expect(panelWords({ ...own, direct }, {})).toEqual(own);
+    expect(panelWords({ ...own, direct }, { direct: 'computer:3211' })).toEqual(direct);
   });
 });
 

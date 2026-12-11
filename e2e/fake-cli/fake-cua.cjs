@@ -25,6 +25,9 @@
  *   pulled; it fails while that file says `{"fail":"…"}`, with those words, as cua does;
  * - `--json cache ls --category docker-images`: the desktop image once a pull or a create brought it, until
  *   `cache prune` clears it;
+ * - the computer beside Harness Relay (`direct:<host>:<port>`, `RELAY_COMPUTER`): running, for `sb info`, `mcp`
+ *   and `sb cp`, only when cua was given its token (`CUA_ENV_TOKEN`), which goes to the log (`directToken`) so
+ *   that a test can tell it came through the environment; never one of its own sandboxes, with no viewer;
  * - `mcp --sandbox <ref> --permissions computer:all`: an MCP server over stdio with the computer tools.
  *   Its screenshot is a real PNG, 1200 by 750, whose colour changes with each input, so a frame shows
  *   what was done; each tool call goes to the log. Beside it, as cua-spacesd serves one, the computer's
@@ -69,7 +72,14 @@ function log(entry) {
 
 const nameOf = (ref) => String(ref ?? '').replace(/^local:/, '');
 const file = (name) => path.join(STATE, `${name}.json`);
+/** The computer beside Harness Relay, which cua reaches as `direct:<host>:<port>`: never one of the fake's own. */
+const isDirect = (name) => name.startsWith('direct:');
 function sandbox(name) {
+  if (isDirect(name)) {
+    // As cua-spacesd refuses a call without its token: running only for a cua that was given it.
+    log({ direct: name, directToken: process.env.CUA_ENV_TOKEN ?? null });
+    return process.env.CUA_ENV_TOKEN ? { id: name, name, kind: 'container', location: 'direct', ...running } : undefined;
+  }
   try {
     return JSON.parse(fs.readFileSync(file(name), 'utf8'));
   } catch {
@@ -299,7 +309,8 @@ function viewer(name) {
 /** `cua mcp`: newline-delimited JSON-RPC on stdio, the computer tools; and the computer's viewer beside it. */
 function mcp(ref) {
   const name = nameOf(ref);
-  viewer(name);
+  // The computer beside Harness Relay has no viewer Harness Relay opens.
+  if (!isDirect(name)) viewer(name);
   let inputs = 0;
   const reply = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
   const text = (id, t, isError = false) => reply(id, { content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
@@ -441,7 +452,7 @@ function main() {
     }
     case 'cp': {
       const [from, to] = more;
-      if (/^local:[^:]+:\//.test(from)) fs.writeFileSync(to, 'from the fake computer');
+      if (/^(local:[^:]+|direct:[^:]+:\d+):\//.test(from)) fs.writeFileSync(to, 'from the fake computer');
       return process.stdout.write(`${from} -> ${to}\n`);
     }
     default:

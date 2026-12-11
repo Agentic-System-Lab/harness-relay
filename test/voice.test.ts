@@ -518,6 +518,53 @@ describe('VoiceService', () => {
     await svc.uninstall();
     expect(existsSync(dir)).toBe(false);
   });
+
+  it('uses the files that come with the installation (RELAY_VOICE_PROVIDED), and never downloads, removes or writes anything there', async () => {
+    // The image's folder: this version's engine and the small model, as an install lays them out.
+    const engine = join(dir, 'engine', ENGINE_TAG, REAL_BUILD.server);
+    mkdirSync(dirname(engine), { recursive: true });
+    writeFileSync(engine, '');
+    mkdirSync(join(dir, 'models'));
+    writeFileSync(join(dir, 'models', MODEL_FILES.small.file), MODEL_BYTES);
+    const listing = () => (readdirSync(dir, { recursive: true }) as string[]).sort();
+    const before = listing();
+    const publicDir = join(root, `voice-public-${n}`);
+    const f = fakeHost(dir, { ownDir: false, publicDir, provided: true });
+    const svc = service(f.host);
+
+    const s = svc.status();
+    expect(s).toMatchObject({ provided: true, ready: true, model: 'small', engine: { installed: true, source: 'relay' } });
+    expect(s.models.find((m) => m.id === 'small')?.downloaded).toBe(true);
+    expect(s.models.find((m) => m.id === 'large-v3-turbo-q5_0')?.downloaded).toBe(false);
+    expect(s.diarization?.provided).toBe(true);
+
+    // Each refused before it changes anything, in the viewer's language.
+    const refused = { status: 409, message: expect.stringContaining('RELAY_VOICE_PROVIDED') };
+    for (const attempt of [
+      (): unknown => svc.install('small'),
+      () => svc.install('large-v3-turbo-q5_0'),
+      () => svc.deleteModel('small'),
+      () => svc.cancel(),
+      () => svc.diarization.install(),
+    ])
+      expect(() => withLang('en', attempt)).toThrow(expect.objectContaining(refused));
+    expect(() => withLang('zh-TW', () => svc.deleteModel('small'))).toThrow(
+      expect.objectContaining({ message: expect.stringContaining('附帶') }),
+    );
+    await expect(withLang('en', () => svc.uninstall())).rejects.toMatchObject(refused);
+
+    // It transcribes with them, the engine serving a folder of the data folder's.
+    expect(await svc.transcribe(wav(1))).toBe('你好世界');
+    const server = f.calls.find((c) => c.args.includes('--model'))!;
+    expect(server.bin).toBe(engine);
+    expect(server.args[server.args.indexOf('--model') + 1]).toBe(join(dir, 'models', MODEL_FILES.small.file));
+    expect(server.args[server.args.indexOf('--public') + 1]).toBe(publicDir);
+    // Choosing another model they include is a setting, not a download.
+    expect(svc.update({ model: 'large-v3-turbo-q5_0' })).toMatchObject({ model: 'large-v3-turbo-q5_0', ready: false });
+
+    expect(listing()).toEqual(before);
+    expect(f.urls.filter((u) => !u.startsWith('http://127.0.0.1:54321/'))).toEqual([]);
+  });
 });
 
 describe('voice settings', () => {

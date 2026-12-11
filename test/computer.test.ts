@@ -33,6 +33,7 @@ import {
   PullProgress,
   removeCuaRuntime,
 } from '../src/server/computer/cua';
+import { ComputerTokenError } from '../src/server/computer/direct';
 import { checkComputerInputs } from '../src/server/computer/input';
 import {
   atLeast,
@@ -136,9 +137,13 @@ function setup(
     /** The copy kept to roll back to, and Settings' Roll back to it (none by default). */
     previous?: () => { version: string } | undefined;
     rollback?: (job: InstallJob) => Promise<string>;
+    /** The computer beside Harness Relay (`RELAY_COMPUTER`), in place of a computer per folder. */
+    direct?: { ref: string; address: string };
   } = {},
 ) {
   const runs: string[][] = [];
+  /** The sandbox each `cua mcp` was started for. */
+  const mcpRefs: string[] = [];
   let mcpStarts = 0;
   /** What each `cua mcp` started is told when it exits. */
   const mcpExits: ((why: string) => void)[] = [];
@@ -162,7 +167,7 @@ function setup(
           ]),
         );
       // A copy out of the computer writes the local file, as cua does.
-      if (args[1] === 'cp' && args[2]!.startsWith('local:')) writeFileSync(args[3]!, 'from the computer');
+      if (args[1] === 'cp' && /^(local|direct):/.test(args[2]!)) writeFileSync(args[3]!, 'from the computer');
       if (args.includes('view'))
         return ok(
           JSON.stringify({
@@ -175,7 +180,8 @@ function setup(
       return ok();
     },
     available: () => o.available ?? true,
-    startMcp: async (_ref, onExit) => {
+    startMcp: async (ref, onExit) => {
+      mcpRefs.push(ref);
       mcpStarts++;
       mcpExits.push(onExit);
       mcp.alive = true;
@@ -185,6 +191,7 @@ function setup(
     previous: o.previous,
     rollback: o.rollback,
     dataDir: o.dataDir ?? root,
+    ...(o.direct ? { direct: o.direct } : {}),
     imageRecord: o.imageRecord ?? join(shots, 'cua-image.json'),
     protectedPaths: () => o.protectedPaths ?? [],
     handovers,
@@ -203,6 +210,7 @@ function setup(
     mcp,
     handovers,
     shots,
+    mcpRefs,
     mcpStarts: () => mcpStarts,
     /** The latest `cua mcp` exits. */
     mcpExit: (why: string) => mcpExits.at(-1)!(why),
@@ -2436,5 +2444,159 @@ describe('the panel’s input', () => {
       Array(51).fill({ type: 'text', text: 'a' }),
     ])
       expect(typeof checkComputerInputs(bad), JSON.stringify(bad).slice(0, 60)).toBe('string');
+  });
+});
+
+describe('the computer beside Harness Relay (RELAY_COMPUTER)', () => {
+  const DIRECT = { ref: 'direct:computer:3211', address: 'computer:3211' };
+  const running = () => ok('{"id":"direct:computer:3211","location":"direct","state":"running","status":"ready"}');
+  const work = join(root, 'direct-work');
+  mkdirSync(work, { recursive: true });
+  writeFileSync(join(work, 'notes.txt'), 'hello');
+
+  it('is every chat’s and only connected to: never made, woken, suspended or deleted here', async () => {
+    const { service, runs, mcpRefs, advance } = setup({ direct: DIRECT, info: running() });
+    await service.call(ctx(), 'computer_screenshot', {}, 'screenshot');
+    expect(runs).toEqual([['--json', 'sb', 'info', DIRECT.ref]]);
+    expect(mcpRefs).toEqual([DIRECT.ref]);
+    // A chat in another folder: the same computer, already connected.
+    await service.call(ctx({ convId: 'elsewhere' }), 'computer_screenshot', {}, 'screenshot');
+    expect(mcpRefs).toHaveLength(1);
+    expect(service.view('elsewhere')).toMatchObject({ status: 'ready', direct: DIRECT.address });
+    expect(service.view('elsewhere').folder).toBeUndefined();
+    service.takeControl('elsewhere');
+    expect(service.view('c1').control).toBe('user');
+    service.handBack('c1');
+    // Unused for a while: Harness Relay's connection ends, the computer runs on.
+    advance(61_000);
+    await service.suspendIdle();
+    expect(service.view('c1').status).toBe('off');
+    await service.call(ctx(), 'computer_screenshot', {}, 'screenshot');
+    expect(mcpRefs).toEqual([DIRECT.ref, DIRECT.ref]);
+    await service.turnOff('c1');
+    expect(service.view('c1').status).toBe('off');
+    expect(await service.removeByName('direct')).toBe(false);
+    await service.shutdown();
+    expect(runs.every((r) => r.join(' ') === `--json sb info ${DIRECT.ref}`)).toBe(true);
+  });
+
+  it('says why it cannot connect, and makes no computer instead', async () => {
+    const refused = setup({ direct: DIRECT, info: fail('cua: unauthenticated: missing or invalid bearer token (Unauthenticated)') });
+    await withLang('en', async () => {
+      await expect(refused.service.call(ctx(), 'computer_screenshot', {}, 'screenshot')).rejects.toThrow(/bearer token/);
+      expect(refused.service.view('c1')).toMatchObject({ status: 'failed', direct: DIRECT.address });
+      expect(refused.service.view('c1').error).toMatch(/computer beside Harness Relay \(computer:3211\) does not answer.*bearer token/);
+    });
+    expect(refused.runs.some((r) => r.includes('create') || r.includes('resume') || r.includes('restart'))).toBe(false);
+    expect(refused.mcpRefs).toEqual([]);
+    await refused.service.shutdown();
+    // Its token cannot be read: said as such, with no `cua` run at all.
+    const runs: string[][] = [];
+    const service = new ComputerService({
+      run: async (args) => {
+        runs.push(args);
+        throw new ComputerTokenError('/run/secrets/relay_computer_token: ENOENT');
+      },
+      available: () => true,
+      startMcp: async () => new FakeMcp(),
+      found: () => ({ bin: '/x/cua', version: CUA_VERSION, own: true }),
+      dataDir: root,
+      direct: DIRECT,
+      handovers: new Handovers(),
+      shotsDir: () => join(root, 'shots-direct-token'),
+    });
+    await withLang('en', async () => {
+      await expect(service.call(ctx(), 'computer_screenshot', {}, 'screenshot')).rejects.toThrow(ComputerTokenError);
+      expect(service.view('c1').error).toBe(
+        'Could not read the token of the computer beside Harness Relay (RELAY_COMPUTER_TOKEN_FILE): /run/secrets/relay_computer_token: ENOENT',
+      );
+      expect((await service.settingsView(true, () => [])).runtime).toEqual({ ready: false, detail: service.view('c1').error });
+    });
+    await service.shutdown();
+  });
+
+  it('gives Settings the computer and checks that it answers; no desktop image, no folders’ computers', async () => {
+    const { service, runs } = setup({ direct: DIRECT, info: running() });
+    const before = await service.settingsView(false, () => [{ id: 'c1', title: 'Fix the app', cwd: root }]);
+    expect(before).toEqual({
+      cua: { version: CUA_VERSION, own: true, path: '/x/cua' },
+      installs: CUA_VERSION,
+      direct: { address: DIRECT.address, status: 'off' },
+      computers: [],
+    });
+    expect(runs).toEqual([]);
+    expect((await service.settingsView(true, () => [])).runtime).toEqual({ ready: true, detail: DIRECT.address });
+    expect(runs).toEqual([['--json', 'sb', 'info', DIRECT.ref]]);
+    expect(await service.list()).toEqual([]);
+    // Compose pulls its image: Settings downloads none (also not once Cua is installed there).
+    service.startImage();
+    expect(service.imageState()).toBeUndefined();
+    expect(runs).toHaveLength(1);
+    await service.call(ctx(), 'computer_screenshot', {}, 'screenshot');
+    expect((await service.settingsView(false, () => [])).direct).toEqual({ address: DIRECT.address, status: 'ready' });
+    await service.shutdown();
+    const down = setup({ direct: DIRECT, info: fail('cua: transport error: dns error: failed to lookup address information') });
+    await withLang('en', async () => {
+      const { runtime } = await down.service.settingsView(true, () => []);
+      expect(runtime).toEqual({
+        ready: false,
+        detail: expect.stringMatching(/^The computer beside Harness Relay \(computer:3211\) does not answer.*dns error/),
+      });
+    });
+    await down.service.shutdown();
+  });
+
+  it('opens no Cua viewer for it, and copies files through its own sandbox', async () => {
+    const { service, runs } = setup({ direct: DIRECT, info: running(), dataDir: join(root, 'relay-data-direct') });
+    const c = ctx({ cwd: work });
+    await service.call(c, 'computer_screenshot', {}, 'screenshot');
+    await expect(service.viewerLink('c1')).rejects.toMatchObject({ status: 409 });
+    expect(runs.some((r) => r.includes('view'))).toBe(false);
+    expect(await service.upload(c, 'notes.txt', '/home/cua/notes.txt', join(root, 'tmp-direct'))).toEqual({
+      text: 'Copied notes.txt to /home/cua/notes.txt in the computer.',
+    });
+    expect(runs.at(-1)).toEqual(['sb', 'cp', expect.any(String), `${DIRECT.ref}:/home/cua/notes.txt`]);
+    expect(await service.download(c, '/tmp/r.txt', 'r.txt', join(root, 'tmp-direct'))).toEqual({
+      text: 'Copied /tmp/r.txt from the computer to r.txt in the working directory.',
+    });
+    expect(runs.at(-1)!.slice(0, 3)).toEqual(['sb', 'cp', `${DIRECT.ref}:/tmp/r.txt`]);
+    expect(readFileSync(join(work, 'r.txt'), 'utf8')).toBe('from the computer');
+    await service.shutdown();
+  });
+
+  it('removes only Cua’s program when Cua is removed: nothing of this machine’s computers, cache or runtime', async () => {
+    const runs: string[][] = [];
+    let runtimes = 0;
+    let uninstalled = 0;
+    const service = new ComputerService({
+      run: async (args) => {
+        runs.push(args);
+        return args.includes('info') ? running() : ok('[]');
+      },
+      available: () => true,
+      startMcp: async () => new FakeMcp(),
+      found: () => ({ bin: '/x/cua', version: CUA_VERSION, own: true }),
+      dataDir: root,
+      direct: DIRECT,
+      handovers: new Handovers(),
+      shotsDir: () => join(root, 'shots-direct-removal'),
+      removeRuntime: async () => {
+        runtimes++;
+        return 'removed';
+      },
+      uninstall: async () => {
+        uninstalled++;
+        return { removed: true };
+      },
+    });
+    await service.call(ctx(), 'computer_screenshot', {}, 'screenshot');
+    runs.length = 0;
+    service.startRemoval();
+    await vi.waitFor(async () => expect((await service.settingsView(false, () => [])).removal?.state).toBe('success'));
+    expect(runs).toEqual([]);
+    expect(runtimes).toBe(0);
+    expect(uninstalled).toBe(1);
+    expect(service.view('c1').status).toBe('off');
+    await service.shutdown();
   });
 });

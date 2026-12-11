@@ -309,7 +309,7 @@ function real(path: string): string {
 /**
  * The paths agents below full access may not read, as their sandboxes take them: the browsers'
  * folders (the desktop app's window's too), Harness Relay's database files and its own temporary
- * folder, in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), and in WSL2 the
+ * folder, Cua's home and the token of the computer beside Harness Relay, in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), and in WSL2 the
  * Windows folders the desktop app names (`windowsProtectedDirs`), that exist
  * now (a sandbox may refuse to start for a path that does not), each also by its real path when that
  * differs. None on Windows, where Claude Code and Grok have no sandbox to enforce
@@ -323,15 +323,20 @@ export function protectedReads(
     env?: NodeJS.ProcessEnv;
     codespaceDir?: string;
     projectInputDenials?: readonly string[];
+    /** The token of the computer beside Harness Relay (`RELAY_COMPUTER_TOKEN_FILE`); default: this server's. */
+    computerTokenFile?: string;
   } = {},
 ): string[] {
   const platform = o.platform ?? process.platform;
   if (platform === 'win32') return [];
+  const computerToken = 'computerTokenFile' in o ? o.computerTokenFile : CONFIG.computer?.tokenFile;
   const relay = [
     ...relayDatabaseFiles(o.dataDir, o.env),
     relayTmpDir(o.dataDir),
     relayBrowserDir(o.dataDir),
     cuaHomeDir(o.env, o.home),
+    // With it anything could drive the computer around the computer tools, as with Cua's home.
+    ...(computerToken ? [computerToken] : []),
     ...(o.projectInputDenials?.length ? o.projectInputDenials : [projectInputsRoot(o.dataDir)]),
   ];
   const codespace = platform === 'linux' ? codespaceSecretDirs(o.env, o.home, o.codespaceDir) : [];

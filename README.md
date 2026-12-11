@@ -119,7 +119,7 @@ docker compose up -d --build
 docker compose logs relay
 ```
 
-Open the sign-in link it shows, on the same machine (the port is on `127.0.0.1` only; from another computer, through an SSH tunnel, Tailscale or HTTPS), and install the members from **Settings**. Each release's image is also on Docker Hub ([`agenticsystemlab/harness-relay`](docs/docker.md#the-image-on-docker-hub), x86_64 and arm64), to skip the build. Running as your own user, the folders it works in, the browser tools, a cloud machine, a machine without internet (an image that comes with the members, for your own model server) and what works differently: [Run it with Docker](docs/docker.md).
+Open the sign-in link it shows, on the same machine (the port is on `127.0.0.1` only; from another computer, through an SSH tunnel, Tailscale or HTTPS), and install the members from **Settings**. Each release's image is also on Docker Hub ([`agenticsystemlab/harness-relay`](docs/docker.md#the-image-on-docker-hub), x86_64 and arm64), to skip the build, with an offline image beside it that comes with voice input's models and Cua. Running as your own user, the folders it works in, the browser tools, the computer beside it, a cloud machine, a machine without internet (an image that comes with the members, for your own model server) and what works differently: [Run it with Docker](docs/docker.md).
 
 <a id="open-source-agents-and-model-backends"></a>
 <a id="open-source-agents-and-custom-models"></a>

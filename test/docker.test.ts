@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { slow } from './timeouts';
 import { parse } from 'yaml';
 import { MODEL } from '../scripts/cli-check/model';
 import { clineAgent } from '../src/server/agents/cline';
@@ -28,7 +29,10 @@ import {
   MODEL_ID,
   MODEL_PORT,
   OFFLINE_CLIS,
+  OFFLINE_CUA,
   OFFLINE_OPEN_CLIS,
+  OFFLINE_VOICE_DIR,
+  OFFLINE_VOICE_MODELS,
   containerIds,
   cookieOf,
   expectedClis,
@@ -37,11 +41,17 @@ import {
   offlinePermission,
   sandboxSummary,
   signInFrom,
+  silentWav,
 } from '../scripts/docker-check';
+import { IMAGE_VOICE_MODELS, buildSettings } from '../scripts/docker-offline';
+import { publishPlan } from '../scripts/docker-publish';
+import { parseDirectComputer } from '../src/server/computer/direct';
+import { readConfig } from '../src/server/config';
+import { wavSeconds } from '../src/server/voice';
 import { IMAGE_CLIS, installClis, parseClis, refusal, type ImageInstaller } from '../scripts/docker-clis';
 import { CLI_RECIPES, installedProgram } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { ENDPOINT_ID_RE, OPEN_PROVIDERS, PROVIDERS, isEndpointCli, type Provider } from '../src/shared/types';
+import { ENDPOINT_ID_RE, OPEN_PROVIDERS, PROVIDERS, VOICE_MODELS, isEndpointCli, type Provider } from '../src/shared/types';
 import { DEFAULT_PORT } from '../src/server/ports';
 import { hostTmpRefusal } from '../src/server/relaySandbox';
 import { loginLines, signInLink } from '../src/server/signin';
@@ -262,6 +272,7 @@ describe('Dockerfile', () => {
       'node:${NODE_VERSION}-bookworm AS build',
       'node:${NODE_VERSION}-bookworm AS packages',
       'node:${NODE_VERSION}-bookworm AS relay',
+      'relay AS offline',
       '${RELAY_BASE} AS clis',
       '${RELAY_BASE}',
     ]);
@@ -347,60 +358,67 @@ describe('Dockerfile', () => {
 
   // The last stage's script itself, run by /bin/sh with every program it starts a stand-in that only
   // says it ran (a PATH of those alone): what it does for each base's ids and each RELAY_APT_PACKAGES.
-  it.skipIf(process.platform === 'win32')("changes the ids only when they differ from the base's, and refuses root's", () => {
-    const script = final.find((i) => i.op === 'RUN')!.args;
-    const bin = mkdtempSync(join(tmpdir(), 'relay-last-stage-'));
-    try {
-      const log = join(bin, 'log');
-      for (const name of ['groupmod', 'usermod', 'chown', 'apt-get', 'rm', 'mv', 'ln'])
-        writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log}"\n`, { mode: 0o755 });
-      // The base's node: 1000:1000, as Node's image has it.
-      writeFileSync(join(bin, 'id'), '#!/bin/sh\n[ "$1" = -u ] && echo "${BASE_UID:-1000}" || echo "${BASE_GID:-1000}"\n', { mode: 0o755 });
-      const run = (env: Record<string, string>) => {
-        rmSync(log, { force: true });
-        const r = spawnSync('/bin/sh', ['-c', script], {
-          env: { PATH: bin, RELAY_UID: '1000', RELAY_GID: '1000', RELAY_APT_PACKAGES: '', ...env },
-          encoding: 'utf8',
+  it.skipIf(process.platform === 'win32')(
+    "changes the ids only when they differ from the base's, and refuses root's",
+    () => {
+      const script = final.find((i) => i.op === 'RUN')!.args;
+      const bin = mkdtempSync(join(tmpdir(), 'relay-last-stage-'));
+      try {
+        const log = join(bin, 'log');
+        for (const name of ['groupmod', 'usermod', 'chown', 'apt-get', 'rm', 'mv', 'ln'])
+          writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log}"\n`, { mode: 0o755 });
+        // The base's node: 1000:1000, as Node's image has it.
+        writeFileSync(join(bin, 'id'), '#!/bin/sh\n[ "$1" = -u ] && echo "${BASE_UID:-1000}" || echo "${BASE_GID:-1000}"\n', {
+          mode: 0o755,
         });
-        return { status: r.status, stderr: r.stderr, ran: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
-      };
-      // Docker Hub's image as it is: nothing to do.
-      expect(run({})).toEqual({ status: 0, stderr: '', ran: [] });
-      // Your ids: node gets them, and the folders the base gave it.
-      expect(run({ RELAY_UID: '1001', RELAY_GID: '118' }).ran).toEqual([
-        'groupmod -o -g 118 node',
-        'usermod -o -u 1001 -g 118 node',
-        'chown -R node:node /home/node /data /workspace',
-      ]);
-      // A base built with them already (from this checkout, in an older layout): left as it is.
-      expect(run({ RELAY_UID: '1001', RELAY_GID: '118', BASE_UID: '1001', BASE_GID: '118' }).ran).toEqual([]);
-      // Only the group differs: still both, so that node's primary group follows.
-      expect(run({ RELAY_GID: '20' }).ran[0]).toBe('groupmod -o -g 20 node');
-      // Root's refused, before anything is changed.
-      for (const env of [{ RELAY_UID: '0' }, { RELAY_GID: '0' }] as Record<string, string>[]) {
-        const r = run(env);
-        expect(r.status).toBe(1);
-        expect(r.stderr).toContain('RELAY_UID and RELAY_GID may not be 0 (root).');
-        expect(r.ran).toEqual([]);
+        const run = (env: Record<string, string>) => {
+          rmSync(log, { force: true });
+          const r = spawnSync('/bin/sh', ['-c', script], {
+            env: { PATH: bin, RELAY_UID: '1000', RELAY_GID: '1000', RELAY_APT_PACKAGES: '', ...env },
+            encoding: 'utf8',
+          });
+          return { status: r.status, stderr: r.stderr, ran: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
+        };
+        // Docker Hub's image as it is: nothing to do.
+        expect(run({})).toEqual({ status: 0, stderr: '', ran: [] });
+        // Your ids: node gets them, and the folders the base gave it.
+        expect(run({ RELAY_UID: '1001', RELAY_GID: '118' }).ran).toEqual([
+          'groupmod -o -g 118 node',
+          'usermod -o -u 1001 -g 118 node',
+          'chown -R node:node /home/node /data /workspace',
+        ]);
+        // A base built with them already (from this checkout, in an older layout): left as it is.
+        expect(run({ RELAY_UID: '1001', RELAY_GID: '118', BASE_UID: '1001', BASE_GID: '118' }).ran).toEqual([]);
+        // Only the group differs: still both, so that node's primary group follows.
+        expect(run({ RELAY_GID: '20' }).ran[0]).toBe('groupmod -o -g 20 node');
+        // Root's refused, before anything is changed.
+        for (const env of [{ RELAY_UID: '0' }, { RELAY_GID: '0' }] as Record<string, string>[]) {
+          const r = run(env);
+          expect(r.status).toBe(1);
+          expect(r.stderr).toContain('RELAY_UID and RELAY_GID may not be 0 (root).');
+          expect(r.ran).toEqual([]);
+        }
+        // Your packages, then bubblewrap's own program moved back where the base keeps it (on this
+        // machine /usr/bin/bwrap is no link: as when a package replaced the base's).
+        expect(run({ RELAY_APT_PACKAGES: 'chromium fonts-noto' }).ran).toEqual([
+          'apt-get update',
+          'apt-get install -y --no-install-recommends chromium fonts-noto',
+          'rm -rf /var/lib/apt/lists/*',
+          'mv /usr/bin/bwrap /usr/local/bin/bwrap',
+          'ln -s /usr/local/bin/bwrap /usr/bin/bwrap',
+        ]);
+        // A step that fails stops it (set -e): no ids changed after a failed install.
+        writeFileSync(join(bin, 'apt-get'), `#!/bin/sh\necho "apt-get $*" >> "${log}"\nexit 100\n`, { mode: 0o755 });
+        const failed = run({ RELAY_APT_PACKAGES: 'nope', RELAY_UID: '1001' });
+        expect(failed.status).not.toBe(0);
+        expect(failed.ran).toEqual(['apt-get update']);
+      } finally {
+        rmSync(bin, { recursive: true, force: true });
       }
-      // Your packages, then bubblewrap's own program moved back where the base keeps it (on this
-      // machine /usr/bin/bwrap is no link: as when a package replaced the base's).
-      expect(run({ RELAY_APT_PACKAGES: 'chromium fonts-noto' }).ran).toEqual([
-        'apt-get update',
-        'apt-get install -y --no-install-recommends chromium fonts-noto',
-        'rm -rf /var/lib/apt/lists/*',
-        'mv /usr/bin/bwrap /usr/local/bin/bwrap',
-        'ln -s /usr/local/bin/bwrap /usr/bin/bwrap',
-      ]);
-      // A step that fails stops it (set -e): no ids changed after a failed install.
-      writeFileSync(join(bin, 'apt-get'), `#!/bin/sh\necho "apt-get $*" >> "${log}"\nexit 100\n`, { mode: 0o755 });
-      const failed = run({ RELAY_APT_PACKAGES: 'nope', RELAY_UID: '1001' });
-      expect(failed.status).not.toBe(0);
-      expect(failed.ran).toEqual(['apt-get update']);
-    } finally {
-      rmSync(bin, { recursive: true, force: true });
-    }
-  });
+      // A shell for each of a dozen runs: seconds when the whole suite runs at once.
+    },
+    slow(30_000),
+  );
 
   it('starts the server as npm start does, behind tini and the entrypoint, and checks its health on a route that needs no sign-in', () => {
     expect(JSON.parse(published.find((i) => i.op === 'ENTRYPOINT')!.args)).toEqual([
@@ -465,6 +483,100 @@ describe('Dockerfile', () => {
     const path = imageEnv.PATH!.split(':');
     expect(path.indexOf('/opt/relay-clis/bin')).toBeGreaterThan(path.indexOf('/home/node/.npm-global/bin'));
     expect(path.indexOf('/opt/relay-clis/bin')).toBeLessThan(path.indexOf('$PATH'));
+  });
+});
+
+describe("the Dockerfile's offline stage (the -offline tags)", () => {
+  const offline = stage('offline');
+  const run = offline.find((i) => i.op === 'RUN')!.args;
+
+  it('is the published image with voice input’s files and Cua, installed by Settings’ own code, read-only for its user', () => {
+    expect(offline[0]).toEqual({ op: 'FROM', args: 'relay AS offline' });
+    expect(offline.filter((i) => i.op === 'USER').map((i) => i.args)).toEqual(['root', 'node']);
+    expect(offline.at(-1)).toEqual({ op: 'USER', args: 'node' });
+    expect(run).toContain(`node --import tsx scripts/docker-offline.ts ${OFFLINE_VOICE_DIR} /opt/relay-cua ${OFFLINE_CUA}`);
+    expect(run).toContain(`chmod -R go-w,a+rX ${OFFLINE_VOICE_DIR} /opt/relay-cua`);
+    // What the installs write besides goes to a scratch folder, removed: never the image's /data or home.
+    expect(run).toMatch(/scratch=\$\(mktemp -d\);/);
+    expect(run).toContain('RELAY_DATA_DIR="$scratch/data" TMPDIR="$scratch" HOME="$scratch/home"');
+    expect(run.indexOf('rm -rf "$scratch"')).toBeGreaterThan(run.indexOf('docker-offline.ts'));
+    expect(run).toMatch(/^set -eu;/);
+  });
+
+  it('has Harness Relay take those files as provided, and finds Cua on its PATH', () => {
+    const env = envOf(offline);
+    expect(env).toEqual({ RELAY_VOICE_DIR: OFFLINE_VOICE_DIR, RELAY_VOICE_PROVIDED: 'on' });
+    expect(readConfig({ ...imageEnv, ...env })).toMatchObject({
+      config: { voiceDir: OFFLINE_VOICE_DIR, voiceProvided: true },
+      problems: [],
+    });
+    expect(dirname(OFFLINE_CUA)).toBe('/usr/local/bin');
+    expect(imageEnv.PATH).toMatch(/:\$PATH$/);
+  });
+
+  it('comes with every voice model Settings offers, and the checks expect them all', () => {
+    expect([...IMAGE_VOICE_MODELS]).toEqual([...VOICE_MODELS]);
+    expect([...OFFLINE_VOICE_MODELS]).toEqual([...VOICE_MODELS]);
+  });
+
+  it('installs with settings kept in memory only, on the cloud engine so that no install starts one by itself', () => {
+    const settings = buildSettings();
+    expect(settings.voice).toMatchObject({ mode: 'cloud', diarization: false });
+    settings.setVoice({ model: 'small', diarization: true });
+    expect(settings.voice).toMatchObject({ mode: 'cloud', model: 'small', diarization: true });
+    expect(settings.backends.forRun()).toEqual({ apis: {}, endpoints: [] });
+  });
+
+  it('checks voice input with a recording as the browser makes one, which the server reads as such', () => {
+    const wav = silentWav(2);
+    expect(wavSeconds(wav)).toBe(2);
+    expect(wav.readUInt32LE(24)).toBe(16_000);
+    expect(wav.readUInt16LE(34)).toBe(16);
+  });
+});
+
+describe('compose.computer.yaml', () => {
+  type ComputerFile = {
+    services: Record<string, Record<string, unknown>>;
+    secrets: Record<string, Record<string, string>>;
+  };
+  const file = parse(read('compose.computer.yaml')) as ComputerFile;
+  const computer = file.services.computer!;
+  const relayAdds = file.services.relay!;
+
+  it('points Harness Relay at the computer service, by its name and cua-spacesd’s port, with its token in a file', () => {
+    const env = relayAdds.environment as Record<string, string>;
+    expect(parseDirectComputer(env.RELAY_COMPUTER!)).toEqual({ host: 'computer', port: 3211 });
+    expect(env.RELAY_COMPUTER_TOKEN_FILE).toBe('/run/secrets/relay_computer_token');
+    expect(relayAdds.secrets).toEqual(['relay_computer_token']);
+    expect(Object.keys(relayAdds).sort()).toEqual(['depends_on', 'environment', 'secrets']);
+    expect(relayAdds.depends_on).toEqual(['computer']);
+    // As the server reads it at startup: no problem, the computer taken.
+    expect(readConfig(env)).toMatchObject({ config: { computer: { host: 'computer', port: 3211 } }, problems: [] });
+    // Never the token itself in an environment of the server's, which agents' commands inherit.
+    expect(JSON.stringify(relayAdds)).not.toContain('RELAY_COMPUTER_TOKEN}');
+  });
+
+  it('gives both the token from your .env as a secret, the desktop at the file its cua-spacesd reads', () => {
+    expect(file.secrets).toEqual({ relay_computer_token: { environment: 'RELAY_COMPUTER_TOKEN' } });
+    expect(computer.secrets).toEqual([{ source: 'relay_computer_token', target: '/etc/cua/env-token' }]);
+  });
+
+  it("runs Cua's own Linux desktop, pinned by its digest, with no port published and no privilege", () => {
+    const image = interpolate(String(computer.image));
+    expect(image).toMatch(/^ghcr\.io\/trycua\/linux:24\.04@sha256:[0-9a-f]{64}$/);
+    expect(interpolate(String(computer.image), { RELAY_COMPUTER_IMAGE: 'registry.internal/cua/linux:24.04' })).toBe(
+      'registry.internal/cua/linux:24.04',
+    );
+    expect(computer.ports).toBeUndefined();
+    expect(computer.privileged).toBeUndefined();
+    expect(computer.cap_add).toBeUndefined();
+    expect(computer.volumes).toBeUndefined();
+    expect(computer.devices).toBeUndefined();
+    expect(computer.security_opt).toEqual(['no-new-privileges=true']);
+    expect(computer.shm_size).toBe('2gb');
+    expect(computer.restart).toBe('unless-stopped');
+    expect(read('compose.computer.yaml')).not.toMatch(/docker\.sock/);
   });
 });
 
@@ -782,10 +894,12 @@ describe("scripts/docker-check.ts's offline check", () => {
     networks: Record<string, { internal?: boolean } | null>;
   };
 
-  it('runs Harness Relay on a network that reaches nothing else, with no port of its own', () => {
+  it('runs Harness Relay on a network that reaches nothing else, with no port of its own, and the computer beside it there', () => {
     expect(yaml).toContain('    ports: !reset []');
     expect(file.services.relay!.networks).toEqual(['offline']);
     expect(file.networks.offline).toEqual({ internal: true });
+    // compose.computer.yaml's desktop, which the check adds too, on that network alone.
+    expect(file.services.computer).toEqual({ networks: ['offline'] });
     // Its lead member's own work, which its CLI's default model (its maker's) would do, is off.
     expect(file.services.relay!.environment).toEqual({ RELAY_SUGGESTIONS: 'off', RELAY_LONG_TERM_MEMORY: 'off', RELAY_CHAT_TITLES: 'off' });
   });
@@ -869,6 +983,12 @@ describe('the Docker workflow', () => {
       '.github/workflows/docker-publish.yml',
       // What the image for a machine without internet is made of, and its check's model.
       'scripts/docker-clis.ts',
+      'scripts/docker-offline.ts',
+      'compose.computer.yaml',
+      'src/server/voice.ts',
+      'src/server/diarization.ts',
+      'src/server/portableInstall.ts',
+      'src/server/computer/**',
       'scripts/cli-check/model.ts',
       'src/server/cliInstall.ts',
       'src/shared/cliVersions.ts',
@@ -896,9 +1016,9 @@ describe('the Docker workflow', () => {
     const step = (name: string) => job.steps.find((s) => s.name === name)!;
     const build = step('Build the image');
     expect(build.env?.OFFLINE).toBe('${{ matrix.offline }}');
-    // The base built as docker-publish.yml builds it, then the last stage on it, as people do.
-    expect(build.run).toContain('node scripts/docker-publish.ts build --load harness-relay:published');
-    expect(build.run).toContain('export RELAY_BASE=harness-relay:published RELAY_CLIS=all');
+    // The offline image built as docker-publish.yml builds it, then the last stage on it, as people do.
+    expect(build.run).toContain('node scripts/docker-publish.ts build --flavor offline --load harness-relay:published-offline');
+    expect(build.run).toContain('export RELAY_BASE=harness-relay:published-offline RELAY_CLIS=all');
     expect(build.run!.indexOf('export RELAY_BASE')).toBeLessThan(build.run!.indexOf('docker compose --progress plain build'));
     expect(step('Check the image').env?.OFFLINE).toBe("${{ matrix.offline && '--offline' || '' }}");
     expect(workflow).toContain('node scripts/docker-check.ts --no-build $OFFLINE');
@@ -918,14 +1038,22 @@ describe('the Docker workflow', () => {
     const job = jobs.publish!;
     expect(job.services?.registry?.image).toBe('registry:3');
     expect(job.env?.DOCKER_IMAGE).toBe('localhost:5000/harness-relay');
+    // Each image, under the tags the Docker Hub workflow gives it (publishPlan()), the newest's last.
+    expect((job.strategy.matrix as unknown as { include: { flavor: string; tags: string }[] }).include).toEqual(
+      (['standard', 'offline'] as const).map((flavor) => {
+        const plan = publishPlan('localhost:5000/harness-relay', '2026-12-11', { draft: false, prerelease: false }, '2026-12-11', flavor);
+        return { flavor, tags: plan.ok ? plan.tags.map((t) => t.split(':').at(-1)).join(' ') : '' };
+      }),
+    );
+    expect(job.env?.FLAVOR).toBe('${{ matrix.flavor }}');
     const runs = job.steps.map((s) => s.run ?? '').filter(Boolean);
     const order = [
-      'node scripts/docker-publish.ts build --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --load harness-relay:publish-check',
-      'node scripts/docker-publish.ts smoke harness-relay:publish-check',
+      'node scripts/docker-publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --load harness-relay:publish-check',
+      'node scripts/docker-publish.ts smoke harness-relay:publish-check --flavor "$FLAVOR"',
       '--push --digest-file "$RUNNER_TEMP/digests/linux-amd64"',
-      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION $DOCKER_IMAGE:latest" "$RUNNER_TEMP"/digests/*',
+      'node scripts/docker-publish.ts merge --version "$VERSION" --tags "$tags" "$RUNNER_TEMP"/digests/*',
       'docker image rm harness-relay:publish-check',
-      'node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:latest"',
+      'node scripts/docker-publish.ts smoke "$DOCKER_IMAGE:${TAGS##* }" --flavor "$FLAVOR"',
     ].map((text) => runs.findIndex((r) => r.includes(text)));
     expect(
       order.every((at) => at > -1),

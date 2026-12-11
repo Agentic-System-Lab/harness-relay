@@ -587,7 +587,9 @@ Microsoft 365 在國家雲時，用 `RELAY_MICROSOFT_LOGIN_URL` 與 `RELAY_MICRO
 
 **agent 的工具。** 拿到電腦的成員會有 `computer_screenshot`（讀取：在任何權限下都會執行，截圖會存在回覆能顯示的地方），以及 `computer_click`、`computer_type`、`computer_key`、`computer_scroll`、`computer_drag`、`computer_open`（開啟 App）、`computer_shell`（在那台電腦裡執行指令，不是你的電腦）、`computer_upload`（把工作目錄的檔案複製到電腦）與 `computer_download`（把電腦的檔案複製到工作目錄；唯讀對話不行）；這些會改變東西，在完全存取以下會和其他動作一樣用卡片問你（每個工具都可以設為**本對話都允許**）。座標是最新一張截圖的像素。複製檔案絕不會碰到 agent 被擋住的東西：`.git`、Harness Relay 的資料夾（工作目錄包含它時也一樣）、所有 agent 都被擋住的資料夾（瀏覽器的設定檔、Cua 的家目錄）以及 Harness Relay 的資料庫檔案。你接手時所有呼叫都會被拒絕；你交還之後，agent 必須先重新截圖才能操作。需要你本人的步驟（登入、密碼、CAPTCHA），成員會呼叫 `computer_hand_over`：卡片說明原因，按**接手電腦**會打開面板並把電腦交給你，交還時（可以留話）agent 只會知道你交還了和你的留言，不會知道你做了什麼。如果它開口時電腦已經在你手上，交接結束後電腦仍然是你的。一台電腦一次只有一個交接：這段期間其他 agent（例如同資料夾另一個對話的）提出的交接會被拒絕。沒有人在看的執行中不能使用。
 
-**需要什麼。** 虛擬化：沒有虛擬化的電腦，或沒有開啟巢狀虛擬化的虛擬機（例如 Apple silicon 上 Parallels 裡的 Windows 11 on Arm），都無法啟動 Cua 的虛擬機，面板與設定會用 Cua 的說法告訴你。Cua 的 macOS 與 Windows 桌面還沒有提供，Cua 自己的雲端也已在 2026 年結束：電腦都在這台電腦上執行。
+**需要什麼。** 虛擬化：沒有虛擬化的電腦，或沒有開啟巢狀虛擬化的虛擬機（例如 Apple silicon 上 Parallels 裡的 Windows 11 on Arm），都無法啟動 Cua 的虛擬機，面板與設定會用 Cua 的說法告訴你。Cua 的 macOS 與 Windows 桌面還沒有提供，Cua 自己的雲端也已在 2026 年結束：電腦都在這台電腦上執行，或在 Harness Relay 的容器旁邊。
+
+**Harness Relay 旁邊的電腦。** Harness Relay 在 Docker 裡執行時，容器裡沒有 Docker，電腦可以改成它旁邊的容器裡的一台 Cua 桌面，跟它一起由 Docker Compose 啟動（[用 Docker 執行 → 電腦工具](docker.zh-TW.md#電腦工具)；`RELAY_COMPUTER`、`RELAY_COMPUTER_TOKEN_FILE`）。不管工作目錄是哪裡，所有對話共用這一台；Harness Relay 只連到它，絕不建立、暫停或刪除它。這時設定頁的電腦（Cua）那一列會寫出它，以**檢查連線**取代桌面映像檔和電腦清單；面板的按鈕是**連線**和**中斷連線**，不是開機和關機，也沒有 Cua 檢視器。仍然需要 Cua 的程式，從同一列安裝（Docker 離線映像檔已附帶）。
 
 ### 實驗室
 
@@ -1195,6 +1197,8 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 使用本機模式時，按 **下載並安裝** 後就可以繼續使用：安裝會在背景進行（🎙 上會有一個小點），**設定 → 進階 → 語音輸入** 會顯示每個步驟、下載進度與安裝紀錄，也可以 **取消安裝**。每個檔案在使用前都會先比對它應有的內容（SHA-256）。連不到 Hugging Face 或 GitHub 時，可以用 `RELAY_VOICE_MODEL_BASE_URL` 與 `RELAY_VOICE_ENGINE_BASE_URL` 改從鏡像站或你自己的伺服器下載（檔案一樣會檢查）；`RELAY_VOICE_DIR` 則能把檔案放在資料資料夾以外的地方，例如容量較大的硬碟。
 
 在 **設定 → 進階 → 語音輸入** 也可以從頭安裝本機引擎、下載與切換模型（**下載並使用**、**使用**、**移除**）、選擇辨識語言（跟隨介面語言、自動偵測、中文（繁體）或 English）、指定自己的 `whisper-server`，或按 **移除語音輸入** 刪除下載的檔案。本機引擎在第一次說話時啟動，閒置 10 分鐘後停止，釋放模型佔用的記憶體。
+
+**隨安裝附帶的檔案。** [Docker 離線映像檔](docker.zh-TW.md#docker-hub-上的映像檔)附帶引擎、三個模型和語者分離（`RELAY_VOICE_PROVIDED`）：**設定 → 進階 → 語音輸入**把它們顯示為已附帶，可以選模型和語言，但沒有要下載、移除或解除安裝的東西；語音輸入和會議筆記在沒有網際網路時也能用。
 
 ### 會議筆記
 

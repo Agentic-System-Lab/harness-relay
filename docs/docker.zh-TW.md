@@ -2,7 +2,7 @@
 
 # 用 Docker 執行
 
-把 Harness Relay 的伺服器和建置好的介面放進容器，用 Docker Compose 在你自己的電腦或你的雲端機器上啟動。agent、你的專案和各 CLI 的登入都留在那台機器上，存在 Docker volume 和你選的資料夾裡。這不是[桌面 app](user-guide.zh-TW.md#桌面-app)：沒有視窗、系統匣選單，也不會自己更新；跟 `npm start` 一樣在瀏覽器裡打開對話，要更新就再建置一次映像檔，或從 [Docker Hub](#docker-hub-上的映像檔) 拿新版的映像檔。其他差異見[有哪些不同](#有哪些不同)。
+把 Harness Relay 的伺服器和建置好的介面放進容器，用 Docker Compose 在你自己的電腦或你的雲端機器上啟動。agent、你的專案和各 CLI 的登入都留在那台機器上，存在 Docker volume 和你選的資料夾裡。這不是[桌面 app](user-guide.zh-TW.md#桌面-app)：沒有視窗、系統匣選單，也不會自己更新；跟 `npm start` 一樣在瀏覽器裡打開對話，要更新就再建置一次映像檔，或從 [Docker Hub](#docker-hub-上的映像檔) 拿新版的映像檔；每個正式版在那裡也有一個離線映像檔，附有語音輸入的檔案和 Cua。其他差異見[有哪些不同](#有哪些不同)。
 
 ```mermaid
 flowchart LR
@@ -12,6 +12,7 @@ flowchart LR
   R --- D[("data volume<br/>/data")]
   R --- H[("home volume<br/>/home/node")]
   R --- W["你的資料夾<br/>/workspace"]
+  R -. "電腦工具<br/>（compose.computer.yaml）" .-> C["Cua 桌面<br/>（容器）"]
 ```
 
 ## 目錄
@@ -24,6 +25,7 @@ flowchart LR
 - [設定](#設定)
 - [從另一台電腦連線](#從另一台電腦連線)
 - [在雲端機器上](#在雲端機器上)
+- [電腦工具](#電腦工具)
 - [沒有網際網路的機器](#沒有網際網路的機器)
 - [容器裡的沙箱](#容器裡的沙箱)
 - [安全性](#安全性)
@@ -35,7 +37,7 @@ flowchart LR
 
 - **Docker Engine 與 Compose v2**（`docker compose`），在 Linux 上，x86_64 或 arm64：[Docker workflow](../.github/workflows/docker.yml) 在這兩種處理器上都會檢查映像檔。macOS 的 Docker Desktop 也能跑（試過 arm64）；Windows 的 Docker Desktop 沒有試過。
 - **Git**，用來取得這個 repository：映像檔在你的機器上從它建置，或建置在 [Docker Hub 的映像檔](#docker-hub-上的映像檔)上（`compose.yaml` 和 `Dockerfile` 在根目錄）。
-- **約 3 GB 的磁碟空間**給映像檔（Debian 完整版的 Node.js 24 映像檔，附有 Git、Python 和編譯器，給 agent 的指令用），另外還要留空間給你安裝的 CLI 和你的專案。
+- **約 3 GB 的磁碟空間**給映像檔（Debian 完整版的 Node.js 24 映像檔，附有 Git、Python 和編譯器，給 agent 的指令用），另外還要留空間給你安裝的 CLI 和你的專案。[離線映像檔](#docker-hub-上的映像檔)再多約 2.9 GB，[電腦](#電腦工具)的桌面約 3.3 GB。
 
 ## 啟動
 
@@ -78,12 +80,19 @@ docker compose exec relay npm run --silent login
 
 ## Docker Hub 上的映像檔
 
-每個正式版都會把它的映像檔放上 Docker Hub，名稱是 [`agenticsystemlab/harness-relay`](https://hub.docker.com/r/agenticsystemlab/harness-relay)，有 x86_64 和 arm64 兩種（`linux/amd64`、`linux/arm64`）。它就是 `docker compose` 從 repository 建置的映像檔（`Dockerfile` 的 `relay` 階段），沒有 agent CLI，使用者 `node` 用 Node.js 自己的 id（1000:1000）。Release workflow 在每種處理器上各自建置、在那裡檢查它能啟動，再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。
+每個正式版都會把兩個映像檔放上 Docker Hub 的 [`agenticsystemlab/harness-relay`](https://hub.docker.com/r/agenticsystemlab/harness-relay)，各有 x86_64 和 arm64 兩種（`linux/amd64`、`linux/arm64`）：
+
+- **映像檔**：就是 `docker compose` 從 repository 建置的映像檔（`Dockerfile` 的 `relay` 階段），沒有 agent CLI，使用者 `node` 用 Node.js 自己的 id（1000:1000）。
+- **離線映像檔**：同一個映像檔，再加上沒有網際網路的機器沒辦法從設定頁下載的東西（`offline` 階段，多約 2.9 GB）：[語音輸入](user-guide.zh-TW.md#語音輸入)的引擎、它的三個模型和語者分離，以及[電腦工具](#電腦工具)用的 Cua 程式。它們跟從設定頁安裝時一樣安裝，在每種處理器上檢查過，在映像檔裡是唯讀的：設定頁把它們顯示為已附帶，不會提供下載或移除。給[沒有網際網路的機器](#沒有網際網路的機器)用，或任何你希望一開始就準備好它們的地方。
+
+Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。
 
 | Tag | 是什麼 |
 | --- | --- |
-| `2026-12-11`、`2026-12-11.1`、… | 那個正式版，以它的版本命名 |
-| `latest` | 最新的正式版 |
+| `2026-12-11`、`2026-12-11.1`、… | 那個正式版的映像檔，以它的版本命名 |
+| `latest` | 最新正式版的映像檔 |
+| `2026-12-11-offline`、`2026-12-11.1-offline`、… | 那個正式版的離線映像檔 |
+| `offline` | 最新正式版的離線映像檔 |
 
 **建置在它上面**（建議）：在同一個正式版的 repository 裡（`latest-release` 是最新的），把這行寫進 `.env`：
 
@@ -91,7 +100,7 @@ docker compose exec relay npm run --silent login
 RELAY_BASE=agenticsystemlab/harness-relay:latest
 ```
 
-之後 `docker compose up -d --build` 會拉下它，只在它上面建置 `Dockerfile` 的最後一個階段：你的 id（`RELAY_UID`、`RELAY_GID`）、你的 Debian 套件（`RELAY_APT_PACKAGES`），以及給沒有網際網路的機器用的 agent CLI（`RELAY_CLIS`）。這些都沒設時，什麼也不改。較新的 `latest` 要用 `docker compose build --pull` 拿（[更新](#更新備份移除)）；改寫成版本（`agenticsystemlab/harness-relay:2026-12-11`）的話，在你改掉之前都不會變。
+寫成 `agenticsystemlab/harness-relay:offline` 就建置在離線映像檔上。之後 `docker compose up -d --build` 會拉下它，只在它上面建置 `Dockerfile` 的最後一個階段：你的 id（`RELAY_UID`、`RELAY_GID`）、你的 Debian 套件（`RELAY_APT_PACKAGES`），以及給沒有網際網路的機器用的 agent CLI（`RELAY_CLIS`）。這些都沒設時，什麼也不改。較新的 `latest` 要用 `docker compose build --pull` 拿（[更新](#更新備份移除)）；改寫成版本（`agenticsystemlab/harness-relay:2026-12-11`）的話，在你改掉之前都不會變。只用 repository 的話，`RELAY_BASE=offline` 會自己建置離線映像檔的階段，並下載它的檔案。
 
 **或直接執行它**，什麼都不建置，只要 `compose.yaml`（在 Ubuntu 23.10 以後，再加上 `docker/harness-relay.apparmor`：[容器裡的沙箱](#容器裡的沙箱)），把這行寫進 `.env`：
 
@@ -140,13 +149,15 @@ services:
 | --- | --- | --- |
 | `RELAY_PORT` | `8787` | 連接埠，在那台機器的 `127.0.0.1` 上，也在容器裡 |
 | `RELAY_WORKSPACE` | `./workspace` | 掛載到 `/workspace` 的機器上的資料夾 |
-| `RELAY_BASE` | `relay` | 建置所根據的映像檔（*建置*）：Docker Hub 的 `agenticsystemlab/harness-relay:<版本>` 或 `:latest`，而不是從 repository 建置（`relay`，`Dockerfile` 自己的階段）（[Docker Hub 上的映像檔](#docker-hub-上的映像檔)） |
+| `RELAY_BASE` | `relay` | 建置所根據的映像檔（*建置*）：Docker Hub 的 `agenticsystemlab/harness-relay:<版本>` 或 `:latest`（離線映像檔是 `:<版本>-offline` 或 `:offline`），而不是從 repository 建置（`relay`，`Dockerfile` 自己的階段；離線映像檔的是 `offline`）（[Docker Hub 上的映像檔](#docker-hub-上的映像檔)） |
 | `RELAY_UID`、`RELAY_GID` | `1000` | 容器執行時使用者的 id（*建置*） |
 | `RELAY_ALLOWED_HOSTS` | | 伺服器另外接受的名稱，以逗號分隔：tailnet 名稱，或你的 HTTPS 反向代理的名稱（[從另一台電腦連線](#從另一台電腦連線)） |
 | `RELAY_APPARMOR` | `unconfined` | 容器的 AppArmor 設定檔：在 Ubuntu 23.10 以後，載入之後設為 `harness-relay`（[容器裡的沙箱](#容器裡的沙箱)） |
 | `RELAY_APT_PACKAGES` | | 要加進映像檔的 Debian 套件，以空白分隔（*建置*）：`chromium` 給[瀏覽器工具](user-guide.zh-TW.md#常用-app)用，設定頁沒辦法在容器裡安裝它；或你專案的指令需要的東西 |
 | `RELAY_CLIS` | | 映像檔附帶的 agent CLI，給沒有網際網路的機器用（*建置*）：`all`，或 `claude codex copilot opencode goose cline openhands pi` 中的幾個（[沒有網際網路的機器](#沒有網際網路的機器)） |
 | `RELAY_IMAGE` | `harness-relay:local` | 映像檔的名稱，或它在你的 registry 裡的名稱；寫 Docker Hub 的名稱就直接執行它（[Docker Hub 上的映像檔](#docker-hub-上的映像檔)） |
+| `RELAY_COMPUTER_TOKEN` | | 用 `compose.computer.yaml` 時：Harness Relay 交給旁邊那台電腦的權杖（這時必填；用一個很長的隨機值）（[電腦工具](#電腦工具)） |
+| `RELAY_COMPUTER_IMAGE` | Cua 的 `ghcr.io/trycua/linux:24.04`，以它的 digest 固定 | 用 `compose.computer.yaml` 時：電腦的桌面映像檔，例如它在你的 registry 裡的副本（[電腦工具](#電腦工具)） |
 
 伺服器的其他變數（[環境變數](user-guide.zh-TW.md#環境變數)、[開發者指南的清單](developer-guide.zh-TW.md#環境變數)）寫在 `compose.override.yaml` 的 `environment:` 底下：
 
@@ -185,9 +196,35 @@ services:
 - **在你機器上執行 Compose 檔的工具**（自架平台，例如 Coolify、Compose 模式的 Dokploy，或 Portainer 的 stack）只要保留它的 `security_opt`、`devices` 和 volume，就能執行 `compose.yaml`；會拿掉這些的工具，沙箱就缺少需要的東西。這些工具都沒有試過。
 - **替你執行容器的平台**（Cloud Run、AWS Fargate、Azure Container Apps、Railway、Render 之類）通常不讓容器關掉 seccomp 和 AppArmor，也拿不到 `/dev/net/tun`，有些還沒有持久的磁碟：在那裡沙箱無法運作，只剩完全存取能用，容器是唯一的邊界。Harness Relay 沒有在其中任何一個試過，也不是為它們設計的：請用虛擬機器。
 
+## 電腦工具
+
+[電腦](user-guide.zh-TW.md#對話的電腦cua)是 agent 和你一起使用的 Linux 桌面。在容器外，Harness Relay 用機器自己的 Docker 替每個工作目錄建立一台，而容器裡沒有 Docker（[有哪些不同](#有哪些不同)）。所以在 Docker 裡改由 Compose 在它旁邊執行一台桌面，所有對話共用：`compose.computer.yaml` 會加上它，用的是 Cua 自己的 Linux 桌面映像檔（`ghcr.io/trycua/linux:24.04`，以它的 digest 固定；下載約 1.4 GB），不 publish 任何連接埠。Harness Relay 在 Compose 的網路上連到它（`RELAY_COMPUTER=direct:computer:3211`），用一個你建立的權杖，兩邊都以 Compose secret 拿到它。
+
+1. 建立權杖，只要一次，寫進 `.env`：
+
+   ```bash
+   echo "RELAY_COMPUTER_TOKEN=$(openssl rand -hex 32)" >> .env
+   ```
+
+2. 用兩個檔案啟動兩者（或在 `.env` 裡寫 `COMPOSE_FILE=compose.yaml:compose.computer.yaml`，這樣單純的 `docker compose` 就會用兩個檔案）：
+
+   ```bash
+   docker compose -f compose.yaml -f compose.computer.yaml up -d
+   ```
+
+3. Harness Relay 仍需要 Cua 的程式來操作桌面：在**設定 → App 連線 → 開發與瀏覽 → 電腦（Cua）**安裝它（離線映像檔已附帶），並在那裡選擇可以使用電腦的成員。
+
+之後設定頁的電腦（Cua）那一列會寫著 **Harness Relay 旁邊的電腦**和它的位址，沒有要下載的桌面映像檔，也沒有每個資料夾各一台的電腦，**檢查連線**會告訴你它有沒有回應。在對話的電腦面板裡，按鈕是**連線**和**中斷連線**，不是開機和關機：Harness Relay 只連到它，絕不建立、暫停或刪除它；它跟著 Harness Relay 由 Compose 啟動和停止。和每個資料夾各一台的電腦不同的地方：
+
+- **所有對話共用它**，不管工作目錄是哪裡：它的檔案、裝在上面的程式、在上面登入的帳號，以及由誰操作（你在一個對話裡接手，所有對話的 agent 都會等）。
+- **沒有 Cua 檢視器**：對話的面板顯示它，也接收你的點擊和按鍵；Cua 自己的檢視器不能開啟它。
+- **它的檔案**存在它的容器裡：新的容器（`docker compose -f compose.yaml -f compose.computer.yaml up -d --force-recreate computer`，或較新的映像檔）是空的。想留的東西，先請成員複製到工作目錄（`computer_download`）。
+- **它的網路**：機器上的容器連得到的地方它都連得到，包括網際網路，給它的 Firefox 用。在 Compose 的網路上，它也連得到 Harness Relay 的連接埠，那個網路上的任何東西都一樣；伺服器仍只回應用它自己的名稱連來、已登入的瀏覽器。
+- **它的權杖**：Harness Relay 從檔案（`RELAY_COMPUTER_TOKEN_FILE`，也就是 `/run/secrets/relay_computer_token` 這個 secret）讀出權杖，只交給 Cua 的程式，絕不放進 agent 指令會繼承的環境變數；權限低於完全存取時，沙箱不讓 agent 讀這個檔案。有完全存取的 agent 讀得到它，並能用它操作電腦，就跟它本來就能透過電腦工具操作一樣。
+
 ## 沒有網際網路的機器
 
-機器連不到網際網路，但在它的網路裡連得到你的模型伺服器（vLLM、Ollama、LM Studio、llama.cpp，或任何提供 OpenAI 相容 API 的伺服器）和 Docker registry 時：在連得到網際網路的機器上建置附帶 agent CLI 的映像檔，推到 registry，再到那台機器上拉下來。執行之後就不再下載任何東西。
+機器連不到網際網路，但在它的網路裡連得到你的模型伺服器（vLLM、Ollama、LM Studio、llama.cpp，或任何提供 OpenAI 相容 API 的伺服器）和 Docker registry 時：在連得到網際網路的機器上，以[離線映像檔](#docker-hub-上的映像檔)（語音輸入的檔案和 Cua）為基礎、加上 agent CLI 建置映像檔，推到 registry，再到那台機器上拉下來。執行之後就不再下載任何東西。
 
 **在那裡能用的**：在你自己的模型伺服器上、不需要原廠任何服務的 CLI（[模型連線](user-guide.zh-TW.md#模型連線)）。
 
@@ -205,7 +242,7 @@ vLLM、Ollama、LM Studio 和 llama.cpp 三種都提供。只提供 Chat Complet
 **1. 在連得到網際網路的機器上**（處理器要和沒有網際網路的那台一樣，x86_64 或 arm64），在這個 repository 你要用的那個正式版上（`latest-release`，或 `git checkout 2026-12-11`），把這些寫進 `.env`：
 
 ```bash
-RELAY_BASE=agenticsystemlab/harness-relay:2026-12-11
+RELAY_BASE=agenticsystemlab/harness-relay:2026-12-11-offline
 RELAY_CLIS=all
 RELAY_IMAGE=registry.example.internal/harness-relay:2026-12-11
 RELAY_UID=1000
@@ -219,13 +256,27 @@ docker compose build
 docker compose push
 ```
 
-- `RELAY_BASE`：那個正式版的 [Docker Hub 映像檔](#docker-hub-上的映像檔)。建置只在它上面加上 CLI 和你的 id，其他什麼都不建置。拿掉這行，就改成從 repository 建置整個映像檔。
+- `RELAY_BASE`：那個正式版的 [Docker Hub 離線映像檔](#docker-hub-上的映像檔)，附有語音輸入的引擎、模型和語者分離，以及 Cua。建置只在它上面加上 CLI 和你的 id，其他什麼都不建置。`agenticsystemlab/harness-relay:2026-12-11` 是沒有它們的同一個映像檔，小約 2.9 GB；寫 `offline` 則改成從 repository 建置離線映像檔。
 - `RELAY_CLIS`：`all`，或 `claude codex copilot opencode goose cline openhands pi` 中的幾個，以空白或逗號分隔；`all` 讓映像檔多出約 2.7 GB（其中 0.8 GB 是附帶自己的 Python 的 OpenHands）。每個都跟從設定頁安裝時一樣，由基底映像檔自己的 Harness Relay 安裝那個正式版檢查過的版本，放在 `/opt/relay-clis`，在 `PATH` 上。它們對容器的使用者是唯讀的，不會自己更新：較新的版本跟著下一個映像檔來。Grok、Cursor、Antigravity 和 Muse Code 不能放進去（建置會停下並說明原因）。
 - `RELAY_UID`、`RELAY_GID`：*沒有*網際網路那台機器上、擁有 workspace 的使用者的 id（在那裡執行 `id -u`、`id -g`），因為映像檔是用它們建置的（[啟動](#啟動)）。
 - `RELAY_IMAGE`：映像檔在你的 registry 裡的名稱，每次建置用一個新的 tag，沒有網際網路的機器才能改回前一個。
 - 沒有 registry 時：`docker save registry.example.internal/harness-relay:2026-12-11 | gzip > relay.tar.gz`，把檔案帶過去，在那裡執行 `docker load -i relay.tar.gz`。
 
-**2. 在沒有網際網路的機器上**，放一份這個 repository（需要的是 `compose.yaml` 和 `docker/`）和同一個 `.env`：
+要用[電腦工具](#電腦工具)的話，也把 Cua 的桌面映像檔帶過去（同一種處理器），用你 registry 裡的名稱，並把它和電腦的權杖寫進 `.env`（兩台機器都要）：
+
+```bash
+docker pull ghcr.io/trycua/linux:24.04@sha256:b5f4912eb32839b2bd86bb37dc8c601e06b6dac0e11888ce7882dae0cec18eed
+docker tag ghcr.io/trycua/linux:24.04@sha256:b5f4912eb32839b2bd86bb37dc8c601e06b6dac0e11888ce7882dae0cec18eed registry.example.internal/cua-linux:24.04
+docker push registry.example.internal/cua-linux:24.04
+```
+
+```bash
+COMPOSE_FILE=compose.yaml:compose.computer.yaml
+RELAY_COMPUTER_IMAGE=registry.example.internal/cua-linux:24.04
+RELAY_COMPUTER_TOKEN=…   # openssl rand -hex 32
+```
+
+**2. 在沒有網際網路的機器上**，放一份這個 repository（需要的是 `compose.yaml`、`compose.computer.yaml` 和 `docker/`）和同一個 `.env`：
 
 ```bash
 mkdir -p workspace
@@ -251,9 +302,9 @@ docker compose logs relay
 2. 每位成員的模型，或每個 CLI 卡片上的預設模型，從模型選單的**你自己的端點**選。Claude Code、Codex 和 Copilot 用這些模型不需要登入，但它們的卡片仍會顯示尚未登入，所以[自動組隊](user-guide.zh-TW.md#自動組隊)不會用它們，只用開源 agent：請在你自己設定的團隊或範本裡把它們指派給成員。
 3. **首席成員**（**設定 → 成員 → 首席成員**）：加入模型伺服器之後，Harness Relay 會選第一位能執行首席成員工作（都是唯讀）的就緒成員：Goose，用你伺服器的第一個模型（OpenCode 在 Linux 上只能用完全存取，Claude Code、Codex 和 Copilot 則算尚未登入）。想換的話，可以在那裡改成其他開源 agent 或你的其他模型。
 
-**沒有網際網路時不能用的**：需要連到網際網路上某個服務的功能。分享（GitHub gist）、常用 App（郵件、行事曆、Drive、Slack、GitHub）、發布應用程式、瀏覽器工具開你網路以外的網站、agent 自己的網路搜尋、從設定頁安裝或更新 CLI、語音輸入的本機引擎和模型（要下載；用模型連線接你自己伺服器上的語音模型可以），以及 npm 專案的[應用程式預覽](user-guide.zh-TW.md#預覽應用程式)（要下載套件）。
+**沒有網際網路時不能用的**：需要連到網際網路上某個服務的功能。分享（GitHub gist）、常用 App（郵件、行事曆、Drive、Slack、GitHub）、發布應用程式、瀏覽器工具開你網路以外的網站、agent 自己的網路搜尋、從設定頁安裝或更新 CLI，以及 npm 專案的[應用程式預覽](user-guide.zh-TW.md#預覽應用程式)（要下載套件）。在沒有語音輸入檔案的映像檔上，還有語音輸入的本機引擎和模型（要下載；用模型連線接你自己伺服器上的語音模型可以）。用離線映像檔的話，語音輸入和會議筆記（含語者分離）都能直接用，電腦工具也能搭配旁邊的桌面使用。
 
-**更新**：在連得到網際網路的機器上，在新正式版的 repository 裡，把它的版本寫進 `RELAY_BASE` 和 `RELAY_IMAGE`，建置並推上去；在沒有網際網路的機器上把新的 `RELAY_IMAGE` 寫進去，再執行一次 `docker compose pull` 和 `docker compose up -d --no-build`。volume 和你的 workspace 都會留著。
+**更新**：在連得到網際網路的機器上，在新正式版的 repository 裡，把它的版本寫進 `RELAY_BASE` 和 `RELAY_IMAGE`，建置並推上去（`compose.computer.yaml` 改用較新的桌面映像檔時，也把它再帶過去一次）；在沒有網際網路的機器上把新的 `RELAY_IMAGE` 寫進去，再執行一次 `docker compose pull` 和 `docker compose up -d --no-build`。volume 和你的 workspace 都會留著。
 
 ## 容器裡的沙箱
 
@@ -296,13 +347,14 @@ services:
 - **容器設定的代價**：seccomp 和 AppArmor 設為 unconfined 後，容器裡的程式可以呼叫所有系統呼叫、建立 user namespace；這是 bubblewrap 需要的，但也讓 agent 的指令能碰到比 Docker 預設更多的 kernel 功能。容器不會拿到 Docker 預設以外的 capability，沒有 `privileged`，也沒有 Docker socket（agent 拿到它就等於拿到整台機器）。請在專門用來做這件事的機器上執行，不要用存著別人資料的機器。
 - **完全存取**：有完全存取的 agent 能做容器使用者能做的任何事：讀寫你的 workspace、home volume 裡各 CLI 的登入、data volume 裡的資料庫和 `secrets.key`（因此也包括你存的 API key），以及連上網路。權限低於完全存取時，沙箱不讓 agent 碰資料資料夾和資料庫（[agent 不能讀寫的地方](sandboxing.zh-TW.md#agent-不能讀寫的地方)）。
 - **你的資料**：data volume 裡有資料庫和替它的密鑰加密的金鑰；home volume 裡有各 CLI 的登入。任何能在那台機器上使用 Docker 的人（`docker` 群組等同 root）都讀得到兩者。
+- **旁邊的電腦**（[電腦工具](#電腦工具)）：它自己的容器，用 Docker 的預設選項加上 `no-new-privileges`，不 publish 連接埠，沒有 Docker socket；Harness Relay 只用它的權杖連到它，而權杖是一個檔案，權限低於完全存取時沙箱不讓 agent 讀。
 
 ## 有哪些不同
 
 - **沒有桌面 app**：沒有視窗、系統匣選單、登入時開啟、保持喚醒、**分享到手機（Tailscale）…**或自動更新；要[更新](#更新備份移除)就再建置一次，或拉下較新的映像檔。設定頁的版本卡片顯示 `source`，沒有 commit（映像檔裡沒有 `.git`）。
 - **沒有選資料夾的對話框**：在新對話裡輸入工作目錄的路徑。
 - **沒有系統管理員權限**：設定頁沒辦法在容器裡安裝系統套件。沙箱需要的東西映像檔裡已經有了；瀏覽器工具要用 `RELAY_APT_PACKAGES=chromium` 建置。
-- **容器裡沒有 Docker**：需要 Docker 引擎的功能在容器裡不能用，而且刻意不把 Docker socket 給它：npm 專案、`Dockerfile` 和 Compose 檔的[應用程式預覽](user-guide.zh-TW.md#預覽應用程式)（靜態網站的預覽可以用），以及 Linux 上的[電腦](user-guide.zh-TW.md#對話的電腦cua)。
+- **容器裡沒有 Docker**：需要 Docker 引擎的功能在容器裡不能用，而且刻意不把 Docker socket 給它：npm 專案、`Dockerfile` 和 Compose 檔的[應用程式預覽](user-guide.zh-TW.md#預覽應用程式)（靜態網站的預覽可以用），以及每個資料夾各一台的[電腦](user-guide.zh-TW.md#對話的電腦cua)：改用[電腦工具](#電腦工具)在它旁邊執行一台。
 - **Safari 裡的預覽**：Safari 不會在純 HTTP 的 `*.localhost` 上保留 secure cookie，而 Harness Relay 為此準備的替代做法只接受來自伺服器自己 loopback 的連線，經過 publish 的連接埠不算，所以預覽在 Safari 裡可能打不開（依程式碼判斷；沒有試過）。Chrome、Edge 和 Firefox 不受影響。
 - **Copilot 和 Antigravity** 需要用別的方式登入（[加入成員](#加入成員)）。
 
@@ -316,7 +368,7 @@ docker compose build --pull
 docker compose up -d
 ```
 
-每次發布都會把 `latest-release` 往前移。`--pull` 會拿建置所根據的最新映像檔：`RELAY_BASE` 寫的是 Docker Hub 的 `latest` 時就是它（寫的是版本的話，先換成新正式版的版本），否則是 Node.js 的。直接執行 Docker Hub 映像檔的話：`docker compose pull`，再 `docker compose up -d --no-build`。萬一 `git pull` 拒絕，`git fetch origin latest-release && git reset --hard FETCH_HEAD` 會直接採用那一版（你的 `.env` 和 `compose.override.yaml` 不在 git 裡，會留著）。volume 和你的 workspace 都會留著。正在工作的 agent 會隨舊容器停下，等新容器起來後繼續執行，跟伺服器任何一次重新啟動一樣（[架構 → 失敗的回合與停止的伺服器](architecture.zh-TW.md#失敗的回合與停止的伺服器)）。從設定頁安裝的 CLI 留在 data volume 裡：在它們的卡片上更新。
+每次發布都會把 `latest-release` 往前移。`--pull` 會拿建置所根據的最新映像檔：`RELAY_BASE` 寫的是 Docker Hub 的 `latest` 時就是它（寫的是版本的話，先換成新正式版的版本），否則是 Node.js 的。直接執行 Docker Hub 映像檔的話：`docker compose pull`，再 `docker compose up -d --no-build`。用電腦工具時，除非 `.env` 裡的 `COMPOSE_FILE` 已寫了兩個檔案，每個指令都要加上 `-f compose.yaml -f compose.computer.yaml`。萬一 `git pull` 拒絕，`git fetch origin latest-release && git reset --hard FETCH_HEAD` 會直接採用那一版（你的 `.env` 和 `compose.override.yaml` 不在 git 裡，會留著）。volume 和你的 workspace 都會留著。正在工作的 agent 會隨舊容器停下，等新容器起來後繼續執行，跟伺服器任何一次重新啟動一樣（[架構 → 失敗的回合與停止的伺服器](architecture.zh-TW.md#失敗的回合與停止的伺服器)）。從設定頁安裝的 CLI 留在 data volume 裡：在它們的卡片上更新。
 
 **備份**兩個 volume（先停下它，讓資料庫不在寫入中）：
 
@@ -329,7 +381,7 @@ docker compose start
 
 這個封存檔裡有 `secrets.key` 和它能解開的資料庫，以及各 CLI 的登入：請像那台機器一樣保密。
 
-**移除**：`docker compose down` 會停止並移除容器，保留 volume；`docker compose down -v` 連 volume 一起刪除（對話、key 和登入）。兩種做法都會留下你的 workspace 資料夾。`docker image rm harness-relay:local` 移除映像檔（`docker image rm agenticsystemlab/harness-relay:latest` 移除 Docker Hub 的）。
+**移除**：`docker compose down` 會停止並移除容器，保留 volume；`docker compose down -v` 連 volume 一起刪除（對話、key 和登入）。兩種做法都會留下你的 workspace 資料夾。`docker image rm harness-relay:local` 移除映像檔（`docker image rm agenticsystemlab/harness-relay:latest` 移除 Docker Hub 的，`:offline` 是它的離線映像檔）。用電腦工具時，`docker compose -f compose.yaml -f compose.computer.yaml down` 也會移除電腦的容器和裡面的一切。
 
 ## 測試過什麼
 

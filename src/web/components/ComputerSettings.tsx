@@ -171,7 +171,9 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
       )}
       {view?.cua?.outdated && <p className="small">{r.outdated(view.cua.version, view.installs)}</p>}
       <p className="small muted">
-        {[view && (!view.cua || updatable) ? r.installs(view.installs) : '', r.where].filter(Boolean).join(t.filesEdit.sentenceGap)}
+        {[view && (!view.cua || updatable) ? r.installs(view.installs) : '', view?.direct ? '' : r.where]
+          .filter(Boolean)
+          .join(t.filesEdit.sentenceGap)}
       </p>
       {view && (!view.cua || updatable) && !rollingBack && (
         <AppDependencyInstall
@@ -214,14 +216,31 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
       {view?.cua && view.image && !uninstalling && !updating && (
         <ComputerImage image={view.image} onDownload={() => void downloadImage()} onCancel={() => void cancelImage()} />
       )}
+      {view?.direct && (
+        // The computer beside Harness Relay (RELAY_COMPUTER): every chat's, which Compose starts and stops.
+        <div className="computer-list">
+          <h5>{r.direct.title}</h5>
+          <p className="small muted" dir="auto">
+            {r.direct.about(view.direct.address)}
+          </p>
+          {/* Harness Relay's connection to it, once there is one: "not connected" beside its check's "answers" would read as a fault. */}
+          {view.direct.status !== 'off' && <p className="small muted">{t.computer.direct.status[view.direct.status]}</p>}
+        </div>
+      )}
       {view?.cua && !updating && (
         <div className="computer-runtime">
           <button type="button" className="ghost small-button" disabled={checking} onClick={() => void check()}>
-            {checking ? r.checking : r.check}
+            {checking ? r.checking : view.direct ? r.direct.check : r.check}
           </button>
           {view.runtime && (
             <p className={`small ${view.runtime.ready ? 'muted' : 'error-line'}`} role="status">
-              {view.runtime.ready ? r.ready(view.runtime.detail) : r.notReady(view.runtime.detail)}
+              {view.direct
+                ? view.runtime.ready
+                  ? r.direct.ready(view.runtime.detail)
+                  : view.runtime.detail
+                : view.runtime.ready
+                  ? r.ready(view.runtime.detail)
+                  : r.notReady(view.runtime.detail)}
             </p>
           )}
         </div>
@@ -242,7 +261,7 @@ export function ComputerSettings({ access }: { access: ReactNode }) {
           {r.removeCua}
         </button>
       ) : null}
-      {view?.cua && (
+      {view?.cua && !view.direct && (
         <div className="computer-list">
           <h5>{r.computers}</h5>
           {view.computers.length ? (

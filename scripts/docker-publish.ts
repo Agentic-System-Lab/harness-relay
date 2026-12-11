@@ -1,26 +1,30 @@
 /**
- * Harness Relay's image on Docker Hub (docs/docker.md, "The image on Docker Hub"): the Dockerfile's
- * `relay` stage (no agent CLI, Node's own ids), for linux/amd64 and linux/arm64, which the Docker Hub
- * workflow (.github/workflows/docker-publish.yml) publishes once a release is out, never for a release
- * candidate: tagged with the release's version, and `latest` while that release is GitHub's newest. Each
- * platform is built on a runner of its own processor, never emulated, started and checked there, then
+ * Harness Relay's images on Docker Hub (docs/docker.md, "The image on Docker Hub"), two flavors of one
+ * repository, for linux/amd64 and linux/arm64, which the Docker Hub workflow
+ * (.github/workflows/docker-publish.yml) publishes once a release is out, never for a release candidate:
+ *   - `standard`, the Dockerfile's `relay` stage (no agent CLI, Node's own ids): tagged with the
+ *     release's version, and `latest` while that release is GitHub's newest;
+ *   - `offline`, its `offline` stage (the same, with voice input's engine, models and speaker separation,
+ *     and Cua's program): `<version>-offline`, and `offline` while that release is the newest.
+ * Each platform is built on a runner of its own processor, never emulated, started and checked there, then
  * pushed by its digest, with its provenance and SBOM; the platforms are then put together as one image
  * under the tags, and checked there. The Docker workflow (docker.yml) runs the same steps against a
- * registry on its runner, and builds with `build --load` the image the check of a machine without
- * internet builds on (scripts/docker-check.ts --offline).
+ * registry on its runner, and builds with `build --flavor offline --load` the image the check of a machine
+ * without internet builds on (scripts/docker-check.ts --offline).
  *
  * Usage (plain node: Node's own modules and erasable TypeScript):
  *   node scripts/docker-publish.ts plan <version>
- *       the release's commit and the image's tags, asked of GitHub through gh (GITHUB_REPOSITORY,
- *       GH_TOKEN), to $GITHUB_OUTPUT; refuses a release candidate, a draft, a pre-release and a version
- *       GitHub has no release of
- *   node scripts/docker-publish.ts build [--platform linux/<arch>] [--version <v>] [--commit <sha>]
- *                                        (--load <name> | --push --digest-file <file>)
- *       the `relay` stage, loaded into Docker as <name>, or pushed to DOCKER_IMAGE by its digest, which
- *       is written to <file>
- *   node scripts/docker-publish.ts smoke <image>
+ *       the release's commit and each flavor's tags (`tags`, `offline_tags`), asked of GitHub through gh
+ *       (GITHUB_REPOSITORY, GH_TOKEN), to $GITHUB_OUTPUT; refuses a release candidate, a draft, a
+ *       pre-release and a version GitHub has no release of
+ *   node scripts/docker-publish.ts build [--flavor standard|offline] [--platform linux/<arch>] [--version <v>]
+ *                                        [--commit <sha>] (--load <name> | --push --digest-file <file>)
+ *       the flavor's stage (`standard` by default), loaded into Docker as <name>, or pushed to
+ *       DOCKER_IMAGE by its digest, which is written to <file>
+ *   node scripts/docker-publish.ts smoke <image> [--flavor standard|offline]
  *       starts it as it is and checks it: healthy, a sign-in link, Node's own ids, /app read-only, no
- *       agent CLI, no NODE_ENV
+ *       agent CLI, no NODE_ENV; for `offline`, signed in, what it comes with as Harness Relay sees it
+ *       (docker-check.ts's checkOfflineImage: voice input transcribing with its files, Cua)
  *   node scripts/docker-publish.ts merge --tags "<ref> <ref>…" <digest file>…
  *       the digests (each file named for its platform, linux-amd64) put together as one image under the
  *       tags, then each tag checked to name it, with every platform and its attestations
@@ -34,15 +38,29 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { signInFrom } from './docker-check.ts';
+import { apiOf, checkOfflineImage, signIn, signInFrom } from './docker-check.ts';
 import { actionsData, parseVersion } from './release.ts';
 
 /** Docker Hub's repository the Release workflow publishes to, unless DOCKER_IMAGE names another. */
 export const DOCKER_IMAGE = 'agenticsystemlab/harness-relay';
 /** The platforms published, each built on a runner of its own processor. */
 export const PLATFORMS = ['linux/amd64', 'linux/arm64'] as const;
-/** The Dockerfile's stage that is the published image. */
-export const TARGET = 'relay';
+/**
+ * The images published, in one repository: each one's Dockerfile stage, what its tags add to the version,
+ * and the tag that follows the newest release (`latest`, `offline`).
+ */
+export const FLAVORS = {
+  standard: { target: 'relay', suffix: '', newest: 'latest' },
+  offline: { target: 'offline', suffix: '-offline', newest: 'offline' },
+} as const;
+export type Flavor = keyof typeof FLAVORS;
+
+/** A flavor by its name, as `--flavor` gives it (`standard` when not given). */
+export function flavorOf(name: string | undefined): Flavor {
+  const f = name ?? 'standard';
+  if (!Object.hasOwn(FLAVORS, f)) throw new Error(`--flavor ${f}: ${Object.keys(FLAVORS).join(' or ')}`);
+  return f as Flavor;
+}
 const SOURCE = 'https://github.com/Agentic-System-Lab/harness-relay';
 
 const SEGMENT = '[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*';
@@ -62,11 +80,18 @@ export interface ReleaseFacts {
 export type Plan = { ok: true; version: string; tags: string[]; latest: boolean } | { ok: false; error: string };
 
 /**
- * The tags a release's image gets: its version, and `latest` when it is GitHub's newest release
- * (`newest`, the latest release's tag), so that publishing an older release again never moves `latest`
- * back. Only a release that is out: never a release candidate, a draft or a pre-release.
+ * The tags a release's image of a flavor gets: its version (with the flavor's suffix, `-offline`), and
+ * `latest` (`offline`) when it is GitHub's newest release (`newest`, the latest release's tag), so that
+ * publishing an older release again never moves them back. Only a release that is out: never a release
+ * candidate, a draft or a pre-release.
  */
-export function publishPlan(image: string, version: string, release: ReleaseFacts | undefined, newest: string | undefined): Plan {
+export function publishPlan(
+  image: string,
+  version: string,
+  release: ReleaseFacts | undefined,
+  newest: string | undefined,
+  flavor: Flavor = 'standard',
+): Plan {
   const fail = (error: string): Plan => ({ ok: false, error });
   if (!validImage(image)) return fail(`"${image}" is not a repository as Docker names one (namespace/name, in lower case).`);
   const parsed = parseVersion(version);
@@ -77,10 +102,13 @@ export function publishPlan(image: string, version: string, release: ReleaseFact
   if (release.draft) return fail(`The release ${v} is a draft: an image is published only for a release that is out.`);
   if (release.prerelease) return fail(`The release ${v} is a pre-release on GitHub: Docker Hub gets releases only.`);
   const latest = newest === v;
-  return { ok: true, version: v, tags: [`${image}:${v}`, ...(latest ? [`${image}:latest`] : [])], latest };
+  const { suffix, newest: moving } = FLAVORS[flavor];
+  return { ok: true, version: v, tags: [`${image}:${v}${suffix}`, ...(latest ? [`${image}:${moving}`] : [])], latest };
 }
 
 export interface BuildOptions {
+  /** Which image: `standard` (the `relay` stage) unless given. */
+  flavor?: Flavor;
   /** `linux/amd64` or `linux/arm64`; the engine's own when not given. */
   platform?: string;
   /** The release's version and commit, for the image's labels. */
@@ -94,7 +122,7 @@ export interface BuildOptions {
   context: string;
 }
 
-/** `docker buildx build` for the `relay` stage, as `build` runs it. */
+/** `docker buildx build` for the flavor's stage, as `build` runs it. */
 export function buildArgs(o: BuildOptions): string[] {
   if (o.platform !== undefined && !(PLATFORMS as readonly string[]).includes(o.platform))
     throw new Error(`--platform ${o.platform}: ${PLATFORMS.join(' or ')}`);
@@ -104,11 +132,17 @@ export function buildArgs(o: BuildOptions): string[] {
   }
   if (o.commit !== undefined && !/^[0-9a-f]{40}$/.test(o.commit)) throw new Error(`--commit ${o.commit}: a commit's full hash`);
   if (Boolean(o.load) === Boolean(o.push)) throw new Error('Either --load <name> or --push');
-  const args = ['buildx', 'build', '--target', TARGET];
+  const flavor = o.flavor ?? 'standard';
+  const args = ['buildx', 'build', '--target', FLAVORS[flavor].target];
   if (o.platform) args.push('--platform', o.platform);
   const labels: [string, string][] = [
-    ['org.opencontainers.image.title', 'Harness Relay'],
-    ['org.opencontainers.image.description', 'Coding-agent CLIs working together in one chat, in your browser'],
+    ['org.opencontainers.image.title', flavor === 'offline' ? 'Harness Relay (offline)' : 'Harness Relay'],
+    [
+      'org.opencontainers.image.description',
+      flavor === 'offline'
+        ? 'Coding-agent CLIs working together in one chat, in your browser; with voice input and Cua, for a machine without internet'
+        : 'Coding-agent CLIs working together in one chat, in your browser',
+    ],
     ['org.opencontainers.image.source', SOURCE],
     ['org.opencontainers.image.documentation', `${SOURCE}/blob/main/docs/docker.md`],
   ];
@@ -240,9 +274,11 @@ async function plan(version: string | undefined): Promise<number> {
   const v = parsed.value.version;
   const release = gh(`repos/${repo}/releases/tags/${encodeURIComponent(v)}`) as ReleaseFacts | undefined;
   const newest = (gh(`repos/${repo}/releases/latest`) as { tag_name?: string } | undefined)?.tag_name;
-  const p = publishPlan(image(), v, release && { draft: Boolean(release.draft), prerelease: Boolean(release.prerelease) }, newest);
-  if (!p.ok) {
-    say(p.error);
+  const facts = release && { draft: Boolean(release.draft), prerelease: Boolean(release.prerelease) };
+  const p = publishPlan(image(), v, facts, newest);
+  const offline = publishPlan(image(), v, facts, newest, 'offline');
+  if (!p.ok || !offline.ok) {
+    say(p.ok ? (offline as { error: string }).error : p.error);
     return 1;
   }
   // The commit the release's tag names (the Release workflow makes it on a commit, not as a tag object).
@@ -253,8 +289,10 @@ async function plan(version: string | undefined): Promise<number> {
     say(`GitHub has no tag ${v} on a commit.`);
     return 1;
   }
-  console.log(`${v} (${commit}): ${p.tags.join(', ')}${p.latest ? '' : `; not latest, which is ${newest ?? 'no release'}`}`);
-  output({ commit, tags: p.tags.join(' '), latest: String(p.latest) });
+  console.log(
+    `${v} (${commit}): ${[...p.tags, ...offline.tags].join(', ')}${p.latest ? '' : `; not the newest, which is ${newest ?? 'no release'}`}`,
+  );
+  output({ commit, tags: p.tags.join(' '), offline_tags: offline.tags.join(' '), latest: String(p.latest) });
   return 0;
 }
 
@@ -271,6 +309,7 @@ function build(args: string[]): number {
   const rest = [...args];
   const push = rest.includes('--push');
   if (push) rest.splice(rest.indexOf('--push'), 1);
+  const flavor = flavorOf(option(rest, '--flavor'));
   const platform = option(rest, '--platform');
   const version = option(rest, '--version');
   const commit = option(rest, '--commit');
@@ -280,10 +319,18 @@ function build(args: string[]): number {
   if (push && !digestFile) throw new Error('--push needs --digest-file <file>');
   const scratch = mkdtempSync(join(tmpdir(), 'relay-docker-publish-'));
   const metadataFile = join(scratch, 'metadata.json');
-  const argv = buildArgs({ platform, version, commit, load, push: push ? { image: image(), metadataFile } : undefined, context: root });
+  const argv = buildArgs({
+    flavor,
+    platform,
+    version,
+    commit,
+    load,
+    push: push ? { image: image(), metadataFile } : undefined,
+    context: root,
+  });
   console.log(`docker ${argv.join(' ')}`);
   try {
-    const r = docker(argv, { timeoutMs: 45 * 60_000, quiet: false });
+    const r = docker(argv, { timeoutMs: 60 * 60_000, quiet: false });
     if (r.status !== 0) {
       say(`The image did not build${r.error ? `: ${r.error.message}` : ''}`);
       return 1;
@@ -291,7 +338,7 @@ function build(args: string[]): number {
     if (push && digestFile) {
       const digest = digestFrom(readFileSync(metadataFile, 'utf8'));
       writeFileSync(digestFile, `${digest}\n`);
-      console.log(`Pushed ${image()}@${digest}${platform ? ` (${platform})` : ''}`);
+      console.log(`Pushed ${image()}@${digest} (${flavor}${platform ? `, ${platform}` : ''})`);
     }
     return 0;
   } finally {
@@ -299,9 +346,12 @@ function build(args: string[]): number {
   }
 }
 
-async function smoke(name: string | undefined): Promise<number> {
-  if (!name) {
-    say('Usage: node scripts/docker-publish.ts smoke <image>');
+async function smoke(args: string[]): Promise<number> {
+  const rest = [...args];
+  const flavor = flavorOf(option(rest, '--flavor'));
+  const [name, ...extra] = rest;
+  if (!name || extra.length) {
+    say('Usage: node scripts/docker-publish.ts smoke <image> [--flavor standard|offline]');
     return 2;
   }
   const container = `relay-publish-check-${randomBytes(4).toString('hex')}`;
@@ -309,8 +359,11 @@ async function smoke(name: string | undefined): Promise<number> {
   const check = (what: string, ok: boolean, note = '') => {
     console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}${note ? `  — ${note}` : ''}`);
     if (!ok) failed.push(what);
+    return ok;
   };
-  const run = docker(['run', '-d', '--name', container, name], { timeoutMs: 10 * 60_000 });
+  // Its port on a free one of 127.0.0.1, for the offline image's checks through Harness Relay's API (addressed
+  // as the container's own 127.0.0.1:8787, which the server takes).
+  const run = docker(['run', '-d', '--name', container, '-p', '127.0.0.1::8787', name], { timeoutMs: 10 * 60_000 });
   if (run.status !== 0) {
     say(`${name} did not start: ${(run.stderr || run.stdout).trim().slice(-400)}`);
     return 1;
@@ -334,6 +387,16 @@ async function smoke(name: string | undefined): Promise<number> {
     const clis = exec(['sh', '-c', 'ls -A /opt/relay-clis/bin']);
     check('comes with no agent CLI', clis.status === 0 && clis.stdout.trim() === '', clis.stdout.trim() || clis.stderr.trim());
     check('no NODE_ENV', exec(['printenv', 'NODE_ENV']).status === 1);
+    if (flavor === 'offline') {
+      const published = Number(/:(\d+)\s*$/.exec(docker(['port', container, '8787/tcp']).stdout.trim().split('\n')[0] ?? '')?.[1]);
+      const login = link && published ? await signIn(published, link.code, '127.0.0.1:8787') : new Error('no sign-in link or port');
+      if (check('signs a browser in with the printed code', !(login instanceof Error), login instanceof Error ? login.message : ''))
+        await checkOfflineImage(
+          apiOf(published, (login as { cookie: string }).cookie, (login as { key: string }).key, '127.0.0.1:8787'),
+          check,
+          exec,
+        );
+    }
   } finally {
     if (failed.length) console.log(docker(['logs', '--tail', '40', container]).stdout);
     docker(['rm', '-f', '-v', container]);
@@ -386,7 +449,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     if (command === 'plan') return await plan(args[0]);
     if (command === 'build') return build(args);
-    if (command === 'smoke') return await smoke(args[0]);
+    if (command === 'smoke') return await smoke(args);
     if (command === 'merge') return merge(args);
   } catch (err) {
     say(err instanceof Error ? err.message : String(err));

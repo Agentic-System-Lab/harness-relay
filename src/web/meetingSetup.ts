@@ -13,9 +13,9 @@ export function warmsSpeechEngines(status: MeetingStatus, voiceReady: boolean, d
 
 /**
  * Whether the voice engine's install button also installs multi-speaker diarization: only when it says
- * so (diarization offered for this computer and not installed yet). One the user installed and turned
- * off stays off.
+ * so (diarization offered for this computer and not installed yet, nor provided with the installation,
+ * whose files are never installed here). One the user installed and turned off stays off.
  */
 export function installsDiarizationWithVoice(diarization: DiarizationStatus | undefined): boolean {
-  return Boolean(diarization?.supported && !diarization.installed);
+  return Boolean(diarization?.supported && !diarization.installed && !diarization.provided);
 }

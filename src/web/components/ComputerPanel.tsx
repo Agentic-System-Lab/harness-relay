@@ -8,6 +8,7 @@ import {
   DOUBLE_MS,
   isDouble,
   mergeComputerInputs,
+  panelWords,
   pressInput,
   startingNote,
   viewerReachable,
@@ -214,7 +215,10 @@ export function ComputerPanel({
   const status = view?.status ?? 'off';
   // Under "Starting…": the desktop image Settings is downloading, or the first start's own download.
   const startNote = status === 'starting' && view ? startingNote(view) : undefined;
-  const showViewer = status === 'ready' && viewerReachable({ desktop: isAppWindow(navigator.userAgent), hostname: location.hostname });
+  // The computer beside Harness Relay (RELAY_COMPUTER): connected to, never turned on or off here; no viewer of Cua's.
+  const words = panelWords(c, view);
+  const showViewer =
+    status === 'ready' && !view?.direct && viewerReachable({ desktop: isAppWindow(navigator.userAgent), hostname: location.hostname });
 
   return (
     <>
@@ -229,7 +233,7 @@ export function ComputerPanel({
       >
         <header className="drawer-head">
           <h2>{c.title}</h2>
-          <span className={`computer-status ${status}`}>{c.status[status]}</span>
+          <span className={`computer-status ${status}`}>{words.status[status]}</span>
           {showViewer && (
             <button type="button" className="ghost small-button" title={c.viewerHint} disabled={busy} onClick={() => void openViewer()}>
               {c.viewer}
@@ -247,10 +251,16 @@ export function ComputerPanel({
           </div>
         ) : (
           <>
-            {view?.folder && (
+            {view?.direct ? (
               <p className="muted small computer-note" dir="auto">
-                {c.shared(view.folder)}
+                {c.direct.shared(view.direct)}
               </p>
+            ) : (
+              view?.folder && (
+                <p className="muted small computer-note" dir="auto">
+                  {c.shared(view.folder)}
+                </p>
+              )
             )}
             {handover && (
               <div className="computer-handover" role="status">
@@ -283,7 +293,7 @@ export function ComputerPanel({
                   disabled={busy}
                   onClick={() => void act(() => api.computerAction(convId, 'start'))}
                 >
-                  {c.start}
+                  {words.start}
                 </button>
               )}
               {status === 'ready' && (
@@ -293,7 +303,7 @@ export function ComputerPanel({
                   disabled={busy}
                   onClick={() => void act(() => api.computerAction(convId, 'stop'))}
                 >
-                  {c.stop}
+                  {words.stop}
                 </button>
               )}
             </div>
@@ -307,10 +317,14 @@ export function ComputerPanel({
                 onChange={(e) => setNote(e.target.value)}
               />
             )}
-            {status === 'off' && <p className="muted small computer-note">{c.off}</p>}
+            {status === 'off' && <p className="muted small computer-note">{words.off}</p>}
             {status === 'starting' && (
               <p className="muted small computer-note" role="status">
-                {view?.startedAt ? c.startingFor(Math.floor((Date.now() - view.startedAt) / 60_000)) : c.starting}
+                {view?.direct
+                  ? words.status.starting
+                  : view?.startedAt
+                    ? c.startingFor(Math.floor((Date.now() - view.startedAt) / 60_000))
+                    : c.starting}
                 {startNote === 'first-time' ? ' ' + c.firstTime : ''}
               </p>
             )}

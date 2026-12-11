@@ -587,11 +587,12 @@
             </p>
             <p>
               Each release's image is on Docker Hub too, as <code>agenticsystemlab/harness-relay</code>, for x86_64 and Arm: start from
-              it to skip the build, or run it as it is.
+              it to skip the build, or run it as it is. Its offline image, tagged <code>offline</code>, also comes with voice input's
+              models and speaker separation, and Cua for the computer tools, whose desktop then runs in a container beside it.
             </p>
             <p>
-              On a machine without internet, add the members to that image on one that has it (Claude Code, Codex, Copilot and the
-              open-source agents), pull it there from your own registry, and run them on your own model server.
+              On a machine without internet, add the members to the offline image on one that has it (Claude Code, Codex, Copilot
+              and the open-source agents), pull it there from your own registry, and run them on your own model server.
             </p>
             <p>
               Read <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md">Run it with Docker</a> for the commands, which cloud machines it suits, a

@@ -5,7 +5,7 @@ import { useI18n } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
 import { useVoiceStatus } from '../useVoice';
 import { formatBytes } from '../util';
-import { setupBytes, voicePill, type VoicePill } from '../voice';
+import { diarizationActions, modelActions, offersInstall, setupBytes, voicePill, type VoicePill } from '../voice';
 import { revealChosen } from './CliPicker';
 import { JobProgress } from './VoiceInput';
 import { sectionId, settingsHref } from '../route';
@@ -68,6 +68,7 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
   const canInstall = engine.installed || (engine.installer !== 'none' && !engine.problem);
   const bytes = setupBytes(status);
   const chosenCloud = cloud.backends.find((b) => b.id === cloud.backend);
+  const diarizationOffers = status.diarization && diarizationActions(status.diarization);
 
   return (
     <section className="card voice-card" id={sectionId('voice')}>
@@ -213,7 +214,8 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
               {engine.installed ? (
                 <>
                   <span className="small">
-                    whisper.cpp{engine.version && ` ${engine.version}`} · {t.voice.engineSource[engine.source ?? 'path']}
+                    whisper.cpp{engine.version && ` ${engine.version}`} ·{' '}
+                    {status.provided && engine.source === 'relay' ? t.voice.engineProvided : t.voice.engineSource[engine.source ?? 'path']}
                     {t.voice.accel[engine.accel] && ` · ${t.voice.accel[engine.accel]}`}
                   </span>
                   <code className="small voice-path">{engine.path}</code>
@@ -221,6 +223,8 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                 </>
               ) : engine.problem || engine.installerNote ? (
                 <p className="warn-line">{engine.problem ?? engine.installerNote}</p>
+              ) : status.provided ? (
+                <span className="muted small">{t.voice.notIncluded}</span>
               ) : (
                 <span className="muted small">
                   {engine.installer === 'homebrew'
@@ -233,7 +237,7 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
 
           {job && <JobProgress job={job} onCancel={() => void act(api.cancelVoiceInstall)} />}
 
-          {!status.ready && !running && canInstall && (
+          {offersInstall(status) && (
             <div className="button-row">
               <button className="primary" onClick={() => void act(() => api.installVoice(status.model))} disabled={busy}>
                 {bytes ? t.voice.installSize(formatBytes(bytes)) : t.voice.install}
@@ -245,11 +249,13 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
             <span className="voice-label">{t.voice.models}</span>
             <div className="voice-value">
               <p className="muted small">{t.voice.modelsHint}</p>
+              {status.provided && <p className="muted small">{t.voice.provided}</p>}
               <ul className="voice-models">
                 {status.models.map((m) => {
                   const [name, desc] = t.voice.model[m.id];
                   const activeModel = m.id === status.model;
                   const downloading = running && job?.model === m.id;
+                  const offers = modelActions(status, m);
                   return (
                     <li key={m.id} className={activeModel ? 'on' : ''}>
                       <div className="grow">
@@ -260,7 +266,9 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                           {m.englishOnly && <span className="pill">{t.voice.englishOnly}</span>}
                           {m.legacy && <span className="pill">{t.voice.legacy}</span>}
                           {activeModel && <span className="pill ok">{t.voice.inUse}</span>}
-                          {m.downloaded && !activeModel && <span className="muted small">{t.voice.downloaded}</span>}
+                          {m.downloaded && !activeModel && (
+                            <span className="muted small">{status.provided ? t.voice.included : t.voice.downloaded}</span>
+                          )}
                           {m.url && (
                             <a className="voice-hf-link small" href={m.url} target="_blank" rel="noopener noreferrer">
                               Hugging Face ↗
@@ -270,17 +278,16 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                         <div className="muted small">{desc}</div>
                       </div>
                       <div className="button-row">
-                        {m.downloaded ? (
-                          !activeModel && (
-                            <button
-                              className="ghost small-button"
-                              disabled={busy}
-                              onClick={() => void act(() => api.updateVoice({ model: m.id }))}
-                            >
-                              {t.voice.use}
-                            </button>
-                          )
-                        ) : (
+                        {offers.use && (
+                          <button
+                            className="ghost small-button"
+                            disabled={busy}
+                            onClick={() => void act(() => api.updateVoice({ model: m.id }))}
+                          >
+                            {t.voice.use}
+                          </button>
+                        )}
+                        {offers.download && (
                           <button
                             className="ghost small-button"
                             disabled={busy || running || !canInstall}
@@ -289,7 +296,8 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                             {t.voice.downloadAndUse}
                           </button>
                         )}
-                        {m.downloaded && (
+                        {offers.notIncluded && <span className="muted small">{t.voice.notIncluded}</span>}
+                        {offers.remove && (
                           <button
                             className="ghost small-button"
                             disabled={busy || downloading}
@@ -332,7 +340,7 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
         </div>
       </div>
 
-      {status.diarization && (
+      {status.diarization && diarizationOffers && (
         <div className="voice-row">
           <span className="voice-label">{t.voice.diarization.label}</span>
           <div className="voice-value">
@@ -373,19 +381,23 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                   />
                   <span>{t.voice.diarization.enable}</span>
                 </label>
-                <button
-                  type="button"
-                  className="ghost small-button"
-                  disabled={busy || status.diarization.job?.state === 'running'}
-                  onClick={() =>
-                    confirm(t.voice.diarization.confirmRemove) && void act(api.uninstallVoiceDiarization, t.voice.diarization.removed)
-                  }
-                >
-                  {t.voice.diarization.remove}
-                </button>
+                {diarizationOffers.remove && (
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    disabled={busy || status.diarization.job?.state === 'running'}
+                    onClick={() =>
+                      confirm(t.voice.diarization.confirmRemove) && void act(api.uninstallVoiceDiarization, t.voice.diarization.removed)
+                    }
+                  >
+                    {t.voice.diarization.remove}
+                  </button>
+                )}
               </div>
+            ) : diarizationOffers.notIncluded ? (
+              <p className="muted small">{t.voice.notIncluded}</p>
             ) : status.diarization.supported ? (
-              status.diarization.job?.state !== 'running' && (
+              diarizationOffers.install && (
                 <div className="button-row">
                   <button type="button" className="ghost" disabled={busy} onClick={() => void act(api.installVoiceDiarization)}>
                     {status.diarization.downloadSize
@@ -419,20 +431,24 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                 {t.common.save}
               </button>
             </div>
-            <p className="muted small">{t.voice.dir(status.dir)}</p>
-            <p className="muted small">
-              {t.voice.uninstallHint}
-              {engine.source === 'homebrew' && ` ${t.voice.uninstallBrew}`}
-            </p>
-            <div className="button-row">
-              <button
-                className="ghost"
-                disabled={busy || running}
-                onClick={() => confirm(t.voice.confirmUninstall) && void act(api.uninstallVoice, t.voice.removed)}
-              >
-                {t.voice.uninstall}
-              </button>
-            </div>
+            <p className="muted small">{status.provided ? t.voice.dirProvided(status.dir) : t.voice.dir(status.dir)}</p>
+            {!status.provided && (
+              <>
+                <p className="muted small">
+                  {t.voice.uninstallHint}
+                  {engine.source === 'homebrew' && ` ${t.voice.uninstallBrew}`}
+                </p>
+                <div className="button-row">
+                  <button
+                    className="ghost"
+                    disabled={busy || running}
+                    onClick={() => confirm(t.voice.confirmUninstall) && void act(api.uninstallVoice, t.voice.removed)}
+                  >
+                    {t.voice.uninstall}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </details>
       )}
