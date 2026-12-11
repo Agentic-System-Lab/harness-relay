@@ -2840,22 +2840,11 @@ html:not(.js) .theme-toggle {
 }
 
 .start-foot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 18px 32px;
   margin-top: clamp(36px, 4vw, 52px);
 }
 
 .start-foot p {
   color: var(--muted);
-}
-
-.docs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  font-weight: 600;
 }
 
 /* Footer */
