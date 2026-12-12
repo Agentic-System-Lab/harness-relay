@@ -353,3 +353,50 @@ def recommended_decision_preset(has_gpu: Bool) -> DecisionPreset:
       PresetWinnowE4b{}
     case False{}:
       PresetLayaAuto{}
+
+# Lead member agent config (`src/shared/types.ts` resolveLeadNative, `src/server/settings.ts`
+# runNative vs leadRunNative): a lead-only override applies ONLY to lead runs, never to regular
+# team members; when absent, lead runs inherit the account's native setup; security-isolated lead
+# runs (suggestions, untrusted project-folder drafts) ALWAYS force every native part off; and
+# read-only / below-full-access subagent & workflow restrictions ALWAYS hold even when customized.
+type RunRole is Data:
+  RoleMember{}
+  RoleLead{}
+
+type NativeSource is Data:
+  SourceAccount{}
+  SourceLeadCustom{}
+  SourceForcedAllOff{}
+
+def resolve_native_source(
+  role: RunRole,
+  has_lead_custom: Bool,
+  forced_all_off: Bool
+) -> NativeSource:
+  match role has_lead_custom forced_all_off:
+    case RoleMember{} _ _:
+      SourceAccount{}
+    case RoleLead{} _ True{}:
+      SourceForcedAllOff{}
+    case RoleLead{} True{} False{}:
+      SourceLeadCustom{}
+    case RoleLead{} False{} False{}:
+      SourceAccount{}
+
+def run_allows_native_subagents(
+  source: NativeSource,
+  perm: P.Permission,
+  full_access_only: Bool,
+  requested_on: Bool
+) -> Bool:
+  match source:
+    case SourceForcedAllOff{}:
+      False{}
+    case _:
+      match perm full_access_only:
+        case P.ReadOnly{} True{}:
+          False{}
+        case P.Edit{} True{}:
+          False{}
+        case _ _:
+          requested_on

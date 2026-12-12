@@ -3587,7 +3587,7 @@ export class Orchestrator {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+        ...this.settings.leadRunNative(lead),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildApprovalPrompt(input),
         systemPrompt: APPROVAL_REVIEWER_BRIEFING,
@@ -7555,7 +7555,7 @@ export class Orchestrator {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+        ...this.settings.leadRunNative(lead),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildPlannerPrompt(question, conv.settings, ctx, {
           history,
@@ -7715,7 +7715,7 @@ export class Orchestrator {
             bin: this.settings.bin(lead.provider),
             env: this.settings.env(lead.provider, lead.account),
             backends: this.settings.backendsFor(lead.provider),
-            ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+            ...this.settings.leadRunNative(lead),
             sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
             prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
             systemPrompt: REVIEWER_BRIEFING,
@@ -9004,7 +9004,7 @@ export class Orchestrator {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+        ...this.settings.leadRunNative(lead),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildRevisePrompt(request, draft, place, ctx, {
           history: historyForLead(conv.messages),
@@ -10347,8 +10347,11 @@ export class Orchestrator {
         this.hub.emit(conv.id, { type: 'message', message: msg });
         this.store.saveMessage(conv.id, msg, true);
       };
-      // The account's own (its home has its own skills, MCP servers and hooks), at this run's permission.
-      const { nativeOff, nativeItems, nativeOn } = this.settings.runNative(agent.provider, account, conv.settings.permission);
+      // The lead member's own config for built-in skills (`LEAD_SKILL_AGENT_ID`), else the account's own, at this run's permission.
+      const { nativeOff, nativeItems, nativeOn } =
+        agent.id === LEAD_SKILL_AGENT_ID
+          ? this.settings.leadRunNative(this.settings.lead, false, conv.settings.permission)
+          : this.settings.runNative(agent.provider, account, conv.settings.permission);
       const freshState = emptyState;
       emptyState = false;
       const model = await this.modelFor(agent.provider, modelChoice, account);

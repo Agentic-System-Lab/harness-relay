@@ -43,6 +43,7 @@ import {
   agentLimitValid,
   cwdSettings,
   cliSubModelId,
+  leadNativeFor,
   parseBackendModel,
   parseCliSubModel,
   ALL_VOICE_MODELS,
@@ -60,7 +61,11 @@ import {
   type DecisionPresetId,
   type LabSettings,
   type LeadAgentSettings,
+  type LeadNativeConfig,
   type McpServerUpdate,
+  type NativeItemsOff,
+  type NativeOnPart,
+  type NativePart,
   type MemoryNoteCreate,
   type MemoryNoteUpdate,
   type MemoryScope,
@@ -298,13 +303,24 @@ function validAccount(input: unknown): { account?: string } {
 
 /** The lead agent (auto team) from a settings update. */
 export function validateLead(input: unknown): LeadAgentSettings {
-  const l = (input ?? {}) as Partial<LeadAgentSettings>;
+  const l = (input ?? {}) as Partial<Record<keyof LeadAgentSettings, unknown>>;
   if (!PROVIDERS.includes(l.provider as Provider)) bad(t().unknownProvider(String(l.provider)));
+  const provider = l.provider as Provider;
+  let native: LeadNativeConfig | undefined;
+  if (l.native !== undefined && l.native !== null) {
+    if (typeof l.native !== 'object' || Array.isArray(l.native)) bad(t().invalidField('lead.native'));
+    const raw = l.native as Record<string, unknown>;
+    const nativeOff = raw.nativeOff !== undefined ? validateNativeOff(raw.nativeOff, 'lead.native.nativeOff') : [];
+    const nativeItems = raw.nativeItems !== undefined ? validateNativeItems(raw.nativeItems, 'lead.native.nativeItems') : {};
+    const nativeOn = raw.nativeOn !== undefined ? validateNativeOn(raw.nativeOn, 'lead.native.nativeOn') : [];
+    native = leadNativeFor(provider, { nativeOff, nativeItems, nativeOn });
+  }
   return {
-    provider: l.provider as Provider,
+    provider,
     model: optionalString(l.model, 'lead.model') ?? '',
     effort: validEffort(optionalString(l.effort, 'lead.effort'), 'lead') ?? '',
     ...validAccount(l.account),
+    ...(native ? { native } : {}),
   };
 }
 
@@ -392,6 +408,35 @@ export function validAccountLabel(input: unknown): string {
   return input.trim();
 }
 
+/** Validates a list of native parts (`nativeOff`). */
+export function validateNativeOff(parts: unknown, field = 'nativeOff'): NativePart[] {
+  if (!Array.isArray(parts) || parts.some((x) => !(NATIVE_PARTS as readonly unknown[]).includes(x))) bad(t().invalidField(field));
+  return parts as NativePart[];
+}
+
+/** Validates single native items to leave out (`nativeItems`), by known kind. */
+export function validateNativeItems(items: unknown, field = 'nativeItems'): NativeItemsOff {
+  const valid =
+    items !== null &&
+    typeof items === 'object' &&
+    !Array.isArray(items) &&
+    Object.entries(items as Record<string, unknown>).every(
+      ([kind, ids]) =>
+        (NATIVE_ITEM_KINDS as readonly string[]).includes(kind) &&
+        Array.isArray(ids) &&
+        ids.length <= MAX_NATIVE_ITEMS &&
+        ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= MAX_NATIVE_ITEM_ID),
+    );
+  if (!valid) bad(t().invalidField(field));
+  return items as NativeItemsOff;
+}
+
+/** Validates a list of native opt-in features (`nativeOn`). */
+export function validateNativeOn(parts: unknown, field = 'nativeOn'): NativeOnPart[] {
+  if (!Array.isArray(parts) || parts.some((x) => !(NATIVE_ON_PARTS as readonly unknown[]).includes(x))) bad(t().invalidField(field));
+  return parts as NativeOnPart[];
+}
+
 /**
  * An account update: a name, its key (null to remove), and how it runs: strings, a valid effort,
  * `nativeOff` and `nativeOn` lists of known parts, `nativeItems` lists of ids by known kind.
@@ -408,32 +453,9 @@ export function validateAccountUpdate(input: unknown): ProviderAccountUpdate {
   const model = optionalString(u.defaultModel, 'defaultModel');
   if (model !== undefined) out.defaultModel = model;
   if (u.defaultEffort !== undefined) out.defaultEffort = validEffort(optionalString(u.defaultEffort, 'defaultEffort'), 'default') ?? '';
-  if (u.nativeOff !== undefined) {
-    const parts = u.nativeOff;
-    if (!Array.isArray(parts) || parts.some((x) => !(NATIVE_PARTS as readonly unknown[]).includes(x))) bad(t().invalidField('nativeOff'));
-    out.nativeOff = parts as ProviderAccountUpdate['nativeOff'];
-  }
-  if (u.nativeItems !== undefined) {
-    const items = u.nativeItems as Record<string, unknown> | null;
-    const valid =
-      items !== null &&
-      typeof items === 'object' &&
-      !Array.isArray(items) &&
-      Object.entries(items).every(
-        ([kind, ids]) =>
-          (NATIVE_ITEM_KINDS as readonly string[]).includes(kind) &&
-          Array.isArray(ids) &&
-          ids.length <= MAX_NATIVE_ITEMS &&
-          ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= MAX_NATIVE_ITEM_ID),
-      );
-    if (!valid) bad(t().invalidField('nativeItems'));
-    out.nativeItems = items as ProviderAccountUpdate['nativeItems'];
-  }
-  if (u.nativeOn !== undefined) {
-    const parts = u.nativeOn;
-    if (!Array.isArray(parts) || parts.some((x) => !(NATIVE_ON_PARTS as readonly unknown[]).includes(x))) bad(t().invalidField('nativeOn'));
-    out.nativeOn = parts as ProviderAccountUpdate['nativeOn'];
-  }
+  if (u.nativeOff !== undefined) out.nativeOff = validateNativeOff(u.nativeOff);
+  if (u.nativeItems !== undefined) out.nativeItems = validateNativeItems(u.nativeItems);
+  if (u.nativeOn !== undefined) out.nativeOn = validateNativeOn(u.nativeOn);
   return out;
 }
 

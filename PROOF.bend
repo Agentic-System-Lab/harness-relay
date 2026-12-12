@@ -2309,3 +2309,42 @@ def Laws.focus_reading_end_only_where_the_digest_is(l):
       {==}
     case True{}:
       {==}
+
+# --- 10. Lead Member Agent Config Isolation & Safety ------------------------
+
+def Laws.member_run_never_uses_lead_custom(has_lead_custom, forced_all_off):
+  {==}
+
+def Laws.lead_forced_all_off_overrides_custom(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.lead_without_custom_inherits_account():
+  {==}
+
+def Laws.lead_with_custom_uses_lead_config():
+  {==}
+
+def Laws.forced_all_off_forbids_subagents(perm, full_access_only, requested_on):
+  {==}
+
+def Laws.lead_readonly_forbids_full_access_only_subagents(source, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.lead_edit_forbids_full_access_only_subagents(source, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}

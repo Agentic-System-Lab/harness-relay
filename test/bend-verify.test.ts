@@ -10,15 +10,20 @@ import { mayReviewAgain } from '../src/shared/review';
 import {
   CHECK_LIMITS,
   MEETING_LIMITS,
+  NATIVE_OFF_SUPPORT,
+  SUBAGENTS_FULL_ACCESS_ONLY,
   TASK_LIMITS,
   approvalsOf,
   levelSettings,
   permissionLevel,
+  resolveLeadNative,
   type ChatMessage,
   type Conversation,
   type ConversationSummary,
+  type LeadNativeConfig,
   type Permission,
   type PermissionLevel,
+  type Provider,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
@@ -2228,5 +2233,84 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const bendTag = (featMod.recommended_decision_preset!(hasGpu) as { $: string }).$;
       expect(recommendedDecisionPreset(hasGpu)).toBe(bendTag === 'PresetWinnowE4b' ? 'winnow-e4b' : 'laya-auto');
     }
+  });
+
+  it('lead member agent config isolation & safety match Bend resolve_native_source / run_allows_native_subagents', async () => {
+    const featMod = await load('features');
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    settings.updateAccount('claude', '', {
+      nativeOff: ['hooks'],
+      nativeItems: { mcp: ['acct-mcp'] },
+      nativeOn: ['workflows'],
+    });
+    const leadCustom: LeadNativeConfig = {
+      nativeOff: ['mcp', 'skills'],
+      nativeItems: { tools: ['WebSearch'] },
+      nativeOn: [],
+    };
+    const acctNative: LeadNativeConfig = {
+      nativeOff: ['hooks'],
+      nativeItems: { mcp: ['acct-mcp'] },
+      nativeOn: ['workflows'],
+    };
+
+    for (const hasLeadCustom of [false, true]) {
+      settings.setLead({ provider: 'claude', ...(hasLeadCustom ? { native: leadCustom } : {}) });
+      for (const forcedOffAll of [false, true]) {
+        // Regular member run ALWAYS uses account native, matching Bend RoleMember -> SourceAccount.
+        const memberBend = (featMod.resolve_native_source!({ $: 'RoleMember' }, hasLeadCustom, forcedOffAll) as { $: string }).$;
+        expect(memberBend).toBe('SourceAccount');
+        const memberRun = settings.runNative('claude', undefined, 'read-only');
+        expect(memberRun.nativeOff).toEqual(['hooks']);
+        expect(memberRun.nativeItems).toEqual({ mcp: ['acct-mcp'] });
+        expect(memberRun.nativeOn).toEqual(['workflows']);
+
+        // Lead run matches Bend RoleLead resolution.
+        const leadBend = (featMod.resolve_native_source!({ $: 'RoleLead' }, hasLeadCustom, forcedOffAll) as { $: string }).$;
+        const leadRun = settings.leadRunNative(settings.lead, forcedOffAll, 'read-only');
+        if (leadBend === 'SourceForcedAllOff') {
+          expect(leadRun.nativeOff).toEqual([...NATIVE_OFF_SUPPORT.claude]);
+          expect(leadRun.nativeItems).toEqual({});
+          expect(leadRun.nativeOn).toEqual([]);
+        } else if (leadBend === 'SourceLeadCustom') {
+          expect(leadRun.nativeOff).toEqual(['skills', 'mcp']);
+          expect(leadRun.nativeItems).toEqual({ tools: ['WebSearch'] });
+          expect(leadRun.nativeOn).toEqual([]);
+        } else {
+          expect(leadRun.nativeOff).toEqual(['hooks']);
+          expect(leadRun.nativeItems).toEqual({ mcp: ['acct-mcp'] });
+          expect(leadRun.nativeOn).toEqual(['workflows']);
+        }
+      }
+    }
+
+    // Subagent/workflow permission safety across providers, permissions, and sources.
+    const providers: Provider[] = ['claude', 'codex', 'grok'];
+    const perms: { ts: Permission; bend: { $: string } }[] = [
+      { ts: 'read-only', bend: { $: 'ReadOnly' } },
+      { ts: 'edit', bend: { $: 'Edit' } },
+      { ts: 'full', bend: { $: 'Full' } },
+    ];
+    for (const p of providers) {
+      const fullOnly = SUBAGENTS_FULL_ACCESS_ONLY.includes(p);
+      for (const perm of perms) {
+        for (const forcedOffAll of [false, true]) {
+          for (const requestedOn of [false, true]) {
+            const custom: LeadNativeConfig = {
+              nativeOff: requestedOn ? [] : ['subagents'],
+              nativeItems: {},
+              nativeOn: [],
+            };
+            const tsResolved = resolveLeadNative(p, perm.ts, acctNative, custom, forcedOffAll);
+            const tsAllowsSubagents = !tsResolved.nativeOff.includes('subagents');
+            const bendSource = forcedOffAll ? { $: 'SourceForcedAllOff' } : { $: 'SourceLeadCustom' };
+            const bendAllows = featMod.run_allows_native_subagents!(bendSource, perm.bend, fullOnly, requestedOn);
+            expect(tsAllowsSubagents).toBe(bendAllows);
+          }
+        }
+      }
+    }
+    db.close();
   });
 });

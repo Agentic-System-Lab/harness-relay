@@ -208,9 +208,9 @@ test.describe('the guided tour', () => {
     await appShown(page);
     await expect(nudge(page)).toContainText('The guided tour has 9 topics you have not read.');
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
-    // Getting a member ready changed since: it tells of the lead member's long-term memory and suggestions, and Settings' search, now.
+    // Getting a member ready changed since: it tells of the lead member's long-term memory, suggestions and agent config, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
-    await expect(tour(page)).toContainText('The lead member keeps long-term memory and suggests topics.');
+    await expect(tour(page)).toContainText('The lead member keeps long-term memory, suggests topics and has its own agent config.');
     await expect(tour(page)).toContainText('Search settings finds any setting.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');

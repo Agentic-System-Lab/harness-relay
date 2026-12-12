@@ -1,3 +1,16 @@
+import {
+  NATIVE_OFF_SUPPORT,
+  NATIVE_ON_SUPPORT,
+  leadNativeFor,
+  nativeItemsFor,
+  nativeOffFor,
+  nativeOnFor,
+  type LeadNativeConfig,
+  type Provider,
+  type ProviderAccountView,
+} from '../shared/types';
+import { nativeOffTotal } from './native';
+
 /**
  * Settings → Members → Lead member: one Save, at the card's bottom right, for everything in it. The lead
  * agent's choice, naming new chats, and the switches of long-term memory and suggestions to explore are drafts
@@ -24,4 +37,56 @@ export function changes(draft: object): boolean {
  */
 export function leadCardShown(readyCount: number, section: string | undefined, shownBefore: boolean): boolean {
   return shownBefore || readyCount > 0 || section === 'lead';
+}
+
+/**
+ * Initial lead-only native config when the user enables custom agent config for the lead member:
+ * seeded from the chosen account's current settings (sanitized for `provider`), so tweaking one
+ * item keeps the rest as it was.
+ */
+export function initialLeadNative(
+  provider: Provider,
+  account?: Pick<ProviderAccountView, 'nativeOff' | 'nativeItems' | 'nativeOn'>,
+): LeadNativeConfig {
+  return {
+    nativeOff: nativeOffFor(provider, account?.nativeOff ?? []),
+    nativeItems: nativeItemsFor(provider, account?.nativeItems ?? {}),
+    nativeOn: nativeOnFor(provider, account?.nativeOn ?? []),
+  };
+}
+
+/**
+ * Toggles lead-only custom agent config on/off in `LeadCard`'s draft: turning it off clears the
+ * override (back to inheriting the account's settings); turning it back on restores `saved` when
+ * one was saved for this provider, else seeds from the account.
+ */
+export function toggleLeadNative(
+  provider: Provider,
+  current: LeadNativeConfig | undefined,
+  on: boolean,
+  account?: Pick<ProviderAccountView, 'nativeOff' | 'nativeItems' | 'nativeOn'>,
+  saved?: LeadNativeConfig,
+): LeadNativeConfig | undefined {
+  if (!on) return undefined;
+  if (current) return current;
+  return saved ? leadNativeFor(provider, saved) : initialLeadNative(provider, account);
+}
+
+/** Counts how many native parts/items a config leaves out (including subagents) and features it turns on. */
+export function leadNativeCounts(cfg: Pick<LeadNativeConfig, 'nativeOff' | 'nativeItems' | 'nativeOn'> | undefined): {
+  offCount: number;
+  onCount: number;
+} {
+  if (!cfg) return { offCount: 0, onCount: 0 };
+  const offCount = nativeOffTotal(cfg.nativeOff, cfg.nativeItems) + (cfg.nativeOff.includes('subagents') ? 1 : 0);
+  return { offCount, onCount: cfg.nativeOn.length };
+}
+
+/**
+ * Whether the lead member's Agent config row has anything to choose for `provider`: something its runs can
+ * leave out or turn on. Cursor and Antigravity have neither (`NATIVE_OFF_SUPPORT`, `NATIVE_ON_SUPPORT`): the
+ * row says so instead of offering a switch that changes nothing.
+ */
+export function leadConfigurable(provider: Provider): boolean {
+  return NATIVE_OFF_SUPPORT[provider].length > 0 || NATIVE_ON_SUPPORT[provider].length > 0;
 }

@@ -120,14 +120,16 @@ describe('guided tour', () => {
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
-    // Getting a member ready read in 53, before it told of Settings' search (59): asked about again, as changed.
-    const before = parseGuide('20', guide({ seen: { agents: 53, chat: 58 } }));
+    // Getting a member ready read in 59, before it told of the lead member's agent config (63): asked about again, as changed.
+    const before = parseGuide('20', guide({ seen: { agents: 59, chat: 58 } }));
     expect(unread(before)[0]).toBe('agents');
     expect(changed(before, 'agents')).toBe(true);
     const agents = TOUR_STEPS.findIndex((s) => s.id === 'agents');
     expect(en.tour.steps[agents]!.body).toContain('Search settings');
+    expect(en.tour.steps[agents]!.body).toContain('agent config');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
-    expect(unread(parseGuide('20', guide({ seen: { agents: 59, chat: 58 } })))).toEqual([
+    expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
+    expect(unread(parseGuide('20', guide({ seen: { agents: 63, chat: 58 } })))).toEqual([
       'team',
       'replies',
       'tasks',
@@ -259,6 +261,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 62, fingerprint: 'a0d3de770a6b' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 63, fingerprint: '6140d407655b' });
   });
 });
