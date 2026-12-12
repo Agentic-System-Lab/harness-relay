@@ -7,7 +7,11 @@ name: Security watch
 # the published Docker images (latest and offline) scanned with Trivy for vulnerabilities that have a
 # fixed version. One issue for each thing to do (label security-watch): opened once, updated when it
 # changes, closed once a run no longer finds it. A check that could not run fails the run. Electron's
-# newer versions come as Dependabot's pull requests (.github/dependabot.yml).
+# newer versions come as Dependabot's pull requests (.github/dependabot.yml). The images' findings also go
+# to GitHub's code scanning (the repository's Security tab), as Trivy's SARIF, one category per image
+# (security-watch-latest, security-watch-offline): alerts there, closed by a later upload without them; a
+# scan that failed uploads nothing, leaving the alerts as they were. The upload is a job of its own, the only
+# one whose token may write code scanning: the watch's runs npm's packages.
 # A pull request that changes the watch runs it, reads the issues and changes none.
 on:
   schedule:
@@ -40,6 +44,9 @@ jobs:
     permissions:
       contents: read
       issues: write
+    # Whether the watch wrote SARIF for code scanning: the artifact's id, empty when it wrote none.
+    outputs:
+      sarif: ${{ steps.sarif.outputs.artifact-id }}
     steps:
       # Its token, which can write issues, is not left in .git/config for what npm ci runs.
       - uses: actions/checkout@v7
@@ -57,9 +64,50 @@ jobs:
       # Trivy scans the images from the registry, pulling nothing; the scanned latest is run once by its digest to read
       # its Node.js, then removed. gh keeps the issues.
       - name: Watch and keep the issues
-        run: npx tsx scripts/security-watch.ts --issues
+        run: npx tsx scripts/security-watch.ts --issues --sarif security-watch-sarif
         env:
           GH_TOKEN: ${{ github.token }}
+
+      # Each image's SARIF the watch wrote, whatever else it could not check, for the next job.
+      - name: Keep the images' findings for code scanning
+        id: sarif
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: security-watch-sarif
+          path: security-watch-sarif/*.sarif
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # No checkout and nothing of the repository's run here (upload-sarif takes the run's commit from GITHUB_SHA).
+  code-scanning:
+    name: Upload the images' findings to code scanning
+    needs: watch
+    if: ${{ !cancelled() && needs.watch.outputs.sarif != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: security-watch-sarif
+          path: security-watch-sarif
+
+      - name: Upload the image's findings to code scanning
+        if: ${{ hashFiles('security-watch-sarif/latest.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: security-watch-sarif/latest.sarif
+          category: security-watch-latest
+
+      - name: Upload the offline image's findings to code scanning
+        if: ${{ hashFiles('security-watch-sarif/offline.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: security-watch-sarif/offline.sarif
+          category: security-watch-offline
 
   try:
     name: Security watch (dry run)
@@ -82,7 +130,8 @@ jobs:
       - name: Install
         run: npm ci
 
+      # Its SARIF made and checked too, and uploaded nowhere.
       - name: Watch, and say what it would do with the issues
-        run: npx tsx scripts/security-watch.ts --issues --dry-run
+        run: npx tsx scripts/security-watch.ts --issues --dry-run --sarif security-watch-sarif
         env:
           GH_TOKEN: ${{ github.token }}

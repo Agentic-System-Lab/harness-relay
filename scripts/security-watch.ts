@@ -15,6 +15,10 @@
  *   it): the vulnerabilities of medium severity or more that have a fixed version, grouped by where they come
  *   from (the system's packages, Node.js's own npm, corepack and Yarn, Harness Relay's packages, voice input's
  *   files, Cua), since that says what fixes them. A report that names no operating system is no scan.
+ *   With --sarif, each image's findings also as SARIF (Trivy's own, converted from the same report), which
+ *   the workflow uploads to GitHub's code scanning, one category per image: there they are alerts beside the
+ *   repository's own, which a later upload without them closes. An image whose scan failed gets no file, so
+ *   that its alerts stay as they were.
  *
  * An issue is opened once for each finding. It is updated when the finding changes, with a comment only
  * when there is something new to do (a newer security release, a new vulnerability), and closed once a run
@@ -25,9 +29,12 @@
  *   npx tsx scripts/security-watch.ts --issues            # and keep the issues (gh, with GH_TOKEN)
  *   npx tsx scripts/security-watch.ts --issues --dry-run  # read the issues, say what it would do
  *   npx tsx scripts/security-watch.ts --no-images         # leave out the images (no Docker needed)
+ *   npx tsx scripts/security-watch.ts --sarif <folder>    # and write each image's findings there, <tag>.sarif
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WSL_NODE } from '../desktop/src/wsl';
 import { NODE_VERSION } from '../src/server/cliInstall';
@@ -328,6 +335,29 @@ export function readTrivy(body: string): Vulnerability[] {
     }
   }
   return out;
+}
+
+/** The file an image's SARIF is written to: its tag's, `latest.sarif`. */
+export const sarifFile = (image: string) => `${image.slice(image.lastIndexOf(':') + 1)}.sarif`;
+
+/**
+ * Trivy's SARIF of an image's report (`trivy convert --format sarif`), checked before it goes to code scanning,
+ * where a result left out would close its alert: one run, of Trivy, of this image, with one result for each
+ * vulnerability the report lists.
+ */
+export function checkSarif(sarif: string, report: string, image: string): void {
+  const s = JSON.parse(sarif) as {
+    version?: unknown;
+    runs?: { tool?: { driver?: { name?: unknown } }; results?: unknown; properties?: { imageName?: unknown } }[];
+  };
+  const r = JSON.parse(report) as { Results?: { Vulnerabilities?: unknown }[] };
+  const listed = (r.Results ?? []).reduce((n, x) => n + (Array.isArray(x?.Vulnerabilities) ? x.Vulnerabilities.length : 0), 0);
+  const run = Array.isArray(s.runs) && s.runs.length === 1 ? s.runs[0] : undefined;
+  if (s.version !== '2.1.0' || !run) throw new Error('not one run of SARIF 2.1.0');
+  if (run.tool?.driver?.name !== 'Trivy') throw new Error(`a run of ${String(run.tool?.driver?.name)}, not Trivy`);
+  if (run.properties?.imageName !== image) throw new Error(`of ${String(run.properties?.imageName)}, not ${image}`);
+  const results = Array.isArray(run.results) ? run.results.length : -1;
+  if (results !== listed) throw new Error(`${results} results for the report's ${listed} vulnerabilities`);
 }
 
 /** Where a vulnerable package comes from, which says what fixes it. */
@@ -678,6 +708,8 @@ export interface WatchDeps {
   /** desktop/package-lock.json's text. */
   lockfile: string;
   images: boolean;
+  /** The folder each image's SARIF is written to (`sarifFile()`), when asked for. */
+  sarif?: string;
 }
 
 /**
@@ -686,8 +718,9 @@ export interface WatchDeps {
  * removes (a folder of the runner's would hold root's files it could not remove); with the registry's digest
  * of the first, whose Node.js `imageNode()` reads.
  */
-async function scanImages(run: Run): Promise<{ scans: Scans; digest?: string }> {
+async function scanImages(run: Run): Promise<{ scans: Scans; reports: Record<string, string>; digest?: string }> {
   const scans: Scans = {};
+  const reports: Record<string, string> = {};
   let digest: string | undefined;
   const volume = `security-watch-trivy-${randomBytes(6).toString('hex')}`;
   await run('docker', ['volume', 'create', volume], 60_000);
@@ -719,12 +752,54 @@ async function scanImages(run: Run): Promise<{ scans: Scans; digest?: string }> 
         1_800_000,
       );
       scans[image] = readTrivy(report);
+      reports[image] = report;
       if (image === IMAGES[0]) digest = scannedDigest(report, image);
     }
   } finally {
     await run('docker', ['volume', 'rm', '--force', volume], 60_000).catch(() => undefined);
   }
-  return { scans, ...(digest ? { digest } : {}) };
+  return { scans, reports, ...(digest ? { digest } : {}) };
+}
+
+/**
+ * Each image's report as Trivy's SARIF, written to `dir`, from a copy of the report in a folder of its own for
+ * each image, never one written over (Docker's file sharing on macOS can keep a file's earlier size, and Trivy
+ * then reads it cut short), which Trivy reads only, with no network (`convert` needs no database); each checked
+ * (`checkSarif()`), one that cannot be made or checked an error of its own, its file left unwritten.
+ */
+async function writeSarif(run: Run, reports: Record<string, string>, dir: string): Promise<string[]> {
+  const errors: string[] = [];
+  for (const [image, report] of Object.entries(reports)) {
+    const work = mkdtempSync(join(tmpdir(), 'security-watch-'));
+    try {
+      writeFileSync(join(work, 'report.json'), report);
+      const sarif = await run(
+        'docker',
+        [
+          'run',
+          '--rm',
+          '--network',
+          'none',
+          '--volume',
+          `${work}:/in:ro`,
+          TRIVY,
+          'convert',
+          '--format',
+          'sarif',
+          '--quiet',
+          '/in/report.json',
+        ],
+        300_000,
+      );
+      checkSarif(sarif, report, image);
+      writeFileSync(join(dir, sarifFile(image)), sarif);
+    } catch (err) {
+      errors.push(`The SARIF of ${image}: ${(err as Error).message}`);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  }
+  return errors;
 }
 
 /**
@@ -765,10 +840,19 @@ export async function watch(deps: WatchDeps): Promise<Checked> {
   }
   if (deps.images) {
     let digest: string | undefined;
+    // Never a file of an earlier run's for an image this one could not scan.
+    if (deps.sarif) {
+      mkdirSync(deps.sarif, { recursive: true });
+      for (const image of IMAGES) rmSync(join(deps.sarif, sarifFile(image)), { force: true });
+    }
     try {
       const scanned = await scanImages(deps.run);
       parts.push(imageFindings(scanned.scans));
       digest = scanned.digest;
+      if (deps.sarif) {
+        const errors = await writeSarif(deps.run, scanned.reports, deps.sarif);
+        if (errors.length) parts.push({ ...empty(), errors });
+      }
       if (!digest) parts.push({ ...empty(), errors: [`The image's Node.js: Trivy's report names no digest of ${IMAGES[0]}`] });
     } catch (err) {
       parts.push({ ...empty(), errors: [`The images: ${(err as Error).message}`] });
@@ -795,24 +879,38 @@ export interface Args {
   issues: boolean;
   dryRun: boolean;
   images: boolean;
+  sarif?: string;
 }
 
 export function parseArgs(argv: readonly string[]): Args {
   const args: Args = { issues: false, dryRun: false, images: true };
-  for (const a of argv) {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
     if (a === '--issues') args.issues = true;
     else if (a === '--dry-run') args.dryRun = true;
     else if (a === '--no-images') args.images = false;
-    else throw new Error(`Unknown option: ${a}`);
+    else if (a === '--sarif') {
+      const dir = argv[++i];
+      if (!dir || dir.startsWith('--')) throw new Error('--sarif needs a folder');
+      args.sarif = dir;
+    } else throw new Error(`Unknown option: ${a}`);
   }
   if (args.dryRun && !args.issues) throw new Error('--dry-run goes with --issues');
+  if (args.sarif !== undefined && !args.images) throw new Error('--sarif goes with the images, not --no-images');
   return args;
 }
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const lockfile = readFileSync(new URL('../desktop/package-lock.json', import.meta.url), 'utf8');
-  const checked = await watch({ fetch, run: runProgram, today: today(), lockfile, images: args.images });
+  const checked = await watch({
+    fetch,
+    run: runProgram,
+    today: today(),
+    lockfile,
+    images: args.images,
+    ...(args.sarif ? { sarif: args.sarif } : {}),
+  });
   for (const line of checked.lines) console.log(line);
   for (const f of checked.findings) console.log(`FOUND ${f.key}: ${f.title}`);
   for (const e of checked.errors) console.error(`could not check: ${e}`);

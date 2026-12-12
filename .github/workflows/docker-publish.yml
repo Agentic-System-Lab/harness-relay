@@ -7,12 +7,17 @@ name: Docker Hub
 # pushed by its digest with its provenance and SBOM, and what was pushed compared with what was checked;
 # then published as one image under the release's version (`<version>-offline`), and last `latest`
 # (`offline`) pointed at GitHub's newest release's images, whichever release the run published
-# (scripts/docker/publish.ts). The Release workflow calls it once a release is out, never for a release
-# candidate. Run it by hand (Actions → Docker Hub → Run workflow, from main) for a release that is out:
-# when its publishing failed, or the secrets were not set yet; publishing an older release again never
-# moves `latest` back.
+# (scripts/docker/publish.ts). Each image the run made from its own commit has GitHub's signed build
+# provenance (an artifact attestation, `gh attestation verify`), pushed beside it on Docker Hub, and a
+# storage record that lists it on the organization's Linked artifacts page (the `attest` job). The Release
+# workflow calls it once a release is out, never for a release candidate. Run it by hand (Actions → Docker
+# Hub → Run workflow, from main) for a release that is out: when its publishing failed, or the secrets were
+# not set yet; publishing an older release again never moves `latest` back. Run from the release's tag
+# instead (one whose workflow has the `attest` job), its images are attested too: a run from another commit
+# publishes them without provenance, for good.
 #
-# The repository is the DOCKERHUB_IMAGE variable, else agenticsystemlab/harness-relay. The secrets:
+# The repository is the DOCKERHUB_IMAGE variable, else agenticsystemlab/harness-relay: one on Docker Hub,
+# named without its registry, whose images a run attests and lists on Linked artifacts for good. The secrets:
 # DOCKERHUB_USERNAME, the Docker Hub account or organization that may push there, and DOCKERHUB_TOKEN,
 # its access token with read and write access to it (docs/developer-guide.md, "Releasing"). They are
 # named only by the steps that sign in, after the image is built and checked: npm's packages run only in
@@ -161,6 +166,13 @@ jobs:
     concurrency:
       group: docker-hub-${{ inputs.version }}
       cancel-in-progress: false
+    # Each image this run made (its digest, whichever attempt of the run published it), for the `attest` job:
+    # empty for one an earlier run published.
+    # Never the repository's name, which holds the DOCKERHUB_USERNAME secret: GitHub drops a job's output
+    # that holds a secret.
+    outputs:
+      standard: ${{ steps.standard.outputs.standard }}
+      offline: ${{ steps.offline.outputs.offline }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -197,17 +209,98 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Publish the images under their tags
+      # One step each, so that the image published before the other failed still has its digest for `attest`.
+      - name: Publish the image under its tags
+        id: standard
+        env:
+          VERSION: ${{ inputs.version }}
+          TAGS: ${{ steps.plan.outputs.tags }}
+        run: node scripts/docker/publish.ts merge --version "$VERSION" --tags "$TAGS" --output standard "$RUNNER_TEMP"/digests/standard/*
+
+      - name: Publish the offline image under its tags
+        id: offline
         env:
           VERSION: ${{ inputs.version }}
           TAGS: ${{ steps.plan.outputs.tags }}
           OFFLINE_TAGS: ${{ steps.plan.outputs.offline_tags }}
         run: |
-          node scripts/docker/publish.ts merge --version "$VERSION" --tags "$TAGS" "$RUNNER_TEMP"/digests/standard/*
-          node scripts/docker/publish.ts merge --version "$VERSION" --tags "$OFFLINE_TAGS" "$RUNNER_TEMP"/digests/offline/*
+          node scripts/docker/publish.ts merge --version "$VERSION" --tags "$OFFLINE_TAGS" --output offline "$RUNNER_TEMP"/digests/offline/*
           {
             echo "On Docker Hub: \`${TAGS// /\`, \`}\`, and the offline image \`${OFFLINE_TAGS// /\`, \`}\` (linux/amd64, linux/arm64), published by this run but for a tag said above to be kept as it was."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # GitHub's signed build provenance for each image this run made (actions/attest: an artifact attestation
+  # of its digest, kept by GitHub, its signature in Sigstore's public transparency log, and pushed beside the
+  # image on Docker Hub, as a referrer of its digest, or under a `sha256-<digest>` tag on a registry that takes
+  # none), and its storage record, which lists it on the organization's Linked artifacts page; all for good.
+  # Never for an image an earlier run published, nor one this run built from another commit than its own (run
+  # by hand from main after the release): the provenance names the commit the run is on as its source; nor
+  # one attested and recorded already (Re-run failed jobs runs it again). A job for each image, neither stopping the
+  # other; after `publish`, even one that failed after publishing one image; alone may mint the token
+  # Sigstore signs with; `latest` never waits on it. A storage record that cannot be made is a warning of
+  # actions/attest's.
+  attest:
+    name: Attest the ${{ matrix.flavor }} image's provenance
+    needs: [plan, publish]
+    if: ${{ !cancelled() && (needs.publish.outputs.standard != '' || needs.publish.outputs.offline != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: standard
+            suffix: ''
+          - flavor: offline
+            suffix: -offline
+    steps:
+      # Only this run's builds give this digest (their provenance makes each one's own), so a storage record of
+      # it for this repository found already is this run's, made before this job ran again: actions/attest
+      # (v4.2.2, read when it moves) makes it last, once the attestation is signed, kept by GitHub and pushed to
+      # Docker Hub. Then it is not signed again; one whose push or record failed is, and so made whole. When
+      # GitHub cannot say, or names it otherwise than actions/attest gave it, it is signed again: perhaps a
+      # second time, never not at all.
+      - name: Check that this run made the image, from its own commit, and has not attested it yet
+        id: own
+        env:
+          DIGEST: ${{ needs.publish.outputs[matrix.flavor] }}
+          BUILT: ${{ needs.plan.outputs.commit }}
+          SUBJECT: docker.io/${{ env.DOCKER_IMAGE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$DIGEST" ]; then
+            echo "Nothing to attest: this run did not make the image (an earlier run published it, or this one did not get that far)."
+          elif [ "$BUILT" != "$GITHUB_SHA" ]; then
+            echo "::warning::Not attested: the image was built from $BUILT, and its provenance would name the commit this run is on, $GITHUB_SHA. Run the workflow from the release's tag to publish a release's images with their provenance."
+          elif found=$(gh api "orgs/$GITHUB_REPOSITORY_OWNER/artifacts/$DIGEST/metadata/storage-records" --jq '[.storage_records[] | select(.name == env.SUBJECT)] | length' 2> "$RUNNER_TEMP/found.txt") && [ "$found" -gt 0 ]; then
+            echo "Attested already, by an earlier attempt of this run, and recorded: $DIGEST"
+          else
+            if [ -s "$RUNNER_TEMP/found.txt" ] && ! grep -q 'no artifacts found (HTTP 404)' "$RUNNER_TEMP/found.txt"; then
+              echo "::warning::GitHub could not say whether $DIGEST is recorded already ($(tr '\n' ' ' < "$RUNNER_TEMP/found.txt")): attested, perhaps a second time."
+            fi
+            echo "attest=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: ${{ steps.own.outputs.attest == 'true' }}
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Docker Hub's repository with its registry's name first, as actions/attest asks for an image there.
+      - name: Attest the image
+        if: ${{ steps.own.outputs.attest == 'true' }}
+        uses: actions/attest@v4
+        with:
+          subject-name: docker.io/${{ env.DOCKER_IMAGE }}
+          subject-digest: ${{ needs.publish.outputs[matrix.flavor] }}
+          subject-version: ${{ inputs.version }}${{ matrix.suffix }}
+          push-to-registry: true
 
   # `latest` and `offline`, pointed at GitHub's newest release's images whichever release this run
   # published: one run at a time, each asking which release is the newest just before it moves them, so

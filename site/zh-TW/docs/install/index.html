@@ -549,7 +549,7 @@
               Compose 就行。對話與設定在重新啟動和更新後都會保留，並處理你交給它的一個資料夾裡的專案。成員和在 app 裡一樣，在<b>設定</b>中安裝；登入時請選會顯示連結或代碼的方式，因為容器裡不會打開瀏覽器。
             </p>
             <p>
-              每個正式版都會在 Docker Hub 放兩種映像檔，名稱都是 <code>agenticsystemlab/harness-relay</code>，各有 x86_64 與 Arm 版。選一種，把它的指令貼到那台機器的終端機（Linux，或裝了
+              每個正式版都會在 Docker Hub 放兩種映像檔，名稱都是 <a href="https://hub.docker.com/r/agenticsystemlab/harness-relay"><code>agenticsystemlab/harness-relay</code></a>，各有 x86_64 與 Arm 版。選一種，把它的指令貼到那台機器的終端機（Linux，或裝了
               OrbStack 的 macOS）執行一次，用你自己在 <code>docker</code> 群組裡的使用者，不要用 root（容器從不以 root 執行）；機器需要 Git，以及有 Compose v2 的
               Docker。這些指令會把最新的正式版取得到新的 <code>harness-relay</code> 資料夾、把你的設定寫進它的 <code>.env</code> 檔、啟動它，並印出登入連結。在 Ubuntu 23.10
               以後的版本上，還要<a href="#docker-ubuntu">載入它的 AppArmor 設定檔</a>。之後要更新或換映像檔，不要再貼一次指令（那會寫出新的 <code>.env</code>），請照<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md#更新備份移除">更新、備份、移除</a>或<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md#docker-hub-上的映像檔">Docker Hub 上的映像檔</a>做。設定、適合哪些雲端機器，以及有哪些不同，請閱讀<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.zh-TW.md">用 Docker 執行</a>。

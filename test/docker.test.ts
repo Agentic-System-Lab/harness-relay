@@ -1291,7 +1291,15 @@ describe('the Docker workflow', () => {
     strategy: { matrix: { arch: string[]; offline: boolean[]; include: { arch: string; runner: string }[] } };
     services?: Record<string, { image: string; ports: string[] }>;
     env?: Record<string, string>;
-    steps: { name?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, string> }[];
+    steps: {
+      name?: string;
+      id?: string;
+      uses?: string;
+      run?: string;
+      shell?: string;
+      env?: Record<string, string>;
+      with?: Record<string, string>;
+    }[];
   };
   const jobs = (parse(workflow) as { jobs: Record<string, Job> }).jobs;
 
@@ -1338,12 +1346,22 @@ describe('the Docker workflow', () => {
       'node scripts/docker/publish.ts smoke harness-relay:publish-check --flavor "$FLAVOR"',
       '--push --digest-file "$RUNNER_TEMP/digests/linux-amd64"',
       'node scripts/docker/publish.ts same harness-relay:publish-check --platform linux/amd64 "$RUNNER_TEMP/digests/linux-amd64"',
-      'node scripts/docker/publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*',
+      'node scripts/docker/publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" --output made "$RUNNER_TEMP"/digests/*',
+      // The digest it gives the Docker Hub workflow's attestation: the one the registry itself gives.
+      `test -n "$MADE" && test "$MADE" = "$(docker buildx imagetools inspect "$DOCKER_IMAGE:$VERSION$SUFFIX" --format '{{.Manifest.Digest}}')"`,
       // Published again, asked with another version annotation that a new index would carry: the tag kept
-      // as it is, byte for byte.
-      'node scripts/docker/publish.ts merge --version "$VERSION-again" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX"',
+      // as it is, byte for byte, and of the same digests (as Re-run failed jobs has them), the same digest to
+      // attest.
+      'node scripts/docker/publish.ts merge --version "$VERSION-again" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" --output again',
       "grep -q 'is published already: kept as it is'",
+      'grep -qx "again=$MADE" "$RUNNER_TEMP/again.txt"',
       'test "$before" = "$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)"',
+      // Another build of the same, as a new run pushes it: another digest, the tag kept and nothing to attest.
+      'node scripts/docker/publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --push --digest-file "$RUNNER_TEMP/other/linux-amd64"',
+      'test "$(cat "$RUNNER_TEMP/other/linux-amd64")" != "$(cat "$RUNNER_TEMP/digests/linux-amd64")"',
+      'node scripts/docker/publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" --output other "$RUNNER_TEMP"/other/*',
+      'grep -q \'is published already: kept as it is\' "$RUNNER_TEMP/other.txt"',
+      'grep -qx \'other=\' "$RUNNER_TEMP/other.txt"',
       'node scripts/docker/publish.ts latest',
       'docker image rm harness-relay:publish-check',
       'node scripts/docker/publish.ts smoke "$DOCKER_IMAGE:$NEWEST" --flavor "$FLAVOR"',
@@ -1355,6 +1373,10 @@ describe('the Docker workflow', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     // Under bash's -o pipefail, so that an inspect that fails is not two empty hashes alike.
     expect(job.steps.find((s) => s.run?.includes('$VERSION-again'))?.shell).toBe('bash');
+    expect(job.steps.find((s) => s.run?.includes('--output other'))?.shell).toBe('bash');
+    for (const step of job.steps.filter((s) => s.run?.includes('$MADE'))) expect(step.env?.MADE).toBe('${{ steps.merge.outputs.made }}');
+    expect(job.steps.filter((s) => s.run?.includes('$MADE'))).toHaveLength(2);
+    expect(job.steps.find((s) => s.run?.includes('--output made'))?.id).toBe('merge');
     // BuildKit in a container, which reaches the runner's registry on its network.
     expect(job.steps.find((s) => s.uses?.startsWith('docker/setup-buildx-action@'))?.with?.['driver-opts']).toBe('network=host');
   });

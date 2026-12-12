@@ -220,19 +220,46 @@ jobs:
       - name: Check that it is the image checked
         run: node scripts/docker/publish.ts same harness-relay:publish-check --platform linux/amd64 "$RUNNER_TEMP/digests/linux-amd64"
 
+      # With the digest of the image it made, as the Docker Hub workflow's `attest` job is given it: the
+      # registry's own, read back here (no attestation is made here, as it would be GitHub's for good).
       - name: Publish it under the version
-        run: node scripts/docker/publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/*
+        id: merge
+        run: node scripts/docker/publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" --output made "$RUNNER_TEMP"/digests/*
 
-      # A run again (by hand, for a release published already) keeps a version's image as it is. Asked
-      # with another version annotation, which an index made again would carry, its bytes stay the same.
-      # (bash: -o pipefail, so that an inspect that fails is not two empty hashes alike.)
+      # The digest the registry itself gives for the index it made of what the build pushed (each platform an
+      # index of its image and the image's attestation, which merge checks it lists).
+      - name: Check the digest it gives for the attestation
+        env:
+          MADE: ${{ steps.merge.outputs.made }}
+        run: test -n "$MADE" && test "$MADE" = "$(docker buildx imagetools inspect "$DOCKER_IMAGE:$VERSION$SUFFIX" --format '{{.Manifest.Digest}}')"
+
+      # A run again keeps a version's image as it is. Asked with another version annotation, which an index made
+      # again would carry, its bytes stay the same. With the same digests, as Re-run failed jobs has them after
+      # one that failed once it was published, it gives the same digest to attest (a run by hand, which pushes
+      # others, gets none). (bash: -o pipefail, so that an inspect that fails is not two empty hashes alike.)
       - name: Publish it again, which keeps it
         shell: bash
+        env:
+          MADE: ${{ steps.merge.outputs.made }}
         run: |
           before=$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)
-          node scripts/docker/publish.ts merge --version "$VERSION-again" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" "$RUNNER_TEMP"/digests/* | tee "$RUNNER_TEMP/again.txt"
+          node scripts/docker/publish.ts merge --version "$VERSION-again" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" --output again "$RUNNER_TEMP"/digests/* | tee "$RUNNER_TEMP/again.txt"
           grep -q 'is published already: kept as it is' "$RUNNER_TEMP/again.txt"
+          grep -qx "again=$MADE" "$RUNNER_TEMP/again.txt"
           test "$before" = "$(docker buildx imagetools inspect --raw "$DOCKER_IMAGE:$VERSION$SUFFIX" | sha256sum)"
+
+      # Another build of the same, as a new run (by hand, or Re-run all jobs) pushes it: from the same cache,
+      # its own provenance makes it another digest, so merge keeps the tag and gives nothing to attest, never
+      # attesting an image an earlier run built.
+      - name: Push another build and publish it, which gives nothing to attest
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/other"
+          node scripts/docker/publish.ts build --flavor "$FLAVOR" --platform linux/amd64 --version "$VERSION" --commit "$GITHUB_SHA" --push --digest-file "$RUNNER_TEMP/other/linux-amd64"
+          test "$(cat "$RUNNER_TEMP/other/linux-amd64")" != "$(cat "$RUNNER_TEMP/digests/linux-amd64")"
+          node scripts/docker/publish.ts merge --version "$VERSION" --tags "$DOCKER_IMAGE:$VERSION$SUFFIX" --output other "$RUNNER_TEMP"/other/* | tee "$RUNNER_TEMP/other.txt"
+          grep -q 'is published already: kept as it is' "$RUNNER_TEMP/other.txt"
+          grep -qx 'other=' "$RUNNER_TEMP/other.txt"
 
       # The other flavor is not published here: its tag stays as it is.
       - name: Point the newest's tag at it

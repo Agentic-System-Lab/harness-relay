@@ -85,7 +85,7 @@ docker compose exec relay npm run --silent login
 - **映像檔**：就是 `docker compose` 從 repository 建置的映像檔（`Dockerfile` 的 `relay` 階段），沒有 agent CLI，使用者 `node` 用 Node.js 自己的 id（1000:1000）。
 - **離線映像檔**：同一個映像檔，再加上沒有網際網路的機器沒辦法從設定頁下載的東西（`offline` 階段，多約 2.9 GB）：[語音輸入](user-guide.zh-TW.md#語音輸入)的引擎、它的三個模型和語者分離，以及[電腦工具](#電腦工具)用的 Cua 程式。電腦本身（agent 使用的桌面）不在裡面：要用 `compose.computer.yaml` 在它旁邊執行一台（[電腦工具](#電腦工具)）。它們跟從設定頁安裝時一樣安裝，在每種處理器上檢查過，在映像檔裡是唯讀的：設定頁把它們顯示為已附帶，不會提供下載或移除。給[沒有網際網路的機器](#沒有網際網路的機器)用，或任何你希望一開始就準備好它們的地方。
 
-Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。Docker Hub 上只有它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)列出的正式版：沒有這些映像檔之前的正式版：commit 裡沒有含這兩種映像檔的 `Dockerfile` 的正式版（包括 2026-12-11 和更早的），永遠沒辦法發布到那裡。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。版本的 tag 一經發布就不會再變：重新發布一個正式版會讓它保持原樣。
+Release workflow 在每種處理器上各自建置每個映像檔、在那裡檢查它能啟動（離線映像檔還會檢查語音輸入能用它的檔案轉寫，以及 Cua 是設定頁安裝的版本），再連同它的 provenance 和 SBOM 一起發布；release candidate 不會發布。2026-12-12 之後的正式版（它們的 workflow 會簽署），Release workflow 發布的每個映像檔還附有 GitHub 簽署的建置來源證明（artifact attestation），證明它是這個 repository 的 Docker Hub workflow 從哪個 commit 建置的：用 `gh attestation verify oci://docker.io/agenticsystemlab/harness-relay:latest --repo Agentic-System-Lab/harness-relay` 檢查（任何 tag 都行，`offline` 也是）。Docker Hub 上只有它的 [tag 列表](https://hub.docker.com/r/agenticsystemlab/harness-relay/tags)列出的正式版：沒有這些映像檔之前的正式版：commit 裡沒有含這兩種映像檔的 `Dockerfile` 的正式版（包括 2026-12-11 和更早的），永遠沒辦法發布到那裡。它沒有的正式版，就從 repository 建置，`RELAY_BASE` 維持原樣。版本的 tag 一經發布就不會再變：重新發布一個正式版會讓它保持原樣。
 
 | Tag | 是什麼 |
 | --- | --- |
@@ -359,7 +359,7 @@ services:
 - **容器設定的代價**：seccomp 和 AppArmor 設為 unconfined 後，容器裡的程式可以呼叫所有系統呼叫、建立 user namespace；這是 bubblewrap 需要的，但也讓 agent 的指令能碰到比 Docker 預設更多的 kernel 功能。容器不會拿到 Docker 預設以外的 capability，沒有 `privileged`，也沒有 Docker socket（agent 拿到它就等於拿到整台機器）。請在專門用來做這件事的機器上執行，不要用存著別人資料的機器。
 - **完全存取**：有完全存取的 agent 能做容器使用者能做的任何事：讀寫你的 workspace、home volume 裡各 CLI 的登入、data volume 裡的資料庫和 `secrets.key`（因此也包括你存的 API key），以及連上網路。權限低於完全存取時，沙箱不讓 agent 碰資料資料夾和資料庫（[agent 不能讀寫的地方](sandboxing.zh-TW.md#agent-不能讀寫的地方)）。
 - **你的資料**：data volume 裡有資料庫和替它的密鑰加密的金鑰；home volume 裡有各 CLI 的登入。任何能在那台機器上使用 Docker 的人（`docker` 群組等同 root）都讀得到兩者。
-- **已知漏洞**：每個正式版都會用套件的最新版本重新建置映像檔。專案每天掃描發布的映像檔，為可修正的漏洞維護 issue，每個來源一個（[開發者指南](developer-guide.zh-TW.md#持續整合ci)的安全性監看）；`docker compose pull`（或 `--build --pull`）會拿到較新正式版的映像檔。
+- **已知漏洞**：每個正式版都會用套件的最新版本重新建置映像檔。專案每天掃描發布的映像檔，為可修正的漏洞維護 issue，每個來源一個，也列在 repository 的 code scanning alert 裡（[開發者指南](developer-guide.zh-TW.md#持續整合ci)的安全性監看）；`docker compose pull`（或 `--build --pull`）會拿到較新正式版的映像檔。
 - **旁邊的電腦**（[電腦工具](#電腦工具)）：它自己的容器，用 Docker 的預設選項加上 `no-new-privileges`，不 publish 連接埠，沒有 Docker socket；Harness Relay 只用它的權杖連到它，而權杖是一個檔案，權限低於完全存取時沙箱不讓 agent 讀，只讀進 Cua 自己程序的環境變數（[沙箱](sandboxing.zh-TW.md#對話的電腦)說明這還留下什麼）。
 
 ## 有哪些不同

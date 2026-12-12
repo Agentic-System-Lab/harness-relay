@@ -33,3 +33,6 @@ design/usability/designlead/
 .env
 compose.override.yaml
 /workspace/
+
+# The security watch's SARIF, when run here with --sarif security-watch-sarif.
+security-watch-sarif/

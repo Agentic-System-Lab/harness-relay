@@ -1,11 +1,14 @@
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import { WSL_NODE } from '../desktop/src/wsl';
 import { NODE_VERSION } from '../src/server/cliInstall';
 import {
   ELECTRON_REGISTRY,
   electronFindings,
   GONE,
+  checkSarif,
   IMAGES,
   imageFindings,
   imagePin,
@@ -29,6 +32,7 @@ import {
   readNodeIndex,
   readNodeSchedule,
   readTrivy,
+  sarifFile,
   scannedDigest,
   today,
   TRIVY,
@@ -41,6 +45,25 @@ import {
 } from '../scripts/security-watch';
 
 const repo = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+
+const scratch = mkdtempSync(join(tmpdir(), 'security-watch-test-'));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** Trivy's SARIF of a report as `trivy convert` makes it, as far as the watch checks it: `extra` results more. */
+const sarifOf = (report: string, extra = 0) => {
+  const r = JSON.parse(report) as { ArtifactName: string; Results: { Vulnerabilities?: unknown[] }[] };
+  const listed = r.Results.reduce((n, x) => n + (x.Vulnerabilities?.length ?? 0), 0);
+  return JSON.stringify({
+    version: '2.1.0',
+    runs: [
+      {
+        tool: { driver: { name: 'Trivy', version: '0.77.0' } },
+        properties: { imageName: r.ArtifactName },
+        results: Array.from({ length: listed + extra }, (_, i) => ({ ruleId: `CVE-${i}` })),
+      },
+    ],
+  });
+};
 
 const releases: NodeRelease[] = [
   { version: '26.16.0', date: '2026-12-20', security: false },
@@ -250,6 +273,29 @@ describe('the images', () => {
     expect(of([`${DIGEST.split('@')[0]}@sha256:short`])).toBeUndefined();
     expect(of([`${DIGEST} --privileged`])).toBeUndefined();
     expect(of(undefined)).toBeUndefined();
+  });
+
+  it("checks Trivy's SARIF before code scanning gets it: one run of Trivy, of this image, a result for each vulnerability", () => {
+    const report = JSON.stringify({
+      SchemaVersion: 2,
+      ArtifactName: IMAGES[0],
+      Results: [{ Class: 'os-pkgs' }, { Class: 'lang-pkgs', Vulnerabilities: [{}, {}] }],
+    });
+    const good = JSON.parse(sarifOf(report)) as { runs: Record<string, unknown>[] } & Record<string, unknown>;
+    expect(() => checkSarif(JSON.stringify(good), report, IMAGES[0])).not.toThrow();
+    const bad = (change: (s: typeof good) => void) => {
+      const s = structuredClone(good);
+      change(s);
+      return () => checkSarif(JSON.stringify(s), report, IMAGES[0]);
+    };
+    expect(bad((s) => (s.version = '2.0.0'))).toThrow('not one run of SARIF 2.1.0');
+    expect(bad((s) => s.runs.push(s.runs[0]!))).toThrow('not one run of SARIF 2.1.0');
+    expect(bad((s) => (s.runs[0]!.tool = { driver: { name: 'Grype' } }))).toThrow('a run of Grype, not Trivy');
+    expect(bad((s) => (s.runs[0]!.properties = { imageName: IMAGES[1] }))).toThrow(`of ${IMAGES[1]}, not ${IMAGES[0]}`);
+    expect(() => checkSarif(sarifOf(report, 1), report, IMAGES[0])).toThrow("3 results for the report's 2 vulnerabilities");
+    expect(bad((s) => delete s.runs[0]!.results)).toThrow("-1 results for the report's 2 vulnerabilities");
+    expect(() => checkSarif('not json', report, IMAGES[0])).toThrow();
+    expect(IMAGES.map(sarifFile)).toEqual(['latest.sarif', 'offline.sarif']);
   });
 
   it('makes one finding for each origin, each vulnerability once with the images it is in', () => {
@@ -670,6 +716,79 @@ describe('a run', () => {
     expect(d.findings.map((f) => f.key)).toEqual(['image:node']);
   });
 
+  it("writes each image's SARIF from Trivy's conversion of the same report, checked, and none for an image it could not scan or convert", async () => {
+    const dir = join(scratch, 'sarif');
+    // Each report naming the image scanned, as Trivy's does.
+    const named = (image: string) => report.replace('"ArtifactName":"x"', `"ArtifactName":${JSON.stringify(image)}`);
+    const ran: string[][] = [];
+    let convert = (r: string) => sarifOf(r);
+    const run: Run = async (bin, args) => {
+      ran.push([bin, ...args]);
+      if (args.includes('convert')) {
+        const mount = args[args.indexOf('--volume') + 1]!;
+        return convert(readFileSync(join(mount.slice(0, -':/in:ro'.length), 'report.json'), 'utf8'));
+      }
+      if (args[0] === 'run' && args.includes('--entrypoint')) return 'v24.24.0\n';
+      if (args[0] === 'run') return named(args[args.length - 1]!);
+      return '';
+    };
+    const c = await watch({ fetch: fakeFetch(), run, today: '2026-12-12', lockfile, images: true, sarif: dir });
+    expect(c.errors).toEqual([]);
+    for (const image of IMAGES) expect(readFileSync(join(dir, sarifFile(image)), 'utf8')).toBe(sarifOf(named(image)));
+    // Trivy's own conversion, of a copy of the report it reads only, in a folder of its own for each image
+    // (never a file written over), with no network, and that copy removed.
+    const converts = ran.filter((r) => r.includes('convert'));
+    expect(converts).toHaveLength(IMAGES.length);
+    expect(new Set(converts.map((r) => r[r.indexOf('--volume') + 1])).size).toBe(IMAGES.length);
+    for (const r of converts) {
+      const mount = r[r.indexOf('--volume') + 1]!;
+      expect(r).toEqual([
+        'docker',
+        'run',
+        '--rm',
+        '--network',
+        'none',
+        '--volume',
+        mount,
+        TRIVY,
+        'convert',
+        '--format',
+        'sarif',
+        '--quiet',
+        '/in/report.json',
+      ]);
+      expect(mount.endsWith(':/in:ro')).toBe(true);
+      expect(existsSync(mount.slice(0, -':/in:ro'.length))).toBe(false);
+    }
+    // One whose conversion fails, or does not check: an error of its own, its file not written, an earlier
+    // run's removed; the issues as the scans found them.
+    writeFileSync(join(dir, 'offline.sarif'), 'an earlier run');
+    convert = (r) => {
+      if (r.includes(':offline')) throw new Error('docker run: convert failed');
+      return sarifOf(r, 1);
+    };
+    const d = await watch({ fetch: fakeFetch(), run, today: '2026-12-12', lockfile, images: true, sarif: dir });
+    expect(d.errors).toEqual([
+      `The SARIF of ${IMAGES[0]}: 2 results for the report's 1 vulnerabilities`,
+      `The SARIF of ${IMAGES[1]}: docker run: convert failed`,
+    ]);
+    expect(d.findings.map((f) => f.key)).toEqual(['image:node']);
+    expect(d.covers).toContain('image:*');
+    for (const image of IMAGES) expect(existsSync(join(dir, sarifFile(image)))).toBe(false);
+    // A scan that fails: no file at all, nothing converted.
+    writeFileSync(join(dir, 'latest.sarif'), 'an earlier run');
+    const before = ran.length;
+    const failing: Run = async (bin, args) => {
+      ran.push([bin, ...args]);
+      if (args.includes(TRIVY)) throw new Error('docker run: MANIFEST_UNKNOWN');
+      return '';
+    };
+    const e = await watch({ fetch: fakeFetch(), run: failing, today: '2026-12-12', lockfile, images: true, sarif: dir });
+    expect(e.errors).toEqual(['The images: docker run: MANIFEST_UNKNOWN']);
+    for (const image of IMAGES) expect(existsSync(join(dir, sarifFile(image)))).toBe(false);
+    expect(ran.slice(before).some((r) => r.includes('convert'))).toBe(false);
+  });
+
   it('says what it could not check, and covers nothing of it', async () => {
     const run: Run = async (_bin, args) => {
       if (args[0] === 'volume') throw new Error('docker volume: Cannot connect to the Docker daemon');
@@ -700,23 +819,58 @@ describe('its command line and its workflow', () => {
   it('takes its options, and refuses others', () => {
     expect(parseArgs([])).toEqual({ issues: false, dryRun: false, images: true });
     expect(parseArgs(['--issues', '--dry-run', '--no-images'])).toEqual({ issues: true, dryRun: true, images: false });
+    expect(parseArgs(['--issues', '--sarif', 'out'])).toEqual({ issues: true, dryRun: false, images: true, sarif: 'out' });
+    expect(() => parseArgs(['--sarif'])).toThrow('--sarif needs a folder');
+    expect(() => parseArgs(['--sarif', '--issues'])).toThrow('--sarif needs a folder');
+    expect(() => parseArgs(['--sarif', 'out', '--no-images'])).toThrow('--sarif goes with the images, not --no-images');
     expect(() => parseArgs(['--dry-run'])).toThrow('--dry-run goes with --issues');
     expect(() => parseArgs(['--fix'])).toThrow('Unknown option: --fix');
     expect(today(new Date('2026-12-11T16:30:00Z'))).toBe('2026-12-12');
   });
 
-  it('runs daily on the project only, writing issues only outside a pull request, whose run changes none', () => {
+  it('runs daily on the project only, writing issues and code scanning alerts only outside a pull request, whose run changes none', () => {
     const wf = repo('.github/workflows/security-watch.yml');
     expect(wf).toContain("- cron: '41 0 * * *'");
     expect(wf).toContain('permissions: {}');
-    const [, watchJob, tryJob] = wf.split(/\n  (?=watch:|try:)/);
+    const [, watchJob, uploadJob, tryJob] = wf.split(/\n  (?=watch:|code-scanning:|try:)/);
     expect(watchJob).toContain("if: github.repository == 'Agentic-System-Lab/harness-relay' && github.event_name != 'pull_request'");
     expect(watchJob).toContain('issues: write');
-    expect(watchJob).toContain('run: npx tsx scripts/security-watch.ts --issues\n');
+    expect(watchJob).toContain('run: npx tsx scripts/security-watch.ts --issues --sarif security-watch-sarif\n');
+    // The watch runs npm's packages, so its token never writes code scanning: it keeps the SARIF it wrote,
+    // whatever else failed, for a job of its own that runs nothing of the repository's.
+    expect(watchJob).not.toContain('security-events');
+    expect(watchJob).toContain(`      - name: Keep the images' findings for code scanning
+        id: sarif
+        if: \${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: security-watch-sarif
+          path: security-watch-sarif/*.sarif
+          if-no-files-found: ignore
+`);
+    expect(watchJob).toContain('sarif: ${{ steps.sarif.outputs.artifact-id }}');
+    expect(uploadJob).toContain('needs: watch');
+    expect(uploadJob).toContain("if: ${{ !cancelled() && needs.watch.outputs.sarif != '' }}");
+    expect(uploadJob).toContain('    permissions:\n      contents: read\n      security-events: write\n    steps:');
+    expect(uploadJob).not.toMatch(/actions\/checkout@|actions\/setup-node@|\brun:/);
+    expect(uploadJob).toContain('name: security-watch-sarif\n          path: security-watch-sarif\n');
+    // Each image's SARIF in a category of its own, only when written.
+    for (const tag of ['latest', 'offline'])
+      expect(uploadJob).toContain(
+        `        if: \${{ hashFiles('security-watch-sarif/${tag}.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: security-watch-sarif/${tag}.sarif
+          category: security-watch-${tag}
+`,
+      );
     expect(tryJob).toContain("if: github.event_name == 'pull_request'");
     expect(tryJob).toContain('issues: read');
     expect(tryJob).not.toContain('issues: write');
-    expect(tryJob).toContain('run: npx tsx scripts/security-watch.ts --issues --dry-run');
+    expect(tryJob).not.toContain('security-events');
+    expect(tryJob).not.toContain('upload-sarif');
+    expect(tryJob).not.toContain('upload-artifact');
+    expect(tryJob).toContain('run: npx tsx scripts/security-watch.ts --issues --dry-run --sarif security-watch-sarif');
     for (const job of [watchJob!, tryJob!]) expect(job).toContain('persist-credentials: false');
   });
 
