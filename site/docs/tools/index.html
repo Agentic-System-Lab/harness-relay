@@ -1139,6 +1139,18 @@
                   <td>2 (0–5)</td>
                   <td>How many times in a row a conversation Harness Relay stopping cut off carries on by itself when it starts again. 0: it waits for <b>Let the team continue</b>.</td>
                 </tr>
+                <tr>
+                  <th scope="row">Silence before a turn is tried again</th>
+                  <td><code>RELAY_TURN_HEARTBEAT_MIN</code></td>
+                  <td>15 min (0–1440)</td>
+                  <td>How long a member's program may say nothing at all before its turn is taken for stuck, stopped and tried again. A command it runs, and an approval or a hand-over waiting for you, do not count. 0 turns it off.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Chat history for a new session</th>
+                  <td><code>RELAY_FRESH_HISTORY_MAX_CHARS</code></td>
+                  <td>200,000 characters (0–2,000,000)</td>
+                  <td>How much of the chat a member starting a new session reads as it was written; the older messages reach it as a short summary. 0 sends the whole chat.</td>
+                </tr>
               </tbody>
             </table>
           </section>

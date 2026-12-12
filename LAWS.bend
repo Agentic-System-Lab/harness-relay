@@ -8,6 +8,7 @@ import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
+import ./bend/durable.bend as Dur
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -1894,3 +1895,182 @@ law focus_reading_end_only_for_the_latest_review:
 law focus_reading_end_only_where_the_digest_is:
   for l: Bool
   {Focus.at_reading_end(False{}, l, False{}) == False{} : Bool}
+
+# --- 10. Durable runs (docs/proposals/durable-runs.md, bend/durable.bend) ----
+
+law durable_completed_is_absorbing:
+  for to: Dur.RunStatus
+  {Dur.can_transition_status(Dur.StatusCompleted{}, to) == False{} : Bool}
+
+law durable_failed_is_absorbing:
+  for to: Dur.RunStatus
+  {Dur.can_transition_status(Dur.StatusFailed{}, to) == False{} : Bool}
+
+law durable_aborted_is_absorbing:
+  for to: Dur.RunStatus
+  {Dur.can_transition_status(Dur.StatusAborted{}, to) == False{} : Bool}
+
+law durable_done_phase_is_final:
+  for to: Dur.Phase
+  {Dur.can_advance_phase(Dur.PhaseDone{}, to) == False{} : Bool}
+
+law durable_planning_never_comes_back:
+  for from: Dur.Phase
+  {Dur.can_advance_phase(from, Dur.PhasePlanning{}) == Dur.is_planning(from) : Bool}
+
+law durable_busy_run_settles:
+  for w: Bool
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(True{}, w, t, tl, n, c, r, l) == Dur.StepSettle{} : Dur.RecoveryStep}
+
+law durable_waiting_user_never_carries_on:
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, True{}, t, tl, n, c, r, l) == Dur.StepWaitUser{} : Dur.RecoveryStep}
+
+law durable_tracked_run_goes_to_its_schedule:
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, True{}, tl, n, c, r, l) == Dur.StepRetryTracked{} : Dur.RecoveryStep}
+
+law durable_turns_hand_back_at_limit:
+  for n: Dur.PendingNext
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, c, l, l) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_turns_hand_back_when_off:
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_next_step_never_past_limit:
+  for n: Dur.PendingNext
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, n, c, l, l) == Dur.StepSettle{} : Dur.RecoveryStep}
+
+law durable_nothing_left_settles:
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.NextNone{}, c, r, l) == Dur.StepSettle{} : Dur.RecoveryStep}
+
+law durable_crash_resumes_fresh:
+  for n: Dur.PendingNext
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, False{}, 0n, 1n+l) == Dur.StepResumeFresh{} : Dur.RecoveryStep}
+
+law durable_clean_stop_resumes_sessions:
+  for n: Dur.PendingNext
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, True{}, 0n, 1n+l) == Dur.StepResumeSession{} : Dur.RecoveryStep}
+
+law durable_fired_timer_never_fires_again:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.TimerFired{}, wake_at, now) == False{} : Bool}
+
+law durable_cancelled_timer_never_fires:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.TimerCancelled{}, wake_at, now) == False{} : Bool}
+
+law durable_timer_never_fires_early:
+  for now: Nat
+  for extra: Nat
+  {Dur.timer_is_due(Dur.TimerPending{}, Nat.add(now, 1n+extra), now) == False{} : Bool}
+
+law durable_usage_sleep_only_for_usage_limit:
+  for ab: Bool
+  for fut: Bool
+  for cap: Bool
+  {Dur.may_sleep_for_usage_reset(Dur.ErrOther{}, ab, fut, cap) == False{} : Bool}
+
+law durable_usage_sleep_never_when_stopped:
+  for err: Dur.ErrorClass
+  for fut: Bool
+  for cap: Bool
+  {Dur.may_sleep_for_usage_reset(err, True{}, fut, cap) == False{} : Bool}
+
+law durable_usage_sleep_needs_a_future_reset:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for cap: Bool
+  {Dur.may_sleep_for_usage_reset(err, ab, False{}, cap) == False{} : Bool}
+
+law durable_usage_sleep_within_its_cap:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for fut: Bool
+  {Dur.may_sleep_for_usage_reset(err, ab, fut, False{}) == False{} : Bool}
+
+law durable_heartbeat_off_never_fires:
+  for w: Bool
+  for t: Bool
+  for p: Bool
+  {Dur.heartbeat_expired(False{}, w, t, p) == False{} : Bool}
+
+law durable_heartbeat_never_while_the_user_is_waited_for:
+  for e: Bool
+  for t: Bool
+  for p: Bool
+  {Dur.heartbeat_expired(e, True{}, t, p) == False{} : Bool}
+
+law durable_heartbeat_never_during_a_tool_call:
+  for e: Bool
+  for w: Bool
+  for p: Bool
+  {Dur.heartbeat_expired(e, w, True{}, p) == False{} : Bool}
+
+law durable_completed_signal_is_never_acted_on:
+  for a: Nat
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigCompleted{}, a, m, f) == Dur.DispIgnore{} : Dur.SignalDisp}
+
+law durable_dead_letter_signal_is_never_acted_on:
+  for a: Nat
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigDeadLetter{}, a, m, f) == Dur.DispIgnore{} : Dur.SignalDisp}
+
+law durable_signal_never_tried_past_its_limit:
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigDelivered{}, m, m, f) == Dur.DispDeadLetter{} : Dur.SignalDisp}
+
+law durable_pending_signal_never_tried_past_its_limit:
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigPending{}, m, m, f) == Dur.DispDeadLetter{} : Dur.SignalDisp}
+
+law durable_failed_signal_tried_again_below_its_limit:
+  for m: Nat
+  {Dur.signal_disposition(Dur.SigDelivered{}, 0n, 1n+m, True{}) == Dur.DispRetry{} : Dur.SignalDisp}
+
+law durable_continue_as_new_never_for_a_resumed_session:
+  for en: Bool
+  for ex: Bool
+  {Dur.should_continue_as_new(False{}, en, ex) == False{} : Bool}
+
+law durable_continue_as_new_never_when_off:
+  for fr: Bool
+  for ex: Bool
+  {Dur.should_continue_as_new(fr, False{}, ex) == False{} : Bool}
+
+law durable_continue_as_new_for_a_fresh_session_over_the_limit:
+  {Dur.should_continue_as_new(True{}, True{}, True{}) == True{} : Bool}

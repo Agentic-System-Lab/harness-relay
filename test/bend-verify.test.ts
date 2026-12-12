@@ -86,6 +86,19 @@ import {
   type RecoveryInput,
   type RunErrorKind,
 } from '../src/server/turnRecovery';
+import {
+  canAdvancePhase,
+  canTransitionRunStatus,
+  heartbeatExpired,
+  isTerminalRunStatus,
+  recoveryStep as durableRecoveryStep,
+  shouldContinueAsNew,
+  signalDisposition,
+  timerIsDue,
+  usageResetWakeAt,
+  type PendingStep,
+} from '../src/shared/durable';
+import type { DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus } from '../src/shared/types';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -2228,5 +2241,142 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const bendTag = (featMod.recommended_decision_preset!(hasGpu) as { $: string }).$;
       expect(recommendedDecisionPreset(hasGpu)).toBe(bendTag === 'PresetWinnowE4b' ? 'winnow-e4b' : 'laya-auto');
     }
+  });
+
+  it('cross-checks the durable runs (records, restart recovery, timers, sleep, heartbeat, signals) against bend/durable.bend', async () => {
+    const dur = await load('durable');
+    const tag = (v: unknown) => (v as { $: string }).$;
+    const statuses: [DurableRunStatus, string][] = [
+      ['running', 'StatusRunning'],
+      ['waiting_user', 'StatusWaitingUser'],
+      ['sleeping', 'StatusSleeping'],
+      ['completed', 'StatusCompleted'],
+      ['failed', 'StatusFailed'],
+      ['aborted', 'StatusAborted'],
+    ];
+    for (const [ts, b] of statuses) {
+      expect(isTerminalRunStatus(ts)).toBe(dur.is_terminal_status!({ $: b }));
+      for (const [ts2, b2] of statuses) expect(canTransitionRunStatus(ts, ts2)).toBe(dur.can_transition_status!({ $: b }, { $: b2 }));
+    }
+
+    const phases: [DurableRunPhase, string][] = [
+      ['planning', 'PhasePlanning'],
+      ['turns', 'PhaseTurns'],
+      ['checks', 'PhaseChecks'],
+      ['auto_fix', 'PhaseAutoFix'],
+      ['lead_review', 'PhaseLeadReview'],
+      ['done', 'PhaseDone'],
+    ];
+    for (const [ts, b] of phases)
+      for (const [ts2, b2] of phases) expect(canAdvancePhase(ts, ts2)).toBe(dur.can_advance_phase!({ $: b }, { $: b2 }));
+
+    // Every run a restart cut off, whatever started it: each input the rule reads, the restart limit on both sides.
+    const steps: Record<string, string> = {
+      StepSettle: 'settle',
+      StepWaitUser: 'wait_user',
+      StepRetryTracked: 'retry_tracked',
+      StepResumeSession: 'resume_session',
+      StepResumeFresh: 'resume_fresh',
+      StepHandBack: 'hand_back',
+      StepAnswer: 'answer',
+      StepAutoFix: 'auto_fix',
+      StepDrainQueue: 'drain_queue',
+    };
+    const nexts: [PendingStep | undefined, string][] = [
+      [undefined, 'NextNone'],
+      ['answer', 'NextAnswer'],
+      ['auto_fix', 'NextAutoFix'],
+      ['drain_queue', 'NextDrainQueue'],
+    ];
+    const seen = new Set<string>();
+    for (const busy of [false, true])
+      for (const waitingUser of [false, true])
+        for (const tracked of [false, true])
+          for (const turnsLeft of [false, true])
+            for (const [next, bNext] of nexts)
+              for (const clean of [false, true])
+                for (const resumes of [0, 1, 2, 3])
+                  for (const limit of [0, 1, 2]) {
+                    const ts = durableRecoveryStep({
+                      busy,
+                      waitingUser,
+                      tracked,
+                      turnsLeft,
+                      ...(next ? { next } : {}),
+                      clean,
+                      resumes,
+                      limit,
+                    });
+                    const b = dur.recovery_step!(busy, waitingUser, tracked, turnsLeft, { $: bNext }, clean, resumes, limit);
+                    expect(ts).toBe(steps[tag(b)]);
+                    seen.add(ts);
+                  }
+    expect([...seen].sort()).toEqual(Object.values(steps).sort());
+
+    const timers: [DurableTimerStatus, string][] = [
+      ['pending', 'TimerPending'],
+      ['fired', 'TimerFired'],
+      ['cancelled', 'TimerCancelled'],
+    ];
+    for (const [ts, b] of timers)
+      for (const wake of [0, 1, 2, 3])
+        for (const now of [0, 1, 2, 3]) expect(timerIsDue(ts, wake, now)).toBe(dur.timer_is_due!({ $: b }, wake, now));
+
+    // A usage limit's sleep: the kind, a stop, a reset to come (or none, or past), within the longest sleep or not.
+    const now = 1_000_000;
+    for (const usage of [false, true])
+      for (const aborted of [false, true])
+        for (const reset of ['none', 'past', 'near', 'far'] as const) {
+          const resetsAt = reset === 'none' ? undefined : reset === 'past' ? now - 1 : reset === 'near' ? now + 5_000 : now + 50_000;
+          const ts = usageResetWakeAt({
+            kind: usage ? 'usage-limit' : 'connection',
+            aborted,
+            ...(resetsAt !== undefined ? { resetsAt } : {}),
+            now,
+            maxSleepMs: 10_000,
+          });
+          const b = dur.may_sleep_for_usage_reset!(
+            { $: usage ? 'ErrUsageLimit' : 'ErrOther' },
+            aborted,
+            reset === 'near' || reset === 'far',
+            reset !== 'far',
+          );
+          expect(ts !== undefined).toBe(b);
+          if (ts !== undefined) expect(ts).toBeGreaterThan(resetsAt!);
+        }
+
+    for (const enabled of [false, true])
+      for (const waitingUser of [false, true])
+        for (const tools of [0, 1, 2])
+          for (const past of [false, true]) {
+            const ts = heartbeatExpired({ heartbeatMs: enabled ? 1000 : 0, elapsedMs: past ? 1000 : 999, waitingUser, activeTools: tools });
+            expect(ts).toBe(dur.heartbeat_expired!(enabled, waitingUser, tools > 0, past));
+          }
+
+    const signals: [DurableSignalStatus, string][] = [
+      ['pending', 'SigPending'],
+      ['delivered', 'SigDelivered'],
+      ['completed', 'SigCompleted'],
+      ['dead_letter', 'SigDeadLetter'],
+    ];
+    const disps: Record<string, string> = {
+      DispDeliver: 'deliver',
+      DispRetry: 'retry',
+      DispDeadLetter: 'dead_letter',
+      DispIgnore: 'ignore',
+    };
+    for (const [ts, b] of signals)
+      for (const attempts of [0, 1, 2, 3])
+        for (const maxAttempts of [1, 2, 3])
+          for (const failed of [false, true]) {
+            const t1 = signalDisposition({ status: ts, attempts, maxAttempts, failed });
+            const b1 = dur.signal_disposition!({ $: b }, attempts, maxAttempts, failed);
+            expect(t1).toBe(disps[tag(b1)]);
+          }
+
+    for (const fresh of [false, true])
+      for (const max of [0, 100])
+        for (const raw of [50, 100, 101])
+          expect(shouldContinueAsNew(fresh, raw, max)).toBe(dur.should_continue_as_new!(fresh, max > 0, raw > max));
   });
 });

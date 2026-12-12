@@ -8,6 +8,7 @@ import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
+import ./bend/durable.bend as Dur
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -2309,3 +2310,175 @@ def Laws.focus_reading_end_only_where_the_digest_is(l):
       {==}
     case True{}:
       {==}
+
+# --- 10. Durable runs (docs/proposals/durable-runs.md, bend/durable.bend) ----
+
+def Laws.durable_completed_is_absorbing(to):
+  {==}
+
+def Laws.durable_failed_is_absorbing(to):
+  {==}
+
+def Laws.durable_aborted_is_absorbing(to):
+  {==}
+
+def Laws.durable_done_phase_is_final(to):
+  {==}
+
+def Laws.durable_planning_never_comes_back(from):
+  match from:
+    case Dur.PhasePlanning{}:
+      {==}
+    case Dur.PhaseTurns{}:
+      {==}
+    case Dur.PhaseChecks{}:
+      {==}
+    case Dur.PhaseAutoFix{}:
+      {==}
+    case Dur.PhaseLeadReview{}:
+      {==}
+    case Dur.PhaseDone{}:
+      {==}
+
+def Laws.durable_busy_run_settles(w, t, tl, n, c, r, l):
+  {==}
+
+def Laws.durable_waiting_user_never_carries_on(t, tl, n, c, r, l):
+  {==}
+
+def Laws.durable_tracked_run_goes_to_its_schedule(tl, n, c, r, l):
+  {==}
+
+def Laws.durable_turns_hand_back_at_limit(n, c, l):
+  match l:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_turns_hand_back_at_limit(n, c, p)
+
+def Laws.durable_turns_hand_back_when_off(n, c, r):
+  match r:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.durable_next_step_never_past_limit(n, c, l):
+  match l:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_next_step_never_past_limit(n, c, p)
+
+def Laws.durable_nothing_left_settles(c, r, l):
+  match r l:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+_ 0n:
+      {==}
+    case 1n+a 1n+b:
+      Laws.durable_nothing_left_settles(c, a, b)
+
+def Laws.durable_crash_resumes_fresh(n, l):
+  {==}
+
+def Laws.durable_clean_stop_resumes_sessions(n, l):
+  {==}
+
+def Laws.durable_fired_timer_never_fires_again(wake_at, now):
+  {==}
+
+def Laws.durable_cancelled_timer_never_fires(wake_at, now):
+  {==}
+
+def Laws.durable_timer_never_fires_early(now, extra):
+  match now:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_timer_never_fires_early(p, extra)
+
+def Laws.durable_usage_sleep_only_for_usage_limit(ab, fut, cap):
+  {==}
+
+def Laws.durable_usage_sleep_never_when_stopped(err, fut, cap):
+  match err:
+    case Dur.ErrUsageLimit{}:
+      {==}
+    case Dur.ErrOther{}:
+      {==}
+
+def Laws.durable_usage_sleep_needs_a_future_reset(err, ab, cap):
+  match err ab:
+    case Dur.ErrOther{} _:
+      {==}
+    case Dur.ErrUsageLimit{} True{}:
+      {==}
+    case Dur.ErrUsageLimit{} False{}:
+      {==}
+
+def Laws.durable_usage_sleep_within_its_cap(err, ab, fut):
+  match err ab:
+    case Dur.ErrOther{} _:
+      {==}
+    case Dur.ErrUsageLimit{} True{}:
+      {==}
+    case Dur.ErrUsageLimit{} False{}:
+      and_false_r(fut)
+
+def Laws.durable_heartbeat_off_never_fires(w, t, p):
+  {==}
+
+def Laws.durable_heartbeat_never_while_the_user_is_waited_for(e, t, p):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.durable_heartbeat_never_during_a_tool_call(e, w, p):
+  match e w:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.durable_completed_signal_is_never_acted_on(a, m, f):
+  {==}
+
+def Laws.durable_dead_letter_signal_is_never_acted_on(a, m, f):
+  {==}
+
+def Laws.durable_signal_never_tried_past_its_limit(m, f):
+  match m:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_signal_never_tried_past_its_limit(p, f)
+
+def Laws.durable_pending_signal_never_tried_past_its_limit(m, f):
+  match m:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_pending_signal_never_tried_past_its_limit(p, f)
+
+def Laws.durable_failed_signal_tried_again_below_its_limit(m):
+  {==}
+
+def Laws.durable_continue_as_new_never_for_a_resumed_session(en, ex):
+  {==}
+
+def Laws.durable_continue_as_new_never_when_off(fr, ex):
+  match fr:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.durable_continue_as_new_for_a_fresh_session_over_the_limit():
+  {==}

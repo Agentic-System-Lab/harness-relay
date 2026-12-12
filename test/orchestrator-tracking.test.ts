@@ -87,7 +87,8 @@ describe('a schedule that tracks a goal', () => {
     expect(calls[1]!.systemPrompt).toContain('2026-01-05 09:00 UTC, working, @Alice: 2 of 5 jobs pass');
     const reloaded = new Store(db).get(conv.id)!;
     expect(reloaded.schedule!.tracking!.notes).toHaveLength(2);
-    expect(reloaded.schedule!.tracking!.inFlight).toBeUndefined();
+    // Each run over, none in flight.
+    expect(new Store(db).durable.interruptedRuns()).toEqual([]);
     expect(reloaded.messages.find((m) => m.author.kind === 'agent')!.parts[1]).toEqual({
       type: 'progress',
       status: 'working',
@@ -268,19 +269,29 @@ describe('a schedule that tracks a goal', () => {
     orchestrator.stop(stopped.id);
     release();
     await finish(stopped.id);
-    expect(stopped.schedule!.tracking!.retry).toBeUndefined();
-    expect(stopped.schedule!.tracking!.inFlight).toBeUndefined();
+    expect(stopped.schedule!.tracking?.retry).toBeUndefined();
+    expect(store.durable.interruptedRuns()).toEqual([]);
     expect(stopped.schedule!.nextRunAt).toBe(T0 + 25 * HOUR);
   });
 
+  /** A run of the schedule's time `due`, in flight when the server stopped (its record still `running`). */
+  const inFlight = (conv: Conversation, due: number) =>
+    store.durable.createRun({
+      conversationId: conv.id,
+      origin: 'schedule',
+      checkpoint: { tracking: { sourceId: conv.id, due, attempt: 0, retries: true }, lang: 'en' },
+    }).id;
+
   it('tries a run a restart cut off again at the next start, as a retry', async () => {
     const conv = tracked();
-    conv.schedule!.tracking = { status: 'working', notes: [], inFlight: { due: T0 + HOUR, attempt: 0, chatId: conv.id } };
+    conv.schedule!.tracking = { status: 'working', notes: [] };
     conv.schedule!.nextRunAt = T0 + 25 * HOUR;
     store.saveSchedule(conv);
+    const id = inFlight(conv, T0 + HOUR);
     now = T0 + HOUR + 20 * MIN;
     const s = scheduler();
-    s.recover();
+    await orchestrator.resumeInterrupted();
+    expect(store.durable.getRun(id)).toMatchObject({ status: 'aborted' });
     expect(conv.schedule!.tracking).toEqual({ status: 'working', notes: [], retry: { due: T0 + HOUR, attempt: 1, at: now } });
     expect(conv.schedule!.nextRunAt).toBe(now);
     expect(notes(conv).at(-1)).toBe(
@@ -292,24 +303,46 @@ describe('a schedule that tracks a goal', () => {
     expect(conv.schedule!.nextRunAt).toBe(T0 + 25 * HOUR);
   });
 
+  it('tries a run a long outage cut off again before a time missed meanwhile, which a schedule that skips missed times would lose', async () => {
+    const conv = tracked();
+    conv.schedule!.tracking = { status: 'working', notes: [] };
+    // The next day's time came and went while the server was down.
+    conv.schedule!.nextRunAt = T0 + 25 * HOUR;
+    store.saveSchedule(conv);
+    inFlight(conv, T0 + HOUR);
+    now = T0 + 30 * HOUR;
+    const s = scheduler();
+    await orchestrator.resumeInterrupted();
+    expect(conv.schedule!.tracking!.retry).toEqual({ due: T0 + HOUR, attempt: 1, at: now });
+    expect(conv.schedule!.nextRunAt).toBe(now);
+    await s.tick();
+    await finish(conv.id);
+    // Sent as the retry, not counted as missed.
+    expect(conv.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(1);
+    expect(conv.schedule!.lastResult).not.toBe('missed');
+    expect(conv.schedule!.nextRunAt).toBeGreaterThan(now);
+  });
+
   it('keeps a run the server stopped while shutting down in flight, and tries it at the next start', async () => {
     const conv = tracked();
     let release!: () => void;
     fake.gate = new Promise((r) => (release = r));
     now = T0 + HOUR;
     await scheduler().tick();
-    expect(conv.schedule!.tracking!.inFlight).toEqual({ due: T0 + HOUR, attempt: 0, chatId: conv.id });
+    const flight = { sourceId: conv.id, due: T0 + HOUR, attempt: 0, retries: true };
+    const run = store.durable.activeRun(conv.id)!;
+    expect(store.durable.inFlight(run.id)).toEqual(flight);
     orchestrator.stopAll();
     release();
     await finish(conv.id);
-    expect(conv.schedule!.tracking!.inFlight).toEqual({ due: T0 + HOUR, attempt: 0, chatId: conv.id });
-    expect(new Store(db).get(conv.id)!.schedule!.tracking!.inFlight).toEqual({ due: T0 + HOUR, attempt: 0, chatId: conv.id });
+    expect(new Store(db).durable.interruptedRuns().map((r) => [r.id, r.checkpoint.tracking])).toEqual([[run.id, flight]]);
     // The next start: another orchestrator on the same store.
     const next = new Orchestrator(store, new Hub(), settings);
     next.clock = () => now;
     now = T0 + 2 * HOUR;
-    new Scheduler(store, next, () => now).recover();
+    await next.resumeInterrupted();
     expect(conv.schedule!.tracking!.retry).toEqual({ due: T0 + HOUR, attempt: 1, at: T0 + 2 * HOUR });
+    expect(store.durable.getRun(run.id)).toMatchObject({ status: 'aborted' });
   });
 
   it('tries nothing again for a run the schedule no longer has in flight (switched off meanwhile), nor for Run now', async () => {
@@ -322,6 +355,7 @@ describe('a schedule that tracks a goal', () => {
     // What saving the schedule switched off does (`PUT …/schedule`): the run is no longer its own.
     once.schedule = { ...once.schedule!, enabled: false, tracking: { status: 'working', notes: [] } };
     store.saveSchedule(once);
+    store.durable.releaseTracking(once.id);
     release();
     await finish(once.id);
     expect(once.schedule).toMatchObject({ enabled: false });
@@ -333,7 +367,9 @@ describe('a schedule that tracks a goal', () => {
     expect(await orchestrator.sendScheduled(later.id)).toEqual({ result: 'sent' });
     await finish(later.id);
     expect(later.schedule!.tracking?.retry).toBeUndefined();
-    expect(later.schedule!.tracking?.inFlight).toBeUndefined();
+    // Run now is the user's: no run in flight for the schedule to try again.
+    expect(store.durable.listRuns(later.id)[0]).toMatchObject({ origin: 'manual_schedule', status: 'failed' });
+    expect(store.durable.listRuns(later.id)[0]!.checkpoint.tracking).toBeUndefined();
     expect(later.schedule).toMatchObject({ enabled: true, nextRunAt: T0 + 25 * HOUR });
   });
 

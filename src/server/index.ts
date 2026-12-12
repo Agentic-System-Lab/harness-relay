@@ -187,6 +187,16 @@ const orchestrator = new Orchestrator(
       const keys = [...(BILLED_KEY_ENV[p] ?? []), ...(BILLED_BY_USE_ENV[p] ?? [])];
       return movableAccounts(status.accounts ?? [], (id) => keys.some((k) => settings.env(p, id)[k]?.trim()));
     },
+    // When a plan's usage limit a turn ran out on resets, as the account's usage says: once every window used up has
+    // reset (the latest of them); none when no window says it is used up, as which one ran out is not known then.
+    async usageResetAt(p, account) {
+      const usage = await providers.usage(p, account || undefined, true);
+      const now = Date.now();
+      const resets = (usage.limits ?? []).flatMap((l) =>
+        l.usedPercent >= 100 && typeof l.resetsAt === 'number' && l.resetsAt > now ? [l.resetsAt] : [],
+      );
+      return resets.length ? Math.max(...resets) : undefined;
+    },
   },
   agentsView,
 );
@@ -526,13 +536,14 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     const dev = !built || isDevRun();
     console.log(`Sign this browser in (once, within an hour): ${signInLink(code, { host, port: info.port, dev })}`);
   }
+  // The runs a stop of the server cut off carry on, or go back to their schedules (decided before it returns its
+  // promise, so before the scheduler's first look below); the ones that carry on start one after another.
+  void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
   // Times missed while the server was not running are handled now, by each schedule's choice.
   scheduler.start();
   idle.start();
   alerts.start();
   inbox.start();
-  // The runs a stop of the server cut off while their teams were taking turns carry on (`RunResume`).
-  void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
 });

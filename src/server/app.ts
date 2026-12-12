@@ -2786,14 +2786,12 @@ export function createApp({
     // again once the schedule is on. A new goal starts afresh, and none drops the notes.
     if (update.goal) {
       const kept = prev?.goal === update.goal ? prev.tracking : undefined;
-      const { retry: _retry, inFlight, ...tracking } = kept ?? freshTracking();
-      // A run still going stays the schedule's to try again while the schedule stays on.
-      schedule.tracking = {
-        ...tracking,
-        ...(update.enabled && tracking.status === 'done' ? { status: 'working' as const } : {}),
-        ...(inFlight && update.enabled ? { inFlight } : {}),
-      };
+      const { retry: _retry, ...tracking } = kept ?? freshTracking();
+      schedule.tracking = { ...tracking, ...(update.enabled && tracking.status === 'done' ? { status: 'working' as const } : {}) };
     }
+    // A run still going stays the schedule's to try again only while the schedule stays on with the same goal: else
+    // neither its failure nor a restart tries it again (its record's `tracking`, `DurableRunStore.releaseTracking()`).
+    if (!update.goal || prev?.goal !== update.goal || !update.enabled) store.durable.releaseTracking(conv.id);
     const next = update.enabled ? nextRun(schedule, now) : undefined;
     if (next !== undefined) schedule.nextRunAt = next;
     store.setSchedule(conv, schedule, files.add, files.remove);
@@ -2898,7 +2896,11 @@ export function createApp({
     if (conv.schedule.goal && conv.schedule.tracking?.status === 'done' && !conv.schedule.enabled)
       throw new HttpError(409, t().hookGoalReached);
     hookCalls.set(id, now);
-    const sent = await withLang(conv.schedule.lang, () => orchestrator.sendScheduled(id, now, { event }));
+    // Recorded before it is sent (`durable_signals`): a run it starts that fails is sent again (`signal_retry`).
+    const { signal } = store.durable.recordSignal({ conversationId: id, kind: 'webhook', payload: { event } });
+    const sent = await withLang(conv.schedule.lang, () => orchestrator.sendScheduled(id, now, { event, signalId: signal.id }));
+    // Not taken, the caller is told now, and calls again: not sent again behind its back.
+    withLang(conv.schedule.lang, () => orchestrator.settleSent(signal.id, sent, { held: 'settle', failed: 'settle' }));
     const s = store.get(id)?.schedule;
     if (s?.hook) {
       s.hook = { ...s.hook, lastAt: now };
@@ -3162,6 +3164,17 @@ export function createApp({
 
   // Take back a message still waiting in the queue; it is returned so the user can edit it.
   app.delete('/api/conversations/:id/queue/:messageId', (c) => c.json(orchestrator.withdraw(c.req.param('id'), c.req.param('messageId'))));
+
+  // The conversation's run records, pending timers, signals and run log (docs/proposals/durable-runs.md), to inspect.
+  app.get('/api/conversations/:id/durable', (c) => c.json(store.durable.conversationView(getConv(c.req.param('id')).id)));
+
+  // One run's record and its log.
+  app.get('/api/conversations/:id/runs/:runId/events', (c) => {
+    const conv = getConv(c.req.param('id'));
+    const run = store.durable.getRun(c.req.param('runId'));
+    if (!run || run.conversationId !== conv.id) throw new HttpError(404, t().runNotFound);
+    return c.json({ run, events: store.durable.runEvents(run.id) });
+  });
 
   // A file attached to a user message. Only common image types are shown inline; anything else
   // is a download, so an attached HTML or SVG file can never run in this origin. An attached folder

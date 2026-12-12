@@ -878,6 +878,91 @@ const MIGRATIONS: string[] = [
   CREATE INDEX notifications_by_group ON notifications(group_id);`,
   // 69: default file permission level for a project's new tasks (`TaskGroupInfo.permission`: 'read-only' | 'edit' | 'auto' | 'full').
   `ALTER TABLE conversation_groups ADD COLUMN task_permission TEXT;`,
+  // 70: durable runs (docs/proposals/durable-runs.md): one record for each run (`durable_runs`: its status, phase,
+  // checkpoint and restarts), the timers that wake one (`durable_timers`: a usage limit's reset, a model passed over,
+  // a pause reminder, a signal or a queued job's wake tried again), what starts one from outside (`durable_signals`,
+  // at most once for each key) and the run log (`run_events`). Where a run's turns stood (`conversations.resume`) and
+  // a tracking schedule's run in flight (`tracking.inFlight`) move into run records, and are no longer kept there.
+  `CREATE TABLE IF NOT EXISTS durable_runs (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    status          TEXT NOT NULL,
+    phase           TEXT NOT NULL,
+    origin          TEXT NOT NULL,
+    checkpoint      TEXT NOT NULL,
+    resumes         INTEGER NOT NULL DEFAULT 0,
+    clean           INTEGER NOT NULL DEFAULT 0,
+    started_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    ended_at        INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS durable_runs_conv_status ON durable_runs(conversation_id, status, updated_at);
+  CREATE INDEX IF NOT EXISTS durable_runs_active ON durable_runs(status);
+
+  CREATE TABLE IF NOT EXISTS durable_timers (
+    id              TEXT PRIMARY KEY,
+    kind            TEXT NOT NULL,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    run_id          TEXT REFERENCES durable_runs(id) ON DELETE CASCADE,
+    dedupe_key      TEXT UNIQUE,
+    wake_at         INTEGER NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    payload         TEXT NOT NULL,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS durable_timers_due ON durable_timers(status, wake_at);
+  CREATE INDEX IF NOT EXISTS durable_timers_conv ON durable_timers(conversation_id, status);
+
+  CREATE TABLE IF NOT EXISTS durable_signals (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    idempotency_key TEXT UNIQUE,
+    payload         TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    max_attempts    INTEGER NOT NULL DEFAULT 3,
+    last_error      TEXT,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS durable_signals_conv ON durable_signals(conversation_id, status, created_at);
+
+  CREATE TABLE IF NOT EXISTS run_events (
+    seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          TEXT REFERENCES durable_runs(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    detail          TEXT,
+    created_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS run_events_run ON run_events(run_id, seq);
+  CREATE INDEX IF NOT EXISTS run_events_conv ON run_events(conversation_id, seq);
+
+  INSERT INTO durable_runs (id, conversation_id, status, phase, origin, checkpoint, resumes, clean, started_at, updated_at, ended_at)
+    SELECT lower(hex(randomblob(16))), id, 'running', 'turns', 'user',
+           json_object('resume', json_remove(json(resume), '$.resumes', '$.clean'), 'lang', json_extract(resume, '$.lang'),
+                       'at', coalesce(json_extract(resume, '$.at'), 0)),
+           coalesce(json_extract(resume, '$.resumes'), 0), coalesce(json_extract(resume, '$.clean'), 0),
+           coalesce(json_extract(resume, '$.at'), 0), coalesce(json_extract(resume, '$.at'), 0), NULL
+      FROM conversations WHERE resume IS NOT NULL AND json_valid(resume);
+  UPDATE conversations SET resume = NULL WHERE resume IS NOT NULL;
+
+  INSERT INTO durable_runs (id, conversation_id, status, phase, origin, checkpoint, resumes, clean, started_at, updated_at, ended_at)
+    SELECT lower(hex(randomblob(16))), json_extract(s.tracking, '$.inFlight.chatId'), 'running', 'turns', 'schedule',
+           json_object('tracking', json_object('sourceId', s.conversation_id, 'due', json_extract(s.tracking, '$.inFlight.due'),
+                                               'attempt', coalesce(json_extract(s.tracking, '$.inFlight.attempt'), 0),
+                                               'retries', json('true')),
+                       'lang', s.lang, 'at', s.updated_at),
+           0, 0, s.updated_at, s.updated_at, NULL
+      FROM schedules s
+     WHERE json_valid(s.tracking) AND json_extract(s.tracking, '$.inFlight.chatId') IS NOT NULL
+       AND json_extract(s.tracking, '$.inFlight.due') IS NOT NULL
+       AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = json_extract(s.tracking, '$.inFlight.chatId'))
+       AND NOT EXISTS (SELECT 1 FROM durable_runs r WHERE r.conversation_id = json_extract(s.tracking, '$.inFlight.chatId'));
+  UPDATE schedules SET tracking = json_remove(tracking, '$.inFlight')
+   WHERE json_valid(tracking) AND json_extract(tracking, '$.inFlight') IS NOT NULL;`,
 ];
 
 /**

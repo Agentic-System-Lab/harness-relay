@@ -4850,6 +4850,18 @@ export const zhTW = {
           'Harness Relay 停止時（重新啟動、更新、當掉）被打斷的回覆，在它再次啟動後自動接著做，最多連續幾次。設為 0 就等你按「繼續」。',
         unit: '次',
       },
+      turnHeartbeatMinutes: {
+        label: '回合沒有動靜多久就重試',
+        description:
+          '成員的 CLI 多久完全沒有動靜，就當它卡住了：停下這一回合再試一次。它在跑的指令、等你核准或接手的時間都不算。設為 0 就不偵測。',
+        unit: '分鐘',
+      },
+      freshHistoryMaxChars: {
+        label: '新 session 讀到的對話長度',
+        description:
+          '成員開新的 session 時（新加入的成員、換了模型），按原文讀到的對話最多幾個字；更早的訊息會整理成一段摘要給它。設為 0 就送整段對話。',
+        unit: '字',
+      },
     },
     rangeDefault: (min: number, max: number, def: number) => `範圍 ${min}–${max} · 預設 ${def}`,
     rangeWithEnv: (min: number, max: number, envVal: number, def: number) => `範圍 ${min}–${max} · 啟動環境變數 ${envVal}（預設 ${def}）`,

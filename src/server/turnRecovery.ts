@@ -316,7 +316,5 @@ export function movableAccounts(
     .map((a) => a.id);
 }
 
-/** Whether a run cut off when Harness Relay stopped carries on by itself: while restarts are left. */
-export function resumesAfterRestart(resumes: number, limit: number): boolean {
-  return resumes < limit;
-}
+/** Whether a run cut off when Harness Relay stopped carries on by itself: while restarts are left (`recoveryStep()`). */
+export { resumesAfterRestart } from '../shared/durable';

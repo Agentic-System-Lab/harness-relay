@@ -986,7 +986,7 @@ describe('Store (SQLite)', () => {
     expect(new Store(reopen()).get(conv.id)!.messages[0]!.status).toBe('aborted');
   });
 
-  it('marks the replies a stop of the server cut off, and keeps where the turns stood until cleared (schema 67)', () => {
+  it('marks the replies a stop of the server cut off (schema 67), and moves where turns stood and a run in flight into run records (schema 70)', () => {
     const store = new Store(db);
     const conv = sampleConversation();
     store.create(conv);
@@ -995,7 +995,24 @@ describe('Store (SQLite)', () => {
     const cut: ChatMessage = { ...agentMsg, id: 'm9', status: 'aborted', interrupted: true };
     conv.messages.push(live, stopped, cut);
     for (const m of [live, stopped, cut]) store.saveMessage(conv.id, m, true);
-    store.saveResume(conv.id, {
+    const chat = { ...sampleConversation(), id: 'conv-2' };
+    store.create(chat);
+    const schedule: ConversationSchedule = {
+      text: 'check CI',
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'UTC',
+      lang: 'zh-TW',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: true,
+      updatedAt: 7,
+      goal: 'CI passes',
+      tracking: { status: 'working', notes: [{ at: 3, status: 'working', text: 'on it', agent: 'Alice' }] },
+    };
+    chat.schedule = schedule;
+    store.saveSchedule(chat);
+    const resume = {
       mode: 'relay',
       active: ['a1'],
       rest: [{ agentId: 'a2', handedBy: 'Architect' }],
@@ -1003,38 +1020,77 @@ describe('Store (SQLite)', () => {
       round: 1,
       rounds: 1,
       hopsLeft: 4,
-      resumes: 1,
       lang: 'en',
       at: 5,
-    });
-    expect(store.resumable()).toEqual([conv.id]);
+    };
+    // As a server before schema 70 left them: where the turns stood on the conversation, the run in flight on its schedule.
+    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+             PRAGMA user_version = 69;`);
+    db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(JSON.stringify({ ...resume, resumes: 1, clean: true }), conv.id);
+    db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
+      JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),
+      chat.id,
+    );
 
-    const after = new Store(reopen()).get(conv.id)!;
-    const byId = (id: string) => after.messages.find((m) => m.id === id)!;
+    const after = new Store(reopen());
+    const byId = (id: string) => after.get(conv.id)!.messages.find((m) => m.id === id)!;
     // Left streaming: cut off when the server stopped. A user's Stop stays a Stop.
     expect(byId('m7')).toMatchObject({ status: 'aborted', interrupted: true });
     expect(byId('m8').interrupted).toBeUndefined();
     expect(byId('m9')).toMatchObject({ status: 'aborted', interrupted: true });
-    expect(after.resume).toEqual({
-      mode: 'relay',
-      active: ['a1'],
-      rest: [{ agentId: 'a2', handedBy: 'Architect' }],
-      participants: [],
-      round: 1,
-      rounds: 1,
-      hopsLeft: 4,
+    const runs = after.durable.interruptedRuns();
+    expect(runs).toHaveLength(1);
+    // A conversation has one run at a time: where its turns stood (with its restarts so far) is the one kept.
+    expect(runs[0]).toMatchObject({
+      conversationId: conv.id,
+      status: 'running',
+      phase: 'turns',
+      origin: 'user',
       resumes: 1,
-      lang: 'en',
-      at: 5,
+      clean: true,
+      checkpoint: { resume, lang: 'en', at: 5 },
     });
+    expect(db.prepare('SELECT count(*) AS n FROM conversations WHERE resume IS NOT NULL').get()).toEqual({ n: 0 });
+    // The run in flight left its schedule, which keeps the rest of its tracking.
+    expect(after.get(chat.id)!.schedule!.tracking).toEqual(schedule.tracking);
+    expect(
+      String((db.prepare('SELECT tracking FROM schedules WHERE conversation_id = ?').get(chat.id) as { tracking: string }).tracking),
+    ).not.toContain('inFlight');
 
-    const store2 = new Store(db);
-    store2.saveResume(conv.id, undefined);
-    expect(store2.resumable()).toEqual([]);
-    expect(new Store(reopen()).get(conv.id)!.resume).toBeUndefined();
-    // One that cannot be read is no record.
-    db.prepare('UPDATE conversations SET resume = \'{"active": 3}\' WHERE id = ?').run(conv.id);
-    expect(new Store(reopen()).get(conv.id)!.resume).toBeUndefined();
+    // A run in flight in a chat with no record of where its turns stood: a record of its own, tracked.
+    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+             PRAGMA user_version = 69;`);
+    db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
+      JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),
+      chat.id,
+    );
+    // One whose chat is gone, and one that cannot be read, are dropped.
+    const third = { ...sampleConversation(), id: 'conv-3' };
+    after.create(third);
+    third.schedule = { ...schedule };
+    after.saveSchedule(third);
+    db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
+      JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 0, chatId: 'gone' } }),
+      third.id,
+    );
+    db.prepare("UPDATE conversations SET resume = '{not json' WHERE id = ?").run(third.id);
+    const again = new Store(reopen());
+    expect(again.durable.interruptedRuns()).toEqual([
+      expect.objectContaining({
+        conversationId: conv.id,
+        origin: 'schedule',
+        resumes: 0,
+        clean: false,
+        checkpoint: { tracking: { sourceId: chat.id, due: 9, attempt: 2, retries: true }, lang: 'zh-TW', at: 7 },
+      }),
+    ]);
+    expect(again.durable.inFlight(again.durable.interruptedRuns()[0]!.id)).toEqual({
+      sourceId: chat.id,
+      due: 9,
+      attempt: 2,
+      retries: true,
+    });
+    expect(again.get(third.id)!.schedule!.tracking).toEqual(schedule.tracking);
   });
 
   it('migrates notifications to allow project group_id targets while preserving existing conversation notifications (schema 68)', () => {
@@ -1723,7 +1779,6 @@ describe('Store (SQLite)', () => {
       tracking: {
         status: 'blocked',
         notes: [{ at: 3, status: 'blocked', text: 'needs a token', agent: 'Alice', chatId: 'c2' }],
-        inFlight: { due: 2, attempt: 1, chatId: conv.id },
       },
     };
     store.saveSchedule(conv);

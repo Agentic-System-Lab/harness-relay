@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { keptDepends } from '../shared/taskDepends';
@@ -40,7 +41,6 @@ import type {
   ProjectAdjustmentPlan,
   Provider,
   RunPause,
-  RunResume,
   TrackedRun,
   ScheduleHook,
   ScheduleRepeat,
@@ -220,7 +220,6 @@ interface ConversationRow {
   allow_rules: string | null;
   queue: string | null;
   pause: string | null;
-  resume: string | null;
   branch: string | null;
 }
 
@@ -1099,12 +1098,6 @@ function pauseOf(json: string | null): Pick<Conversation, 'pause'> {
   return pause ? { pause } : {};
 }
 
-/** Where the team's turns stood when the server stopped (`RunResume`); one that cannot be read is dropped. */
-function resumeOf(json: string | null): Pick<Conversation, 'resume'> {
-  const resume = parseJson<RunResume | null>(json, null);
-  return resume && typeof resume === 'object' && Array.isArray(resume.active) && Array.isArray(resume.rest) ? { resume } : {};
-}
-
 /** Copied messages of a branch and where they were written (`BranchPart`); undefined when unreadable. */
 function partOf(b: Partial<BranchPart> | null | undefined): BranchPart | undefined {
   if (typeof b?.fromId !== 'string' || typeof b.afterId !== 'string') return undefined;
@@ -1367,12 +1360,19 @@ export class Store {
   /** The `agent_seen` rows in the database, per conversation and agent, so saves write only the difference. */
   private savedSeen = new Map<string, Set<string>>();
 
+  /**
+   * The runs' records, the timers that wake them, the signals that start them and the run log (`durable_runs`,
+   * `durable_timers`, `durable_signals`, `run_events`: `DurableRunStore`).
+   */
+  readonly durable: DurableRunStore;
+
   /** Underlying SQLite handle (shared with co-located services such as meeting notes). */
   get database(): Database {
     return this.db;
   }
 
   constructor(private db: Database) {
+    this.durable = new DurableRunStore(db);
     // A previous server process died mid-turn: its replies are aborted, an approval they still waited
     // on can no longer be answered (expired, as when a run is stopped), nor a hand-over of the browser
     // taken or handed back, and a tool call they still showed running ended without a result (as a
@@ -1400,7 +1400,7 @@ export class Store {
         `UPDATE message_parts SET tool_status = 'error' WHERE type = 'tool' AND tool_status = 'running'
            AND message_id IN (SELECT id FROM messages WHERE status IN ('streaming', 'aborted'))`,
       ).run();
-      // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`Conversation.resume`).
+      // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`resumeInterrupted()`).
       db.prepare("UPDATE messages SET status = 'aborted', interrupted = 1 WHERE status = 'streaming'").run();
       // A team checks command it was still running did not finish: the card can be checked again.
       const checking = db.prepare(`SELECT id, checks FROM messages WHERE checks LIKE '%"running"%'`).all() as {
@@ -1458,6 +1458,8 @@ export class Store {
         );
       }
     });
+    // The run records, timers, signals and log kept no longer than `DURABLE_LIMITS` says.
+    this.durable.prune();
   }
 
   // Conversations ------------------------------------------------------------
@@ -1740,7 +1742,6 @@ export class Store {
       ...(c.allow_rules ? { allowRules: parseJson(c.allow_rules, []) } : {}),
       ...queueOf(c.queue, messages),
       ...pauseOf(c.pause),
-      ...resumeOf(c.resume),
       ...(schedule ? { schedule } : {}),
       ...branchOf(c.branch),
     };
@@ -1774,8 +1775,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, resume)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -1797,22 +1798,10 @@ export class Store {
         conv.branch ? JSON.stringify(conv.branch) : null,
         s.checks ? JSON.stringify(s.checks) : null,
         s.steer ? 1 : 0,
-        conv.resume ? JSON.stringify(conv.resume) : null,
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
     if (conv.messages.length) this.insertMessages(conv.id, conv, new Set(conv.messages.map((m) => m.id)));
-  }
-
-  /** Where the team's turns stand now (`Conversation.resume`), or none: written alone, before and after each turn. */
-  saveResume(convId: string, resume: RunResume | undefined): void {
-    if (this.deleted.has(convId)) return;
-    this.db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(resume ? JSON.stringify(resume) : null, convId);
-  }
-
-  /** The conversations whose run Harness Relay stopping cut off while the team was taking turns (`Conversation.resume`). */
-  resumable(): string[] {
-    return (this.db.prepare('SELECT id FROM conversations WHERE resume IS NOT NULL').all() as { id: string }[]).map((r) => r.id);
   }
 
   /** Persist title, timestamps, settings, the team, where the team waits for the user's answer, and where a branch's copied messages end. */
@@ -1824,7 +1813,7 @@ export class Store {
         .prepare(
           `UPDATE conversations SET title = ?, updated_at = ?, mode = ?, rounds = ?, max_hops = ?, permission = ?, cwd = ?,
              extra_cwds = ?, auto_team = ?, auto_confirm = ?, lead_review = ?, approvals = ?, allow_rules = ?, pause = ?, branch = ?,
-             checks = ?, steer = ?, resume = ?
+             checks = ?, steer = ?
            WHERE id = ?`,
         )
         .run(
@@ -1845,7 +1834,6 @@ export class Store {
           conv.branch ? JSON.stringify(conv.branch) : null,
           s.checks ? JSON.stringify(s.checks) : null,
           s.steer ? 1 : 0,
-          conv.resume ? JSON.stringify(conv.resume) : null,
           conv.id,
         );
       this.writeAgents(conv);

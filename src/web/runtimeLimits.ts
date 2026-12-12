@@ -18,7 +18,7 @@ export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLim
   },
   {
     id: 'recovery',
-    keys: ['turnRetries', 'modelSwitches', 'restartResumes'],
+    keys: ['turnRetries', 'modelSwitches', 'restartResumes', 'turnHeartbeatMinutes', 'freshHistoryMaxChars'],
   },
   {
     id: 'jobs',

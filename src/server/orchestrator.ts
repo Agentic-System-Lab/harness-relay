@@ -7,6 +7,10 @@ import type {
   Suggestion,
   CheckCommand,
   CheckOutcome,
+  DurableCheckpoint,
+  DurableRunOrigin,
+  DurableRunRecord,
+  DurableTimerRecord,
   Permission,
   ChecksResult,
   ConversationSettings,
@@ -223,9 +227,13 @@ import {
   isForwardable,
   isPass,
   parseMentions,
+  renderMessage,
   type BriefingWorkspace,
   type TurnInfo,
 } from './prompt';
+import { DURABLE_LIMITS, recoveryStep as durableRecoveryStep, usageResetWakeAt, type PendingStep } from '../shared/durable';
+import { compactFreshHistory } from './continueAsNew';
+import { TurnHeartbeat } from './heartbeat';
 import { endpointModel } from './backends';
 import { checkModel } from './modelCheck';
 import {
@@ -238,7 +246,6 @@ import {
   fallbackChoices,
   freshSessionRetry,
   recoveryStep,
-  resumesAfterRestart,
   retryDelayMs as turnRetryDelayMs,
   type AccountModels,
   type Assignment,
@@ -588,15 +595,20 @@ interface Run {
   /** The members of the parallel round under way: a message is steered into all of them, or none. */
   round?: string[];
   /**
-   * This run carries on one that Harness Relay stopping cut off (`RunResume`): how many times in a row it did, and
-   * the members cut off then, each told so on its next turn (`TurnInfo.cutOff`).
+   * This run carries on one that Harness Relay stopping cut off (`RunResume`): the members cut off then, each told so
+   * on its next turn (`TurnInfo.cutOff`). How many times in a row it carried on is its record's (`DurableRunRecord.resumes`).
    */
-  resumes?: number;
   cutOff?: Set<string>;
   /** Meeting notes prompt cursor per agent during this run (so every speaker sees the run's delta once). */
   meetingPromptedBy?: Map<string, number>;
   /** Highest meeting segment seq delivered to at least one speaker in this run (committed at run end). */
   meetingPromptedSeq?: number;
+  /** The run's record (`durable_runs`, `DurableRunStore`): what a restart carries on, and its log. */
+  durableRunId: string;
+  /** The signal that started it (`durable_signals`): settled, or tried again, once the run ends. */
+  signalId?: string;
+  /** A turn ran out of retries and models on a plan's usage limit: the run sleeps until then, and carries on (`usage_reset`). */
+  sleepingUntil?: number;
 }
 
 /** A member's running turn that can take a message now (steering). */
@@ -607,8 +619,11 @@ interface TurnSteer {
 }
 
 interface StartOptions {
-  /** Carry on a run Harness Relay stopping cut off: where its turns stood, and who speaks now (`resumeInterrupted()`). */
-  restart?: { record: RunResume; schedule: Schedule; cutOff: string[] };
+  /**
+   * Carry on a run Harness Relay stopping cut off, or one that slept until a usage limit reset: its record (carried
+   * on already: `DurableRunStore.carryOn()`), where its turns stood, and who speaks now (`resumeInterrupted()`).
+   */
+  restart?: { runId: string; record: RunResume; schedule: Schedule; cutOff: string[] };
   openingSource?: ChatMessage['openingSource'];
   followUp?: FollowUpSource;
   /** The skill the user picked for this message (`/name`), kept on it: it goes to that member alone (`only`). */
@@ -682,6 +697,19 @@ interface StartOptions {
    * it starts with came from the schedule.
    */
   refuseApprovals?: boolean;
+  /** The signal that starts it (`durable_signals`): settled, or tried again, by its end. */
+  signalId?: string;
+  /** What started it, when the options alone do not say (`DurableRunOrigin`). */
+  origin?: DurableRunOrigin;
+}
+
+/** What starts a run (`DurableRunOrigin`), by its options, where the caller does not say (`StartOptions.origin`). */
+function originOf(opts: StartOptions): DurableRunOrigin {
+  if (opts.autoFix) return 'auto_fix';
+  if (opts.taskWake) return 'project_wake';
+  if (opts.jobWake) return 'job';
+  if (opts.scheduled) return opts.event === undefined ? 'schedule' : opts.eventSource ? 'event' : 'webhook';
+  return 'user';
 }
 
 /**
@@ -933,6 +961,8 @@ export interface PlannerSource {
    */
   models?(p: Provider, account: string): Promise<ProviderModels>;
   accounts?(p: Provider): Promise<string[]>;
+  /** Earliest future usage-limit reset timestamp (epoch ms) for an account, if known (`durable_timers`: `usage_reset`). */
+  usageResetAt?(p: Provider, account: string): Promise<number | undefined>;
 }
 
 /** Waits `ms`, or fails as a stopped turn does once `signal` aborts (the user's Stop, the server stopping). */
@@ -1376,16 +1406,11 @@ interface Schedule {
 export class Orchestrator {
   private runs = new Map<string, Run>();
   /**
-   * The models (on an account) a member's turn gave up on lately, by `recoveryKey()`: the next turns pass them over
-   * until `until` (`COOLDOWN_MS`), moving to another at once rather than failing on them again. In memory only.
-   */
-  private passedOver = new Map<string, { until: number; kind: RunErrorKind }>();
-  /**
    * A member's turn moved to another account of its CLI (`moveTo`), by conversation and member: its next turns start
    * there while its own account's model is passed over, in the session they have there, rather than a fresh one each.
    */
   private movedAway = new Map<string, Away>();
-  /** The conversations whose run `stopAll()` stopped: marked clean once their CLIs are gone (`stoppedCleanly()`). */
+  /** The runs `stopAll()` stopped, by their record's id: marked clean once their CLIs are gone (`stoppedCleanly()`). */
   private stoppedRuns = new Set<string>();
   /** How long before a failed turn's retry `n` (`retryDelayMs()`); the tests shorten it. */
   retryWaitMs: (n: number) => number = turnRetryDelayMs;
@@ -1514,8 +1539,6 @@ export class Orchestrator {
   jobs!: JobManager;
   /** Local meeting notes service (`meetings.ts`): supplies transcript deltas and the `meeting_transcript` tool. */
   meetings?: MeetingService;
-  /** Conversations whose job wake waits in the queue while something holds them: tried again a little later. */
-  private jobWakeRetries = new Map<string, NodeJS.Timeout>();
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
   gateway?: ToolGateway;
   outbox?: Outbox;
@@ -1675,17 +1698,11 @@ export class Orchestrator {
 
   /**
    * Shutting down, once every CLI process is gone (`killAll()`): a run whose team was taking turns carries on once the
-   * server starts again, its members resuming their sessions (`RunResume.clean`), as no CLI of theirs is left running.
-   * A server that never gets this far leaves them unmarked, and the next start gives them fresh sessions.
+   * server starts again, its members resuming their sessions (`DurableRunRecord.clean`), as no CLI of theirs is left
+   * running. A server that never gets this far leaves them unmarked, and the next start gives them fresh sessions.
    */
   stoppedCleanly(): void {
-    for (const id of this.stoppedRuns) {
-      const conv = this.store.get(id);
-      if (conv?.resume && !conv.resume.clean) {
-        conv.resume = { ...conv.resume, clean: true };
-        this.store.saveResume(id, conv.resume);
-      }
-    }
+    this.store.durable.markCleanShutdown([...this.stoppedRuns]);
     this.stoppedRuns.clear();
   }
 
@@ -2595,9 +2612,24 @@ export class Orchestrator {
     };
     // Handed back to the user at one of Relay's limits: the job's end waits for them too (`startQueued()`).
     const back = handedBack(conv.messages);
+    // Recorded before it is acted on, once for each job (`durable_signals`): never woken for twice. A wake is not tried
+    // again (its message is in the chat): its run's end settles it.
+    const { signal, duplicate } = this.store.durable.recordSignal({
+      conversationId: conv.id,
+      kind: 'job_ended',
+      idempotencyKey: `job:${job.part.id}`,
+      payload: { jobId: job.part.id, status: job.part.status },
+      maxAttempts: 1,
+    });
+    if (duplicate) return;
     if (replying || conv.pause || checksHold(conv.messages) || back || !this.mayStart(conv)) {
-      if ((conv.queue?.length ?? 0) >= MAX_QUEUE) return woke('none');
+      if ((conv.queue?.length ?? 0) >= MAX_QUEUE) {
+        this.store.durable.failSignal(signal.id, 'queue full');
+        return woke('none');
+      }
       this.enqueue(conv, text, undefined, { job: { event, wake } });
+      // In the queue, kept with the conversation: the run that takes it answers it.
+      this.store.durable.completeSignal(signal.id);
       // Held by something that lets go by itself (a settings change, an apply, a fixed command): looked at again.
       if (!replying && !conv.pause && !checksHold(conv.messages) && !back) this.retryJobWake(conv.id);
       return woke('queued');
@@ -2610,31 +2642,38 @@ export class Orchestrator {
       eventSource: 'job',
       jobWake: wake,
       refuseApprovals: job.unattended,
+      signalId: signal.id,
     }).catch((err) => {
       woke('none');
+      this.store.durable.failSignal(signal.id, (err as Error).message);
       if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
       this.emitStatus(conv.id);
     });
   }
 
-  /** A job's wake waits in the queue of a conversation held for a moment: it goes once the hold ends (tried for a while). */
+  /**
+   * A job's wake waits in the queue of a conversation held for a moment: it goes once the hold ends, looked at every
+   * `queueRetryMs` for a while (a `queue_retry` timer, so a restart meanwhile does not forget it).
+   */
   private retryJobWake(convId: string, tries = 0): void {
-    this.clearJobWake(convId);
-    const timer = setTimeout(() => {
-      this.jobWakeRetries.delete(convId);
-      const conv = this.store.get(convId);
-      if (!conv || this.closing || this.deleting.has(convId) || !conv.queue?.some((m) => m.eventSource === 'job')) return;
-      if (this.mayStart(conv)) this.startQueued(conv);
-      else if (tries < 60) this.retryJobWake(convId, tries + 1);
-    }, 30_000);
-    timer.unref();
-    this.jobWakeRetries.set(convId, timer);
+    this.store.durable.scheduleTimer({
+      kind: 'queue_retry',
+      conversationId: convId,
+      dedupeKey: `queue-retry:${convId}`,
+      wakeAt: this.clock() + DURABLE_LIMITS.queueRetryMs,
+      payload: { tries },
+    });
+  }
+
+  /** The `queue_retry` timer fired: the job's wake goes now, or is looked at again later, or given up. */
+  private jobWakeDue(conv: Conversation, tries: number): void {
+    if (!conv.queue?.some((m) => m.eventSource === 'job')) return;
+    if (this.mayStart(conv)) this.startQueued(conv);
+    else if (tries < DURABLE_LIMITS.queueRetries) this.retryJobWake(conv.id, tries + 1);
   }
 
   private clearJobWake(convId: string): void {
-    const timer = this.jobWakeRetries.get(convId);
-    if (timer) clearTimeout(timer);
-    this.jobWakeRetries.delete(convId);
+    this.store.durable.cancelTimers(convId, ['queue_retry']);
   }
 
   /**
@@ -3940,7 +3979,7 @@ export class Orchestrator {
   async sendScheduled(
     convId: string,
     at = Date.now(),
-    opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean } = {},
+    opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean; signalId?: string } = {},
   ): Promise<ScheduledSend> {
     const sent = await this.trySendScheduled(convId, at, opts);
     if (sent.result !== 'skipped' && sent.result !== 'busy') this.skipNotes.delete(convId);
@@ -3950,7 +3989,7 @@ export class Orchestrator {
   private async trySendScheduled(
     convId: string,
     at: number,
-    opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean },
+    opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean; signalId?: string },
   ): Promise<ScheduledSend> {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
@@ -4151,7 +4190,7 @@ export class Orchestrator {
     conv: Conversation,
     s: ConversationSchedule,
     at: number,
-    opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean },
+    opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean; signalId?: string },
     tracking: TrackedRun | undefined,
     found: { event: string; eventSource: EventSource } | undefined,
   ): Promise<ScheduledSend> {
@@ -4164,7 +4203,18 @@ export class Orchestrator {
     // Its skills: to whom it goes (checked first: a member may have left, or lost the skill).
     const skilled = s.skills?.length ? await this.scheduledSkills(conv, s) : undefined;
     if (skilled && 'result' in skilled) return skilled;
-    if (s.newChat) return this.newChatHeld(conv) ?? this.sendInNewChat(conv, s, at, event, tracking, skilled);
+    // What started it (`DurableRunOrigin`), and the signal that did, on the run it starts (`start()`).
+    const started = {
+      origin: (opts.event !== undefined
+        ? opts.eventSource
+          ? 'event'
+          : 'webhook'
+        : opts.retries
+          ? 'schedule'
+          : 'manual_schedule') satisfies DurableRunOrigin as DurableRunOrigin,
+      ...(opts.signalId ? { signalId: opts.signalId } : {}),
+    };
+    if (s.newChat) return this.newChatHeld(conv) ?? this.sendInNewChat(conv, s, at, event, started, tracking, skilled);
     const replying = this.runs.has(convId) || this.starting.has(convId);
     if (skilled) {
       const go = scheduledSkillSend(replying, Boolean(conv.queue?.length), Boolean(conv.pause));
@@ -4199,9 +4249,9 @@ export class Orchestrator {
         ...(own ? event : {}),
         refuseApprovals: s.approvals !== 'ask',
         ...(tracking ? { tracking } : {}),
+        ...started,
         ...skilled,
       });
-      this.markInFlight(conv, tracking, conv.id);
       return { result: 'sent' };
     } catch (err) {
       if (err instanceof HttpError && err.status === 404) throw err;
@@ -4983,6 +5033,7 @@ export class Orchestrator {
     s: ConversationSchedule,
     at: number,
     event: ScheduledEvent,
+    started: Pick<StartOptions, 'origin' | 'signalId'>,
     tracking?: TrackedRun,
     skilled?: ScheduledSkills,
   ): Promise<ScheduledSend> {
@@ -5018,12 +5069,12 @@ export class Orchestrator {
         ...event,
         refuseApprovals: s.approvals !== 'ask',
         ...(tracking ? { tracking } : {}),
+        ...started,
         // The same members, as the new chat has them (copies, with the same ids), plus the lead member for built-in skills.
         ...(skilled
           ? { ...skilled, ...(skilled.only ? { only: skilled.only.flatMap((o) => this.agentById(chat, o.id) ?? []) } : {}) }
           : {}),
       });
-      this.markInFlight(conv, tracking, id);
       return { result: 'sent', chatId: id };
     } catch (err) {
       if (!this.runs.has(id)) this.store.delete(id);
@@ -5064,12 +5115,14 @@ export class Orchestrator {
     return undefined;
   }
 
-  /** Remember that the run a tracking schedule just started has not ended yet: a restart tries it again. */
-  private markInFlight(conv: Conversation, tracking: TrackedRun | undefined, chatId: string): void {
-    const s = conv.schedule;
-    if (!tracking?.retries || !s?.goal) return;
-    s.tracking = { ...(s.tracking ?? freshTracking()), inFlight: { due: tracking.due, attempt: tracking.attempt, chatId } };
-    this.store.saveSchedule(conv);
+  /**
+   * The run a tracking schedule just started (its record, `runId`) has not ended yet: its schedule's run in flight
+   * (`DurableRunStore.trackRun()`), which a restart tries again (`recoveryStep()`) and whose failure is tried again
+   * (`trackedRunEnded()`). Only a time the scheduler sent with its tries counted (`retries`), of a schedule with a goal.
+   */
+  private markInFlight(tracking: TrackedRun | undefined, runId: string): void {
+    if (!tracking?.retries || !this.store.get(tracking.sourceId)?.schedule?.goal) return;
+    this.store.durable.trackRun(runId, tracking);
   }
 
   /**
@@ -5121,17 +5174,12 @@ export class Orchestrator {
     const source = this.store.get(tracked.sourceId);
     const s = source?.schedule;
     if (!source || !s?.goal || this.deleting.has(source.id)) return;
-    // Stopped by the server shutting down: it stays in flight, so the next start tries it again.
+    // Stopped by the server shutting down: it stays in flight (its record `running`), so the next start tries it again.
     if (this.closing) return;
-    const flight = s.tracking?.inFlight;
-    const ours = Boolean(flight && flight.due === tracked.due && flight.chatId === conv.id);
-    if (ours) {
-      const { inFlight: _done, ...rest } = s.tracking!;
-      s.tracking = rest;
-      this.store.saveSchedule(source);
-    }
-    // Only the schedule's own run in flight is tried again: switching the schedule off (or giving it
-    // another goal) meanwhile takes it out of flight (`PUT …/schedule`), and so does the user's Stop.
+    // Only the schedule's own run in flight is tried again: switching the schedule off (or giving it another goal)
+    // meanwhile takes it out of flight (`PUT …/schedule`: `releaseTracking()`), and so does the user's Stop.
+    const flight = this.store.durable.inFlight(run.durableRunId);
+    const ours = Boolean(flight && flight.sourceId === tracked.sourceId && flight.due === tracked.due);
     if (!ours || !tracked.retries || run.abort.signal.aborted || s.tracking?.status === 'done') return;
     const replies = conv.messages.slice(tracked.from).filter((m) => m.author.kind === 'agent');
     if (replies.length && replies.every((m) => m.status === 'error')) this.retryTracked(source, tracked.due, tracked.attempt + 1);
@@ -5141,7 +5189,8 @@ export class Orchestrator {
    * Try a tracking schedule's time again (its run failed, or could not start, or a restart cut it off):
    * the `attempt`th retry, after the wait `retryDelayMs` gives it, unless the schedule's next time comes
    * first; with no retry left, a note says so and the schedule waits for its next time. `restarted`:
-   * the server stopped during the run, so it is tried at once.
+   * the server stopped during the run, so it is tried at once, before a time that came due while the server was
+   * down (which a schedule that skips missed times would otherwise count as missed, the run lost).
    */
   retryTracked(conv: Conversation, due: number, attempt: number, now = this.clock(), restarted = false): void {
     const s = conv.schedule;
@@ -5160,10 +5209,11 @@ export class Orchestrator {
       return;
     }
     // The schedule's own next time comes first: that one is the next try.
-    if (s.enabled && s.nextRunAt !== undefined && s.nextRunAt <= at) {
+    if (!restarted && s.enabled && s.nextRunAt !== undefined && s.nextRunAt <= at) {
       this.store.saveSchedule(conv);
       return;
     }
+    // The retry is the schedule's own next time (`retry`, `nextRunAt`), which the scheduler sends with its tries counted.
     s.tracking = { ...rest, retry: { due, attempt, at } };
     s.enabled = true;
     s.nextRunAt = at;
@@ -6269,6 +6319,7 @@ export class Orchestrator {
     let posted: ChatMessage[] = [];
     let resume: Schedule | undefined;
     let tracking: TrackedRun | undefined;
+    let runId: string | undefined;
     try {
       const decCfg = this.settings.decisionModel();
       let preDecision: DecisionUsage | undefined;
@@ -6405,6 +6456,17 @@ export class Orchestrator {
       const restarted = opts.restart?.record;
       const pausedChecks = resumed ? this.pendingPauseChecks(conv) : undefined;
       tracking = opts.tracking ?? this.carriedTracking(conv, posted, opts, pausedTracked, planning);
+      // The run's record (`durable_runs`): a new one, which ends whatever the conversation's runs left unsettled, or
+      // the one a restart (or a usage limit's reset) carries on.
+      const signalId = opts.signalId;
+      runId =
+        opts.restart?.runId ??
+        this.store.durable.createRun({
+          conversationId: convId,
+          origin: opts.origin ?? originOf(opts),
+          phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
+          checkpoint: { ...(signalId ? { signalId } : {}), lang: currentLang() },
+        }).id;
       run = {
         followUp: opts.followUp?.text.slice(0, 600) ?? ((resume && pausedFollowUp) || restarted?.followUp ? '' : undefined),
         ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) || restarted?.direct ? { direct: true as const } : {}),
@@ -6443,17 +6505,24 @@ export class Orchestrator {
               ...(restarted.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
               ...(restarted.fixChecks ? { fixChecks: restarted.fixChecks } : {}),
               ...(restarted.autoFix ? { autoFix: restarted.autoFix } : {}),
-              resumes: restarted.resumes + 1,
               cutOff: new Set(opts.restart!.cutOff),
             }
           : {}),
+        durableRunId: runId,
+        ...(signalId ? { signalId } : {}),
         done: Promise.resolve(),
       };
       this.runs.set(convId, run);
+      // The run takes the signal that started it: its end settles it (`endRunRecord()`).
+      if (signalId) this.store.durable.deliverSignal(signalId, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
-      // A tracking schedule's message that waited in the queue goes out now: its time is in flight.
-      if (tracking && !opts.tracking) this.markInFlight(this.store.get(tracking.sourceId) ?? conv, tracking, convId);
+      // A tracking schedule's message goes out now (or one that waited in the queue): its time is in flight.
+      this.markInFlight(tracking, runId);
     } catch (err) {
+      // No run after all: its record ends (a carried-on one too), unless the server is stopping (the next start decides).
+      if (runId && !this.runs.has(convId) && !this.closing) {
+        this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
+      }
       if (lockRoots && !this.runs.has(convId)) this.unlockDirs(lockRoots, convId);
       this.designing.delete(convId);
       this.reviewOnly.delete(convId);
@@ -6468,10 +6537,12 @@ export class Orchestrator {
     }
     this.emitStatus(conv.id);
 
+    let runThrew: string | undefined;
     run.done = this.execute(conv, posted, run, only, resume)
       .catch((err) => {
+        runThrew = (err as Error).message;
         console.error('[orchestrator] run failed:', err);
-        this.systemNote(conv, t().runFailed((err as Error).message));
+        this.systemNote(conv, t().runFailed(runThrew));
       })
       .finally(() => {
         try {
@@ -6492,8 +6563,7 @@ export class Orchestrator {
         } catch (err) {
           console.error('[orchestrator] could not save the end of a run:', err);
         } finally {
-          // Kept only when the server stopping ended the run: it carries on once the server starts again.
-          if (!this.closing) this.clearCheckpoint(conv);
+          this.endRunRecord(conv, run, runThrew);
           if (run.lockRoots) this.unlockDirs(run.lockRoots, conv.id);
           this.runs.delete(convId);
           this.designing.delete(convId);
@@ -6507,9 +6577,10 @@ export class Orchestrator {
           if (!this.closing) this.suggestions.maybeLook();
           // The team the lead agent just designed answers at once, when it needs no confirmation.
           // Otherwise, messages sent while the team replied that no turn took: the team answers them
-          // now. After Stop they keep waiting, for the user to send or withdraw.
+          // now. After Stop (or while the run sleeps until a usage limit resets) they keep waiting.
           const next =
             !run.abort.signal.aborted &&
+            !run.sleepingUntil &&
             (run.answerNext
               ? this.startConfirmed(conv, run.refuseApprovals)
               : run.autoFixNext
@@ -6519,6 +6590,53 @@ export class Orchestrator {
           this.trace(conv);
         }
       });
+  }
+
+  /**
+   * The run's record once the run ends (`durable_runs`), and the signal that started it (`durable_signals`). The
+   * server stopping leaves it `running`, with the step its end was about to take, for the next start to carry on
+   * (`resumeInterrupted()`); a run asleep until a usage limit resets is `sleeping` (its `usage_reset` timer wakes it);
+   * one that asked the user `waiting_user`; else it is over: `aborted` when stopped, `failed` when it threw or every
+   * reply failed, else `completed`. Its signal is tried again when the run failed by itself, else settled.
+   */
+  private endRunRecord(conv: Conversation, run: Run, threw: string | undefined): void {
+    if (this.deleting.has(conv.id)) return;
+    const durable = this.store.durable;
+    const id = run.durableRunId;
+    if (this.closing) {
+      durable.patchCheckpoint(id, {
+        answerNext: run.answerNext ? { refuseApprovals: Boolean(run.refuseApprovals) } : null,
+        autoFixNext: run.autoFixNext ?? null,
+      });
+      return;
+    }
+    const replies = conv.messages.slice(run.from).filter((m) => m.author.kind === 'agent');
+    const failed = Boolean(threw) || (replies.length > 0 && replies.every((m) => m.status === 'error'));
+    const stopped = run.abort.signal.aborted;
+    if (run.sleepingUntil) durable.transition(id, 'sleeping', { patch: { wakeAt: run.sleepingUntil } });
+    else if (conv.pause) durable.transition(id, 'waiting_user', { patch: { resume: null } });
+    else if (stopped) durable.transition(id, 'aborted', { detail: { reason: 'stopped' } });
+    else durable.transition(id, failed ? 'failed' : 'completed');
+    // Asleep, the run is not over: the run it wakes to settles the signal.
+    if (!run.signalId || run.sleepingUntil) return;
+    if (failed && !stopped && !conv.pause) this.signalFailed(run.signalId, threw ?? replies.findLast((m) => m.error)?.error ?? '', id);
+    else durable.completeSignal(run.signalId, id);
+  }
+
+  /**
+   * A signal's run failed by itself, or could not start: tried again later while tries are left
+   * (`DurableRunStore.failSignal()`, `signal_retry`), else given up; the chat says which, for an automation's signal.
+   */
+  private signalFailed(signalId: string, error: string, runId?: string): void {
+    const sig = this.store.durable.getSignal(signalId);
+    // On this clock, as the scheduler's look for timers that are due goes (`durableTimersTick()`).
+    const now = this.clock();
+    const { disposition, timer } = this.store.durable.failSignal(signalId, error, runId, now);
+    const conv = sig && this.store.get(sig.conversationId);
+    if (!conv || sig.kind === 'job_ended' || this.deleting.has(conv.id)) return;
+    if (disposition === 'retry' && timer)
+      this.systemNote(conv, t().signalRetryNote(Math.max(1, Math.round((timer.wakeAt - now) / 60_000))));
+    else if (disposition === 'dead_letter') this.systemNote(conv, t().signalGaveUpNote(sig.maxAttempts));
   }
 
   /**
@@ -6670,7 +6788,7 @@ export class Orchestrator {
   /** Shutting down: stop every run, and refuse new runs, applies and settings changes. */
   stopAll(): void {
     this.closing = true;
-    for (const id of this.runs.keys()) this.stoppedRuns.add(id);
+    for (const r of this.runs.values()) this.stoppedRuns.add(r.durableRunId);
     for (const r of this.runs.values()) r.abort.abort();
     for (const c of this.checking.values()) c.abort();
     for (const set of this.revisions.values()) for (const r of set) r.abort.abort();
@@ -6680,9 +6798,9 @@ export class Orchestrator {
     this.suggestions.stopAll();
     this.stopInteractive();
     for (const r of this.commandRuns.values()) r.abort.abort();
-    // Background jobs never outlive the server: their cards say so, and nobody is woken.
+    // Background jobs never outlive the server: their cards say so, and nobody is woken. A job's wake that waits in a
+    // held conversation's queue keeps its timer (`queue_retry`): looked at again once the server is back.
     this.jobs.stopAll(() => t().jobs.serverStopped);
-    for (const id of [...this.jobWakeRetries.keys()]) this.clearJobWake(id);
   }
 
   emitConversation(conv: Conversation): void {
@@ -9136,13 +9254,20 @@ export class Orchestrator {
     // A message with several skills: who uses each, now that the team that answers it is known.
     this.assignSkillsFor(conv, run);
     await this.startChecks(conv, run);
+    this.store.durable.setPhase(run.durableRunId, 'turns');
     await this.teamTurns(conv, posted, run, only, resume);
+    // Asleep until a usage limit resets: where the turns stood is what it carries on from (`usage_reset`).
+    if (run.sleepingUntil) return;
     // The turns are over (or stopped, or waiting for the user's answer): nothing to carry on after a restart, unless
     // the server stopping cut them off.
-    if (!this.closing) this.clearCheckpoint(conv);
+    if (!this.closing) this.clearCheckpoint(run);
     // Before the review, and while the folders are still locked: the review reads the result too.
+    this.store.durable.setPhase(run.durableRunId, 'checks');
     await this.finishChecks(conv, run);
+    // The team checks did not pass and fix themselves: the run's end starts the fix (`startAutoFix()`).
+    if (run.autoFixNext) this.store.durable.setPhase(run.durableRunId, 'auto_fix');
     if (!this.reviewsNow(conv, run)) return;
+    this.store.durable.setPhase(run.durableRunId, 'lead_review');
     const reviewMat = reviewMaterial(conv.messages);
     const reviewTarget = reviewMat.replies.findLast((m) => m.usageQuestionId === run.usageQuestionId) ?? reviewMat.replies.at(-1);
     const reviewSkip = await decideLeadReviewNeeded(
@@ -9296,6 +9421,7 @@ export class Orchestrator {
         hopsLeft--;
         this.deliverBefore(conv, run, [agent]);
         const msg = await this.turn(conv, agent, run, { mode, round: 1, rounds: 1, handedBy, hopsLeft, answered: answered(agent) });
+        if (run.sleepingUntil) return;
         await run.checks?.checkpoint(agent.name);
         if (relayHandsOff(spoke(msg), run.followUp !== undefined, Boolean(run.direct))) {
           for (const next of parseMentions(textOf(msg), conv.agents, agent.id)) {
@@ -9373,6 +9499,7 @@ export class Orchestrator {
         run.round = undefined;
         const failed = settled.find((r) => r.status === 'rejected');
         if (failed) throw failed.reason;
+        if (run.sleepingUntil) return;
         // Side by side, a change cannot be put down to one of them.
         await run.checks?.checkpoint(undefined);
         msgs.push(...settled.map((r) => (r as PromiseFulfilledResult<ChatMessage>).value));
@@ -9393,6 +9520,7 @@ export class Orchestrator {
           });
           this.deliverBefore(conv, run, [a]);
           const msg = await this.turn(conv, a, run, info(a));
+          if (run.sleepingUntil) return;
           await run.checks?.checkpoint(a.name);
           msgs.push(msg);
           if (msg.asked && !s.waiting) return pause([a], speakers.slice(i + 1));
@@ -9414,11 +9542,22 @@ export class Orchestrator {
    */
   private deliverBefore(conv: Conversation, run: Run, recipients: AgentConfig[]): void {
     if (run.fixChecks) return;
-    if (this.deliverQueued(conv, { recipients, scheduledOnly: run.scheduledQueueOnly }).some(byUser)) {
+    const delivered = this.deliverQueued(conv, { recipients, scheduledOnly: run.scheduledQueueOnly });
+    if (delivered.some(byUser)) {
       run.refuseApprovals = false;
       run.unattended = undefined;
       // What the lead agent approved before it is reviewed again in its light ("Approve for me").
       run.reviewed = undefined;
+    }
+    // A tracking schedule's message that waited in the queue joins this run: the run is now its time's run in flight,
+    // as when the message starts a run of its own (`carriedTracking()`), and its schedule tries it again, not a restart.
+    if (!run.tracking) {
+      const tracked = delivered.find((m) => m.tracked)?.tracked;
+      if (tracked) {
+        run.tracking = { ...tracked, from: conv.messages.length };
+        this.clearCheckpoint(run);
+        this.markInFlight(tracked, run.durableRunId);
+      }
     }
   }
 
@@ -9449,49 +9588,55 @@ export class Orchestrator {
   }
 
   /**
-   * Where the team's turns stand now (`RunResume`), with what the run may do and how many restarts it carried on
-   * already: written before each turn (and after a relay turn, with its handoffs), so that Harness Relay stopping
-   * cuts nothing off for good. None for a run that tracks a goal (its schedule tries it again by itself, `recover()`),
-   * nor once the server is stopping (what it stood at then is what carries on).
+   * Where the team's turns stand now (`RunResume`), with what the run may do: written in the run's record before each
+   * turn (and after a relay turn, with its handoffs), so that Harness Relay stopping, or a usage limit, cuts nothing off
+   * for good. None for a run that tracks a goal (its schedule tries it again by itself, `retry_tracked`), nor for one
+   * that designs the team, nor once the server is stopping (what it stood at then is what carries on).
    */
   private checkpoint(
     conv: Conversation,
     run: Run,
     at: Pick<RunResume, 'mode' | 'active' | 'rest' | 'handedBy' | 'participants' | 'round' | 'rounds' | 'hopsLeft'>,
   ): void {
-    if (run.tracking || run.designs || this.closing) return;
-    conv.resume = {
-      ...at,
-      ...(run.followUp !== undefined ? { followUp: true } : {}),
-      ...(run.direct ? { direct: true } : {}),
-      ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
-      ...(run.unattended ? { unattended: run.unattended } : {}),
-      ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
-      ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
-      ...(run.autoFix ? { autoFix: run.autoFix } : {}),
-      resumes: run.resumes ?? 0,
-      lang: currentLang(),
-      at: Date.now(),
-    };
-    this.store.saveResume(conv.id, conv.resume);
+    if (run.tracking || run.designs || this.closing || this.deleting.has(conv.id)) return;
+    this.store.durable.patchCheckpoint(run.durableRunId, {
+      resume: {
+        ...at,
+        ...(run.followUp !== undefined ? { followUp: true } : {}),
+        ...(run.direct ? { direct: true } : {}),
+        ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+        ...(run.unattended ? { unattended: run.unattended } : {}),
+        ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
+        ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
+        ...(run.autoFix ? { autoFix: run.autoFix } : {}),
+        lang: currentLang(),
+        at: Date.now(),
+      },
+    });
   }
 
-  private clearCheckpoint(conv: Conversation): void {
-    if (!conv.resume) return;
-    conv.resume = undefined;
-    this.store.saveResume(conv.id, undefined);
+  private clearCheckpoint(run: Run): void {
+    this.store.durable.patchCheckpoint(run.durableRunId, { resume: null });
   }
 
   /**
    * Who speaks when a run a stop cut off carries on: the members it cut off first (not one that finished its turn
    * since the record was written, nor one whose turn failed: as without the stop), then those still to speak, in the
    * round it stood at; later rounds with its participants. None when nobody is left. `cutOff`: the members whose turn
-   * the stop cut off, each told so on its next turn (never one that had finished it).
+   * the stop cut off, each told so on its next turn (never one that had finished it). `failedAgain`: a run waking once
+   * a usage limit reset, whose members' turns failed on that limit, which they take again.
    */
-  private restartSchedule(conv: Conversation, r: RunResume): { schedule: Schedule; cutOff: string[] } | undefined {
+  private restartSchedule(conv: Conversation, r: RunResume, failedAgain = false): { schedule: Schedule; cutOff: string[] } | undefined {
     const byId = (id: string) => this.agentById(conv, id);
     const answered = (id: string) =>
-      conv.messages.some((m) => m.author.kind === 'agent' && m.author.agentId === id && m.createdAt >= r.at && m.status !== 'aborted');
+      conv.messages.some(
+        (m) =>
+          m.author.kind === 'agent' &&
+          m.author.agentId === id &&
+          m.createdAt >= r.at &&
+          m.status !== 'aborted' &&
+          !(failedAgain && m.status === 'error'),
+      );
     const cutOff = r.active.filter((id) => !answered(id) && byId(id));
     const first = [...cutOff.map((agentId) => ({ agentId, handedBy: r.handedBy?.[agentId] })), ...r.rest].flatMap((f) => {
       const agent = byId(f.agentId);
@@ -9513,52 +9658,111 @@ export class Orchestrator {
   }
 
   /**
-   * At startup: carry on the runs Harness Relay stopping cut off while their teams were taking turns (`RunResume`),
-   * while `restartResumes` allows (counted before each starts, so a stop meanwhile counts too); else a note says to
-   * Continue. The members cut off speak again first, in their sessions after a shutdown (no CLI of theirs is left
-   * running) and in fresh ones, with the whole history, after a crash (one may be), then those still to speak.
+   * At startup, before the scheduler's first look: every run Harness Relay stopping cut off (its record still
+   * `running`), whatever started it, goes the way `recoveryStep()` says (`src/shared/durable.ts`, proved in
+   * `bend/durable.bend`). A tracking schedule's run is tried again by its schedule; a team taking turns carries on while
+   * `restartResumes` allows (counted before it starts, so a stop meanwhile counts too), else a note says to Continue:
+   * the members cut off speak again first, in their sessions after a shutdown (no CLI of theirs is left running) and
+   * in fresh ones, with the whole history, after a crash (one may be), then those still to speak; the step a run's end
+   * was about to take is taken; anything else is over. Each is decided before anything is awaited, so that what goes
+   * back to its schedule is there before the scheduler's first look (`index.ts` starts it right after calling this);
+   * the runs that carry on then start one after another.
    */
   async resumeInterrupted(): Promise<void> {
-    for (const id of this.store.resumable()) {
-      const record = this.store.get(id)?.resume;
-      if (record) await withLang(record.lang === 'en' ? 'en' : 'zh-TW', () => this.resumeOne(id));
+    const carry: (() => Promise<void>)[] = [];
+    for (const rec of this.store.durable.interruptedRuns()) {
+      const lang = rec.checkpoint.lang === 'en' ? 'en' : 'zh-TW';
+      const go = withLang(lang, () => this.recoverRun(rec.id));
+      if (go) carry.push(() => withLang(lang, go));
+    }
+    for (const go of carry) {
+      if (this.closing) return;
+      await go();
     }
   }
 
-  /** Carries one run on after a restart, in the language it was asked in (`resumeInterrupted()`). */
-  private async resumeOne(id: string): Promise<void> {
-    // Harness Relay stopping again: the record stays, uncounted, for the next start.
-    if (this.closing) return;
-    const conv = this.store.get(id);
-    const record = conv?.resume;
-    if (!conv || !record) return;
-    // A run started meanwhile (the user's message, an automation): it is the conversation's now, and its own
-    // checkpoints replace this one, which its end clears.
-    if (this.runs.has(id)) return;
-    // Taken for something else meanwhile (a request about to change it, a command holding its folder): the user moved
-    // on, so the run is not carried on, now or at a later start; a run that request starts keeps its own record.
-    if (this.isBusy(id)) {
-      this.clearCheckpoint(conv);
-      this.takeHandBack(conv, false);
-      return;
+  /**
+   * Decides what becomes of one run a restart cut off (`resumeInterrupted()`), in the language it was asked in; the
+   * start of a run that carries on, to await.
+   */
+  private recoverRun(runId: string): (() => Promise<void>) | undefined {
+    if (this.closing) return undefined;
+    const durable = this.store.durable;
+    const rec = durable.getRun(runId);
+    // Replaced meanwhile (a run the user's message or an automation started ends it: `createRun()`), or a live run's.
+    if (!rec || rec.status !== 'running') return undefined;
+    if (this.runs.get(rec.conversationId)?.durableRunId === runId) return undefined;
+    const conv = this.store.get(rec.conversationId);
+    if (!conv || this.deleting.has(conv.id)) {
+      durable.transition(runId, 'aborted', { detail: { reason: 'gone' } });
+      return undefined;
     }
+    const cp = rec.checkpoint;
     const limit = this.settings.limits().restartResumes;
-    const restart = this.restartSchedule(conv, record);
-    // Nobody left to speak, or a member asked the user meanwhile (the answer goes on from there): nothing to carry on.
-    // In each case none is carried on: a job's end refused at the wakes in a row before the stop is decided now.
-    if (!restart || conv.pause || record.mode !== conv.settings.mode) {
-      this.clearCheckpoint(conv);
+    const restart = cp.resume && cp.resume.mode === conv.settings.mode ? this.restartSchedule(conv, cp.resume) : undefined;
+    const next: PendingStep | undefined = cp.answerNext
+      ? 'answer'
+      : cp.autoFixNext
+        ? 'auto_fix'
+        : conv.queue?.length
+          ? 'drain_queue'
+          : undefined;
+    const step = durableRecoveryStep({
+      // Taken for something else meanwhile (a request about to change it, a command holding its folder): the user
+      // moved on, so the run is not carried on, now or at a later start.
+      busy: this.runs.has(conv.id) || this.isBusy(conv.id),
+      // A member asked the user meanwhile: the answer goes on from there.
+      waitingUser: Boolean(conv.pause),
+      tracked: Boolean(cp.tracking?.retries),
+      turnsLeft: Boolean(restart),
+      ...(next ? { next } : {}),
+      clean: rec.clean,
+      resumes: rec.resumes,
+      limit,
+    });
+    const end = (reason: string) => {
+      durable.transition(runId, 'aborted', { detail: { reason, step } });
       this.takeHandBack(conv, false);
-      return;
+    };
+    switch (step) {
+      case 'settle':
+        end('restart');
+        return undefined;
+      case 'wait_user':
+        durable.transition(runId, 'waiting_user', { patch: { resume: null }, detail: { step } });
+        this.takeHandBack(conv, false);
+        return undefined;
+      case 'retry_tracked': {
+        durable.transition(runId, 'aborted', { detail: { reason: 'restart', step } });
+        const tracked = cp.tracking!;
+        const source = this.store.get(tracked.sourceId);
+        const s = source?.schedule;
+        if (source && s) withLang(s.lang, () => this.retryTracked(source, tracked.due, tracked.attempt + 1, this.clock(), true));
+        return undefined;
+      }
+      case 'hand_back':
+        durable.transition(runId, 'aborted', { detail: { reason: 'restart_limit', step } });
+        this.systemNote(conv, t().notResumedAfterRestart(limit && rec.resumes >= limit ? limit : 0));
+        this.takeHandBack(conv, false);
+        return undefined;
+      case 'answer':
+        end('restart');
+        this.startConfirmed(conv, cp.answerNext!.refuseApprovals);
+        return undefined;
+      case 'auto_fix':
+        end('restart');
+        this.startAutoFix(conv, cp.autoFixNext!);
+        return undefined;
+      case 'drain_queue':
+        end('restart');
+        this.startQueued(conv);
+        return undefined;
+      case 'resume_session':
+      case 'resume_fresh':
+        break;
     }
-    const { schedule, cutOff } = restart;
-    if (!resumesAfterRestart(record.resumes, limit)) {
-      this.clearCheckpoint(conv);
-      this.systemNote(conv, t().notResumedAfterRestart(limit && record.resumes >= limit ? limit : 0));
-      this.takeHandBack(conv, false);
-      return;
-    }
-    if (!record.clean) {
+    const { schedule, cutOff } = restart!;
+    if (step === 'resume_fresh') {
       for (const agentId of cutOff) {
         const state = conv.agentState[agentId];
         if (!state?.sessionId) continue;
@@ -9567,18 +9771,130 @@ export class Orchestrator {
         this.store.saveAgentState(conv.id, agentId, state);
       }
     }
-    conv.resume = { ...record, resumes: record.resumes + 1 };
-    this.store.saveResume(id, conv.resume);
+    if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
     this.systemNote(conv, t().resumedAfterRestart(schedule.first.map((f) => `@${f.agent.name}`)));
+    return () => this.carryOnRun(conv, runId, cp, { schedule, cutOff });
+  }
+
+  /** Starts the run a restart, or a usage limit's reset, carries on, in its own record; a failure to start says why. */
+  private async carryOnRun(
+    conv: Conversation,
+    runId: string,
+    cp: DurableCheckpoint,
+    restart: { schedule: Schedule; cutOff: string[] },
+  ): Promise<void> {
+    // Replaced meanwhile by a run the user's message started (`createRun()` ended this one).
+    if (this.closing || this.runs.has(conv.id) || this.store.durable.getRun(runId)?.status !== 'running') return;
     try {
-      await this.start(conv, '', { restart: { record, schedule, cutOff } });
+      await this.start(conv, '', {
+        restart: { runId, record: cp.resume!, ...restart },
+        ...(cp.signalId ? { signalId: cp.signalId } : {}),
+      });
     } catch (err) {
       // Harness Relay stopping again: the record stays (counted), for the next start.
       if (this.closing) return;
-      this.clearCheckpoint(conv);
-      console.warn('[orchestrator] could not carry on a run after a restart:', (err as Error).message);
-      this.systemNote(conv, t().runFailed((err as Error).message));
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
+      console.warn('[orchestrator] could not carry on a run:', (err as Error).message);
+      if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
     }
+  }
+
+  /**
+   * A durable timer came due (`Scheduler` claims each once: `claimTimer()`), in the language of what set it:
+   *   - `usage_reset`: a run asleep until a plan's usage limit reset carries on where its turns stood;
+   *   - `signal_retry`: an automation's event, or a webhook's call, whose run failed is sent again;
+   *   - `queue_retry`: a job's end that waits in a held conversation's queue goes, or is looked at again later;
+   *   - `pause_reminder`: an automation still waiting for the user's answer says so in its chat, once.
+   * (`model_cooldown` timers wake nothing: a model passed over is read where turns pick one, `cooling()`.)
+   */
+  async handleDurableTimer(timer: DurableTimerRecord): Promise<void> {
+    if (this.closing || !timer.conversationId) return;
+    const conv = this.store.get(timer.conversationId);
+    if (!conv || this.deleting.has(conv.id)) return;
+    const run = timer.runId ? this.store.durable.getRun(timer.runId) : undefined;
+    const lang = run?.checkpoint.lang ?? conv.schedule?.lang ?? currentLang();
+    await withLang(lang === 'en' ? 'en' : 'zh-TW', async () => {
+      switch (timer.kind) {
+        case 'usage_reset':
+          if (run) await this.wakeRun(conv, run);
+          return;
+        case 'signal_retry': {
+          const signalId = typeof timer.payload.signalId === 'string' ? timer.payload.signalId : undefined;
+          if (signalId) await this.retrySignal(conv, signalId);
+          return;
+        }
+        case 'queue_retry':
+          this.jobWakeDue(conv, typeof timer.payload.tries === 'number' ? timer.payload.tries : 0);
+          return;
+        case 'pause_reminder':
+          if (conv.pause && conv.schedule?.enabled) this.systemNote(conv, t().pauseReminderNote);
+          return;
+        case 'model_cooldown':
+          return;
+      }
+    });
+  }
+
+  /**
+   * A run asleep until a usage limit reset wakes: its members whose turns failed on the limit, and those still to
+   * speak, carry on in its own record. Replaced meanwhile (the user's message, Continue) or taken for something else,
+   * it is over; nobody left to speak, too.
+   */
+  private async wakeRun(conv: Conversation, rec: DurableRunRecord): Promise<void> {
+    const durable = this.store.durable;
+    if (rec.status !== 'sleeping') return;
+    const cp = rec.checkpoint;
+    const restart =
+      cp.resume && cp.resume.mode === conv.settings.mode && !conv.pause && !this.isBusy(conv.id) && !this.runs.has(conv.id)
+        ? this.restartSchedule(conv, cp.resume, true)
+        : undefined;
+    if (!restart) {
+      durable.transition(rec.id, 'aborted', { detail: { reason: 'woke_to_nothing' } });
+      if (cp.signalId) durable.completeSignal(cp.signalId, rec.id);
+      return;
+    }
+    if (!durable.carryOn(rec.id, { restart: false, detail: { wokeBy: 'usage_reset' } })) return;
+    this.systemNote(conv, t().runWokeUsageReset);
+    // The members whose turn the limit failed take it again first, as they would have; none is told a stop of
+    // Harness Relay cut it off (`TurnInfo.cutOff`): none did.
+    await this.carryOnRun(conv, rec.id, cp, { schedule: restart.schedule, cutOff: [] });
+  }
+
+  /**
+   * An automation's event, or a webhook's call, whose run failed is sent again, as it came (`signal_retry`): while its
+   * automation is still on; the run it starts settles it, else it is tried again later or given up.
+   */
+  private async retrySignal(conv: Conversation, signalId: string): Promise<void> {
+    const durable = this.store.durable;
+    const sig = durable.getSignal(signalId);
+    if (!sig || sig.status !== 'pending') return;
+    if (!conv.schedule?.enabled) {
+      durable.completeSignal(sig.id);
+      return;
+    }
+    const event = typeof sig.payload.event === 'string' ? sig.payload.event : undefined;
+    const eventSource = typeof sig.payload.eventSource === 'string' ? (sig.payload.eventSource as EventSource) : undefined;
+    const sent = await this.sendScheduled(conv.id, this.clock(), {
+      ...(event !== undefined ? { event } : {}),
+      ...(eventSource ? { eventSource } : {}),
+      signalId: sig.id,
+    });
+    this.settleSent(sig.id, sent, { held: 'retry', failed: 'retry' });
+  }
+
+  /**
+   * What becomes of a signal once its message was sent (`sendScheduled()`). A run that took it settles it at its end
+   * (`endRunRecord()`); queued, or sent with no run (a command alone), it is settled now. Held (`busy`, `skipped`) or
+   * failed to start, it is tried again later (`retry`), or settled now (`settle`): a trigger finds a held event again by
+   * itself, and a webhook's caller, told the result, calls again.
+   */
+  settleSent(signalId: string, sent: ScheduledSend, on: { held: 'settle' | 'retry'; failed: 'settle' | 'retry' }): void {
+    const durable = this.store.durable;
+    if (durable.getSignal(signalId)?.status !== 'pending') return;
+    const held = sent.result === 'busy' || sent.result === 'skipped';
+    const retry = held ? on.held === 'retry' : sent.result === 'failed' && on.failed === 'retry';
+    if (retry) this.signalFailed(signalId, 'reason' in sent && sent.reason ? sent.reason : t().scheduleBusy);
+    else durable.completeSignal(signalId);
   }
 
   /** The models an account of a CLI runs, as its picker lists them; none when they cannot be had. */
@@ -9613,9 +9929,17 @@ export class Orchestrator {
     return '';
   }
 
-  /** A turn gave up on this model (on this account): the next turns pass it over for a while. */
+  /**
+   * A turn gave up on this model (on this account): the next turns pass it over until `COOLDOWN_MS` from now, moving to
+   * another at once rather than failing on it again; also after a restart (a `model_cooldown` timer, `durable_timers`).
+   */
   private passOver(p: Provider, a: Assignment, kind: RunErrorKind): void {
-    this.passedOver.set(recoveryKey(p, a), { until: this.clock() + COOLDOWN_MS, kind });
+    this.store.durable.setCooldown(recoveryKey(p, a), this.clock() + COOLDOWN_MS, kind);
+  }
+
+  /** The cooldown of a model (on an account) a turn gave up on, while it lasts (`passOver()`). */
+  private cooling(p: Provider, a: Assignment): { until: number; kind: RunErrorKind } | undefined {
+    return this.store.durable.cooldown(recoveryKey(p, a), this.clock());
   }
 
   /**
@@ -9627,25 +9951,22 @@ export class Orchestrator {
     const key = JSON.stringify([convId, agent.id]);
     const away = this.movedAway.get(key);
     if (!away) return undefined;
-    const cooling = this.passedOver.get(recoveryKey(away.provider, away.from));
     if (
       away.provider === agent.provider &&
       away.from.account === ownAccount &&
       (away.member.model ?? '') === (agent.model ?? '') &&
       (away.member.effort ?? '') === (agent.effort ?? '') &&
       this.settings.limits().modelSwitches > 0 &&
-      cooling &&
-      cooling.until > this.clock()
+      this.cooling(away.provider, away.from)
     )
       return away;
     this.movedAway.delete(key);
     return undefined;
   }
 
+  /** The models (on their accounts) still passed over (`passOver()`). */
   private passedOverKeys(): string[] {
-    const now = this.clock();
-    for (const [key, v] of this.passedOver) if (v.until <= now) this.passedOver.delete(key);
-    return [...this.passedOver.keys()];
+    return this.store.durable.cooldownKeys(this.clock());
   }
 
   /** An agent asked the user something: the run stops here, and the team waits for the answer. */
@@ -9655,6 +9976,18 @@ export class Orchestrator {
     if (run.direct) pause.direct = true;
     conv.pause = run.tracking ? { ...pause, tracked: runOf(run.tracking) } : pause;
     this.store.saveMeta(conv);
+    // The chat's automation skips its times until the answer: said once, a while later, if nobody answered by then (a
+    // `pause_reminder` timer, which the answer calls off: `takePause()`).
+    if (conv.schedule?.enabled) {
+      this.store.durable.scheduleTimer({
+        kind: 'pause_reminder',
+        conversationId: conv.id,
+        runId: run.durableRunId,
+        dedupeKey: `pause-reminder:${conv.id}`,
+        wakeAt: this.clock() + DURABLE_LIMITS.pauseReminderMs,
+        payload: { lang: currentLang() },
+      });
+    }
     this.emitConversation(conv);
   }
 
@@ -9678,6 +10011,7 @@ export class Orchestrator {
     const pause = conv.pause;
     if (!pause) return undefined;
     conv.pause = undefined;
+    this.store.durable.cancelTimers(conv.id, ['pause_reminder']);
     this.store.saveMeta(conv);
     this.emitConversation(conv);
     if (only || planning || pause.mode !== conv.settings.mode) return undefined;
@@ -9985,7 +10319,10 @@ export class Orchestrator {
       }
       // A failed turn: its messages are offered again, this one too.
     };
+    /** The attempt's inactivity watchdog (`TurnHeartbeat`): every event of the CLI's counts, a tool call holds it. */
+    let activeHeartbeat: TurnHeartbeat | undefined;
     const onEvent = (e: AgentEvent) => {
+      activeHeartbeat?.beat(e.type === 'tool_start' ? { start: e.id } : e.type === 'tool_end' ? { end: e.id } : undefined);
       switch (e.type) {
         case 'session':
           if (state.sessionId !== e.sessionId) {
@@ -10087,46 +10424,52 @@ export class Orchestrator {
             this.store.saveMessage(conv.id, msg, true);
 
             waiting.add(part.id);
+            activeHeartbeat?.waitStarted();
             type Answer = ApprovalAnswer & { expired?: boolean; unattended?: boolean; withdrawn?: boolean };
-            let answer = await new Promise<Answer>((resolve) => {
-              const onAbort = () => resolve({ allow: false, expired: true });
-              const onWithdrawn = () => pending.resolve({ allow: false, withdrawn: true });
-              run.abort.signal.addEventListener('abort', onAbort, { once: true });
-              withdrawn?.addEventListener('abort', onWithdrawn, { once: true });
-              const pending = {
-                convId: conv.id,
-                reviewing,
-                /** Answered: a verdict that lands in the same moment changes nothing. */
-                done: false,
-                resolve: (a: Answer) => {
-                  if (pending.done) return;
-                  pending.done = true;
-                  run.abort.signal.removeEventListener('abort', onAbort);
-                  withdrawn?.removeEventListener('abort', onWithdrawn);
-                  resolve(a);
-                },
-              };
-              this.approvals.set(part.id, pending);
-              this.emitStatus(conv.id);
-              if (run.abort.signal.aborted) onAbort();
-              else if (withdrawn?.aborted) onWithdrawn();
-              // Approved before it was shown (the same request earlier in the run): it goes through at once.
-              else if (part.review?.status === 'approved') pending.resolve({ allow: true });
-              else if (reviewing)
-                void review!.verdict.then((v) => {
-                  // Answered meanwhile (by the user, or the run ended): the review is moot.
-                  if (pending.done || this.approvals.get(part.id) !== pending) return;
-                  part.review = v;
-                  if (v.status === 'approved') return pending.resolve({ allow: true });
-                  // Nobody may be watching: what the lead agent did not approve is refused.
-                  if (run.refuseApprovals) return pending.resolve({ allow: false, unattended: true });
-                  // Now it waits for the user.
-                  pending.reviewing = false;
-                  this.hub.emit(conv.id, { type: 'message', message: msg });
-                  this.store.saveMessage(conv.id, msg, true);
-                  this.emitStatus(conv.id);
-                });
-            });
+            let answer: Answer;
+            try {
+              answer = await new Promise<Answer>((resolve) => {
+                const onAbort = () => resolve({ allow: false, expired: true });
+                const onWithdrawn = () => pending.resolve({ allow: false, withdrawn: true });
+                run.abort.signal.addEventListener('abort', onAbort, { once: true });
+                withdrawn?.addEventListener('abort', onWithdrawn, { once: true });
+                const pending = {
+                  convId: conv.id,
+                  reviewing,
+                  /** Answered: a verdict that lands in the same moment changes nothing. */
+                  done: false,
+                  resolve: (a: Answer) => {
+                    if (pending.done) return;
+                    pending.done = true;
+                    run.abort.signal.removeEventListener('abort', onAbort);
+                    withdrawn?.removeEventListener('abort', onWithdrawn);
+                    resolve(a);
+                  },
+                };
+                this.approvals.set(part.id, pending);
+                this.emitStatus(conv.id);
+                if (run.abort.signal.aborted) onAbort();
+                else if (withdrawn?.aborted) onWithdrawn();
+                // Approved before it was shown (the same request earlier in the run): it goes through at once.
+                else if (part.review?.status === 'approved') pending.resolve({ allow: true });
+                else if (reviewing)
+                  void review!.verdict.then((v) => {
+                    // Answered meanwhile (by the user, or the run ended): the review is moot.
+                    if (pending.done || this.approvals.get(part.id) !== pending) return;
+                    part.review = v;
+                    if (v.status === 'approved') return pending.resolve({ allow: true });
+                    // Nobody may be watching: what the lead agent did not approve is refused.
+                    if (run.refuseApprovals) return pending.resolve({ allow: false, unattended: true });
+                    // Now it waits for the user.
+                    pending.reviewing = false;
+                    this.hub.emit(conv.id, { type: 'message', message: msg });
+                    this.store.saveMessage(conv.id, msg, true);
+                    this.emitStatus(conv.id);
+                  });
+              });
+            } finally {
+              activeHeartbeat?.waitEnded();
+            }
             review?.stop();
             // The user answered before the lead agent did.
             if (part.review?.status === 'reviewing') delete part.review;
@@ -10205,9 +10548,11 @@ export class Orchestrator {
             msg.parts.push(part);
             this.handovers.set(part.id, conv.id);
             turnHandovers.set(part.id, part);
+            activeHeartbeat?.waitStarted();
             this.hub.emit(conv.id, { type: 'message', message: msg });
             this.store.saveMessage(conv.id, msg, true);
             this.emitStatus(conv.id);
+            let handoverEnded = false;
             return {
               update: (change: Partial<HandoverPart>) => {
                 Object.assign(part, change);
@@ -10215,6 +10560,10 @@ export class Orchestrator {
                 if (part.status !== 'pending' && part.status !== 'active') {
                   this.handovers.delete(part.id);
                   turnHandovers.delete(part.id);
+                  if (!handoverEnded) {
+                    handoverEnded = true;
+                    activeHeartbeat?.waitEnded();
+                  }
                 }
                 this.hub.emit(conv.id, { type: 'message', message: msg });
                 this.store.saveMessage(conv.id, msg, true);
@@ -10288,10 +10637,24 @@ export class Orchestrator {
             : several
               ? (await Promise.all(several.uses.map((u) => this.skillNote(conv, agent, u)))).join('\n\n')
               : undefined;
+        // A fresh session's history past `freshHistoryMaxChars`: its newest messages as they are, a summary of the
+        // others (Continue-As-New). They all count as seen, as when sent whole.
+        const fresh = compactFreshHistory(conv, delta, {
+          fresh: !state.sessionId,
+          maxChars: this.settings.limits().freshHistoryMaxChars,
+          renderLength: (m) => renderMessage(conv, m).length,
+        });
+        if (fresh.omitted) {
+          this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', {
+            agent: agent.name,
+            omitted: fresh.omitted,
+            kept: fresh.kept.length,
+          });
+        }
         prompt = buildTurnPrompt(
           conv,
           agent,
-          delta,
+          fresh.kept,
           !state.sessionId,
           {
             ...info,
@@ -10303,10 +10666,13 @@ export class Orchestrator {
             ...(tasked?.taskMessages ? { taskMessages: tasked.taskMessages } : {}),
             ...(jobsRunning.length ? { jobs: jobsRunning.map((j) => jobLine(j.part, Date.now())).join('\n') } : {}),
             ...(skillNote ? { skill: skillNote } : {}),
+            ...(fresh.snapshot ? { carryOver: fresh.snapshot } : {}),
           },
           recalled,
         );
-        files = delta.flatMap((m) => (m.author.kind === 'user' ? m.parts.filter((p): p is AttachmentPart => p.type === 'attachment') : []));
+        files = fresh.kept.flatMap((m) =>
+          m.author.kind === 'user' ? m.parts.filter((p): p is AttachmentPart => p.type === 'attachment') : [],
+        );
         state.seen = [
           ...state.seen.filter(
             (k) =>
@@ -10481,6 +10847,18 @@ export class Orchestrator {
             )
           : undefined;
       let inputs: ReturnType<typeof projectInputs>;
+      const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
+      activeHeartbeat = new TurnHeartbeat({
+        heartbeatMs: heartbeatMin * 60_000,
+        now: this.clock,
+      });
+      const attemptSignal = AbortSignal.any([run.abort.signal, activeHeartbeat.signal]);
+      this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_started', {
+        agent: agent.name,
+        provider: agent.provider,
+        model: model ?? 'default',
+        fresh: !state.sessionId,
+      });
       try {
         if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id));
         const result = await runners[agent.provider].run({
@@ -10522,7 +10900,7 @@ export class Orchestrator {
           model,
           effort: effortChoice?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined,
           ...(limits ? { limits } : {}),
-          signal: run.abort.signal,
+          signal: attemptSignal,
           onEvent,
           requestApproval: cliApproval(Boolean(relay)),
           images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
@@ -10545,14 +10923,30 @@ export class Orchestrator {
           run.meetingPromptedSeq = Math.max(run.meetingPromptedSeq ?? -1, meetingDelta.maxSeq);
         }
         if (result.sessionId) state.sessionId = result.sessionId;
+        this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_finished', {
+          agent: agent.name,
+          provider: agent.provider,
+          model: model ?? 'default',
+        });
       } catch (err) {
         if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
         deliveredSeen = state.seen;
         state.seen = seenBefore; // not delivered; offer it again next turn
         // What its CLI asked and no longer waits for (the CLI is gone): expired now, not when the turn ends.
         for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });
+        if (activeHeartbeat?.timedOut && !run.abort.signal.aborted) {
+          this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_heartbeat_timeout', {
+            agent: agent.name,
+            provider: agent.provider,
+            heartbeatMin,
+          });
+          const usage = err instanceof AgentRunError ? err.usage : undefined;
+          throw new AgentRunError(t().turnHeartbeatTimeout(heartbeatMin), false, usage, 'connection');
+        }
         throw err;
       } finally {
+        activeHeartbeat?.dispose();
+        activeHeartbeat = undefined;
         turnEnd.abort();
         run.steers?.delete(agent.id);
         relay?.revoke();
@@ -10646,8 +11040,8 @@ export class Orchestrator {
         }
         // A model this member's turns gave up on a moment ago (`passedOver`): moved from at once, which counts as a move.
         const { current, catalog } = await effectiveOf({ account, model: await this.modelFor(agent.provider, modelChoice, account) });
-        const cooling = this.passedOver.get(recoveryKey(agent.provider, current));
-        if (cooling && cooling.until > this.clock() && switches < limits.modelSwitches) {
+        const cooling = this.cooling(agent.provider, current);
+        if (cooling && switches < limits.modelSwitches) {
           const choices = await fallbacksFor(cooling.kind, current, catalog);
           if (choices[0]) {
             switches++;
@@ -10721,6 +11115,30 @@ export class Orchestrator {
             // have helped, while retries were left (the turn failed for another reason: it said something, say).
             if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= limits.turnRetries))
               this.passOver(agent.provider, current, kind);
+            // Out of retries and models on a plan's usage limit whose reset its CLI told: the run sleeps until then (a
+            // `usage_reset` timer, kept across restarts) and carries on where its turns stood. Only a run that keeps
+            // where they stand (`checkpoint()`: not a tracking schedule's, which its schedule tries again), once.
+            if (kind === 'usage-limit' && this.planner.usageResetAt && !run.sleepingUntil && !run.tracking && !run.designs) {
+              const resetsAt = await this.planner.usageResetAt(agent.provider, account).catch(() => undefined);
+              const wakeAt = usageResetWakeAt({ kind, aborted: run.abort.signal.aborted || this.closing, resetsAt, now: this.clock() });
+              if (wakeAt !== undefined && this.store.durable.getRun(run.durableRunId)?.checkpoint.resume) {
+                run.sleepingUntil = wakeAt;
+                this.store.durable.scheduleTimer({
+                  kind: 'usage_reset',
+                  conversationId: conv.id,
+                  runId: run.durableRunId,
+                  dedupeKey: `usage-reset:${run.durableRunId}`,
+                  wakeAt,
+                });
+                const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                recoveryNotice(t().runSleepingUsageReset(scheduleTime(wakeAt, { lang: currentLang(), timeZone: zone })));
+              }
+            }
+            this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_failed', {
+              agent: agent.name,
+              kind,
+              ...(run.sleepingUntil ? { sleepingUntil: run.sleepingUntil } : {}),
+            });
             giveUp(err);
           }
           const why = t().runErrorKinds[kind];
@@ -10738,6 +11156,12 @@ export class Orchestrator {
             } else if (resumed) sessionRetried = true;
             retries++;
             const wait = this.retryWaitMs(retries);
+            this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_retried', {
+              agent: agent.name,
+              kind,
+              attempt: retries,
+              waitMs: wait,
+            });
             recoveryNotice(t().turnRetrying(why, Math.round(wait / 1000), retries, limits.turnRetries));
             await waitOrStop(wait, run.abort.signal);
           } else {
@@ -10745,6 +11169,13 @@ export class Orchestrator {
             this.passOver(agent.provider, current, kind);
             const next = choices[0]!;
             const withAccount = next.account !== account;
+            this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_switched_model', {
+              agent: agent.name,
+              kind,
+              from: current.model ?? 'default',
+              to: next.model ?? 'default',
+              accountChanged: withAccount,
+            });
             recoveryNotice(t().turnSwitching(why, named(current, withAccount), named(next, withAccount)));
             await moveTo(current, next, catalog, kind);
           }

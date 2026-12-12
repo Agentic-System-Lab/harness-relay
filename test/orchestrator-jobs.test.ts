@@ -18,6 +18,8 @@ import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/ga
 import { JobManager, defaultJobDeps, jobFolder, type JobDeps, type JobOwner } from '../src/server/jobs';
 import { Outbox } from '../src/server/outbox';
 import { projectRoot } from '../src/server/projectFolders';
+import { Scheduler } from '../src/server/scheduler';
+import { DURABLE_LIMITS } from '../src/shared/durable';
 import type { SpawnResult } from '../src/server/process';
 import type { RelaySandboxSpec } from '../src/server/relaySandbox';
 import {
@@ -32,6 +34,7 @@ import {
   orchestrator,
   project,
   root,
+  setOrchestrator,
   settings,
   SettingsStore,
   store,
@@ -328,6 +331,57 @@ describe('background jobs in a conversation', () => {
       expect(busy.messages.at(-1)!.parts[0]).toMatchObject({ type: 'text', handBack: 'job-wakes' });
       expect(store.list(() => false).find((c) => c.id === busy.id)!.handedBack).toBe(true);
       expect(calls).toHaveLength(3);
+    }));
+
+  it("sends a job's end held for a moment once the hold ends, looked at again on a timer a restart keeps, once for each job", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      const started = startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      // A team design waits for the user's word: nothing starts by itself meanwhile.
+      const design: ChatMessage = {
+        id: 'design',
+        author: { kind: 'system' },
+        createdAt: Date.now(),
+        parts: [],
+        status: 'done',
+        plan: { status: 'ready', lead: { provider: 'claude' }, source: 'custom', agents: [agents[0]!], awaitingConfirmation: true },
+      };
+      conv.messages.push(design);
+      store.saveMessage(conv.id, design, true);
+      const t0 = Date.now();
+      runs[0]!.end({ code: 0 });
+      const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+      await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
+      expect(store.durable.pendingTimers(conv.id)).toEqual([expect.objectContaining({ kind: 'queue_retry', payload: { tries: 0 } })]);
+      // Recorded once for the job, settled as the queue keeps it.
+      expect(store.durable.listSignals(conv.id)).toEqual([
+        expect.objectContaining({ kind: 'job_ended', idempotencyKey: `job:${started[0]!.id}`, status: 'completed' }),
+      ]);
+      const [timer] = store.durable.pendingTimers(conv.id);
+      expect(timer!.wakeAt).toBeGreaterThanOrEqual(t0 + DURABLE_LIMITS.queueRetryMs);
+
+      // Still held at its time: looked at again later.
+      const tick = (o: InstanceType<typeof Orchestrator>, at: number) => new Scheduler(store, o, () => at).durableTimersTick(at);
+      await tick(orchestrator, timer!.wakeAt);
+      expect(calls).toHaveLength(1);
+      const [again] = store.durable.pendingTimers(conv.id);
+      expect(again).toMatchObject({ kind: 'queue_retry', payload: { tries: 1 } });
+
+      // Harness Relay restarts meanwhile, and the hold ends (the design declined): the timer still sends the wake.
+      design.plan = { ...design.plan!, awaitingConfirmation: false, declinedAt: Date.now() };
+      store.saveMessage(conv.id, design, true);
+      const next = new Orchestrator(new Store(db), new Hub(), settings);
+      setOrchestrator(next);
+      await tick(next, again!.wakeAt);
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await finish(conv.id);
+      expect(calls[1]!.prompt).toContain('<event source="job">');
+      expect(store.durable.pendingTimers(conv.id)).toEqual([]);
     }));
 
   it("holds a job's end in the queue while Relay has handed the chat back to the user, until the user goes on", () =>
