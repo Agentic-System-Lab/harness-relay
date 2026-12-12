@@ -431,6 +431,10 @@
             thing, up to five, and any of them starts it. <b>Check now</b> checks at once and says what it found. When a
             check fails, say a wrong password, the automation says why.
           </p>
+          <p>
+            When the run something started fails, the same message, with what was found, goes again by itself 2 and then 10
+            minutes later; after the third failure a note says it is not tried again.
+          </p>
         </section>
 
         <section id="unattended" aria-labelledby="unattended-title">
@@ -443,7 +447,8 @@
               except what you already allowed always in this chat; the member is told and works around it, and the chat
               shows what was refused. Choose <b>Ask me</b> to be asked in the chat as usual; the member then waits for you,
               up to a day per turn. With the <b>Approve for me</b> permission, what the lead member approves goes ahead in
-              these runs too, and this choice decides only the rest.
+              these runs too, and this choice decides only the rest. While a member waits for your answer, the automation
+              skips its times. Once, 4 hours later, a note in the chat says so and you are notified of the question again.
             </dd>
             <dt>Missed times</dt>
             <dd>
@@ -548,6 +553,10 @@
             <p>
               Harness Relay takes these calls only from programs on this computer. To pass on events from the internet, run
               a program here that receives them and calls the webhook.
+            </p>
+            <p>
+              When the run a call started fails, the same message, with what the program sent, goes again 2 and then 10
+              minutes later. A call that comes while the team is busy is refused at once, so the program can call again.
             </p>
           </section>
         </details>

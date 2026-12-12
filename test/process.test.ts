@@ -15,6 +15,7 @@ import {
   runSync,
   sleepSync,
   spawnDetached,
+  withOutputActivity,
 } from '../src/server/process';
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-proc-'));
@@ -95,6 +96,24 @@ describe('runProcess', () => {
       },
     });
     expect(res.code).toBe(0);
+  });
+
+  it("tells a turn's watchdog of any output of the processes started within it, parsed or not, and of none outside", async () => {
+    const script = "process.stdout.write('part'); setTimeout(() => process.stderr.write('log\\n'), 20)";
+    let beats = 0;
+    const res = await withOutputActivity(
+      () => {
+        beats++;
+        throw new Error('a watchdog that throws stops nothing');
+      },
+      // Read by an adapter that makes no line of it: still a sign of life.
+      () => runProcess({ bin: process.execPath, args: ['-e', script], env: process.env }),
+    );
+    expect(res.code).toBe(0);
+    expect(beats).toBeGreaterThanOrEqual(2);
+    const before = beats;
+    await runProcess({ bin: process.execPath, args: ['-e', script], env: process.env });
+    expect(beats).toBe(before);
   });
 
   it('hands each line of stderr to onStderrLine as it comes, kept in the result too, apart from stdout', async () => {

@@ -273,6 +273,7 @@
               </ol>
             </details>
           </li>
+          <li><a href="#interrupted">工作被打斷時</a></li>
           <li><a href="#voice-input">語音輸入</a></li>
           <li>
             <details>
@@ -446,6 +447,59 @@
             />
             <figcaption>列在原本對話底下的分支。取自使用情境<a href="../../use-cases/#launch-copy">讀完競品，再寫上市文案</a>的一個畫面。</figcaption>
           </figure>
+        </section>
+
+        <section id="interrupted" aria-labelledby="interrupted-title">
+          <h2 id="interrupted-title">工作被打斷時</h2>
+          <p>
+            團隊的工作可能要好幾個小時，期間難免出狀況：Harness Relay 為了更新重新啟動、成員的方案額度用完、程式不再回應。Harness Relay
+            會一路記下每次執行，所以工作會從停下的地方接著做，不會白費；只有它做不到的地方，才需要你出手。
+          </p>
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th scope="col"><span class="keep">發生什麼事</span></th>
+                <th scope="col">Harness Relay 怎麼做</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><span class="keep">Harness Relay</span> <span class="keep">中途停止</span></th>
+                <td>
+                  更新、重新啟動或當掉：回來之後，團隊會自己接著做，先由被打斷的成員繼續。它們的回覆會標示
+                  <b>（Harness Relay 停止時中斷）</b>，每位也會被告知已做的部分算是做完了。連續兩次之後，或你改了團隊的模式，就會等你：按<b>讓團隊繼續</b>。在它接著做之前按<b>停止</b>，它一開始就會停下。
+                </td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">成員的</span><span class="keep">額度用完</span></th>
+                <td>
+                  它的程式說了額度何時重置時，團隊其他成員照常進行，那位成員會在那個時間自己再回覆一次，讀它沒答到的問題；期間
+                  Harness Relay 重新啟動也一樣。它的回覆會寫出時間，按<b>取消</b>就不再自動回覆。如果那時對話正忙，它最多等半小時，之後說它放棄了。
+                </td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">成員的程式</span><span class="keep">沒有回應</span></th>
+                <td>
+                  連續 15 分鐘什麼都沒說、也什麼都沒輸出，而它沒有指令在跑、也沒有事情在等你時，就會被停下，這一輪重試。
+                </td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">長對話裡</span><span class="keep">重新開始</span></th>
+                <td>
+                  新加入的成員，或換了模型的成員，會讀到原文的最新訊息，較早的則是一段簡短摘要；全部訊息也放在一個它能打開查細節的檔案裡。
+                </td>
+              </tr>
+              <tr>
+                <th scope="row"><span class="keep">自動任務</span><span class="keep">執行失敗</span></th>
+                <td>
+                  啟動它的東西（找到的郵件、程式的呼叫）會在 2 分鐘、再 10 分鐘後重送；第三次失敗後，會有一則說明。這些重送，以及等你回答的問題的提醒，重新啟動後都還在。<a href="../automations/#unattended">沒人看著的時候</a>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            每一項等多久、一次執行連續接著做幾次，都在<a href="../tools/#runtime-limits">執行上限與環境參數</a>裡。
+          </p>
         </section>
 
         <section id="voice-input" aria-labelledby="voice-input-title">

@@ -22,6 +22,8 @@ describe('server configuration from the environment', () => {
       turnRetries: 2,
       modelSwitches: 2,
       restartResumes: 2,
+      turnHeartbeatMinutes: 15,
+      freshHistoryMaxChars: 200_000,
       voiceModelBaseUrl: undefined,
       voiceEngineBaseUrl: undefined,
       voiceDir: undefined,

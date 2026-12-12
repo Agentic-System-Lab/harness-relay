@@ -2,7 +2,8 @@ import { existsSync, readFileSync, readdirSync, chmodSync, mkdirSync, mkdtempSyn
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { memberReader, prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
@@ -96,6 +97,23 @@ import {
   type RecoveryInput,
   type RunErrorKind,
 } from '../src/server/turnRecovery';
+import {
+  canAdvancePhase,
+  canTransitionRunStatus,
+  heartbeatExpired,
+  isTerminalRunStatus,
+  makeUpStep,
+  pauseReminderSends,
+  recoveryStep as durableRecoveryStep,
+  shouldContinueAsNew,
+  signalDisposition,
+  holdReleaseStarts,
+  signalFailsWithRun,
+  timerIsDue,
+  usageResetWakeAt,
+  type PendingStep,
+} from '../src/shared/durable';
+import type { DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus } from '../src/shared/types';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -597,13 +615,43 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const profiles = (siblings?: string[]) =>
         [protectedReads, agentProtectedReads].map((paths) => paths({ platform: 'linux', dataDir, projectInputDenials: siblings }));
       const ordinary = profiles();
-      const readers = Array.from({ length: 4 }, (_, generation) => {
+      const turns = Array.from({ length: 4 }, (_, generation) => {
         const tree = new ProjectInputReaders(root, generation + 1);
         return Array.from({ length: 8 }, () => {
           const slot = tree.next();
           return { path: join(slot.files, 'brief'), profiles: profiles(slot.denied) };
         });
       }).flat();
+      // Members' readers (`memberReader()`), each chat's and each member's, through a real store: one asked for again
+      // after a restart (another store on the same database) is the same reader.
+      const db = openDatabase(':memory:');
+      const store = new Store(db);
+      for (const id of ['c1', 'c2', 'c3'])
+        store.create({
+          id,
+          title: id,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: dataDir },
+        });
+      const members = [
+        ['c1', 'a'],
+        ['c1', 'b'],
+        ['c2', 'a'],
+        ['c3', 'a'],
+        ['c3', 'b'],
+      ].map(([chat, member]) => {
+        const reader = memberReader(store, chat!, member!, root)!;
+        return { path: join(reader.files, 'brief'), profiles: profiles(reader.denied) };
+      });
+      const restarted = memberReader(new Store(db), 'c1', 'a', root)!;
+      expect(join(restarted.files, 'brief')).toBe(members[0]!.path);
+      expect(profiles(restarted.denied)).toEqual(members[0]!.profiles);
+      const readers = [...turns, ...members];
       for (const target of readers) {
         for (const [owner, rules] of [[undefined, ordinary], ...readers.map((r) => [r, r.profiles] as const)] as const) {
           for (const denied of rules) {
@@ -612,6 +660,43 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
+      // A member reader's number (`Store.memberReaderSlot()`) as the model gives it: kept, or the counter's next, a
+      // deleted chat's never given again.
+      const given = new Map<string, number>();
+      let counter = Math.max(...[...['c1', 'c2', 'c3']].flatMap((c) => ['a', 'b'].map((m) => store.memberReaderSlot(c, m))));
+      for (const c of ['c1', 'c2', 'c3']) for (const m of ['a', 'b']) given.set(`${c}/${m}`, store.memberReaderSlot(c, m));
+      const deleted = [given.get('c2/a')!, given.get('c2/b')!];
+      store.delete('c2');
+      for (const id of ['c4', 'c5'])
+        store.create({
+          id,
+          title: id,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: dataDir },
+        });
+      for (const [c, m] of [
+        ['c1', 'a'],
+        ['c4', 'a'],
+        ['c3', 'b'],
+        ['c5', 'c'],
+        ['c4', 'a'],
+        ['c1', 'c'],
+      ] as const) {
+        const kept = given.get(`${c}/${m}`);
+        const slot = new Store(db).memberReaderSlot(c, m);
+        expect(slot).toBe(Number(model.member_reader_slot!(kept !== undefined, kept ?? 0, counter)));
+        if (kept === undefined) {
+          counter = slot;
+          given.set(`${c}/${m}`, slot);
+          expect(deleted).not.toContain(slot);
+        }
+      }
+      db.close();
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -1211,6 +1296,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const relay = inner.schedule(chat('relay'), posted, undefined, skilled);
           const last = relay.first.findLastIndex((f) => skilled.some((a) => a.id === f.agent.id));
           expect(relay.hopsLeft, label).toBe(Number(orchMod.relay_hops!(1, last + 1)));
+        }
+      // A relay run given its members (several turns put off to one reset, taken again in one run): each of them
+      // starts, in turn, with a handoff for each however few the team's are (`relay_hops`, the last of them given one).
+      for (let k = 1; k < 8; k++)
+        for (const maxHops of [1, 2, 5]) {
+          const only = members.filter((_, i) => k & (1 << i));
+          const relay = inner.schedule(chat('relay', maxHops), [said('q')], only);
+          const label = JSON.stringify({ k, maxHops });
+          expect(
+            relay.first.map((f) => f.agent.id),
+            label,
+          ).toEqual(only.map((a) => a.id));
+          expect(relay.hopsLeft, label).toBe(Number(orchMod.relay_hops!(maxHops, only.length)));
         }
 
       // Who of the members given a skill is still to answer its question: a reply stopped or failed is no answer.
@@ -2317,6 +2415,217 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const bendTag = (featMod.recommended_decision_preset!(hasGpu) as { $: string }).$;
       expect(recommendedDecisionPreset(hasGpu)).toBe(bendTag === 'PresetWinnowE4b' ? 'winnow-e4b' : 'laya-auto');
     }
+  });
+
+  it('cross-checks the durable runs (records, restart recovery, timers, a turn put off for a usage limit, reminders, heartbeat, signals) against bend/durable.bend', async () => {
+    const dur = await load('durable');
+    const tag = (v: unknown) => (v as { $: string }).$;
+    const statuses: [DurableRunStatus, string][] = [
+      ['running', 'StatusRunning'],
+      ['waiting_user', 'StatusWaitingUser'],
+      ['completed', 'StatusCompleted'],
+      ['failed', 'StatusFailed'],
+      ['aborted', 'StatusAborted'],
+    ];
+    for (const [ts, b] of statuses) {
+      expect(isTerminalRunStatus(ts)).toBe(dur.is_terminal_status!({ $: b }));
+      for (const [ts2, b2] of statuses) expect(canTransitionRunStatus(ts, ts2)).toBe(dur.can_transition_status!({ $: b }, { $: b2 }));
+    }
+
+    const phases: [DurableRunPhase, string][] = [
+      ['planning', 'PhasePlanning'],
+      ['turns', 'PhaseTurns'],
+      ['checks', 'PhaseChecks'],
+      ['auto_fix', 'PhaseAutoFix'],
+      ['lead_review', 'PhaseLeadReview'],
+      ['done', 'PhaseDone'],
+    ];
+    for (const [ts, b] of phases)
+      for (const [ts2, b2] of phases) expect(canAdvancePhase(ts, ts2)).toBe(dur.can_advance_phase!({ $: b }, { $: b2 }));
+
+    // Every run a restart cut off, whatever started it: each input the rule reads, the restart limit on both sides.
+    const steps: Record<string, string> = {
+      StepSettle: 'settle',
+      StepWaitUser: 'wait_user',
+      StepRetryTracked: 'retry_tracked',
+      StepResumeSession: 'resume_session',
+      StepResumeFresh: 'resume_fresh',
+      StepHandBack: 'hand_back',
+      StepAnswer: 'answer',
+      StepAutoFix: 'auto_fix',
+      StepDrainQueue: 'drain_queue',
+    };
+    const nexts: [PendingStep | undefined, string][] = [
+      [undefined, 'NextNone'],
+      ['answer', 'NextAnswer'],
+      ['auto_fix', 'NextAutoFix'],
+      ['drain_queue', 'NextDrainQueue'],
+    ];
+    const seen = new Set<string>();
+    for (const busy of [false, true])
+      for (const waitingUser of [false, true])
+        for (const tracked of [false, true])
+          for (const turnsLeft of [false, true])
+            for (const [next, bNext] of nexts)
+              for (const clean of [false, true])
+                for (const resumes of [0, 1, 2, 3])
+                  for (const limit of [0, 1, 2]) {
+                    const ts = durableRecoveryStep({
+                      busy,
+                      waitingUser,
+                      tracked,
+                      turnsLeft,
+                      ...(next ? { next } : {}),
+                      clean,
+                      resumes,
+                      limit,
+                    });
+                    const b = dur.recovery_step!(busy, waitingUser, tracked, turnsLeft, { $: bNext }, clean, resumes, limit);
+                    expect(ts).toBe(steps[tag(b)]);
+                    seen.add(ts);
+                  }
+    expect([...seen].sort()).toEqual(Object.values(steps).sort());
+
+    const timers: [DurableTimerStatus, string][] = [
+      ['pending', 'TimerPending'],
+      ['fired', 'TimerFired'],
+      ['cancelled', 'TimerCancelled'],
+    ];
+    for (const [ts, b] of timers)
+      for (const wake of [0, 1, 2, 3])
+        for (const now of [0, 1, 2, 3]) expect(timerIsDue(ts, wake, now)).toBe(dur.timer_is_due!({ $: b }, wake, now));
+
+    // A turn put off for a usage limit: the kind, a stop, a turn itself taken again, a reset to come (or none, or
+    // past), within the longest wait or not.
+    const now = 1_000_000;
+    for (const usage of [false, true])
+      for (const aborted of [false, true])
+        for (const madeUp of [false, true])
+          for (const reset of ['none', 'past', 'near', 'far'] as const) {
+            const resetsAt = reset === 'none' ? undefined : reset === 'past' ? now - 1 : reset === 'near' ? now + 5_000 : now + 50_000;
+            const ts = usageResetWakeAt({
+              kind: usage ? 'usage-limit' : 'connection',
+              aborted,
+              madeUp,
+              ...(resetsAt !== undefined ? { resetsAt } : {}),
+              now,
+              maxWaitMs: 10_000,
+            });
+            const b = dur.may_put_off_for_usage_reset!(
+              { $: usage ? 'ErrUsageLimit' : 'ErrOther' },
+              aborted,
+              madeUp,
+              reset === 'near' || reset === 'far',
+              reset !== 'far',
+            );
+            expect(ts !== undefined).toBe(b);
+            if (ts !== undefined) expect(ts).toBeGreaterThan(resetsAt!);
+          }
+
+    // That turn, at its time: every input, the tries on both sides of the limit.
+    const makeUps: Record<string, string> = { MakeUpTake: 'take', MakeUpLater: 'later', MakeUpGiveUp: 'give_up', MakeUpMoot: 'moot' };
+    const madeSteps = new Set<string>();
+    for (const pending of [false, true])
+      for (const member of [false, true])
+        for (const spokeSince of [false, true])
+          for (const held of [false, true])
+            for (const tries of [0, 1, 2]) {
+              const ts = makeUpStep({ pending, member, spokeSince, held, tries, maxTries: 2 });
+              const b = dur.make_up_step!(pending, member, spokeSince, held, tries < 2);
+              expect(ts).toBe(makeUps[tag(b)]);
+              expect(ts === 'take').toBe(dur.make_up_takes!(b));
+              madeSteps.add(ts);
+            }
+    expect([...madeSteps].sort()).toEqual(Object.values(makeUps).sort());
+
+    for (const waitingUser of [false, true])
+      for (const automationOn of [false, true])
+        expect(pauseReminderSends({ waitingUser, automationOn })).toBe(dur.pause_reminder_sends!(waitingUser, automationOn));
+
+    for (const enabled of [false, true])
+      for (const waitingUser of [false, true])
+        for (const tools of [0, 1, 2])
+          for (const past of [false, true]) {
+            const ts = heartbeatExpired({ heartbeatMs: enabled ? 1000 : 0, elapsedMs: past ? 1000 : 999, waitingUser, activeTools: tools });
+            expect(ts).toBe(dur.heartbeat_expired!(enabled, waitingUser, tools > 0, past));
+          }
+
+    const signals: [DurableSignalStatus, string][] = [
+      ['pending', 'SigPending'],
+      ['delivered', 'SigDelivered'],
+      ['completed', 'SigCompleted'],
+      ['dead_letter', 'SigDeadLetter'],
+    ];
+    const disps: Record<string, string> = {
+      DispDeliver: 'deliver',
+      DispRetry: 'retry',
+      DispDeadLetter: 'dead_letter',
+      DispIgnore: 'ignore',
+    };
+    for (const [ts, b] of signals)
+      for (const attempts of [0, 1, 2, 3])
+        for (const maxAttempts of [1, 2, 3])
+          for (const failed of [false, true]) {
+            const t1 = signalDisposition({ status: ts, attempts, maxAttempts, failed });
+            const b1 = dur.signal_disposition!({ $: b }, attempts, maxAttempts, failed);
+            expect(t1).toBe(disps[tag(b1)]);
+          }
+
+    // The signal of a run that ends: every input.
+    for (const failed of [false, true])
+      for (const stopped of [false, true])
+        for (const waitingUser of [false, true])
+          for (const turnPutOff of [false, true])
+            expect(signalFailsWithRun({ failed, stopped, waitingUser, turnPutOff })).toBe(
+              dur.signal_fails_with_run!(failed, stopped, waitingUser, turnPutOff),
+            );
+
+    // The claims on a chat while a run is set up there (`StartClaims`), on every timeline of two claims (made at a step,
+    // held some steps more) and a Stop at any step: each claim is marked exactly when the model says the Stop marks it,
+    // and the chat is held exactly while one of them is.
+    for (const [made1, live1, made2, live2] of [0, 1, 2, 3].flatMap((m1) =>
+      [0, 1, 2].flatMap((l1) => [0, 1, 2, 3].flatMap((m2) => [0, 1, 2].map((l2) => [m1, l1, m2, l2] as const))),
+    ))
+      for (const stop of [0, 1, 2, 3, 4, 5, 6]) {
+        const claims = new StartClaims();
+        const life = [
+          { made: made1, live: live1, claim: undefined as ReturnType<StartClaims['claim']> | undefined, stopped: false },
+          { made: made2, live: live2, claim: undefined as ReturnType<StartClaims['claim']> | undefined, stopped: false },
+        ];
+        for (let step = 0; step <= 8; step++) {
+          for (const c of life) if (c.made === step) c.claim = claims.claim('chat');
+          if (stop === step) claims.stop('chat');
+          expect(claims.has('chat')).toBe(life.some((c) => dur.claim_held_at!(c.made, step, c.live) as boolean));
+          for (const c of life)
+            if (c.made + c.live === step) {
+              c.stopped = c.claim!.stopped;
+              claims.unclaim('chat', c.claim!);
+            }
+        }
+        for (const c of life) expect(c.stopped).toBe(dur.claim_stopped_by!(c.made, c.live, stop));
+        expect(claims.has('chat')).toBe(false);
+      }
+    // A claim knows the run record it holds the chat for, so that Harness Relay stopping meanwhile stops it cleanly.
+    const held = new StartClaims();
+    const restart = held.claim('chat', 'run-1');
+    held.claim('other');
+    expect(held.runIds()).toEqual(['run-1']);
+    held.unclaim('chat', restart);
+    expect(held.runIds()).toEqual([]);
+
+    // A carry-on's hold letting go of its chat: every input.
+    for (const stopped of [false, true])
+      for (const running of [false, true])
+        for (const closing of [false, true])
+          for (const deleting of [false, true])
+            expect(holdReleaseStarts({ stopped, running, closing, deleting })).toBe(
+              dur.hold_release_starts!(stopped, running, closing, deleting),
+            );
+
+    for (const fresh of [false, true])
+      for (const max of [0, 100])
+        for (const raw of [50, 100, 101])
+          expect(shouldContinueAsNew(fresh, raw, max)).toBe(dur.should_continue_as_new!(fresh, max > 0, raw > max));
   });
 
   it('lead member agent config matches Bend: which config each lead run uses, and the subagents, workflows and ultracode it may have', async () => {

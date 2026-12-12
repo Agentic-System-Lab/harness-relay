@@ -368,6 +368,51 @@ test('the lines over the message box run down to it, their words in the middle f
   await close('still working');
 });
 
+test.describe("a member that ran out of its plan's usage", () => {
+  // Its usage says the plan is used up, and when it resets (in five hours).
+  test.use({ serverEnv: { E2E_EXHAUSTED_CLIS: 'claude' } });
+
+  test('says it answers again once the limit resets while the team goes on, and Cancel calls it off; on a phone too', async ({
+    page,
+    relay,
+  }) => {
+    const id = await openTeamChat(page, relay, [
+      { name: 'Claude', provider: 'claude' },
+      { name: 'Codex', provider: 'codex' },
+    ]);
+    await send(page, 'Compare the vendors e2e:usagelimit@claude');
+    // The rest of the team went on: Codex answered, and the run is over.
+    await expect(await finishedReply(page, 'Codex')).toContainText('Compare the vendors');
+    await settled(relay, id);
+    const failed = replies(page, 'Claude').last();
+    await expect(failed.locator('.msg-error')).toContainText('usage limit');
+    const line = failed.locator('.limit-retry');
+    await expect(line).toContainText("@Claude answers again by itself once the plan's limit resets, at");
+    const cancel = line.getByRole('button', { name: "Cancel @Claude's answer once the limit resets" });
+    await expect(cancel).toHaveText('Cancel');
+
+    // At 320 the button goes under the sentence, from the same left edge, and nothing is wider than the reply.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await line.scrollIntoViewIfNeeded();
+    const [text, button, reply] = await Promise.all([line.locator('.muted').boundingBox(), cancel.boundingBox(), failed.boundingBox()]);
+    expect(button!.y).toBeGreaterThanOrEqual(text!.y + text!.height - 1);
+    expect(Math.abs(button!.x - text!.x)).toBeLessThan(1);
+    expect(text!.x + text!.width).toBeLessThanOrEqual(reply!.x + reply!.width + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // Wide, it stays beside the sentence.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const [wideText, wideButton] = await Promise.all([line.locator('.muted').boundingBox(), cancel.boundingBox()]);
+    expect(wideButton!.x).toBeGreaterThan(wideText!.x + wideText!.width - 1);
+
+    // Cancel: the line goes, and stays gone once the page loads again.
+    await cancel.click();
+    await expect(line).toHaveCount(0);
+    await page.reload();
+    await expect(replies(page, 'Claude').last().locator('.msg-error')).toBeVisible();
+    await expect(page.locator('.limit-retry')).toHaveCount(0);
+  });
+});
+
 test.describe('the team status row', () => {
   test('a member that failed stays in it after the run, with Retry, which asks it again', async ({ page, relay }) => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);

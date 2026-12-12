@@ -285,9 +285,15 @@ describe('a project whose tasks the user reviews', () => {
       };
       schema.messages.push(reply);
       store.saveMessage(schema.id, reply, true);
-      // Where the turns stood, as a server that stopped left it (as the next start reads it): Alice had answered.
-      schema.resume = { mode: 'relay', active: ['a'], rest: [], participants: ['a', 'b'], round: 1, rounds: 1, resumes: 0, lang: 'en', at };
-      store.saveResume(schema.id, schema.resume);
+      // The run's record, as a server that stopped left it (as the next start reads it): Alice had answered.
+      store.durable.createRun({
+        conversationId: schema.id,
+        origin: 'user',
+        checkpoint: {
+          resume: { mode: 'relay', active: ['a'], rest: [], participants: ['a', 'b'], round: 1, rounds: 1, lang: 'en', at },
+          lang: 'en',
+        },
+      });
       store.setTaskDepends(api.id, g, [schema.id]);
       store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
       await orchestrator.resumeInterrupted();
@@ -340,18 +346,15 @@ describe('a project whose tasks the user reviews', () => {
       schema.messages.push(reply);
       store.saveMessage(schema.id, reply, true);
       // Bob was cut off, and Relay has carried this run on as often as it may.
-      schema.resume = {
-        mode: 'relay',
-        active: ['b'],
-        rest: [],
-        participants: ['a', 'b'],
-        round: 1,
-        rounds: 1,
+      store.durable.createRun({
+        conversationId: schema.id,
+        origin: 'user',
         resumes: 99,
-        lang: 'en',
-        at,
-      };
-      store.saveResume(schema.id, schema.resume);
+        checkpoint: {
+          resume: { mode: 'relay', active: ['b'], rest: [], participants: ['a', 'b'], round: 1, rounds: 1, lang: 'en', at },
+          lang: 'en',
+        },
+      });
       store.setTaskDepends(api.id, g, [schema.id]);
       store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
       await orchestrator.resumeInterrupted();
@@ -550,7 +553,7 @@ describe('a project that goes on by itself', () => {
     store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'zh-TW');
     fake.gates.Alice = new Promise(() => undefined);
     await withLang('en', () => orchestrator.openTaskNow(api.id));
-    await vi.waitFor(() => expect(store.get(api.id)!.resume).toMatchObject({ lang: 'zh-TW' }));
+    await vi.waitFor(() => expect(store.durable.activeRun(api.id)?.checkpoint).toMatchObject({ lang: 'zh-TW' }));
     await orchestrator.stop(api.id);
     fake.gates = {};
   });

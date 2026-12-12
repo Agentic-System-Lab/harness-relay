@@ -4860,17 +4860,18 @@ describe('schedules', () => {
 
   it('keeps a goal and what the agents said of it while the goal stays the same, and starts afresh on a new one', async () => {
     const conv = await createConversation({ permission: 'read-only' });
-    // A run in flight stays the schedule's while it stays on, and is no longer once it is switched off.
+    // A run in flight stays the schedule's while it stays on with the same goal, and is no longer once it is switched
+    // off, or given another goal (its record's `tracking`).
     await put(conv.id, { ...valid, goal: 'Ship' });
-    const flying = store.get(conv.id)!;
-    flying.schedule!.tracking = { status: 'working', notes: [], inFlight: { due: 1, attempt: 0, chatId: conv.id } };
-    store.saveSchedule(flying);
-    expect(
-      ((await (await put(conv.id, { ...valid, goal: 'Ship', text: 'other' })).json()) as Conversation['schedule'])!.tracking!.inFlight,
-    ).toEqual({ due: 1, attempt: 0, chatId: conv.id });
-    expect(
-      ((await (await put(conv.id, { ...valid, goal: 'Ship', enabled: false })).json()) as Conversation['schedule'])!.tracking!.inFlight,
-    ).toBeUndefined();
+    const flight = (sourceId: string) => ({ sourceId, due: 1, attempt: 0, retries: true });
+    const run = store.durable.createRun({ conversationId: conv.id, origin: 'schedule', checkpoint: { tracking: flight(conv.id) } });
+    await put(conv.id, { ...valid, goal: 'Ship', text: 'other' });
+    expect(store.durable.inFlight(run.id)).toEqual(flight(conv.id));
+    await put(conv.id, { ...valid, goal: 'Ship', enabled: false });
+    expect(store.durable.inFlight(run.id)).toBeUndefined();
+    const regoaled = store.durable.createRun({ conversationId: conv.id, origin: 'schedule', checkpoint: { tracking: flight(conv.id) } });
+    await put(conv.id, { ...valid, goal: 'Ship it' });
+    expect(store.durable.inFlight(regoaled.id)).toBeUndefined();
 
     const tooLong = await put(conv.id, { ...valid, goal: 'x'.repeat(2001) });
     expect(tooLong.status).toBe(400);

@@ -995,7 +995,7 @@ function formatSize(bytes: number): string {
 }
 
 /** The blocks a turn prompt puts the chat's messages in (`buildTurnPrompt()`, `renderMessage()`). */
-const PROMPT_BLOCKS = ['event', 'message', 'chat', 'copied_history'];
+const PROMPT_BLOCKS = ['event', 'message', 'chat', 'copied_history', 'carry_over_snapshot'];
 
 export function renderMessage(conv: Conversation, m: ChatMessage): string {
   if (m.checks) return renderChecks(conv, m.checks);
@@ -1161,6 +1161,11 @@ export interface TurnInfo {
   carryOn?: RunErrorKind;
   /** This attempt sends again, in the same session, what an attempt that failed before saying anything was sent. */
   resent?: boolean;
+  /**
+   * A fresh session's history past `freshHistoryMaxChars`: the `<carry_over_snapshot>` block that stands for its older
+   * messages, which the turn does not send (`compactFreshHistory()`, Continue-As-New).
+   */
+  carryOver?: string;
 }
 
 /** Told to a member whose turn Harness Relay stopping cut off, when the run carries on (`TurnInfo.cutOff`). */
@@ -1225,6 +1230,7 @@ export function buildTurnPrompt(
     section.push(renderMessage(conv, m));
   }
   const chat =
+    (turn.carryOver ? `\n${turn.carryOver}` : '') +
     (history.length ? `\n<copied_history>\n${history.join('\n')}\n</copied_history>` : '') +
     (local.length ? `\n<chat>\n${local.join('\n')}\n</chat>` : '');
 

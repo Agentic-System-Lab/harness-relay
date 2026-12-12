@@ -8956,6 +8956,27 @@ summary + .checks-editor-body {
   flex: 1 1 240px;
 }
 
+/* A reply that failed on its plan's usage limit: when its member answers again by itself, and Cancel (like the
+   question card's Skip), under its error. */
+.limit-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.limit-retry .muted {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .limit-retry .small-button {
+    min-height: 44px;
+  }
+}
+
 /* A steps card: what an agent asks the user to do outside Harness Relay, a box ticked for each step */
 .steps-card {
   display: flex;

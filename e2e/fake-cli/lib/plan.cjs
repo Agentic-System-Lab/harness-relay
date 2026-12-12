@@ -40,6 +40,8 @@ const DIRECTIVES = {
   fail: 'exit with an error on stderr',
   error: "fail the turn inside the CLI's protocol (Claude's error result, a failed Codex turn, a JSON-RPC error over ACP)",
   flaky: 'fail the first time this message is answered, answer the next time (a retry)',
+  usagelimit:
+    "fail the turn inside the CLI's protocol on its plan's usage limit, in the words Claude Code uses (\"You've hit your usage limit\"); with E2E_EXHAUSTED_CLIS, its usage then says when the limit resets",
   long: 'answer with forty short paragraphs, before what `e2e:markdown` writes (a reply taller than the window)',
   markdown: 'answer with a heading, a list, a table and a code block',
   links:
@@ -573,6 +575,7 @@ function plan(prompt, turn) {
   const steps = [];
   if (d.fail) return [{ type: 'fail', text: `fake ${self.cli()}: failing as asked (e2e:fail)` }];
   if (d.error) return [{ type: 'error', text: `fake ${self.cli()}: the model returned an error (e2e:error)` }];
+  if (d.usagelimit) return [{ type: 'error', text: `fake ${self.cli()}: You've hit your usage limit · resets 3pm (e2e:usagelimit)` }];
   if (d.flaky && firstTime(user)) return [{ type: 'fail', text: `fake ${self.cli()}: failing this once (e2e:flaky)` }];
   if (d.think) steps.push({ type: 'think', text: `${me} is thinking about “${said}”.` });
   if (d.todo) {

@@ -665,6 +665,8 @@ export const api = {
   resend: (id: string, messageId: string, text: string) =>
     request<{ ok: true }>('PUT', `/api/conversations/${id}/messages/${messageId}`, { text }),
   retry: (id: string, messageId: string) => request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/retry`),
+  cancelLimitRetry: (id: string, messageId: string) =>
+    request<{ ok: true }>('DELETE', `/api/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/limit-retry`),
   reviewAgain: (id: string, messageId: string) => request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/review`),
   /** A new conversation with the messages up to and including this agent reply; returns it. */
   branchPoint: (id: string, messageId?: string) =>

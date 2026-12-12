@@ -705,6 +705,7 @@ const zhTW = {
     handback: (_agent?: string, reason?: HandBackReason): string =>
       reason === 'task-review' ? '任務完成了，等你審核' : '團隊到了上限，交還給你',
     adjustments: (_agent?: string) => '首席成員建議調整任務',
+    reminder: '提醒：還在等你回答',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
   },
@@ -1176,6 +1177,14 @@ const zhTW = {
     limit
       ? `Harness Relay 停止時團隊正在回覆。已經連續自動接續 ${limit} 次，這次不再自動接續；要接著做，請按「繼續」。`
       : 'Harness Relay 停止時團隊正在回覆。要接著做，請按「繼續」。',
+  turnHeartbeatTimeout: (minutes: number) =>
+    `CLI 已經 ${minutes} 分鐘沒有任何動靜，當作卡住停下，再試一次。模型若需要安靜想更久（例如較慢的本機模型），可以在「設定 → 進階 → 執行上限與環境參數 → 回合沒有動靜多久就重試」調長或關閉。`,
+  limitRetryGaveUp: (name: string) => `方案的額度已經重置，但對話一直在忙，@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
+  pauseReminderNote: '這個自動化還在等你的回答；回答之前，它的下一次都會略過。',
+  signalRetryNote: (minutes: number) => `這次執行失敗了：${minutes} 分鐘後會再送一次同樣的內容。`,
+  signalHeldNote: (minutes: number) => `對話正在忙，這次沒送出：${minutes} 分鐘後會再送一次同樣的內容。`,
+  signalGaveUpNote: (tries: number) => `同樣的內容已經試了 ${tries} 次都失敗，不再自動重試。要再試，請按「立即執行一次」。`,
+  runNotFound: '找不到這次執行',
 
   // Approvals
   approvalNotFound: '這個請求已經處理過或已失效',
@@ -2523,6 +2532,7 @@ const en: ServerMessages = {
     handback: (_agent?: string, reason?: HandBackReason) =>
       reason === 'task-review' ? 'A task is done and waits for your review' : 'The team reached a limit and handed the chat back to you',
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
+    reminder: 'Reminder: still waiting for your answer',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
   },
@@ -3015,6 +3025,16 @@ const en: ServerMessages = {
     limit
       ? `Harness Relay stopped while the team was replying. It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: press Continue to go on.`
       : 'Harness Relay stopped while the team was replying. Press Continue to go on.',
+  turnHeartbeatTimeout: (minutes) =>
+    `The CLI showed no sign of activity for ${minutes} minutes: stopped as stuck, and tried again. If the model needs to think quietly for longer (a slow local model, say), raise or turn off Settings → Advanced → Runtime limits → Silence before a turn is tried again.`,
+  limitRetryGaveUp: (name) =>
+    `The plan's usage limit has reset, but the chat stayed busy, so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
+  pauseReminderNote: 'This automation is still waiting for your answer; its next times are skipped until you reply.',
+  signalRetryNote: (minutes) => `This run failed: the same message is sent again in ${minutes} min.`,
+  signalHeldNote: (minutes) => `The chat was busy, so this was not sent: the same message is sent again in ${minutes} min.`,
+  signalGaveUpNote: (tries) =>
+    `The same message failed ${tries} times and is not tried again by itself. To try it again, click Run once now.`,
+  runNotFound: 'Run not found',
 
   approvalNotFound: 'This request was already answered or has expired',
   handoverNotFound: 'This hand-over is over or has expired',

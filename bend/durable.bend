@@ -1,0 +1,386 @@
+import Base
+
+# Formal model of Harness Relay's durable runs (docs/proposals/durable-runs.md).
+# Mirrors src/shared/durable.ts, one function each:
+#   - a run's record: `is_terminal_status`, `can_transition_status`, `can_advance_phase`
+#   - what a restart does with a run it cut off, whatever started it: `recovery_step`
+#   - durable timers: `timer_is_due`
+#   - a member's turn put off until its plan's usage limit resets, and taken again: `may_put_off_for_usage_reset`,
+#     `make_up_step`
+#   - an automation waiting for the user, reminded once: `pause_reminder_sends`
+#   - the turn's inactivity watchdog: `heartbeat_expired`
+#   - a signal whose run failed: `signal_disposition`; the signal of a run that ends: `signal_fails_with_run`
+#   - a fresh session's history cut down: `should_continue_as_new`
+
+# --- A run's record ----------------------------------------------------------
+
+type RunStatus is Data:
+  StatusRunning{}
+  StatusWaitingUser{}
+  StatusCompleted{}
+  StatusFailed{}
+  StatusAborted{}
+
+def is_terminal_status(s: RunStatus) -> Bool:
+  match s:
+    case StatusRunning{}:
+      False{}
+    case StatusWaitingUser{}:
+      False{}
+    case StatusCompleted{}:
+      True{}
+    case StatusFailed{}:
+      True{}
+    case StatusAborted{}:
+      True{}
+
+def can_transition_status(from: RunStatus, to: RunStatus) -> Bool:
+  match from to:
+    case StatusCompleted{} _:
+      False{}
+    case StatusFailed{} _:
+      False{}
+    case StatusAborted{} _:
+      False{}
+    case StatusRunning{} _:
+      True{}
+    case StatusWaitingUser{} StatusRunning{}:
+      True{}
+    case StatusWaitingUser{} StatusWaitingUser{}:
+      True{}
+    case StatusWaitingUser{} StatusCompleted{}:
+      True{}
+    case StatusWaitingUser{} StatusFailed{}:
+      False{}
+    case StatusWaitingUser{} StatusAborted{}:
+      True{}
+
+type Phase is Data:
+  PhasePlanning{}
+  PhaseTurns{}
+  PhaseChecks{}
+  PhaseAutoFix{}
+  PhaseLeadReview{}
+  PhaseDone{}
+
+def is_planning(p: Phase) -> Bool:
+  match p:
+    case PhasePlanning{}:
+      True{}
+    case PhaseTurns{}:
+      False{}
+    case PhaseChecks{}:
+      False{}
+    case PhaseAutoFix{}:
+      False{}
+    case PhaseLeadReview{}:
+      False{}
+    case PhaseDone{}:
+      False{}
+
+# Nothing after `done`; the team is designed only first (no phase goes back to `planning`).
+def can_advance_phase(from: Phase, to: Phase) -> Bool:
+  match from:
+    case PhasePlanning{}:
+      True{}
+    case PhaseTurns{}:
+      Bool.not(is_planning(to))
+    case PhaseChecks{}:
+      Bool.not(is_planning(to))
+    case PhaseAutoFix{}:
+      Bool.not(is_planning(to))
+    case PhaseLeadReview{}:
+      Bool.not(is_planning(to))
+    case PhaseDone{}:
+      False{}
+
+# --- What a restart does with a run it cut off --------------------------------
+
+type PendingNext is Data:
+  NextNone{}
+  NextAnswer{}
+  NextAutoFix{}
+  NextDrainQueue{}
+
+type RecoveryStep is Data:
+  StepSettle{}
+  StepWaitUser{}
+  StepRetryTracked{}
+  StepResumeSession{}
+  StepResumeFresh{}
+  StepHandBack{}
+  StepAnswer{}
+  StepAutoFix{}
+  StepDrainQueue{}
+
+# Turns left: carried on below the limit (in the members' sessions after a shutdown, fresh ones after a crash),
+# else handed back with a note.
+def resume_by_limit(under: Bool, clean: Bool) -> RecoveryStep:
+  match under:
+    case False{}:
+      StepHandBack{}
+    case True{}:
+      match clean:
+        case True{}:
+          StepResumeSession{}
+        case False{}:
+          StepResumeFresh{}
+
+# No turns left: the step the run's end was about to take, below the limit; else nothing.
+def next_by_limit(under: Bool, next: PendingNext) -> RecoveryStep:
+  match under:
+    case False{}:
+      StepSettle{}
+    case True{}:
+      match next:
+        case NextNone{}:
+          StepSettle{}
+        case NextAnswer{}:
+          StepAnswer{}
+        case NextAutoFix{}:
+          StepAutoFix{}
+        case NextDrainQueue{}:
+          StepDrainQueue{}
+
+def recovery_after(turns_left: Bool, next: PendingNext, clean: Bool, under: Bool) -> RecoveryStep:
+  match turns_left:
+    case True{}:
+      resume_by_limit(under, clean)
+    case False{}:
+      next_by_limit(under, next)
+
+# Mirrors recoveryStep(): taken meanwhile, waiting for the user, a tracking schedule's run, then the rest by the
+# restart limit (`resumes < limit`).
+def recovery_step(
+  busy: Bool,
+  waiting_user: Bool,
+  tracked: Bool,
+  turns_left: Bool,
+  next: PendingNext,
+  clean: Bool,
+  resumes: Nat,
+  limit: Nat
+) -> RecoveryStep:
+  match busy:
+    case True{}:
+      StepSettle{}
+    case False{}:
+      match waiting_user:
+        case True{}:
+          StepWaitUser{}
+        case False{}:
+          match tracked:
+            case True{}:
+              StepRetryTracked{}
+            case False{}:
+              recovery_after(turns_left, next, clean, Nat.is_lt(resumes, limit))
+
+# --- Durable timers and a usage limit's sleep ---------------------------------
+
+type TimerStatus is Data:
+  TimerPending{}
+  TimerFired{}
+  TimerCancelled{}
+
+def timer_is_due(status: TimerStatus, wake_at: Nat, now: Nat) -> Bool:
+  match status:
+    case TimerPending{}:
+      Bool.not(Nat.is_lt(now, wake_at))
+    case TimerFired{}:
+      False{}
+    case TimerCancelled{}:
+      False{}
+
+type ErrorClass is Data:
+  ErrUsageLimit{}
+  ErrOther{}
+
+# `made_up`: the turn that failed was itself taken again after a reset (a run of origin `usage_reset`).
+def may_put_off_for_usage_reset(err: ErrorClass, aborted: Bool, made_up: Bool, has_future_reset: Bool, within_max_wait: Bool) -> Bool:
+  match err aborted made_up:
+    case ErrOther{} _ _:
+      False{}
+    case ErrUsageLimit{} True{} _:
+      False{}
+    case ErrUsageLimit{} False{} True{}:
+      False{}
+    case ErrUsageLimit{} False{} False{}:
+      Bool.and(has_future_reset, within_max_wait)
+
+type MakeUpStep is Data:
+  MakeUpTake{}
+  MakeUpLater{}
+  MakeUpGiveUp{}
+  MakeUpMoot{}
+
+# A turn put off until a usage limit reset, at its time (`makeUpStep()`).
+def make_up_step(pending: Bool, member: Bool, spoke_since: Bool, held: Bool, tries_left: Bool) -> MakeUpStep:
+  match pending:
+    case False{}:
+      MakeUpMoot{}
+    case True{}:
+      match member:
+        case False{}:
+          MakeUpMoot{}
+        case True{}:
+          match spoke_since:
+            case True{}:
+              MakeUpMoot{}
+            case False{}:
+              match held:
+                case False{}:
+                  MakeUpTake{}
+                case True{}:
+                  match tries_left:
+                    case True{}:
+                      MakeUpLater{}
+                    case False{}:
+                      MakeUpGiveUp{}
+
+def make_up_takes(s: MakeUpStep) -> Bool:
+  match s:
+    case MakeUpTake{}:
+      True{}
+    case MakeUpLater{}:
+      False{}
+    case MakeUpGiveUp{}:
+      False{}
+    case MakeUpMoot{}:
+      False{}
+
+# --- An automation waiting for the user, reminded ------------------------------
+
+def pause_reminder_sends(waiting_user: Bool, automation_on: Bool) -> Bool:
+  Bool.and(waiting_user, automation_on)
+
+# --- The turn's inactivity watchdog -------------------------------------------
+
+def heartbeat_expired(enabled: Bool, waiting_user: Bool, tools_running: Bool, past_limit: Bool) -> Bool:
+  match enabled:
+    case False{}:
+      False{}
+    case True{}:
+      match waiting_user:
+        case True{}:
+          False{}
+        case False{}:
+          match tools_running:
+            case True{}:
+              False{}
+            case False{}:
+              past_limit
+
+# --- A signal whose run failed ------------------------------------------------
+
+type SignalStatus is Data:
+  SigPending{}
+  SigDelivered{}
+  SigCompleted{}
+  SigDeadLetter{}
+
+type SignalDisp is Data:
+  DispDeliver{}
+  DispRetry{}
+  DispDeadLetter{}
+  DispIgnore{}
+
+def signal_by_attempts(left: Bool, failed: Bool) -> SignalDisp:
+  match left:
+    case False{}:
+      DispDeadLetter{}
+    case True{}:
+      match failed:
+        case True{}:
+          DispRetry{}
+        case False{}:
+          DispDeliver{}
+
+def signal_disposition(status: SignalStatus, attempts: Nat, max_attempts: Nat, failed: Bool) -> SignalDisp:
+  match status:
+    case SigCompleted{}:
+      DispIgnore{}
+    case SigDeadLetter{}:
+      DispIgnore{}
+    case SigPending{}:
+      signal_by_attempts(Nat.is_lt(attempts, max_attempts), failed)
+    case SigDelivered{}:
+      signal_by_attempts(Nat.is_lt(attempts, max_attempts), failed)
+
+# The signal that started a run, as the run ends (`signalFailsWithRun()`): failed with it only when the run failed by
+# itself and nothing else carries its work on (the user's answer, a turn put off until a usage limit resets).
+def signal_fails_with_run(failed: Bool, stopped: Bool, waiting_user: Bool, put_off: Bool) -> Bool:
+  match failed:
+    case False{}:
+      False{}
+    case True{}:
+      match stopped:
+        case True{}:
+          False{}
+        case False{}:
+          match waiting_user:
+            case True{}:
+              False{}
+            case False{}:
+              Bool.not(put_off)
+
+# --- A carry-on's hold letting go of its chat -----------------------------------
+
+# Whether the hold starts what waits there (`holdReleaseStarts()`), as a run's end would: never when the user stopped the
+# run it held the chat for, nor while something runs there, nor when the server stops or the chat goes.
+def hold_release_starts(stopped: Bool, running: Bool, closing: Bool, deleting: Bool) -> Bool:
+  match stopped:
+    case True{}:
+      False{}
+    case False{}:
+      match running:
+        case True{}:
+          False{}
+        case False{}:
+          match closing:
+            case True{}:
+              False{}
+            case False{}:
+              Bool.not(deleting)
+
+# --- The claims on a chat while a run is set up there ----------------------------
+
+# Whether step `at`, counted from the claim's, is within its `live` steps more.
+def held_within(at: Nat, live: Nat) -> Bool:
+  match at:
+    case 0n:
+      True{}
+    case 1n+a:
+      match live:
+        case 0n:
+          False{}
+        case 1n+l:
+          held_within(a, l)
+
+# Whether a claim made at step `made`, held `live` steps more, is held at step `at`.
+def claim_held_at(made: Nat, at: Nat, live: Nat) -> Bool:
+  match made:
+    case 0n:
+      held_within(at, live)
+    case 1n+m:
+      match at:
+        case 0n:
+          False{}
+        case 1n+a:
+          claim_held_at(m, a, live)
+
+# A claim (`StartClaims`, one for each start and each carry-on's hold) is made at step `made` and held `live` steps
+# more: it is let go after step `made + live`. The user's Stop at step `stop` marks the claims held then
+# (`StartClaims.stop()`), and each owner reads its own: a start stops the run it registers, a hold starts nothing as it
+# lets go. Whether a Stop marks the claim (`claim_stopped_by`): never one made after it, never one let go before it,
+# always one held then, so a Stop reaches the run it was meant for and never a later one.
+def claim_stopped_by(made: Nat, live: Nat, stop: Nat) -> Bool:
+  claim_held_at(made, stop, live)
+
+# --- A fresh session's history cut down ---------------------------------------
+
+def should_continue_as_new(fresh: Bool, budget_enabled: Bool, exceeds_budget: Bool) -> Bool:
+  match fresh:
+    case False{}:
+      False{}
+    case True{}:
+      Bool.and(budget_enabled, exceeds_budget)

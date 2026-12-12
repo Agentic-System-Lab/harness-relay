@@ -276,7 +276,13 @@ describe('dynamic runtime consumers', () => {
     const keys = LIMIT_GROUPS.flatMap((g) => g.keys);
     expect([...keys].sort()).toEqual([...SERVER_LIMIT_KEYS].sort());
     expect(new Set(keys).size).toBe(keys.length);
-    expect(LIMIT_GROUPS.find((g) => g.id === 'recovery')!.keys).toEqual(['turnRetries', 'modelSwitches', 'restartResumes']);
+    expect(LIMIT_GROUPS.find((g) => g.id === 'recovery')!.keys).toEqual([
+      'turnRetries',
+      'modelSwitches',
+      'restartResumes',
+      'turnHeartbeatMinutes',
+      'freshHistoryMaxChars',
+    ]);
   });
 
   it('caps auto-designed teams at min(maxAutoTeamAgents, maxTeamAgents)', () => {

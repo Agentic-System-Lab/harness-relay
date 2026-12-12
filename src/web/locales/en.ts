@@ -1527,6 +1527,9 @@ export const en: Messages = {
     retry: 'Retry',
     followUp: (name, lead = false) => `Ask ${lead ? name : `@${name}`} a follow-up question`,
     retryTitle: 'Let this member answer again',
+    limitRetry: (name, when) => `@${name} answers again by itself once the plan's limit resets, at ${when}.`,
+    limitRetryCancel: 'Cancel',
+    limitRetryCancelLabel: (name) => `Cancel @${name}'s answer once the limit resets`,
     share: 'Share',
     shareTitle: 'Copy or share the conversation up to this reply',
     branch: 'Branch conversation',
@@ -4924,6 +4927,18 @@ export const en: Messages = {
         description:
           'How many times in a row a reply cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0: it waits for you to Continue.',
         unit: 'times',
+      },
+      turnHeartbeatMinutes: {
+        label: 'Silence before a turn is tried again',
+        description:
+          "How long a member's CLI may go without a word before its turn is taken for stuck, stopped and tried again. A command it runs, and an approval or a hand-over waiting for you, do not count. 0 turns it off.",
+        unit: 'min',
+      },
+      freshHistoryMaxChars: {
+        label: 'Chat history for a new session',
+        description:
+          'How much of the chat a member starting a new session (a new member, a switched model) reads as it was written; the older messages reach it as a short summary, and whole in a file it can open. 0 sends the whole chat.',
+        unit: 'chars',
       },
     },
     rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,

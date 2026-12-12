@@ -337,6 +337,16 @@ describe('Inbox (the recorder)', () => {
     }
   });
 
+  it('keeps a need again as the newest when a chat still waits a while later, and nothing for one that no longer does', () => {
+    store.create(conversation('c3', 'Third', [reply('m3', 'a1', 'Which inbox?')]));
+    list = [summary('c1', { lastReplyId: 'm1' }), summary('c2'), summary('c3', { asking: true, lastReplyId: 'm3' })];
+    expect(inbox.remind('c3')).toMatchObject({ conversationId: 'c3', kind: 'answer' });
+    expect(store.notifications()[0]).toMatchObject({ conversationId: 'c3', kind: 'answer' });
+    expect(inbox.remind('c1')).toBeUndefined();
+    expect(inbox.remind('gone')).toBeUndefined();
+    expect(store.notifications()).toHaveLength(1);
+  });
+
   it('keeps nothing for a conversation deleted meanwhile', () => {
     inbox.check();
     store.delete('c2');

@@ -1015,6 +1015,18 @@
                   <td>2（0–5）</td>
                   <td>Harness Relay 停止時中斷的對話，再次啟動後最多連續自動接著做幾次。設為 0 就等你按<b>讓團隊繼續</b>。</td>
                 </tr>
+                <tr>
+                  <th scope="row">回合沒有動靜多久就重試</th>
+                  <td><code>RELAY_TURN_HEARTBEAT_MIN</code></td>
+                  <td>15 分鐘（0–1440）</td>
+                  <td>成員的程式多久完全沒說話、也沒輸出任何東西，就當它卡住了：停下這一回合再試一次。它在跑的指令、等你核准或接手的時間都不算。設為 0 就不偵測。</td>
+                </tr>
+                <tr>
+                  <th scope="row">新 session 讀到的對話長度</th>
+                  <td><code>RELAY_FRESH_HISTORY_MAX_CHARS</code></td>
+                  <td>200,000 字（0–2,000,000）</td>
+                  <td>成員開新的 session 時，按原文讀到的對話最多幾個字；更早的訊息會整理成一段簡短摘要給它，完整內容則放在一個它可以打開的檔案裡。設為 0 就送整段對話。</td>
+                </tr>
               </tbody>
             </table>
           </section>

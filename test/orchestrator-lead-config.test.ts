@@ -193,8 +193,10 @@ describe("the lead member's own agent config", () => {
     const work = settings.addAccount('claude', 'Work');
     settings.updateAccount('claude', work, { nativeOff: ['plugins'], nativeItems: {}, nativeOn: [] });
     settings.setLimits({ turnRetries: 2, modelSwitches: 2 });
-    // An orchestrator of its own each time, which knows both accounts and has passed none over yet.
+    // An orchestrator of its own each time, which knows both accounts and has passed none over yet (what one passed
+    // over is kept in the database for every orchestrator after it, so the last one's is let go).
     const doctorTurn = async () => {
+      for (const key of store.durable.cooldownKeys()) store.durable.cancelTimer(`cooldown:${key}`);
       const moving = new Orchestrator(store, new Hub(), settings, {
         context: async () => ({ available: ['claude'], catalog: [], presets: store.listPresets() }),
         models: async () => ({ provider: 'claude', models: [{ id: 'sonnet' }], efforts: [], defaultModel: 'sonnet', source: 'builtin' }),

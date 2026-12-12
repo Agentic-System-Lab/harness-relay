@@ -3715,9 +3715,16 @@ export interface ChatMessage {
   asked?: boolean;
   /**
    * An agent reply `aborted` because Harness Relay stopped while it was written (a shutdown, a restart, a crash),
-   * not by the user's Stop: the team carries on by itself once it starts again (`Conversation.resume`).
+   * not by the user's Stop: the team carries on by itself once it starts again (`DurableCheckpoint.resume`).
    */
   interrupted?: boolean;
+  /**
+   * An agent reply that failed on its plan's usage limit, once retries and other models could not help: its member
+   * takes the turn again by itself at this time, just after the limit resets, while the rest of the team went on. Its
+   * `usage_reset` timer's alone, read from it (never saved with the message, never copied into a branch): gone once the
+   * member takes the turn, the user calls it off, or it is moot (the member spoke since, or left the team).
+   */
+  limitRetryAt?: number;
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */
   scheduled?: boolean;
   /**
@@ -3957,14 +3964,12 @@ export const TRACKING_LIMITS = {
 
 /**
  * How a schedule that tracks a goal (`ConversationSchedule.goal`) is getting on: what the agents said
- * about it, the newest last, and the run it started that has not ended yet, which a restart of the
- * server tries again.
+ * about it, the newest last. The run it started that has not ended yet is the run whose checkpoint holds
+ * the goal's run (`DurableCheckpoint.tracking`), which a restart of the server tries again.
  */
 export interface ScheduleTracking {
   status: ProgressStatus;
   notes: ProgressNote[];
-  /** A run the schedule started that has not ended: the time it came due, its try (0 = the first), and where it runs. */
-  inFlight?: { due: number; attempt: number; chatId: string };
   /** A time whose run failed, tried again at `at` (the schedule's `nextRunAt`): the time it came due, and which retry that is (1 = the first). */
   retry?: { due: number; attempt: number; at: number };
 }
@@ -4104,11 +4109,12 @@ export interface RunPause {
 }
 
 /**
- * Where the team's turns stood while a run was under way (`Orchestrator.teamTurns()`), kept so that a run Harness
- * Relay stopping cut off (a shutdown, a restart, a crash) carries on once it starts again: the members speaking
- * then speak again first, then those still to speak. Written before each turn, and cleared once the turns end, the
- * run stops, or a member asks the user (`RunPause` takes over). A run that tracks a goal keeps none: its schedule
- * tries it again by itself (`Scheduler.recover()`).
+ * Where the team's turns stood while a run was under way (`Orchestrator.teamTurns()`), kept in the run's checkpoint
+ * (`DurableCheckpoint.resume`) so that a run Harness Relay stopping cut off (a shutdown, a restart, a crash) carries
+ * on once it starts again: the members speaking then speak again first, then those still to speak. Written before
+ * each turn, and cleared once the turns end, the run stops, or a member asks the user (`RunPause` takes over). A run
+ * asleep until a usage limit resets keeps it, to carry on from there. A run that tracks a goal is tried again by its
+ * schedule instead (`DurableCheckpoint.tracking`).
  */
 export interface RunResume {
   mode: Mode;
@@ -4132,13 +4138,6 @@ export interface RunResume {
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
   autoFix?: number;
-  /** How many times this run already carried on after Harness Relay stopped: at most `ServerLimits.restartResumes`. */
-  resumes: number;
-  /**
-   * Harness Relay stopped on its own (a shutdown or a restart), so no CLI it started is left running: the cut-off
-   * members resume their sessions. After a crash they start fresh ones.
-   */
-  clean?: boolean;
   /** The language the run was asked in: its notes after a restart, and its own, are in it. */
   lang?: Lang;
   at: number;
@@ -4149,6 +4148,164 @@ export interface RunResume {
  * or down (5xx), a rate limit, the plan's usage limit, a model that is not available, a sign-in, or anything else.
  */
 export type RunErrorKind = 'connection' | 'overloaded' | 'rate-limit' | 'usage-limit' | 'model' | 'auth' | 'other';
+
+/**
+ * Where a run stands in its life (`durable_runs.status`, `src/shared/durable.ts`): taking turns (`running`), waiting
+ * for the user's answer (`waiting_user`, the conversation's `RunPause` says what for), or over: `completed`, `failed`
+ * (every reply failed, or the run threw) or `aborted` (the user's Stop, or what a restart could not carry on). The last
+ * three never change.
+ */
+export type DurableRunStatus = 'running' | 'waiting_user' | 'completed' | 'failed' | 'aborted';
+
+/** What a run is doing (`durable_runs.phase`): designing the team, the team's turns, the team checks, a fix, the lead's review. */
+export type DurableRunPhase = 'planning' | 'turns' | 'checks' | 'auto_fix' | 'lead_review' | 'done';
+
+/**
+ * What started a run (`durable_runs.origin`): the user (a message, Continue, Retry, an answer), an automation's set
+ * time (`schedule`), its Run once now (`manual_schedule`), its event trigger (`event`), its webhook (`webhook`), a
+ * background job's end (`job`), a team checks fix (`auto_fix`), a project task's wake (`project_wake`), or a member's
+ * turn taken again once its plan's usage limit reset (`usage_reset`).
+ */
+export type DurableRunOrigin =
+  'user' | 'schedule' | 'manual_schedule' | 'event' | 'webhook' | 'job' | 'auto_fix' | 'project_wake' | 'usage_reset';
+
+/**
+ * What a run keeps so that Harness Relay stopping, or a wait, cuts nothing off (`durable_runs.checkpoint`), the one
+ * record of it: where the team's turns stand (`resume`), the goal's run it is for a tracking schedule while the
+ * schedule still counts on it (`tracking`, once the schedule's `inFlight`; `retries` false once it no longer does, or
+ * for a schedule's message that joined another run, whose goal is still reported on at its end), the signal that
+ * started it, and the step its end was about to take (`answerNext`, `autoFixNext`).
+ */
+export interface DurableCheckpoint {
+  resume?: RunResume;
+  tracking?: TrackedRun;
+  signalId?: string;
+  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), refusing approvals or not. */
+  answerNext?: { refuseApprovals: boolean };
+  /** The team checks' fix the run's end starts (`startAutoFix()`). */
+  autoFixNext?: { messageId: string; agentId: string; attempt: number };
+  lang?: Lang;
+  at: number;
+}
+
+/** One run (`durable_runs`). */
+export interface DurableRunRecord {
+  id: string;
+  conversationId: string;
+  status: DurableRunStatus;
+  phase: DurableRunPhase;
+  origin: DurableRunOrigin;
+  checkpoint: DurableCheckpoint;
+  /** How many times in a row it carried on after Harness Relay stopped: at most `ServerLimits.restartResumes`. */
+  resumes: number;
+  /** Harness Relay stopped on its own (after `killAll()`), so no CLI of the run is left: the members resume their sessions. */
+  clean: boolean;
+  startedAt: number;
+  updatedAt: number;
+  endedAt?: number;
+}
+
+/**
+ * What a durable timer wakes (`durable_timers`): a member's turn that failed on its plan's usage limit, taken again once
+ * the limit resets (`ChatMessage.limitRetryAt`), a model or account a
+ * turn gave up on that later turns pass over until then, a reminder that an automation waits for the user, a signal
+ * whose run failed tried again, and a job's end that waits in a held conversation's queue looked at again. An
+ * automation's own times, its tracked retries included, are its `next_run_at`, which the same tick sends.
+ */
+export type DurableTimerKind = 'usage_reset' | 'model_cooldown' | 'pause_reminder' | 'signal_retry' | 'queue_retry';
+
+export type DurableTimerStatus = 'pending' | 'fired' | 'cancelled';
+
+/** One durable timer (`durable_timers`). */
+export interface DurableTimerRecord {
+  id: string;
+  kind: DurableTimerKind;
+  conversationId?: string;
+  runId?: string;
+  dedupeKey?: string;
+  wakeAt: number;
+  status: DurableTimerStatus;
+  payload: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * Something from outside a run that starts one, recorded before it is acted on (`durable_signals`): what an event
+ * trigger found, a webhook's call, a background job's end.
+ */
+export type DurableSignalKind = 'event_trigger' | 'webhook' | 'job_ended';
+
+/** `pending`: not acted on yet, or waiting for its retry; `delivered`: its run is under way; then `completed` or `dead_letter`. */
+export type DurableSignalStatus = 'pending' | 'delivered' | 'completed' | 'dead_letter';
+
+/** One signal (`durable_signals`). */
+export interface DurableSignalRecord {
+  id: string;
+  conversationId: string;
+  kind: DurableSignalKind;
+  idempotencyKey?: string;
+  payload: Record<string, unknown>;
+  status: DurableSignalStatus;
+  attempts: number;
+  maxAttempts: number;
+  /** The run it was delivered to last. */
+  runId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * A signal as `GET /api/conversations/:id/durable` shows it: without what it carries (an event's or a call's text,
+ * which the store keeps only until it is settled, to send it again).
+ */
+export type DurableSignalView = Omit<DurableSignalRecord, 'payload'>;
+
+/** What the run log keeps (`run_events`): a run's life, its turns, its timers and signals. */
+export type RunEventKind =
+  | 'run_started'
+  | 'phase_changed'
+  | 'run_paused'
+  | 'run_resumed'
+  | 'run_completed'
+  | 'run_failed'
+  | 'run_aborted'
+  | 'turn_started'
+  | 'turn_finished'
+  | 'turn_retried'
+  | 'turn_switched_model'
+  | 'turn_failed'
+  | 'turn_heartbeat_timeout'
+  | 'turn_put_off'
+  | 'turn_made_up'
+  | 'history_compacted'
+  | 'timer_scheduled'
+  | 'timer_fired'
+  | 'timer_cancelled'
+  | 'signal_received'
+  | 'signal_delivered'
+  | 'signal_completed'
+  | 'signal_failed';
+
+/** One entry of the run log (`run_events`): never a secret, never a message's text. */
+export interface RunEventRecord {
+  seq: number;
+  runId?: string;
+  conversationId: string;
+  kind: RunEventKind;
+  detail?: Record<string, unknown>;
+  createdAt: number;
+}
+
+/** `GET /api/conversations/:id/durable`: the conversation's runs, timers, signals and run log, newest runs first. */
+export interface DurableConversationView {
+  conversationId: string;
+  activeRun?: DurableRunRecord;
+  recentRuns: DurableRunRecord[];
+  timers: DurableTimerRecord[];
+  signals: DurableSignalView[];
+  events: RunEventRecord[];
+}
 
 export interface AgentSessionState {
   /** CLI-native session / thread id used to resume the agent's own context. */
@@ -4203,8 +4360,6 @@ export interface Conversation {
   queue?: ChatMessage[];
   /** An agent asked the user something and the team waits for the answer. */
   pause?: RunPause;
-  /** The team was taking turns: where they stood, so that a run Harness Relay stopping cut off carries on (`RunResume`). */
-  resume?: RunResume;
   /** A message the team is sent at set times. */
   schedule?: ConversationSchedule;
   /** It was branched from another conversation (see `ConversationBranch`). */
@@ -5077,6 +5232,16 @@ export interface ServerLimits {
   modelSwitches: number;
   /** How many times in a row a run Harness Relay stopping cut off carries on by itself once it starts again (`RELAY_RESTART_RESUMES`; 0: never). */
   restartResumes: number;
+  /**
+   * How long a turn may go without any event from its CLI, while no tool call of its is under way and it waits for
+   * nobody, before it is stopped and tried again (`RELAY_TURN_HEARTBEAT_MIN`, minutes; 0: never).
+   */
+  turnHeartbeatMinutes: number;
+  /**
+   * The most history, in characters, a fresh session is sent as it is: beyond it, the older messages go as one
+   * summary (`<carry_over_snapshot>`, `src/server/continueAsNew.ts`) and the newest as they are (`RELAY_FRESH_HISTORY_MAX_CHARS`; 0: all).
+   */
+  freshHistoryMaxChars: number;
 }
 
 export type ServerLimitKey = keyof ServerLimits;
@@ -5095,6 +5260,8 @@ export const DEFAULT_LIMITS: ServerLimits = {
   turnRetries: 2,
   modelSwitches: 2,
   restartResumes: 2,
+  turnHeartbeatMinutes: 15,
+  freshHistoryMaxChars: 200_000,
 };
 
 /** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
@@ -5120,6 +5287,8 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'turnRetries',
   'modelSwitches',
   'restartResumes',
+  'turnHeartbeatMinutes',
+  'freshHistoryMaxChars',
 ];
 
 /** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
@@ -5207,6 +5376,20 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: 0,
     max: 5,
     defaultValue: DEFAULT_LIMITS.restartResumes,
+  },
+  turnHeartbeatMinutes: {
+    key: 'turnHeartbeatMinutes',
+    env: 'RELAY_TURN_HEARTBEAT_MIN',
+    min: 0,
+    max: 24 * 60,
+    defaultValue: DEFAULT_LIMITS.turnHeartbeatMinutes,
+  },
+  freshHistoryMaxChars: {
+    key: 'freshHistoryMaxChars',
+    env: 'RELAY_FRESH_HISTORY_MAX_CHARS',
+    min: 0,
+    max: 2_000_000,
+    defaultValue: DEFAULT_LIMITS.freshHistoryMaxChars,
   },
 };
 

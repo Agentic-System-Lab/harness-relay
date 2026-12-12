@@ -8,6 +8,7 @@ import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
+import ./bend/durable.bend as Dur
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -460,6 +461,17 @@ law ordinary_run_never_reads_goal_copy:
 law other_slot_never_reads_goal_copy:
   for reader: Bool
   {Proj.may_read_goal_copy(reader, False{}) == False{} : Bool}
+
+law member_reader_keeps_its_slot:
+  for slot: Nat
+  for counter: Nat
+  {Proj.member_reader_slot(True{}, slot, counter) == slot : Nat}
+
+law member_reader_never_takes_a_slot_given_before:
+  for given: Nat
+  for since: Nat
+  for slot: Nat
+  {Nat.is_eq(given, Proj.member_reader_slot(False{}, slot, Nat.add(given, since))) == False{} : Bool}
 
 law scan_never_leaves_a_match_out:
   for within: Bool
@@ -2063,3 +2075,330 @@ law edit_forbids_full_access_only_workflows:
 law ultracode_needs_workflows:
   for requested_on: Bool
   {Feat.run_allows_ultracode(False{}, requested_on) == False{} : Bool}
+
+# --- 13. Durable runs (docs/proposals/durable-runs.md, bend/durable.bend) ----
+
+law durable_completed_is_absorbing:
+  for to: Dur.RunStatus
+  {Dur.can_transition_status(Dur.StatusCompleted{}, to) == False{} : Bool}
+
+law durable_failed_is_absorbing:
+  for to: Dur.RunStatus
+  {Dur.can_transition_status(Dur.StatusFailed{}, to) == False{} : Bool}
+
+law durable_aborted_is_absorbing:
+  for to: Dur.RunStatus
+  {Dur.can_transition_status(Dur.StatusAborted{}, to) == False{} : Bool}
+
+law durable_done_phase_is_final:
+  for to: Dur.Phase
+  {Dur.can_advance_phase(Dur.PhaseDone{}, to) == False{} : Bool}
+
+law durable_planning_never_comes_back:
+  for from: Dur.Phase
+  {Dur.can_advance_phase(from, Dur.PhasePlanning{}) == Dur.is_planning(from) : Bool}
+
+law durable_busy_run_settles:
+  for w: Bool
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(True{}, w, t, tl, n, c, r, l) == Dur.StepSettle{} : Dur.RecoveryStep}
+
+law durable_waiting_user_never_carries_on:
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, True{}, t, tl, n, c, r, l) == Dur.StepWaitUser{} : Dur.RecoveryStep}
+
+law durable_tracked_run_goes_to_its_schedule:
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, True{}, tl, n, c, r, l) == Dur.StepRetryTracked{} : Dur.RecoveryStep}
+
+law durable_turns_hand_back_at_limit:
+  for n: Dur.PendingNext
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, c, l, l) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_turns_hand_back_when_off:
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_next_step_never_past_limit:
+  for n: Dur.PendingNext
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, n, c, l, l) == Dur.StepSettle{} : Dur.RecoveryStep}
+
+law durable_nothing_left_settles:
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.NextNone{}, c, r, l) == Dur.StepSettle{} : Dur.RecoveryStep}
+
+law durable_crash_resumes_fresh:
+  for n: Dur.PendingNext
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, False{}, 0n, 1n+l) == Dur.StepResumeFresh{} : Dur.RecoveryStep}
+
+law durable_clean_stop_resumes_sessions:
+  for n: Dur.PendingNext
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, True{}, 0n, 1n+l) == Dur.StepResumeSession{} : Dur.RecoveryStep}
+
+law durable_fired_timer_never_fires_again:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.TimerFired{}, wake_at, now) == False{} : Bool}
+
+law durable_cancelled_timer_never_fires:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.TimerCancelled{}, wake_at, now) == False{} : Bool}
+
+law durable_timer_never_fires_early:
+  for now: Nat
+  for extra: Nat
+  {Dur.timer_is_due(Dur.TimerPending{}, Nat.add(now, 1n+extra), now) == False{} : Bool}
+
+law durable_usage_wait_only_for_usage_limit:
+  for ab: Bool
+  for mu: Bool
+  for fut: Bool
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(Dur.ErrOther{}, ab, mu, fut, cap) == False{} : Bool}
+
+law durable_usage_wait_never_when_stopped:
+  for err: Dur.ErrorClass
+  for mu: Bool
+  for fut: Bool
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(err, True{}, mu, fut, cap) == False{} : Bool}
+
+# A turn taken again after a reset is never put off again: a plan that keeps running out wakes a member once.
+law durable_usage_wait_at_most_once:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for fut: Bool
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(err, ab, True{}, fut, cap) == False{} : Bool}
+
+law durable_usage_wait_needs_a_future_reset:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for mu: Bool
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(err, ab, mu, False{}, cap) == False{} : Bool}
+
+# And it is put off whenever a usage limit's reset is known and within the cap (the laws above are not met by never).
+law durable_usage_wait_for_a_known_reset_within_its_cap:
+  {Dur.may_put_off_for_usage_reset(Dur.ErrUsageLimit{}, False{}, False{}, True{}, True{}) == True{} : Bool}
+
+law durable_usage_wait_within_its_cap:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for mu: Bool
+  for fut: Bool
+  {Dur.may_put_off_for_usage_reset(err, ab, mu, fut, False{}) == False{} : Bool}
+
+# A turn put off is never taken while its conversation is held (a run, a command, a question to the user).
+law durable_make_up_never_while_held:
+  for p: Bool
+  for m: Bool
+  for sp: Bool
+  for t: Bool
+  {Dur.make_up_takes(Dur.make_up_step(p, m, sp, True{}, t)) == False{} : Bool}
+
+# Nor once its member spoke since: it is moot, dropped without a word.
+law durable_make_up_moot_once_the_member_spoke:
+  for p: Bool
+  for m: Bool
+  for h: Bool
+  for t: Bool
+  {Dur.make_up_step(p, m, True{}, h, t) == Dur.MakeUpMoot{} : Dur.MakeUpStep}
+
+law durable_make_up_gives_up_without_tries:
+  {Dur.make_up_step(True{}, True{}, False{}, True{}, False{}) == Dur.MakeUpGiveUp{} : Dur.MakeUpStep}
+
+# A turn put off whose reply is gone is moot.
+law durable_make_up_moot_once_the_reply_is_gone:
+  for m: Bool
+  for sp: Bool
+  for h: Bool
+  for t: Bool
+  {Dur.make_up_step(False{}, m, sp, h, t) == Dur.MakeUpMoot{} : Dur.MakeUpStep}
+
+# One that still stands is taken as soon as the conversation is free, and looked at again while it is held.
+law durable_make_up_taken_when_free:
+  for t: Bool
+  {Dur.make_up_step(True{}, True{}, False{}, False{}, t) == Dur.MakeUpTake{} : Dur.MakeUpStep}
+
+law durable_make_up_looked_at_again_while_tries_left:
+  {Dur.make_up_step(True{}, True{}, False{}, True{}, True{}) == Dur.MakeUpLater{} : Dur.MakeUpStep}
+
+law durable_reminder_never_after_the_answer:
+  for on: Bool
+  {Dur.pause_reminder_sends(False{}, on) == False{} : Bool}
+
+law durable_reminder_never_once_switched_off:
+  for w: Bool
+  {Dur.pause_reminder_sends(w, False{}) == False{} : Bool}
+
+law durable_heartbeat_off_never_fires:
+  for w: Bool
+  for t: Bool
+  for p: Bool
+  {Dur.heartbeat_expired(False{}, w, t, p) == False{} : Bool}
+
+law durable_heartbeat_never_while_the_user_is_waited_for:
+  for e: Bool
+  for t: Bool
+  for p: Bool
+  {Dur.heartbeat_expired(e, True{}, t, p) == False{} : Bool}
+
+law durable_heartbeat_never_during_a_tool_call:
+  for e: Bool
+  for w: Bool
+  for p: Bool
+  {Dur.heartbeat_expired(e, w, True{}, p) == False{} : Bool}
+
+law durable_completed_signal_is_never_acted_on:
+  for a: Nat
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigCompleted{}, a, m, f) == Dur.DispIgnore{} : Dur.SignalDisp}
+
+law durable_dead_letter_signal_is_never_acted_on:
+  for a: Nat
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigDeadLetter{}, a, m, f) == Dur.DispIgnore{} : Dur.SignalDisp}
+
+law durable_signal_never_tried_past_its_limit:
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigDelivered{}, m, m, f) == Dur.DispDeadLetter{} : Dur.SignalDisp}
+
+law durable_pending_signal_never_tried_past_its_limit:
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigPending{}, m, m, f) == Dur.DispDeadLetter{} : Dur.SignalDisp}
+
+law durable_failed_signal_tried_again_below_its_limit:
+  for m: Nat
+  {Dur.signal_disposition(Dur.SigDelivered{}, 0n, 1n+m, True{}) == Dur.DispRetry{} : Dur.SignalDisp}
+
+# The signal of a run that ends: one failure has one owner. A turn put off until a usage limit resets carries the
+# run's work on, so its signal is settled, never tried again too; nor when stopped, nor while the user is asked.
+law durable_signal_settled_when_its_turn_is_put_off:
+  for f: Bool
+  for s: Bool
+  for w: Bool
+  {Dur.signal_fails_with_run(f, s, w, True{}) == False{} : Bool}
+
+law durable_signal_settled_when_stopped:
+  for f: Bool
+  for w: Bool
+  for p: Bool
+  {Dur.signal_fails_with_run(f, True{}, w, p) == False{} : Bool}
+
+law durable_signal_settled_while_the_user_is_asked:
+  for f: Bool
+  for s: Bool
+  for p: Bool
+  {Dur.signal_fails_with_run(f, s, True{}, p) == False{} : Bool}
+
+law durable_signal_settled_with_a_run_that_did_not_fail:
+  for s: Bool
+  for w: Bool
+  for p: Bool
+  {Dur.signal_fails_with_run(False{}, s, w, p) == False{} : Bool}
+
+law durable_signal_fails_with_a_run_that_failed_alone:
+  {Dur.signal_fails_with_run(True{}, False{}, False{}, False{}) == True{} : Bool}
+
+# A carry-on's hold as it lets go of its chat: a Stop goes with its claim, so the run the user stopped starts nothing
+# after it; nor does a hold while something runs there, or when the server stops or the chat goes.
+law durable_stopped_hold_starts_nothing:
+  for r: Bool
+  for c: Bool
+  for d: Bool
+  {Dur.hold_release_starts(True{}, r, c, d) == False{} : Bool}
+
+law durable_hold_starts_nothing_while_a_run_goes:
+  for s: Bool
+  for c: Bool
+  for d: Bool
+  {Dur.hold_release_starts(s, True{}, c, d) == False{} : Bool}
+
+law durable_hold_starts_nothing_as_the_server_stops:
+  for s: Bool
+  for r: Bool
+  for d: Bool
+  {Dur.hold_release_starts(s, r, True{}, d) == False{} : Bool}
+
+law durable_hold_starts_nothing_in_a_chat_that_goes:
+  for s: Bool
+  for r: Bool
+  for c: Bool
+  {Dur.hold_release_starts(s, r, c, True{}) == False{} : Bool}
+
+law durable_hold_takes_up_what_waits:
+  {Dur.hold_release_starts(False{}, False{}, False{}, False{}) == True{} : Bool}
+
+# The claims on a chat while a run is set up there (`StartClaims`): the user's Stop marks the claims held when it is
+# pressed, and only those. A claim made after the Stop starts unstopped (so a Stop never reaches a later run); one let go
+# before it keeps no Stop; one held then is marked (so the run it was meant for stops as it starts).
+law durable_claim_held_within_its_life:
+  for k: Nat
+  for d: Nat
+  {Dur.held_within(k, Nat.add(k, d)) == True{} : Bool}
+
+law durable_claim_not_held_past_its_life:
+  for live: Nat
+  for d: Nat
+  {Dur.held_within(Nat.add(live, 1n+d), live) == False{} : Bool}
+
+law durable_stop_never_reaches_a_later_claim:
+  for stop: Nat
+  for d: Nat
+  for live: Nat
+  {Dur.claim_stopped_by(Nat.add(stop, 1n+d), live, stop) == False{} : Bool}
+
+law durable_stop_never_reaches_a_claim_let_go:
+  for made: Nat
+  for live: Nat
+  for d: Nat
+  {Dur.claim_stopped_by(made, live, Nat.add(made, Nat.add(live, 1n+d))) == False{} : Bool}
+
+law durable_stop_marks_a_claim_it_finds:
+  for made: Nat
+  for k: Nat
+  for d: Nat
+  {Dur.claim_stopped_by(made, Nat.add(k, d), Nat.add(made, k)) == True{} : Bool}
+
+law durable_continue_as_new_never_for_a_resumed_session:
+  for en: Bool
+  for ex: Bool
+  {Dur.should_continue_as_new(False{}, en, ex) == False{} : Bool}
+
+law durable_continue_as_new_never_when_off:
+  for fr: Bool
+  for ex: Bool
+  {Dur.should_continue_as_new(fr, False{}, ex) == False{} : Bool}
+
+law durable_continue_as_new_for_a_fresh_session_over_the_limit:
+  {Dur.should_continue_as_new(True{}, True{}, True{}) == True{} : Bool}

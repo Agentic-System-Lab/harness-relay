@@ -44,6 +44,8 @@ test.describe('limits the environment sets', () => {
       turnRetries: 1,
       modelSwitches: 2,
       restartResumes: 2,
+      turnHeartbeatMinutes: 15,
+      freshHistoryMaxChars: 200_000,
     });
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Team settings');
@@ -159,6 +161,8 @@ test.describe('limits the environment sets', () => {
       turnRetries: 1,
       modelSwitches: 2,
       restartResumes: 2,
+      turnHeartbeatMinutes: 15,
+      freshHistoryMaxChars: 200_000,
     });
 
     // Live effect: a 3-member preset is now accepted immediately without restarting the server.
@@ -205,6 +209,8 @@ test.describe('limits the environment sets', () => {
       turnRetries: 1,
       modelSwitches: 2,
       restartResumes: 2,
+      turnHeartbeatMinutes: 15,
+      freshHistoryMaxChars: 200_000,
     });
   });
 });

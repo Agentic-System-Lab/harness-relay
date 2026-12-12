@@ -1,8 +1,9 @@
 import type { Conversation, ConversationSchedule, ScheduleResult, ScheduleTrigger, ScheduleWatch, WatchState } from '../shared/types';
 import { nextRun, triggerKey, watchOf } from '../shared/schedule';
+import { DURABLE_LIMITS } from '../shared/durable';
 import { HttpError } from './errors';
 import { t, withLang } from './i18n';
-import type { Orchestrator } from './orchestrator';
+import type { Orchestrator, ScheduledSend } from './orchestrator';
 import type { Store } from './store';
 import { nextCheckAt, type TriggerChecker, type WatchCheck } from './watch';
 
@@ -111,6 +112,8 @@ export class Scheduler {
   private ticking?: Promise<void>;
   /** Stopped (the server is shutting down): what is being sent now is not recorded. */
   private stopped = false;
+  /** When the durable tables were last kept short: the store did at its start (`Store`), taken as the first tick. */
+  private prunedAt?: number;
   /** Conversations whose due time was found busy: that time, and when it was first tried. Retried, not missed. */
   private retrying = new Map<string, { due: number; since: number }>();
   /** The checks of what automations wait for, under way: one at a time for each (whether it is the user's own). */
@@ -132,11 +135,13 @@ export class Scheduler {
     private checkTrigger?: TriggerChecker,
   ) {}
 
-  /** Look for due schedules now and every `TICK_MS` (also right after the computer wakes up). */
+  /**
+   * Look for due schedules now and every `TICK_MS` (also right after the computer wakes up). A tracking schedule's run
+   * a restart cut off was tried again before this (`Orchestrator.resumeInterrupted()`), as a retry its time.
+   */
   start(): void {
     if (this.timer) return;
     this.stopped = false;
-    this.recover();
     this.timer = setInterval(() => void this.tick(), TICK_MS);
     this.timer.unref();
     void this.tick();
@@ -148,7 +153,7 @@ export class Scheduler {
     this.timer = undefined;
   }
 
-  /** Send the schedules that are due, the most overdue first; one look at a time. Then check what automations wait for. */
+  /** Send the schedules that are due, the most overdue first, then the timers that came due; one look at a time. */
   tick(): Promise<void> {
     void this.watchTick();
     this.ticking ??= (async () => {
@@ -161,8 +166,38 @@ export class Scheduler {
           if (!(err instanceof HttpError && err.status === 404)) console.error('[scheduler] could not send a scheduled message:', err);
         }
       }
+      await this.durableTimersTick(now);
     })().finally(() => (this.ticking = undefined));
     return this.ticking;
+  }
+
+  /**
+   * The durable timers that came due (`durable_timers`), each claimed once before it is acted on, so that a timer
+   * never fires twice (`DurableRunStore.claimTimer()`); what each does is the orchestrator's (`handleDurableTimer()`).
+   */
+  async durableTimersTick(now = this.now()): Promise<void> {
+    if (this.stopped) return;
+    // The tables kept short while the server runs too, not only at its start (`DurableRunStore.prune()`).
+    this.prunedAt ??= now;
+    if (now - this.prunedAt >= DURABLE_LIMITS.pruneEveryMs) {
+      this.prunedAt = now;
+      try {
+        this.store.durable.prune(now);
+      } catch (err) {
+        console.warn('[scheduler] could not prune the durable tables:', (err as Error).message);
+      }
+    }
+    for (const due of this.store.durable.dueTimers(now)) {
+      if (this.stopped) return;
+      const claimed = this.store.durable.claimTimer(due.id, now);
+      if (!claimed) continue;
+      try {
+        await this.orchestrator.handleDurableTimer(claimed);
+      } catch (err) {
+        if (!(err instanceof HttpError && err.status === 404))
+          console.error(`[scheduler] could not handle durable timer ${claimed.kind}:`, err);
+      }
+    }
   }
 
   /**
@@ -379,9 +414,32 @@ export class Scheduler {
       round.writes = this.orchestrator.folderWrites(convId);
     }
     await withLang(s.lang, async () => {
-      const sent = await this.orchestrator.sendScheduled(convId, now, { event: found.event, eventSource: trigger.source });
-      // Shutting down: nothing was recorded, so the next start finds the same mail.
-      if (this.stopped) return;
+      // Recorded before it is sent (`durable_signals`): a run it starts that fails, or a send that fails, is sent again
+      // (`signal_retry`). Each find is a signal of its own: the same text found again later is news again.
+      const { signal } = this.store.durable.recordSignal({
+        conversationId: convId,
+        kind: 'event_trigger',
+        payload: { event: found.event, eventSource: trigger.source },
+      });
+      let sent: ScheduledSend;
+      try {
+        sent = await this.orchestrator.sendScheduled(convId, now, {
+          event: found.event,
+          eventSource: trigger.source,
+          signalId: signal.id,
+        });
+      } catch (err) {
+        // Not sent: tried again as a send that failed is (`signal_retry`).
+        this.orchestrator.settleSent(signal, { result: 'failed', reason: (err as Error).message }, { held: 'settle', failed: 'retry' });
+        throw err;
+      }
+      // Shutting down: nothing was recorded, so the next start finds the same mail (a new signal then).
+      if (this.stopped) {
+        this.store.durable.completeSignal(signal.id);
+        return;
+      }
+      // Held, it is found again by a later check: not sent again by the signal too.
+      this.orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'retry' });
       if (sent.result === 'sent' || sent.result === 'queued') round.started = true;
       if (sent.result === 'busy' || sent.result === 'skipped') {
         if (conv.schedule !== s) return;
@@ -425,23 +483,6 @@ export class Scheduler {
     conv.schedule = { ...s, watches: withWatch(s, watch) };
     this.store.saveSchedule(conv);
     this.orchestrator.emitConversation(conv);
-  }
-
-  /**
-   * At startup: a run a tracking schedule started that never ended was cut off when the server stopped,
-   * so it is tried again now (as a retry, so the schedule's tries still count).
-   */
-  recover(): void {
-    const now = this.now();
-    for (const id of this.store.trackingSchedules()) {
-      const conv = this.store.get(id);
-      const flight = conv?.schedule?.tracking?.inFlight;
-      if (!conv || !flight) continue;
-      const { inFlight: _cut, ...rest } = conv.schedule!.tracking!;
-      conv.schedule!.tracking = rest;
-      this.store.saveSchedule(conv);
-      withLang(conv.schedule!.lang, () => this.orchestrator.retryTracked(conv, flight.due, flight.attempt + 1, now, true));
-    }
   }
 
   private async fire(convId: string, now: number): Promise<void> {

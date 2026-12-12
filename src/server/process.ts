@@ -6,6 +6,7 @@ import {
   type SpawnSyncOptions,
   type SpawnSyncReturns,
 } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { accessSync, closeSync, constants as fsConstants, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -279,6 +280,18 @@ export interface SpawnRecording {
 
 let recorder: SpawnRecorder | undefined;
 
+/** What every process started within `withOutputActivity()` calls on each piece of its output. */
+const outputActivity = new AsyncLocalStorage<() => void>();
+
+/**
+ * Runs `fn` so that every process it starts, however deep (a CLI's adapter, its helpers), calls `onOutput` whenever it
+ * writes anything on its stdout or stderr: a turn's watchdog takes that for a sign of life (`TurnHeartbeat`), whether
+ * or not its adapter makes an event of it.
+ */
+export function withOutputActivity<T>(onOutput: () => void, fn: () => T): T {
+  return outputActivity.run(onOutput, fn);
+}
+
 /** Sets the recorder every process started from now on is told of (undefined: none). */
 export function recordSpawns(r: SpawnRecorder | undefined): void {
   recorder = r;
@@ -413,6 +426,19 @@ function supervise(
     live.add(child);
     const recording = recordingOf(name, args, o.cwd);
     if (recording) tap(child, recording);
+    // Started within a turn (`withOutputActivity()`): any output, parsed or not, tells its watchdog the CLI is alive.
+    const alive = outputActivity.getStore();
+    if (alive) {
+      const beat = () => {
+        try {
+          alive();
+        } catch {
+          /* a watchdog never stops the process */
+        }
+      };
+      child.stdout?.on('data', beat);
+      child.stderr?.on('data', beat);
+    }
     if (o.pipes && !channel) {
       const [write, read] = [child.stdio[3] as Duplex | null | undefined, child.stdio[4] as Duplex | null | undefined];
       if (write && read) {

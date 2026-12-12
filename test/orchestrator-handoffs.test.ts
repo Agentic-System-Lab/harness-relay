@@ -9,7 +9,9 @@
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { earlierKey } from '../src/server/continueAsNew';
+import { projectInputsRoot } from '../src/server/protect';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CommandProposal, MessagePart } from '../src/shared/types';
 import { HandoffStore } from '../src/server/handoffs';
@@ -40,6 +42,7 @@ import {
 import { repoStore } from '../src/server/workspace';
 import { slow } from './timeouts';
 import { t } from '../src/server/i18n';
+import { memberReader } from '../src/server/projectInputs';
 
 const keys = new Map<string, string>();
 let ran: { env: NodeJS.ProcessEnv; stdin?: string }[] = [];
@@ -1019,6 +1022,33 @@ describe('cards a reply leaves out', () => {
   const notices = (m: { parts: MessagePart[] }) =>
     m.parts.filter((p): p is Extract<MessagePart, { type: 'notice' }> => p.type === 'notice');
 
+  it("tells the repair of a session that has a summary its member's reader, as its turn: the same paths at each attempt", async () => {
+    const conv = conversation({ mode: 'relay' });
+    const aliceAgent = conv.agents.find((a) => a.name === 'Alice')!;
+    const aliceId = aliceAgent.id;
+    // Alice's session has a summary (the messages it stands for are gone since: no file, its reader all the same).
+    conv.agentState[aliceId] = {
+      provider: aliceAgent.provider,
+      sessionId: 'session-Alice',
+      permission: conv.settings.permission,
+      byCli: { [aliceAgent.provider]: { permission: conv.settings.permission } },
+      seen: [earlierKey('gone')],
+    };
+    store.saveAgentState(conv.id, aliceId, conv.agentState[aliceId]!);
+    writesScript();
+    fake.reply = (name, prompt) => (name === 'Alice' ? (prompt.includes(REPAIR) ? blocks : asksInWords) : undefined);
+    await withLang('en', () => orchestrator.send(conv.id, 'Do the Titanic competition'));
+    await finish(conv.id);
+    const [turn, repair] = alice();
+    expect(repair!.prompt.startsWith(REPAIR)).toBe(true);
+    expect(repair!.protectedPaths).toEqual(turn!.protectedPaths);
+    const reader = memberReader(store, conv.id, aliceId)!;
+    if (process.platform !== 'win32') {
+      expect(repair!.protectedPaths).toEqual(expect.arrayContaining(reader.denied));
+      expect(repair!.protectedPaths).not.toContain(projectInputsRoot());
+    }
+  });
+
   it('asks the agent once more, in the same reply, for the cards of a script it wrote that reads its secrets with no command', async () => {
     const conv = conversation({ mode: 'relay' });
     writesScript();
@@ -1031,6 +1061,10 @@ describe('cards a reply leaves out', () => {
     expect(calls.map((c) => c.name)).toEqual(['Alice', 'Alice']);
     const repair = alice()[1]!;
     expect(repair.sessionId).toBe('session-Alice');
+    // Told of the same paths as the turn it repairs: a CLI that resumes a session only under the sandbox it began in (Grok,
+    // Muse) resumes it. Her session reads nothing of its own here: no reader, as before there were any.
+    expect(repair.protectedPaths).toEqual(alice()[0]!.protectedPaths);
+    expect(repair.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep)) ?? false).toBe(false);
     expect(repair.prompt.startsWith(REPAIR)).toBe(true);
     expect(repair.prompt).toContain(
       '- The file "download.py", which you wrote in this turn, reads $RELAY_SECRETS_FILE, but no fixed command runs it',
