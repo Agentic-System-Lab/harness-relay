@@ -6,6 +6,7 @@ import {
   type TaskCardSkip,
   type TaskMessageRefusal,
   type TaskPurposeSkip,
+  type TaskStrayWhy,
 } from '../../shared/types';
 import type {
   OAuthProviderId,
@@ -67,13 +68,22 @@ export type NotSentMessage = { to?: string; toUser?: true; chars: number; max: n
  * A block of a reply not applied (`TaskPartAction` `unapplied`), as its line on the reply's project card says it: what it
  * was (a message's address, a card's title) and why (`max`: the blocks a reply may hold, for `too-many`).
  */
-export type UnappliedBlock = { block: TaskBlockKind; reason: TaskBlockMiss; to?: string; toUser?: true; title?: string; max: number };
+export type UnappliedBlock = {
+  block: TaskBlockKind;
+  reason: TaskBlockMiss;
+  /** For one not taken, what its tag showed was wrong. */
+  why?: TaskStrayWhy;
+  to?: string;
+  toUser?: true;
+  title?: string;
+  max: number;
+};
 
 /**
- * A card block not done, as its line on the reply's project card says it: its title, and for one `too-long`, which of its
- * title or notes (`field`), how long it was (`chars`) and what it holds (`max`).
+ * A card block not done, as its line on the reply's project card says it: its title (and the id it named, for a card's
+ * change), and for one `too-long`, which of its title or notes (`field`), how long it was (`chars`) and what it holds (`max`).
  */
-export type SkippedCard = { title: string; field?: 'title' | 'notes'; chars: number; max: number };
+export type SkippedCard = { title: string; id?: string; field?: 'title' | 'notes'; chars: number; max: number };
 
 /** A purpose block not done, as its line says it: for one `too-long`, how long it was and what a purpose holds. */
 export type SkippedPurpose = { chars: number; max: number };
@@ -86,10 +96,12 @@ const alsoTooLong = (m: NotSentMessage) =>
 const notSentTo = (m: { to?: string; toUser?: true }) =>
   m.toUser ? '沒有傳給你' : m.to !== undefined ? `沒有傳給「${m.to}」` : '沒有傳給全部任務';
 
-/** What a block not applied was, starting its line. */
+/** What a block not applied was, starting its line (a message's address unread when its tag was not closed on its line). */
 const unappliedWhat = (a: UnappliedBlock) =>
   a.block === 'message'
-    ? notSentTo(a)
+    ? a.why === 'open' && a.to === undefined && !a.toUser
+      ? '沒有傳出訊息'
+      : notSentTo(a)
     : a.block === 'card'
       ? a.title
         ? `沒有新增或修改卡片「${a.title}」`
@@ -99,9 +111,14 @@ const unappliedWhat = (a: UnappliedBlock) =>
         : '沒有分享到專案資料夾';
 
 /** Why a block was not applied, after what it was. */
-const UNAPPLIED_WHY: Record<TaskBlockMiss, (max: number) => string> = {
-  malformed: () => '沒有寫成獨立的區塊（在清單、引用或句子裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
-  'too-many': (max) => `超過一次回答最多 ${max} 個專案區塊的上限（分享不算）`,
+const UNAPPLIED_WHY: Record<TaskBlockMiss, (a: UnappliedBlock) => string> = {
+  malformed: (a) =>
+    a.why === 'no-id'
+      ? '自己結尾的 <task-card/> 是用來修改卡片的，要寫上它的 id（id="c_…"）；新卡片的標題寫在 <task-card> 和 </task-card> 之間'
+      : a.why === 'open'
+        ? '開頭標籤沒有在同一行結束'
+        : '沒有寫成獨立的區塊（在清單、引用或句子裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
+  'too-many': (a) => `超過一次回答最多 ${a.max} 個專案區塊的上限（分享不算）`,
   unfinished: () => '回覆沒有完成',
 };
 
@@ -1193,7 +1210,7 @@ export const zhTW = {
         'too-long': (m: NotSentMessage) =>
           `${notSentTo(m)}：訊息有 ${m.chars.toLocaleString('zh-TW')} 字，超過一則最多的 ${m.max.toLocaleString('zh-TW')} 字，不會截斷送出`,
       } as Record<TaskMessageRefusal, (m: NotSentMessage) => string>,
-      unapplied: (a: UnappliedBlock) => `${unappliedWhat(a)}：${UNAPPLIED_WHY[a.reason](a.max)}`,
+      unapplied: (a: UnappliedBlock) => `${unappliedWhat(a)}：${UNAPPLIED_WHY[a.reason](a)}`,
       /** A long quote of what a block not sent or applied said, folded (`n`: its characters). */
       showWritten: (n: number) => `顯示它寫的內容（${n.toLocaleString('zh-TW')} 字）`,
       cardCreated: (title: string, column: string) => `新增卡片「${title}」到「${column}」`,
@@ -1201,7 +1218,7 @@ export const zhTW = {
       cardOn: (thread: string) => `由「${thread}」負責`,
       notesKept: '說明沒有改：你寫的說明只有你能改',
       cardSkipped: {
-        'unknown-card': (c: SkippedCard) => `沒有改：看板上沒有「${c.title}」這張卡片`,
+        'unknown-card': (c: SkippedCard) => `沒有改：看板上沒有 id 為「${c.id ?? c.title}」的卡片`,
         'unknown-thread': (c: SkippedCard) => `沒有改「${c.title}」：專案裡沒有它指定的任務`,
         empty: () => '沒有新增：卡片沒有標題',
         full: (c: SkippedCard) => `沒有新增「${c.title}」：看板已滿`,
@@ -1219,7 +1236,11 @@ export const zhTW = {
         busy: '沒有分享到專案：另一個任務正在改專案資料夾，等它做完再分享。',
         nothing: '沒有要分享的：這個任務的 worktree 和專案一樣。',
         'no-folder': '沒有分享：這個任務不在專案的資料夾裡工作。',
-      } as Record<'secret' | 'conflict' | 'busy' | 'nothing' | 'no-folder', string>,
+        'too-long': '沒有分享到專案：摘要比一則專案訊息能放的還長，不會截斷。',
+        failed: '沒有分享到專案：Harness Relay 沒能分享。',
+      } as Record<'secret' | 'conflict' | 'busy' | 'too-long' | 'failed' | 'nothing' | 'no-folder', string>,
+      shareTooLong: (s: SkippedPurpose) =>
+        `沒有分享到專案：摘要有 ${s.chars.toLocaleString('zh-TW')} 字，超過一則專案訊息最多的 ${s.max.toLocaleString('zh-TW')} 字，不會截斷`,
       purposeSkipped: {
         user: () => '沒有改：你已經寫了這個任務負責什麼',
         empty: () => '沒有改：說明是空的',

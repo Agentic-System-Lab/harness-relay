@@ -607,8 +607,13 @@ function toPart(r: PartRow): MessagePart {
       };
     case 'notice': {
       // What the agent is told of it at its next turn, kept across a restart.
-      const d = parseJson<{ forAgent?: unknown }>(r.data, {});
-      return { type: 'notice', text: r.text ?? '', ...(typeof d.forAgent === 'string' ? { forAgent: d.forAgent } : {}) };
+      const d = parseJson<{ forAgent?: unknown; undone?: unknown }>(r.data, {});
+      return {
+        type: 'notice',
+        text: r.text ?? '',
+        ...(typeof d.forAgent === 'string' ? { forAgent: d.forAgent } : {}),
+        ...(typeof d.undone === 'number' && Number.isInteger(d.undone) && d.undone > 0 ? { undone: d.undone } : {}),
+      };
     }
     case 'secrets': {
       const d = parseJson<{ id?: unknown; folder?: unknown; asks?: unknown; byRelay?: unknown }>(r.data, {});
@@ -668,12 +673,13 @@ function toPart(r: PartRow): MessagePart {
       return { type: 'memory', notes: Array.isArray(notes) ? (notes as MemoryPartNote[]) : [] };
     }
     case 'task': {
-      const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown }>(r.data, {});
+      const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown; lang?: unknown }>(r.data, {});
       return {
         type: 'task',
         groupId: typeof d.groupId === 'string' ? d.groupId : '',
         name: typeof d.name === 'string' ? d.name : '',
         actions: Array.isArray(d.actions) ? (d.actions as TaskPartAction[]) : [],
+        ...(d.lang === 'en' || d.lang === 'zh-TW' ? { lang: d.lang } : {}),
       };
     }
     case 'steps': {
@@ -788,7 +794,18 @@ function partColumns(p: MessagePart): (string | null)[] {
     case 'thinking':
       return [p.text, null, null, null, null, null, null, null];
     case 'notice':
-      return [p.text, null, null, null, null, null, null, p.forAgent ? JSON.stringify({ forAgent: p.forAgent }) : null];
+      return [
+        p.text,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        p.forAgent || p.undone
+          ? JSON.stringify({ ...(p.forAgent ? { forAgent: p.forAgent } : {}), ...(p.undone ? { undone: p.undone } : {}) })
+          : null,
+      ];
     case 'tool':
       return [null, p.id, p.name, nul(p.detail), p.status, nul(p.error), nul(p.output), toolDataJson(p)];
     case 'plan':
@@ -3500,16 +3517,21 @@ export class Store {
 
   /**
    * The project chats a project message sent by name waits for (`pendingTaskWake()`): at startup, those Harness Relay
-   * stopping kept from being woken (`Orchestrator.wakePending()`).
+   * stopping kept from being woken (`Orchestrator.wakePending()`). `from`: the chat that sent the newest of them, when
+   * a chat did, whose reply says the language it was written in.
    */
-  pendingTaskWakeThreads(): string[] {
+  pendingTaskWakeThreads(): { id: string; from?: string }[] {
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT c.id FROM task_messages m JOIN conversations c ON c.id = m.to_conversation_id AND c.group_id = m.group_id
-         WHERE m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)`,
+        `SELECT c.id, (SELECT m2.from_conversation_id FROM task_messages m2 WHERE m2.group_id = c.group_id
+                  AND m2.to_conversation_id = c.id AND m2.held IS NULL AND m2.seq > COALESCE(c.task_read_seq, 0)
+                  ORDER BY m2.seq DESC LIMIT 1) AS from_id
+         FROM conversations c
+         WHERE EXISTS (SELECT 1 FROM task_messages m WHERE m.group_id = c.group_id AND m.to_conversation_id = c.id
+                  AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0))`,
       )
-      .all() as { id: string }[];
-    return rows.map((r) => r.id).filter((id) => !this.deleted.has(id));
+      .all() as { id: string; from_id: string | null }[];
+    return rows.filter((r) => !this.deleted.has(r.id)).map((r) => ({ id: r.id, ...(r.from_id ? { from: r.from_id } : {}) }));
   }
 
   /** A task group's board as the user sees it. */

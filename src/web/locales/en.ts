@@ -7,7 +7,9 @@ const notSentTo = (m: { to?: string; toUser?: true }) =>
 
 const unappliedWhat = (a: UnappliedBlock) =>
   a.block === 'message'
-    ? notSentTo(a)
+    ? a.why === 'open' && a.to === undefined && !a.toUser
+      ? 'Message not sent'
+      : notSentTo(a)
     : a.block === 'card'
       ? a.title
         ? `Card "${a.title}" not added or changed`
@@ -16,10 +18,14 @@ const unappliedWhat = (a: UnappliedBlock) =>
         ? 'This task’s purpose not updated'
         : 'Not shared with the project’s folder';
 
-const UNAPPLIED_WHY: Record<TaskBlockMiss, (max: number) => string> = {
-  malformed: () =>
-    'not written as a block of its own (in a list, a quote or a sentence, not closed, with text after its closing tag, or with a code fence or another project block inside)',
-  'too-many': (max) => `past the ${max} project blocks one answer may hold (shares aside)`,
+const UNAPPLIED_WHY: Record<TaskBlockMiss, (a: UnappliedBlock) => string> = {
+  malformed: (a) =>
+    a.why === 'no-id'
+      ? 'a <task-card/> that closes itself changes a card, named by its id (id="c_…"); a new card has its title between <task-card> and </task-card>'
+      : a.why === 'open'
+        ? 'its opening tag was not closed on its line'
+        : 'not written as a block of its own (in a list, a quote or a sentence, not closed, with text after its closing tag, or with a code fence or another project block inside)',
+  'too-many': (a) => `past the ${a.max} project blocks one answer may hold (shares aside)`,
   unfinished: () => 'the reply did not finish',
 };
 
@@ -1132,14 +1138,14 @@ export const en: Messages = {
         'too-long': (m) =>
           `${notSentTo(m)}: ${m.chars.toLocaleString('en')} characters, over the ${m.max.toLocaleString('en')} a message holds (a message is never sent cut)`,
       },
-      unapplied: (a) => `${unappliedWhat(a)}: ${UNAPPLIED_WHY[a.reason](a.max)}`,
+      unapplied: (a) => `${unappliedWhat(a)}: ${UNAPPLIED_WHY[a.reason](a)}`,
       showWritten: (n) => `Show what it wrote (${n.toLocaleString('en')} characters)`,
       cardCreated: (title, column) => `Added the card "${title}" to ${column}`,
       cardUpdated: (title, column) => `The card "${title}" is in ${column}`,
       cardOn: (thread) => `handled by "${thread}"`,
       notesKept: 'Notes not changed: only you change notes you wrote',
       cardSkipped: {
-        'unknown-card': (c) => `Not changed: the board has no card "${c.title}"`,
+        'unknown-card': (c) => `Not changed: the board has no card with the id "${c.id ?? c.title}"`,
         'unknown-thread': (c) => `"${c.title}" not changed: the project has no task by the name given`,
         empty: () => 'Not added: the card had no title',
         full: (c) => `"${c.title}" not added: the board is full`,
@@ -1157,7 +1163,11 @@ export const en: Messages = {
         busy: 'Not shared with the project: another task is changing the project’s folder. Share again once it’s done.',
         nothing: 'Nothing to share: this task’s worktree is the same as the project’s folder.',
         'no-folder': 'Not shared: this task doesn’t work in the project’s folder.',
+        'too-long': 'Not shared with the project: its summary is longer than a project message holds (never cut).',
+        failed: 'Not shared with the project: Harness Relay could not share it.',
       },
+      shareTooLong: (s) =>
+        `Not shared with the project: its summary was ${s.chars.toLocaleString('en')} characters, over the ${s.max.toLocaleString('en')} a project message holds (never cut)`,
       purposeSkipped: {
         user: () => 'Not changed: you already said what this task handles',
         empty: () => 'Not changed: it was empty',

@@ -557,11 +557,6 @@ function ScheduleCard({
   );
 }
 
-/**
- * What a reply did in its task group: the messages it sent other threads (or why one was not sent), the
- * cards it added or moved, and what it said this thread handles; a link to the project's board (its page, opened at
- * the Board section).
- */
 /** A quote this long or longer, of what a block not sent or applied said, is folded: it may be as long as the agent wrote. */
 const QUOTE_FOLD_AT = 280;
 
@@ -578,6 +573,11 @@ function WrittenQuote({ text }: { text: string }) {
   );
 }
 
+/**
+ * What a reply did in its task group: the messages it sent other threads (or why one was not sent), the
+ * cards it added or moved, and what it said this thread handles; a link to the project's board (its page, opened at
+ * the Board section).
+ */
 function TaskPartCard({ part }: { part: TaskPart }) {
   const t = useT();
   const k = t.taskGroup;
@@ -628,6 +628,7 @@ function TaskPartCard({ part }: { part: TaskPart }) {
                 {p.unapplied({
                   block: a.block,
                   reason: a.reason,
+                  ...(a.why ? { why: a.why } : {}),
                   ...(a.to !== undefined ? { to: a.to } : {}),
                   ...(a.toUser ? { toUser: true } : {}),
                   ...(a.block === 'card' && a.text ? { title: a.text } : {}),
@@ -645,6 +646,7 @@ function TaskPartCard({ part }: { part: TaskPart }) {
                 <li key={i} className="skipped">
                   {p.cardSkipped[a.skipped]({
                     title: a.title,
+                    ...(a.id ? { id: a.id } : {}),
                     ...(long ? { field: long } : {}),
                     chars: a.chars ?? 0,
                     max: long === 'notes' ? TASK_LIMITS.cardNotesChars : TASK_LIMITS.cardTitleChars,
@@ -673,6 +675,14 @@ function TaskPartCard({ part }: { part: TaskPart }) {
                   {p.shared(a.files?.length ?? 0)}
                   {a.text && <span className="task-part-quote">{a.text}</span>}
                   {a.files?.length ? <span className="task-part-hidden">{a.files.join(', ')}</span> : null}
+                </li>
+              );
+            // One with a summary too long: what it wrote, never sent cut.
+            if (a.reason === 'too-long')
+              return (
+                <li key={i} className="skipped">
+                  {p.shareTooLong({ chars: a.chars ?? a.text.length, max: TASK_LIMITS.messageChars })}
+                  <WrittenQuote text={a.text} />
                 </li>
               );
             return (

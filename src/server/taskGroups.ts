@@ -172,7 +172,8 @@ function addressOf(to: string | undefined): { to?: string; toUser?: true } {
 
 /** A block not applied (`blockApplied()`): its line on the reply's card, with what it said, secrets blanked. */
 function unapplied(op: TaskOp, reason: TaskBlockMiss, blank: (text: string) => { text: string; hidden: number }): TaskPartAction {
-  if (op.kind === 'stray') return { kind: 'unapplied', block: op.block, reason, ...addressOf(op.to), text: '' };
+  if (op.kind === 'stray')
+    return { kind: 'unapplied', block: op.block, reason, ...(op.why ? { why: op.why } : {}), ...addressOf(op.to), text: '' };
   const blanked = blank(op.kind === 'card' ? op.title || op.id || '' : op.text);
   return {
     kind: 'unapplied',
@@ -183,6 +184,9 @@ function unapplied(op: TaskOp, reason: TaskBlockMiss, blank: (text: string) => {
     ...(blanked.hidden ? { hidden: blanked.hidden } : {}),
   };
 }
+
+/** Text as one line: its runs of white space one space, trimmed (as a card's title and notes and a purpose are kept). */
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /**
  * Applies a reply's task blocks for the thread `conv` of its task group: messages sent, cards made or changed, the
@@ -232,7 +236,8 @@ export function applyTaskOps(
     if (op.kind === 'share' || op.kind === 'stray') continue;
     if (op.kind === 'message') {
       const blanked = blank(op.text);
-      // Whole: one longer than a message holds is refused, never cut (`messageSent()`).
+      // Whole: one longer than a message holds is refused, never cut (`messageSent()`); as long as its writer wrote it
+      // (a secret blanked may be longer or shorter than it was).
       const text = blanked.text;
       const hidden = hiddenOf(blanked.hidden);
       const target = messageTarget(op.to);
@@ -246,7 +251,7 @@ export function applyTaskOps(
             : op.to !== undefined && target === 'thread'
               ? { to: op.to }
               : {};
-      const withinChars = text.length <= TASK_LIMITS.messageChars;
+      const withinChars = op.text.length <= TASK_LIMITS.messageChars;
       if (!messageSent(Boolean(text), addressed, withinChars)) {
         const reason: TaskMessageRefusal = !text
           ? 'empty'
@@ -262,7 +267,7 @@ export function applyTaskOps(
           status: 'skipped',
           reason,
           // Its length too when over, whatever refused it first: written again, it must fit as well.
-          ...(withinChars ? {} : { chars: text.length }),
+          ...(withinChars ? {} : { chars: op.text.length }),
           ...hidden,
         });
         continue;
@@ -286,9 +291,10 @@ export function applyTaskOps(
     if (op.kind === 'purpose') {
       const blanked = blank(op.text);
       const text = blanked.text.replace(/\s+/g, ' ').trim();
-      // Whole, as a message: one longer than a purpose holds is not applied, never cut.
-      if (text.length > TASK_LIMITS.purposeChars)
-        actions.push({ kind: 'purpose', text, skipped: 'too-long', chars: text.length, ...hiddenOf(blanked.hidden) });
+      // Whole, as a message: one longer than a purpose holds, as written, is not applied, never cut.
+      const written = oneLine(op.text).length;
+      if (written > TASK_LIMITS.purposeChars)
+        actions.push({ kind: 'purpose', text, skipped: 'too-long', chars: written, ...hiddenOf(blanked.hidden) });
       else if (!text) actions.push({ kind: 'purpose', text: '', skipped: 'empty' });
       else if (!store.setTaskPurpose(conv.id, text, 'agent')) actions.push({ kind: 'purpose', text, skipped: 'user' });
       else actions.push({ kind: 'purpose', text, ...hiddenOf(blanked.hidden) });
@@ -300,11 +306,13 @@ export function applyTaskOps(
     const blankedNotes = blank(op.notes ?? '');
     const notes = blankedNotes.text.replace(/\s+/g, ' ').trim();
     const hidden = (named: boolean) => hiddenOf((named ? blankedTitle.hidden : 0) + (notes ? blankedNotes.hidden : 0));
-    // Whole, as a message: a title or notes longer than a card holds is not applied, never cut.
+    // Whole, as a message: a title or notes longer, as written, than a card holds is not applied, never cut.
+    const writtenTitle = oneLine(op.title).length;
+    const writtenNotes = oneLine(op.notes ?? '').length;
     const long =
-      title.length > TASK_LIMITS.cardTitleChars
+      writtenTitle > TASK_LIMITS.cardTitleChars
         ? ('title' as const)
-        : notes.length > TASK_LIMITS.cardNotesChars
+        : writtenNotes > TASK_LIMITS.cardNotesChars
           ? ('notes' as const)
           : undefined;
     if (long) {
@@ -316,7 +324,7 @@ export function applyTaskOps(
         status: op.status ?? 'todo',
         skipped: 'too-long',
         field: long,
-        chars: long === 'title' ? title.length : notes.length,
+        chars: long === 'title' ? writtenTitle : writtenNotes,
         ...(long === 'notes' ? { notes } : {}),
         ...hidden(true),
       });
@@ -346,7 +354,15 @@ export function applyTaskOps(
     if (op.id) {
       const card = store.taskCard(group.id, op.id);
       if (!card) {
-        actions.push({ kind: 'card', title: title || op.id, op: 'updated', status: op.status ?? 'todo', skipped: 'unknown-card' });
+        actions.push({
+          kind: 'card',
+          id: op.id,
+          title: title || op.id,
+          op: 'updated',
+          status: op.status ?? 'todo',
+          skipped: 'unknown-card',
+          ...hidden(Boolean(title)),
+        });
         continue;
       }
       // The user's notes stay: only the user changes them.

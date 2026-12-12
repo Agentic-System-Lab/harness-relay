@@ -3149,10 +3149,11 @@ export type MessagePart =
   /** What the reply saved to long-term memory (its `<remember>` and `<forget>` blocks, taken out of its text). */
   | { type: 'memory'; notes: MemoryPartNote[] }
   /**
-   * What the reply did in its task group (its `<task-message>`, `<task-card>` and `<task-purpose>` blocks,
-   * taken out of its text): the group (its id and name then) and each block's outcome.
+   * What the reply did in its task group (its `<task-message>`, `<task-card>`, `<task-purpose>` and `<task-share>` blocks,
+   * taken out of its text): the group (its id and name then) and each block's outcome. `lang`: the language of the turn
+   * that wrote it, in which a chat its messages wake after a restart runs (`Orchestrator.wakePending()`).
    */
-  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[] }
+  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[]; lang?: Lang }
   /** A schedule the agent proposed (its `<schedule>` block, taken out of its text), for the user to create or dismiss. */
   | { type: 'schedule'; proposal: ScheduleProposal; status?: ScheduleProposalStatus }
   /**
@@ -3230,7 +3231,11 @@ export type MessagePart =
    * library MCP server left out of it, its sign-in needing renewal, cards left out of the reply.
    * `forAgent`: what the agent is told about it on its next turn, in English (`TurnInfo.notes`).
    */
-  | { type: 'notice'; text: string; forAgent?: string }
+  /**
+   * `undone`: how many of its reply's project blocks it says were not sent or applied, which its writer is told of at its
+   * next turn (`TaskUndone`): the note a task's review waits with counts them (`untoldBlocks()`).
+   */
+  | { type: 'notice'; text: string; forAgent?: string; undone?: number }
   /**
    * The secrets the reply asked the user for (its `<secret>` blocks, taken out of its text): their
    * names and why, never a value. `folder`: the working directory they are kept for.
@@ -4643,6 +4648,12 @@ export type TaskBlockKind = 'message' | 'card' | 'purpose' | 'share';
  * `too-many`, past the `TASK_LIMITS.blocksPerReply` of its run; `unfinished`, its run failed or was stopped.
  */
 export type TaskBlockMiss = 'malformed' | 'too-many' | 'unfinished';
+/**
+ * What was wrong with a block not taken (`malformed`), when its tag says it: `no-id`, a `<task-card/>` closing itself with
+ * no id (only a card's change does, naming the card); `open`, its opening tag not closed on its line (its attributes, its
+ * address too, then unread).
+ */
+export type TaskStrayWhy = 'no-id' | 'open';
 /** Why a card block applied was not done (`TaskPartAction` of kind `card`). */
 export type TaskCardSkip = 'unknown-card' | 'unknown-thread' | 'empty' | 'full' | 'too-long';
 /** Why a purpose block applied was not done (`TaskPartAction` of kind `purpose`). */
@@ -4719,6 +4730,8 @@ export type TaskPartAction =
       kind: 'unapplied';
       block: TaskBlockKind;
       reason: TaskBlockMiss;
+      /** For one not taken (`malformed`), what its tag shows was wrong, when it does. */
+      why?: TaskStrayWhy;
       /** A message's address as written; for the user, `toUser`. */
       to?: string;
       toUser?: true;
@@ -4741,10 +4754,18 @@ export type TaskPartAction =
       files?: string[];
       /**
        * `secret`: a file or line looks like it holds one; `conflict`: the project changed the same lines; `busy`: another
-       * conversation (one outside the project) was writing in the project's folder; `nothing`; `no-folder`.
+       * conversation (one outside the project) was writing in the project's folder; `too-long`: its summary longer than a
+       * project message holds (`chars`), which goes to the other tasks as one, so nothing was shared rather than it cut;
+       * `failed`: Harness Relay could not share it (`detail`: why, the project being deleted for one); `nothing`;
+       * `no-folder`.
        */
-      reason?: 'secret' | 'conflict' | 'busy' | 'nothing' | 'no-folder';
-      /** What was found, a line each (`secret`), git's reason (`conflict`), or the conversation writing there (`busy`). */
+      reason?: 'secret' | 'conflict' | 'busy' | 'too-long' | 'failed' | 'nothing' | 'no-folder';
+      /** For `too-long`, how long its summary was (UTF-16 units). */
+      chars?: number;
+      /**
+       * What was found, a line each (`secret`), git's reason (`conflict`), the conversation writing there (`busy`), or what
+       * kept it from being shared (`failed`).
+       */
       detail?: string;
     };
 

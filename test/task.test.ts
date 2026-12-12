@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../src/server/db';
 import { Store } from '../src/server/store';
 import { applyTaskOps, changesTask, taskNow, undoneOf } from '../src/server/taskGroups';
-import { TASK_LEFT, buildTurnPrompt, replyRepairPrompt, taskContext, undoneNote } from '../src/server/prompt';
+import { TASK_LEFT, buildTurnPrompt, replyRepairPrompt, taskContext, undoneLine, undoneNote, untoldBlocks } from '../src/server/prompt';
 import { buildOrganizePrompt, checkReorganize, decideOrganize } from '../src/server/grouping';
 import { cardStatusOf, findThread, splitTask, toEveryone, withoutTaskBlocks } from '../src/shared/task';
 import { TASK_LIMITS, type AgentConfig, type Conversation, type TaskPartAction, type TaskUndone } from '../src/shared/types';
@@ -58,23 +58,43 @@ describe('task blocks in a reply', () => {
   });
 
   it('leaves a tag in code as text, and finds every opening task tag outside code not taken as a block (a stray), left in the text', () => {
-    const fenced = '```\n<task-message to="all">not sent</task-message>\n```';
-    expect(splitTask(fenced)).toEqual({ text: fenced, ops: [] });
-    // Mentioned in backticks, of one or more, it is no block; a backtick none closes is no code.
-    for (const spanned of [
+    // In code as Markdown reads it: a fence (in a list too), indented code (past a list item's content), a code span of
+    // one backtick or more (over a paragraph's lines too), an HTML comment (in a line, or from a line it starts).
+    for (const coded of [
+      '```\n<task-message to="all">not sent</task-message>\n```',
+      '- item\n\n  ```\n  <task-card>x</task-card>\n  ```',
+      'Done.\n\n    <task-message to="API">code</task-message>',
+      '- item\n\n        <task-message to="API">code in the list</task-message>',
       'Write a `<task-message to="API">` block.',
       'Use `` <task-card>x</task-card> `` there.',
       'A `x` and `<task-purpose>y</task-purpose>`.',
+      'Use `a\n<task-card>x</task-card> b` here.',
+      'a <!-- <task-card>x</task-card> --> b',
+      '<!--\n<task-message to="A">x</task-message>\n-->',
     ])
-      expect(splitTask(spanned), spanned).toEqual({ text: spanned, ops: [] });
+      expect(splitTask(coded), coded).toEqual({ text: coded, ops: [] });
     expect(splitTask('a ` <task-card>x</task-card>').ops).toEqual([{ kind: 'stray', block: 'card' }]);
     // Not a task tag at all.
-    for (const other of ['a <task-messages> b', 'closed only </task-message>', '<task_message from="x">'])
+    for (const other of [
+      'a <task-messages> b',
+      'closed only </task-message>',
+      '<task_message from="x">',
+      '<task-message.x>hi</task-message>',
+      '- <task-message.x>hi</task-message>',
+    ])
       expect(splitTask(other).ops, other).toEqual([]);
+    // A tag a block's body only mentions, in backticks, is its text.
+    expect(splitTask('<task-message to="X">Use `<task-card>` here</task-message>').ops).toEqual([
+      { kind: 'message', to: 'X', text: 'Use `<task-card>` here' },
+    ]);
+    // Commented out from its line, with what follows: none taken, none a stray.
+    expect(splitTask('<!--\n<task-message to="A">x</task-message>\n-->\n<task-purpose>P</task-purpose>').ops).toEqual([
+      { kind: 'purpose', text: 'P' },
+    ]);
     const unfinished = '<task-message to="all">never closed';
     expect(splitTask(unfinished)).toEqual({ text: unfinished, ops: [{ kind: 'stray', block: 'message', to: 'all' }] });
-    // A self-closed card with no id is not a change of one.
-    expect(splitTask('<task-card status="done"/>').ops).toEqual([{ kind: 'stray', block: 'card' }]);
+    // A self-closed card with no id is not a change of one, and says so.
+    expect(splitTask('<task-card status="done"/>').ops).toEqual([{ kind: 'stray', block: 'card', why: 'no-id' }]);
     // Each way a block meant as one is not taken, wherever the tag is: in a list (nested, or going on indented), a quote, a
     // sentence, emphasis, a heading, an HTML tag, indented, text after it, a code fence in it. Its place among the blocks
     // is kept.
@@ -83,7 +103,6 @@ describe('task blocks in a reply', () => {
       '2. <task-message to="API">Numbered</task-message>',
       '- top\n    - <task-message to="API">Nested</task-message>',
       '- item\n\n    <task-message to="API">Going on under it</task-message>',
-      '    <task-message to="API">Indented</task-message>',
       '> <task-message to="API">Quoted</task-message>',
       'See <task-message to="API">In a sentence</task-message> now.',
       '**<task-message to="API">Bold</task-message>**',
@@ -101,18 +120,26 @@ describe('task blocks in a reply', () => {
       ]);
       expect(split.text, line).toContain('<task-message to="API">');
     }
-    // Split across lines: its address on the next line is not read, but it is found.
-    expect(splitTask('<task-message\n  to="API">Split</task-message>').ops).toEqual([{ kind: 'stray', block: 'message' }]);
+    // Split across lines: its address on the next line is not read (none said), but it is found, and why.
+    expect(splitTask('<task-message\n  to="API">Split</task-message>').ops).toEqual([{ kind: 'stray', block: 'message', why: 'open' }]);
     // Another task tag in it: a stray each, in order.
     expect(splitTask('<task-message to="API">Please send a <task-share> once ready.</task-message>').ops).toEqual([
       { kind: 'stray', block: 'message', to: 'API' },
       { kind: 'stray', block: 'share' },
     ]);
-    // Linear on a line of backtick runs that close nothing.
-    const runs = Array.from({ length: 4000 }, (_, i) => `${'`'.repeat((i % 60) + 1)} <task-card> `).join('');
-    const started = performance.now();
-    expect(splitTask(runs).ops.length).toBeGreaterThan(0);
-    expect(performance.now() - started).toBeLessThan(stuck(500));
+    // Linear in the reply: backtick runs of one length or many, comments none closes, lines of tags none closes, lists.
+    for (const worst of [
+      `${'` '.repeat(80_000)}<task-card> x`,
+      Array.from({ length: 4000 }, (_, i) => `${'`'.repeat((i % 60) + 1)} <task-card> `).join(''),
+      `${'` <!-- '.repeat(40_000)}<task-card> x`,
+      `${Array.from({ length: 5000 }, () => '<task-message to="A">aaaa').join('\n')}\n</task-message>`,
+      Array.from({ length: 20_000 }, (_, i) => `${' '.repeat(i % 12)}- <task-card>x</task-card>`).join('\n'),
+      Array.from({ length: 20_000 }, () => 'a `b <task-card>').join('\n'),
+    ]) {
+      const started = performance.now();
+      expect(splitTask(worst).ops.length).toBeGreaterThan(0);
+      expect(performance.now() - started, worst.slice(0, 40)).toBeLessThan(stuck(500));
+    }
   });
 
   it('takes every block out of the text, past a reply’s worth of them too, which the server says it did not send', () => {
@@ -305,7 +332,7 @@ describe('task groups in the store', () => {
     expect(store.addTaskCard('g', { title: 'one more', status: 'todo', author: { kind: 'user' } })).toBeUndefined();
   });
 
-  it('lists the chats a message by name waits for, for startup to wake: not one to every chat, held, taken, or of a chat gone', () => {
+  it('lists the chats a message by name waits for, for startup to wake, with the chat that sent the newest: not one to every chat, held, taken, or of a chat gone', () => {
     store.createGroup({ id: 'g', name: 'Launch' });
     store.setTaskGroup('g', true);
     for (const [id, title] of [
@@ -319,6 +346,11 @@ describe('task groups in the store', () => {
       store.moveToGroup(id, 'g');
     }
     const from = { threadId: 'c1', title: 'Schema', name: 'Alice' };
+    const woken = () =>
+      store
+        .pendingTaskWakeThreads()
+        .map((w) => `${w.id}<${w.from ?? ''}`)
+        .sort();
     store.addTaskMessage('g', { from, text: 'to all' });
     store.addTaskMessage('g', { from, to: { threadId: 'c2', title: 'API' }, text: 'to API' });
     store.addTaskMessage('g', { from, to: { threadId: 'c3', title: 'Docs' }, text: 'held', held: true });
@@ -326,14 +358,14 @@ describe('task groups in the store', () => {
     store.markTaskRead('c4', taken.seq);
     store.addTaskMessage('g', { from, to: { threadId: 'c5', title: 'Ops' }, text: 'to a chat that leaves' });
     store.addTaskMessage('g', { to: { threadId: 'c1', title: 'Schema' }, text: 'from the user' });
-    expect(store.pendingTaskWakeThreads().sort()).toEqual(['c1', 'c2', 'c5']);
+    expect(woken()).toEqual(['c1<', 'c2<c1', 'c5<c1']);
     // Released, a held one waits too.
     store.releaseTaskMessages('g', 'c1');
-    expect(store.pendingTaskWakeThreads().sort()).toEqual(['c1', 'c2', 'c3', 'c5']);
+    expect(woken()).toEqual(['c1<', 'c2<c1', 'c3<c1', 'c5<c1']);
     // Gone from the project, or deleted: none.
     store.moveToGroup('c5', null);
     store.delete('c1');
-    expect(store.pendingTaskWakeThreads().sort()).toEqual(['c2', 'c3']);
+    expect(woken()).toEqual(['c2<c1', 'c3<c1']);
   });
 
   it('gives each thread its messages, counts those waiting, and keeps the newest', () => {
@@ -626,7 +658,7 @@ describe('what a reply’s task blocks do', () => {
       expect.objectContaining({ kind: 'card', title: 'Write the migration', op: 'created', status: 'doing', thread: 'Schema' }),
       expect.objectContaining({ kind: 'card', title: 'Review it', op: 'created', status: 'todo', thread: 'API' }),
       { kind: 'card', id: existing.id, title: 'Old', op: 'updated', status: 'done' },
-      { kind: 'card', title: 'c_missing', op: 'updated', status: 'done', skipped: 'unknown-card' },
+      { kind: 'card', id: 'c_missing', title: 'c_missing', op: 'updated', status: 'done', skipped: 'unknown-card' },
       { kind: 'purpose', text: 'Designs the tables' },
     ]);
     const messages = store.taskMessages('g');
@@ -732,6 +764,8 @@ describe('what a reply’s task blocks do', () => {
       { kind: 'card', title: 'Notes', notes: longNotes },
       { kind: 'card', title: 'Elsewhere', thread: 'Nope' },
       { kind: 'card', id: 'c_missing', title: '', status: 'done' },
+      // A rename of a card the board does not have: the id it named is said, beside the title it gave.
+      { kind: 'card', id: 'c_7', title: 'New title' },
       { kind: 'purpose', text: longPurpose },
       // To no task, and too long besides: both said.
       { kind: 'message', to: 'Nobody', text: over },
@@ -750,15 +784,40 @@ describe('what a reply’s task blocks do', () => {
         notes: longNotes,
       },
       { kind: 'card', title: 'Elsewhere', op: 'created', status: 'todo', thread: 'Nope', skipped: 'unknown-thread' },
-      { kind: 'card', title: 'c_missing', op: 'updated', status: 'done', skipped: 'unknown-card' },
+      { kind: 'card', id: 'c_missing', title: 'c_missing', op: 'updated', status: 'done', skipped: 'unknown-card' },
+      { kind: 'card', id: 'c_7', title: 'New title', op: 'updated', status: 'todo', skipped: 'unknown-card' },
       { kind: 'purpose', text: longPurpose, skipped: 'too-long', chars: longPurpose.length },
       { kind: 'message', to: 'Nobody', text: over, status: 'skipped', reason: 'unknown-thread', chars: over.length },
     ]);
     // Nothing cut went in.
     expect(store.taskCards('g').map((c) => c.title)).toEqual(['T'.repeat(TASK_LIMITS.cardTitleChars)]);
     expect(store.taskThreads('g').find((th) => th.id === 'c1')!.purpose).toBeUndefined();
-    // Each not done is heard of, the first card (done) not.
+    // Each not done is heard of, the first card (done) not; a card the board lacks by the id it named.
     expect(undoneOf(done.actions)).toEqual(done.actions.slice(1));
+    expect(undoneLine(done.actions[5] as TaskUndone)).toBe(
+      '- Your <task-card> block "New title": the board has no card with the id "c_7" (the briefing lists its cards).',
+    );
+    // A length as its writer wrote it: a secret blanked longer than it was makes it no longer.
+    const secret = 'Xy9-pass'; // 8 characters, blanked as the 10 of [redacted]
+    const blankedLonger = applyTaskOps(
+      store,
+      c1,
+      alice,
+      [{ kind: 'message', to: 'API', text: `${'x'.repeat(TASK_LIMITS.messageChars - secret.length)}${secret}` }],
+      Date.now(),
+      [secret],
+    )!;
+    expect(blankedLonger.actions[0]).toMatchObject({ kind: 'message', status: 'sent', hidden: 1 });
+    expect(
+      applyTaskOps(
+        store,
+        c1,
+        alice,
+        [{ kind: 'message', to: 'API', text: `${'x'.repeat(TASK_LIMITS.messageChars)}${secret}` }],
+        Date.now(),
+        [secret],
+      )!.actions[0],
+    ).toMatchObject({ status: 'skipped', reason: 'too-long', chars: TASK_LIMITS.messageChars + secret.length });
     // The user's purpose stands, which its agents read; a share with nothing to share did all it had to.
     store.setTaskPurpose('c1', 'Theirs', 'user');
     const theirs = applyTaskOps(store, c1, alice, [{ kind: 'purpose', text: 'Mine' }])!;
@@ -769,6 +828,8 @@ describe('what a reply’s task blocks do', () => {
       { kind: 'share', text: '', status: 'skipped', reason: 'nothing' },
       { kind: 'share', text: '', status: 'skipped', reason: 'no-folder' },
       { kind: 'share', text: '', status: 'refused', reason: 'busy' },
+      { kind: 'share', text: '', status: 'refused', reason: 'too-long', chars: 5000 },
+      { kind: 'share', text: '', status: 'refused', reason: 'failed', detail: 'The project is being deleted.' },
     ];
     expect(undoneOf(shares)).toEqual(shares.slice(2));
   });
@@ -926,7 +987,7 @@ describe('what a member’s turn is told of its task', () => {
     const base = { name: 'X', goal: '', self: { id: 'c1', title: 'T' }, threads: [{ id: 'c1', title: 'T' }], cards: [] };
     const told = taskContext(base);
     expect(told).toContain(
-      `A message holds at most ${TASK_LIMITS.messageChars} characters, a card's title ${TASK_LIMITS.cardTitleChars} and its notes ${TASK_LIMITS.cardNotesChars}, a purpose ${TASK_LIMITS.purposeChars}, and a reply at most ${TASK_LIMITS.blocksPerReply} project blocks besides <task-share>; each block is on lines of its own (not in a list, a quote or a sentence), closed, with nothing after its closing tag and no code fence or other task tag inside it, and a task tag you only mention goes in backticks.`,
+      `A message (and a <task-share>'s summary, which goes as one) holds at most ${TASK_LIMITS.messageChars} characters, a card's title ${TASK_LIMITS.cardTitleChars} and its notes ${TASK_LIMITS.cardNotesChars}, a purpose ${TASK_LIMITS.purposeChars}, and a reply at most ${TASK_LIMITS.blocksPerReply} project blocks besides <task-share>; each block is on lines of its own (not in a list, a quote or a sentence), closed, with nothing after its closing tag and no code fence or other task tag inside it, and a task tag you only mention goes in backticks. Harness Relay sends or applies no block past these, never one cut, and asks you to write it again (or, when it cannot ask, tells you at your next turn).`,
     );
     // A shared file only where the chat shares with the project's folder; else several messages.
     const split = 'Send a longer result in several messages, each whole on its own: this chat shares no files with the project';

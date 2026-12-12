@@ -1,4 +1,11 @@
-import { TASK_CARD_STATUSES, type TaskBlockKind, type TaskCardStatus, type TaskPartAction, type TaskUndone } from './types';
+import {
+  TASK_CARD_STATUSES,
+  type TaskBlockKind,
+  type TaskCardStatus,
+  type TaskPartAction,
+  type TaskStrayWhy,
+  type TaskUndone,
+} from './types';
 
 /*
  * Task groups (docs/architecture.md, "Task groups"): the agents of a task's threads write to the task in
@@ -12,11 +19,13 @@ import { TASK_CARD_STATUSES, type TaskBlockKind, type TaskCardStatus, type TaskP
  * The blocks are taken out of the reply's text, the chat shows what they did as a card instead, and the
  * server applies them. As with long-term memory's blocks (`src/shared/memory.ts`), only what is plainly a
  * block is taken: it starts a line (indented at most three spaces), only other blocks follow it on its
- * last line, it is not code (in a fence, or indented as code), it does not run across a fence and holds no
- * other task tag. Anything else stays as text; but an opening task tag outside code (a fence, or an inline code
- * span) that is not taken, wherever it is (in a list, a quote, a sentence, indented, split across lines), is a
- * stray, which the server says was not applied and asks its writer to write again (`applyTaskOps()`): a block
- * meant as one is never lost unsaid. A tag only mentioned goes in backticks. Pure, shared by the server and the UI.
+ * last line, it is not code (in a fence, indented as code, in an HTML comment), it does not run across a fence and
+ * holds no other task tag outside code. Anything else stays as text; but an opening task tag outside code (as
+ * Markdown reads the reply: a fence, indented code outside a list, an inline code span, over lines too, an HTML
+ * comment) that is not taken, wherever it is (in a list, a quote, a sentence, a list's indented lines, split across
+ * lines), is a stray, which the server says was not applied and asks its writer to write again (`applyTaskOps()`):
+ * a block meant as one is never lost unsaid. A tag only mentioned goes in backticks. In time linear in the reply.
+ * Pure, shared by the server and the UI.
  */
 
 /** What one block asks. `to`, `thread`: a thread's title or id as the agent wrote it (`all`: every thread; `user`: the project user; `none`: nobody). */
@@ -27,17 +36,17 @@ export type TaskOp =
   /** `<task-share>`: the chat's folder shared with the project's (docs/architecture.md, "Project folders"), what changed and why. */
   | { kind: 'share'; text: string }
   /**
-   * A block's opening tag outside code that was not taken as a block: in a list, a quote or a sentence, indented, split
-   * across lines, not closed, text after its closing tag, a code fence or another task tag in it. Left in the text; never
-   * applied, said so, and asked for again (`malformed`).
+   * A block's opening tag outside code that was not taken as a block: in a list, a quote or a sentence, split across
+   * lines, not closed, text after its closing tag, a code fence or another task tag in it. Left in the text; never
+   * applied, said so, and asked for again (`malformed`); `why`, when its tag shows what was wrong.
    */
-  | { kind: 'stray'; block: TaskBlockKind; to?: string };
+  | { kind: 'stray'; block: TaskBlockKind; to?: string; why?: TaskStrayWhy };
 
 const TAGS = ['task-message', 'task-card', 'task-purpose', 'task-share'] as const;
 type Tag = (typeof TAGS)[number];
 
-/** A fence's opening or closing line: three or more backticks or tildes, indented at most three spaces. */
-const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+/** A fence's opening or closing line: three or more backticks or tildes (indented at most three spaces past its list item's content). */
+const FENCE = /^[ \t]*(`{3,}|~{3,})/;
 /** A fence line anywhere in a text (one a block must not run across). */
 const FENCE_LINE = /(?:^|\n)[ \t]{0,3}(?:`{3,}|~{3,})/;
 /**
@@ -45,13 +54,17 @@ const FENCE_LINE = /(?:^|\n)[ \t]{0,3}(?:`{3,}|~{3,})/;
  * its shape alone, however long: one longer than its limit is still the agent's, which the server refuses whole and
  * says so (`applyTaskOps()`), never left as text nor cut.
  */
-const OPEN = /<(task-message|task-card|task-purpose|task-share)\b((?:[^>"'\n]|"[^"\n]*"|'[^'\n]*')*)>/iy;
+const OPEN = /<(task-message|task-card|task-purpose|task-share)(?=[\s/>])((?:[^>"'\n]|"[^"\n]*"|'[^'\n]*')*)>/iy;
 
 /**
- * A block's opening tag anywhere in a line, its attributes so far in group 2 (it may go on on the next line): one meant as a
- * block, which is a stray when it is not taken as one.
+ * A block's opening tag anywhere, its attributes so far in group 2 (it may go on on the next line): one meant as a block,
+ * which is a stray when it is not taken as one. Its name ends as a block's does (`<task-messages>` is none).
  */
 const STRAY_TAG = /<(task-message|task-card|task-purpose|task-share)(?=[\s/>]|$)((?:[^>"'\n]|"[^"\n]*"|'[^'\n]*')*)/gi;
+/** Any opening task tag, its name ended as a block's is. */
+const TASK_TAG = /<task-(?:message|card|purpose|share)(?=[\s/>]|$)/i;
+/** An opening task tag starting a line: a block's, or one meant as a block. */
+const LINE_TASK_TAG = /(?:^|\n)[ \t]{0,3}<task-(?:message|card|purpose|share)(?=[\s/>]|$)/i;
 
 /**
  * A value of the attributes of an opening tag, quoted or not, read in order so that what a quoted value
@@ -83,8 +96,27 @@ const lineEnd = (text: string, pos: number) => {
   return nl < 0 ? text.length : nl;
 };
 
+/**
+ * Where each tag's next closing tag is, as last found (`from` searched, `at` found, -1 for none; `end` past it): a later
+ * search from before `at` finds the same one, and none is found after a search that found none, so that each part of a
+ * reply is searched once.
+ */
+type Closes = Map<Tag, { from: number; at: number; end: number }>;
+
+/** The closing tag of `tag` at or after `from` (its start and end), or none: through `closes`. */
+function closeOf(text: string, tag: Tag, from: number, closes: Closes): { at: number; end: number } | undefined {
+  const last = closes.get(tag);
+  if (last && from >= last.from && (last.at < 0 || from <= last.at)) return last.at < 0 ? undefined : last;
+  const close = new RegExp(`</${tag}\\s*>`, 'gi');
+  close.lastIndex = from;
+  const m = close.exec(text);
+  const found = m ? { from, at: m.index, end: close.lastIndex } : { from, at: -1, end: -1 };
+  closes.set(tag, found);
+  return m ? found : undefined;
+}
+
 /** The block whose opening tag is at `pos`, and where it ends; undefined when there is none. */
-function blockAt(text: string, pos: number): { op: TaskOp; end: number } | undefined {
+function blockAt(text: string, pos: number, closes: Closes): { op: TaskOp; end: number } | undefined {
   OPEN.lastIndex = pos;
   const open = OPEN.exec(text);
   if (!open) return undefined;
@@ -109,13 +141,13 @@ function blockAt(text: string, pos: number): { op: TaskOp; end: number } | undef
   };
   // Only a card's change can close itself (`<task-card id="c_…" status="done"/>`).
   if (selfClosed) return tag === 'task-card' && attr(attrs, 'id') ? { op: card(''), end: afterOpen } : undefined;
-  const close = new RegExp(`</${tag}\\s*>`, 'gi');
-  close.lastIndex = afterOpen;
-  const m = close.exec(text);
+  const m = closeOf(text, tag, afterOpen, closes);
   if (!m) return undefined;
-  const body = text.slice(afterOpen, m.index);
-  // An unfinished block before another one, or one that runs across code: not the task's.
-  if (/<task-(?:message|card|purpose|share)\b/i.test(body) || FENCE_LINE.test(body)) return undefined;
+  const body = text.slice(afterOpen, m.at);
+  // An unfinished block before another one (found first, without reading the body whole), or one that runs across
+  // code: not the task's. A task tag it only mentions, in a code span, is its text.
+  if (LINE_TASK_TAG.test(body) || FENCE_LINE.test(body)) return undefined;
+  if (TASK_TAG.test(body) && TASK_TAG.test(withoutCode(body))) return undefined;
   const value = body.trim();
   const op: TaskOp =
     tag === 'task-message'
@@ -125,20 +157,20 @@ function blockAt(text: string, pos: number): { op: TaskOp; end: number } | undef
         : tag === 'task-share'
           ? { kind: 'share', text: value }
           : { kind: 'purpose', text: value };
-  return { op, end: close.lastIndex };
+  return { op, end: m.end };
 }
 
 /**
  * The blocks that start the line at `pos` (after at most three spaces) and end a line, one after
  * another, and where that line's break is; undefined when the line is not blocks alone.
  */
-function blocksAt(text: string, pos: number): { ops: TaskOp[]; end: number } | undefined {
+function blocksAt(text: string, pos: number, closes: Closes): { ops: TaskOp[]; end: number } | undefined {
   const indent = /^[ \t]*/.exec(text.slice(pos, pos + 8))![0];
   if (indent.replace(/\t/g, '    ').length > 3) return undefined;
   const ops: TaskOp[] = [];
   let p = pos + indent.length;
   for (;;) {
-    const block = blockAt(text, p);
+    const block = blockAt(text, p, closes);
     if (!block) return undefined;
     ops.push(block.op);
     p = block.end;
@@ -147,14 +179,23 @@ function blocksAt(text: string, pos: number): { ops: TaskOp[]; end: number } | u
   }
 }
 
-/** Where the fence opened by `mark` on the line ending at `end` closes: after its closing line, or the end of `text`. */
-function fenceEnd(text: string, end: number, mark: string): number {
+/**
+ * Where the fence opened by `mark` on the line ending at `end` closes: after its closing line (indented at most `most`), or
+ * the end of `text`.
+ */
+function fenceEnd(text: string, end: number, mark: string, most: number): number {
   let pos = end < text.length ? end + 1 : text.length;
   while (pos < text.length) {
     const e = lineEnd(text, pos);
     const line = text.slice(pos, e);
     const m = FENCE.exec(line);
-    if (m && m[1]![0] === mark[0] && m[1]!.length >= mark.length && !line.trim().slice(m[1]!.length).trim()) {
+    if (
+      m &&
+      indentOf(line).width <= most &&
+      m[1]![0] === mark[0] &&
+      m[1]!.length >= mark.length &&
+      !line.trim().slice(m[1]!.length).trim()
+    ) {
       return e < text.length ? e + 1 : text.length;
     }
     pos = e < text.length ? e + 1 : text.length;
@@ -162,23 +203,59 @@ function fenceEnd(text: string, end: number, mark: string): number {
   return text.length;
 }
 
-/** A line of indented code: four spaces (or a tab) in, after a blank line or another such line. */
-const indentedCode = (line: string) => /^(?: {4}|\t)/.test(line);
+/** How far a line is indented, a tab as four spaces, and what indents it. */
+function indentOf(line: string): { width: number; lead: string } {
+  const lead = /^[ \t]*/.exec(line)![0];
+  let width = 0;
+  for (const c of lead) width = c === '\t' ? width + 4 - (width % 4) : width + 1;
+  return { width, lead };
+}
+
+/** A list item's marker and the spaces after it (its content's column, from where the marker starts). */
+const LIST_ITEM = /^(?:[-*+]|\d{1,9}[.)])(?: {1,4}|\t|$)/;
+/** A line that starts a block of its own (a heading, a quote, a list item): a paragraph before it ends there. */
+const STARTS_BLOCK = /^[ \t]{0,3}(?:#{1,6}(?:[ \t]|$)|>|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
+
+/** `text` blanked with spaces, its line breaks kept. */
+const blanked = (text: string) => text.replace(/[^\n]/g, ' ');
 
 /**
- * A line with its inline code spans blanked out: a run of backticks up to the next run as long (CommonMark's code span); a
- * run that none closes is a backtick as any other. Linear: each run's next one as long is found from where the last
- * search for that length stopped.
+ * A text with its code spans and HTML comments blanked out, as Markdown reads them in a paragraph: a run of backticks up
+ * to the next run as long (over lines too), a run that none closes being a backtick as any other; `<!--` up to `-->`;
+ * whichever starts first. Linear: each run's next one as long is found from where the last search for that length
+ * stopped, and the text is searched for a comment's ends once.
  */
-function withoutCodeSpans(line: string): string {
-  if (!line.includes('`')) return line;
-  const runs = [...line.matchAll(/`+/g)].map((m) => ({ at: m.index, n: m[0].length }));
+function withoutCode(text: string): string {
+  if (!text.includes('`') && !text.includes('<!--')) return text;
+  const runs = [...text.matchAll(/`+/g)].map((m) => ({ at: m.index, n: m[0].length }));
   const byLength = new Map<number, number[]>();
-  runs.forEach((r, i) => byLength.set(r.n, [...(byLength.get(r.n) ?? []), i]));
+  runs.forEach((r, i) => {
+    const same = byLength.get(r.n);
+    if (same) same.push(i);
+    else byLength.set(r.n, [i]);
+  });
   const searched = new Map<number, number>();
+  let comment = text.indexOf('<!--');
   let out = '';
   let pos = 0;
-  for (let i = 0; i < runs.length;) {
+  let i = 0;
+  for (;;) {
+    while (i < runs.length && runs[i]!.at < pos) i++;
+    if (comment >= 0 && comment < pos) comment = text.indexOf('<!--', pos);
+    const runAt = i < runs.length ? runs[i]!.at : Infinity;
+    const commentAt = comment >= 0 ? comment : Infinity;
+    if (runAt === Infinity && commentAt === Infinity) break;
+    if (commentAt < runAt) {
+      const end = text.indexOf('-->', commentAt + 4);
+      // None closes it: no comment from here on (none after it closes either).
+      if (end < 0) {
+        comment = -1;
+        continue;
+      }
+      out += text.slice(pos, commentAt) + blanked(text.slice(commentAt, end + 3));
+      pos = end + 3;
+      continue;
+    }
     const open = runs[i]!;
     const same = byLength.get(open.n)!;
     let k = searched.get(open.n) ?? 0;
@@ -189,20 +266,29 @@ function withoutCodeSpans(line: string): string {
       continue;
     }
     const close = runs[same[k]!]!;
-    out += line.slice(pos, open.at) + ' '.repeat(close.at + close.n - open.at);
+    out += text.slice(pos, open.at) + blanked(text.slice(open.at, close.at + close.n));
     pos = close.at + close.n;
     i = same[k]! + 1;
   }
-  return out + line.slice(pos);
+  return out + text.slice(pos);
 }
 
-/** The strays a line not taken as blocks holds (see `TaskOp`): each opening task tag in it, outside its code spans. */
-function straysOf(line: string): TaskOp[] {
-  if (!/<task-/i.test(line)) return [];
-  return [...withoutCodeSpans(line).matchAll(STRAY_TAG)].map((m) => {
+/** The strays a paragraph not taken as blocks holds (see `TaskOp`): each opening task tag in it, outside its code. */
+function straysOf(paragraph: string): TaskOp[] {
+  if (!/<task-/i.test(paragraph)) return [];
+  const text = withoutCode(paragraph);
+  return [...text.matchAll(STRAY_TAG)].map((m) => {
     const block = m[1]!.toLowerCase().slice('task-'.length) as TaskBlockKind;
-    const to = block === 'message' ? attr(m[2] ?? '', 'to') : undefined;
-    return { kind: 'stray', block, ...(to ? { to } : {}) };
+    const attrs = m[2] ?? '';
+    // Not closed on its line: what follows is not read, its address neither.
+    const closed = text[m.index + m[0].length] === '>';
+    const to = block === 'message' ? attr(attrs, 'to') : undefined;
+    const why: TaskStrayWhy | undefined = !closed
+      ? 'open'
+      : block === 'card' && /\/\s*$/.test(attrs) && !attr(attrs, 'id')
+        ? 'no-id'
+        : undefined;
+    return { kind: 'stray', block, ...(to ? { to } : {}), ...(why ? { why } : {}) };
   });
 }
 
@@ -230,42 +316,70 @@ export function isUndone(a: TaskPartAction): a is TaskUndone {
 /**
  * The task blocks of a reply, in order, and its text without them. Only lines of blocks alone are taken, outside code
  * (see the top of this file). Every one is taken out of the text: those past `TASK_LIMITS.blocksPerReply` too, which
- * the server does not apply and says so (`applyTaskOps()`). An opening task tag outside a fence or a code span that is
- * not taken stays in the text, and is among the ops as a stray, in its place: indented lines are no code for this, as a
- * list's go on indented.
+ * the server does not apply and says so (`applyTaskOps()`). An opening task tag outside code that is not taken stays in
+ * the text, and is among the ops as a stray, in its place. Code as Markdown reads it: a fence, an HTML comment from a
+ * line it starts, a line indented four spaces past its list item's content (or the margin) after a blank line or more
+ * such code, and a paragraph's code spans and comments, over its lines.
  */
 export function splitTask(text: string): { text: string; ops: TaskOp[] } {
-  if (!/<task-(?:message|card|purpose|share)\b/i.test(text)) return { text, ops: [] };
+  if (!/<task-(?:message|card|purpose|share)/i.test(text)) return { text, ops: [] };
   const src = text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
   const ops: TaskOp[] = [];
+  const closes: Closes = new Map();
   let out = '';
   let pos = 0;
   let inCode = false;
   let prevBlank = true;
+  // The content columns of the list items the lines are in, innermost last.
+  const lists: number[] = [];
+  // The paragraph so far (lines not taken, outside code), read for strays once it ends.
+  let paragraph = '';
+  const endParagraph = () => {
+    if (paragraph) ops.push(...straysOf(paragraph));
+    paragraph = '';
+  };
+  // A region kept as text whole, ending a paragraph: a fence, an HTML comment.
+  const keep = (after: number) => {
+    endParagraph();
+    out += src.slice(pos, after);
+    pos = after;
+    inCode = false;
+    prevBlank = false;
+  };
   while (pos < src.length) {
     const end = lineEnd(src, pos);
     const next = end < src.length ? end + 1 : src.length;
     const line = src.slice(pos, end);
-    const fence = FENCE.exec(line);
+    const blank = !line.trim();
+    const { width, lead } = indentOf(line);
+    const item = blank ? null : LIST_ITEM.exec(line.slice(lead.length));
+    // A list item ends at a line less indented than its content after a blank line, or at another item less indented.
+    if (!blank && (prevBlank || item)) while (lists.length && width < lists.at(-1)!) lists.pop();
+    const margin = (lists.at(-1) ?? 0) + 3;
+    const code: boolean = !blank && (prevBlank || inCode) && width > margin;
+    const fence = width <= margin ? FENCE.exec(line) : null;
     if (fence) {
-      const after = fenceEnd(src, end, fence[1]!);
-      out += src.slice(pos, after);
-      pos = after;
-      inCode = false;
-      prevBlank = false;
+      keep(fenceEnd(src, end, fence[1]!, margin));
       continue;
     }
-    const blank = !line.trim();
-    if (!blank && indentedCode(line) && (prevBlank || inCode)) inCode = true;
-    else if (!blank) inCode = false;
-    const run = !inCode && !blank ? blocksAt(src, pos) : undefined;
+    // An HTML comment from a line it starts: to the end of the line its `-->` is on (the reply's end when none).
+    if (width <= margin && line.startsWith('<!--', lead.length)) {
+      const close = src.indexOf('-->', pos + lead.length + 4);
+      keep(close < 0 ? src.length : Math.min(src.length, lineEnd(src, close + 3) + 1));
+      continue;
+    }
+    if (!blank) inCode = code;
+    if (!code && item) lists.push(width + item[0].length);
+    const run = !code && !blank ? blocksAt(src, pos, closes) : undefined;
     if (!run) {
-      if (!blank) ops.push(...straysOf(line));
+      if (blank || code || STARTS_BLOCK.test(line)) endParagraph();
+      if (!blank && !code) paragraph += `${line}\n`;
       out += src.slice(pos, next);
       pos = next;
       prevBlank = blank;
       continue;
     }
+    endParagraph();
     ops.push(...run.ops);
     pos = run.end < src.length ? run.end + 1 : src.length;
     // A block on lines of its own was taken out: the blank line after it goes too when one is before it.
@@ -275,6 +389,7 @@ export function splitTask(text: string): { text: string; ops: TaskOp[] } {
     }
     prevBlank = true;
   }
+  endParagraph();
   // Strays alone: the text as it was.
   if (ops.every((op) => op.kind === 'stray')) return { text, ops };
   return { text: out.trimEnd(), ops };
@@ -288,7 +403,7 @@ export function withoutTaskBlocks(text: string): string {
   if (!/<(?:t|$)/i.test(text)) return text;
   let rest = splitTask(text).text;
   let last = -1;
-  for (const m of rest.matchAll(/(?:^|\n) {0,3}<task-(?:message|card|purpose|share)\b/gi)) last = m.index;
+  for (const m of rest.matchAll(/(?:^|\n) {0,3}<task-(?:message|card|purpose|share)(?=[\s/>]|$)/gi)) last = m.index;
   if (last >= 0) {
     const tail = rest.slice(last);
     const closed = /<\/task-(?:message|card|purpose|share)\s*>|\/>/i.test(tail);

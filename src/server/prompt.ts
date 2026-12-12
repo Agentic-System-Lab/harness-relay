@@ -532,6 +532,10 @@ export function undoneLine(a: TaskUndone, whose: 'Your' | 'The' = 'Your'): strin
       if (a.status === 'skipped')
         return `- ${subject} shared nothing: this chat does not work in the project's folder (or the project has none).${unseen}`;
       switch (a.reason) {
+        case 'too-long':
+          return `- ${subject} was refused: its summary was ${a.chars ?? a.text.length} characters, more than the ${TASK_LIMITS.messageChars} a project message holds (the other tasks get it as one), so nothing was shared; Harness Relay shares none with its summary cut.${unseen}`;
+        case 'failed':
+          return `- ${subject} shared nothing: Harness Relay could not share it${a.detail ? ` (${a.detail})` : ''}.${unseen}`;
         case 'secret':
           return `- ${subject} was refused: the change looks like it holds a secret (a .env or key file, a key or a secret value in a line), so nothing was shared.${unseen}`;
         case 'busy':
@@ -542,9 +546,15 @@ export function undoneLine(a: TaskUndone, whose: 'Your' | 'The' = 'Your'): strin
     }
     default: {
       const named = a.block === 'card' && a.text ? ` ${JSON.stringify(a.text)}` : '';
-      const subject = `${whose} <task-${a.block}> block${a.block === 'message' ? ` ${messageTo(a)}` : named}`;
+      // A tag not closed on its line: its address unread, so none said.
+      const to = a.block === 'message' && !(a.why === 'open' && a.to === undefined && !a.toUser) ? ` ${messageTo(a)}` : '';
+      const subject = `${whose} <task-${a.block}> block${a.block === 'message' ? to : named}`;
       switch (a.reason) {
         case 'malformed':
+          if (a.why === 'no-id')
+            return `- ${subject} was not taken as a block: a <task-card/> that closes itself changes a card, named by its id (id="c_…", as the briefing lists them); a new card has its title between <task-card> and </task-card>.`;
+          if (a.why === 'open')
+            return `- ${subject} was not taken as a block: its opening tag was not closed on its line. A block is ${BLOCK_SHAPE}.`;
           return `- ${subject} was not taken as a block: a block is ${BLOCK_SHAPE}.`;
         case 'too-many':
           return `- ${subject} came after the ${TASK_LIMITS.blocksPerReply} project blocks one answer may hold (its <task-share> blocks aside), so it was not applied.`;
@@ -561,7 +571,7 @@ export function undoneLine(a: TaskUndone, whose: 'Your' | 'The' = 'Your'): strin
  * several messages.
  */
 function howToWrite(shares: boolean): string {
-  return `each ${BLOCK_SHAPE}; a message to a task of the project by its title, to="all" or to="user", at most ${TASK_LIMITS.messageChars} characters each, a card's title at most ${TASK_LIMITS.cardTitleChars} and its notes ${TASK_LIMITS.cardNotesChars}, a purpose ${TASK_LIMITS.purposeChars}, and at most ${TASK_LIMITS.blocksPerReply} project blocks besides <task-share> in one answer. Keep in a message what its reader needs to act, ${
+  return `each ${BLOCK_SHAPE}; a message to a task of the project by its title, to="all" or to="user", at most ${TASK_LIMITS.messageChars} characters each (a <task-share>'s summary too), a card's title at most ${TASK_LIMITS.cardTitleChars} and its notes ${TASK_LIMITS.cardNotesChars}, a purpose ${TASK_LIMITS.purposeChars}, and at most ${TASK_LIMITS.blocksPerReply} project blocks besides <task-share> in one answer. Keep in a message what its reader needs to act, ${
     shares
       ? "and put a longer result, or code, in a file shared with the project's folder (a <task-share> block), saying in the message where it is."
       : 'and send a longer result in several messages, each whole on its own: this chat shares no files with the project, so never point the other tasks to a file of its own.'
@@ -1057,7 +1067,7 @@ Board:
 ${cards.length ? cards.join('\n') : '- no cards yet'}
 To work with the task, write blocks on lines of their own in your reply, never in code:
 - <task-message to="user">…</task-message> asks the user to take an action or make a decision. It stays pending on the project board until the user marks it handled. Only the user receives it. Address a thread named User by its thread id.
-- <task-message to="Thread title">…</task-message> sends a message to another thread (its title or id; to="all": every other thread). Sent to a thread by name, it starts that thread's turn once your reply is done, when its team is not at work (${TASK_LIMITS.wakes} times in a row at most before it waits for the user); to="all", it waits for each thread's next turn. Either way it is read after your turn, so don't wait for an answer in this turn. Send it by name when that thread should act now (what it waits for from you is done and shared, or you need its answer); to="all" for what every thread should know but none need act on. Make it self-contained: what you need from them, or what you found, decided or changed and where. A message holds at most ${TASK_LIMITS.messageChars} characters, a card's title ${TASK_LIMITS.cardTitleChars} and its notes ${TASK_LIMITS.cardNotesChars}, a purpose ${TASK_LIMITS.purposeChars}, and a reply at most ${TASK_LIMITS.blocksPerReply} project blocks besides <task-share>; each block is on lines of its own (not in a list, a quote or a sentence), closed, with nothing after its closing tag and no code fence or other task tag inside it, and a task tag you only mention goes in backticks. Harness Relay sends or applies no block past these, never one cut, and asks you to write it again. ${
+- <task-message to="Thread title">…</task-message> sends a message to another thread (its title or id; to="all": every other thread). Sent to a thread by name, it starts that thread's turn once your reply is done, when its team is not at work (${TASK_LIMITS.wakes} times in a row at most before it waits for the user); to="all", it waits for each thread's next turn. Either way it is read after your turn, so don't wait for an answer in this turn. Send it by name when that thread should act now (what it waits for from you is done and shared, or you need its answer); to="all" for what every thread should know but none need act on. Make it self-contained: what you need from them, or what you found, decided or changed and where. A message (and a <task-share>'s summary, which goes as one) holds at most ${TASK_LIMITS.messageChars} characters, a card's title ${TASK_LIMITS.cardTitleChars} and its notes ${TASK_LIMITS.cardNotesChars}, a purpose ${TASK_LIMITS.purposeChars}, and a reply at most ${TASK_LIMITS.blocksPerReply} project blocks besides <task-share>; each block is on lines of its own (not in a list, a quote or a sentence), closed, with nothing after its closing tag and no code fence or other task tag inside it, and a task tag you only mention goes in backticks. Harness Relay sends or applies no block past these, never one cut, and asks you to write it again (or, when it cannot ask, tells you at your next turn). ${
     o.folders?.inIt && !o.folders.readOnly
       ? "Put a longer result, or code, in a file shared with the project's folder and say in the message where it is."
       : 'Send a longer result in several messages, each whole on its own: this chat shares no files with the project, so never point the other tasks to a file of its own.'
@@ -1419,6 +1429,19 @@ export function buildTurnPrompt(
   const notes = told.length ? `\n\n${told.map((n) => `Note from Harness Relay: ${n}`).join('\n')}` : '';
   const skill = turn.skill ? `\n\n${turn.skill}` : '';
   return `${header}${chat}${recalledSection(recalled)}${handoffsTurnSection(turn.handoffs)}${scheduleTurnSection(turn.schedule)}${jobsTurnSection(turn.jobs)}${taskTurnSection(turn.task)}${turn.taskMessages ?? ''}${notes}${skill}\n\n${cue}`;
+}
+
+/**
+ * How many project blocks the agents' latest replies did not send or apply, which their writers are still to be told of
+ * at their next turn (the `undone` of those replies' notes): what a task waiting for the user's review did not pass on,
+ * which its review note says.
+ */
+export function untoldBlocks(conv: Conversation): number {
+  const latest = new Map<string, ChatMessage>();
+  for (const m of topicMessages(conv)) if (m.author.kind === 'agent') latest.set(m.author.agentId, m);
+  let n = 0;
+  for (const m of latest.values()) for (const p of m.parts) if (p.type === 'notice') n += p.undone ?? 0;
+  return n;
 }
 
 /**

@@ -234,6 +234,7 @@ import {
   handoffsNow,
   replyRepairPrompt,
   undoneNote,
+  untoldBlocks,
   scheduleNow,
   notesForAgent,
   outboxNotes,
@@ -1397,6 +1398,9 @@ function taskActionCount(msg: ChatMessage): number {
  * Drives a conversation: decides which agent speaks next, builds each agent's prompt from the
  * messages it hasn't seen yet, runs the CLI, and streams the result to connected browsers.
  */
+/** The most files a share's project message names: the others' count follows (all are in the project's folder). */
+const SHARED_FILES_LISTED = 50;
+
 export class Orchestrator {
   private runs = new Map<string, Run>();
   /**
@@ -3210,20 +3214,25 @@ export class Orchestrator {
     const none = { shares: [], undone: [] };
     if (!this.store.taskGroupOf(conv.id)) return none;
     const ops: TaskOp[] = [];
-    for (let i = msg.parts.length - 1; i >= from; i--) {
+    const splits: { part: Extract<MessagePart, { type: 'text' }>; text: string }[] = [];
+    for (let i = from; i < msg.parts.length; i++) {
       const part = msg.parts[i]!;
       if (part.type !== 'text') continue;
       const split = splitTask(part.text);
       if (!split.ops.length) continue;
-      ops.unshift(...split.ops);
-      if (split.text) part.text = split.text;
-      else msg.parts.splice(i, 1);
+      ops.push(...split.ops);
+      splits.push({ part, text: split.text });
     }
     if (!ops.length) return none;
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
     const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
     const known = await this.threadSecrets(conv, agent);
     const done = applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished);
+    // Out of the text once applied: should that throw, they are still there, for the turn's failure to find and tell.
+    for (const { part, text } of splits) {
+      if (text) part.text = text;
+      else msg.parts.splice(msg.parts.indexOf(part), 1);
+    }
     if (done?.actions.length) {
       this.addTaskActions(msg, done.groupId, done.name, done.actions);
       if (
@@ -3236,11 +3245,24 @@ export class Orchestrator {
     return { shares, undone: undoneOf(done?.actions ?? []) };
   }
 
+  /**
+   * The note of a reply's project blocks still not done (`untold`): to the user, and once to its writer at its next turn
+   * (`forAgent`); counted (`undone`) for the note a task's review waits with (`untoldBlocks()`).
+   */
+  private undoneNotice(conv: Conversation, agent: AgentConfig, untold: readonly TaskUndone[]): MessagePart {
+    return {
+      type: 'notice',
+      text: t().taskUndone(agent.name, untold.length),
+      forAgent: undoneNote(untold, { shares: sharesWithProject(this.store, conv) }),
+      undone: untold.length,
+    };
+  }
+
   /** Adds what a reply's task blocks did to its project card (made when it has none). */
   private addTaskActions(msg: ChatMessage, groupId: string, name: string, actions: TaskPartAction[]): void {
     const earlier = msg.parts.find((p) => p.type === 'task');
     if (earlier && earlier.type === 'task' && earlier.groupId === groupId) earlier.actions.push(...actions);
-    else msg.parts.push({ type: 'task', groupId, name, actions });
+    else msg.parts.push({ type: 'task', groupId, name, actions, lang: currentLang() });
   }
 
   /**
@@ -3261,7 +3283,7 @@ export class Orchestrator {
       action = await this.shareWork(conv.id, shares.join('\n'), agent);
     } catch (err) {
       console.warn('[orchestrator] could not share a chat with its project:', (err as Error).message);
-      action = { kind: 'share', text: shares.join('\n'), status: 'refused', reason: 'conflict', detail: (err as Error).message };
+      action = { kind: 'share', text: shares.join('\n'), status: 'refused', reason: 'failed', detail: (err as Error).message };
     }
     this.addTaskActions(msg, group.id, group.name, [action]);
     return action;
@@ -4651,7 +4673,7 @@ export class Orchestrator {
     const root = conv ? projectFolderOf(this.store, conv) : undefined;
     const said = async () => {
       const known = conv ? await this.threadSecrets(conv, by) : [];
-      const blanked = redactValues(redactKeyFormats(summary.trim()).text, known).text.slice(0, TASK_LIMITS.messageChars);
+      const blanked = redactValues(redactKeyFormats(summary.trim()).text, known).text;
       const result = (r: Omit<Extract<TaskPartAction, { kind: 'share' }>, 'kind' | 'text'>) => ({
         kind: 'share' as const,
         text: blanked,
@@ -4660,6 +4682,10 @@ export class Orchestrator {
       return { known, blanked, result };
     };
     if (!conv || !group || !root) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
+    // Whole: its summary goes to the other tasks as a project message, so one longer, as written, than a message holds
+    // shares nothing rather than go cut.
+    const written = summary.trim().length;
+    if (written > TASK_LIMITS.messageChars) return (await said()).result({ status: 'refused', reason: 'too-long', chars: written });
     if (this.deletingProjects.has(group.id)) throw new HttpError(409, t().projectBeingDeleted);
     // Counted before anything is awaited: from the call on, the project is not removed nor the chat moved under it.
     const share = { groupId: group.id, convId };
@@ -4729,7 +4755,12 @@ export class Orchestrator {
       group.id,
       {
         ...(by ? { from: { threadId: convId, title: conv.title, name: by.name } } : {}),
-        text: `${t().projectShared(files.length)}${blanked ? `: ${blanked}` : ''}\n${files.join(', ')}`.slice(0, TASK_LIMITS.messageChars),
+        // Its summary whole, and the files it changed (the first of many, and how many more: all are in the folder).
+        text: `${t().projectShared(files.length)}${blanked ? `: ${blanked}` : ''}\n${
+          files.length > SHARED_FILES_LISTED
+            ? `${files.slice(0, SHARED_FILES_LISTED).join(', ')}${t().projectSharedMore(files.length - SHARED_FILES_LISTED)}`
+            : files.join(', ')
+        }`,
       },
       Date.now(),
     );
@@ -8537,7 +8568,8 @@ export class Orchestrator {
       const waiting = this.store
         .taskThreads(group.id)
         .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length;
-      this.handBack(conv, 'task-review', t().taskReview.note(held, waiting));
+      // What its replies did not pass on, which approving goes on without: said too, before the user approves.
+      this.handBack(conv, 'task-review', t().taskReview.note(held, waiting, untoldBlocks(conv)));
       // While Relay stops, a note only (the review is asked for all the same); nothing starts (`releaseOpenings()`
       // refuses then, and the next start sends what waited).
     } else if (step === 'release') this.releaseOpenings(group.id);
@@ -9848,7 +9880,14 @@ export class Orchestrator {
    */
   wakePending(): void {
     if (this.closing) return;
-    for (const id of this.store.pendingTaskWakeThreads()) this.wakeThread(id);
+    for (const { id, from } of this.store.pendingTaskWakeThreads()) {
+      // In the language of the reply that sent the newest (its project card says it), as when it woke it itself.
+      const written = from ? this.store.get(from)?.messages.findLast((m) => m.parts.some((p) => p.type === 'task')) : undefined;
+      const card = written?.parts.find((p) => p.type === 'task');
+      const lang = card?.type === 'task' ? card.lang : undefined;
+      if (lang) withLang(lang, () => this.wakeThread(id));
+      else this.wakeThread(id);
+    }
   }
 
   /** Carries one run on after a restart, in the language it was asked in (`resumeInterrupted()`). */
@@ -11124,8 +11163,9 @@ export class Orchestrator {
         cardGaps: false,
         undone: first.length > 0,
       });
-      if (wakesBefore(asksBlocks)) this.wakeRecipients(conv, msg);
+      // Owed until it starts, never twice: a wake that throws is not tried again.
       owed.wake = !wakesBefore(asksBlocks);
+      if (wakesBefore(asksBlocks)) this.wakeRecipients(conv, msg);
       // Secrets asked for and fixed commands proposed wait for the user, as a question does.
       const handedOff = this.takeHandoffs(conv, msg, agent, { automation: Boolean(run.unattended) });
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.
@@ -11242,10 +11282,11 @@ export class Orchestrator {
       // to the user, and to their writer at its next turn (`forAgent`). Settled: nothing more is owed.
       const wake = wakesAfter(asksBlocks, askedAgain, repaired);
       const untold = stillUndone(askedAgain, repaired, first, undoneAgain);
-      owed = { wake: false, undone: [], from: msg.parts.length };
+      // The wake at most once (owed no more before it starts), what is untold until said.
+      owed = { wake: false, undone: untold, from: msg.parts.length };
       if (wake) this.wakeRecipients(conv, msg);
-      if (untold.length)
-        msg.parts.push({ type: 'notice', text: t().taskUndone(agent.name, untold.length), forAgent: undoneNote(untold, { shares }) });
+      if (untold.length) msg.parts.push(this.undoneNotice(conv, agent, untold));
+      owed = { wake: false, undone: [], from: msg.parts.length };
       if (this.fillGaps(conv, msg, agent, gaps)) asks = true;
       if (asks) msg.asked = true;
       const text = textOf(msg);
@@ -11300,18 +11341,22 @@ export class Orchestrator {
       // chats their messages name woken, and those not done told too.
       const left = owed;
       owed = undefined;
+      let untold = [...(left?.undone ?? [])];
       try {
         if (left?.wake) this.wakeRecipients(conv, msg);
+      } catch (wakeErr) {
+        console.warn('[orchestrator] could not wake the chats a reply messaged:', (wakeErr as Error).message);
+      }
+      try {
         const taken = await this.takeTask(conv, msg, agent, false, left?.from ?? 0);
-        const untold = [...(left?.undone ?? []), ...stillUndone(false, false, taken.undone, [])];
-        if (untold.length)
-          msg.parts.push({
-            type: 'notice',
-            text: t().taskUndone(agent.name, untold.length),
-            forAgent: undoneNote(untold, { shares: sharesWithProject(this.store, conv) }),
-          });
+        untold = [...untold, ...stillUndone(false, false, taken.undone, [])];
       } catch (taskErr) {
         console.warn('[orchestrator] could not take task blocks:', (taskErr as Error).message);
+      }
+      try {
+        if (untold.length) msg.parts.push(this.undoneNotice(conv, agent, untold));
+      } catch (noteErr) {
+        console.warn('[orchestrator] could not say which project blocks were not done:', (noteErr as Error).message);
       }
       // Hand-off and steps blocks are acted on only in a reply that finished: one that failed or was
       // stopped asks nothing, and they are taken out of it, never shown (nor given to teammates) as text.

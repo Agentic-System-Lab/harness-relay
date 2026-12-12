@@ -492,7 +492,9 @@ describe('a project message Harness Relay did not send', () => {
     );
     expect(again!.prompt).not.toContain(SUMMARY);
     // Told the limit before it wrote.
-    expect(asked!.prompt).toContain(`A message holds at most ${TASK_LIMITS.messageChars} characters`);
+    expect(asked!.prompt).toContain(
+      `A message (and a <task-share>'s summary, which goes as one) holds at most ${TASK_LIMITS.messageChars} characters`,
+    );
 
     const [reply] = agentMessages(store.get(hooks.id)!);
     expect(agentMessages(store.get(hooks.id)!)).toHaveLength(1);
@@ -548,10 +550,19 @@ describe('a project message Harness Relay did not send', () => {
       /^Harness Relay did not send or apply a project block of your last reply\. Your message to "Compare" was 8893 characters/,
     );
     expect(store.heldTaskMessages('g', hooks.id)).toBe(0);
+    // Waiting for the user's review, which says so before they approve: approving goes on without it.
+    const review = () => textOf(store.get(hooks.id)!.messages.findLast((m) => m.author.kind === 'system')!);
+    await vi.waitFor(() => expect(handedBack(store.get(hooks.id)!.messages)).toBe(true));
+    expect(review()).toBe(
+      'This task is done and waits for your review. Something it wrote for the project was not sent or applied (its reply\'s project card says why): approving goes on without it. If the result looks right, press "Approve and continue", and the project goes on. To have it written again or change something, say so here.',
+    );
 
     // Told once, at its next turn.
-    await orchestrator.send(hooks.id, 'and?');
+    await withLang('en', () => orchestrator.send(hooks.id, 'and?'));
     await finish(hooks.id);
+    // That turn's review: nothing untold any more.
+    await vi.waitFor(() => expect(handedBack(store.get(hooks.id)!.messages)).toBe(true));
+    expect(review()).not.toContain('not sent or applied');
     await orchestrator.send(hooks.id, 'and then?');
     await finish(hooks.id);
     const turns = alice().filter((c) => !c.prompt.startsWith(REPAIR));
@@ -784,25 +795,60 @@ describe('a project message Harness Relay did not send', () => {
     expect(alice()[2]!.prompt).toContain('Part B.');
   });
 
-  it('wakes at startup a chat a project message by name waits for, which Harness Relay stopping kept from waking', async () => {
+  it('keeps a reply’s blocks in its text until they are applied: one that fails on the way is said not applied and told', async () => {
     const { hooks, compare } = reviewed({ review: false });
-    store.addTaskMessage(
-      'g',
-      {
-        from: { threadId: hooks.id, title: 'Hooks', name: 'Alice' },
-        to: { threadId: compare.id, title: 'Compare' },
-        text: 'Ready: summary.',
-      },
-      Date.now(),
+    summarizes(undefined, 'Done.\n\n<task-message to="Compare">Ready.</task-message>');
+    // Reading the chat's secrets fails as its blocks are taken.
+    vi.spyOn(orchestrator as unknown as { threadSecrets: () => Promise<string[]> }, 'threadSecrets').mockRejectedValueOnce(
+      new Error('boom'),
     );
-    await withLang('en', () => orchestrator.resumeInterrupted());
-    await vi.waitFor(() => expect(alice()).toHaveLength(1));
-    await finish(compare.id);
-    expect(alice()[0]!.prompt).toContain('Ready: summary.');
-    // Taken: a second start wakes nothing.
-    await withLang('en', () => orchestrator.resumeInterrupted());
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks'));
+    await finish(hooks.id);
+    const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
+    expect(reply.status).toBe('error');
+    expect(textOf(reply)).toBe('Done.');
+    expect(taskPart(reply).actions).toEqual([{ kind: 'unapplied', block: 'message', reason: 'unfinished', to: 'Compare', text: 'Ready.' }]);
+    expect(notices(reply).map((n) => [n.text, n.undone])).toEqual([[TOLD, 1]]);
+    expect(store.taskMessages('g', 'all')).toEqual([]);
     await finish(compare.id);
     expect(alice()).toHaveLength(1);
+  });
+
+  it('tells what was not done when waking the chats fails as the turn ends, and wakes none twice', async () => {
+    const { hooks } = reviewed({ review: false });
+    summarizes(`<task-message to="Compare">${SUMMARY}!</task-message>`);
+    const wakes = vi.spyOn(orchestrator as unknown as { wakeRecipients: () => void }, 'wakeRecipients').mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks, then tell Compare'));
+    await finish(hooks.id);
+    const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
+    expect(reply.status).toBe('error');
+    expect(wakes).toHaveBeenCalledTimes(1);
+    expect(notices(reply).map((n) => n.text)).toEqual([ASKED, TOLD]);
+  });
+
+  it('wakes at startup a chat a project message by name waits for, which Harness Relay stopping kept from waking', async () => {
+    const { hooks, compare } = reviewed({ review: false });
+    summarizes(undefined, 'Done.\n\n<task-message to="Compare">Ready: summary.</task-message>');
+    // Harness Relay stops before the chat is woken.
+    const wake = vi.spyOn(orchestrator, 'wakeThread').mockReturnValue(false);
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks'));
+    await finish(hooks.id);
+    wake.mockRestore();
+    expect(alice()).toHaveLength(1);
+    // At startup, in no request's language: in the language of the reply that sent it.
+    await orchestrator.resumeInterrupted();
+    await vi.waitFor(() => expect(alice()).toHaveLength(2));
+    await finish(compare.id);
+    expect(alice()[1]!.prompt).toContain('Ready: summary.');
+    expect(textOf(store.get(compare.id)!.messages.find((m) => m.taskWake)!)).toBe(
+      'The project "Context" has new messages for this chat: read them first, then carry on.',
+    );
+    // Taken: a second start wakes nothing.
+    await orchestrator.resumeInterrupted();
+    await finish(compare.id);
+    expect(alice()).toHaveLength(2);
   });
 
   it("asks again in an automation's run too, nobody watching it", async () => {
@@ -1588,6 +1634,57 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(readFileSync(join(root, 'rules.md'), 'utf8')).toBe('Click a square.\n');
     expect(seen).toBe('Click a square.\n');
     expect(store.get(page.id)!.messages.find((m) => m.author.kind === 'user')!.taskWake).toEqual({ attempt: 1, of: TASK_LIMITS.wakes });
+  });
+
+  it('refuses a share whose summary is longer than a project message holds, sharing nothing rather than it cut, and asks for it again', async () => {
+    const { g, root, rules } = await twoChats();
+    fake.during = (name, cwd) => {
+      if (name === 'Alice') writeFileSync(join(cwd, 'rules.md'), 'Click a square.\n');
+    };
+    const long = 'r'.repeat(TASK_LIMITS.messageChars + 1);
+    fake.reply = (name, prompt) =>
+      name !== 'Alice'
+        ? undefined
+        : prompt.startsWith('Harness Relay checked your reply')
+          ? '<task-share>Wrote the rules.</task-share>'
+          : `Rules written.\n\n<task-share>${long}</task-share>`;
+    await withLang('en', () => orchestrator.send(rules.id, '@Alice write the rules'));
+    await finish(rules.id);
+    const [, asked] = calls.filter((c) => c.name === 'Alice');
+    expect(asked!.prompt).toContain(
+      `- Your <task-share> block was refused: its summary was ${long.length} characters, more than the ${TASK_LIMITS.messageChars} a project message holds (the other tasks get it as one), so nothing was shared`,
+    );
+    const card = agentMessages(store.get(rules.id)!)[0]!.parts.find((p) => p.type === 'task');
+    const actions = card?.type === 'task' ? card.actions : [];
+    expect(actions).toEqual([
+      { kind: 'share', text: long, status: 'refused', reason: 'too-long', chars: long.length },
+      expect.objectContaining({ kind: 'share', text: 'Wrote the rules.', status: 'shared', files: expect.arrayContaining(['rules.md']) }),
+    ]);
+    expect(readFileSync(join(root, 'rules.md'), 'utf8')).toBe('Click a square.\n');
+    // Its summary whole in the message to the other tasks, the files after it.
+    const files = (actions[1] as { files: string[] }).files;
+    expect(store.taskMessages(g).map((m) => m.text)).toEqual([
+      `Shared with the project: ${files.length} files: Wrote the rules.\n${files.join(', ')}`,
+    ]);
+  });
+
+  it('names the first files a share changed and how many more in its project message, never cutting its summary', async () => {
+    const { g, rules } = await twoChats();
+    fake.during = (name, cwd) => {
+      if (name !== 'Alice') return;
+      for (let i = 0; i < 60; i++) writeFileSync(join(cwd, `f${String(i).padStart(2, '0')}.md`), `${i}\n`);
+    };
+    fake.reply = undefined;
+    await orchestrator.send(rules.id, '@Alice write them');
+    await finish(rules.id);
+    const summary = 's'.repeat(TASK_LIMITS.messageChars);
+    const shared = await withLang('en', () => orchestrator.shareWork(rules.id, summary));
+    expect(shared).toMatchObject({ status: 'shared' });
+    const files = shared.files!;
+    expect(files.length).toBeGreaterThanOrEqual(60);
+    expect(store.taskMessages(g).map((m) => m.text)).toEqual([
+      `Shared with the project: ${files.length} files: ${summary}\n${files.slice(0, 50).join(', ')}, and ${files.length - 50} more`,
+    ]);
   });
 
   it('refuses a share holding what looks like a secret, applying nothing, and the user may share it anyway', async () => {
