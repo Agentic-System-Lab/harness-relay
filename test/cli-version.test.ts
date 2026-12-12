@@ -4,14 +4,15 @@ import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { removeTree } from '../src/server/fsRemove';
 import { slow } from './timeouts';
-import { CHECKED_VERSIONS, MIN_VERSIONS, tooOldFor, versionBefore } from '../src/shared/cliVersions';
+import { CHECKED_VERSIONS, CONTEXT_HOOKS_FROM, MIN_VERSIONS, contextHooksFit, tooOldFor, versionBefore } from '../src/shared/cliVersions';
 import { PROVIDER_LABEL, PROVIDERS, isOpenProvider, type Provider } from '../src/shared/types';
+import type { TurnHooks } from '../src/server/hooks';
 
 const root = mkdtempSync(join(tmpdir(), 'relay-cli-version-'));
 process.env.RELAY_DATA_DIR = join(root, 'data');
 afterAll(() => removeTree(root));
 
-const { assertNotTooOld, CliKilledError, CliTooOldError, cliVersion, forgetVersions, parseVersion, tooOld } =
+const { assertNotTooOld, CliKilledError, CliTooOldError, cliVersion, forgetVersions, knownVersion, parseVersion, tooOld } =
   await import('../src/server/cliVersion');
 const { newEnoughOnly } = await import('../src/server/agents/index');
 const { AgentRunError } = await import('../src/server/agents/types');
@@ -282,6 +283,44 @@ posix("a CLI's version, read from its program", () => {
       } finally {
         sessionLog.record = undefined;
       }
+    });
+
+    it("leaves Context workspace's hooks of its own out of a CLI older than they were seen to work with, never the team's", async () => {
+      const seen: (string | undefined)[] = [];
+      let disposed = 0;
+      const hooks = (optional: boolean): TurnHooks =>
+        ({
+          kinds: () => new Set(['command']),
+          budgetSec: () => 30,
+          before: async () => undefined,
+          after: async () => undefined,
+          program: () => undefined,
+          dispose: async () => void disposed++,
+          ...(optional ? { optional } : {}),
+        }) as TurnHooks;
+      const runner = newEnoughOnly('copilot', () => ({
+        provider: 'copilot',
+        run: async (o) => {
+          seen.push(o.hooks ? (o.hooks.optional ? 'optional' : 'team') : undefined);
+          return { sessionId: 's' };
+        },
+      }));
+      const turn = (bin: string, optional: boolean) => runner.run({ ...options(bin), hooks: hooks(optional), onEvent: () => undefined });
+      const old = logging('runner-hooks-old', 'GitHub Copilot CLI 1.0.110.');
+      const checked = logging('runner-hooks-checked', `GitHub Copilot CLI ${CONTEXT_HOOKS_FROM.copilot}.`);
+      expect(knownVersion(old, process.env)).toBeUndefined();
+      await turn(old, true);
+      await turn(checked, true);
+      await turn(old, false);
+      expect(seen).toEqual([undefined, 'optional', 'team']);
+      // Their grant revoked as they are left out.
+      expect(disposed).toBe(1);
+      // Read once for the run's check and kept: the orchestrator sees it without starting the CLI.
+      expect(knownVersion(old, process.env)).toBe('1.0.110');
+      expect(logged(old).filter((s) => s.args[0] === '--version')).toHaveLength(1);
+      expect(contextHooksFit('copilot', '1.0.110')).toBe(false);
+      expect(contextHooksFit('copilot', undefined)).toBe(false);
+      expect(contextHooksFit('claude', undefined)).toBe(true);
     });
 
     it("reads Antigravity's version on a Google sign-in too, and on a Gemini API key", async () => {

@@ -117,11 +117,13 @@ import {
   topicCutoff,
   type FollowUpSource,
 } from '../shared/followUp';
-import { AgentRunError, runners, type AgentEvent, type RunResult } from './agents';
+import { AgentRunError, runners, versionEnv, type AgentEvent, type RunResult } from './agents';
+import { knownVersion } from './cliVersion';
+import { CONTEXT_HOOKS_FROM, contextHooksFit } from '../shared/cliVersions';
 import { appProblems } from './previewTarget';
 import { withSubModelTokens, type SubModelTokens } from './runCode';
 import { emptyStateFolder, removeConversationState } from './agents/open';
-import { stateKeys, type ApprovalRequest, type RunOptions, type SteerTurn } from './agents/types';
+import { optionalHooksRefused, stateKeys, type ApprovalRequest, type RunOptions, type SteerTurn } from './agents/types';
 import {
   GATEWAY_FULL_ACCESS_ONLY,
   GATEWAY_OVER_HTTP,
@@ -5934,6 +5936,17 @@ export class Orchestrator {
     });
   }
 
+  /**
+   * Whether a CLI is recent enough for Context workspace's hooks of its own (`contextHooksFit()`), as far as its version
+   * is known (`knownVersion()`: read by an earlier run's check, never started here). Not read yet, the run's check leaves
+   * them out of a CLI too old for them (`newEnoughOnly()`).
+   */
+  private contextHooksFit(p: Provider, account: string | undefined): boolean {
+    if (!CONTEXT_HOOKS_FROM[p]) return true;
+    const version = knownVersion(this.settings.bin(p), versionEnv(p, this.settings.env(p, account)));
+    return version === undefined || contextHooksFit(p, version);
+  }
+
   /** Whether the configured lead member's CLI is currently available to run built-in skills. */
   private async leadSkillAvailable(): Promise<boolean> {
     if (!this.hasPlanner) return true;
@@ -10852,8 +10865,15 @@ export class Orchestrator {
       // A CLI whose hooks are a program per call gets Context workspace's own where the team's could run (a run that
       // may write, not on native Windows), from the gateway's grant.
       const gateway = this.gateway;
+      // Never for a CLI older than the version they were seen to work with (`contextHooksFit()`, its version as the run's
+      // check read it), nor one that could not take them before (`optionalHooksRefused()`): its turns run without them.
       const hookPrograms: NonNullable<TurnHooksOptions['program']> | undefined =
-        gateway && conv.settings.permission !== 'read-only' && this.checkCommandDeps.platform !== 'win32'
+        gateway &&
+        contextOn &&
+        conv.settings.permission !== 'read-only' &&
+        this.checkCommandDeps.platform !== 'win32' &&
+        !optionalHooksRefused(this.settings.bin(agent.provider)) &&
+        this.contextHooksFit(agent.provider, account)
           ? (handle, mode) => gateway.hookProgram(handle, mode)
           : undefined;
       const hooks = withContextHooks(teamHooks, {

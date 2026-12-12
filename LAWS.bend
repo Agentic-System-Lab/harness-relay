@@ -2460,6 +2460,11 @@ law context_hooks_never_go_for_a_stopped_turn:
   for u: Bool
   {CtxWs.runs_without_hooks(o, u, True{}) == False{} : Bool}
 
+law context_hooks_with_the_teams_never_go:
+  for u: Bool
+  for s: Bool
+  {CtxWs.runs_without_hooks(CtxWs.optional_of(True{}), u, s) == False{} : Bool}
+
 # --- 12. Lead Member Agent Config Isolation & Safety ------------------------
 
 law member_run_never_uses_lead_custom:

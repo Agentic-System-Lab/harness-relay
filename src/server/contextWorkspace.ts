@@ -2147,9 +2147,9 @@ export function withContextHooks(
   const cli = CONTEXT_HOOKS[o.provider];
   if (!o.enabled || !o.gatewayGranted || !cli) return inner;
   const capture = cli.replaces ? o.capture : undefined;
-  // A program per hook: none started when there is nothing to do after a call (no output to set aside, no note to
-  // add), nor without one to start (the team's, or the gateway's grant).
-  if (cli.program && ((!capture && !cli.adds) || (!inner && !o.program))) return inner;
+  // A program per hook: none started without an output to set aside (no store), nor without one to start (the team's,
+  // or the gateway's grant).
+  if (cli.program && (!capture || (!inner && !o.program))) return inner;
   const base = inner ?? programOnlyHooks(cli.program ? o.program : undefined, o.signal);
   const covers = (when: 'before' | 'after') => Boolean(inner && (inner.kinds(when).has('command') || inner.kinds(when).has('any')));
   const join = (a?: string, b?: string) => (a && b ? `${a}\n\n${b}` : (a ?? b));
@@ -2159,7 +2159,6 @@ export function withContextHooks(
   const notes = { count: 0 };
   // The commands whose output was set aside this turn: run again, the agent wants it whole.
   const setAside = new Set<string>();
-  const replaces = (call: HookResult) => Boolean(capture) && !call.keepsResult;
   return {
     program: base.program.bind(base),
     dispose: base.dispose.bind(base),
@@ -2180,8 +2179,8 @@ export function withContextHooks(
     },
     async after(call, limitSec) {
       const team = inner ? await inner.after(call, limitSec) : undefined;
-      // A note only where the output could not be set aside: the CLI adds words, and keeps this result or replaces none.
-      const note = cli.adds && !replaces(call) ? contextNudgeAfter(call, notes, call.keepsResult ? o.provider : undefined) : undefined;
+      // A note only where the output could not be set aside: a result the call keeps, on a CLI that adds words.
+      const note = cli.adds && call.keepsResult ? contextNudgeAfter(call, notes, o.provider) : undefined;
       return join(team, note);
     },
     ...(capture

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +23,14 @@ import {
   type TurnHooks,
 } from '../src/server/hooks';
 import { currentLang, withLang } from '../src/server/i18n';
-import { AgentRunError, HooksUnavailableError, withoutOptionalHooks, type RunOptions } from '../src/server/agents/types';
+import {
+  AgentRunError,
+  forgetRefusedOptionalHooks,
+  HooksUnavailableError,
+  optionalHooksRefused,
+  withoutOptionalHooks,
+  type RunOptions,
+} from '../src/server/agents/types';
 import { runProcess, runShellScript, type SpawnResult } from '../src/server/process';
 import { removeTree } from '../src/server/fsRemove';
 import { slow } from './timeouts';
@@ -444,6 +451,8 @@ describe('hooks with none of the team’s (Context workspace’s own on a CLI wh
 });
 
 describe('a turn whose optional hooks its CLI cannot take', () => {
+  beforeEach(() => forgetRefusedOptionalHooks());
+  afterAll(() => forgetRefusedOptionalHooks());
   const base = {
     bin: 'x',
     env: {},
@@ -483,9 +492,43 @@ describe('a turn whose optional hooks its CLI cannot take', () => {
     await expect(withoutOptionalHooks({ ...base, signal: new AbortController().signal, hooks: hooks(true) }, other)).rejects.toThrow(
       'model refused',
     );
+    forgetRefusedOptionalHooks();
     const stop = new AbortController();
     stop.abort();
     await expect(withoutOptionalHooks({ ...base, signal: stop.signal, hooks: hooks(true) }, run)).rejects.toThrow('no hook program');
+  });
+
+  it('asks a CLI that could not take them no more, until it changes, and never leaves the team’s hooks out', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-optional-hooks-'));
+    try {
+      const bin = join(dir, 'cli');
+      writeFileSync(bin, 'v1');
+      const runs: boolean[] = [];
+      const run = async (o: RunOptions) => {
+        runs.push(Boolean(o.hooks));
+        if (o.hooks) throw new HooksUnavailableError('no hook program');
+        return { sessionId: 's' } as never;
+      };
+      const turn = (optional: boolean) =>
+        withoutOptionalHooks({ ...base, bin, signal: new AbortController().signal, hooks: hooks(optional) }, run);
+      expect(optionalHooksRefused(bin)).toBe(false);
+      await turn(true);
+      expect(optionalHooksRefused(bin)).toBe(true);
+      runs.length = 0;
+      await turn(true);
+      // Straight to the run without them: no first try.
+      expect(runs).toEqual([false]);
+      await expect(turn(false)).rejects.toThrow('no hook program');
+      // A new version (its file changed) is asked again.
+      writeFileSync(bin, 'v2');
+      utimesSync(bin, new Date(), new Date(Date.now() + 60_000));
+      expect(optionalHooksRefused(bin)).toBe(false);
+      runs.length = 0;
+      await turn(true);
+      expect(runs).toEqual([true, false]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

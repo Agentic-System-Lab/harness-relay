@@ -3023,6 +3023,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               });
               // A hook program can be had: the team's hooks' (of any kind), or the gateway's grant.
               const program = Boolean(t.hooks) || granted;
+              // Optional only without the team's hooks (`optional_of`): those never go.
+              if (hooks && hooks !== t.hooks)
+                expect(Boolean(hooks.optional), JSON.stringify({ provider, team: t.name, granted })).toBe(
+                  model.optional_of!(Boolean(t.hooks)),
+                );
               const asked = asks(cli, hooks);
               expect(asked, JSON.stringify({ provider, team: t.name })).toBe(model.asked_before!({ $: cli }, t.covers, t.anyBefore));
               for (const [call, tag] of calls) {

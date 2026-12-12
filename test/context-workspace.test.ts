@@ -1453,8 +1453,9 @@ describe('capture and steering hooks', () => {
     expect(await muse.replaceOutput!({ kind: 'command', tool: 'bash', command: 'make', output: big })).toBe('REPLACED');
     // Muse gives the model an after hook's words in place of the result: never a note, which would cost it the output.
     expect(await muse.after({ kind: 'command', tool: 'bash', command: 'make', output: big, keepsResult: true })).toBeUndefined();
-    // Without a capture (no store), a CLI that cannot add words has nothing to do after a call: no program for it.
-    expect(withContextHooks(undefined, { enabled: true, provider: 'muse', gatewayGranted: true, net, program })).toBeUndefined();
+    // Without a capture (no store) nothing can be set aside, and a note goes only beside a result kept whole: no program.
+    for (const provider of ['codex', 'copilot', 'muse'] as const)
+      expect(withContextHooks(undefined, { enabled: true, provider, gatewayGranted: true, net, program }), provider).toBeUndefined();
 
     // With the team's hooks: their program, their refusal and notes first, steering only where they cover commands.
     const inner = team({ before: ['command'], after: ['command'] }, { before: 'team refused', after: 'team note' });
@@ -1468,7 +1469,9 @@ describe('capture and steering hooks', () => {
     expect(both).toContain('team note');
     expect(both).toContain('Context workspace tip');
     // The team's hooks on edits only: the after hook on commands is added, nothing before a command.
-    const editOnly = withContextHooks(team({ before: ['edit'] }), { enabled: true, provider: 'copilot', gatewayGranted: true, net })!;
+    const editTeam = team({ before: ['edit'] });
+    expect(withContextHooks(editTeam, { enabled: true, provider: 'copilot', gatewayGranted: true, net })).toBe(editTeam);
+    const editOnly = withContextHooks(editTeam, { enabled: true, provider: 'copilot', gatewayGranted: true, net, capture })!;
     expect([...editOnly.kinds('before')]).toEqual(['edit']);
     expect([...editOnly.kinds('after')]).toEqual(['command']);
     expect(await editOnly.before({ kind: 'command', tool: 'bash', command: 'curl https://example.com/x' })).toBeUndefined();

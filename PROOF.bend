@@ -3697,7 +3697,11 @@ def Laws.context_hooks_never_go_for_a_stopped_turn(o, u):
         case True{}:
           {==}
 
+def Laws.context_hooks_with_the_teams_never_go(u, s):
+  {==}
+
 # --- 12. Lead Member Agent Config Isolation & Safety ------------------------
+
 
 def Laws.member_run_never_uses_lead_custom(has_lead_custom, forced_all_off):
   {==}

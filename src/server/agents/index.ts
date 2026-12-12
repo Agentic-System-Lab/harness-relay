@@ -1,6 +1,7 @@
 import { PROVIDER_LABEL, isOpenProvider, type OpenProvider, type Provider } from '../../shared/types';
 import { beingReplaced } from '../cliReplacing';
-import { CliKilledError, CliTooOldError, tooOld } from '../cliVersion';
+import { CONTEXT_HOOKS_FROM, contextHooksFit } from '../../shared/cliVersions';
+import { CliKilledError, CliTooOldError, cliVersion, tooOld } from '../cliVersion';
 import { t } from '../i18n';
 import { antigravityRunner } from './antigravity';
 import { claudeRunner } from './claude';
@@ -48,6 +49,16 @@ export function newEnoughOnly(provider: Provider, runner: () => AgentRunner): Ag
         throw err instanceof CliKilledError ? new AgentRunError(err.message) : err;
       });
       if (old) throw new AgentRunError(new CliTooOldError(provider, old).message);
+      // Context workspace's hooks of its own only from the version they were seen to work with (`CONTEXT_HOOKS_FROM`),
+      // its version as just read: an older CLI, or one whose version cannot be read, runs without them.
+      if (o.hooks?.optional && CONTEXT_HOOKS_FROM[provider]) {
+        const version = await cliVersion(o.bin, versionEnv(provider, o.env)).catch(() => undefined);
+        if (!contextHooksFit(provider, version)) {
+          const { hooks, ...rest } = o;
+          await hooks.dispose().catch(() => undefined);
+          o = rest;
+        }
+      }
       // Every session the CLI reports, as soon as it does (a run that fails later made one all the same).
       const onEvent: typeof o.onEvent = (e) => {
         if (e.type === 'session') logSession(provider, e.sessionId);

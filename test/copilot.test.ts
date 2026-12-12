@@ -43,6 +43,7 @@ import {
   copilotTempDirs,
   copilotToolless,
   copilotToollessReply,
+  copilotHooksFile,
   copilotStartsSomething,
   copilotEffortRefusal,
   copilotEnv,
@@ -880,11 +881,19 @@ describe("Copilot's home and settings for one run", () => {
       writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { sessionStart: [] } }));
       expect(copilotStartsSomething(dir, [])).toBe(true);
       writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: {} }));
-      for (const n of ['hooks', 'installed-plugins', 'extensions']) {
+      for (const n of ['installed-plugins', 'extensions']) {
         mkdirSync(join(dir, n));
         expect(copilotStartsSomething(dir, [])).toBe(true);
         rmSync(join(dir, n), { recursive: true });
       }
+      // Hooks: the account's own, not Harness Relay's file alone, whose hooks run only around a tool call.
+      mkdirSync(join(dir, 'hooks'));
+      expect(copilotStartsSomething(dir, [])).toBe(false);
+      writeFileSync(copilotHooksFile(dir), '{}');
+      expect(copilotStartsSomething(dir, [])).toBe(false);
+      writeFileSync(join(dir, 'hooks', 'mine.json'), '{}');
+      expect(copilotStartsSomething(dir, [])).toBe(true);
+      rmSync(join(dir, 'hooks'), { recursive: true });
       writeFileSync(join(dir, 'lsp-config.json'), '{}');
       expect(copilotStartsSomething(dir, [])).toBe(true);
     } finally {
@@ -1652,12 +1661,12 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
   it('verifies the team hook file before sending the prompt, even with native hooks left out', async () => {
     const r = run(undefined, { hooks: teamHookOptions(), nativeOff: ['hooks'] });
     await expect(copilotRunner.run(r.o)).resolves.toMatchObject({ sessionId: 's-1' });
-    expect(starts(r)).toHaveLength(2);
-    expect(starts(r)[0]?.files.hooks).toBeUndefined();
-    expect(starts(r)[1]?.files.hooks).toEqual({ dir: true });
-    expect(JSON.parse(starts(r)[1]?.files['settings.json']).disableAllHooks).toBe(true);
+    // Harness Relay's own hooks file runs nothing as the session opens: no start of its own to check the sandbox first.
+    expect(starts(r)).toHaveLength(1);
+    expect(starts(r)[0]?.files.hooks).toEqual({ dir: true });
+    expect(JSON.parse(starts(r)[0]?.files['settings.json']).disableAllHooks).toBe(true);
     if (process.platform === 'linux') {
-      const fs = JSON.parse(starts(r)[1]?.files['settings.json']).sandbox.userPolicy.filesystem;
+      const fs = JSON.parse(starts(r)[0]?.files['settings.json']).sandbox.userPolicy.filesystem;
       expect(fs.readonlyPaths).toContain(dataDir);
       expect(fs.deniedPaths).toContain(relayTmpDir());
     }
@@ -1666,8 +1675,20 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
         .log()
         .filter((m) => m.method === 'session/prompt')
         .map((m) => m.params.prompt[0].text),
-    ).toEqual(['/sandbox policy', '/sandbox policy', '/env', r.o.prompt]);
+    ).toEqual(['/sandbox policy', '/env', r.o.prompt]);
     expect(text(r)).toBe('hello');
+  });
+
+  it("asks nothing about Context workspace's hooks alone: one Copilot did not load leaves an output as it was", async () => {
+    const r = run(undefined, { hooks: { ...teamHookOptions()!, optional: true }, nativeOff: ['hooks'] });
+    await expect(copilotRunner.run(r.o)).resolves.toMatchObject({ sessionId: 's-1' });
+    expect(starts(r)).toHaveLength(1);
+    expect(
+      r
+        .log()
+        .filter((m) => m.method === 'session/prompt')
+        .map((m) => m.params.prompt[0].text),
+    ).toEqual(['/sandbox policy', r.o.prompt]);
   });
 
   it('stops before sending the prompt when the team hook file is absent from the inventory', async () => {

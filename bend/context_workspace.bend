@@ -594,3 +594,7 @@ def nudge_fires(cli: CtxHookCli, kept: Bool, prints: Bool, sent: Nat, failed: Bo
 # the turn was stopped. A turn that cannot have the team's hooks fails as before.
 def runs_without_hooks(optional: Bool, unavailable: Bool, stopped: Bool) -> Bool:
   Bool.and(optional, Bool.and(unavailable, Bool.not(stopped)))
+
+# Whether a turn's hooks are optional (`TurnHooks.optional`): only Context workspace's own, the team's having none.
+def optional_of(team_hooks: Bool) -> Bool:
+  Bool.not(team_hooks)

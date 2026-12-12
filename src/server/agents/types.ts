@@ -370,16 +370,36 @@ export class HooksUnavailableError extends AgentRunError {}
  * of, their grants revoked (the turn's own disposal later finds nothing left).
  */
 export async function withoutOptionalHooks(o: RunOptions, run: (o: RunOptions) => Promise<RunResult>): Promise<RunResult> {
+  const without = async (): Promise<RunResult> => {
+    const { hooks, ...rest } = o;
+    // Their program's grant goes now, not at the turn's end: nothing is left to answer it.
+    await hooks?.dispose().catch(() => undefined);
+    return run(rest);
+  };
+  // A CLI that could not take them once is not asked again, until it changes: each try costs a start of it.
+  if (o.hooks?.optional && optionalHooksRefused(o.bin)) return without();
   try {
     return await run(o);
   } catch (err) {
     if (!(err instanceof HooksUnavailableError) || err.aborted || !o.hooks?.optional || o.signal.aborted) throw err;
     console.warn(`[hooks] ${err.message}: this turn runs without Context workspace's hooks`);
-    const { hooks, ...rest } = o;
-    // Their program's grant goes now, not at the turn's end: nothing is left to answer it.
-    await hooks.dispose().catch(() => undefined);
-    return run(rest);
+    REFUSED_OPTIONAL_HOOKS.add(cliKey(o.bin));
+    return without();
   }
+}
+
+/** The CLIs (by program and its last change) that could not take Context workspace's own hooks, for the server's life. */
+const REFUSED_OPTIONAL_HOOKS = new Set<string>();
+const cliKey = (bin: string) => `${bin}\0${statSync(bin, { throwIfNoEntry: false })?.mtimeMs ?? ''}`;
+
+/** Whether this CLI could not take Context workspace's own hooks before (`withoutOptionalHooks()`): then a turn has none. */
+export function optionalHooksRefused(bin: string): boolean {
+  return REFUSED_OPTIONAL_HOOKS.has(cliKey(bin));
+}
+
+/** For tests: forget the CLIs that could not take them. */
+export function forgetRefusedOptionalHooks(): void {
+  REFUSED_OPTIONAL_HOOKS.clear();
 }
 
 /**
