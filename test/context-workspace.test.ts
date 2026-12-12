@@ -26,6 +26,7 @@ import { createApp } from '../src/server/app';
 import { CONFIG } from '../src/server/config';
 import {
   CONTEXT_CAPTURE_PROVIDERS,
+  printsFiles,
   CONTEXT_LIMITS,
   CONTEXT_TOOL_NAMES,
   ContextWorkspaceStore,
@@ -1349,7 +1350,7 @@ describe('capture and steering hooks', () => {
   });
 
   it('Claude Code and Pi: steer before, capture after; Pi’s before kinds left as the team has them', async () => {
-    expect(CONTEXT_CAPTURE_PROVIDERS).toEqual(['claude', 'pi']);
+    expect(CONTEXT_CAPTURE_PROVIDERS).toEqual(['claude', 'pi', 'codex', 'copilot', 'muse']);
     expect(withContextHooks(undefined, { enabled: false, provider: 'claude', gatewayGranted: true })).toBeUndefined();
     expect(withContextHooks(undefined, { enabled: true, provider: 'claude', gatewayGranted: false })).toBeUndefined();
     const captured: HookResult[] = [];
@@ -1409,36 +1410,134 @@ describe('capture and steering hooks', () => {
     expect(withTeam.replaceOutput).toBeUndefined();
   });
 
-  it('Codex, Copilot and Muse: nothing added but where the team’s hooks already cover commands', async () => {
+  it('Codex, Copilot and Muse: an after hook of their own from the gateway, no program before a command but the team’s', async () => {
+    const capture = async () => 'REPLACED';
+    // A program per hook needs one to start: the team's, or the gateway's grant; with neither, nothing is added.
+    for (const provider of ['codex', 'copilot', 'muse'] as const)
+      expect(withContextHooks(undefined, { enabled: true, provider, gatewayGranted: true, capture })).toBeUndefined();
+    const granted: string[] = [];
+    const revoked: string[] = [];
+    const program = (_h: unknown, mode?: string) => {
+      granted.push(mode ?? 'file');
+      return { program: { bin: 'node', args: ['shim.js'] }, revoke: () => revoked.push('x') };
+    };
     for (const provider of ['codex', 'copilot', 'muse'] as const) {
-      expect(withContextHooks(undefined, { enabled: true, provider, gatewayGranted: true })).toBeUndefined();
-      const editOnly = team({ before: ['edit'] });
-      expect(withContextHooks(editOnly, { enabled: true, provider, gatewayGranted: true })).toBe(editOnly);
+      const own = withContextHooks(undefined, { enabled: true, provider, gatewayGranted: true, capture, net, program })!;
+      // Only Context workspace's hooks: optional, so a CLI that cannot take them runs the turn without them.
+      expect(own.optional, provider).toBe(true);
+      expect(own.kinds('before').size, provider).toBe(0);
+      expect([...own.kinds('after')], provider).toEqual(['command']);
+      expect(own.budgetSec('after')).toBeGreaterThanOrEqual(30);
+      expect(own.program(async () => ({ code: 0 }))).toEqual({ bin: 'node', args: ['shim.js'] });
+      // Nothing is refused before a call: no program starts there for Context workspace.
+      expect(await own.before({ kind: 'command', tool: 'Bash', command: 'curl https://example.com/x' })).toBeUndefined();
+      await own.dispose();
     }
+    expect(revoked).toHaveLength(3);
+
+    // Codex, Copilot and Muse set a long output aside; a call that keeps its result (Codex's code mode, an output Copilot
+    // set aside itself) gets a note instead.
+    const codex = withContextHooks(undefined, { enabled: true, provider: 'codex', gatewayGranted: true, capture, net, program })!;
+    expect(await codex.replaceOutput!({ kind: 'command', tool: 'Bash', command: 'make', output: big })).toBe('REPLACED');
+    expect(await codex.after({ kind: 'command', tool: 'Bash', command: 'make', output: big })).toBeUndefined();
+    // From code mode's JavaScript the result is kept: no replacement, a note that says how to index it from the script.
+    const fromCode: HookResult = { kind: 'command', tool: 'Bash', command: 'make', output: big, keepsResult: true };
+    expect(await codex.replaceOutput!(fromCode)).toBeUndefined();
+    expect(await codex.after(fromCode)).toMatch(/Context workspace tip.*tools\.mcp__relay__context_index/s);
+    const copilot = withContextHooks(undefined, { enabled: true, provider: 'copilot', gatewayGranted: true, capture, net, program })!;
+    expect(await copilot.replaceOutput!({ kind: 'command', tool: 'bash', command: 'make', output: big })).toBe('REPLACED');
+    const note = await copilot.after({ kind: 'command', tool: 'bash', command: 'make', output: big, keepsResult: true });
+    expect(note).toContain('Context workspace tip');
+    expect(note).not.toContain('exec');
+    const muse = withContextHooks(undefined, { enabled: true, provider: 'muse', gatewayGranted: true, capture, net, program })!;
+    expect(await muse.replaceOutput!({ kind: 'command', tool: 'bash', command: 'make', output: big })).toBe('REPLACED');
+    // Muse gives the model an after hook's words in place of the result: never a note, which would cost it the output.
+    expect(await muse.after({ kind: 'command', tool: 'bash', command: 'make', output: big, keepsResult: true })).toBeUndefined();
+    // Without a capture (no store), a CLI that cannot add words has nothing to do after a call: no program for it.
+    expect(withContextHooks(undefined, { enabled: true, provider: 'muse', gatewayGranted: true, net, program })).toBeUndefined();
+
+    // With the team's hooks: their program, their refusal and notes first, steering only where they cover commands.
     const inner = team({ before: ['command'], after: ['command'] }, { before: 'team refused', after: 'team note' });
-    const wrapped = withContextHooks(inner, { enabled: true, provider: 'codex', gatewayGranted: true, net })!;
+    const wrapped = withContextHooks(inner, { enabled: true, provider: 'codex', gatewayGranted: true, net, capture, program })!;
+    expect(wrapped.optional).toBeUndefined();
     expect([...wrapped.kinds('before')]).toEqual(['command']);
-    expect(wrapped.replaceOutput).toBeUndefined();
     expect(await wrapped.before({ kind: 'command', tool: 'Bash', command: 'bad' })).toBe('team refused');
     expect(await wrapped.before({ kind: 'command', tool: 'Bash', command: 'curl https://example.com/x' })).toContain('context_fetch');
-    const after = await wrapped.after({ kind: 'command', tool: 'Bash', output: big });
-    expect(after).toContain('team note');
-    expect(after).toContain('Context workspace tip');
-    // Only before hooks: steering, no notes after.
-    const beforeOnly = withContextHooks(team({ before: ['command'] }), { enabled: true, provider: 'copilot', gatewayGranted: true, net })!;
-    expect(await beforeOnly.after({ kind: 'command', tool: 'Bash', output: big })).toBeUndefined();
-    expect(await beforeOnly.before({ kind: 'command', tool: 'Bash', command: 'curl https://example.com/x' })).toContain('context_fetch');
-    // Muse gives the model an after hook's words in place of the result: no note, which would cost it the output.
-    const muse = withContextHooks(team({ after: ['command'] }, { after: 'team note' }), {
-      enabled: true,
-      provider: 'muse',
-      gatewayGranted: true,
-      net,
-    });
-    expect(await muse!.after({ kind: 'command', tool: 'Bash', output: big })).toBe('team note');
-    const museBoth = withContextHooks(inner, { enabled: true, provider: 'muse', gatewayGranted: true, net })!;
-    expect(await museBoth.before({ kind: 'command', tool: 'Bash', command: 'curl https://example.com/x' })).toContain('context_fetch');
-    expect(await museBoth.after({ kind: 'command', tool: 'Bash', output: big })).toBe('team note');
+    expect(await wrapped.after({ kind: 'command', tool: 'Bash', output: big })).toBe('team note');
+    const both = await wrapped.after({ ...fromCode });
+    expect(both).toContain('team note');
+    expect(both).toContain('Context workspace tip');
+    // The team's hooks on edits only: the after hook on commands is added, nothing before a command.
+    const editOnly = withContextHooks(team({ before: ['edit'] }), { enabled: true, provider: 'copilot', gatewayGranted: true, net })!;
+    expect([...editOnly.kinds('before')]).toEqual(['edit']);
+    expect([...editOnly.kinds('after')]).toEqual(['command']);
+    expect(await editOnly.before({ kind: 'command', tool: 'bash', command: 'curl https://example.com/x' })).toBeUndefined();
+    expect(granted.length).toBeGreaterThan(0);
+  });
+
+  it('never set aside what the member asked for whole: a file it prints, or the same command run again', async () => {
+    const yes = [
+      "sed -n '1,220p' src/server/foo.ts",
+      "nl -ba slides.html | sed -n '280,920p'",
+      "git -C /tmp/hr show 245c4508:src/shared/durable.ts | nl -ba | sed -n '1,320p'",
+      "cd /tmp/hr && git show origin/main:docs/a.md | sed -n '723,745p' | cut -c1-2500",
+      'cat /tmp/prs/body-295.md 2>/dev/null',
+      "awk 'NR>=10 && NR<=20' notes.txt",
+      'tail -n +5 log.txt | grep -i error',
+      'git cat-file -p HEAD:README.md',
+    ];
+    for (const c of yes) expect(printsFiles(c), c).toBe(true);
+    const no = [
+      'cat /tmp/prs/body-295.md; cd /tmp; gh pr view 297',
+      'cat',
+      'sed -n 1,20p',
+      'cat file > out',
+      'cat $(ls)',
+      'cat "$HOME/x"',
+      'npm test',
+      'git log -p',
+      'git show 245c4508 --stat',
+      'rg -n foo src',
+      'cat file | sh',
+      'for n in 1 2; do cat $n; done',
+      "cat <<'EOF'\nhi\nEOF",
+      'cat a && rm -rf b',
+    ];
+    for (const c of no) expect(printsFiles(c), c).toBe(false);
+
+    const db = openDatabase(':memory:');
+    try {
+      new Store(db).create(mkConv('w'));
+      const cw = new ContextWorkspaceStore(db, Date.now, async () => undefined);
+      expect(
+        await captureCommandOutput(cw, 'w', { kind: 'command', tool: 'Bash', command: "sed -n '1,900p' big.ts", output: big }),
+      ).toBeUndefined();
+      expect(cw.list('w')).toHaveLength(0);
+      const text = (await captureCommandOutput(cw, 'w', { kind: 'command', tool: 'Bash', command: 'npm test', output: big }))!;
+      const id = cw.list('w')[0]!.id;
+      // How to read all of it in one call, rather than running the command again.
+      expect(text).toContain(`context_list {"source_id": "${id}", "chunk_count": ${CONTEXT_LIMITS.readMaxChunks}}`);
+      expect(text).toContain('instead of running the command again');
+      // The same command again in the turn comes back whole: the member wants it.
+      const hooks = withContextHooks(undefined, {
+        enabled: true,
+        provider: 'claude',
+        gatewayGranted: true,
+        net,
+        capture: (call) => captureCommandOutput(cw, 'w', call),
+      })!;
+      expect(await hooks.replaceOutput!({ kind: 'command', tool: 'Bash', command: 'npm test', output: big })).toContain('kept this output');
+      expect(await hooks.replaceOutput!({ kind: 'command', tool: 'Bash', command: ' npm test ', output: big })).toBeUndefined();
+      expect(await hooks.replaceOutput!({ kind: 'command', tool: 'Bash', command: 'npm run lint', output: big })).toContain(
+        'kept this output',
+      );
+      // Nor a note for a file the member printed.
+      expect(
+        contextNudgeAfter({ kind: 'command', tool: 'Bash', command: "sed -n '1,900p' big.ts", output: big }, { count: 0 }),
+      ).toBeUndefined();
+    } finally {
+      db.close();
+    }
   });
 
   it(`tell about a long output at most ${CONTEXT_LIMITS.nudgeMaxPerTurn} times a turn, never for a failed call or the tools' own`, () => {

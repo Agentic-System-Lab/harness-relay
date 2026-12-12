@@ -412,9 +412,10 @@ type CtxHookCli is Data:
   # (`piGated()`) below full access, or whenever the team has before hooks of any kind (on edits only too); Pi has
   # Harness Relay's tools, and so Context workspace's hooks, at full access only (`GATEWAY_FULL_ACCESS_ONLY`).
   HookPi{}
-  # Codex and Copilot: a program starts for each hooked call, and the words of an after hook are added to the call's
-  # result (`CONTEXT_NUDGE_PROVIDERS`).
-  HookProgramAdds{}
+  # Codex and Copilot (`CONTEXT_HOOKS`): a program starts for each hooked call; an after hook's answer may give the model
+  # other text in place of the call's result (Codex's `decision: block`, Copilot's `modifiedResult`), or add words to it
+  # (`additionalContext`).
+  HookProgramBoth{}
   # Muse Code: a program starts for each hooked call, and an after hook's answer is given to the model in place of the
   # call's result.
   HookProgramReplaces{}
@@ -428,7 +429,7 @@ def per_program(cli: CtxHookCli) -> Bool:
       False{}
     case HookPi{}:
       False{}
-    case HookProgramAdds{}:
+    case HookProgramBoth{}:
       True{}
     case HookProgramReplaces{}:
       True{}
@@ -484,11 +485,14 @@ type HookWhen is Data:
   HookBefore{}
   HookAfter{}
 
-# Whether the hooks a CLI is started with list shell commands (`kinds()`), given whether the team's own hooks cover them:
-# Claude Code's always, before and after; Pi's after always, before only as the team's (Context workspace adds no
-# before kind to Pi's, as one would turn its gate on, `piGated()`); a CLI that starts a program per hook only as the
-# team's, so no program starts more for Context workspace; a CLI with no hooks, never.
-def command_kind_asked(cli: CtxHookCli, when: HookWhen, team_covers: Bool) -> Bool:
+# Whether the hooks a CLI is started with list shell commands (`kinds()`), given whether the team's own hooks cover them
+# and whether a hook program can be had (`program`: the team's hooks, of any kind, or the gateway's grant, in a run
+# where the team's hooks could run: one that may write, not on native Windows): Claude Code's always, before and after;
+# Pi's after always, before only as the team's (Context workspace adds no before kind to Pi's, as one would turn its
+# gate on, `piGated()`); a CLI that starts a program per hook before a call only as the team's, so that no program
+# starts before every command for Context workspace, and after one wherever a program can be had; a CLI with no hooks,
+# never.
+def command_kind_asked(cli: CtxHookCli, when: HookWhen, team_covers: Bool, program: Bool) -> Bool:
   match cli when:
     case HookClaude{} _:
       True{}
@@ -496,10 +500,14 @@ def command_kind_asked(cli: CtxHookCli, when: HookWhen, team_covers: Bool) -> Bo
       True{}
     case HookPi{} HookBefore{}:
       team_covers
-    case HookProgramAdds{} _:
+    case HookProgramBoth{} HookBefore{}:
       team_covers
-    case HookProgramReplaces{} _:
+    case HookProgramBoth{} HookAfter{}:
+      Bool.or(team_covers, program)
+    case HookProgramReplaces{} HookBefore{}:
       team_covers
+    case HookProgramReplaces{} HookAfter{}:
+      Bool.or(team_covers, program)
     case HookNone{} _:
       False{}
 
@@ -510,15 +518,15 @@ def command_kind_asked(cli: CtxHookCli, when: HookWhen, team_covers: Bool) -> Bo
 def asked_before(cli: CtxHookCli, team_covers: Bool, team_any_before: Bool) -> Bool:
   match cli:
     case HookClaude{}:
-      command_kind_asked(HookClaude{}, HookBefore{}, team_covers)
+      command_kind_asked(HookClaude{}, HookBefore{}, team_covers, False{})
     case HookPi{}:
       team_any_before
-    case HookProgramAdds{}:
-      command_kind_asked(HookProgramAdds{}, HookBefore{}, team_covers)
+    case HookProgramBoth{}:
+      command_kind_asked(HookProgramBoth{}, HookBefore{}, team_covers, False{})
     case HookProgramReplaces{}:
-      command_kind_asked(HookProgramReplaces{}, HookBefore{}, team_covers)
+      command_kind_asked(HookProgramReplaces{}, HookBefore{}, team_covers, False{})
     case HookNone{}:
-      command_kind_asked(HookNone{}, HookBefore{}, team_covers)
+      command_kind_asked(HookNone{}, HookBefore{}, team_covers, False{})
 
 # Whether Context workspace's own `before` hook refuses a call (`contextSteerBefore()`), naming `context_fetch`: only a
 # page dump `context_fetch` could read, and only where the CLI asks about the call (for Pi, where its gate asks; for a
@@ -532,19 +540,28 @@ def context_before_refuses(team_refuses: Bool, cli: CtxHookCli, team_covers: Boo
   Bool.or(team_refuses, steer_refuses(cli, team_covers, team_any_before, call))
 
 # Whether a call's output is replaced by its start, its end and the source it was indexed as (`replaceOutput`,
-# `captureCommandOutput()`): only for a CLI whose hooks Harness Relay answers in its own process and which may replace
-# it (`CONTEXT_CAPTURE_PROVIDERS`), only a shell command's, never a Context workspace tool's (`context_*`), and only past
-# `captureOutputChars`.
-def capture_replaces(cli: CtxHookCli, is_command: Bool, is_context_tool: Bool, over_threshold: Bool) -> Bool:
+# `captureCommandOutput()`), where the CLI's after hook is given (`command_kind_asked`): only for a CLI whose hook may
+# give the model other text in place of the result (`CONTEXT_CAPTURE_PROVIDERS`); never for a call that keeps its result
+# (`kept`, `HookResult.keepsResult`: one Claude Code or Copilot set aside itself, one from Codex's code mode, whose
+# script would see its call fail); never for a command that only prints files it names (`prints`, `printsFiles()`: the
+# agent asked for them whole), nor one whose output was set aside already this turn (`again`: run again, it is wanted
+# whole); only a shell command's, never a Context workspace tool's (`context_*`), and only past `captureOutputChars`.
+def capture_of(kept: Bool, prints: Bool, again: Bool, is_command: Bool, is_context_tool: Bool, over_threshold: Bool) -> Bool:
+  Bool.and(Bool.not(kept),
+    Bool.and(Bool.not(prints),
+      Bool.and(Bool.not(again),
+        Bool.and(is_command, Bool.and(Bool.not(is_context_tool), over_threshold)))))
+
+def capture_replaces(cli: CtxHookCli, kept: Bool, prints: Bool, again: Bool, is_command: Bool, is_context_tool: Bool, over_threshold: Bool) -> Bool:
   match cli:
     case HookClaude{}:
-      Bool.and(is_command, Bool.and(Bool.not(is_context_tool), over_threshold))
+      capture_of(kept, prints, again, is_command, is_context_tool, over_threshold)
     case HookPi{}:
-      Bool.and(is_command, Bool.and(Bool.not(is_context_tool), over_threshold))
-    case HookProgramAdds{}:
-      False{}
+      capture_of(kept, prints, again, is_command, is_context_tool, over_threshold)
+    case HookProgramBoth{}:
+      capture_of(kept, prints, again, is_command, is_context_tool, over_threshold)
     case HookProgramReplaces{}:
-      False{}
+      capture_of(kept, prints, again, is_command, is_context_tool, over_threshold)
     case HookNone{}:
       False{}
 
@@ -553,19 +570,27 @@ def nudge_of(sent: Nat, failed: Bool, is_command: Bool, is_context_tool: Bool, o
     Bool.and(Bool.not(is_context_tool),
       Bool.and(over_threshold, Bool.and(Bool.not(failed), Nat.is_lt(sent, 3n)))))
 
-# The note after a long output (`contextNudgeAfter()`), where the team's hooks cover commands after a call: only for a
-# CLI that adds an after hook's words to the call's result (`CONTEXT_NUDGE_PROVIDERS`: Codex, Copilot), never for Muse
-# Code, which would get the note in place of the output; a shell command that did not fail, not Context workspace's,
-# past `nudgeOutputChars`, while fewer than `nudgeMaxPerTurn` (3) were sent this turn.
-def nudge_fires(cli: CtxHookCli, sent: Nat, failed: Bool, is_command: Bool, is_context_tool: Bool, over_threshold: Bool) -> Bool:
+# The note after a long output (`contextNudgeAfter()`): only where the output could not be set aside, the call keeping
+# its result (`kept`), and only for a CLI that adds an after hook's words to the result (Codex, Copilot), never for
+# Muse Code, which would get the note in place of the output; never for a command that only prints files (`prints`);
+# a shell command that did not fail, not Context workspace's, past `nudgeOutputChars`, while fewer than
+# `nudgeMaxPerTurn` (3) were sent this turn.
+def nudge_fires(cli: CtxHookCli, kept: Bool, prints: Bool, sent: Nat, failed: Bool, is_command: Bool, is_context_tool: Bool, over_threshold: Bool) -> Bool:
   match cli:
     case HookClaude{}:
       False{}
     case HookPi{}:
       False{}
-    case HookProgramAdds{}:
-      nudge_of(sent, failed, is_command, is_context_tool, over_threshold)
+    case HookProgramBoth{}:
+      Bool.and(kept, Bool.and(Bool.not(prints), nudge_of(sent, failed, is_command, is_context_tool, over_threshold)))
     case HookProgramReplaces{}:
       False{}
     case HookNone{}:
       False{}
+
+# Whether a turn whose CLI could not take its hooks (`HooksUnavailableError`: no hook program, a Codex that cannot
+# protect them, a Copilot that did not list them before reaching its model) runs again without them
+# (`withoutOptionalHooks()`): only when they were Context workspace's own alone (`TurnHooks.optional`), and never once
+# the turn was stopped. A turn that cannot have the team's hooks fails as before.
+def runs_without_hooks(optional: Bool, unavailable: Bool, stopped: Bool) -> Bool:
+  Bool.and(optional, Bool.and(unavailable, Bool.not(stopped)))

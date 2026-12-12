@@ -90,7 +90,7 @@ describe('Context workspace in a conversation', () => {
     const briefing = calls.at(-1)!.systemPrompt!;
     expect(briefing).toContain('context_fetch (instead of curl or wget)');
     expect(briefing).toContain('context_run runs the command in Harness Relay');
-    expect(briefing).toContain('has it indexed by Harness Relay');
+    expect(briefing).toContain('Harness Relay indexes the output');
 
     const ro = solo('read-only');
     await turn(ro);
@@ -207,6 +207,65 @@ describe('Context workspace in a conversation', () => {
     expect(replaced).toMatch(/kept this output out of your context/);
     expect(cw.list(conv.id)).toMatchObject([{ kind: 'capture', title: 'Bash: make' }]);
   });
+
+  it.each(['codex', 'copilot', 'muse'] as const)(
+    'gives %s an after hook of its own from the gateway, optional, where it gets the tools and may write, not on native Windows',
+    async (provider) => {
+      const grants = fakeGateway();
+      const programs: string[] = [];
+      const revoked: string[] = [];
+      orchestrator.gateway!.hookProgram = ((_handle: unknown, mode?: string) => {
+        programs.push(mode ?? 'file');
+        return { program: { bin: 'node', args: ['hook-shim.js'] }, revoke: () => revoked.push(mode ?? 'file') };
+      }) as ToolGateway['hookProgram'];
+      const before = runners[provider];
+      const seen: { hooks?: TurnHooks; prompt?: string; program?: unknown }[] = [];
+      runners[provider] = {
+        provider,
+        async run(o) {
+          seen.push({ hooks: o.hooks, prompt: o.systemPrompt, program: o.hooks?.program(async () => ({ code: 0 })) });
+          o.onEvent({ type: 'text', text: 'done' });
+          return { sessionId: `${provider}-session` };
+        },
+      };
+      try {
+        // Muse Code gets Harness Relay's tools, and so these hooks, with full access only (`GATEWAY_FULL_ACCESS_ONLY`).
+        const permission = provider === 'muse' ? 'full' : 'edit';
+        const conv = solo(permission);
+        conv.agents = [{ id: 'c', name: 'Member', provider, role: '' }];
+        store.saveMeta(conv);
+        await turn(conv);
+        expect(grants.flatMap((g) => g.groups)).toEqual(expect.arrayContaining(['context']));
+        const hooks = seen.at(-1)!.hooks!;
+        expect(hooks.optional).toBe(true);
+        expect(hooks.kinds('before').size).toBe(0);
+        expect([...hooks.kinds('after')]).toEqual(['command']);
+        expect(typeof hooks.replaceOutput).toBe('function');
+        expect(seen.at(-1)!.program).toEqual({ bin: 'node', args: ['hook-shim.js'] });
+        // The briefing says long output is set aside, and to Codex how to do it from code mode's JavaScript.
+        expect(seen.at(-1)!.prompt).toContain('Harness Relay indexes the output');
+        expect(seen.at(-1)!.prompt?.includes('tools.mcp__relay__context_index')).toBe(provider === 'codex');
+        // The grant is gone with the turn.
+        expect(revoked).toHaveLength(programs.length);
+
+        // Read-only, or native Windows: no hook program, so none of these hooks, and no word of capture.
+        const ro = solo('read-only');
+        ro.agents = [{ id: 'c', name: 'Member', provider, role: '' }];
+        store.saveMeta(ro);
+        await turn(ro);
+        expect(seen.at(-1)!.hooks, provider).toBeUndefined();
+        orchestrator.checkCommandDeps = { ...orchestrator.checkCommandDeps, platform: 'win32' };
+        const win = solo(permission);
+        win.agents = [{ id: 'c', name: 'Member', provider, role: '' }];
+        store.saveMeta(win);
+        await turn(win);
+        expect(seen.at(-1)!.hooks, provider).toBeUndefined();
+        expect(seen.at(-1)!.prompt ?? '').not.toContain('Harness Relay indexes the output');
+      } finally {
+        runners[provider] = before;
+      }
+    },
+  );
 
   // The team's hooks run commands, which native Windows runs none of.
   it.skipIf(process.platform === 'win32')("gives context_run the team's hooks on commands", async () => {

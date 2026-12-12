@@ -2306,79 +2306,159 @@ law context_pi_steers_only_where_its_gate_asks:
 law context_pi_steers_with_the_teams_before_hooks_on_edits_only:
   {CtxWs.steer_refuses(CtxWs.HookPi{}, False{}, True{}, CtxWs.HookCommand{True{}, True{}}) == True{} : Bool}
 
-# A CLI that starts a program per hook is asked about commands exactly as the team's hooks ask (no program more), and
-# Pi's hooks before a call list the kinds the team's do; Claude Code's hooks are always asked.
-law context_hooks_add_no_kind_to_codex_or_copilot:
-  for w: CtxWs.HookWhen
+# A CLI that starts a program per hook is asked about commands before a call exactly as the team's hooks ask (no
+# program starts before every command for Context workspace), and after one wherever a hook program can be had: the
+# team's, or the gateway's grant. Pi's hooks before a call list the kinds the team's do; Claude Code's are always asked.
+law context_hooks_add_no_before_kind_to_codex_or_copilot:
   for c: Bool
-  {CtxWs.command_kind_asked(CtxWs.HookProgramAdds{}, w, c) == c : Bool}
+  for p: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookProgramBoth{}, CtxWs.HookBefore{}, c, p) == c : Bool}
 
-law context_hooks_add_no_kind_to_muse:
-  for w: CtxWs.HookWhen
+law context_hooks_add_no_before_kind_to_muse:
   for c: Bool
-  {CtxWs.command_kind_asked(CtxWs.HookProgramReplaces{}, w, c) == c : Bool}
+  for p: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookProgramReplaces{}, CtxWs.HookBefore{}, c, p) == c : Bool}
+
+law context_hooks_add_an_after_hook_to_codex_or_copilot_only_with_a_program:
+  for c: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookProgramBoth{}, CtxWs.HookAfter{}, c, False{}) == c : Bool}
+
+law context_hooks_add_an_after_hook_to_muse_only_with_a_program:
+  for c: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookProgramReplaces{}, CtxWs.HookAfter{}, c, False{}) == c : Bool}
+
+law context_hooks_add_an_after_hook_to_codex_or_copilot_with_a_program:
+  for c: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookProgramBoth{}, CtxWs.HookAfter{}, c, True{}) == True{} : Bool}
+
+law context_hooks_add_an_after_hook_to_muse_with_a_program:
+  for c: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookProgramReplaces{}, CtxWs.HookAfter{}, c, True{}) == True{} : Bool}
 
 law context_hooks_leave_pis_gate_as_the_team_has_it:
   for c: Bool
-  {CtxWs.command_kind_asked(CtxWs.HookPi{}, CtxWs.HookBefore{}, c) == c : Bool}
+  for p: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookPi{}, CtxWs.HookBefore{}, c, p) == c : Bool}
 
 law context_hooks_never_for_a_cli_without_hooks:
   for w: CtxWs.HookWhen
   for c: Bool
-  {CtxWs.command_kind_asked(CtxWs.HookNone{}, w, c) == False{} : Bool}
+  for p: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookNone{}, w, c, p) == False{} : Bool}
 
-# Capture replaces only a long shell command's output, of a CLI whose hooks may, never a Context workspace tool's.
+# Capture replaces only a long shell command's output, of a CLI whose hooks may, never a Context workspace tool's; never
+# a result the call keeps (one its CLI set aside itself, one from Codex's code mode), nor files the agent printed, nor a
+# command's output a second time in a turn.
 law context_capture_never_replaces_a_context_tools_output:
   for cli: CtxWs.CtxHookCli
+  for k: Bool
+  for p: Bool
+  for a: Bool
   for c: Bool
   for o: Bool
-  {CtxWs.capture_replaces(cli, c, True{}, o) == False{} : Bool}
+  {CtxWs.capture_replaces(cli, k, p, a, c, True{}, o) == False{} : Bool}
 
 law context_capture_never_replaces_a_short_output:
   for cli: CtxWs.CtxHookCli
+  for k: Bool
+  for p: Bool
+  for a: Bool
   for c: Bool
   for t: Bool
-  {CtxWs.capture_replaces(cli, c, t, False{}) == False{} : Bool}
+  {CtxWs.capture_replaces(cli, k, p, a, c, t, False{}) == False{} : Bool}
 
 law context_capture_only_a_commands_output:
   for cli: CtxWs.CtxHookCli
+  for k: Bool
+  for p: Bool
+  for a: Bool
   for t: Bool
   for o: Bool
-  {CtxWs.capture_replaces(cli, False{}, t, o) == False{} : Bool}
+  {CtxWs.capture_replaces(cli, k, p, a, False{}, t, o) == False{} : Bool}
 
-law context_capture_never_for_a_program_per_hook:
+law context_capture_never_for_a_call_that_keeps_its_result:
   for cli: CtxWs.CtxHookCli
+  for p: Bool
+  for a: Bool
   for c: Bool
   for t: Bool
   for o: Bool
-  {Bool.and(CtxWs.per_program(cli), CtxWs.capture_replaces(cli, c, t, o)) == False{} : Bool}
+  {CtxWs.capture_replaces(cli, True{}, p, a, c, t, o) == False{} : Bool}
 
-# The note after a long output: at most three a turn, never for Context workspace's own tools, and never for a CLI
-# whose hook answer replaces the call's result (Muse Code), which would lose the output to it.
+law context_capture_never_for_files_it_printed:
+  for cli: CtxWs.CtxHookCli
+  for k: Bool
+  for a: Bool
+  for c: Bool
+  for t: Bool
+  for o: Bool
+  {CtxWs.capture_replaces(cli, k, True{}, a, c, t, o) == False{} : Bool}
+
+law context_capture_once_a_command_a_turn:
+  for cli: CtxWs.CtxHookCli
+  for k: Bool
+  for p: Bool
+  for c: Bool
+  for t: Bool
+  for o: Bool
+  {CtxWs.capture_replaces(cli, k, p, True{}, c, t, o) == False{} : Bool}
+
+# The note after a long output: at most three a turn, never for Context workspace's own tools, never for a CLI whose
+# hook answer replaces the call's result (Muse Code), which would lose the output to it, and never beside a replacement.
 law context_nudge_at_most_three_a_turn:
   for cli: CtxWs.CtxHookCli
+  for k: Bool
+  for p: Bool
   for c: Bool
   for t: Bool
   for o: Bool
   for f: Bool
-  for k: Nat
-  {CtxWs.nudge_fires(cli, Nat.add(3n, k), f, c, t, o) == False{} : Bool}
+  for n: Nat
+  {CtxWs.nudge_fires(cli, k, p, Nat.add(3n, n), f, c, t, o) == False{} : Bool}
 
 law context_nudge_never_for_context_tools:
   for cli: CtxWs.CtxHookCli
+  for k: Bool
+  for p: Bool
+  for c: Bool
   for sent: Nat
   for f: Bool
-  for c: Bool
   for o: Bool
-  {CtxWs.nudge_fires(cli, sent, f, c, True{}, o) == False{} : Bool}
+  {CtxWs.nudge_fires(cli, k, p, sent, f, c, True{}, o) == False{} : Bool}
 
 law context_nudge_never_where_the_answer_replaces_the_result:
+  for k: Bool
+  for p: Bool
   for sent: Nat
   for f: Bool
   for c: Bool
   for t: Bool
   for o: Bool
-  {CtxWs.nudge_fires(CtxWs.HookProgramReplaces{}, sent, f, c, t, o) == False{} : Bool}
+  {CtxWs.nudge_fires(CtxWs.HookProgramReplaces{}, k, p, sent, f, c, t, o) == False{} : Bool}
+
+law context_nudge_never_beside_a_replacement:
+  for cli: CtxWs.CtxHookCli
+  for k: Bool
+  for p: Bool
+  for a: Bool
+  for c: Bool
+  for t: Bool
+  for o: Bool
+  for sent: Nat
+  for f: Bool
+  {Bool.and(CtxWs.capture_replaces(cli, k, p, a, c, t, o), CtxWs.nudge_fires(cli, k, p, sent, f, c, t, o)) == False{} : Bool}
+
+# A turn runs on without hooks its CLI cannot take only when they were Context workspace's own alone, and never once it
+# was stopped: the team's hooks never go.
+law context_hooks_go_only_when_context_workspaces_alone:
+  for u: Bool
+  for s: Bool
+  {CtxWs.runs_without_hooks(False{}, u, s) == False{} : Bool}
+
+law context_hooks_never_go_for_a_stopped_turn:
+  for o: Bool
+  for u: Bool
+  {CtxWs.runs_without_hooks(o, u, True{}) == False{} : Bool}
 
 # --- 12. Lead Member Agent Config Isolation & Safety ------------------------
 

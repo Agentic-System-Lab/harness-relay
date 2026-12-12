@@ -356,6 +356,33 @@ export class AgentRunError extends Error {
 }
 
 /**
+ * A turn that could not start because its CLI could not be given the turn's hooks (no hook program, a
+ * shell they cannot run in, a CLI that does not confirm them, a sandbox that cannot protect them). With
+ * the team's hooks the turn fails closed; with Context workspace's own alone (`TurnHooks.optional`) the
+ * adapter runs it again without them (`withoutOptionalHooks()`).
+ */
+export class HooksUnavailableError extends AgentRunError {}
+
+/**
+ * `run(o)`, and when it fails only because the turn's optional hooks (`TurnHooks.optional`: Context
+ * workspace's own, none of the team's) could not be given to its CLI, `run(o)` again without them, as
+ * the turn would have run before: they never cost a turn. Before the second try the hooks are disposed
+ * of, their grants revoked (the turn's own disposal later finds nothing left).
+ */
+export async function withoutOptionalHooks(o: RunOptions, run: (o: RunOptions) => Promise<RunResult>): Promise<RunResult> {
+  try {
+    return await run(o);
+  } catch (err) {
+    if (!(err instanceof HooksUnavailableError) || err.aborted || !o.hooks?.optional || o.signal.aborted) throw err;
+    console.warn(`[hooks] ${err.message}: this turn runs without Context workspace's hooks`);
+    const { hooks, ...rest } = o;
+    // Their program's grant goes now, not at the turn's end: nothing is left to answer it.
+    await hooks.dispose().catch(() => undefined);
+    return run(rest);
+  }
+}
+
+/**
  * Per-turn safety net; long coding tasks are fine, a hung CLI is not. 1 day unless
  * `RELAY_TURN_TIMEOUT_MIN` or Settings → Advanced → Runtime limits says otherwise (`config.ts`);
  * a turn waiting for the user's answer counts too.

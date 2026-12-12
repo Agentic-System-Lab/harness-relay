@@ -38,6 +38,12 @@ export interface HookResult extends HookCall {
   output?: string;
   /** It failed (or was refused). */
   failed?: boolean;
+  /**
+   * The CLI cannot take another result for this call in its place (`TurnHooks.replaceOutput`): a shell
+   * call Codex makes from its code mode's JavaScript, where a hook's `decision: block` would reject the
+   * script's call. Only words added to it may go back.
+   */
+  keepsResult?: boolean;
 }
 
 /** The team's hooks for one turn, as its adapter gets them (`RunOptions.hooks`). */
@@ -71,6 +77,12 @@ export interface TurnHooks {
   program(handle: HookHandler, mode?: HookProgramMode): HookProgram | undefined;
   /** The turn is over: revoke its grants, stop its commands, and wait for cleanup. */
   dispose(): Promise<void>;
+  /**
+   * Only Context workspace's own hooks, none of the team's (`withContextHooks()` given none): an adapter
+   * that cannot give them to its CLI (no hook program, a CLI that does not take them) runs the turn
+   * without them, as it would have run, never failing it. The team's hooks fail closed.
+   */
+  optional?: boolean;
 }
 
 /** The longest value of the call's arguments in `RELAY_HOOK_INPUT` (a file's whole content is cut), and of all of it. */
@@ -328,6 +340,36 @@ export function turnHooks(hooks: readonly CheckHook[] | undefined, o: TurnHooksO
   };
 }
 
+/**
+ * Hooks with none of the team's, for Context workspace's own on a CLI whose hooks are commands
+ * (`withContextHooks()`): no kind asked, nothing refused or said, only the hook program the gateway
+ * grants (`ToolGateway.hookProgram()`), revoked when the turn is over.
+ */
+export function programOnlyHooks(
+  program: TurnHooksOptions['program'],
+  signal?: AbortSignal,
+): Pick<TurnHooks, 'program' | 'dispose' | 'kinds' | 'budgetSec' | 'before' | 'after'> {
+  const revokes: (() => void)[] = [];
+  let over = false;
+  return {
+    program(handle, mode) {
+      if (over || signal?.aborted) return undefined;
+      const grant = program?.(handle, mode);
+      if (!grant) return undefined;
+      revokes.push(grant.revoke);
+      return grant.program;
+    },
+    async dispose() {
+      over = true;
+      for (const revoke of revokes.splice(0)) revoke();
+    },
+    kinds: () => new Set(),
+    budgetSec: () => 0,
+    before: async () => undefined,
+    after: async () => undefined,
+  };
+}
+
 /** A program and its arguments as one shell command line, each word quoted: what a CLI runs as its hook command. */
 export function shellWords(words: readonly string[]): string {
   return words.map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(' ');
@@ -336,14 +378,15 @@ export function shellWords(words: readonly string[]): string {
 /**
  * The answer to a hook program of a CLI whose hooks take Claude Code's answers (Muse Code, Codex): the
  * call from what the CLI gave the hook (`toCall`), then before it a refusal as `permissionDecision:
- * deny` with its reason (nothing to let it go on as it would), and after it what the hooks said, as
- * the CLI takes it (`afterReply`). It prints its answers and exits 0: a hook that fails otherwise may
- * let the call go on (`hookShim.ts` refuses on its own when it gets no answer).
+ * deny` with its reason (nothing to let it go on as it would), and after it what the hooks said and
+ * the text that replaces the call's output (`TurnHooks.replaceOutput`), as the CLI takes them
+ * (`afterReply`). It prints its answers and exits 0: a hook that fails otherwise may let the call go on
+ * (`hookShim.ts` refuses on its own when it gets no answer).
  */
 export function commandHookHandler(
   hooks: TurnHooks,
   toCall: (payload: Record<string, any>, when: CheckHook['when']) => HookResult,
-  afterReply: (said: string, call: HookResult) => Record<string, unknown>,
+  afterReply: (said: string | undefined, call: HookResult, replaced: string | undefined) => Record<string, unknown>,
   /** The longest the CLI waits for its hooks (seconds), when that may be less than the hooks need: Harness Relay answers before it. */
   limitSec?: (when: CheckHook['when']) => number,
 ): HookHandler {
@@ -359,7 +402,11 @@ export function commandHookHandler(
         }),
       };
     }
-    const said = await hooks.after(call, limitSec?.('after'));
-    return said ? { code: 0, stdout: JSON.stringify(afterReply(said, call)) } : { code: 0 };
+    // The team's hooks and what replaces a long output both read it as it came.
+    const [said, replaced] = await Promise.all([
+      hooks.after(call, limitSec?.('after')),
+      call.kind === 'command' && !call.keepsResult && hooks.replaceOutput ? hooks.replaceOutput(call).catch(() => undefined) : undefined,
+    ]);
+    return said || replaced !== undefined ? { code: 0, stdout: JSON.stringify(afterReply(said, call, replaced)) } : { code: 0 };
   };
 }

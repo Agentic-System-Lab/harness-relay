@@ -3127,7 +3127,7 @@ def Laws.context_steer_starts_no_program_more(cli, a, call):
       {==}
     case CtxWs.HookPi{}:
       {==}
-    case CtxWs.HookProgramAdds{}:
+    case CtxWs.HookProgramBoth{}:
       {==}
     case CtxWs.HookProgramReplaces{}:
       {==}
@@ -3143,158 +3143,559 @@ def Laws.context_pi_steers_only_where_its_gate_asks(c, call):
 def Laws.context_pi_steers_with_the_teams_before_hooks_on_edits_only():
   {==}
 
-def Laws.context_hooks_add_no_kind_to_codex_or_copilot(w, c):
-  match w:
-    case CtxWs.HookBefore{}:
-      {==}
-    case CtxWs.HookAfter{}:
-      {==}
-
-def Laws.context_hooks_add_no_kind_to_muse(w, c):
-  match w:
-    case CtxWs.HookBefore{}:
-      {==}
-    case CtxWs.HookAfter{}:
-      {==}
-
-def Laws.context_hooks_leave_pis_gate_as_the_team_has_it(c):
+def Laws.context_hooks_add_no_before_kind_to_codex_or_copilot(c, p):
   {==}
 
-def Laws.context_hooks_never_for_a_cli_without_hooks(w, c):
+def Laws.context_hooks_add_no_before_kind_to_muse(c, p):
+  {==}
+
+def Laws.context_hooks_add_an_after_hook_to_codex_or_copilot_only_with_a_program(c):
+  match c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.context_hooks_add_an_after_hook_to_muse_only_with_a_program(c):
+  match c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.context_hooks_add_an_after_hook_to_codex_or_copilot_with_a_program(c):
+  match c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.context_hooks_add_an_after_hook_to_muse_with_a_program(c):
+  match c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.context_hooks_leave_pis_gate_as_the_team_has_it(c, p):
+  {==}
+
+def Laws.context_hooks_never_for_a_cli_without_hooks(w, c, p):
   match w:
     case CtxWs.HookBefore{}:
       {==}
     case CtxWs.HookAfter{}:
       {==}
 
-def Laws.context_capture_never_replaces_a_context_tools_output(cli, c, o):
+def Laws.context_capture_never_replaces_a_context_tools_output(cli, k, p, a, c, o):
   match cli:
     case CtxWs.HookClaude{}:
-      match c:
-        case False{}:
-          {==}
+      match k:
         case True{}:
           {==}
-    case CtxWs.HookPi{}:
-      match c:
         case False{}:
-          {==}
-        case True{}:
-          {==}
-    case CtxWs.HookProgramAdds{}:
-      {==}
-    case CtxWs.HookProgramReplaces{}:
-      {==}
-    case CtxWs.HookNone{}:
-      {==}
-
-def Laws.context_capture_never_replaces_a_short_output(cli, c, t):
-  match cli:
-    case CtxWs.HookClaude{}:
-      match c:
-        case False{}:
-          {==}
-        case True{}:
-          match t:
-            case False{}:
-              {==}
-            case True{}:
-              {==}
-    case CtxWs.HookPi{}:
-      match c:
-        case False{}:
-          {==}
-        case True{}:
-          match t:
-            case False{}:
-              {==}
-            case True{}:
-              {==}
-    case CtxWs.HookProgramAdds{}:
-      {==}
-    case CtxWs.HookProgramReplaces{}:
-      {==}
-    case CtxWs.HookNone{}:
-      {==}
-
-def Laws.context_capture_only_a_commands_output(cli, t, o):
-  match cli:
-    case CtxWs.HookClaude{}:
-      {==}
-    case CtxWs.HookPi{}:
-      {==}
-    case CtxWs.HookProgramAdds{}:
-      {==}
-    case CtxWs.HookProgramReplaces{}:
-      {==}
-    case CtxWs.HookNone{}:
-      {==}
-
-def Laws.context_capture_never_for_a_program_per_hook(cli, c, t, o):
-  match cli:
-    case CtxWs.HookClaude{}:
-      {==}
-    case CtxWs.HookPi{}:
-      {==}
-    case CtxWs.HookProgramAdds{}:
-      {==}
-    case CtxWs.HookProgramReplaces{}:
-      {==}
-    case CtxWs.HookNone{}:
-      {==}
-
-def Laws.context_nudge_at_most_three_a_turn(cli, c, t, o, f, k):
-  match cli:
-    case CtxWs.HookClaude{}:
-      {==}
-    case CtxWs.HookPi{}:
-      {==}
-    case CtxWs.HookProgramAdds{}:
-      match c:
-        case False{}:
-          {==}
-        case True{}:
-          match t:
+          match p:
             case True{}:
               {==}
             case False{}:
-              match o:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      {==}
+    case CtxWs.HookPi{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      {==}
+    case CtxWs.HookProgramBoth{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      {==}
+    case CtxWs.HookProgramReplaces{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_capture_never_replaces_a_short_output(cli, k, p, a, c, t):
+  match cli:
+    case CtxWs.HookClaude{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match t:
+                        case False{}:
+                          {==}
+                        case True{}:
+                          {==}
+    case CtxWs.HookPi{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match t:
+                        case False{}:
+                          {==}
+                        case True{}:
+                          {==}
+    case CtxWs.HookProgramBoth{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match t:
+                        case False{}:
+                          {==}
+                        case True{}:
+                          {==}
+    case CtxWs.HookProgramReplaces{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match t:
+                        case False{}:
+                          {==}
+                        case True{}:
+                          {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_capture_only_a_commands_output(cli, k, p, a, t, o):
+  match cli:
+    case CtxWs.HookClaude{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
                 case False{}:
                   {==}
                 case True{}:
-                  match f:
-                    case True{}:
-                      {==}
-                    case False{}:
-                      match k:
-                        case 0n:
-                          {==}
-                        case 1n+kp:
-                          {==}
+                  {==}
+    case CtxWs.HookPi{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+    case CtxWs.HookProgramBoth{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
     case CtxWs.HookProgramReplaces{}:
-      {==}
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
     case CtxWs.HookNone{}:
       {==}
 
-def Laws.context_nudge_never_for_context_tools(cli, sent, f, c, o):
+def Laws.context_capture_never_for_a_call_that_keeps_its_result(cli, p, a, c, t, o):
   match cli:
     case CtxWs.HookClaude{}:
       {==}
     case CtxWs.HookPi{}:
       {==}
-    case CtxWs.HookProgramAdds{}:
-      match c:
-        case False{}:
-          {==}
-        case True{}:
-          {==}
+    case CtxWs.HookProgramBoth{}:
+      {==}
     case CtxWs.HookProgramReplaces{}:
       {==}
     case CtxWs.HookNone{}:
       {==}
 
-def Laws.context_nudge_never_where_the_answer_replaces_the_result(sent, f, c, t, o):
+def Laws.context_capture_never_for_files_it_printed(cli, k, a, c, t, o):
+  match cli:
+    case CtxWs.HookClaude{}:
+      match k:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+    case CtxWs.HookPi{}:
+      match k:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+    case CtxWs.HookProgramBoth{}:
+      match k:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+    case CtxWs.HookProgramReplaces{}:
+      match k:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_capture_once_a_command_a_turn(cli, k, p, c, t, o):
+  match cli:
+    case CtxWs.HookClaude{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+    case CtxWs.HookPi{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+    case CtxWs.HookProgramBoth{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+    case CtxWs.HookProgramReplaces{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_nudge_at_most_three_a_turn(cli, k, p, c, t, o, f, n):
+  match cli:
+    case CtxWs.HookClaude{}:
+      {==}
+    case CtxWs.HookPi{}:
+      {==}
+    case CtxWs.HookProgramBoth{}:
+      match k:
+        case False{}:
+          {==}
+        case True{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match c:
+                case False{}:
+                  {==}
+                case True{}:
+                  match t:
+                    case True{}:
+                      {==}
+                    case False{}:
+                      match o:
+                        case False{}:
+                          {==}
+                        case True{}:
+                          match f:
+                            case True{}:
+                              {==}
+                            case False{}:
+                              match n:
+                                case 0n:
+                                  {==}
+                                case 1n+np:
+                                  {==}
+    case CtxWs.HookProgramReplaces{}:
+      {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_nudge_never_for_context_tools(cli, k, p, c, sent, f, o):
+  match cli:
+    case CtxWs.HookClaude{}:
+      {==}
+    case CtxWs.HookPi{}:
+      {==}
+    case CtxWs.HookProgramBoth{}:
+      match k:
+        case False{}:
+          {==}
+        case True{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match c:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+    case CtxWs.HookProgramReplaces{}:
+      {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_nudge_never_where_the_answer_replaces_the_result(k, p, sent, f, c, t, o):
   {==}
+
+def Laws.context_nudge_never_beside_a_replacement(cli, k, p, a, c, t, o, sent, f):
+  match cli:
+    case CtxWs.HookClaude{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match t:
+                        case True{}:
+                          {==}
+                        case False{}:
+                          match o:
+                            case False{}:
+                              {==}
+                            case True{}:
+                              {==}
+    case CtxWs.HookPi{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match t:
+                        case True{}:
+                          {==}
+                        case False{}:
+                          match o:
+                            case False{}:
+                              {==}
+                            case True{}:
+                              {==}
+    case CtxWs.HookProgramBoth{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match t:
+                        case True{}:
+                          {==}
+                        case False{}:
+                          match o:
+                            case False{}:
+                              {==}
+                            case True{}:
+                              {==}
+    case CtxWs.HookProgramReplaces{}:
+      match k:
+        case True{}:
+          {==}
+        case False{}:
+          match p:
+            case True{}:
+              {==}
+            case False{}:
+              match a:
+                case True{}:
+                  {==}
+                case False{}:
+                  match c:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match t:
+                        case True{}:
+                          {==}
+                        case False{}:
+                          match o:
+                            case False{}:
+                              {==}
+                            case True{}:
+                              {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_hooks_go_only_when_context_workspaces_alone(u, s):
+  {==}
+
+def Laws.context_hooks_never_go_for_a_stopped_turn(o, u):
+  match o:
+    case False{}:
+      {==}
+    case True{}:
+      match u:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
 
 # --- 12. Lead Member Agent Config Isolation & Safety ------------------------
 

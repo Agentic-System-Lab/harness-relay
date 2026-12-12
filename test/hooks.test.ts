@@ -17,11 +17,13 @@ import {
   commandHookHandler,
   hookEnv,
   hookInput,
+  programOnlyHooks,
   shellWords,
   turnHooks,
   type TurnHooks,
 } from '../src/server/hooks';
 import { currentLang, withLang } from '../src/server/i18n';
+import { AgentRunError, HooksUnavailableError, withoutOptionalHooks, type RunOptions } from '../src/server/agents/types';
 import { runProcess, runShellScript, type SpawnResult } from '../src/server/process';
 import { removeTree } from '../src/server/fsRemove';
 import { slow } from './timeouts';
@@ -382,6 +384,108 @@ describe('the answers to a hook program of a CLI that takes Claude Code’s', ()
     const after = commandHookHandler(fake(undefined, 'fix it'), toCall, (said) => ({ decision: 'block', reason: said }));
     expect(await after('after', { tool_name: 'bash' })).toEqual({ code: 0, stdout: '{"decision":"block","reason":"fix it"}' });
     expect(await commandHookHandler(fake(), toCall, () => ({ x: 1 }))('after', 'not an object')).toEqual({ code: 0 });
+  });
+
+  it('gives the text that replaces a long output with what the hooks said, never for a call that keeps its result', async () => {
+    const replacing = (keeps: boolean): TurnHooks => ({
+      ...fake(undefined, 'lint failed'),
+      replaceOutput: async (call) => `SET ASIDE ${call.command}`,
+    });
+    const reply = (said: string | undefined, _call: unknown, replaced: string | undefined) => ({ said, replaced });
+    const keep = (p: Record<string, any>) => ({ ...toCall(p), keepsResult: true });
+    expect(
+      JSON.parse(
+        (await commandHookHandler(replacing(false), toCall, reply)('after', { tool_name: 'bash', tool_input: { command: 'make' } }))
+          .stdout!,
+      ),
+    ).toEqual({
+      said: 'lint failed',
+      replaced: 'SET ASIDE make',
+    });
+    expect(
+      JSON.parse(
+        (await commandHookHandler(replacing(true), keep, reply)('after', { tool_name: 'bash', tool_input: { command: 'make' } })).stdout!,
+      ),
+    ).toEqual({
+      said: 'lint failed',
+    });
+    // Only the replacement, the team's hooks saying nothing: still answered.
+    const quiet: TurnHooks = { ...fake(), replaceOutput: async () => 'SET ASIDE' };
+    expect(JSON.parse((await commandHookHandler(quiet, toCall, reply)('after', { tool_name: 'bash' })).stdout!)).toEqual({
+      replaced: 'SET ASIDE',
+    });
+    // One that fails leaves the output as it was.
+    const broken: TurnHooks = { ...fake(), replaceOutput: async () => Promise.reject(new Error('disk full')) };
+    expect(await commandHookHandler(broken, toCall, reply)('after', { tool_name: 'bash' })).toEqual({ code: 0 });
+  });
+});
+
+describe('hooks with none of the team’s (Context workspace’s own on a CLI whose hooks are programs)', () => {
+  it('ask about nothing, and give the gateway’s hook program until the turn is over', async () => {
+    const revoked: string[] = [];
+    const grant = (_h: unknown, mode?: string) => ({
+      program: { bin: 'node', args: [mode ?? 'file'] },
+      revoke: () => revoked.push(mode ?? 'file'),
+    });
+    const end = new AbortController();
+    const own = programOnlyHooks(grant as never, end.signal);
+    expect(own.kinds('before').size + own.kinds('after').size).toBe(0);
+    expect(await own.before({ kind: 'command', tool: 'Bash', command: 'rm -rf x' })).toBeUndefined();
+    expect(await own.after({ kind: 'command', tool: 'Bash', output: 'x' })).toBeUndefined();
+    expect(own.program(async () => ({ code: 0 }), 'inline')).toEqual({ bin: 'node', args: ['inline'] });
+    await own.dispose();
+    expect(revoked).toEqual(['inline']);
+    // Once the turn is over, no program is granted.
+    expect(own.program(async () => ({ code: 0 }))).toBeUndefined();
+    end.abort();
+    expect(programOnlyHooks(grant as never, end.signal).program(async () => ({ code: 0 }))).toBeUndefined();
+    expect(programOnlyHooks(undefined).program(async () => ({ code: 0 }))).toBeUndefined();
+  });
+});
+
+describe('a turn whose optional hooks its CLI cannot take', () => {
+  const base = {
+    bin: 'x',
+    env: {},
+    prompt: 'hi',
+    systemPrompt: '',
+    cwd: '/tmp',
+    permission: 'edit' as const,
+    onEvent: () => undefined,
+  };
+  const hooks = (optional: boolean): TurnHooks => ({
+    kinds: () => new Set(['command']),
+    budgetSec: () => 30,
+    before: async () => undefined,
+    after: async () => undefined,
+    program: () => undefined,
+    dispose: async () => undefined,
+    ...(optional ? { optional } : {}),
+  });
+
+  it('runs again without them; the team’s hooks, another failure or a stop fail the turn', async () => {
+    const runs: boolean[] = [];
+    const run = async (o: RunOptions) => {
+      runs.push(Boolean(o.hooks));
+      if (o.hooks) throw new HooksUnavailableError('no hook program');
+      return { sessionId: 's' } as never;
+    };
+    let disposed = 0;
+    const optional: TurnHooks = { ...hooks(true), dispose: async () => void disposed++ };
+    expect(await withoutOptionalHooks({ ...base, signal: new AbortController().signal, hooks: optional }, run)).toEqual({ sessionId: 's' });
+    expect(runs).toEqual([true, false]);
+    // Their grant revoked before the second try.
+    expect(disposed).toBe(1);
+    await expect(withoutOptionalHooks({ ...base, signal: new AbortController().signal, hooks: hooks(false) }, run)).rejects.toThrow(
+      'no hook program',
+    );
+    const other = async () => Promise.reject(new AgentRunError('model refused'));
+    await expect(withoutOptionalHooks({ ...base, signal: new AbortController().signal, hooks: hooks(true) }, other)).rejects.toThrow(
+      'model refused',
+    );
+    const stop = new AbortController();
+    stop.abort();
+    await expect(withoutOptionalHooks({ ...base, signal: stop.signal, hooks: hooks(true) }, run)).rejects.toThrow('no hook program');
   });
 });
 

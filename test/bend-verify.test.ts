@@ -103,6 +103,7 @@ import type { McpNet } from '../src/server/oauth/net';
 import { Outbox } from '../src/server/outbox';
 import { runners } from '../src/server/agents';
 import { piGated } from '../src/server/agents/pi';
+import { AgentRunError, HooksUnavailableError, withoutOptionalHooks, type RunOptions, type RunResult } from '../src/server/agents/types';
 import { isWithin, type RelaySandboxSpec } from '../src/server/relaySandbox';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
@@ -2972,8 +2973,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const clis: [Provider, string][] = [
         ['claude', 'HookClaude'],
         ['pi', 'HookPi'],
-        ['codex', 'HookProgramAdds'],
-        ['copilot', 'HookProgramAdds'],
+        ['codex', 'HookProgramBoth'],
+        ['copilot', 'HookProgramBoth'],
         ['muse', 'HookProgramReplaces'],
         ['cursor', 'HookNone'],
         ['grok', 'HookNone'],
@@ -3000,6 +3001,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         cli === 'HookPi'
           ? piGated({ permission: 'full', ...(hooks ? { hooks } : {}) })
           : Boolean(hooks && (hooks.kinds('before').has('command') || hooks.kinds('before').has('any')));
+      // The gateway's grant of a hook program, for a CLI whose hooks are programs (`ToolGateway.hookProgram()`).
+      const grant = () => ({ program: { bin: 'node', args: ['hook-shim.js'] }, revoke: () => undefined });
       for (const permission of ['edit', 'full'] as const) {
         const full = permission === 'full';
         const calls = callsAt(full);
@@ -3007,22 +3010,33 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         // Pi has Harness Relay's tools, and so these hooks, at full access only.
         for (const [provider, cli] of clis.filter(([, c]) => full || c !== 'HookPi'))
           // A CLI with no hooks is given none of the team's either (`turnHooksOf()`).
-          for (const t of cli === 'HookNone' ? teams.slice(0, 1) : teams) {
-            const hooks = withContextHooks(t.hooks, { enabled: true, provider, gatewayGranted: true, permission, net });
-            const asked = asks(cli, hooks);
-            expect(asked, JSON.stringify({ provider, team: t.name })).toBe(model.asked_before!({ $: cli }, t.covers, t.anyBefore));
-            for (const [call, tag] of calls) {
-              const label = JSON.stringify({ provider, team: t.name, call: call.command ?? call.tool });
-              const refused = Boolean(await hooks?.before(call));
-              expect(asked && refused, label).toBe(
-                model.context_before_refuses!(t.refuses && call.kind === 'command', { $: cli }, t.covers, t.anyBefore, tag),
-              );
+          for (const t of cli === 'HookNone' ? teams.slice(0, 1) : teams)
+            for (const granted of [false, true]) {
+              const hooks = withContextHooks(t.hooks, {
+                enabled: true,
+                provider,
+                gatewayGranted: true,
+                permission,
+                net,
+                capture: async () => 'REPLACED',
+                ...(granted ? { program: grant } : {}),
+              });
+              // A hook program can be had: the team's hooks' (of any kind), or the gateway's grant.
+              const program = Boolean(t.hooks) || granted;
+              const asked = asks(cli, hooks);
+              expect(asked, JSON.stringify({ provider, team: t.name })).toBe(model.asked_before!({ $: cli }, t.covers, t.anyBefore));
+              for (const [call, tag] of calls) {
+                const label = JSON.stringify({ provider, team: t.name, call: call.command ?? call.tool });
+                const refused = Boolean(await hooks?.before(call));
+                expect(asked && refused, label).toBe(
+                  model.context_before_refuses!(t.refuses && call.kind === 'command', { $: cli }, t.covers, t.anyBefore, tag),
+                );
+              }
+              for (const when of ['before', 'after'] as const)
+                expect(Boolean(hooks?.kinds(when).has('command')), JSON.stringify({ provider, team: t.name, when, granted })).toBe(
+                  model.command_kind_asked!({ $: cli }, { $: when === 'before' ? 'HookBefore' : 'HookAfter' }, t.covers, program),
+                );
             }
-            for (const when of ['before', 'after'] as const)
-              expect(Boolean(hooks?.kinds(when).has('command')), JSON.stringify({ provider, team: t.name, when })).toBe(
-                model.command_kind_asked!({ $: cli }, { $: when === 'before' ? 'HookBefore' : 'HookAfter' }, t.covers),
-              );
-          }
         // With full access only the page dumps whose URL looked public were looked up, the private names among them;
         // below it, no name at all (`steer_looks_up`).
         expect([...looked].sort(), permission).toEqual(model.steer_looks_up!(full) ? ['example.com', 'wiki.corp.example'] : []);
@@ -3035,36 +3049,46 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const cw = new ContextWorkspaceStore(db);
         const long = 'build log line\n'.repeat(1_000);
         const short = 'x'.repeat(CONTEXT_LIMITS.captureOutputChars);
+        let run = 0;
         for (const [provider, cli] of clis)
-          for (const t of cli === 'HookNone' ? teams.slice(0, 1) : teams) {
-            const hooks = withContextHooks(t.hooks, {
-              enabled: true,
-              provider,
-              gatewayGranted: true,
-              net,
-              capture: (call) => captureCommandOutput(cw, 'ctx-capture', call),
-            });
-            for (const isCommand of [false, true])
-              for (const isContext of [false, true])
-                for (const over of [false, true]) {
-                  const call: HookResult = {
-                    kind: isCommand ? 'command' : 'other',
-                    tool: isContext ? 'mcp__relay__context_run' : isCommand ? 'Bash' : 'Read',
-                    command: 'make',
-                    output: over ? long : short,
-                  };
-                  expect(
-                    (await hooks?.replaceOutput?.(call)) !== undefined,
-                    JSON.stringify({ provider, team: t.name, isCommand, isContext, over }),
-                  ).toBe(model.capture_replaces!({ $: cli }, isCommand, isContext, over));
-                }
-          }
+          for (const t of cli === 'HookNone' ? teams.slice(0, 1) : teams)
+            for (const kept of [false, true])
+              for (const prints of [false, true])
+                for (const again of [false, true])
+                  for (const isCommand of [false, true])
+                    for (const isContext of [false, true])
+                      for (const over of [false, true]) {
+                        // Hooks of the turn's own, so that "set aside already this turn" is this call's alone.
+                        const hooks = withContextHooks(t.hooks, {
+                          enabled: true,
+                          provider,
+                          gatewayGranted: true,
+                          net,
+                          capture: (call) => captureCommandOutput(cw, 'ctx-capture', call),
+                          program: grant,
+                        });
+                        const command = prints ? `sed -n '1,900p' build-${run}.log` : `make target-${run}`;
+                        run++;
+                        const call: HookResult = {
+                          kind: isCommand ? 'command' : 'other',
+                          tool: isContext ? 'mcp__relay__context_run' : isCommand ? 'Bash' : 'Read',
+                          command,
+                          output: over ? long : short,
+                          ...(kept ? { keepsResult: true } : {}),
+                        };
+                        // Run once already this turn, and set aside then.
+                        if (again) await hooks?.replaceOutput?.({ kind: 'command', tool: 'Bash', command, output: long });
+                        expect(
+                          (await hooks?.replaceOutput?.(call)) !== undefined,
+                          JSON.stringify({ provider, team: t.name, kept, prints, again, isCommand, isContext, over }),
+                        ).toBe(model.capture_replaces!({ $: cli }, kept, prints, again && !prints, isCommand, isContext, over));
+                      }
       } finally {
         db.close();
       }
 
-      // The note after a long output, where the team's hooks cover commands: Codex and Copilot add it to the result,
-      // Muse Code would get it in place of the output, so it gets none.
+      // The note after a long output, where it could not be set aside (a result the call keeps): Codex and Copilot add it
+      // to the result, Muse Code would get it in place of the output, so it gets none.
       const long = 'x'.repeat(CONTEXT_LIMITS.nudgeOutputChars + 100);
       const results: [HookResult, boolean, boolean, boolean, boolean][] = [
         [{ kind: 'command', tool: 'Bash', output: long, failed: true }, true, true, false, true],
@@ -3079,23 +3103,69 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           true,
         ]),
       ];
-      const noted: [Provider, string, number][] = [
-        ['codex', 'HookProgramAdds', 3],
-        ['copilot', 'HookProgramAdds', 3],
-        ['muse', 'HookProgramReplaces', 0],
+      const noted: [Provider, string][] = [
+        ['claude', 'HookClaude'],
+        ['codex', 'HookProgramBoth'],
+        ['copilot', 'HookProgramBoth'],
+        ['muse', 'HookProgramReplaces'],
       ];
-      for (const [provider, cli, notes] of noted) {
-        const hooks = withContextHooks(team('command', false), { enabled: true, provider, gatewayGranted: true, net })!;
-        let sent = 0;
-        for (const [call, failed, isCommand, isContext, over] of results) {
-          const fired = /Context workspace tip/.test((await hooks.after(call)) ?? '');
-          expect(fired, JSON.stringify({ provider, sent, tool: call.tool, failed, over })).toBe(
-            model.nudge_fires!({ $: cli }, sent, failed, isCommand, isContext, over),
-          );
-          if (fired) sent++;
-        }
-        expect(sent, provider).toBe(notes);
-      }
+      for (const [provider, cli] of noted)
+        for (const kept of [false, true])
+          for (const prints of [false, true]) {
+            const hooks = withContextHooks(team('command', false), {
+              enabled: true,
+              provider,
+              gatewayGranted: true,
+              net,
+              capture: async () => 'REPLACED',
+            })!;
+            let sent = 0;
+            for (const [call, failed, isCommand, isContext, over] of results) {
+              const asked: HookResult = {
+                ...call,
+                command: prints ? "cat build.log | sed -n '1,900p'" : 'make',
+                ...(kept ? { keepsResult: true } : {}),
+              };
+              const fired = /Context workspace tip/.test((await hooks.after(asked)) ?? '');
+              expect(fired, JSON.stringify({ provider, kept, prints, sent, tool: call.tool, failed, over })).toBe(
+                model.nudge_fires!({ $: cli }, kept, prints, sent, failed, isCommand, isContext, over),
+              );
+              if (fired) sent++;
+            }
+            expect(sent, JSON.stringify({ provider, kept, prints })).toBe(cli === 'HookProgramBoth' && kept && !prints ? 3 : 0);
+          }
+
+      // A turn whose CLI cannot take its hooks runs again without them only when they were Context workspace's alone.
+      for (const optional of [false, true])
+        for (const unavailable of [false, true])
+          for (const stopped of [false, true]) {
+            const stop = new AbortController();
+            const tries: boolean[] = [];
+            const runOnce = async (o: RunOptions): Promise<RunResult> => {
+              tries.push(Boolean(o.hooks));
+              if (stopped) stop.abort();
+              if (o.hooks) throw unavailable ? new HooksUnavailableError('no hook program') : new AgentRunError('model refused');
+              return { sessionId: 's' } as RunResult;
+            };
+            const hooks: TurnHooks = { ...team('command', false), ...(optional ? { optional: true } : {}) };
+            await withoutOptionalHooks(
+              {
+                bin: 'x',
+                env: {},
+                prompt: 'hi',
+                systemPrompt: '',
+                cwd: tmpdir(),
+                permission: 'edit',
+                onEvent: () => undefined,
+                signal: stop.signal,
+                hooks,
+              },
+              runOnce,
+            ).catch(() => undefined);
+            expect(tries.length === 2, JSON.stringify({ optional, unavailable, stopped })).toBe(
+              model.runs_without_hooks!(optional, unavailable, stopped),
+            );
+          }
     },
   );
 

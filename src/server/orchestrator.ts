@@ -73,13 +73,7 @@ import {
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type { GatewayGroup, HandBackReason, JobPart, JobWake } from '../shared/types';
 import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
-import {
-  CONTEXT_CAPTURE_PROVIDERS,
-  captureCommandOutput,
-  contextCommandHooks,
-  withContextHooks,
-  type ContextWorkspaceStore,
-} from './contextWorkspace';
+import { captureCommandOutput, contextCommandHooks, withContextHooks, type ContextWorkspaceStore } from './contextWorkspace';
 import type { McpNet } from './oauth/net';
 import { sandboxAvailable } from './relaySandbox';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
@@ -378,7 +372,7 @@ import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
 import { guardByName, realPath, scanGuard, writeGuard, type WriteGuard } from './writeGuard';
 import { costOf, coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
-import { turnHooks, type HookResult, type TurnHooks } from './hooks';
+import { turnHooks, type HookResult, type TurnHooks, type TurnHooksOptions } from './hooks';
 import type { MeetingService } from './meetings';
 
 /** Folders as the user knows them: relative to the first of `bases` that holds each, else as they are. */
@@ -10855,6 +10849,13 @@ export class Orchestrator {
             )
           : undefined;
       const contextStore = this.contextWorkspace;
+      // A CLI whose hooks are a program per call gets Context workspace's own where the team's could run (a run that
+      // may write, not on native Windows), from the gateway's grant.
+      const gateway = this.gateway;
+      const hookPrograms: NonNullable<TurnHooksOptions['program']> | undefined =
+        gateway && conv.settings.permission !== 'read-only' && this.checkCommandDeps.platform !== 'win32'
+          ? (handle, mode) => gateway.hookProgram(handle, mode)
+          : undefined;
       const hooks = withContextHooks(teamHooks, {
         enabled: contextOn,
         provider: agent.provider,
@@ -10864,6 +10865,7 @@ export class Orchestrator {
         ...(contextStore
           ? { capture: (call: HookResult, cancelled: () => boolean) => captureCommandOutput(contextStore, conv.id, call, { cancelled }) }
           : {}),
+        ...(hookPrograms ? { program: hookPrograms, signal: turnSignal } : {}),
       });
       let inputs: ReturnType<typeof projectInputs>;
       try {
@@ -10889,7 +10891,8 @@ export class Orchestrator {
                 ? {
                     contextWorkspace: {
                       runAvailable: contextRunOn,
-                      captured: Boolean(contextStore) && CONTEXT_CAPTURE_PROVIDERS.includes(agent.provider),
+                      captured: Boolean(hooks?.replaceOutput),
+                      ...(agent.provider === 'codex' ? { codeMode: true } : {}),
                     },
                   }
                 : {}),

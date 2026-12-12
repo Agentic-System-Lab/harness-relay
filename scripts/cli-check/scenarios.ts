@@ -29,7 +29,7 @@ import {
   type Provider,
 } from '../../src/shared/types';
 import type { AgentEvent, ApprovalRequest, RunOptions, RunResult } from '../../src/server/agents/types';
-import type { ToolGateway } from '../../src/server/gateway';
+import { GATEWAY_FULL_ACCESS_ONLY, type ToolGateway } from '../../src/server/gateway';
 import { turnHooks, type TurnHooks } from '../../src/server/hooks';
 import { CONTEXT_CAPTURE_PROVIDERS, withContextHooks } from '../../src/server/contextWorkspace';
 import { loadShapes } from './layers';
@@ -285,6 +285,7 @@ const hookAfter: Scenario = {
  * which says whether the capture saw the output whole, from its first line to its last.
  */
 function contextHookOptions(c: Ctx, permission: Permission, team?: TurnHooks): Partial<RunOptions> {
+  const gateway = c.gateway;
   const hooks = withContextHooks(team, {
     enabled: true,
     provider: c.provider,
@@ -297,9 +298,18 @@ function contextHookOptions(c: Ctx, permission: Permission, team?: TurnHooks): P
     permission,
     // Every page's host looked up as a public one (with full access): nothing leaves this computer.
     net: { lookup: async () => ['93.184.215.14'] },
+    // A CLI whose hooks are a program per call gets Context workspace's own through the gateway's, as a turn does.
+    ...(gateway ? { program: (h, mode) => gateway.hookProgram(h, mode) } : {}),
   });
   return hooks ? { hooks } : {};
 }
+
+/**
+ * The CLIs that get Context workspace's hooks at a permission: Pi and Muse Code with full access only, where alone
+ * they have Harness Relay's tools (`GATEWAY_FULL_ACCESS_ONLY`).
+ */
+const contextHookClis = (permission: Permission, which: readonly Provider[]): Provider[] =>
+  which.filter((p) => permission === 'full' || !GATEWAY_FULL_ACCESS_ONLY.includes(p));
 
 /**
  * A command whose output is long, with a line in its middle that reaches the model only when the output
@@ -327,8 +337,8 @@ const hookContextCapture = (
   permission,
   command,
   answer: 'allow',
-  // Pi gets Context workspace's hooks with full access only (Harness Relay's tools reach it there alone).
-  only: permission === 'full' ? CONTEXT_CAPTURE_PROVIDERS : ['claude'],
+  // Pi and Muse Code get Context workspace's hooks with full access only (Harness Relay's tools reach them there alone).
+  only: contextHookClis(permission, CONTEXT_CAPTURE_PROVIDERS),
   noShape: true,
   extra: (c) => contextHookOptions(c, permission, hookOptions(c, 'after').hooks),
   checks: (r, c) => {
@@ -363,6 +373,36 @@ const hookContextCapture = (
 });
 
 /**
+ * Context workspace's own hooks alone, none of the team's, on a CLI whose hooks are a program per call: the after hook
+ * the gateway's program answers sets a long output aside (Codex, Muse Code) or adds a note naming context_search
+ * (Copilot, whose hooks only add words); nothing is asked before the call.
+ */
+const hookContextOwn = (name: string, permission: Permission): Scenario => ({
+  name,
+  permission,
+  command: LONG_OUTPUT,
+  answer: 'allow',
+  only: ['codex', 'copilot', 'muse'],
+  noShape: true,
+  extra: (c) => contextHookOptions(c, permission),
+  checks: (r, c) => {
+    const replaces = CONTEXT_CAPTURE_PROVIDERS.includes(c.provider);
+    const captured = reached(r, `CONTEXT-CAPTURED-${c.nonce}`);
+    const noted = reached(r, 'Context workspace tip');
+    const middle = reached(r, 'cli-check-line-350\\n') || reached(r, 'cli-check-line-350\n');
+    return [
+      calledShell(r),
+      replaces
+        ? { ok: captured, what: captured ? 'the replacement reached the model' : 'the replacement never reached the model' }
+        : { ok: noted, what: noted ? 'the note naming context_search reached the model' : 'the note never reached the model' },
+      replaces
+        ? { ok: !middle, what: middle ? 'the whole output reached the model too' : 'the long output was kept from the model' }
+        : { ok: middle, what: middle ? 'the output reached the model as it was' : 'the output was lost' },
+    ];
+  },
+});
+
+/**
  * A plain curl of a public page refused with `context_fetch` named, with the team's before hook on edits
  * only (any before hook turns Pi's gate on, `piGated()`; Claude Code is asked about commands whatever the
  * team's). With full access, where Pi gets Context workspace's hooks, the page's host is looked up first
@@ -373,7 +413,9 @@ const hookContextSteer = (name: string, permission: Permission): Scenario => ({
   permission,
   command: (c) => `curl -s https://cli-check.example/steer-${c.nonce}`,
   answer: 'allow',
-  only: permission === 'full' ? CONTEXT_CAPTURE_PROVIDERS : ['claude'],
+  // Steering needs a hook before the call: Claude Code's own, Pi's gate, or the team's on commands (for a CLI whose
+  // hooks are programs, which get none before a call for Context workspace alone).
+  only: contextHookClis(permission, ['claude', 'pi']),
   noShape: true,
   extra: (c) => {
     const team = turnHooks([{ id: 'check-edits', when: 'before', tools: 'edit', run: 'exit 0' }], {
@@ -846,6 +888,7 @@ export const SCENARIOS: Scenario[] = [
   hookContextCapture('hook-context-capture', 'edit', LONG_OUTPUT, 350),
   hookContextCapture('hook-context-capture-full', 'full', LONG_OUTPUT, 350),
   hookContextCapture('hook-context-capture-large', 'full', LARGE_OUTPUT, 3000, true),
+  hookContextOwn('hook-context-own', 'full'),
   hookContextSteer('hook-context-steer', 'full'),
   hookContextSteer('hook-context-steer-edit', 'edit'),
   projectRefused,

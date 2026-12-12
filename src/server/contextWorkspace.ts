@@ -13,12 +13,12 @@ import {
 } from 'node:fs';
 import { isIP } from 'node:net';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { HookTools, Permission, Provider } from '../shared/types';
+import { GATEWAY_SERVER_NAME, type HookTools, type Permission, type Provider } from '../shared/types';
 import { checkEnv, sandboxDenial } from './checkCommands';
 import { fileKey, nul, transaction, withheldFileKeys, type Database } from './db';
 import { hiddenNatively, isGit } from './files';
 import { dataAttr, dataBody, dataLine, type GatewayContext, type GatewayResult, type GatewayTool } from './gateway';
-import type { HookCall, HookResult, TurnHooks } from './hooks';
+import { programOnlyHooks, type HookCall, type HookResult, type TurnHooks, type TurnHooksOptions } from './hooks';
 import { t, withLang } from './i18n';
 import { checkedAddresses, pinnedSend, SYSTEM_NET, type McpNet } from './oauth/net';
 import { runProcess, stripAnsi, type SpawnOptions, type SpawnResult } from './process';
@@ -63,9 +63,10 @@ import {
  * - `context_fetch`: below full access, each host is asked about as a page the browser opens is (kind
  *   `fetch`, by host); a GET of public addresses only, checked and pinned on every hop
  *   (`checkedAddresses()`, `pinnedSend()`), no credentials or cookies, bounded size and time.
- * - Hooks (`withContextHooks()`): long shell output of Claude Code and Pi is indexed and replaced
- *   (`TurnHooks.replaceOutput`), and a plain curl/wget page dump refused with `context_fetch` named;
- *   Codex, Copilot and Muse only where the team's hooks already cover commands. No other call refused.
+ * - Hooks (`withContextHooks()`, `CONTEXT_HOOKS`): a long shell output is indexed and replaced
+ *   (`TurnHooks.replaceOutput`), but a command that only prints files or one set aside already this
+ *   turn; a plain curl/wget page dump is refused with `context_fetch` named, on Codex, Copilot and Muse
+ *   only where the team's hooks cover commands before a call already. No other call refused.
  * - What came from elsewhere goes back to the agent in data blocks (`dataBody()`).
  */
 
@@ -119,9 +120,12 @@ export const CONTEXT_LIMITS = {
   maxSearchReplyChars: 12_000,
   /** Default and max chunks read by `context_list` when reading chunks. */
   readDefaultChunks: 4,
-  readMaxChunks: 12,
-  /** Max characters returned when reading chunks directly. */
-  maxReadReplyChars: 20_000,
+  readMaxChunks: 16,
+  /**
+   * Max characters returned when reading chunks directly: a captured output (most under Claude Code's own
+   * 30,000) reads whole in one call.
+   */
+  maxReadReplyChars: 32_000,
   /** Minimum output characters from a CLI tool call before the soft `after` hook nudges the agent. */
   nudgeOutputChars: 8192,
   /** Max soft hook nudges sent to an agent in a single turn. */
@@ -154,14 +158,33 @@ export const CONTEXT_DATA_TAGS = [
 ] as const;
 
 /**
- * The CLIs whose hooks Harness Relay answers in their own process, starting nothing per call (Claude
- * Code's hook callbacks over its control protocol, Pi's gate extension over its RPC), and which let a
- * hook replace a call's result (Claude Code's `updatedToolOutput`, the gate's `replace`): Context
- * workspace steers them and captures their long shell output even in a chat without team hooks. The
- * other `HOOK_PROVIDERS` (Codex, Copilot, Muse) run a program for each hooked call, so they are only
- * steered, and told about long output, where the team's own hooks already cover the call.
+ * How Context workspace's own hooks work on each CLI whose adapter runs hooks (`HOOK_PROVIDERS`), even
+ * in a chat without the team's (`withContextHooks()`):
+ * - `program`: its hooks are a program started for each hooked call (Codex, Copilot, Muse Code), so
+ *   Context workspace adds no before hook of its own there (it steers only where the team's hooks cover
+ *   commands already), only an after hook on shell commands, in runs where the team's hooks could run.
+ *   Claude Code's hooks are callbacks over its control protocol and Pi's its gate extension: nothing
+ *   starts per call.
+ * - `replaces`: a hook may give the model other text in place of a call's result, so a long output is
+ *   set aside (Claude Code's `updatedToolOutput`, Pi's gate `replace`, Muse Code's and Codex's
+ *   `decision: block`, Copilot's `modifiedResult`), but for a call that keeps its result
+ *   (`HookResult.keepsResult`: one Claude Code or Copilot set aside itself, one from Codex's code mode).
+ * - `adds`: a hook's words are added to the result (Codex's `additionalContext`, Copilot's), so a long
+ *   output that could not be set aside gets a note (`contextNudgeAfter()`). Muse Code gives the model
+ *   the hook's answer in place of the result: a note alone there would cost it the output.
  */
-export const CONTEXT_CAPTURE_PROVIDERS: readonly Provider[] = ['claude', 'pi'];
+export const CONTEXT_HOOKS: Partial<Record<Provider, { program: boolean; replaces: boolean; adds: boolean }>> = {
+  claude: { program: false, replaces: true, adds: false },
+  pi: { program: false, replaces: true, adds: false },
+  codex: { program: true, replaces: true, adds: true },
+  copilot: { program: true, replaces: true, adds: true },
+  muse: { program: true, replaces: true, adds: false },
+};
+
+/** The CLIs whose long shell output Context workspace sets aside (`CONTEXT_HOOKS`' `replaces`). */
+export const CONTEXT_CAPTURE_PROVIDERS: readonly Provider[] = (Object.keys(CONTEXT_HOOKS) as Provider[]).filter(
+  (p) => CONTEXT_HOOKS[p]!.replaces,
+);
 
 /**
  * Fixed shell script for `context_run`: the command arrives only in `RELAY_CONTEXT_COMMAND`. Files the
@@ -1809,6 +1832,151 @@ export function pageDumpUrl(command: string): string | undefined {
 }
 
 /**
+ * The words of a command line and the operators between them, quotes and backslash escapes taken as the
+ * shell takes them; undefined for what it would do more with: a substitution (`$(…)`, backticks), a
+ * subshell or group, a quote left open, a line break, more than `max` words.
+ */
+function shellTokens(line: string, max = 200): { words: string[][]; ops: string[] } | undefined {
+  const words: string[][] = [[]];
+  const ops: string[] = [];
+  let word: string | undefined;
+  const end = () => {
+    if (word !== undefined) words.at(-1)!.push(word);
+    word = undefined;
+  };
+  let count = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === "'") {
+      const close = line.indexOf("'", i + 1);
+      if (close < 0) return undefined;
+      word = (word ?? '') + line.slice(i + 1, close);
+      i = close;
+    } else if (c === '"') {
+      let j = i + 1;
+      let text = '';
+      for (; j < line.length && line[j] !== '"'; j++) {
+        if (line[j] === '\\' && j + 1 < line.length) text += line[++j];
+        else if (line[j] === '$' || line[j] === '`') return undefined;
+        else text += line[j];
+      }
+      if (j >= line.length) return undefined;
+      word = (word ?? '') + text;
+      i = j;
+    } else if (c === '\\') {
+      if (i + 1 >= line.length || line[i + 1] === '\n') return undefined;
+      word = (word ?? '') + line[++i];
+    } else if (c === ' ' || c === '\t') {
+      end();
+    } else if (c === '|' || c === '&' || c === ';' || c === '<' || c === '>') {
+      end();
+      const two = line.slice(i, i + 2);
+      const op = ['||', '&&', '>>', '<<', '>&', '&>', '|&'].includes(two) ? two : c;
+      i += op.length - 1;
+      ops.push(op);
+      words.push([]);
+    } else if (
+      c === '`' ||
+      c === '(' ||
+      c === ')' ||
+      c === '{' ||
+      c === '}' ||
+      c === '\n' ||
+      c === '\r' ||
+      (c === '$' && line[i + 1] === '(')
+    ) {
+      return undefined;
+    } else {
+      word = (word ?? '') + c;
+    }
+    if (++count > 20_000) return undefined;
+  }
+  end();
+  if (words.reduce((n, w) => n + w.length, 0) > max) return undefined;
+  return { words, ops };
+}
+
+/** Programs that print the files they are given, with how many of their first operands are not files (a script). */
+const FILE_PRINTERS: Record<string, { script: number; takesArg: ReadonlySet<string> }> = {
+  cat: { script: 0, takesArg: new Set() },
+  nl: { script: 0, takesArg: new Set(['-b', '-d', '-f', '-h', '-i', '-l', '-n', '-s', '-v', '-w']) },
+  head: { script: 0, takesArg: new Set(['-n', '-c']) },
+  tail: { script: 0, takesArg: new Set(['-n', '-c']) },
+  bat: { script: 0, takesArg: new Set(['-r', '--line-range', '-l', '--language', '--style']) },
+  batcat: { script: 0, takesArg: new Set(['-r', '--line-range', '-l', '--language', '--style']) },
+  less: { script: 0, takesArg: new Set() },
+  more: { script: 0, takesArg: new Set() },
+  sed: { script: 1, takesArg: new Set(['-e', '--expression', '-f', '--file', '-l']) },
+  awk: { script: 1, takesArg: new Set(['-f', '-v', '-F']) },
+  gawk: { script: 1, takesArg: new Set(['-f', '-v', '-F']) },
+};
+
+/** Programs that pass lines on, keep some or number them: what may follow a file's print in a pipeline. */
+const LINE_FILTERS = new Set([...Object.keys(FILE_PRINTERS), 'cut', 'grep', 'rg', 'tr', 'fold', 'expand', 'column', 'sort', 'uniq', 'wc']);
+
+/** Whether a program's words print files it names: one of `FILE_PRINTERS` given at least one file, or git's `show <rev>:<path>` and `cat-file`. */
+function printsNamedFiles(words: readonly string[]): boolean {
+  const program = words[0]?.split('/').pop() ?? '';
+  if (program === 'git') {
+    let i = 1;
+    // git's own options before its command: `-C <dir>`, `--no-pager`, `-c key=value`.
+    while (i < words.length && words[i]!.startsWith('-')) i += words[i] === '-C' || words[i] === '-c' ? 2 : 1;
+    const sub = words[i];
+    const rest = words.slice(i + 1).filter((w) => !w.startsWith('-'));
+    if (sub === 'show') return rest.length > 0 && rest.every((w) => /^[^:\s]*:[^\s]+$/.test(w));
+    return sub === 'cat-file' && words.slice(i + 1).some((w) => w === '-p' || w === 'blob');
+  }
+  const spec = FILE_PRINTERS[program];
+  if (!spec) return false;
+  const operands: string[] = [];
+  let script = spec.script;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i]!;
+    if (w === '--') {
+      operands.push(...words.slice(i + 1));
+      break;
+    }
+    if (w.startsWith('-') && w !== '-') {
+      // A script given with a flag (`sed -e`, `awk -f`) is no longer an operand.
+      if ((program === 'sed' && /^(?:-e|--expression|-f|--file)$/.test(w)) || (program.endsWith('awk') && w === '-f')) script = 0;
+      if (spec.takesArg.has(w)) i++;
+      continue;
+    }
+    operands.push(w);
+  }
+  return operands.length > script && operands.slice(script).every((w) => w !== '-');
+}
+
+/**
+ * Whether a command line only prints files it names, so that the agent asked for that text whole: a file
+ * printer (`cat`, `nl`, `head`, `tail`, `sed -n`, `awk`, `bat`) or git's `show <rev>:<path>` and `cat-file`,
+ * given at least one file, maybe after `cd <dir> &&`, maybe piped through line filters (`| sed -n '1,200p'`,
+ * `| nl`, `| grep`). Its output is never set aside (`captureCommandOutput()`): setting a file's text aside
+ * would only have the agent read it again another way. Anything else (a chain, a redirect, a loop, a
+ * substitution, another program) is false.
+ */
+export function printsFiles(command: string): boolean {
+  // Errors sent away or into the output change nothing of what it prints.
+  const line = command
+    .trim()
+    .replace(/(^|[ \t])(?:[12]?>>?|&>)[ \t]*\/dev\/null(?=[ \t]|$)/g, '$1')
+    .replace(/(^|[ \t])2>&1(?=[ \t]|$)/g, '$1')
+    .trim();
+  if (!line || line.length > 4000) return false;
+  const tokens = shellTokens(line);
+  if (!tokens) return false;
+  let { words, ops } = tokens;
+  // `cd <dir> && …` first, as agents often start a command.
+  while (ops[0] === '&&' && words[0]?.length === 2 && words[0][0] === 'cd') {
+    words = words.slice(1);
+    ops = ops.slice(1);
+  }
+  if (ops.some((op) => op !== '|') || words.some((w) => !w.length)) return false;
+  if (!printsNamedFiles(words[0]!)) return false;
+  return words.slice(1).every((w) => LINE_FILTERS.has(w[0]!.split('/').pop() ?? ''));
+}
+
+/**
  * Before a shell call: a refusal that names `context_fetch` for a command that would print a whole page
  * into the agent's context (`pageDumpUrl()`, a URL `context_fetch` could read by its text); undefined for
  * every other call, so it goes on as it would. With `lookUp` (full access only), the page's host is first
@@ -1842,18 +2010,25 @@ const steerText = (url: string) =>
   `Not run, to keep a whole web page out of your context: fetch it with Harness Relay's context_fetch tool instead, {"url": ${JSON.stringify(url)}, "query": "<what you need from it>"}. It extracts the page's text, indexes it, and returns only the matching excerpts (search it again later with context_search). If you need the raw bytes or headers, or the page is on a private network (which context_fetch does not reach), write it to a file (curl -o) or pipe it through a filter.`;
 
 /**
- * After a call of a CLI that runs no program per hook: a note that a long output went into the agent's
- * context, naming the tools that keep the next one out (`nudgeMaxPerTurn` a turn at most). Never for
- * failed calls or for the Context workspace's own tools.
+ * After a shell call whose long output went to the agent as it was (a CLI that adds a hook's words to a
+ * result, where it could not be set aside): a note naming the tools that keep the next one out
+ * (`nudgeMaxPerTurn` a turn at most). Never for a failed call, Context workspace's own tools or a
+ * command that only prints files (`printsFiles()`). `codeMode`: the call came from Codex's code mode,
+ * whose script got the output whole: the note says how to index it from there.
  */
-export function contextNudgeAfter(call: HookResult, state: { count: number }): string | undefined {
+export function contextNudgeAfter(call: HookResult, state: { count: number }, codeMode?: Provider): string | undefined {
   if (state.count >= CONTEXT_LIMITS.nudgeMaxPerTurn) return undefined;
   if (call.failed || call.kind !== 'command') return undefined;
   if (call.tool.toLowerCase().includes('context_')) return undefined;
+  if (call.command && printsFiles(call.command)) return undefined;
   const len = call.output?.length ?? 0;
   if (len < CONTEXT_LIMITS.nudgeOutputChars) return undefined;
   state.count++;
-  return `Context workspace tip: that command printed about ${Math.round(len / 1024)} KB into your context. For long logs, files or web pages, context_index, context_fetch and context_search (and context_run for read-only commands) keep the text out and return only the excerpts you ask for.`;
+  const fromCode =
+    codeMode === 'codex'
+      ? ` From exec's JavaScript, pass a long output to tools.mcp__${GATEWAY_SERVER_NAME}__context_index({content: output}) and search it with tools.mcp__${GATEWAY_SERVER_NAME}__context_search, instead of printing it.`
+      : '';
+  return `Context workspace tip: that command returned about ${Math.round(len / 1024)} KB of output. For long logs, files or web pages, context_index, context_fetch and context_search (and context_run for read-only commands) keep the text out of your context and return only the excerpts you ask for.${fromCode}`;
 }
 
 /** At most `n` UTF-16 units of `s` from its start (`end`: from its end), never half a character. */
@@ -1866,11 +2041,12 @@ function sliceChars(s: string, n: number, end = false): string {
 }
 
 /**
- * After a shell call of a CLI whose hooks may replace its result (`CONTEXT_CAPTURE_PROVIDERS`): a long
- * output (`captureOutputChars`) is indexed as a command source of the conversation (its end kept when
- * it is longer than a source may be), and the text that replaces it in the agent's context is returned:
- * its start, its end and the source's id to search the rest with. Undefined for a short output, a call
- * that is not a command, and the Context workspace's own tools.
+ * After a shell call of a CLI whose hooks may replace its result (`contextCaptures()`): a long output
+ * (`captureOutputChars`) is indexed as a command source of the conversation (its end kept when it is
+ * longer than a source may be), and the text that replaces it in the agent's context is returned: its
+ * start, its end, the source's id to search the rest with and how to read all of it in order. Undefined
+ * for a short output, a call that is not a command, the Context workspace's own tools, and a command
+ * that only prints files (`printsFiles()`): the agent asked for that text, and would read it again.
  */
 export async function captureCommandOutput(
   store: ContextWorkspaceStore,
@@ -1881,6 +2057,7 @@ export async function captureCommandOutput(
   if (call.kind !== 'command') return undefined;
   const output = stripAnsi(call.output ?? '');
   if (output.length <= CONTEXT_LIMITS.captureOutputChars) return undefined;
+  if (call.command && printsFiles(call.command)) return undefined;
   const kept = truncateUtf8Bytes(output, CONTEXT_LIMITS.maxSourceBytes, true);
   const command = dataLine(call.command ?? '').trim();
   const res = await store.index({
@@ -1898,8 +2075,9 @@ export async function captureCommandOutput(
   const head = sliceChars(output, CONTEXT_LIMITS.captureHeadChars);
   const tail = sliceChars(output, CONTEXT_LIMITS.captureTailChars, true);
   const hidden = output.length - head.length - tail.length;
+  const id = res.source.id;
   return [
-    `[Harness Relay kept this output out of your context: ${output.length} characters${call.failed ? ' from a command that failed' : ''}, indexed as ${res.source.id}${kept.truncated ? ' (its last 2 MB)' : ''}. Its start and end are below; find anything else in it with context_search {"query": "<what you need>", "source_id": "${res.source.id}"}, or read it in order with context_list {"source_id": "${res.source.id}"}.]`,
+    `[Harness Relay kept this output out of your context: ${output.length} characters${call.failed ? ' from a command that failed' : ''}, indexed as ${id}${kept.truncated ? ' (its last 2 MB)' : ''}. Its start and end are below. Find what you need in it with context_search {"query": "<what you need>", "source_id": "${id}"}; to read all of it, use context_list {"source_id": "${id}", "chunk_count": ${CONTEXT_LIMITS.readMaxChunks}} (${res.source.chunks} chunk${res.source.chunks === 1 ? '' : 's'}) instead of running the command again.]`,
     '--- start ---',
     head,
     `--- ${hidden} characters not shown ---`,
@@ -1921,13 +2099,6 @@ export function contextCommandHooks(team: TurnHooks | undefined): GatewayContext
   };
 }
 
-/**
- * The CLIs whose hooks add an after hook's words to a call's result rather than put them in its place
- * (Codex's `additionalContext`, Copilot's): only they are told about a long output. Muse gives the model
- * the hook's answer instead of the result, so a note there would cost it the output.
- */
-const CONTEXT_NUDGE_PROVIDERS: readonly Provider[] = ['codex', 'copilot'];
-
 /** A promise's value, or undefined once `ms` went by (it runs on; its value is dropped). */
 function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
   let timer: NodeJS.Timeout | undefined;
@@ -1938,16 +2109,19 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
 }
 
 /**
- * The turn's hooks with Context workspace's own around the team's, while the turn has its tools:
- * - Claude Code and Pi (`CONTEXT_CAPTURE_PROVIDERS`, answered in their own process): a command that
- *   would print a whole page `context_fetch` can read is refused with it named (`contextSteerBefore()`),
- *   and a long shell output is indexed and replaced (`capture`, given as `replaceOutput`, within
- *   `captureDeadlineMs`). Pi's gate is not turned on for this alone (its before kinds stay the team's,
- *   `piGated()`): Pi gets Harness Relay's tools with full access only (`GATEWAY_FULL_ACCESS_ONLY`), so it
- *   steers only when the team has before hooks of any kind, which turn its gate on.
- * - Codex, Copilot and Muse run a program for each hooked call: only calls the team's hooks already
- *   cover are steered; Codex and Copilot are also told about a long output (`contextNudgeAfter()`,
- *   `CONTEXT_NUDGE_PROVIDERS`). No kind is added.
+ * The turn's hooks with Context workspace's own around the team's, while the turn has its tools, on a
+ * CLI whose hooks it uses (`CONTEXT_HOOKS`):
+ * - Before a shell call, a command that would print a whole page `context_fetch` can read is refused
+ *   with it named (`contextSteerBefore()`): always for Claude Code; for Pi where its gate asks (its
+ *   before kinds stay the team's, `piGated()`); for a CLI that starts a program per hook only where the
+ *   team's hooks cover commands already, so that no program starts before every command for it.
+ * - After a shell call, its long output is set aside where the CLI lets a hook replace the result
+ *   (`capture`, given as `replaceOutput`, within `captureDeadlineMs`), never twice for the same command
+ *   in a turn: run again, it comes back whole. Where it cannot be (Copilot, Codex's code mode) a note
+ *   says so (`contextNudgeAfter()`). A CLI that starts a program per hook gets this after hook even
+ *   without the team's hooks, from the gateway's grant (`program`), when `programs` says the turn may
+ *   (a run that may write, not on native Windows, as the team's hooks): those hooks alone are
+ *   `optional`, so a turn whose CLI cannot take them runs without them.
  * Never refuses anything else; the team's own refusal and notes come first.
  */
 export function withContextHooks(
@@ -1962,52 +2136,60 @@ export function withContextHooks(
     permission?: Permission;
     /** Where that lookup goes (tests give their own). */
     net?: McpNet;
+    /**
+     * For a CLI that starts a program per hook, in a turn where it may run hooks without the team's: the
+     * gateway's grant of a hook program (`ToolGateway.hookProgram()`), and the turn's end, which stops it.
+     */
+    program?: NonNullable<TurnHooksOptions['program']>;
+    signal?: AbortSignal;
   },
 ): TurnHooks | undefined {
-  if (!o.enabled || !o.gatewayGranted) return inner;
+  const cli = CONTEXT_HOOKS[o.provider];
+  if (!o.enabled || !o.gatewayGranted || !cli) return inner;
+  const capture = cli.replaces ? o.capture : undefined;
+  // A program per hook: none started when there is nothing to do after a call (no output to set aside, no note to
+  // add), nor without one to start (the team's, or the gateway's grant).
+  if (cli.program && ((!capture && !cli.adds) || (!inner && !o.program))) return inner;
+  const base = inner ?? programOnlyHooks(cli.program ? o.program : undefined, o.signal);
   const covers = (when: 'before' | 'after') => Boolean(inner && (inner.kinds(when).has('command') || inner.kinds(when).has('any')));
   const join = (a?: string, b?: string) => (a && b ? `${a}\n\n${b}` : (a ?? b));
   const steer = (call: HookCall) => contextSteerBefore(call, { net: o.net, lookUp: o.permission === 'full' });
-
-  if (!CONTEXT_CAPTURE_PROVIDERS.includes(o.provider)) {
-    const nudges = covers('after') && CONTEXT_NUDGE_PROVIDERS.includes(o.provider);
-    if (!inner || (!covers('before') && !nudges)) return inner;
-    const notes = { count: 0 };
-    return {
-      program: inner.program.bind(inner),
-      dispose: inner.dispose.bind(inner),
-      kinds: (when) => inner.kinds(when),
-      budgetSec: (when) => inner.budgetSec(when),
-      async before(call, limitSec) {
-        return (await inner.before(call, limitSec)) ?? (covers('before') ? steer(call) : undefined);
-      },
-      async after(call, limitSec) {
-        return join(await inner.after(call, limitSec), nudges ? contextNudgeAfter(call, notes) : undefined);
-      },
-    };
-  }
-
-  const capture = o.capture;
+  // A program per hook steers only where the team's hooks ask before commands already.
+  const steers = !cli.program || covers('before');
+  const notes = { count: 0 };
+  // The commands whose output was set aside this turn: run again, the agent wants it whole.
+  const setAside = new Set<string>();
+  const replaces = (call: HookResult) => Boolean(capture) && !call.keepsResult;
   return {
-    program: inner ? inner.program.bind(inner) : () => undefined,
-    dispose: inner ? inner.dispose.bind(inner) : async () => undefined,
+    program: base.program.bind(base),
+    dispose: base.dispose.bind(base),
+    ...(inner ? {} : { optional: true }),
     kinds(when) {
       const kinds = new Set<HookTools>(inner?.kinds(when) ?? []);
-      // Pi's before hooks turn its gate on for every call (`piGated()`): left as the team has them.
-      if (when === 'after' || o.provider !== 'pi') kinds.add('command');
+      // Before a call: Claude Code always; Pi's before hooks turn its gate on for every call (`piGated()`), and a program
+      // per hook would start before every command, so both stay as the team has them.
+      if (when === 'after' || (!cli.program && o.provider !== 'pi')) kinds.add('command');
       return kinds;
     },
     // Indexing a long output takes a moment: the CLI waits for it, never past Harness Relay's own deadline.
-    budgetSec: (when) => Math.max(inner?.budgetSec(when) ?? 0, when === 'after' ? 30 : 5),
+    budgetSec: (when) =>
+      when === 'after' ? Math.max(base.budgetSec(when), 30) : cli.program ? base.budgetSec(when) : Math.max(base.budgetSec(when), 5),
     async before(call, limitSec) {
       const team = inner ? await inner.before(call, limitSec) : undefined;
-      return team ?? steer(call);
+      return team ?? (steers ? steer(call) : undefined);
     },
-    after: async (call, limitSec) => (inner ? inner.after(call, limitSec) : undefined),
+    async after(call, limitSec) {
+      const team = inner ? await inner.after(call, limitSec) : undefined;
+      // A note only where the output could not be set aside: the CLI adds words, and keeps this result or replaces none.
+      const note = cli.adds && !replaces(call) ? contextNudgeAfter(call, notes, call.keepsResult ? o.provider : undefined) : undefined;
+      return join(team, note);
+    },
     ...(capture
       ? {
           async replaceOutput(call: HookResult) {
-            if (call.tool.toLowerCase().includes('context_')) return undefined;
+            if (call.tool.toLowerCase().includes('context_') || call.keepsResult) return undefined;
+            const command = call.command?.trim();
+            if (command && setAside.has(command)) return undefined;
             // The output stays as it was when setting it aside fails or takes too long; one too slow is then given up,
             // what it had indexed removed and its eviction stopped, so that no source the agent was never told of stays.
             let waited = true;
@@ -2017,6 +2199,7 @@ export function withContextHooks(
               CONTEXT_LIMITS.captureDeadlineMs,
             );
             waited = false;
+            if (replaced !== undefined && command) setAside.add(command);
             return replaced;
           },
         }

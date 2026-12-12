@@ -1014,6 +1014,7 @@ describe('layers 2 and 3: what they run', () => {
       'hook-context-capture',
       'hook-context-capture-full',
       'hook-context-capture-large',
+      'hook-context-own',
       'hook-context-steer',
       'hook-context-steer-edit',
       'project-setup-refused',
@@ -1029,10 +1030,21 @@ describe('layers 2 and 3: what they run', () => {
     // A working directory's own Claude Code setup: Claude Code's alone, with no shape of their own to save.
     for (const s of SCENARIOS.filter((x) => x.name.startsWith('project-setup') || x.name.startsWith('config-')))
       expect(s).toMatchObject({ only: ['claude'], noShape: true, permission: 'edit' });
-    // Context workspace's capture and steering: the CLIs whose hooks may replace a result, with no shape of their own
-    // to save; Pi only with full access, where it gets them.
-    for (const s of SCENARIOS.filter((x) => x.name.startsWith('hook-context')))
-      expect(s, s.name).toMatchObject({ only: s.permission === 'full' ? ['claude', 'pi'] : ['claude'], noShape: true });
+    // Context workspace's capture and steering, with no shape of their own to save: the captures on every CLI whose hooks
+    // may replace a result, the steerings where a hook is asked before a call for it (Claude Code, Pi's gate), Pi and
+    // Muse Code only with full access, where they get them; Context workspace's hooks alone on the CLIs whose hooks are
+    // programs.
+    const at = (s: (typeof SCENARIOS)[number], clis: string[]) =>
+      s.permission === 'full' ? clis : clis.filter((p) => p !== 'pi' && p !== 'muse');
+    for (const s of SCENARIOS.filter((x) => x.name.startsWith('hook-context-capture')))
+      expect(s, s.name).toMatchObject({ only: at(s, ['claude', 'pi', 'codex', 'copilot', 'muse']), noShape: true });
+    for (const s of SCENARIOS.filter((x) => x.name.startsWith('hook-context-steer')))
+      expect(s, s.name).toMatchObject({ only: at(s, ['claude', 'pi']), noShape: true });
+    expect(SCENARIOS.find((x) => x.name === 'hook-context-own')).toMatchObject({
+      only: ['codex', 'copilot', 'muse'],
+      noShape: true,
+      permission: 'full',
+    });
     expect(SCENARIOS.filter((x) => x.name.startsWith('hook-context') && x.permission !== 'full').map((x) => x.name)).toEqual([
       'hook-context-capture',
       'hook-context-steer-edit',

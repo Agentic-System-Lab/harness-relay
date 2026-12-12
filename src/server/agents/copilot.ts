@@ -38,6 +38,8 @@ import { agentConfigPath, antigravityProjectFingerprint } from './antigravity';
 import { copilotHooksListed, copilotTeamHooks, type CopilotTeamHooks } from './copilotHooks';
 import {
   AgentRunError,
+  HooksUnavailableError,
+  withoutOptionalHooks,
   turnTimeoutMs,
   clip,
   clipPath,
@@ -1647,7 +1649,13 @@ export function copilotSignedOut(message: string): boolean {
 
 export const copilotRunner: AgentRunner = {
   provider: 'copilot',
-  async run(asked): Promise<RunResult> {
+  // Context workspace's own hooks alone never cost a turn: one Copilot cannot take runs without them.
+  run: (asked) => withoutOptionalHooks(asked, (o) => copilotOnce.run(o)),
+};
+
+/** One try at a turn, with the hooks it was given. */
+const copilotOnce = {
+  async run(asked: RunOptions): Promise<RunResult> {
     if (asked.signal.aborted) throw new AgentRunError(t().stopped, true);
     const given = asked.toolless ? copilotToolless(asked) : asked;
     // On the user's own endpoint: its BYOK variables, the model as the endpoint names it, and an effort it takes.
@@ -1966,7 +1974,7 @@ async function copilotTurn(o: RunOptions, args: string[], env: NodeJS.ProcessEnv
       const { text, reachedModel } = await inspect('/env');
       if (userAborted) throw new AgentRunError(t().stopped, true);
       if (reachedModel || !copilotHooksListed(text, how.teamHooks.file, how.teamHooks.events)) {
-        throw new AgentRunError(t().copilotHooksUnchecked);
+        throw new HooksUnavailableError(t().copilotHooksUnchecked);
       }
     }
 

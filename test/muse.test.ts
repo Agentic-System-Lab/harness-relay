@@ -71,6 +71,7 @@ import {
   rememberMuseSession,
   removeEmptyMountPoints,
   type MuseToolCall,
+  MUSE_HOOK_ANSWER_MAX,
   MUSE_HOOK_MAX_WAIT,
   museHookCall,
   museHookHandler,
@@ -2333,6 +2334,32 @@ describe("the team's hooks, through Muse Code's own hooks", () => {
     });
     expect(JSON.parse(after.stdout!)).toEqual({ decision: 'block', reason: '{"stdout":"a.ts","exit_code":0}\n\nlint failed' });
     expect(await museHookHandler(fake({}))('after', { tool_name: 'bash' })).toEqual({ code: 0 });
+  });
+
+  it("sets a long output aside from the command's own text, and keeps its answer within what Muse reads", async () => {
+    const seen: (string | undefined)[] = [];
+    const replacing = (said?: string): TurnHooks => ({
+      ...fake({ after: ['command'] }, undefined, said),
+      replaceOutput: async (call) => (seen.push(call.output), `SET ASIDE ${'x'.repeat(2_000)}`),
+    });
+    const response = JSON.stringify({ chunk_id: 'c1', command: 'make', exit_code: 0, output: 'line 1\nline 2\n', truncated: false });
+    const payload = { tool_name: 'bash', tool_input: { command: 'make' }, tool_response: response };
+    const plain = JSON.parse((await museHookHandler(replacing())('after', payload)).stdout!);
+    expect(seen).toEqual(['line 1\nline 2\n']);
+    expect(plain).toEqual({ decision: 'block', reason: `SET ASIDE ${'x'.repeat(2_000)}` });
+    // The team's words past what Muse reads: cut, their start and the replacement kept, the answer within the limit.
+    const long = `lint failed: ${'é'.repeat(20_000)}`;
+    const answer = (await museHookHandler(replacing(long))('after', payload)).stdout!;
+    expect(Buffer.byteLength(answer)).toBeLessThanOrEqual(MUSE_HOOK_ANSWER_MAX);
+    const reason = JSON.parse(answer).reason as string;
+    expect(reason.startsWith(`SET ASIDE ${'x'.repeat(2_000)}\n\nlint failed: éé`)).toBe(true);
+    expect(reason).toMatch(/cut to the length Muse Code reads/);
+    // Without a replacement, the result's end where the words leave room for it.
+    const noisy = JSON.stringify({ output: '\u0001'.repeat(5_000), exit_code: 0 });
+    const kept = (await museHookHandler(fake({ after: ['command'] }, undefined, long))('after', { ...payload, tool_response: noisy }))
+      .stdout!;
+    expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(MUSE_HOOK_ANSWER_MAX);
+    expect(JSON.parse(kept).reason).toContain('lint failed: é');
   });
 
   it.skipIf(process.platform === 'win32')(

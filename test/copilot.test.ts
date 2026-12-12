@@ -74,7 +74,8 @@ import {
   copilotGuardArgs,
 } from '../src/server/agents/copilot';
 import { copilotHookCall, copilotHooksListed, copilotTeamHooks } from '../src/server/agents/copilotHooks';
-import { turnHooks } from '../src/server/hooks';
+import { turnHooks, type TurnHooks } from '../src/server/hooks';
+import type { HookHandler } from '../src/server/gateway';
 import { AgentRunError, type AgentEvent, type ApprovalRequest, type RunOptions } from '../src/server/agents/types';
 import { t, withLang } from '../src/server/i18n';
 import { discoverModels } from '../src/server/models';
@@ -115,6 +116,44 @@ describe('Copilot team hooks', () => {
       input: { command: 'echo one; echo two' },
       output: 'done',
     });
+  });
+
+  it('leaves an output Copilot set aside itself as it is, never reading the file its notice names', () => {
+    const notice = 'Output too large to read at once (59.5 KB). Saved to: /tmp/1765-copilot-tool-output-a.txt\nseq 1 12000…';
+    const call = copilotHookCall({ toolName: 'bash', toolArgs: { command: 'seq 1 12000' }, toolResult: { textResultForLlm: notice } }, CWD);
+    expect(call.keepsResult).toBe(true);
+    expect(call.output).toBe(notice);
+  });
+
+  it('answers after a command: a long output set aside as modifiedResult, with the hooks’ words added', async () => {
+    let answer: HookHandler | undefined;
+    const hooks: TurnHooks = {
+      kinds: (when) => new Set(when === 'after' ? ['command'] : []),
+      budgetSec: () => 30,
+      before: async () => undefined,
+      after: async (c) => (c.command === 'lint' ? 'lint failed' : undefined),
+      replaceOutput: async (c) => (c.command === 'ls' ? undefined : `SET ASIDE ${c.command}`),
+      program: (handle) => (
+        (answer = handle),
+        { bin: '/node', args: ['relay-hook'], env: { RELAY_HOOK_TOKEN: 'test-capability' }, socketDir: dataDir }
+      ),
+      dispose: async () => undefined,
+    };
+    copilotTeamHooks(hooks, dataDir);
+    const after = async (command: string, extra: Record<string, unknown> = {}) =>
+      answer!('after', { toolName: 'bash', toolArgs: { command }, toolResult: { textResultForLlm: 'out' }, ...extra });
+    expect(JSON.parse((await after('make')).stdout!)).toEqual({ modifiedResult: { textResultForLlm: 'SET ASIDE make' } });
+    expect(JSON.parse((await after('lint')).stdout!)).toEqual({
+      modifiedResult: { textResultForLlm: 'SET ASIDE lint' },
+      additionalContext: 'lint failed',
+    });
+    expect(await after('ls')).toEqual({ code: 0 });
+    // Copilot set it aside itself: the hooks' words alone.
+    const kept = { toolResult: { textResultForLlm: 'Output too large to read at once (59.5 KB). Saved to: /tmp/x.txt' } };
+    expect(await after('make', kept)).toEqual({ code: 0 });
+    expect(JSON.parse((await after('lint', kept)).stdout!)).toEqual({ additionalContext: 'lint failed' });
+    // A call that failed: the words as an exit 2's text, nothing replaced.
+    expect(await after('lint', { error: 'no such file' })).toEqual({ code: 2, stdout: 'lint failed' });
   });
 
   it('resolves native edit paths and marks an error result', () => {

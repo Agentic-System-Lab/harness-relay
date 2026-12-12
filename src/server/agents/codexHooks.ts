@@ -4,7 +4,7 @@ import { PROVIDER_LABEL } from '../../shared/types';
 import { patchFilePaths } from '../patchFiles';
 import { HOOK_WAIT, commandHookHandler, shellWords, type HookResult, type TurnHooks } from '../hooks';
 import { t } from '../i18n';
-import { AgentRunError } from './types';
+import { HooksUnavailableError } from './types';
 
 const EVENTS = [
   { name: 'PreToolUse', eventName: 'preToolUse', when: 'before' },
@@ -19,7 +19,16 @@ export function codexHookCall(payload: Record<string, any>, cwd: string): HookRe
   const output = typeof response === 'string' ? response : JSON.stringify(response);
   const failed =
     response?.isError === true || response?.success === false || (typeof response?.exit_code === 'number' && response.exit_code !== 0);
-  const result = { tool, input, ...(output !== undefined ? { output } : {}), ...(failed ? { failed } : {}) };
+  // A shell call from code mode's JavaScript (`tools.exec_command`, its id `exec-…`): a `decision: block` would reject
+  // the script's call (codex 0.167), so its result is never replaced, only added to.
+  const keepsResult = typeof payload.tool_use_id === 'string' && payload.tool_use_id.startsWith('exec-');
+  const result = {
+    tool,
+    input,
+    ...(output !== undefined ? { output } : {}),
+    ...(failed ? { failed } : {}),
+    ...(keepsResult ? { keepsResult } : {}),
+  };
   if (tool === 'Bash') return { ...result, kind: 'command', command: typeof input?.command === 'string' ? input.command : undefined };
   if (tool === 'apply_patch') {
     const dir = typeof payload.cwd === 'string' ? resolve(cwd, payload.cwd) : cwd;
@@ -35,7 +44,7 @@ export function codexTeamHooks(hooks: TurnHooks, cwd: string, deniedPaths?: read
   } catch {
     // Accounts without a passwd entry fall back to the process environment or Codex's default.
   }
-  if (/^(?:powershell|pwsh)(?:\.exe)?$/.test(basename(shell))) throw new AgentRunError(t().codexHookShell);
+  if (/^(?:powershell|pwsh)(?:\.exe)?$/.test(basename(shell))) throw new HooksUnavailableError(t().codexHookShell);
 
   const handle = commandHookHandler(
     hooks,
@@ -45,10 +54,17 @@ export function codexTeamHooks(hooks: TurnHooks, cwd: string, deniedPaths?: read
       }
       return codexHookCall(payload, cwd);
     },
-    (said) => ({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: said } }),
+    // `decision: block` gives the model its reason in place of the call's output (a long output set aside, then what
+    // the hooks said); `additionalContext` adds the hooks' words beside an output left as it was.
+    (said, _call, replaced) =>
+      replaced !== undefined
+        ? { decision: 'block', reason: [replaced, said].filter(Boolean).join('\n\n') }
+        : said
+          ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: said } }
+          : {},
   );
   const program = hooks.program(handle);
-  if (!program) throw new AgentRunError(t().hooksNoProgram(PROVIDER_LABEL.codex));
+  if (!program) throw new HooksUnavailableError(t().hooksNoProgram(PROVIDER_LABEL.codex));
   if (deniedPaths) {
     // The out-of-sandbox program is invoked with its script, socket and token file in that order.
     // A sandboxed command must not be able to change the script or read the token.
@@ -59,7 +75,7 @@ export function codexTeamHooks(hooks: TurnHooks, cwd: string, deniedPaths?: read
         return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
       });
     if (!protectedFile(program.args[0]) || !protectedFile(program.args[2])) {
-      throw new AgentRunError(t().codexHooksUnprotected);
+      throw new HooksUnavailableError(t().codexHooksUnprotected);
     }
   }
   const definitions = EVENTS.flatMap(({ name, eventName, when }) => {
@@ -95,7 +111,7 @@ export async function codexListTeamHooks(
   } catch {
     // An older CLI can ignore the config keys. With team hooks installed, it must confirm them.
   }
-  throw new AgentRunError(t().codexHooksUnchecked);
+  throw new HooksUnavailableError(t().codexHooksUnchecked);
 }
 
 /** Match only the definitions passed by this invocation. Codex supplies the current hash for each. */
@@ -109,7 +125,7 @@ export function codexBindTeamHooks(
     const matches = hooks.filter((hook) => matchesDefinition(hook, definition));
     const hook = matches[0];
     if (matches.length !== 1 || typeof hook?.key !== 'string' || typeof hook.currentHash !== 'string' || !hook.currentHash) {
-      throw new AgentRunError(t().codexHooksUnchecked);
+      throw new HooksUnavailableError(t().codexHooksUnchecked);
     }
     return { key: hook.key, hash: hook.currentHash, definition };
   });
@@ -147,7 +163,7 @@ export function codexVerifyTeamHooks(list: HookList, bindings: HookBinding[]): S
       hook.currentHash !== hash ||
       !matchesDefinition(hook, definition)
     ) {
-      throw new AgentRunError(t().codexHooksUnchecked);
+      throw new HooksUnavailableError(t().codexHooksUnchecked);
     }
   }
   return new Set(bindings.map(({ key }) => key));

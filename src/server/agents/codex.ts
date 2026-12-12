@@ -23,6 +23,8 @@ import { JsonRpcConnection, RpcError } from './acp';
 import { codexBindTeamHooks, codexListTeamHooks, codexTeamHooks, codexVerifyTeamHooks } from './codexHooks';
 import {
   AgentRunError,
+  HooksUnavailableError,
+  withoutOptionalHooks,
   TURN_TIMEOUT_MS,
   turnTimeoutMs,
   clip,
@@ -1254,21 +1256,25 @@ export const CODEX_PROFILE_LOAD_FAILED = /failed to load workspace requirements/
 
 export const codexRunner: AgentRunner = {
   provider: 'codex',
-  async run(o): Promise<RunResult> {
-    // Codex's legacy sandbox mode: no profile, so neither the deny list nor the team's protected paths.
-    const legacy = { ...o, protectedPaths: [], guard: undefined };
-    if (profilesUnavailable) return codexTurnRunner.run(legacy);
-    try {
-      return await codexTurnRunner.run(o);
-    } catch (err) {
-      const profiled = codexProfile(o.permission, o.protectedPaths ?? agentProtectedReads(), process.platform, o.addDirs, o.guard);
-      if (!profiled || !(err instanceof AgentRunError) || err.aborted || !CODEX_PROFILE_LOAD_FAILED.test(err.message)) throw err;
-      profilesUnavailable = true;
-      if (o.hooks && o.permission === 'edit') throw new AgentRunError(t().codexHooksUnprotected);
-      console.warn(`[codex] it cannot load a permission profile here (${err.message}): using its legacy sandbox, without the deny list`);
-      return codexTurnRunner.run(legacy);
-    }
-  },
+  // Context workspace's own hooks alone never cost a turn: one Codex cannot take runs without them.
+  run: (o) => withoutOptionalHooks(o, codexRunProfiled),
+};
+
+/** A turn with Codex's permission profile, or its legacy sandbox where profiles do not load. */
+const codexRunProfiled = async (o: RunOptions): Promise<RunResult> => {
+  // Codex's legacy sandbox mode: no profile, so neither the deny list nor the team's protected paths.
+  const legacy = { ...o, protectedPaths: [], guard: undefined };
+  if (profilesUnavailable) return codexTurnRunner.run(legacy);
+  try {
+    return await codexTurnRunner.run(o);
+  } catch (err) {
+    const profiled = codexProfile(o.permission, o.protectedPaths ?? agentProtectedReads(), process.platform, o.addDirs, o.guard);
+    if (!profiled || !(err instanceof AgentRunError) || err.aborted || !CODEX_PROFILE_LOAD_FAILED.test(err.message)) throw err;
+    profilesUnavailable = true;
+    if (o.hooks && o.permission === 'edit') throw new HooksUnavailableError(t().codexHooksUnprotected);
+    console.warn(`[codex] it cannot load a permission profile here (${err.message}): using its legacy sandbox, without the deny list`);
+    return codexTurnRunner.run(legacy);
+  }
 };
 
 /** For tests: forget that profiles were found not to load. */
