@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { Provider } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { acceptNextDialog, finishedReply, openTeamChat, proposedTeam, replies, send, settled, startChat } from '../support/app';
+import { acceptNextDialog, finishedReply, openTeamChat, proposedTeam, replies, saveLead, send, settled, startChat } from '../support/app';
 import type { RelayServer } from '../support/relay';
 import { withClis } from '../support/clis';
 
@@ -290,9 +290,7 @@ test.describe('lead member agent config', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // The card's one Save keeps it.
-    const save = leadCard.getByRole('button', { name: 'Save', exact: true });
-    await save.click();
-    await expect(save).toBeDisabled();
+    await saveLead(page);
     await page.reload();
     await page.locator('#settings-lead-config > summary').click();
     await expect(
@@ -318,8 +316,7 @@ test.describe('lead member agent config', () => {
     await again.locator(':scope > summary').click();
     await again.getByRole('checkbox', { name: 'Customize agent config for the lead member only' }).uncheck();
     await expect(again).toContainText('Currently inheriting Claude Code’s account settings');
-    await page.locator('#settings-lead').getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.locator('#settings-lead').getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await saveLead(page);
     await page.reload();
     await page.locator('#settings-lead-config > summary').click();
     await expect(

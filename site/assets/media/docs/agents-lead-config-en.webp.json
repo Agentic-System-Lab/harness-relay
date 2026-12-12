@@ -1,4 +1,4 @@
 {
   "prompt": "Origin: Chromium screenshot of the built Harness Relay UI. The Agent config row of Settings → Members → Lead member, opened (it is folded until clicked) and cropped to it: Customize agent config for the lead member only ticked, the subagents and workflows switches, and what Claude Code loads by itself after Ask and Ask again, its Skills tab with two sample skills, one ticked and marked left out. Sample skills with the fake Claude Code on an isolated local server. Language en, viewport 1280 × 3000. Encoded with cwebp -q 86.",
-  "createdAt": "2026-12-12T05:46:05.000Z"
+  "createdAt": "2026-12-12T06:22:45.000Z"
 }
