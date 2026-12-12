@@ -68,7 +68,7 @@ src/
     protect.ts             完全存取以外的 agent 碰不到的地方：瀏覽器的資料夾與資料庫連同機密的金鑰檔（protectedReads）、可編輯模式下 Harness Relay 自己的資料夾
     orchestrator.ts        團隊回合：決定誰發言、交付 prompt、把串流寫進訊息；自動組隊、重新傳送
     turnRecovery.ts        失敗的回合與被停止打斷的執行：錯誤的種類（classifyRunError）、回合接下來怎麼做（recoveryStep：重試、換模型或帳號）、重新啟動後接續執行
-    skillMenu.ts doctor.ts 輸入框的 / 技能選單（skillMenu、newChatSkillMenu）、帶技能送出的訊息，以及內建 harness-relay-doctor 的報告（doctorReport、doctorSection）
+    skillMenu.ts doctor.ts 輸入框的 / 技能選單（各組：cliSkillOptions、skillGroup、leadSkillGroup；由 Orchestrator 的 skillMenu、newChatSkillMenu 組起來）、帶技能送出的訊息，以及內建 harness-relay-doctor 的報告（doctorReport、doctorSection）
     planner.ts             自動組隊：首席 agent 的 prompt（問題、歷史、目前的團隊、各 CLI 的模型與工具、工具庫）、解析回覆、可執行的團隊、備援方案；
                            依使用者的要求修改團隊（修改用的 prompt、`decideRevision`）
     roleGuides.ts          各模型家族最適合的角色寫法，供首席 agent 寫角色時參考（只給它的 CLI 能跑的家族）
@@ -88,7 +88,7 @@ src/
     checks.ts              團隊檢查：團隊回答完後 Harness Relay 自己檢查的規則（受保護的路徑、commit、主旨、預覽），一次執行的基準與結果（RunCheck）
     checkCommands.ts       團隊檢查的指令（runCheckCommand）：固定的 shell 腳本，在完全存取以下時跑在 Harness Relay 自己的沙箱裡、沒有網路；讀出沙箱的拒絕（sandboxDenial）
     writeGuard.ts          成員回合的團隊檢查受保護路徑，轉成各 CLI 自己拒絕寫入用的 glob
-    hooks.ts hookShim.ts   在 CLI 自己的工具呼叫前後執行的團隊檢查 hook（HOOK_PROVIDERS）；透過 gateway socket 連回伺服器的 hook 程式
+    hooks.ts hookShim.ts   在 CLI 自己的工具呼叫前後執行的團隊檢查 hook（turnHooks；能執行它們的 CLI：src/shared/types.ts 的 HOOK_PROVIDERS）；透過 gateway socket 連回伺服器的 hook 程式
     scheduleDraft.ts       首席 agent 替排程表單填寫的排程：它的 prompt（使用者時區的時間、帳號），decideSchedule
     memory.ts              長期記憶：回覆的區塊對記憶做了什麼、使用者的修改、一個回合拿到哪些記憶、首席 agent 整理記憶（它的 prompt、套用它的變更）
     suggestions.ts         主動提議探索（首席成員的，預設開啟）：首席 agent 查看使用者最近說了什麼（何時、讀什麼、它的 prompt、保留哪些提議）、探索、沒興趣、忘掉、收件匣的部分（Suggestions）
@@ -110,7 +110,7 @@ src/
     outbox.ts              待送出匣，保存待寄的訊息、Google 文件變更與 Obsidian 筆記提案，各自等候使用者確認或捨棄
     handoffs.ts            依工作目錄保存的密鑰與固定指令：密鑰的值在憑證儲存區，名稱、指令和它們的鎖定在 app_settings
     fixedCommands.ts       固定指令的鎖定（資料夾裡的程式碼），以及它在 Harness Relay 自己的沙箱裡的執行：只開放它的主機、密鑰放在檔案裡、輸出經過遮蔽
-    handoffGaps.ts         回覆漏掉的密鑰與指令卡片：先在同一個 session 再問一次，再由 Harness Relay 自己補上（fillGaps）
+    handoffGaps.ts         回覆漏掉的密鑰與指令卡片：先在同一個 session 再問一次，再由 Harness Relay 自己補上（handoffGaps、secretsScripts；由 Orchestrator 的 fillGaps 詢問並補上）
     interactive.ts         互動指令：<interactive> 卡片的執行，只由使用者啟動，以使用者的權限在自己的資料夾裡執行，輸出經過遮蔽，輸入照原樣送出，由取消、時間上限或伺服器結束
     askpassShim.ts         互動指令的 `sudo -A`、ssh 或 git 詢問密碼時用的輔助程式，透過 gateway 的 socket 和它這次的權杖向卡片詢問
     browser/               瀏覽器工具：每個對話自己的 Chromium，透過它的除錯 pipe 操作（`cdp.ts`），用哪個瀏覽器（`find.ts`），能開啟什麼、讀取網頁、點擊、輸入與截圖（`session.ts`），每個連線都經過的 proxy（`proxy.ts`），以及 gateway 上的工具（`tools.ts`）
@@ -296,6 +296,10 @@ src/
                            NewSchedule（「新自動任務」頁面）、
                            ReportDialog（側邊欄的「回報問題」）、StarDialog（它旁邊的星星：到 GitHub 給 repo 一顆星星）、
                            VersionSettings（設定 → 進階 → 版本）、UpdateDialog（新版本，只提示一次）、
+                           TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、
+                           TaskDepends（DependsPicker 與 DependsEditor：任務依賴哪些任務）、TaskDialogs（新專案、轉成專案、移動警告）、ProjectAdjustments（看板上 lead 建議的調整）、
+                           ChecksEditor、ChecksCard（團隊檢查：設定，以及對話裡的檢查卡片）、PublishDialog、PublishSettings（發布到雲端，以及設定 → 進階 → 發布到雲端）、
+                           ResultCard（成果卡片，經 filePlaces.ts 開啟）、PdfPreview（檔案面板裡的 PDF，用 pdf.js 繪製）、AgentEnvSettings（設定 → 進階 → 環境變數，每個 CLI 一個摺疊區）、createMenu（新對話 ▾ 和首頁的選項）、
                            useDialog（對話框的焦點處理）、useSidebarDrawer（側邊欄抽屜滑動的觸控，src/web/swipe.ts，以及在寬螢幕上收起它）
 test/                      Vitest 測試；fixtures/<agent>/ 放從開源 agent、Antigravity、Copilot 與 Muse Code 真正的 CLI 錄下的訊息（fixtures/antigravity/cli/ 與 fixtures/muse/cli/：agy 與 muse 自己的清單，但 agy 的 models-other-makers*.txt 是依 Antigravity 的模型頁手寫的 Google AI 方案清單；fixtures/copilot/cli/：copilot 的；fixtures/usage/：各 CLI 對帳號方案用量的回答；fixtures/cli-check/<cli>/：scripts/cli-check.ts 第 2、3 層裡各 CLI 說話的形狀，以驗證過的版本錄下），fake-*.ts 是重播它們的替身（fake-antigravity.ts 給 antigravity.test.ts 與 providers.test.ts 中 Antigravity 的帳號用，fake-copilot.ts 給 copilot.test.ts 用，fake-muse.ts 給 muse.test.ts 與 providers.test.ts 中 Muse Code 的登入用）；fake-mail-servers.ts：這台電腦上一個郵件帳號的 IMAP（有 UIDVALIDITY、UIDNEXT 與 UID 範圍）、SMTP 與 CalDAV 伺服器，前兩者接受測試指定的 XOAUTH2 權杖；fake-oauth-server.ts：Microsoft 的登入（權杖只屬於一個資源，Graph 的或 Exchange Online 的）與 Graph，以及 Google 的登入（漸進式同意）、userinfo 與 CalDAV（只接受權杖）；fake-mcp-auth-server.ts：用 OAuth 登入的 MCP 伺服器與它的授權伺服器；fake-cua-viewer.ts：Cua 檢視器的替身（cua-spacesd 的頁面、gRPC-web 呼叫、OpenMedia 的回應與串流），以及瀏覽器對它前面代理的請求與串流；setup.ts 與 timeouts.ts：測試等多久（Windows 上較長）；orchestrator-harness.ts：協調器測試共用的假 CLI；workflow-steps.ts：發佈與 Pages workflow 的步驟（以及 workflow 的 job），給會執行或讀取它們的測試用；site-pages.ts：網站的頁面，依 sitemap 的順序，給網站的測試用；pgUri.ts：測試用的 Postgres 位址，虛構的密碼在測試執行時才放進去，因為寫在原始碼裡的會被 GitHub 的 secret scanning 當成外洩的連線字串
 e2e/                       端對端測試（Playwright）：npm run test:e2e
@@ -1046,7 +1050,7 @@ Notion 和 Heptabase 的官方 MCP 位址固定在 `src/shared/apps.ts`，沿用
 
 Harness Relay 在 `bend/` 用 Bend 2 建模九個範圍：權限、專案、回合協調、團隊檢查、安全邊界、自動化、記憶和通知等成員功能、互動式回覆（`bend/generative_ui.bend`），以及重點閱讀（`bend/focus.bend`：收合能藏什麼、本輪重點列出什麼、審閱摘要從哪裡來、對話何時算讀過）。`LAWS.bend` 定義模型應滿足的不變量，`PROOF.bend` 收錄對應的證明。
 
-安裝 [Bend 2](https://bend-lang.com/) 後執行 `npm run bend:check`。腳本依序從 `BEND_BIN`、`$BEND_HOME/bin`（預設為 `~/.bend/bin`）、`PATH` 尋找執行檔，檢查證明，再把模型編譯成暫存的 ES 模組。若已安裝該 Bend 版本要求的 Lean 工具鏈，或已用 `BENDTT` 指定編譯好的核心，可執行 `npm run bend:check -- --verdict` 由 BendTT 核心複驗。
+安裝 [Bend 2](https://bend-lang.com/)（macOS、Linux、WSL：`curl -fsSL https://bend-lang.com/install.sh | sh`）後執行 `npm run bend:check`。腳本依序從 `BEND_BIN`、`$BEND_HOME/bin`（預設為 `~/.bend/bin`）、`PATH` 尋找執行檔，檢查證明，再把模型編譯成暫存的 ES 模組。證明裡不用 `@unsafe` 也不留 `?TODO`；`bend guide` 可複習 Bend 2 的語法（affine 數量、依綁定順序的 `match`、不能計算出 `match`）。若已安裝該 Bend 版本要求的 Lean 工具鏈，或已用 `BENDTT` 指定編譯好的核心，可執行 `npm run bend:check -- --verdict` 由 BendTT 核心複驗。
 
 修改模型涵蓋的權限邊界、訊息來源、執行上限或狀態轉換時，請同步更新模型、定律和證明，補上 TypeScript 迴歸測試，並在 `test/bend-verify.test.ts` 比對代表性輸入在實作與編譯後模型的結果。證明驗證的是模型的性質，對照測試則檢查實作在這些輸入下的行為。未安裝 Bend 時，Vitest 會略過證明與編譯測試，仍會執行 TypeScript 迴歸測試。CI 會全部執行：Linux 的 job 依 `ci.yml` 固定的版本與 checksum 安裝 Bend，並設定 `BEND_REQUIRED`，找不到 `bend` 時測試直接失敗，而不是略過。要讓 CI 改用較新的 Bend，把 `ci.yml` 裡這兩個值改成 https://bend-lang.com/install.sh 寫的值。Windows 沒有 Bend，那裡的測試仍會略過。
 
@@ -1055,7 +1059,7 @@ Harness Relay 在 `bend/` 用 Bend 2 建模九個範圍：權限、專案、回�
 - 權限等級、「替我核准」規則、`allowRules`、沙箱強制條件、受保護資料夾或 worktree 隔離（`bend/permissions.bend`、`bend/projects.bend`）。
 - HTTP 登入／Host／Origin／JSON／`BROWSER_LOADS` 閘門、推播／OAuth／webhook 驗證、固定指令釘選與密鑰、密鑰掃描與遮蔽，或路徑／`.git`／符號連結隔離（`bend/security.bend`、`bend/projects.bend`）。
 - Harness Relay 自行產生的訊息來源（`scheduled`、`job`、`autoFix`、`taskWake`、`suggested`）、`byUser`／`userMessages` 規則，或連續喚醒／重試／自動修復上限（`bend/permissions.bend`、`bend/projects.bend`、`bend/orchestrator.bend`、`bend/automations.bend`）。
-- 多實體狀態機、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`[PASS]` 規則、團隊檢查狀態與設定閘門，或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
+- 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門，或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
 
 **哪些改動不需要 Bend：** 純 UI 樣式與文案、翻譯、純文件修改、CLI 串流 parser 接線，或不涉及安全性或狀態機不變量的排版調整。
 
