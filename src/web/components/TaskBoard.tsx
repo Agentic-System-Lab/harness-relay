@@ -48,7 +48,7 @@ import { ProjectMessages } from './ProjectMessages';
 import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
-import { ProjectFolderDialog, ProjectSettingsDialog } from './TaskDialogs';
+import { ProjectFolderDialog, ProjectSettingsDrawer } from './TaskDialogs';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
@@ -191,7 +191,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setReviewOpen(true);
     setReviewJumpSeq((n) => n + 1);
   }, []);
-  /** Adjust project's dialog, open (for this project's page only). */
+  /** Project settings' drawer, open (for this project's page only). */
   const [adjustingFor, setAdjustingFor] = useState<string | null>(null);
   /** Card jumped to from a task row (list or map details): briefly highlighted and scrolled into view on the board. */
   const [jumpTarget, setJumpTarget] = useState<{ cardId: string; seq: number } | null>(null);
@@ -390,7 +390,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                     <FolderIcon size={14} /> {k.files}
                   </button>
                 )}
-                {/* Its name, goal, default permission, how it starts and its task review, in one dialog. */}
+                {/* Its name, goal, default permission, how it starts and its task review, in a drawer as a chat's team settings. */}
                 <button
                   ref={adjustButton}
                   type="button"
@@ -423,6 +423,15 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 <dd>
                   <time dateTime={new Date(board.updatedAt).toISOString()}>{cardTime.format(board.updatedAt)}</time>
                 </dd>
+              </div>
+              {/* How the project runs, without opening its settings (Project settings changes them). */}
+              <div>
+                <dt>{k.settings.permissionTerm}</dt>
+                <dd>{t.permissions[board.permission ?? 'auto'].label}</dd>
+              </div>
+              <div>
+                <dt>{k.settings.reviewTerm}</dt>
+                <dd>{k.settings.reviewValue[board.review ?? 'auto']}</dd>
               </div>
             </dl>
             {board.goalAttachments && board.goalAttachments.length > 0 && (
@@ -482,7 +491,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
           )}
           {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
           {adjustingFor === id && (
-            <ProjectSettingsDialog
+            <ProjectSettingsDrawer
               board={board}
               onClose={() => {
                 setAdjustingFor(null);

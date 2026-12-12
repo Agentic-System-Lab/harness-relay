@@ -303,6 +303,7 @@ function RelayApp() {
       if (next.page !== 'settings') setSettingsReturn(undefined);
       else if (previous.page === 'new') setSettingsReturn({ page: 'new', ...(previous.group ? { group: previous.group } : {}) });
       else if (previous.page === 'schedule') setSettingsReturn({ page: 'schedule' });
+      else if (previous.page === 'newProject') setSettingsReturn({ page: 'newProject' });
       previous = next;
       setSidebarOpen(false);
     };

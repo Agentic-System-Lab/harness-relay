@@ -3675,6 +3675,9 @@ export class Orchestrator {
     const content = Boolean(text || uploads?.length);
     const found = this.store.get(convId);
     if (!found) throw new HttpError(404, t().conversationNotFound);
+    // The user starting a lead-planned chat that waited for its tasks (`openPlannedChat()`) by writing in it: it is
+    // theirs now, and the first message it waited with is never sent (`releaseOpenings()`).
+    if (content && request?.scope !== 'project-plan') this.store.dropTaskOpening(convId);
     // A lead-written opening cannot be queued, steered, or taken as the user's answer to a pending decision.
     // A reserved project chat can be retried when it is idle, using its existing opening receipt.
     if (openingSource && this.projectNeedsUser(found)) throw new HttpError(409, t().taskReadDecision);
@@ -8471,29 +8474,62 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     const group = this.store.taskGroupOf(convId);
-    if (!group || handBackReason(conv.messages) !== 'task-review' || this.isRunning(convId)) {
-      throw new HttpError(409, t().taskReview.gone);
-    }
+    if (this.isRunning(convId)) throw new HttpError(409, t().busy);
+    if (!group || handBackReason(conv.messages) !== 'task-review') throw new HttpError(409, t().taskReview.gone);
     this.approvedNote(conv);
-    this.goOn(group.id, convId);
+    this.goOn(group.id, [convId], convId);
   }
 
-  /** The review note of a task the user approved (or whose project stopped asking): it reads so, and waits no more. */
-  private approvedNote(conv: Conversation): void {
+  /**
+   * The review note of a task the user approved (or whose project stopped asking): it reads so, and waits no more.
+   * Whether it waited.
+   */
+  private approvedNote(conv: Conversation): boolean {
     const note = handBackNote(conv.messages);
-    if (!note || handBackOf(note) !== 'task-review') return;
+    if (!note || handBackOf(note) !== 'task-review') return false;
     note.parts = [{ type: 'text', text: t().taskReview.approved }];
     this.hub.emit(conv.id, { type: 'message', message: note });
     this.store.saveMessage(conv.id, note, true);
     this.emitStatus(conv.id);
+    return true;
   }
 
-  /** What waited for the user's review goes on: the messages held (by `from`, else every task's), then their tasks. */
-  private goOn(groupId: string, from?: string): void {
-    if (this.store.releaseTaskMessages(groupId, from)) {
-      for (const thread of this.store.taskThreads(groupId)) if (thread.id !== from) this.wakeThread(thread.id);
+  /**
+   * What waited for the user's review goes on: the messages held (by `from`, else every task's) go out, their replies'
+   * project cards no longer saying they wait (`clearHeldTags()`), and every task they were sent to by name takes them
+   * up, as do the tasks just approved (`approved`), which other tasks may have sent messages to while they waited
+   * (`wakeThread()` refuses a chat handed back); then the tasks that waited for them start (`releaseOpenings()`).
+   */
+  private goOn(groupId: string, approved: readonly string[], from?: string): void {
+    const released = this.store.releaseTaskMessages(groupId, from) > 0;
+    for (const thread of this.store.taskThreads(groupId)) {
+      if (released && (!from || thread.id === from)) this.clearHeldTags(thread.id);
+    }
+    for (const thread of this.store.taskThreads(groupId)) {
+      if ((released && thread.id !== from) || approved.includes(thread.id)) this.wakeThread(thread.id);
     }
     this.releaseOpenings(groupId);
+  }
+
+  /** A task's replies whose project cards said a message waited for the user's review: it went out, so they no longer do. */
+  private clearHeldTags(convId: string): void {
+    const conv = this.store.get(convId);
+    if (!conv) return;
+    for (const msg of conv.messages) {
+      let changed = false;
+      for (const part of msg.parts) {
+        if (part.type !== 'task') continue;
+        for (const action of part.actions) {
+          if (action.kind === 'message' && action.held) {
+            delete action.held;
+            changed = true;
+          }
+        }
+      }
+      if (!changed) continue;
+      this.hub.emit(conv.id, { type: 'message', message: msg });
+      this.store.saveMessage(conv.id, msg, true);
+    }
   }
 
   /**
@@ -8503,11 +8539,28 @@ export class Orchestrator {
   taskReviewChanged(groupId: string): void {
     const group = this.store.getGroup(groupId);
     if (!group?.task || group.task.review === 'manual') return;
+    const approved: string[] = [];
     for (const thread of this.store.taskThreads(groupId)) {
       const conv = this.store.get(thread.id);
-      if (conv && !this.isRunning(conv.id)) this.approvedNote(conv);
+      if (conv && !this.isRunning(conv.id) && this.approvedNote(conv)) approved.push(conv.id);
     }
-    this.goOn(groupId);
+    this.goOn(groupId, approved);
+  }
+
+  /**
+   * Chats no longer in a project (moved out, or the project made a plain group or deleted): a review they waited for
+   * is settled, there being no project to go on with (`settleHandBack()`).
+   */
+  leftProject(convIds: readonly string[]): void {
+    for (const id of convIds) {
+      const conv = this.store.get(id);
+      if (conv && !this.store.taskGroupOf(id)) this.settleHandBack(conv, 'task-review');
+    }
+  }
+
+  /** At startup: the chats whose first message waited, and whose tasks finished meanwhile, start (`releaseOpenings()`). */
+  releaseAllOpenings(): void {
+    for (const groupId of this.store.taskOpeningGroups()) this.releaseOpenings(groupId);
   }
 
   /**
@@ -9695,6 +9748,8 @@ export class Orchestrator {
       const record = this.store.get(id)?.resume;
       if (record) await withLang(record.lang === 'en' ? 'en' : 'zh-TW', () => this.resumeOne(id));
     }
+    // A first message that waited, whose tasks finished before the stop (or whose send failed), goes now.
+    this.releaseAllOpenings();
   }
 
   /** Carries one run on after a restart, in the language it was asked in (`resumeInterrupted()`). */
@@ -11244,6 +11299,9 @@ export class Orchestrator {
     this.hub.emit(conv.id, { type: 'message', message: note });
     this.store.saveMessage(conv.id, note, true);
     this.emitStatus(conv.id);
+    // No run follows it (the team checks skipped, or passing when checked again): its run's end is decided now, so
+    // a project's task is reviewed (or the tasks that waited for it start) as at any other end (`taskRunEnded()`).
+    this.taskRunEnded(conv);
   }
 
   /** The team checks' hand-back ends once the latest result no longer holds what waits (`checksHold()`). */

@@ -516,7 +516,8 @@ def may_approve_task(actor: Actor) -> Bool:
 
 # What a project task's run ending does (`runEndStep()`, `Orchestrator.taskRunEnded()`): nothing unless it is settled
 # and not handed back already; else a hand-back for the user's review where they review the tasks, or the tasks
-# that wait for it may start.
+# that wait for it may start. Decided again when a hand-back of Relay's is settled with no run after it (the team
+# checks skipped, `settleHandBack()`): a task is never finished without the user's review where they review them.
 type RunEndStep is Data:
   StepNone{}
   StepReview{}

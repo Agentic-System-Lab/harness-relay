@@ -25,7 +25,7 @@ const isProjectSection = (s: string): s is ProjectSection => s !== 'overview' &&
 
 /** Where to continue after visiting Settings from a creation form. */
 export interface SettingsReturn {
-  page: 'new' | 'schedule';
+  page: 'new' | 'schedule' | 'newProject';
   createdId?: string;
   /** The project New chat was started in (its board's New task). */
   group?: string;

@@ -74,7 +74,6 @@ export function stoppedLast(messages: readonly ChatMessage[]): boolean {
   return last?.author.kind === 'agent' && last.status === 'aborted';
 }
 
-/** Whether moving a conversation to `to` (`null`: "Other") takes it into or out of a task group. */
 /**
  * Whether a task's project message is held until the user approves its sender's work (`TaskMessage.held`): in a
  * project whose tasks the user reviews (`TaskReview` `manual`), every message to another task or to every task;
@@ -111,6 +110,7 @@ export function openingGoes(waitsForDepends: boolean, byUser: boolean): boolean 
   return byUser || !waitsForDepends;
 }
 
+/** Whether moving a conversation to `to` (`null`: "Other") takes it into or out of a task group. */
 export function changesTask(store: Store, convId: string, to: string | null): boolean {
   const from = store.familyGroupOf(convId);
   if (from === to) return false;

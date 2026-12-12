@@ -165,6 +165,12 @@ export function SettingsPage({
   const [langFailed, setLangFailed] = useState<Lang | null>(null);
   const [backendsTick, setBackendsTick] = useState(0);
   const returnText = settingsReturn?.page === 'new' ? t.newChat : t.newSchedule;
+  // New project's page has a draft to return to, and nothing made to open from here.
+  const returnLabel = settingsReturn?.createdId
+    ? returnText.openCreated
+    : settingsReturn?.page === 'newProject'
+      ? t.taskGroup.returnToDraft
+      : returnText.returnToDraft;
   // Above the categories, whichever one shows: back to the draft that came here (8.5).
   const draftLink = settingsReturn && (
     <a
@@ -177,8 +183,7 @@ export function SettingsPage({
             : { page: settingsReturn.page },
       )}
     >
-      <span aria-hidden="true">{settingsReturn.createdId ? '→' : '‹'}</span>{' '}
-      <span aria-live="polite">{settingsReturn.createdId ? returnText.openCreated : returnText.returnToDraft}</span>
+      <span aria-hidden="true">{settingsReturn.createdId ? '→' : '‹'}</span> <span aria-live="polite">{returnLabel}</span>
     </a>
   );
   const theme = useThemeChoice();

@@ -1884,6 +1884,7 @@ export function createApp({
     const id = getGroup(c.req.param('id')).id;
     const chats = c.req.query('chats');
     if (chats !== undefined && chats !== 'delete') throw new HttpError(400, t().invalidField('chats'));
+    const threads = store.getGroup(id)?.task ? store.taskThreads(id).map((thread) => thread.id) : [];
     await orchestrator.withProjectDeletion(id, async () => {
       if (chats === 'delete') {
         // Stop and delete every chat together so a slow cleanup does not leave the other chats running.
@@ -1899,6 +1900,8 @@ export function createApp({
       }
       store.deleteGroup(id);
     });
+    // The chats it kept: a review they waited for is settled.
+    orchestrator.leftProject(threads);
     return c.json({ ok: true });
   });
 
@@ -1980,8 +1983,11 @@ export function createApp({
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
     const reviewBefore = group.task?.review ?? 'auto';
+    const threads = b.task ? [] : store.taskThreads(group.id).map((thread) => thread.id);
     if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, permission, review, start, attachments }))
       throw new HttpError(404, t().groupNotFound);
+    // A plain group again: a review its chats waited for is settled.
+    if (!b.task) orchestrator.leftProject(threads);
     if (b.task && goal !== undefined) orchestrator.adjustments.changedGoal(group.id);
     // Its tasks no longer wait for the user's review: what waited goes on.
     if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
@@ -2677,9 +2683,13 @@ export function createApp({
     // the group, prior project metadata, and every chat's settings untouched.
     const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
     const left = store.taskGroupOf(conv.id)?.id;
+    const before = left ? store.taskThreads(left).map((thread) => thread.id) : [];
     await orchestrator.moveFamilyToProject(conv.id, groupId, root);
-    // The tasks that waited for one that left start, when nothing else holds them.
-    if (left && left !== groupId) orchestrator.releaseOpenings(left);
+    if (left && left !== groupId) {
+      // A review the chats that left waited for is settled; the tasks that waited for them start, if nothing else holds them.
+      orchestrator.leftProject(before);
+      orchestrator.releaseOpenings(left);
+    }
     return c.json({ ok: true });
   });
 

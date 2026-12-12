@@ -3299,11 +3299,12 @@ export class Store {
           m.toUser ? 1 : 0,
           m.text,
           now,
-          m.toUser ? null : this.nextTaskHistoryOrder(groupId),
+          // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
+          m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
           held ? 1 : null,
         );
       const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
-      if (!m.toUser) this.trimTaskHistory(groupId);
+      if (!m.toUser && !held) this.trimTaskHistory(groupId);
       return sent;
     });
   }
@@ -3362,6 +3363,11 @@ export class Store {
          ON CONFLICT(conversation_id) DO UPDATE SET message = excluded.message, suggested = excluded.suggested`,
       )
       .run(convId, groupId, message, suggested ? 1 : 0, now);
+  }
+
+  /** The projects with a chat whose first message waits (`holdTaskOpening()`). */
+  taskOpeningGroups(): string[] {
+    return (this.db.prepare('SELECT DISTINCT group_id FROM task_openings').all() as { group_id: string }[]).map((r) => r.group_id);
   }
 
   /** The first messages a project's chats wait with, the oldest first (`holdTaskOpening()`). */

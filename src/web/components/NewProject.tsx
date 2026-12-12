@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { GROUP_LIMITS, TASK_LIMITS, levelSettings, type PermissionLevel, type ProjectStart, type TaskReview } from '../../shared/types';
 import type { DraftApp } from '../../shared/apps';
-import { api, orCreateCwd } from '../api';
+import { ApiError, api, orCreateCwd } from '../api';
 import { navigate } from '../App';
 import { autoTeam } from '../autoTeam';
 import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
 import { taskWithApps } from '../draftApps';
 import type { DraftAppStatus } from '../draftAppStatus';
 import { useI18n } from '../i18n';
+import { settingsHref } from '../route';
 import { siteDocUrl } from '../siteDocs';
 import { skillRequests, typedPicks, withoutPicks, type SkillPick } from '../skills';
 import { normalizeProjectStart, projectStartOptions } from '../taskGroups';
@@ -34,8 +35,10 @@ export interface NewProjectDraft {
   review: TaskReview;
   /** Skills picked with `/` in the goal: it then starts with one task sending the goal with them, not a plan. */
   skills?: SkillPick[];
-  /** Its group, once made: a second try (the goal refused) does not make another. */
-  made?: string;
+  /** Its group, once made, and the name it was given: a second try (the goal refused) does not make another. */
+  made?: { id: string; name: string };
+  /** Being made: kept with the draft, so that the page, left and opened again meanwhile, makes no second one. */
+  creating?: boolean;
 }
 export const emptyProjectDraft: NewProjectDraft = { name: '', goal: '', files: [], permission: 'auto', start: 'review', review: 'manual' };
 
@@ -52,7 +55,8 @@ export function NewProject({
 }: {
   appStatus: DraftAppStatus;
   draft: NewProjectDraft;
-  onDraft: (draft: NewProjectDraft) => void;
+  /** Given a change, it lands on the draft as it is then (an answer coming back after the page was left included). */
+  onDraft: (change: (draft: NewProjectDraft) => NewProjectDraft) => void;
   /** The sidebar's groups changed (the project made, or its group made before its goal was refused). */
   onChanged: () => void;
 }) {
@@ -63,11 +67,11 @@ export function NewProject({
   const latest = useRef(draft);
   latest.current = draft;
   const update = (patch: Partial<NewProjectDraft>) => {
-    const next = { ...latest.current, ...patch };
-    latest.current = next;
-    onDraft(next);
+    latest.current = { ...latest.current, ...patch };
+    onDraft((current) => ({ ...current, ...patch }));
   };
-  const [busy, setBusy] = useState(false);
+  const busy = Boolean(draft.creating);
+  const setBusy = (creating: boolean) => update({ creating });
   const [error, setError] = useState('');
   const edit = (patch: Partial<NewProjectDraft>) => {
     update(patch);
@@ -103,14 +107,14 @@ export function NewProject({
   const ready = Boolean(keptGoal && !overLimit && !appChoices.checkingSelection && named && folder);
 
   const made = () => {
-    onDraft(emptyProjectDraft);
+    onDraft(() => emptyProjectDraft);
     onChanged();
   };
   const make = async () => {
     if (busy || !ready || !folder) return;
     setBusy(true);
     setError('');
-    let id = latest.current.made;
+    let id = latest.current.made?.id;
     try {
       const attachments = await readUploads(draft.files, t.composer.readFailed);
       const project = await orCreateCwd(
@@ -118,7 +122,11 @@ export function NewProject({
           await appChoices.verify();
           if (!id) {
             id = (await api.createGroup(named)).id;
-            update({ made: id });
+            update({ made: { id, name: named } });
+          } else if (latest.current.made?.name !== named) {
+            // Renamed before trying again: its group takes the new name.
+            await api.renameGroup(id, named);
+            update({ made: { id, name: named } });
           }
           return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments, draft.permission, {
             review: draft.review,
@@ -130,8 +138,10 @@ export function NewProject({
       id = project.id;
     } catch (e) {
       setError(k.makeFailed((e as Error).message));
+      // Its group deleted meanwhile: the next try makes another.
+      if (e instanceof ApiError && e.status === 404) update({ made: undefined });
       setBusy(false);
-      if (latest.current.made) onChanged();
+      onChanged();
       return;
     }
     if (skilled) {
@@ -167,7 +177,11 @@ export function NewProject({
   return (
     <CreationPage
       title={t.sidebar.newProject}
-      intro={k.makeIntro}
+      intro={
+        <>
+          {k.makeIntro} <a href={settingsHref('lead')}>{t.newChat.changeLead}</a>
+        </>
+      }
       busy={busy}
       error={error}
       onSubmit={() => void make()}
@@ -175,11 +189,6 @@ export function NewProject({
       disabled={!ready}
     >
       <div className="new-project-fields">
-        <ul className="task-dialog-list new-project-effects">
-          {k.makeEffects.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
         <label className="task-dialog-field">
           <span className="task-dialog-label">{k.nameLabel}</span>
           <input autoFocus required value={draft.name} maxLength={GROUP_LIMITS.maxName} onChange={(e) => edit({ name: e.target.value })} />
@@ -201,7 +210,6 @@ export function NewProject({
             aria-describedby={overLimit ? goalId + '-limit' : goalId + '-help'}
             aria-invalid={overLimit || undefined}
             creation
-            settingsInNewTab
             disabled={busy}
             text={draft.goal}
             rows={3}

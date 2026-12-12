@@ -13,7 +13,7 @@ import { handBackOf, handBackReason, handedBack } from '../src/shared/handBack';
 import { AlertTracker, alertDetail } from '../src/shared/notify';
 import { alertPayload } from '../src/server/alerts';
 import { t, withLang } from '../src/server/i18n';
-import type { Conversation, TaskReview } from '../src/shared/types';
+import { TASK_LIMITS, type Conversation, type TaskReview } from '../src/shared/types';
 
 const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
 const PLAN = {
@@ -113,6 +113,11 @@ describe('a project whose tasks the user reviews', () => {
       expect(textOf(approved.messages.at(-1)!)).toBe(t().taskReview.approved);
       expect(handBackOf(approved.messages.at(-1)!)).toBeUndefined();
       expect(store.heldTaskMessages(g, schema.id)).toBe(0);
+      // Its reply's project card no longer says the message waits.
+      const [sent] = agentMessages(store.get(schema.id)!);
+      const card = sent!.parts.find((p) => p.type === 'task');
+      expect(card?.type === 'task' && card.actions[0]).toMatchObject({ kind: 'message', to: 'API', status: 'sent' });
+      expect(card?.type === 'task' && card.actions[0]).not.toHaveProperty('held');
       await vi.waitFor(() => expect(userMessages(api.id)).toHaveLength(1));
       await finish(api.id);
       const turn = calls.find((c) => c.name === 'Alice' && c.prompt.includes('The users table has an email column.'))!;
@@ -197,6 +202,86 @@ describe('a project whose tasks the user reviews', () => {
       expect(handedBack(store.get(api.id)!.messages)).toBe(false);
     });
   });
+
+  it('wakes each task once approved, for what another task sent it while it waited for review', async () => {
+    const g = project_('manual');
+    const [schema, api] = twoTasks(g);
+    const sent = new Set<string>();
+    fake.reply = (name, prompt) => {
+      if (name !== 'Alice') return undefined;
+      if (prompt.includes('design the schema') && !sent.has('schema')) {
+        sent.add('schema');
+        return 'Schema done.\n\n<task-message to="API">The users table has an email column.</task-message>';
+      }
+      if (prompt.includes('build the endpoints') && !sent.has('api')) {
+        sent.add('api');
+        return 'Endpoints done.\n\n<task-message to="Schema">Add an index on email.</task-message>';
+      }
+      return undefined;
+    };
+    await orchestrator.send(schema.id, '@Alice design the schema');
+    await finish(schema.id);
+    await orchestrator.send(api.id, '@Alice build the endpoints');
+    await finish(api.id);
+    expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
+    expect(handBackReason(store.get(api.id)!.messages)).toBe('task-review');
+
+    // Schema approved: its message goes out, but API waits for its own review, so it is not woken yet.
+    orchestrator.approveTask(schema.id);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(userMessages(api.id)).toHaveLength(1);
+    // API approved: its message wakes Schema, and API itself takes up Schema's message now.
+    orchestrator.approveTask(api.id);
+    await vi.waitFor(() => expect(userMessages(schema.id)).toHaveLength(2));
+    await vi.waitFor(() => expect(userMessages(api.id)).toHaveLength(2));
+    await finish(schema.id);
+    await finish(api.id);
+    expect(calls.some((c) => c.name === 'Alice' && c.prompt.includes('The users table has an email column.'))).toBe(true);
+    expect(calls.some((c) => c.name === 'Alice' && c.prompt.includes('Add an index on email.'))).toBe(true);
+  });
+
+  it('asks for the review of a task whose team checks the user skipped, once its hand-back for them settles', async () => {
+    await withLang('en', async () => {
+      const g = project_('manual');
+      const [schema] = twoTasks(g);
+      await orchestrator.send(schema.id, '@Alice design the schema');
+      await finish(schema.id);
+      orchestrator.approveTask(schema.id);
+      // The team checks failed after it, their auto-fixes ran out: handed back for them, not for review.
+      const conv = store.get(schema.id)!;
+      const card = orchestrator.systemNote(conv, 'Checks');
+      card.checks = { status: 'failed', when: 'recheck', outcomes: [{ rule: 'command', status: 'failed' }], checkedAt: Date.now() };
+      store.saveMessage(conv.id, card, true);
+      orchestrator.systemNote(conv, 'The auto-fixes ran out.', [], 'checks');
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('checks');
+      // Skipped: nothing runs after it, so the task is handed back for its review, never finished without it.
+      orchestrator.skipChecks(schema.id, card.id);
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
+    });
+  });
+
+  it('leaves no review waiting in a chat that leaves the project', async () => {
+    const g = project_('manual');
+    const [schema] = twoTasks(g);
+    await orchestrator.send(schema.id, '@Alice design the schema');
+    await finish(schema.id);
+    expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
+    store.moveToGroup(schema.id, null);
+    orchestrator.leftProject([schema.id]);
+    expect(handedBack(store.get(schema.id)!.messages)).toBe(false);
+  });
+
+  it('says the task is busy, not that nothing waits, when its approval comes while it runs', async () => {
+    await withLang('en', async () => {
+      const g = project_('manual');
+      const [schema] = twoTasks(g);
+      fake.gate = new Promise(() => undefined);
+      await orchestrator.send(schema.id, '@Alice design the schema');
+      await vi.waitFor(() => expect(orchestrator.isRunning(schema.id)).toBe(true));
+      expect(() => orchestrator.approveTask(schema.id)).toThrow(expect.objectContaining({ status: 409, message: t().busy }));
+      await orchestrator.stop(schema.id);
+    });
+  });
 });
 
 describe('a project that goes on by itself', () => {
@@ -250,6 +335,51 @@ describe('a project that goes on by itself', () => {
     await vi.waitFor(() => expect(userMessages(page.id)).toHaveLength(1));
     for (const th of store.taskThreads(g)) await orchestrator.stop(th.id);
   });
+
+  it('starts the tasks that waited for one whose team checks the user skipped', async () => {
+    const g = project_('auto');
+    const [schema, api] = twoTasks(g);
+    await orchestrator.send(schema.id, '@Alice design the schema');
+    await finish(schema.id);
+    const conv = store.get(schema.id)!;
+    const card = orchestrator.systemNote(conv, 'Checks');
+    card.checks = { status: 'failed', when: 'recheck', outcomes: [{ rule: 'command', status: 'failed' }], checkedAt: Date.now() };
+    store.saveMessage(conv.id, card, true);
+    orchestrator.systemNote(conv, 'The auto-fixes ran out.', [], 'checks');
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    orchestrator.releaseOpenings(g);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(userMessages(api.id)).toEqual([]);
+    orchestrator.skipChecks(schema.id, card.id);
+    await vi.waitFor(() => expect(userMessages(api.id)).toHaveLength(1));
+    await finish(api.id);
+    expect(store.taskOpenings(g)).toEqual([]);
+  });
+
+  it('never sends the first message a chat waited with once the user started it by writing in it', async () => {
+    const g = project_('auto');
+    const [schema, api] = twoTasks(g);
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    await orchestrator.send(api.id, '@Alice start on the endpoints now');
+    expect(store.taskOpenings(g)).toEqual([]);
+    await finish(api.id);
+    await orchestrator.send(schema.id, '@Alice design the schema');
+    await finish(schema.id);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['@Alice start on the endpoints now']);
+  });
+
+  it('sends at startup a first message whose tasks finished before Harness Relay stopped', async () => {
+    const g = project_('auto');
+    const [, api] = twoTasks(g);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    await orchestrator.resumeInterrupted();
+    await vi.waitFor(() => expect(userMessages(api.id)).toHaveLength(1));
+    await finish(api.id);
+    expect(store.taskOpenings(g)).toEqual([]);
+  });
 });
 
 describe('the store’s held messages and waiting first messages', () => {
@@ -302,6 +432,16 @@ describe('the store’s held messages and waiting first messages', () => {
     store.delete(b.id);
     expect(store.heldTaskMessages(g, b.id)).toBe(0);
     expect(store.taskOpenings(g)).toEqual([]);
+  });
+
+  it('keeps a held message out of the history’s cap until it goes out', () => {
+    const g = project_('manual');
+    const [a, b] = twoTasks(g);
+    store.addTaskMessage(g, { from: from(a), to: to(b), text: 'held', held: true });
+    for (let i = 0; i < TASK_LIMITS.messagesKept + 5; i++) store.addTaskMessage(g, { from: from(b), to: to(a), text: `m${i}` });
+    expect(store.heldTaskMessages(g, a.id)).toBe(1);
+    expect(store.releaseTaskMessages(g, a.id)).toBe(1);
+    expect(store.taskMessagesFor(g, b.id, 0, 10).messages.map((m) => m.text)).toContain('held');
   });
 
   it('forgets the waiting first messages when the project becomes a plain group', () => {

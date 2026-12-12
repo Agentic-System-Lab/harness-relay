@@ -120,9 +120,9 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   await page.getByRole('link', { name: en.taskGroup.newTaskIn('Planning') }).click();
   await expect(page.locator('.chat-options > summary')).toContainText(en.permissions['read-only'].label);
   await page.goBack();
-  // Adjust project on the project overview also links directly to the goal examples docs section.
+  // Project settings on the project overview also links directly to the goal examples docs section.
   await page.getByRole('button', { name: en.taskGroup.settings.open }).click();
-  const adjust = page.getByRole('dialog', { name: en.taskGroup.settings.title('Planning') });
+  const adjust = page.getByRole('dialog', { name: en.taskGroup.settings.open });
   const editGuide = adjust.getByRole('link', { name: en.taskGroup.goalExamplesLink });
   await expect(editGuide).toHaveAttribute('href', /\/docs\/projects\/#goal-examples$/);
   await adjust.getByRole('button', { name: en.common.cancel }).click();

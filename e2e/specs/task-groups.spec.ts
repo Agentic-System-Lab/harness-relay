@@ -1899,7 +1899,7 @@ test.describe('projects', () => {
         page.getByRole('textbox', { name: '卡片標題' }),
         page.getByRole('combobox', { name: '由哪個任務負責', exact: true }),
         taskMenu,
-        page.getByRole('button', { name: '調整專案' }),
+        page.getByRole('button', { name: '專案設定' }),
       ]) {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
       }
@@ -1910,10 +1910,13 @@ test.describe('projects', () => {
       await page.getByRole('heading', { name: '任務', exact: true }).tap();
       await expect(purpose).toHaveCount(0);
       await expect(page.locator('.task-thread').filter({ hasText: '未儲存的修改' })).toHaveCount(0);
-      // Adjust project: a dialog, its name first; a goal changed and closed asks before it is thrown away.
-      const adjust = page.getByRole('button', { name: '調整專案' });
+      // Project settings: a drawer the screen's width, its name first; a goal changed and closed asks before it is thrown away.
+      const adjust = page.getByRole('button', { name: '專案設定' });
       await adjust.tap();
-      const dialog = page.getByRole('dialog', { name: /^調整專案「/ });
+      const dialog = page.getByRole('dialog', { name: '專案設定' });
+      const box = (await dialog.boundingBox())!;
+      expect(box.x).toBe(0);
+      expect(box.width).toBe(page.viewportSize()!.width);
       await expect(dialog.getByRole('textbox', { name: '專案名稱' })).toBeFocused();
       const goal = dialog.getByRole('textbox', { name: '專案目標' });
       await goal.fill('草稿');

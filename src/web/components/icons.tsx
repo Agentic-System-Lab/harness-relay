@@ -30,7 +30,7 @@ export function SettingsIcon({ size }: { size?: number }) {
   );
 }
 
-/** Three sliders: adjusting something's settings (Adjust project). */
+/** Three sliders: something's settings (Project settings). */
 export function SlidersIcon({ size }: { size?: number }) {
   return (
     <Svg size={size}>

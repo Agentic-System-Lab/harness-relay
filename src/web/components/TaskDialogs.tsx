@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   GROUP_LIMITS,
   PERMISSION_LEVELS,
@@ -24,7 +25,9 @@ import { navigate } from '../App';
 import { useI18n, useT } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
 import { normalizeProjectStart, projectStartOptions, type TaskMove } from '../taskGroups';
-import { DialogShell } from './DialogShell';
+import { DialogClose, DialogShell } from './DialogShell';
+import { useDiscardGuard } from './DiscardConfirm';
+import { useDialog } from './useDialog';
 import '../taskBoard.css';
 
 /**
@@ -180,6 +183,12 @@ export function TaskGroupDialog({
           <li key={line}>{line}</li>
         ))}
       </ul>
+      {/* A group with chats: what they hold may reach the other chats' members (New project, with none, needs no warning). */}
+      {hasExistingChats && (
+        <p className="task-dialog-risk" role="note">
+          {k.makeRisk}
+        </p>
+      )}
       <div className="task-dialog-field">
         <div className="task-dialog-label-row">
           <label className="task-dialog-label" htmlFor={goalId}>
@@ -258,7 +267,7 @@ export function PermissionField({
 }: {
   value: PermissionLevel;
   disabled?: boolean;
-  /** What a change does, said below the level's own hint (Adjust project). */
+  /** What a change does, said below the level's own hint (Project settings). */
   help?: string;
   onChange: (value: PermissionLevel) => void;
 }) {
@@ -334,11 +343,14 @@ export function ReviewField({
   value,
   disabled,
   help,
+  changed,
   onChange,
 }: {
   value: TaskReview;
   disabled?: boolean;
+  /** What changing it does (Project settings): `changed`, what the change made does, set apart. */
   help?: string;
+  changed?: boolean;
   onChange: (value: TaskReview) => void;
 }) {
   const k = useT().taskGroup;
@@ -356,7 +368,7 @@ export function ReviewField({
         </label>
       ))}
       {help && (
-        <span className="small task-choice-help" role="status">
+        <span className={`small task-choice-help ${changed ? 'changed' : 'muted'}`} role="status">
           {help}
         </span>
       )}
@@ -365,16 +377,19 @@ export function ReviewField({
 }
 
 /**
- * Adjust project (the button beside Files at the top of a project's page): its name, goal, default file permission
- * for new tasks, how it starts and its task review, each with what changing it does to the tasks that follow. Saved
- * together; a changed way to start then asks the lead member to plan (or, with tasks, to suggest changes).
+ * Project settings (the button beside Files at the top of a project's page), a drawer from the side as a chat's team
+ * settings are: its name, goal, default file permission for new tasks, how it starts and its task review, each with
+ * what changing it does to the tasks that follow. Saved together; a changed way to start then asks the lead member to
+ * plan (or, with tasks, to suggest changes).
  */
-export function ProjectSettingsDialog({ board, onClose, onDone }: { board: TaskBoard; onClose: () => void; onDone: () => void }) {
+export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskBoard; onClose: () => void; onDone: () => void }) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
   const s = k.settings;
   const nameId = useId();
   const goalId = useId();
+  const headingId = useId();
+  const drawer = useRef<HTMLElement>(null);
   const hasTasks = board.threads.length > 0;
   const startOptions = projectStartOptions(hasTasks);
   const initialStart = normalizeProjectStart(board.start ?? 'manual', hasTasks);
@@ -432,95 +447,113 @@ export function ProjectSettingsDialog({ board, onClose, onDone }: { board: TaskB
     onClose();
   };
 
-  return (
-    <DialogShell
-      title={s.title(board.name)}
-      onClose={onClose}
-      dirty={dirty}
-      closeDisabled={busy}
-      portal
-      className="task-dialog project-settings-dialog"
-      footer={(close) => (
-        <>
-          <button type="button" className="ghost" onClick={close} disabled={busy}>
-            {t.common.cancel}
-          </button>
-          <button type="button" className="primary relay-dialog-primary" disabled={busy || !ready} onClick={() => void save()}>
-            {t.common.save}
-          </button>
-        </>
-      )}
-    >
-      <div className="task-dialog-field">
-        <label className="task-dialog-label" htmlFor={nameId}>
-          {k.nameLabel}
-        </label>
-        <span className="muted small" id={nameId + '-help'}>
-          {s.nameHelp}
-        </span>
-        <input
-          id={nameId}
-          data-autofocus
-          required
-          value={name}
-          maxLength={GROUP_LIMITS.maxName}
-          aria-describedby={nameId + '-help'}
-          disabled={busy}
-          onChange={(e) => {
-            setName(e.target.value);
-            setError('');
-          }}
-        />
+  // Escape, Close, a click beside it, Cancel: asked first while something typed would be lost; never while it saves.
+  const { requestClose, confirm: discard } = useDiscardGuard(drawer, dirty, onClose);
+  const close = () => {
+    if (!busy) requestClose();
+  };
+  useDialog(drawer, close);
+
+  return createPortal(
+    <>
+      <div className="drawer-scrim" onClick={close}>
+        <aside
+          ref={drawer}
+          className="drawer project-settings-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={headingId}
+          tabIndex={-1}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <header className="drawer-head">
+            <h2 id={headingId}>{s.open}</h2>
+            <DialogClose disabled={busy} onClick={close} />
+          </header>
+          <p className="muted small">{s.intro(board.name)}</p>
+          <div className="task-dialog-field">
+            <label className="task-dialog-label" htmlFor={nameId}>
+              {k.nameLabel}
+            </label>
+            <span className="muted small" id={nameId + '-help'}>
+              {s.nameHelp}
+            </span>
+            <input
+              id={nameId}
+              data-autofocus
+              required
+              value={name}
+              maxLength={GROUP_LIMITS.maxName}
+              aria-describedby={nameId + '-help'}
+              disabled={busy}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError('');
+              }}
+            />
+          </div>
+          <div className="task-dialog-field">
+            <div className="task-dialog-label-row">
+              <label className="task-dialog-label" htmlFor={goalId}>
+                {k.goalLabel}
+              </label>
+              <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
+                {k.goalExamplesLink}
+              </a>
+            </div>
+            <span className="muted small" id={goalId + '-help'}>
+              {hasTasks ? s.goalHelp : s.goalHelpNoTasks}
+            </span>
+            <textarea
+              id={goalId}
+              required
+              rows={4}
+              value={goal}
+              maxLength={TASK_LIMITS.goalChars}
+              placeholder={k.goalPlaceholder}
+              aria-describedby={goalId + '-help'}
+              disabled={busy}
+              onChange={(e) => {
+                setGoal(e.target.value);
+                setError('');
+              }}
+            />
+          </div>
+          <PermissionField
+            value={permission}
+            disabled={busy}
+            help={s.permissionHelp}
+            onChange={(p) => {
+              setPermission(p);
+              setError('');
+            }}
+          />
+          <StartField value={start} options={startOptions} existing={hasTasks} help={s.startHelp} onChange={setStart} />
+          <ReviewField
+            value={review}
+            disabled={busy}
+            help={changed.review ? (review === 'auto' ? s.reviewToAuto : s.reviewToManual) : s.reviewHelp}
+            changed={changed.review}
+            onChange={setReview}
+          />
+          <footer className="drawer-foot">
+            {error && (
+              <span className="error-line" role="alert">
+                {error}
+              </span>
+            )}
+            <button type="button" className="ghost" onClick={close} disabled={busy}>
+              {t.common.cancel}
+            </button>
+            <button type="button" className="primary" disabled={busy || !ready} onClick={() => void save()}>
+              {t.common.save}
+            </button>
+          </footer>
+        </aside>
       </div>
-      <div className="task-dialog-field">
-        <div className="task-dialog-label-row">
-          <label className="task-dialog-label" htmlFor={goalId}>
-            {k.goalLabel}
-          </label>
-          <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
-            {k.goalExamplesLink}
-          </a>
-        </div>
-        <span className="muted small" id={goalId + '-help'}>
-          {hasTasks ? s.goalHelp : s.goalHelpNoTasks}
-        </span>
-        <textarea
-          id={goalId}
-          required
-          rows={4}
-          value={goal}
-          maxLength={TASK_LIMITS.goalChars}
-          placeholder={k.goalPlaceholder}
-          aria-describedby={goalId + '-help'}
-          disabled={busy}
-          onChange={(e) => {
-            setGoal(e.target.value);
-            setError('');
-          }}
-        />
-      </div>
-      <PermissionField
-        value={permission}
-        disabled={busy}
-        help={s.permissionHelp}
-        onChange={(p) => {
-          setPermission(p);
-          setError('');
-        }}
-      />
-      <StartField value={start} options={startOptions} existing={hasTasks} help={s.startHelp} onChange={setStart} />
-      <ReviewField
-        value={review}
-        disabled={busy}
-        help={changed.review ? (review === 'auto' ? s.reviewToAuto : s.reviewToManual) : undefined}
-        onChange={setReview}
-      />
-      {error && (
-        <p className="group-error" role="alert">
-          {error}
-        </p>
-      )}
-    </DialogShell>
+      {discard}
+    </>,
+    document.body,
   );
 }
 

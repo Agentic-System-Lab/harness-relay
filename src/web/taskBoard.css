@@ -1261,17 +1261,13 @@ a.task-badge span {
   }
 }
 
-/* New project's page (NewProject.tsx): what a project does, then its fields, 20 apart. */
+/* New project's page (NewProject.tsx): its fields, 20 apart. */
 .new-project-fields {
   display: flex;
   flex-direction: column;
   gap: 20px;
   min-width: 0;
   padding-bottom: 8px;
-}
-
-.new-project-effects {
-  font-size: 14px;
 }
 
 /* New project's choice of how it starts: a radio, its label and a line under it, each. */
@@ -1308,13 +1304,18 @@ a.task-badge span {
   gap: 2px;
 }
 
-/* What changing the choice does (Adjust project): under the legend, or under the choices once one is changed. */
+/* What changing the choice does (Project settings): under the legend, or under the choices. */
 .task-choice-help {
   display: block;
 }
 
-.task-review-choice .task-choice-help[role='status'] {
+.task-review-choice .task-choice-help.changed {
   color: var(--info);
+}
+
+/* Project settings: a drawer from the side, as a chat's team settings and an automation's are. */
+.project-settings-drawer {
+  width: min(680px, 100%);
 }
 
 .task-start-label {

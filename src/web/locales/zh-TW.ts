@@ -799,6 +799,7 @@ export const zhTW = {
     make: '轉成專案',
     create: '建立專案',
     nameLabel: '專案名稱',
+    returnToDraft: '返回新專案草稿',
     makeTitle: (name: string) => `把「${name}」轉成專案`,
     makeIntro:
       '專案把一個複雜任務拆成數個子任務（對話）一起做。每個對話是專案的一條線，有自己的團隊和脈絡，共用同一個目標和看板，還能互相傳訊息。',
@@ -807,6 +808,8 @@ export const zhTW = {
       '成員可以在看板上新增、移動卡片，也能傳訊息給其他對話。指名傳給某個對話的，它沒在工作時會讓它開始（沒有你的訊息時最多連續三次）；傳給所有對話的，等各對話下一回合才讀到。',
       '每則訊息、每張卡片你都看得到，也能自己改。',
     ],
+    makeRisk:
+      '成員可能把自己對話裡的內容（你貼上的資料、讀過的檔案或郵件）寫進專案訊息或卡片，群組裡其他對話的成員都讀得到。有不該讓其他對話知道的內容（私人資料、其他客戶的資訊、直接貼在對話裡的密碼），就不要放進這個專案。',
     goalLabel: '專案目標',
     goalTooLong: (max: number) => `專案目標含所選 App 在內，最多 ${max} 個字。`,
     goalHelp:
@@ -858,10 +861,11 @@ export const zhTW = {
         hint: '不等你審核：它的訊息立即送出，依賴它的任務在它完成後自動開始。你隨時可以介入任何一個任務。',
       },
     } as Record<'manual' | 'auto', { label: string; hint: string }> & { legend: string },
-    /** Adjust project: the project's name, goal, default file permission, how it starts and its task review, in one dialog. */
+    /** Project settings: the project's name, goal, default file permission, how it starts and its task review, in a drawer. */
     settings: {
-      open: '調整專案',
-      title: (name: string) => `調整專案「${name}」`,
+      open: '專案設定',
+      intro: (name: string) =>
+        `「${name}」的名稱、目標、檔案權限、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
       nameHelp: '改名不會打斷進行中的任務：各任務的成員從下一回合起看到新名稱。',
       goalHelp:
         '儲存新目標後，首席成員會檢視一次目前的任務分工，提出調整建議等你決定；進行中的任務不會被打斷，成員從下一回合起看到新目標。',
@@ -870,11 +874,15 @@ export const zhTW = {
       startHelp: '改了怎麼開始並儲存後，首席成員會依目前的目標規劃任務；已有任務時，改為提出調整建議等你決定。',
       reviewToAuto: '改成自動往下進行後，正在等你審核的任務都會當作已確認，專案立刻往下進行。',
       reviewToManual: '改成先通知你審核後，從下一個完成的任務起才等你審核；已經完成的任務不受影響。',
+      reviewHelp: '只影響之後完成的任務；改成自動往下進行時，正在等你審核的任務都會當作已確認。',
+      /** The page's line of what the project's settings are, beside its dates. */
+      permissionTerm: '檔案權限',
+      reviewTerm: '任務審核',
+      reviewValue: { manual: '完成後先等你審核', auto: '完成就自動往下進行' } as Record<'manual' | 'auto', string>,
       saveFailed: (reason: string) => `沒能儲存：${reason}`,
     },
     /** A task the user reviews when it finishes (`task-review`), and one that waits for the tasks it depends on. */
     approve: '確認，往下進行',
-    approved: '已確認',
     heldMessage: '等你審核後送出',
     held: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}完成後開始`,
     heldReview: (titles: string[]) => `等你審核${titles.map((x) => `「${x}」`).join('、')}後開始`,

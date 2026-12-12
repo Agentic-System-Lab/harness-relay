@@ -12,13 +12,13 @@ const EFFORT: Record<string, string> = {
   ultra: 'Ultra',
 };
 
-/** A length of time in minutes, as whole days, else hours, else minutes. */
 /** Titles in quotes, the last joined with "and": “A”, “B” and “C”. */
 const quoted = (titles: string[]) => {
   const q = titles.map((x) => `“${x}”`);
   return q.length > 1 ? `${q.slice(0, -1).join(', ')} and ${q.at(-1)}` : (q[0] ?? '');
 };
 
+/** A length of time in minutes, as whole days, else hours, else minutes. */
 const duration = (m: number) =>
   m % 1440 === 0
     ? `${m / 1440} ${m === 1440 ? 'day' : 'days'}`
@@ -760,6 +760,7 @@ export const en: Messages = {
     make: 'Make it a project',
     create: 'Create project',
     nameLabel: 'Project name',
+    returnToDraft: 'Return to new project draft',
     makeTitle: (name) => `Make "${name}" a project`,
     makeIntro:
       'A project splits a complex task into several subtasks (chats). Each chat is one thread of the project, with its own team and context; they share one goal and one board, and can send each other messages.',
@@ -768,6 +769,8 @@ export const en: Messages = {
       'Members can add and move cards on the board and send messages to the other chats. One sent to a chat by name starts it when it isn’t at work (three times in a row at most without you); one sent to all chats waits for each one’s next turn.',
       'You see every message and card, and can change them yourself.',
     ],
+    makeRisk:
+      'Members may copy what their own chat holds (what you pasted, files or mail they read) into project messages or cards, which the members of every other chat in the project read. Keep out any chat holding what the others should not know (personal data, another client’s information, a password pasted into the chat).',
     goalLabel: 'Goal of the project',
     goalTooLong: (max) => `Shorten the project goal to ${max} characters, including the requested apps.`,
     goalHelp:
@@ -823,8 +826,9 @@ export const en: Messages = {
       },
     },
     settings: {
-      open: 'Adjust project',
-      title: (name) => `Adjust “${name}”`,
+      open: 'Project settings',
+      intro: (name) =>
+        `The name, goal, file permission, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
       nameHelp: 'Renaming interrupts no task: each task’s members see the new name from their next turn.',
       goalHelp:
         'Saving a new goal asks the lead member to review the current division of work once and suggest changes for you to decide on; tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
@@ -834,10 +838,13 @@ export const en: Messages = {
         'Change how it starts and save, and the lead member plans tasks for the current goal; when the project already has tasks, it suggests changes for you to decide on instead.',
       reviewToAuto: 'Switching to going on automatically approves every task waiting for your review, and the project goes on at once.',
       reviewToManual: 'Switching to reviewing applies from the next task that’s done; tasks already done aren’t affected.',
+      reviewHelp: 'Affects only tasks done from now on; switching to going on automatically approves every task waiting for your review.',
+      permissionTerm: 'File permission',
+      reviewTerm: 'Task review',
+      reviewValue: { manual: 'Waits for your review when done', auto: 'Goes on automatically when done' },
       saveFailed: (reason) => `Couldn’t save: ${reason}`,
     },
     approve: 'Approve and continue',
-    approved: 'Approved',
     heldMessage: 'Goes out once you approve',
     held: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'are' : 'is'} done`,
     heldReview: (titles) => `Starts once you approve ${quoted(titles)}`,

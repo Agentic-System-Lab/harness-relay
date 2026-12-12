@@ -7,7 +7,7 @@ import type { RelayServer } from '../support/relay';
 /*
  * A project's task review (docs/architecture.md, "Projects"): New project asks for it (reviewing each task by
  * default), a task done for now waits for the user's review with its messages to the other tasks held, and
- * Approve and continue (in the chat or in For me to handle) sends them on; Adjust project changes the project's
+ * Approve and continue (in the chat or in For me to handle) sends them on; Project settings changes the project's
  * name, goal, default permission, how it starts and its review, each saying what the change does.
  */
 
@@ -37,6 +37,15 @@ test('New project is a page as New chat is, and asks how its tasks go on once do
   await expect(page.getByRole('heading', { level: 1, name: en.sidebar.newProject })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const dialog = newProjectPage(page);
+  // What a project is, then Change the lead member → as on New chat; no list of what changes for a group's chats.
+  await expect(dialog).not.toContainText(en.taskGroup.makeEffects[0]!);
+  await dialog.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Draft kept');
+  await dialog.getByRole('link', { name: en.newChat.changeLead }).click();
+  await expect(page).toHaveURL(/#\/settings\/lead$/);
+  // Settings offers the way back, and the draft is as it was.
+  await page.getByRole('link', { name: en.taskGroup.returnToDraft }).click();
+  await expect(page).toHaveURL(/#\/new-project$/);
+  await expect(dialog.getByRole('textbox', { name: en.taskGroup.nameLabel })).toHaveValue('Draft kept');
   const review = dialog.getByRole('group', { name: en.taskGroup.review.legend });
   // Below How to start.
   const [start, below] = await Promise.all([
@@ -111,18 +120,32 @@ test('a task done waits for my review, its message held, and goes on once I appr
   await expect(page.locator('.msg-system').last()).toHaveText('You approved this task’s result, and the project goes on.');
 });
 
-test('Adjust project changes the name, goal, permission, start and review together, saying what each change does', async ({
+test('Project settings, a drawer as a chat’s team settings, change the name, goal, permission, start and review together, saying what each change does', async ({
   page,
   relay,
 }) => {
   const { id } = await project(relay, 'Launch', 'manual', []);
   await page.goto(`${relay.base}/#/task/${id}`);
+  // The page says how the project runs, beside its dates.
+  const dates = page.locator('.project-dates');
+  await expect(dates).toContainText(`${en.taskGroup.settings.permissionTerm}${en.permissions.auto.label}`);
+  await expect(dates).toContainText(`${en.taskGroup.settings.reviewTerm}${en.taskGroup.settings.reviewValue.manual}`);
   const open = page.getByRole('button', { name: en.taskGroup.settings.open });
   await open.click();
-  const dialog = page.getByRole('dialog', { name: en.taskGroup.settings.title('Launch') });
+  const dialog = page.getByRole('dialog', { name: en.taskGroup.settings.open });
+  await expect(dialog).toHaveClass(/\bdrawer\b/);
+  await expect(dialog).toContainText(en.taskGroup.settings.intro('Launch'));
   const name = dialog.getByRole('textbox', { name: en.taskGroup.nameLabel });
   const goal = dialog.getByRole('textbox', { name: en.taskGroup.goalLabel });
   await expect(name).toBeFocused();
+  // Closing on what was typed asks first; kept, the drawer stays as it was.
+  await name.fill('Launch draft');
+  await page.keyboard.press('Escape');
+  const discard = page.getByRole('alertdialog', { name: en.dialogs.discardTitle });
+  await discard.getByRole('button', { name: en.dialogs.keepEditing }).click();
+  await expect(discard).toHaveCount(0);
+  await expect(name).toHaveValue('Launch draft');
+  await name.fill('Launch');
   await expect(name).toHaveAccessibleDescription(en.taskGroup.settings.nameHelp);
   await expect(goal).toHaveAccessibleDescription(en.taskGroup.settings.goalHelpNoTasks);
   await expect(dialog).toContainText(en.taskGroup.settings.permissionHelp);
@@ -131,6 +154,7 @@ test('Adjust project changes the name, goal, permission, start and review togeth
   await expect(save).toBeDisabled();
   const review = dialog.getByRole('group', { name: en.taskGroup.review.legend });
   await expect(review.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) })).toBeChecked();
+  await expect(review.getByRole('status')).toHaveText(en.taskGroup.settings.reviewHelp);
   await review.getByRole('radio', { name: new RegExp(en.taskGroup.review.auto.label) }).check();
   await expect(review.getByRole('status')).toHaveText(en.taskGroup.settings.reviewToAuto);
   await name.fill('Launch v2');
@@ -142,6 +166,8 @@ test('Adjust project changes the name, goal, permission, start and review togeth
   await expect(open).toBeFocused();
   await expect(page.getByRole('heading', { level: 1, name: 'Launch v2' })).toBeVisible();
   await expect(page.locator('.task-goal')).toContainText('Ship the v2 API and its docs');
+  await expect(dates).toContainText(`${en.taskGroup.settings.permissionTerm}${en.permissions['read-only'].label}`);
+  await expect(dates).toContainText(`${en.taskGroup.settings.reviewTerm}${en.taskGroup.settings.reviewValue.auto}`);
   const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)!;
   expect(group.name).toBe('Launch v2');
   expect(group.task).toMatchObject({ goal: 'Ship the v2 API and its docs', permission: 'read-only' });
