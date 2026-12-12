@@ -515,7 +515,7 @@ export function clineError(err: unknown, run: Pick<BackendRun, 'kind' | 'backend
   const keyRefused =
     code === -32000 ||
     /api[ _-]?key|unauthori[sz]ed|authenticat|\b401\b|\b403\b|forbidden|permission denied/i.test(text) ||
-    /\binvalid[ _-]?(?:or[ _-]expired[ _-]?)?(?:api[ _-]?|auth[ _-]?|access[ _-]?|bearer[ _-]?|oauth[ _-]?|session[ _-]?)?(?:token|key)\b/i.test(
+    /\binvalid[ _-]?(?:or[ _-]expired[ _-]?)?(?:(?:api|auth|authori[sz]ation|access|bearer|oauth|session|refresh|jwt|id|user|personal|proxy|server)[ _-]?){0,3}(?:token|key)\b/i.test(
       text,
     );
   // The model refused the reasoning setting Cline sent: `--thinking`, or without one thinking off, which Cline sends

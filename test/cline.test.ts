@@ -743,7 +743,19 @@ describe('its errors and usage', () => {
       }
       // A key error stays one, its words about tokens included.
       expect(clineError(rpc('Invalid authentication token: thinking budget unchanged'), run, 'high').kind).toBe('auth');
-      for (const key of ['invalid_token', 'Invalid bearer token', 'Invalid OAuth token', 'invalid or expired token', 'Invalid token.'])
+      for (const key of [
+        'invalid_token',
+        'Invalid bearer token',
+        'Invalid OAuth token',
+        'invalid or expired token',
+        'Invalid token.',
+        'Invalid authorization token',
+        'Invalid OAuth access token.',
+        'invalid refresh token',
+        'Invalid JWT token',
+        'Invalid personal access token',
+        'Invalid proxy server token passed',
+      ])
         expect(clineError(rpc(key), run).kind, key).toBe('auth');
       // A model's limits, in words about tokens, are no key: Cline's own reason, its kind left to the turn's reading.
       for (const limit of [
