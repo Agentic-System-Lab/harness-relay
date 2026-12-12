@@ -10056,7 +10056,7 @@ export class Orchestrator {
    * `bend/durable.bend`). A tracking schedule's run is tried again by its schedule; a team taking turns carries on while
    * `restartResumes` allows (counted before it starts, so a stop meanwhile counts too), else a note says to Continue:
    * the members cut off speak again first, in their sessions after a shutdown (no CLI of theirs is left running) and
-   * in fresh ones, with the whole history, after a crash (one may be), then those still to speak; the step a run's end
+   * in fresh ones after a crash (one may be), then those still to speak; the step a run's end
    * was about to take is taken; anything else is over. Each is decided before anything is awaited, so that what goes
    * back to its schedule is there before the scheduler's first look (`index.ts` starts it right after calling this);
    * the runs that carry on are then set up all at once, none waiting for another, each conversation held for its run
@@ -10742,7 +10742,7 @@ export class Orchestrator {
       delete state.backend;
     }
     // A member whose CLI's latest run had a lower permission (read-only → edit → full; not recorded
-    // counts as read-only) does not resume its session: it starts a fresh one with the whole history
+    // counts as read-only) does not resume its session: it starts a fresh one, the chat
     // from Harness Relay's own record, and an open agent's state folder (one per CLI and member) is
     // emptied, so nothing a run with less permission wrote (into its session, or a cache that loads
     // code) is read with more. Kept per CLI: the folder of a CLI the member left keeps what it wrote.
@@ -10924,21 +10924,65 @@ export class Orchestrator {
       changesKept = true;
     };
     /**
-     * What a failure of the running attempt would leave of this member's session (`attemptSession()`), none between
-     * attempts: saved whenever it changes (`saveSessionNow()`), so that a crash mid-turn leaves the same.
+     * The running attempt, none between attempts: its member's session as it found it, what it gives that session, the
+     * reply's parts from before it (what the member says in this attempt comes after them), and whether what the member
+     * said was saved (`saidNow()`).
      */
-    let sessionNow: (() => Pick<AgentSessionState, 'sessionId' | 'seen'>) | undefined;
-    /** What `saveSessionNow()` saved last, or what the running attempt began with. */
-    let savedSession = '';
-    /** The running attempt's member said or did something, and what that leaves of its session was saved. */
-    let saidSaved = false;
-    const saveSessionNow = () => {
-      if (!sessionNow) return;
-      const now = sessionNow();
-      const key = JSON.stringify(now);
-      if (key === savedSession) return;
-      savedSession = key;
-      this.store.saveAgentState(conv.id, agent.id, { ...state, sessionId: now.sessionId, seen: now.seen });
+    let running:
+      | {
+          before: Pick<AgentSessionState, 'sessionId' | 'seen'>;
+          given: readonly string[];
+          partsBefore: ReadonlySet<MessagePart>;
+          saidSaved: boolean;
+        }
+      | undefined;
+    /** The session a fresh retry set aside while the member said nothing in the one replacing it, and its account. */
+    let kept: (Pick<AgentSessionState, 'sessionId' | 'seen'> & { account: string }) | undefined;
+    /** The member said or did something in the running attempt: a part of the reply that was not there as it began. */
+    const saidInAttempt = () => Boolean(running && msg.parts.some((p) => p.type !== 'notice' && !running!.partsBefore.has(p)));
+    /**
+     * What the member's session record holds now (`attemptSession()`, the one decision of it). With `aside`, what the
+     * turn would leave of it if it ended now, a crash included: the session a fresh retry set aside (in the account the
+     * turn is in now) comes back while the turn has none the member spoke in. Without, the session the turn's next
+     * attempt goes on with (a fresh retry's, not the one it set aside).
+     */
+    const sessionRecord = (aside: boolean) =>
+      attemptSession({
+        before: running?.before ?? { sessionId: state.sessionId, seen: state.seen },
+        sessionId: state.sessionId,
+        given: running?.given ?? state.seen,
+        steered: running ? steered : [],
+        said: saidInAttempt(),
+        ...(aside && kept && kept.account === account ? { aside: kept } : {}),
+      });
+    /** The session record the database holds, as `saveSession()` saved it last (the turn saved it whole as it began). */
+    let savedRecord = JSON.stringify([state.sessionId ?? null, state.seen]);
+    /**
+     * Saves what the turn would leave of its member's session (`sessionRecord(true)`) when it changed, so that a crash
+     * leaves what a failure would; with the rest of its state (its account, which matters only with the session it is
+     * for). A failed write is tried again at the next change, and never ends the turn.
+     */
+    const saveSession = () => {
+      const now = sessionRecord(true);
+      const key = JSON.stringify([now.sessionId ?? null, now.seen]);
+      if (key === savedRecord) return;
+      try {
+        this.store.saveAgentState(conv.id, agent.id, { ...state, sessionId: now.sessionId, seen: now.seen });
+        savedRecord = key;
+      } catch (err) {
+        console.warn("[orchestrator] could not save a member's session:", (err as Error).message);
+      }
+    };
+    /** The member said or did something in the running attempt: what that leaves of its session is saved, once. */
+    const saidNow = () => {
+      if (!running || running.saidSaved || !saidInAttempt()) return;
+      running.saidSaved = true;
+      saveSession();
+    };
+    /** Every change to the reply in the turn is saved through here, so that what the member says is in its session record too. */
+    const saveReply = (whole?: boolean) => {
+      this.store.saveMessage(conv.id, msg, whole);
+      saidNow();
     };
     /** Approval requests of this turn still waiting for the user (expired when the turn ends). */
     const waiting = new Set<string>();
@@ -10946,8 +10990,6 @@ export class Orchestrator {
     let turnOver = false;
     /** The project's folder, when this attempt's run was given it to read (`projectReadDirs()`): the review is told so. */
     let readRoot: string | undefined;
-    /** The session was rolled back to the one before this turn (a fresh retry failed too). */
-    let keptOldSession = false;
     /**
      * The model and effort this turn runs on: the member's own, until its model keeps failing and the turn moves to
      * another (`moveTo`); `ranModel` the one its latest attempt ran (the effective one, the CLI's default named).
@@ -10955,8 +10997,6 @@ export class Orchestrator {
     let modelChoice = away ? away.to.model : agent.model;
     let effortChoice = away ? away.effort : agent.effort;
     let ranModel: string | undefined;
-    /** What the failed attempt had been delivered (`state.seen` before its roll-back): kept when the next carries on. */
-    let deliveredSeen = state.seen;
     /** Every model (on an account) this turn ran on: never moved back to. */
     const triedAssignments = new Set<string>();
     /** Harness Relay's own notes about trying the turn again or moving it, kept through a fresh attempt. */
@@ -10968,8 +11008,8 @@ export class Orchestrator {
     const took = (messageId: string) => {
       if (!outcome) {
         steered.push(messageId);
-        // A session the running attempt began holds it too, once the member said something there.
-        saveSessionNow();
+        // The session holds it too, once the member said something in the running attempt.
+        saveSession();
       } else if (outcome === 'done' && !state.seen.includes(messageId)) {
         state.seen.push(messageId);
         this.store.saveAgentState(conv.id, agent.id, state);
@@ -10985,9 +11025,8 @@ export class Orchestrator {
           if (state.sessionId !== e.sessionId) {
             state.sessionId = e.sessionId;
             // Kept even if the server dies mid-turn, as a failure now would leave it (`attemptSession()`): one it
-            // resumed, under this id, without the attempt's messages (offered again); one it began, only once the
-            // member says something there.
-            saveSessionNow();
+            // resumed, under this id; one it began, only once the member says something there.
+            saveSession();
           }
           return;
         case 'text': {
@@ -11026,15 +11065,12 @@ export class Orchestrator {
           this.activity(conv.id, msg, e);
           return;
       }
-      this.store.saveMessage(conv.id, msg);
+      saveReply();
     };
     const onEvent = (e: AgentEvent) => {
       takeEvent(e);
-      // The member said or did something: a session its attempt began is now kept with what it was given.
-      if (sessionNow && !saidSaved && agentSaid(msg)) {
-        saidSaved = true;
-        saveSessionNow();
-      }
+      // An event that went into the reply without saving it here (an activity, saved where it is shown).
+      saidNow();
     };
 
     // Ask the user in the chat; the CLI waits until they answer (or the run is stopped). In a run a
@@ -11073,7 +11109,7 @@ export class Orchestrator {
               const busy = req.noLock ? undefined : this.lockForApproval(conv, run);
               Object.assign(part, busy ? { status: 'denied', note: busy } : { status: 'allowed', always: true, auto: true });
               this.hub.emit(conv.id, { type: 'message', message: msg });
-              this.store.saveMessage(conv.id, msg, true);
+              saveReply(true);
               return busy ? { allow: false, note: busy } : { allow: true };
             }
             const review =
@@ -11083,11 +11119,11 @@ export class Orchestrator {
             if (run.refuseApprovals && !reviewing && part.review?.status !== 'approved') {
               Object.assign(part, { status: 'denied', note: t().scheduleRefused });
               this.hub.emit(conv.id, { type: 'message', message: msg });
-              this.store.saveMessage(conv.id, msg, true);
+              saveReply(true);
               return { allow: false, note: UNATTENDED_REFUSAL };
             }
             this.hub.emit(conv.id, { type: 'message', message: msg });
-            this.store.saveMessage(conv.id, msg, true);
+            saveReply(true);
 
             waiting.add(part.id);
             activeHeartbeat?.waitStarted();
@@ -11129,7 +11165,7 @@ export class Orchestrator {
                     // Now it waits for the user.
                     pending.reviewing = false;
                     this.hub.emit(conv.id, { type: 'message', message: msg });
-                    this.store.saveMessage(conv.id, msg, true);
+                    saveReply(true);
                     this.emitStatus(conv.id);
                   });
               });
@@ -11153,7 +11189,7 @@ export class Orchestrator {
                   ? t().approvalReviewFailedRefused(part.review.reason ?? '')
                   : t().approvalReviewRefused(part.review?.reason ?? '');
               this.hub.emit(conv.id, { type: 'message', message: msg });
-              this.store.saveMessage(conv.id, msg, true);
+              saveReply(true);
               this.emitStatus(conv.id);
               return { allow: false, note: UNATTENDED_REFUSAL };
             }
@@ -11168,7 +11204,7 @@ export class Orchestrator {
             }
             if (!answer.allow && answer.note?.trim()) part.note = answer.note.trim();
             this.hub.emit(conv.id, { type: 'message', message: msg });
-            this.store.saveMessage(conv.id, msg, true);
+            saveReply(true);
             this.emitStatus(conv.id);
             return { allow: answer.allow, note: part.note };
           };
@@ -11198,7 +11234,7 @@ export class Orchestrator {
         textOpen = false;
         msg.parts.push({ type: 'outbox', id: item.id, tool: item.tool, title: item.title, preview: item.preview, status: 'pending' });
         this.hub.emit(conv.id, { type: 'message', message: msg });
-        this.store.saveMessage(conv.id, msg, true);
+        saveReply(true);
       }
       return item;
     };
@@ -11216,7 +11252,7 @@ export class Orchestrator {
             turnHandovers.set(part.id, part);
             activeHeartbeat?.waitStarted();
             this.hub.emit(conv.id, { type: 'message', message: msg });
-            this.store.saveMessage(conv.id, msg, true);
+            saveReply(true);
             this.emitStatus(conv.id);
             let handoverEnded = false;
             return {
@@ -11232,7 +11268,7 @@ export class Orchestrator {
                   }
                 }
                 this.hub.emit(conv.id, { type: 'message', message: msg });
-                this.store.saveMessage(conv.id, msg, true);
+                saveReply(true);
                 this.emitStatus(conv.id);
               },
             };
@@ -11257,6 +11293,8 @@ export class Orchestrator {
       }
       /** Its member's session as the attempt finds it: the one it resumes (none when it begins one), and what it holds. */
       const before = { sessionId: state.sessionId, seen: state.seen };
+      /** The reply as the attempt finds it: what the member says in this attempt is what comes after (`saidInAttempt()`). */
+      const partsBefore = new Set(msg.parts);
       /** What the attempt gives its session (a repair, nothing more), its session's `seen` once it runs. */
       let given = state.seen;
       let prompt: string;
@@ -11370,7 +11408,7 @@ export class Orchestrator {
       if (leftOut.length) {
         for (const l of leftOut) msg.parts.push({ type: 'notice', text: l.note });
         this.hub.emit(conv.id, { type: 'message', message: msg });
-        this.store.saveMessage(conv.id, msg, true);
+        saveReply(true);
       }
       // The team's hooks, for a CLI whose adapter can run them around its calls; a member on another is
       // told about in the reply, as its calls go without them.
@@ -11379,7 +11417,7 @@ export class Orchestrator {
         textOpen = false;
         msg.parts.push({ type: 'notice', text });
         this.hub.emit(conv.id, { type: 'message', message: msg });
-        this.store.saveMessage(conv.id, msg, true);
+        saveReply(true);
       };
       // A built-in skill's turn as the lead member (`LEAD_SKILL_AGENT_ID`): its own config, on the CLI and account this
       // attempt runs as (a move to another account included); else the account's own; at this run's permission.
@@ -11531,15 +11569,15 @@ export class Orchestrator {
         model: model ?? 'default',
         fresh: !state.sessionId,
       });
-      // What a failure of this attempt leaves of its session, from here on (`attemptSession()`): saved as it changes.
-      const leaves = () => attemptSession({ before, sessionId: state.sessionId, given, steered, said: agentSaid(msg) });
-      sessionNow = leaves;
-      savedSession = JSON.stringify(leaves());
-      saidSaved = agentSaid(msg);
+      // From here on its member's session record is what a failure of it now would leave (`sessionRecord()`), saved as
+      // it changes; as it begins, what the turn's record was, as saved (its last attempt's, or the session a fresh retry
+      // set aside).
+      running = { before, given, partsBefore, saidSaved: false };
       try {
-        // Given only now: a failure before this point gives the session nothing (its catch leaves it as it was).
+        // What it gives its session counts once the member says something in it (`attemptSession()`): a failure before
+        // then, its CLI started or not, gives the session nothing.
         state.seen = given;
-        if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id));
+        if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id), `${conv.id}\0${agent.id}`);
         const heartbeat = activeHeartbeat;
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
@@ -11608,6 +11646,8 @@ export class Orchestrator {
           run.meetingPromptedSeq = Math.max(run.meetingPromptedSeq ?? -1, meetingDelta.maxSeq);
         }
         if (result.sessionId) state.sessionId = result.sessionId;
+        // It ended well: its session holds what it was given and what the user steered into it, as the reply.
+        state.seen = [...given, ...steered.filter((id) => !given.includes(id))];
         this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_finished', {
           agent: agent.name,
           provider: agent.provider,
@@ -11615,11 +11655,11 @@ export class Orchestrator {
         });
       } catch (err) {
         if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
-        deliveredSeen = state.seen;
-        // What its session is now (`attemptSession()`), as was saved while it ran: one it resumed, as it was, the
-        // attempt's messages offered again; one it began, kept with what the attempt gave it once the member said
-        // something there, else let go, so that the next attempt or turn begins another, cut down as this one was.
-        const now = leaves();
+        // What its session is now (`sessionRecord()`), as was saved while it ran: one it resumed, as it was (the
+        // attempt's messages offered again) or, once the member said something in it, with what it was given; one it
+        // began, kept with what it was given once the member said something there, else let go, so that the next
+        // attempt begins another, cut down as this one was.
+        const now = sessionRecord(false);
         state.sessionId = now.sessionId;
         state.seen = now.seen;
         // What its CLI asked and no longer waits for (the CLI is gone): expired now, not when the turn ends.
@@ -11641,7 +11681,10 @@ export class Orchestrator {
         run.steers?.delete(agent.id);
         relay?.revoke();
         inputs?.remove();
-        sessionNow = undefined;
+        running = undefined;
+        // What it leaves, ended well or not, is the turn's session record from here on: saved now, a session its CLI
+        // told only as it ended too.
+        saveSession();
         await hooks?.dispose();
       }
     };
@@ -11653,7 +11696,7 @@ export class Orchestrator {
       textOpen = false;
       msg.parts.push(part);
       this.hub.emit(conv.id, { type: 'message', message: msg });
-      this.store.saveMessage(conv.id, msg, true);
+      saveReply(true);
     };
     /** One account's models as a move reads them (`fallbackChoices()`); none when they cannot be had. */
     const modelsOf = (catalog: ProviderModels | undefined): AccountModels | undefined =>
@@ -11680,7 +11723,7 @@ export class Orchestrator {
     let sessionRetried = false;
     /**
      * The turn goes on with another model, or the same on another account: a session is kept in the account's home,
-     * so another account starts a new one (the whole history from Harness Relay's own record). An effort the new
+     * so another account starts a new one (the chat from Harness Relay's own record). An effort the new
      * model does not take becomes the account's default. Off its own account, the member's next turns start where
      * it went while its own model is passed over (`awayFrom()`), in the session they have there.
      */
@@ -11692,7 +11735,7 @@ export class Orchestrator {
         state.seen = [];
         if (account) state.account = account;
         else delete state.account;
-        this.store.saveAgentState(conv.id, agent.id, state);
+        saveSession();
       }
       modelChoice = next.model;
       const nextCatalog = next.account === from.account ? catalog : await this.catalogOf(agent.provider, next.account);
@@ -11744,20 +11787,6 @@ export class Orchestrator {
           }
         }
       }
-      /**
-       * The session a fresh attempt replaced, while it said nothing, and the account it is in: kept for the next turn
-       * if the turn fails there.
-       */
-      let kept: (Pick<AgentSessionState, 'sessionId' | 'seen'> & { account: string }) | undefined;
-      const giveUp = (err: unknown): never => {
-        // The fresh session failed too before saying anything (rate limit, sign-in, network…): the
-        // problem was not the session, so keep it for the next turn (never in another account's home).
-        if (kept && kept.account === account && !agentSaid(msg)) {
-          Object.assign(state, { sessionId: kept.sessionId, seen: kept.seen });
-          keptOldSession = true;
-        }
-        throw err;
-      };
       let fresh = false;
       let recovery: Pick<TurnInfo, 'carryOn' | 'resent'> | undefined;
       for (;;) {
@@ -11770,7 +11799,7 @@ export class Orchestrator {
           if ((err instanceof AgentRunError && err.aborted) || run.abort.signal.aborted) throw err;
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
           const said = agentSaid(msg);
-          // A stale or missing CLI session (e.g. the working directory changed): start over with full history, once.
+          // A stale or missing CLI session (e.g. the working directory changed): start over in a fresh session, once.
           if (freshSessionRetry(kind, resumed, said, Boolean(kept))) {
             console.warn(`[orchestrator] resume failed for @${agent.name}, retrying fresh:`, (err as Error).message);
             kept = { sessionId: state.sessionId, seen: state.seen, account };
@@ -11817,7 +11846,7 @@ export class Orchestrator {
               kind,
               ...(putOff ? { retryAt: putOff } : {}),
             });
-            giveUp(err);
+            throw err;
           }
           const why = t().runErrorKinds[kind];
           console.warn(
@@ -11826,7 +11855,7 @@ export class Orchestrator {
           );
           if (step === 'retry') {
             // The same failure again in the session it resumed: the session may be what fails, so this retry starts a
-            // fresh one (with the whole chat), once a turn, the old one kept should it fail too.
+            // fresh one, once a turn, the old one kept should it fail too (`sessionRecord()`'s set-aside session).
             if (freshSessionRetry(kind, resumed, said, Boolean(kept), sessionRetried)) {
               kept = { sessionId: state.sessionId, seen: state.seen, account };
               fresh = true;
@@ -11859,11 +11888,9 @@ export class Orchestrator {
           }
           // What it said stays: it carries on in its session, which has what it was given, rather than start over.
           // What it said nothing about is sent again in the same session, which it is told may hold it already.
-          if (said) {
-            // Its session holds what the failed attempt was given, and what the user steered into it.
-            state.seen = [...deliveredSeen, ...steered.filter((id) => !deliveredSeen.includes(id))];
-            recovery = { carryOn: kind };
-          } else if (!fresh && state.sessionId) recovery = { resent: true };
+          // (Its session holds what it was given once the member said something in it: `sessionRecord()`.)
+          if (said) recovery = { carryOn: kind };
+          else if (!fresh && state.sessionId) recovery = { resent: true };
         }
       }
       // Long-term memory's blocks and a proposed schedule, anywhere in the reply, come out first: the
@@ -11903,7 +11930,7 @@ export class Orchestrator {
         msg.parts.push(asking);
         const from = msg.parts.length;
         this.hub.emit(conv.id, { type: 'message', message: msg });
-        this.store.saveMessage(conv.id, msg, true);
+        saveReply(true);
         let failed = false;
         try {
           await attempt(false, handoffRepairPrompt(gaps));
@@ -11979,8 +12006,6 @@ export class Orchestrator {
               p.type === 'schedule',
           ));
       msg.status = 'done';
-      // What the user sent into the turn (steering) is in the session now, as the reply is.
-      for (const id of steered) if (!state.seen.includes(id)) state.seen.push(id);
       outcome = 'done';
       state.seen.push(msg.id);
       // The task's messages this turn was given were taken: they no longer wait for this thread.
@@ -11988,9 +12013,14 @@ export class Orchestrator {
     } catch (err) {
       outcome = 'failed';
       const aborted = err instanceof AgentRunError && err.aborted;
-      // The session this agent resumes next holds its own reply, even a failed one, so the reply is
-      // not news to it; without such a session (it starts fresh) it is shown the reply.
-      if (state.sessionId && !keptOldSession) state.seen.push(msg.id);
+      // What the turn leaves of its member's session (`sessionRecord()`, as saved while it ran; a Stop's and Harness
+      // Relay stopping's too): the session a fresh retry set aside comes back while the turn has none the member spoke
+      // in. The session it resumes next holds its own reply, even a failed one, so the reply is not news to it; one set
+      // aside, or none (it starts fresh), is shown the reply.
+      const left = sessionRecord(true);
+      state.sessionId = left.sessionId;
+      state.seen = left.seen;
+      if (left.sessionId && left.kind !== 'aside') state.seen.push(msg.id);
       msg.status = aborted ? 'aborted' : 'error';
       msg.error = aborted ? undefined : (err as Error).message;
       // Harness Relay stopping cut it off, not the user's Stop: the team carries on once it starts again.
@@ -12042,7 +12072,7 @@ export class Orchestrator {
       // A failed write must not end the turn early: in parallel mode the run would end while
       // teammates still work.
       try {
-        this.store.saveMessage(conv.id, msg, true);
+        saveReply(true);
         this.store.saveAgentState(conv.id, agent.id, state);
         this.store.saveMeta(conv);
       } catch (err) {

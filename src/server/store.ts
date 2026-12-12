@@ -171,6 +171,9 @@ interface ShareRow {
 /** How many notifications the inbox keeps: past them, the oldest go. */
 export const INBOX_KEPT = 200;
 
+/** How many sessions' grants each CLI keeps (`Store.sessionGrants()`): past them, the oldest go. */
+export const SESSION_GRANTS_KEPT = 1000;
+
 interface NotificationRow {
   id: string;
   conversation_id: string | null;
@@ -1979,6 +1982,37 @@ export class Store {
     const slot = Number(row?.value);
     if (!Number.isSafeInteger(slot) || slot < 1) throw new Error('Invalid project input slot');
     return slot;
+  }
+
+  /**
+   * What each session of a CLI was made with (`museGrant()`), in the database, so that a session resumes after a restart
+   * only under the same: the newest `keep` of the CLI. A failed read or write keeps none, so the session starts afresh.
+   */
+  sessionGrants(
+    cli: string,
+    keep = SESSION_GRANTS_KEPT,
+  ): { get(sessionId: string): string | undefined; set(sessionId: string, grant: string): void } {
+    return {
+      get: (sessionId) => {
+        const row = this.db.prepare('SELECT grant_hash FROM cli_session_grants WHERE cli = ? AND session_id = ?').get(cli, sessionId);
+        return row ? String(row.grant_hash) : undefined;
+      },
+      set: (sessionId, grant) =>
+        transaction(this.db, () => {
+          this.db
+            .prepare(
+              `INSERT INTO cli_session_grants (cli, session_id, grant_hash, at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(cli, session_id) DO UPDATE SET grant_hash = excluded.grant_hash, at = excluded.at`,
+            )
+            .run(cli, sessionId, grant, Date.now());
+          this.db
+            .prepare(
+              `DELETE FROM cli_session_grants WHERE cli = ? AND rowid NOT IN
+                 (SELECT rowid FROM cli_session_grants WHERE cli = ? ORDER BY at DESC, rowid DESC LIMIT ?)`,
+            )
+            .run(cli, cli, keep);
+        }),
+    };
   }
 
   hasProjectFiles(id: string): boolean {

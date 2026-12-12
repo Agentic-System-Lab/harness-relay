@@ -1029,7 +1029,7 @@ describe('Store (SQLite)', () => {
       at: 5,
     };
     // As a server before schema 71 left them: where the turns stood on the conversation, the run in flight on its schedule.
-    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+    db.exec(`DROP TABLE cli_session_grants; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
              PRAGMA user_version = 70;`);
     db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(JSON.stringify({ ...resume, resumes: 1, clean: true }), conv.id);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
@@ -1063,7 +1063,7 @@ describe('Store (SQLite)', () => {
     ).not.toContain('inFlight');
 
     // A run in flight in a chat with no record of where its turns stood: a record of its own, tracked.
-    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+    db.exec(`DROP TABLE cli_session_grants; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
              PRAGMA user_version = 70;`);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
       JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),
@@ -2000,6 +2000,28 @@ describe('the data folder lock', () => {
       child.kill('SIGKILL');
       await exited;
     }
+  });
+});
+
+describe('Store session grants', () => {
+  it("keeps what each CLI's session was made with across a restart, the newest of each CLI only", () => {
+    const store = new Store(db);
+    const muse = store.sessionGrants('muse', 3);
+    expect(muse.get('s-1')).toBeUndefined();
+    muse.set('s-1', 'g-edit');
+    store.sessionGrants('other', 3).set('s-1', 'g-other');
+    expect(muse.get('s-1')).toBe('g-edit');
+    // Made again under another grant: the newest is kept.
+    muse.set('s-1', 'g-read');
+    expect(muse.get('s-1')).toBe('g-read');
+    // A new server reads what the last one kept.
+    const reopened = new Store(reopen());
+    const after = reopened.sessionGrants('muse', 3);
+    expect(after.get('s-1')).toBe('g-read');
+    // Past the limit, the oldest of the CLI go, never another CLI's.
+    for (const id of ['s-2', 's-3', 's-4']) after.set(id, `g-${id}`);
+    expect(['s-1', 's-2', 's-3', 's-4'].map((id) => after.get(id))).toEqual([undefined, 'g-s-2', 'g-s-3', 'g-s-4']);
+    expect(reopened.sessionGrants('other', 3).get('s-1')).toBe('g-other');
   });
 });
 

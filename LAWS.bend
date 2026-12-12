@@ -462,6 +462,28 @@ law other_slot_never_reads_goal_copy:
   for reader: Bool
   {Proj.may_read_goal_copy(reader, False{}) == False{} : Bool}
 
+# A slot never has two owners: another member's runs never read a member's goal copies.
+law other_member_never_reads_goal_copy:
+  for owned: Bool
+  for same_generation: Bool
+  {Proj.may_read_goal_copy(True{}, Proj.shares_goal_slot(False{}, owned, False{}, same_generation)) == False{} : Bool}
+
+# A run with no owner shares its slot with no other run.
+law unowned_run_shares_no_goal_slot:
+  for same_owner: Bool
+  for same_generation: Bool
+  {Proj.shares_goal_slot(False{}, False{}, same_owner, same_generation) == False{} : Bool}
+
+# Each server's slots are new: none read what a run of an earlier server could.
+law new_server_shares_no_goal_slot:
+  for owned: Bool
+  for same_owner: Bool
+  {Proj.shares_goal_slot(False{}, owned, same_owner, False{}) == False{} : Bool}
+
+# A member's runs keep their slot while the server runs: the same paths denied from turn to turn.
+law member_keeps_its_goal_slot:
+  {Proj.shares_goal_slot(False{}, True{}, True{}, True{}) == True{} : Bool}
+
 law scan_never_leaves_a_match_out:
   for within: Bool
   for ok: Bool
@@ -2400,41 +2422,69 @@ law durable_clean_stop_marks_a_hold_it_finds:
   for d: Nat
   {Dur.claim_marked_clean(True{}, made, Nat.add(k, d), Nat.add(made, k)) == True{} : Bool}
 
-# What an attempt leaves of its member's session (`attemptSession()`), in its catch and in what is saved while it runs:
-# never a session it began named with what came before (resumed, it would be sent the whole chat again); one from
-# before kept as it was; before the member says anything, what the record held as the attempt began (so a crash then
-# leaves the record as it was); one it began kept with what it was given once the member spoke there.
-law durable_attempt_record_never_names_a_begun_session_with_what_came_before:
+# What a member's session record holds (`attemptSession()`), while an attempt runs (so what a crash leaves, once the
+# orchestrator saved it: its saves are tested, not proved here) and between attempts: each session named with what it holds; one from before kept, with what it held until the member speaks in
+# it, then with what it was given; before the member says anything, what the record held as the attempt began (so a
+# crash then leaves it as it was); one the attempt began kept with what it was given once the member spoke there; and
+# the session a fresh retry set aside back while the turn has none the member spoke in.
+law durable_attempt_record_names_each_session_with_what_it_holds:
   for had: Bool
   for told: Bool
   for said: Bool
-  {Dur.begun_with_what_came_before(Dur.attempt_record_session(had, told, said), Dur.attempt_record_seen(had, told, said)) == False{} : Bool}
+  for aside: Bool
+  {Dur.record_holds_its_own(Dur.attempt_record_session(had, told, said, aside), Dur.attempt_record_seen(had, told, said, aside)) == True{} : Bool}
 
 law durable_attempt_record_keeps_a_session_from_before:
   for told: Bool
   for said: Bool
-  {Dur.attempt_record_session(True{}, told, said) == Dur.RecBefore{} : Dur.RecordSession}
+  for aside: Bool
+  {Dur.attempt_record_session(True{}, told, said, aside) == Dur.RecBefore{} : Dur.RecordSession}
 
-law durable_attempt_record_keeps_what_a_session_from_before_held:
+law durable_attempt_record_keeps_what_a_session_from_before_held_until_the_member_speaks:
   for told: Bool
-  for said: Bool
-  {Dur.attempt_record_seen(True{}, told, said) == Dur.SeenBefore{} : Dur.RecordSeen}
+  for aside: Bool
+  {Dur.attempt_record_seen(True{}, told, False{}, aside) == Dur.SeenBefore{} : Dur.RecordSeen}
+
+law durable_attempt_record_keeps_what_it_gave_a_session_from_before_the_member_spoke_in:
+  for told: Bool
+  for aside: Bool
+  {Dur.attempt_record_seen(True{}, told, True{}, aside) == Dur.SeenGiven{} : Dur.RecordSeen}
 
 law durable_attempt_record_before_saying_anything_names_what_came_before:
   for had: Bool
   for told: Bool
-  {Dur.attempt_record_session(had, told, False{}) == Dur.attempt_record_session(had, False{}, False{}) : Dur.RecordSession}
+  for aside: Bool
+  {Dur.attempt_record_session(had, told, False{}, aside) == Dur.attempt_record_session(had, False{}, False{}, aside) : Dur.RecordSession}
 
 law durable_attempt_record_before_saying_anything_holds_what_came_before:
   for had: Bool
   for told: Bool
-  {Dur.attempt_record_seen(had, told, False{}) == Dur.SeenBefore{} : Dur.RecordSeen}
+  for aside: Bool
+  {Dur.attempt_record_seen(had, told, False{}, aside) == Dur.attempt_record_seen(had, False{}, False{}, aside) : Dur.RecordSeen}
 
 law durable_attempt_record_keeps_a_begun_session_the_member_spoke_in:
-  {Dur.attempt_record_session(False{}, True{}, True{}) == Dur.RecBegun{} : Dur.RecordSession}
+  for aside: Bool
+  {Dur.attempt_record_session(False{}, True{}, True{}, aside) == Dur.RecBegun{} : Dur.RecordSession}
 
-law durable_attempt_record_keeps_what_it_gave_a_session_the_member_spoke_in:
-  {Dur.attempt_record_seen(False{}, True{}, True{}) == Dur.SeenGiven{} : Dur.RecordSeen}
+law durable_attempt_record_keeps_what_it_gave_a_begun_session_the_member_spoke_in:
+  for aside: Bool
+  {Dur.attempt_record_seen(False{}, True{}, True{}, aside) == Dur.SeenGiven{} : Dur.RecordSeen}
+
+law durable_attempt_record_brings_back_a_set_aside_session_before_the_member_speaks:
+  for told: Bool
+  {Dur.attempt_record_session(False{}, told, False{}, True{}) == Dur.RecAside{} : Dur.RecordSession}
+
+law durable_attempt_record_brings_back_a_set_aside_session_when_none_was_told:
+  for said: Bool
+  {Dur.attempt_record_session(False{}, False{}, said, True{}) == Dur.RecAside{} : Dur.RecordSession}
+
+law durable_attempt_record_names_no_session_before_the_member_speaks_without_one_set_aside:
+  for told: Bool
+  {Dur.attempt_record_session(False{}, told, False{}, False{}) == Dur.RecNone{} : Dur.RecordSession}
+
+law durable_attempt_record_names_no_session_when_none_was_told_without_one_set_aside:
+  for said: Bool
+  {Dur.attempt_record_session(False{}, False{}, said, False{}) == Dur.RecNone{} : Dur.RecordSession}
 
 law durable_continue_as_new_never_for_a_resumed_session:
   for en: Bool

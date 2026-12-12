@@ -891,7 +891,7 @@ async function acpSession(
     let started: AcpSessionMethod;
     if (o.sessionId) {
       // Only as the agent says it can; otherwise this turn fails before anything is said, and the
-      // orchestrator starts a fresh session with the whole history (as after any failed resume).
+      // orchestrator starts a fresh session (as after any failed resume).
       const method = caps.sessionCapabilities?.resume ? 'resume' : caps.loadSession ? 'load' : undefined;
       if (!method) throw new AgentRunError(t().openCannotResume(cli));
       sessionId = o.sessionId;

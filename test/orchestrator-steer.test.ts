@@ -78,6 +78,25 @@ describe('steering', () => {
     expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'done' });
   });
 
+  it('saves what went into a turn once its member said something there, while the turn runs: a crash then leaves it given', async () => {
+    fake.steer = new Set(['Alice']);
+    const conv = steering({ mode: 'roundtable' });
+    conv.agents = [conv.agents[0]!];
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    calls.length = 0;
+    const alice = hold('Alice');
+    fake.inTurn = async (_name, run) => run.onEvent({ type: 'text', text: 'Half of it.' });
+    await orchestrator.send(conv.id, 'question');
+    await speaking('Alice');
+    expect(await orchestrator.send(conv.id, 'also check the tests')).toEqual({ queued: false });
+    const steered = conv.messages.find((m) => m.author.kind === 'user' && textOf(m) === 'also check the tests')!;
+    // As the turn still runs: the session it resumed holds it, as a failure now would leave it.
+    await vi.waitFor(() => expect(new Store(db).get(conv.id)!.agentState[conv.agents[0]!.id]!.seen).toContain(steered.id));
+    alice();
+    await finish(conv.id);
+  });
+
   it('in roundtable mode goes into the speaking member’s turn, which counts it as seen', async () => {
     fake.steer = new Set(['Alice', 'Bob']);
     const conv = steering({ mode: 'roundtable', rounds: 2 });

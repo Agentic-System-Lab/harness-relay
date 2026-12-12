@@ -60,6 +60,7 @@ import { CONFIG, CONFIG_PROBLEMS } from './config';
 import { OPEN_PROVIDERS, type Lang } from '../shared/types';
 import { runners, sessionLog } from './agents/index';
 import { RUN_TMP_DIR, clearOpenRunLeftovers, privateRoots } from './agents/open';
+import { keepMuseGrantsIn } from './agents/muse';
 import { runCodeTool, sandboxedRunner } from './runCode';
 import { BILLED_BY_USE_ENV, movableAccounts } from './turnRecovery';
 import { BILLED_KEY_ENV } from './usage';
@@ -133,6 +134,8 @@ try {
 }
 const settings = new SettingsStore(db, secrets);
 const store = new Store(db);
+// What each Muse Code session was made with, in the database: a session resumes after a restart under the same.
+keepMuseGrantsIn(store.sessionGrants('muse'));
 const hub = new Hub();
 const providers = new ProviderService(settings);
 // What each CLI loads by itself: Settings shows it, and the lead agent reads it when it designs a team.

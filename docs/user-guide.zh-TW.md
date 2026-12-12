@@ -622,7 +622,7 @@ Microsoft 365 在國家雲時，用 `RELAY_MICROSOFT_LOGIN_URL` 與 `RELAY_MICRO
   - **Cursor**：`~/.cursor` 裡它的 skill、MCP 伺服器與 hook（只有它的設定與 session 會移動，它的登入本來就屬於你的電腦使用者）；`~/.claude`、`~/.codex`、`~/.grok` 與 `~/.agents` 的 skill；`~/.claude/settings.json` 裡 Claude Code 的 hook；以及專案在你家目錄底下時的 `~/AGENTS.md`、`~/CLAUDE.md`、`~/CLAUDE.local.md` 與 `~/.cursor/rules`。
   - **Antigravity** 與 **Copilot** 都不讀，唯讀的對話除外，因為那時 Harness Relay 不會把工作目錄變成 git repository：工作目錄在你家目錄底下、又不在任何 repository 裡時，Copilot 會載入 `~/.agents/skills`、`~/.github/skills` 與 `~/.github/agents`；你的家目錄本身是 git repository（有些人這樣管理 dotfiles），而工作目錄在它裡面、自己又不是 repository 時，Antigravity 會載入專案放在那裡的東西：`~/GEMINI.md`、`~/AGENTS.md`，以及 `~/.agents`（或 `~/.agent`、`~/_agents`、`~/_agent`）裡的規則、skill、subagent、MCP 伺服器、hook 與外掛，其中的 MCP 伺服器、hook 與外掛會執行，低於完全存取時要等你在回合開始前允許（見[核准](#核准)）。所有 Antigravity 帳號也共用 agy 自己的使用者資料夾（Linux 上是 `~/.config/antigravity`）。
 - 「設定 → 成員 → 各 CLI」列出它會載入的 skill、MCP 伺服器與 hook，但不是每個指示檔都列。[工具庫](#工具庫mcp-伺服器skill-與記憶)裡的工具照常提供給每位成員。
-- 成員在下一回合會開新的 session，並取得對話的完整紀錄：之前的 session 留在原本的家目錄。
+- 成員在下一回合會開新的 session，和任何[長對話裡的新 session](#4-對話)一樣讀取對話：之前的 session 留在原本的家目錄。
 - session 紀錄在那個資料夾的 `claude/projects/`、`codex/sessions/`、`grok/sessions/`、`cursor/acp-sessions/`、`antigravity/.gemini/antigravity-cli/conversations/`、`copilot/session-state/` 與 `muse/data/muse/sessions/`。
 - 開源 agent 的家目錄也放在這裡（`opencode`、`goose`、`cline`、`openhands`、`pi`）；沒有設定資料夾時，它們的家目錄在 `data/agent-homes/`。
 
@@ -1381,7 +1381,7 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 | 回覆說這一輪改用另一個模型繼續 | 它的模型失敗了（提示會說原因），所以 Harness Relay 換掉了那一輪的模型。成員保留自己的模型：下一輪仍從它開始，除非它在最近十分鐘內失敗過。要永久換模型，請編輯成員。 |
 | 回覆顯示 *（Harness Relay 停止時中斷）* | 那位成員回覆時 Harness Relay 停止了（更新、重新啟動、當掉）。Harness Relay 回來後對話會自己接著做；沒有接著做的話（已經連續自動接續兩次，或團隊的模式改了），請按 **讓團隊繼續**。 |
 | 自動組隊總是沿用目前的團隊，或改用「一般問題智囊團」 | 卡片上會說明原因。確認首席成員的 CLI 已登入（設定 → 成員 → 首席成員），或改選其他首席成員。 |
-| agent 好像忘了之前的對話 | 若 CLI session 無法接續，Harness Relay 會自動開新 session 並提供完整紀錄；更換工作目錄或 agent 的 CLI 後、提高權限後（Muse Code 則是權限有任何改變後，以及 Harness Relay 重新啟動後），以及更新到會記錄每個 session 權限的版本後，允許修改檔案或完全存取的對話第一次執行時，都屬於正常現象。 |
+| agent 好像忘了之前的對話 | 若 CLI session 無法接續，Harness Relay 會自動開新 session，和任何[長對話裡的新 session](#4-對話)一樣讀取對話（長對話裡較舊的部分是一段摘要：重要的細節請再說一次）；更換工作目錄或 agent 的 CLI 後、提高權限後（Muse Code 則是權限有任何改變後；有目標檔案的專案裡的 Grok 與 Muse Code，則是 Harness Relay 重新啟動後一次），以及更新到會記錄每個 session 權限的版本後，允許修改檔案或完全存取的對話第一次執行時，都屬於正常現象。 |
 | 儲存自訂端點時，模型驗證失敗 | 查看表單顯示的原因。如果連線或驗證金鑰失敗，請檢查端點網址與金鑰。如果無法確認模型，請對照伺服器的清單或個別模型資料，確認 ID 完全相符後再儲存。 |
 | 模型清單是空的或過時 | 如果是 CLI 自己的模型，請在設定頁按 **重新檢查狀態**。如果是自訂端點，請到 **設定 → 成員 → 模型連線 → 自訂端點** 修改該端點，按 **載入模型**，勾選需要的 ID 再儲存。 |
 | 對話說另一個對話「正在修改」它的資料夾 | 兩個對話同時進行：這個對話的團隊在資料夾的副本裡工作（見[兩個對話同一個資料夾](#兩個對話同一個資料夾)）。等另一個對話結束後再套用它的結果；還不能套用時，**套用** 會說明。 |

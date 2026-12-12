@@ -790,7 +790,7 @@ export function stripGooseSignIns(state: string, s: GooseSignIns): void {
 /**
  * Once Goose's process is gone: its sessions database without the run's signed-in servers
  * (`stripGooseSignIns`), else (that failed) without the database: the member's next turn then starts a
- * fresh session, with the whole history. The run's note of its signed-in servers goes once either is done.
+ * fresh session. The run's note of its signed-in servers goes once either is done.
  */
 export function cleanupGoose(ctx: Pick<OpenRunContext, 'o' | 'home'>): void {
   const s = gooseSignIns(ctx.o);

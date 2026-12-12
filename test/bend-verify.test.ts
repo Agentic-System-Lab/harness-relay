@@ -109,7 +109,6 @@ import {
   signalDisposition,
   holdReleaseStarts,
   attemptSession,
-  failedAttemptSession,
   signalFailsWithRun,
   timerIsDue,
   usageResetWakeAt,
@@ -609,7 +608,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('checks ordinary and authorized profiles against past and future goal copies', async () => {
+  it('checks ordinary and authorized profiles against past and future goal copies, a slot kept by its owner', async () => {
     const model = await load('projects');
     const dataDir = mkdtempSync(join(tmpdir(), 'relay-input-slots-'));
     try {
@@ -618,18 +617,40 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const profiles = (siblings?: string[]) =>
         [protectedReads, agentProtectedReads].map((paths) => paths({ platform: 'linux', dataDir, projectInputDenials: siblings }));
       const ordinary = profiles();
+      // Runs of members (a conversation's member as an owner, each more than once) and of no owner (a lead's draft).
+      const owners = ['c1\0a', undefined, 'c1\0b', 'c1\0a', 'c2\0a', undefined, 'c1\0b', 'c1\0a'];
       const readers = Array.from({ length: 4 }, (_, generation) => {
         const tree = new ProjectInputReaders(root, generation + 1);
-        return Array.from({ length: 8 }, () => {
-          const slot = tree.next();
-          return { path: join(slot.files, 'brief'), profiles: profiles(slot.denied) };
+        return owners.map((owner) => {
+          const slot = tree.next(owner);
+          return {
+            owner,
+            generation,
+            files: slot.files,
+            path: join(slot.files, 'brief'),
+            denied: slot.denied,
+            profiles: profiles(slot.denied),
+          };
         });
       }).flat();
+      type Reader = (typeof readers)[number];
+      const shares = (a: Reader, b: Reader) =>
+        model.shares_goal_slot!(
+          a === b,
+          a.owner !== undefined && b.owner !== undefined,
+          a.owner === b.owner,
+          a.generation === b.generation,
+        );
       for (const target of readers) {
+        for (const reader of readers) {
+          // The slot the server gave, against the model's rule; one owner's runs denied the same paths.
+          expect(reader.files === target.files).toBe(shares(reader, target));
+          if (shares(reader, target)) expect(reader.denied).toEqual(target.denied);
+        }
         for (const [owner, rules] of [[undefined, ordinary], ...readers.map((r) => [r, r.profiles] as const)] as const) {
           for (const denied of rules) {
             const allowed = !denied.some((dir) => target.path.startsWith(dir + sep));
-            expect(allowed).toBe(model.may_read_goal_copy!(owner !== undefined, owner === target));
+            expect(allowed).toBe(model.may_read_goal_copy!(owner !== undefined, owner !== undefined && shares(owner, target)));
           }
         }
       }
@@ -2578,37 +2599,49 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           for (const c of life) expect(marked.includes(c.run)).toBe(dur.claim_marked_clean!(c.names, c.made, c.live, at));
         }
 
-    // What a failed attempt leaves of its member's session (`failedAttemptSession()`): every input.
-    const sessions: Record<string, string> = { SessKept: 'kept', SessGiven: 'given', SessLetGo: 'let_go' };
-    for (const began of [false, true])
-      for (const said of [false, true])
-        expect(failedAttemptSession({ began, said })).toBe(sessions[(dur.failed_attempt_session!(began, said) as { $: string }).$]);
-
-    // What the record says of a member's session after an attempt, in its catch and in what is saved while it runs
-    // (`attemptSession()`), as the model says (`attempt_record_session`, `attempt_record_seen`): every input, a session
-    // from before told again under its id or another, messages steered in or none.
+    // What a member's session record holds (`attemptSession()`), while an attempt runs and between attempts, as the
+    // model says (`attempt_record_session`, `attempt_record_seen`): every input, a session from before told again under
+    // its id or another, messages steered in or none, a session a fresh retry set aside or none.
     const before = ['m1', 'm2'];
     const given = ['m1', 'm2', 'm3', 'summary'];
+    const setAside = { sessionId: 'aside', seen: ['m0'] };
+    const kinds: Record<string, string> = { RecNone: 'none', RecBefore: 'before', RecBegun: 'begun', RecAside: 'aside' };
     for (const had of [false, true])
       for (const told of [false, true])
         for (const forked of [false, true])
           for (const said of [false, true])
-            for (const steered of [[], ['m4'], ['m3']]) {
-              const sessionId = told ? (had && !forked ? 'old' : 'new') : had ? 'old' : undefined;
-              const left = attemptSession({
-                before: { ...(had ? { sessionId: 'old' } : {}), seen: before },
-                sessionId,
-                given,
-                steered,
-                said,
-              });
-              const label = JSON.stringify({ had, told, forked, said, steered });
-              const named = left.sessionId === undefined ? 'RecNone' : had ? 'RecBefore' : 'RecBegun';
-              if (named === 'RecBefore') expect(left.sessionId, label).toBe(sessionId);
-              expect(named, label).toBe((dur.attempt_record_session!(had, told, said) as { $: string }).$);
-              const seen = (dur.attempt_record_seen!(had, told, said) as { $: string }).$;
-              expect(left.seen, label).toEqual(seen === 'SeenBefore' ? before : [...given, ...steered.filter((id) => !given.includes(id))]);
-            }
+            for (const aside of [false, true])
+              for (const steered of [[], ['m4'], ['m3']]) {
+                const sessionId = told ? (had && !forked ? 'old' : 'new') : had ? 'old' : undefined;
+                const left = attemptSession({
+                  before: { ...(had ? { sessionId: 'old' } : {}), seen: before },
+                  sessionId,
+                  given,
+                  steered,
+                  said,
+                  ...(aside ? { aside: setAside } : {}),
+                });
+                const label = JSON.stringify({ had, told, forked, said, aside, steered });
+                const kind = kinds[tag(dur.attempt_record_session!(had, told, said, aside))];
+                expect(left.kind, label).toBe(kind);
+                expect(left.sessionId, label).toBe(
+                  kind === 'before' ? sessionId : kind === 'begun' ? 'new' : kind === 'aside' ? 'aside' : undefined,
+                );
+                const seen = tag(dur.attempt_record_seen!(had, told, said, aside));
+                expect(left.seen, label).toEqual(
+                  seen === 'SeenBefore'
+                    ? before
+                    : seen === 'SeenAside'
+                      ? setAside.seen
+                      : [...given, ...steered.filter((id) => !given.includes(id))],
+                );
+                expect(
+                  dur.record_holds_its_own!(
+                    dur.attempt_record_session!(had, told, said, aside),
+                    dur.attempt_record_seen!(had, told, said, aside),
+                  ),
+                ).toBe(true);
+              }
 
     // A carry-on's hold letting go of its chat: every input.
     for (const stopped of [false, true])

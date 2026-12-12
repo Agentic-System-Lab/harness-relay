@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
@@ -1080,22 +1080,61 @@ export function removeEmptyMountPoints(paths: readonly string[], alive: (pid: nu
  * session's permission profile and sandbox as they were when it was made (checked with muse 1.4.18: a
  * session made with full access, resumed with the edit settings, still read a denied file and wrote
  * outside the workspace), so a session is resumed only with the same, else the turn starts a fresh
- * one (the orchestrator retries with the whole history). Kept by this server only: after a restart
- * every Muse session starts afresh once.
+ * one (the orchestrator retries in a fresh session). Kept in the database (`keepMuseGrantsIn()`,
+ * `Store.sessionGrants()`), which no run below full access can write, so that a session resumes after
+ * a restart too; in this process's memory where none was given. A grant that cannot be read or kept
+ * counts as none: the session starts afresh.
  */
-const grants = new Map<string, string>();
+export interface MuseGrants {
+  get(sessionId: string): string | undefined;
+  set(sessionId: string, grant: string): void;
+}
+
 const MAX_GRANTS = 1000;
 
-/** A run's permission and denied paths as one key. */
+function grantsInMemory(): MuseGrants {
+  const kept = new Map<string, string>();
+  return {
+    get: (sessionId) => kept.get(sessionId),
+    set: (sessionId, grant) => {
+      kept.delete(sessionId);
+      kept.set(sessionId, grant);
+      if (kept.size > MAX_GRANTS) kept.delete(kept.keys().next().value!);
+    },
+  };
+}
+
+let grants: MuseGrants = grantsInMemory();
+
+/** Where the grants are kept from now on: the server's database, or (none given) this process's memory, empty. */
+export function keepMuseGrantsIn(kept?: MuseGrants): void {
+  grants = kept ?? grantsInMemory();
+}
+
+/** A run's permission and denied paths as one key, hashed. */
 export function museGrant(permission: Permission, denied: readonly string[]): string {
-  return [permission, ...[...new Set(denied)].sort()].join('\0');
+  return createHash('sha256')
+    .update([permission, ...[...new Set(denied)].sort()].join('\0'))
+    .digest('hex');
+}
+
+/** What a session was made with (`grants`), or none when it cannot be read. */
+function grantOf(sessionId: string): string | undefined {
+  try {
+    return grants.get(sessionId);
+  } catch (err) {
+    console.warn('[muse] could not read what a session was made with:', (err as Error).message);
+    return undefined;
+  }
 }
 
 /** Records what a session was made with (`grants`). */
 export function rememberMuseSession(sessionId: string, grant: string): void {
-  grants.delete(sessionId);
-  grants.set(sessionId, grant);
-  if (grants.size > MAX_GRANTS) grants.delete(grants.keys().next().value!);
+  try {
+    grants.set(sessionId, grant);
+  } catch (err) {
+    console.warn('[muse] could not keep what a session was made with:', (err as Error).message);
+  }
 }
 
 /** The working directories with a run below full access under way, by how many (Linux: their mount points). */
@@ -1119,7 +1158,7 @@ export const museRunner: AgentRunner = {
     const denied = deniedPaths(o);
     const grant = museGrant(o.permission, denied);
     // Before anything is said, so that the orchestrator starts a fresh session.
-    if (o.sessionId && grants.get(o.sessionId) !== grant) throw new AgentRunError(t().museSessionGrant);
+    if (o.sessionId && grantOf(o.sessionId) !== grant) throw new AgentRunError(t().museSessionGrant);
     // The team's hooks, through Harness Relay's hook program. Without one the turn does not start: its
     // calls would go without the hooks the team set (it fails closed, as Pi's run without its gate).
     const program = o.hooks?.program(museHookHandler(o.hooks));

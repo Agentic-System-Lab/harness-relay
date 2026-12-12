@@ -282,26 +282,25 @@ export function signalRetryDelayMs(attempt: number): number {
   return delays[Math.min(Math.max(attempt, 1), delays.length) - 1]!;
 }
 
-/**
- * What becomes of a member's session when an attempt of its turn fails or is stopped (`bend/durable.bend`'s
- * `failed_attempt_session`). One from before the attempt is `kept` with what it held then: the attempt's messages are
- * offered again. One the attempt began (`began`: it had none, and its CLI told one) holds what the attempt gave it and
- * nothing before. So once the member said or did something there (`said`: its CLI has it), it is kept with exactly what
- * it was `given`; else it is let go (`let_go`), and the next attempt or turn begins another, cut down as this one was.
- * Never kept with less than it was given: resumed, it would be sent again the whole chat its summary stood for.
- */
-export function failedAttemptSession(i: { began: boolean; said: boolean }): 'kept' | 'given' | 'let_go' {
-  return !i.began ? 'kept' : i.said ? 'given' : 'let_go';
-}
+/** What a member's session record names (`attemptSession()`, `bend/durable.bend`'s `attempt_record_session`). */
+export type SessionRecordKind = 'none' | 'before' | 'begun' | 'aside';
 
 /**
- * A member's session as a failure of the running attempt of its turn would leave it (`failedAttemptSession()`,
- * `bend/durable.bend`'s `attempt_record`): what the attempt's catch leaves, and what is saved whenever it changes while
- * the attempt runs, so that a crash leaves the same. `before`, the session as the attempt found it; `sessionId`, the one
- * its CLI tells now; `given`, what the attempt gave it; `steered`, the messages the user sent into it that its CLI took.
- * One from before is kept, under the id its CLI tells now, with what it held then (the attempt's messages offered
- * again). One the attempt began is kept with what it was given and was steered into once the member said something
- * there, else let go: what came before stands, and the next attempt or turn begins another, cut down as this one was.
+ * What a member's session record holds (`bend/durable.bend`'s `attempt_record_session` and `attempt_record_seen`): the
+ * one decision of it, for a turn's running attempt (what a failure or a crash of it now would leave, saved whenever it
+ * changes) and between its attempts. `before`, the session as the attempt found it (between attempts, the record as it
+ * is); `sessionId`, the one its CLI tells now; `given`, what the attempt gave it; `steered`, the messages the user sent
+ * into it that its CLI took; `said`, the member said or did something in this attempt; `aside`, the session a fresh
+ * retry of the turn set aside, in the account the turn is in now.
+ *
+ * - `before`: a session from before the attempt, under the id its CLI tells now, with what it held then (the attempt's
+ *   messages offered again), or, once the member spoke in this attempt, with what it was given and steered into.
+ * - `begun`: one the attempt began, once the member spoke there, with exactly what it was given and steered into; never
+ *   with what came before, which it does not hold (resumed, it would be sent the whole chat again).
+ * - `aside`: no session the member spoke in otherwise: the one a fresh retry set aside comes back, as it was.
+ * - `none`: no session; the record holds what it held as the attempt began, and the next attempt or turn begins another.
+ *
+ * So until the member says something, the record is what it was as the attempt began: a crash leaves it as it was.
  */
 export function attemptSession(i: {
   before: Pick<AgentSessionState, 'sessionId' | 'seen'>;
@@ -309,15 +308,14 @@ export function attemptSession(i: {
   given: readonly string[];
   steered: readonly string[];
   said: boolean;
-}): Pick<AgentSessionState, 'sessionId' | 'seen'> {
-  switch (failedAttemptSession({ began: !i.before.sessionId && Boolean(i.sessionId), said: i.said })) {
-    case 'given':
-      return { sessionId: i.sessionId, seen: [...i.given, ...i.steered.filter((id) => !i.given.includes(id))] };
-    case 'let_go':
-      return { seen: [...i.before.seen] };
-    case 'kept':
-      return i.sessionId ? { sessionId: i.sessionId, seen: [...i.before.seen] } : { seen: [...i.before.seen] };
-  }
+  aside?: Pick<AgentSessionState, 'sessionId' | 'seen'>;
+}): Pick<AgentSessionState, 'sessionId' | 'seen'> & { kind: SessionRecordKind } {
+  const spoke = () => [...i.given, ...i.steered.filter((id) => !i.given.includes(id))];
+  if (i.before.sessionId)
+    return { kind: 'before', sessionId: i.sessionId ?? i.before.sessionId, seen: i.said ? spoke() : [...i.before.seen] };
+  if (i.sessionId && i.said) return { kind: 'begun', sessionId: i.sessionId, seen: spoke() };
+  if (i.aside?.sessionId) return { kind: 'aside', sessionId: i.aside.sessionId, seen: [...i.aside.seen] };
+  return { kind: 'none', seen: [...i.before.seen] };
 }
 
 /** Whether a fresh session's history is cut down: only a fresh one, only past the limit, never with the limit off. */

@@ -264,6 +264,50 @@ describe('a turn whose model fails', () => {
     expect(away.size).toBe(0);
   });
 
+  it('never brings back a session a fresh retry set aside once the turn moved to another account: none in that home', async () => {
+    const work = settings.addAccount('claude', 'Work');
+    const o = recovering(['', work]);
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [{ ...agents[0]!, model: 'opus' }];
+    await o.send(conv.id, 'first');
+    await finish(conv.id);
+    const defaultHome = calls[0]!.home;
+    // The session it resumes is gone, so a fresh one is tried; that one meets the plan's usage limit, and so does the
+    // other account it moves to (on its model, then on another one there).
+    fake.fail = (_name, sessionId) =>
+      sessionId === 'session-Alice'
+        ? new Error('No conversation found with that session ID')
+        : new AgentRunError("You've hit your limit · resets 3pm");
+    calls.length = 0;
+    // What a crash would leave while it runs in the other account's home.
+    const there: { sessionId?: string; account?: string }[] = [];
+    fake.inTurn = async (_name, run) => {
+      if (run.env?.CLAUDE_CONFIG_DIR !== defaultHome) there.push(new Store(db).get(conv.id)!.agentState.a!);
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await withLang('en', () => o.send(conv.id, 'second'));
+      await finish(conv.id);
+    } finally {
+      warn.mockRestore();
+      fake.fail = undefined;
+      fake.inTurn = undefined;
+    }
+    expect(calls.map((c) => [c.sessionId, c.home === defaultHome])).toEqual([
+      ['session-Alice', true],
+      [undefined, true],
+      [undefined, false],
+      [undefined, false],
+    ]);
+    // The default account's session, set aside, is never named in the other account's home: not while it runs there,
+    // nor once the turn failed.
+    expect(there).toHaveLength(2);
+    for (const state of [...there, conv.agentState.a!, new Store(db).get(conv.id)!.agentState.a!]) {
+      expect(state.account).toBe(work);
+      expect(state.sessionId).toBeUndefined();
+    }
+  });
+
   it('ends a move to another account once the user changes the member, as the user guide says to', async () => {
     const work = settings.addAccount('claude', 'Work');
     const o = recovering(['', work]);

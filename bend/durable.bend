@@ -382,93 +382,122 @@ def claim_stopped_by(made: Nat, live: Nat, stop: Nat) -> Bool:
 def claim_marked_clean(names_run: Bool, made: Nat, live: Nat, at: Nat) -> Bool:
   Bool.and(names_run, claim_held_at(made, at, live))
 
-# --- A session an attempt began, when the attempt fails --------------------------
+# --- What a member's session record holds -------------------------------------
 
-# What a member's session is once an attempt of its turn failed or was stopped (`failedAttemptSession()`): `began`, the
-# attempt began it (it had none, and its CLI told one); `said`, the member said or did something in the reply. One from
-# before is kept with what it held then (its messages offered again); one the attempt began holds what the attempt gave
-# it and nothing before: kept with exactly that once the member said something there (its CLI has it), else let go,
-# the next attempt or turn beginning another.
-type FailedSession is Data:
-  SessKept{}
-  SessGiven{}
-  SessLetGo{}
-
-def failed_attempt_session(began: Bool, said: Bool) -> FailedSession:
-  match began:
-    case False{}:
-      SessKept{}
-    case True{}:
-      match said:
-        case True{}:
-          SessGiven{}
-        case False{}:
-          SessLetGo{}
-
-# What a member's record says of its session after an attempt (`attemptSession()`): what the attempt's catch leaves,
-# and what is saved whenever it changes while the attempt runs (so what a crash leaves). `had`, the attempt found a
-# session and resumes it; `told`, its CLI told an id; `said`, the member said or did something. The record names no
-# session, the one from before (under the id its CLI tells now), or one the attempt began; it holds what the session
-# held before the attempt, or what the attempt gave it.
+# What a member's session record holds (`attemptSession()`), for a turn's running attempt (what a failure or a crash of
+# it now would leave) and between its attempts. That the orchestrator saves it whenever it changes is not modelled
+# here: test/durable-runs.test.ts and its neighbours check those saves. `had`, the attempt found a session and
+# resumes it; `told`, its CLI told an id; `said`, the member said or did something in this attempt; `aside`, a fresh
+# retry of the turn set aside a session, in the account the turn is in now. The record names no session, the one from
+# before (under the id its CLI tells now), one the attempt began, or the one set aside; it holds what the session held
+# as the attempt began, what the attempt gave it (and the user steered into it), or what the set-aside one held.
 type RecordSession is Data:
   RecNone{}
   RecBefore{}
   RecBegun{}
+  RecAside{}
 
 type RecordSeen is Data:
   SeenBefore{}
   SeenGiven{}
+  SeenAside{}
 
-# The attempt began a session: it had none, and its CLI told one.
-def began_session(had: Bool, told: Bool) -> Bool:
-  match had:
+# No session the member spoke in otherwise: the one set aside comes back, as it was; else none.
+def without_own_session(aside: Bool) -> RecordSession:
+  match aside:
     case True{}:
-      False{}
+      RecAside{}
     case False{}:
-      told
-
-def record_session_of(session: FailedSession, had: Bool) -> RecordSession:
-  match session:
-    case SessKept{}:
-      match had:
-        case True{}:
-          RecBefore{}
-        case False{}:
-          RecNone{}
-    case SessGiven{}:
-      RecBegun{}
-    case SessLetGo{}:
       RecNone{}
 
-def record_seen_of(session: FailedSession) -> RecordSeen:
-  match session:
-    case SessKept{}:
+def without_own_seen(aside: Bool) -> RecordSeen:
+  match aside:
+    case True{}:
+      SeenAside{}
+    case False{}:
       SeenBefore{}
-    case SessGiven{}:
+
+# A session from before holds what it held as the attempt began, until the member speaks in it: then what it was given.
+def seen_from_before(said: Bool) -> RecordSeen:
+  match said:
+    case True{}:
       SeenGiven{}
-    case SessLetGo{}:
+    case False{}:
       SeenBefore{}
 
-def attempt_record_session(+had: Bool, told: Bool, said: Bool) -> RecordSession:
-  record_session_of(failed_attempt_session(began_session(had, told), said), had)
+def begun_session_of(said: Bool, aside: Bool) -> RecordSession:
+  match said:
+    case True{}:
+      RecBegun{}
+    case False{}:
+      without_own_session(aside)
 
-def attempt_record_seen(had: Bool, told: Bool, said: Bool) -> RecordSeen:
-  record_seen_of(failed_attempt_session(began_session(had, told), said))
+def begun_seen_of(said: Bool, aside: Bool) -> RecordSeen:
+  match said:
+    case True{}:
+      SeenGiven{}
+    case False{}:
+      without_own_seen(aside)
 
-# A record that names a session the attempt began with what came before: resumed, that session would be sent the whole
-# chat again (what its summary stood for, or what it already holds).
-def begun_with_what_came_before(session: RecordSession, seen: RecordSeen) -> Bool:
+def attempt_record_session(had: Bool, told: Bool, said: Bool, aside: Bool) -> RecordSession:
+  match had:
+    case True{}:
+      RecBefore{}
+    case False{}:
+      match told:
+        case True{}:
+          begun_session_of(said, aside)
+        case False{}:
+          without_own_session(aside)
+
+def attempt_record_seen(had: Bool, told: Bool, said: Bool, aside: Bool) -> RecordSeen:
+  match had:
+    case True{}:
+      seen_from_before(said)
+    case False{}:
+      match told:
+        case True{}:
+          begun_seen_of(said, aside)
+        case False{}:
+          without_own_seen(aside)
+
+# The record names each session with what that session holds: one from before with what it held or what it was given,
+# one begun with what it was given alone, the one set aside with what it held, none with what the record held. Never a
+# session with another's (resumed, a begun one named with what came before would be sent the whole chat again).
+def record_holds_its_own(session: RecordSession, seen: RecordSeen) -> Bool:
   match session:
+    case RecBefore{}:
+      match seen:
+        case SeenBefore{}:
+          True{}
+        case SeenGiven{}:
+          True{}
+        case SeenAside{}:
+          False{}
     case RecBegun{}:
+      match seen:
+        case SeenGiven{}:
+          True{}
+        case SeenBefore{}:
+          False{}
+        case SeenAside{}:
+          False{}
+    case RecAside{}:
+      match seen:
+        case SeenAside{}:
+          True{}
+        case SeenBefore{}:
+          False{}
+        case SeenGiven{}:
+          False{}
+    case RecNone{}:
       match seen:
         case SeenBefore{}:
           True{}
         case SeenGiven{}:
           False{}
-    case RecBefore{}:
-      False{}
-    case RecNone{}:
-      False{}
+        case SeenAside{}:
+          False{}
 
 # --- A fresh session's history cut down ---------------------------------------
 

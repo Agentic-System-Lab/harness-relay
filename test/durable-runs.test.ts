@@ -1824,6 +1824,223 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect([...after.seen].sort()).toEqual([...before.seen, failed.id].sort());
   });
 
+  it('keeps a session it resumed with what the failed attempt gave it once its member spoke there, saved while the carry-on runs: a crash then leaves what a failure would', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    settings.setLimits({ turnRetries: 1, modelSwitches: 0 });
+    calls.length = 0;
+    const saved = () => new Store(db).get(conv.id)!.agentState.a!;
+    const during: { sessionId?: string; seen: string[] }[] = [];
+    let attempts = 0;
+    fake.inTurn = async (_name, run) => {
+      attempts++;
+      if (attempts === 1) run.onEvent({ type: 'text', text: 'Looking into it' });
+      else during.push(saved());
+    };
+    fake.fail = () => (attempts === 1 ? new AgentRunError('read ECONNRESET') : undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await withLang('en', () => o.send(conv.id, 'second'));
+      await finish(conv.id);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.sessionId).toBe('session-Alice');
+    // As the carry-on runs, the session holds the question its member began to answer: resumed after a crash then, it
+    // is not sent it again.
+    const asked = conv.messages.find((m) => m.author.kind === 'user' && textOf(m) === 'second')!;
+    expect(during).toHaveLength(1);
+    expect(during[0]!.sessionId).toBe('session-Alice');
+    expect(during[0]!.seen).toContain(asked.id);
+  });
+
+  it("gives a carry-on's session nothing when it fails before its CLI starts: what came meanwhile goes to the attempt after", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    settings.setLimits({ turnRetries: 2, modelSwitches: 0 });
+    calls.length = 0;
+    let attempts = 0;
+    let armed = false;
+    // The carry-on fails as its CLI is being started (its environment read), before it was given anything.
+    const env = settings.env.bind(settings);
+    const envSpy = vi.spyOn(settings, 'env').mockImplementation((...args: Parameters<typeof settings.env>) => {
+      if (armed) {
+        armed = false;
+        throw new AgentRunError('read ECONNRESET');
+      }
+      return env(...args);
+    });
+    fake.inTurn = async (_name, run) => {
+      attempts++;
+      if (attempts !== 1) return;
+      run.onEvent({ type: 'text', text: 'Looking into it' });
+      // A teammate's reply comes while the first attempt runs: news to the carry-on.
+      const late: ChatMessage = {
+        id: 'late-news',
+        author: { kind: 'agent', agentId: 'b' },
+        agentName: 'Bob',
+        createdAt: Date.now(),
+        status: 'done',
+        parts: [{ type: 'text', text: 'late news from Bob' }],
+      };
+      conv.messages.push(late);
+      store.saveMessage(conv.id, late, true);
+      armed = true;
+    };
+    fake.fail = () => (attempts === 1 ? new AgentRunError('read ECONNRESET') : undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await withLang('en', () => o.send(conv.id, 'second'));
+      await finish(conv.id);
+    } finally {
+      envSpy.mockRestore();
+      warn.mockRestore();
+    }
+    // The first attempt and the last one ran their CLI; the one between never started it.
+    expect(calls).toHaveLength(2);
+    expect(armed).toBe(false);
+    expect(calls[1]!.sessionId).toBe('session-Alice');
+    expect(calls[1]!.prompt).toContain('late news from Bob');
+  });
+
+  it('brings back the session a fresh retry set aside when the user stops the fresh attempt before its member said anything, saved while it runs', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    const saved = () => new Store(db).get(conv.id)!.agentState.a!;
+    const before = saved();
+    expect(before.sessionId).toBe('session-Alice');
+    calls.length = 0;
+    const during: { sessionId?: string; seen: string[] }[] = [];
+    let entered!: () => void;
+    const inFresh = new Promise<void>((r) => (entered = r));
+    // The session it resumes is gone (an error of no known kind): a fresh one is tried, which the user stops.
+    fake.fail = (_name, sessionId) => (sessionId === 'session-Alice' ? new Error('No conversation found with that session ID') : undefined);
+    fake.inTurn = async (_name, run) => {
+      if (run.sessionId) return;
+      run.onEvent({ type: 'session', sessionId: 'fresh-then-stopped' });
+      during.push(saved());
+      fake.gate = new Promise<void>(() => undefined);
+      entered();
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const sent = withLang('en', () => o.send(conv.id, 'second'));
+      await inFresh;
+      o.stop(conv.id);
+      await sent;
+      await finish(conv.id);
+    } finally {
+      warn.mockRestore();
+      fake.gate = Promise.resolve();
+      fake.inTurn = undefined;
+      fake.fail = undefined;
+    }
+    expect(calls.map((c) => c.sessionId)).toEqual(['session-Alice', undefined]);
+    // While the fresh attempt ran, and once it was stopped: the session set aside, as it was (its reply not seen).
+    expect(during[0]).toMatchObject({ sessionId: 'session-Alice' });
+    expect([...during[0]!.seen].sort()).toEqual([...before.seen].sort());
+    const after = saved();
+    expect(after.sessionId).toBe('session-Alice');
+    expect([...after.seen].sort()).toEqual([...before.seen].sort());
+    calls.length = 0;
+    await withLang('en', () => o.send(conv.id, 'third'));
+    await finish(conv.id);
+    expect(calls[0]!.sessionId).toBe('session-Alice');
+    expect(calls[0]!.prompt).toContain('second');
+  });
+
+  it('saves the session an attempt began when its CLI tells it after the member said something there', async () => {
+    const o = orchestratorWith();
+    const conv = await longChat(o);
+    const saved = () => new Store(db).get(conv.id)!.agentState.a!;
+    let entered!: () => void;
+    const told = new Promise<void>((r) => (entered = r));
+    fake.inTurn = async (_name, run) => {
+      run.onEvent({ type: 'text', text: 'Looking into it' });
+      run.onEvent({ type: 'session', sessionId: 'told-late' });
+      entered();
+    };
+    fake.gate = new Promise<void>(() => undefined);
+    const sent = withLang('en', () => o.send(conv.id, 'and now?'));
+    try {
+      await told;
+      expect(saved().sessionId).toBe('told-late');
+      expect(saved().seen).toContain(conv.messages[0]!.id);
+    } finally {
+      o.stop(conv.id);
+      await sent;
+      await finish(conv.id);
+      fake.inTurn = undefined;
+      fake.gate = Promise.resolve();
+    }
+  });
+
+  it('saves the session an attempt ended well in as soon as it ends, one its CLI told only in its result too', async () => {
+    const o = orchestratorWith();
+    const conv = await longChat(o);
+    const saved = () => new Store(db).get(conv.id)!.agentState.a!;
+    // What a crash after the attempt, while the reply is being finished (its cards looked over), would leave.
+    const during: { sessionId?: string; seen: string[] }[] = [];
+    const replyGaps = (o as unknown as { replyGaps: (...args: unknown[]) => Promise<unknown> }).replyGaps;
+    const gaps = vi
+      .spyOn(o as unknown as { replyGaps: (...args: unknown[]) => Promise<unknown> }, 'replyGaps')
+      .mockImplementation(function (this: unknown, ...args: unknown[]) {
+        during.push(saved());
+        return replyGaps.apply(this, args);
+      });
+    try {
+      await withLang('en', () => o.send(conv.id, 'and now?'));
+      await finish(conv.id);
+    } finally {
+      gaps.mockRestore();
+    }
+    expect(calls[0]!.sessionId).toBeUndefined();
+    const asked = conv.messages.findLast((m) => m.author.kind === 'user')!;
+    expect(during[0]!.sessionId).toBe('session-Alice');
+    expect(during[0]!.seen).toEqual(expect.arrayContaining([conv.messages[0]!.id, asked.id]));
+  });
+
+  it('keeps a session an attempt began once its member asks for an approval there, saved as it asks', async () => {
+    const o = orchestratorWith();
+    const conv = await longChat(o);
+    const saved = () => new Store(db).get(conv.id)!.agentState.a!;
+    let entered!: () => void;
+    const asking = new Promise<void>((r) => (entered = r));
+    fake.inTurn = async (_name, run) => {
+      run.onEvent({ type: 'session', sessionId: 'begun-asking' });
+      void run.requestApproval!({ kind: 'command', detail: 'npm install left-pad', reason: 'Install a dependency' });
+      entered();
+    };
+    fake.gate = new Promise<void>(() => undefined);
+    const sent = withLang('en', () => o.send(conv.id, 'and now?'));
+    try {
+      await asking;
+      // The card is what the member did in the attempt: the session it began is kept with what it was given.
+      await vi.waitFor(() =>
+        expect(
+          agentMessages(conv)
+            .at(-1)!
+            .parts.some((p) => p.type === 'approval'),
+        ).toBe(true),
+      );
+      expect(saved().sessionId).toBe('begun-asking');
+      expect(saved().seen).toContain(conv.messages[0]!.id);
+    } finally {
+      o.stop(conv.id);
+      await sent;
+      await finish(conv.id);
+      fake.inTurn = undefined;
+      fake.gate = Promise.resolve();
+    }
+  });
+
   it('begins another session, cut down, after Harness Relay stopped cleanly in the attempt that began one and said nothing', async () => {
     const o = orchestratorWith();
     const conv = await longChat(o);

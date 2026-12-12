@@ -57,10 +57,14 @@ function projectInputSlot(root: string, slot: number): { files: string; denied: 
 }
 
 /** A server generation needs just one persistent number, allocated on its first authorized read.
- * Its per-turn directories can be retired together when the next server takes the data lock. */
+ * Its per-turn directories can be retired together when the next server takes the data lock.
+ * A reader named by an owner (a member of a conversation) keeps its slot for the generation: what its
+ * runs are denied stays the same from turn to turn, so a CLI that keeps the sandbox a session was made
+ * with (Grok's profile, Muse Code's grant) resumes that session. A slot never has two owners. */
 export class ProjectInputReaders {
   private readonly generation: ReturnType<typeof projectInputSlot>;
   private lastSlot = 0;
+  private readonly owned = new Map<string, number>();
 
   constructor(
     readonly root: string,
@@ -69,8 +73,13 @@ export class ProjectInputReaders {
     this.generation = projectInputSlot(root, generation);
   }
 
-  next(): ReturnType<typeof projectInputSlot> {
-    const reader = projectInputSlot(this.generation.files, ++this.lastSlot);
+  next(owner?: string): ReturnType<typeof projectInputSlot> {
+    let slot = owner === undefined ? undefined : this.owned.get(owner);
+    if (slot === undefined) {
+      slot = ++this.lastSlot;
+      if (owner !== undefined) this.owned.set(owner, slot);
+    }
+    const reader = projectInputSlot(this.generation.files, slot);
     return { files: reader.files, denied: [...this.generation.denied, ...reader.denied] };
   }
 }
@@ -78,15 +87,16 @@ export class ProjectInputReaders {
 const readersByStore = new WeakMap<Store, ProjectInputReaders>();
 
 /** A run's own copies of the originals. Never start a CLI inside an uploaded folder or put an upload
- * in a working repository. Each upload has a generated parent, including two with the same name. */
-export function projectInputs(store: Store, group: string | null, root = projectInputsRoot()) {
+ * in a working repository. Each upload has a generated parent, including two with the same name, and
+ * each run its own folder of them, in its owner's slot (`ProjectInputReaders.next()`). */
+export function projectInputs(store: Store, group: string | null, owner?: string, root = projectInputsRoot()) {
   if (!group || !store.hasProjectFiles(group)) return;
   let readers = readersByStore.get(store);
   if (readers?.root !== root) {
     readers = new ProjectInputReaders(root, store.nextProjectInputGeneration());
     readersByStore.set(store, readers);
   }
-  const slot = readers.next();
+  const slot = readers.next(owner);
   const own = questionDir(slot.files);
   try {
     const parts = writeAttachmentsIn(own.cwd, store.storedFileData('project', group));

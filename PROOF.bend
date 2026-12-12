@@ -611,6 +611,24 @@ def Laws.ordinary_run_never_reads_goal_copy(same):
 def Laws.other_slot_never_reads_goal_copy(reader):
   and_false_r(reader)
 
+def Laws.other_member_never_reads_goal_copy(owned, same_generation):
+  and_false_r(owned)
+
+def Laws.unowned_run_shares_no_goal_slot(same_owner, same_generation):
+  {==}
+
+def Laws.new_server_shares_no_goal_slot(owned, same_owner):
+  match owned same_owner:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.member_keeps_its_goal_slot():
+  {==}
+
 def Laws.scan_never_leaves_a_match_out(within, ok, covered):
   match within ok:
     case False{} _:
@@ -2863,24 +2881,33 @@ def Laws.durable_clean_stop_never_reaches_a_claim_let_go(n, made, live, d):
 def Laws.durable_clean_stop_marks_a_hold_it_finds(made, k, d):
   Laws.durable_stop_marks_a_claim_it_finds(made, k, d)
 
-def Laws.durable_attempt_record_never_names_a_begun_session_with_what_came_before(had, told, said):
-  match had told said:
-    case True{} _ _:
+def Laws.durable_attempt_record_names_each_session_with_what_it_holds(had, told, said, aside):
+  match had told said aside:
+    case True{} _ True{} _:
       {==}
-    case False{} False{} _:
+    case True{} _ False{} _:
       {==}
-    case False{} True{} True{}:
+    case False{} True{} True{} _:
       {==}
-    case False{} True{} False{}:
+    case False{} True{} False{} True{}:
+      {==}
+    case False{} True{} False{} False{}:
+      {==}
+    case False{} False{} _ True{}:
+      {==}
+    case False{} False{} _ False{}:
       {==}
 
-def Laws.durable_attempt_record_keeps_a_session_from_before(told, said):
+def Laws.durable_attempt_record_keeps_a_session_from_before(told, said, aside):
   {==}
 
-def Laws.durable_attempt_record_keeps_what_a_session_from_before_held(told, said):
+def Laws.durable_attempt_record_keeps_what_a_session_from_before_held_until_the_member_speaks(told, aside):
   {==}
 
-def Laws.durable_attempt_record_before_saying_anything_names_what_came_before(had, told):
+def Laws.durable_attempt_record_keeps_what_it_gave_a_session_from_before_the_member_spoke_in(told, aside):
+  {==}
+
+def Laws.durable_attempt_record_before_saying_anything_names_what_came_before(had, told, aside):
   match had told:
     case True{} _:
       {==}
@@ -2889,7 +2916,7 @@ def Laws.durable_attempt_record_before_saying_anything_names_what_came_before(ha
     case False{} False{}:
       {==}
 
-def Laws.durable_attempt_record_before_saying_anything_holds_what_came_before(had, told):
+def Laws.durable_attempt_record_before_saying_anything_holds_what_came_before(had, told, aside):
   match had told:
     case True{} _:
       {==}
@@ -2898,10 +2925,30 @@ def Laws.durable_attempt_record_before_saying_anything_holds_what_came_before(ha
     case False{} False{}:
       {==}
 
-def Laws.durable_attempt_record_keeps_a_begun_session_the_member_spoke_in():
+def Laws.durable_attempt_record_keeps_a_begun_session_the_member_spoke_in(aside):
   {==}
 
-def Laws.durable_attempt_record_keeps_what_it_gave_a_session_the_member_spoke_in():
+def Laws.durable_attempt_record_keeps_what_it_gave_a_begun_session_the_member_spoke_in(aside):
+  {==}
+
+def Laws.durable_attempt_record_brings_back_a_set_aside_session_before_the_member_speaks(told):
+  match told:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_attempt_record_brings_back_a_set_aside_session_when_none_was_told(said):
+  {==}
+
+def Laws.durable_attempt_record_names_no_session_before_the_member_speaks_without_one_set_aside(told):
+  match told:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_attempt_record_names_no_session_when_none_was_told_without_one_set_aside(said):
   {==}
 
 def Laws.durable_continue_as_new_never_for_a_resumed_session(en, ex):

@@ -8,7 +8,7 @@
 // The harness first: it sets the data folder (where team worktrees go) before any server module reads it.
 import { agentMessages, calls, conversation, fake, finish, orchestrator, project, settings, store, textOf } from './orchestrator-harness';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { handBackOf, handedBack } from '../src/shared/handBack';
 import { ALERT_SNIPPET_MAX, snippet } from '../src/shared/notify';
@@ -467,9 +467,11 @@ describe('the lead agent plans a new project’s chats', () => {
     const chat = conversation({ mode: 'relay', permission: 'edit' });
     store.moveToGroup(chat.id, g);
     const opened: string[] = [];
-    fake.inTurn = async (_, options) => {
+    const denied: Record<string, string[][]> = {};
+    fake.inTurn = async (name, options) => {
       const path = sourcePath(options.prompt);
       opened.push(path);
+      (denied[name] ??= []).push([...(options.protectedPaths ?? [])]);
       expect(readFileSync(join(path, 'nested/brief.txt'))).toEqual(bytes);
       expect(options.readDirs?.some((d) => path.startsWith(d))).toBe(true);
       expect(options.addDirs?.some((d) => path.startsWith(d))).toBeFalsy();
@@ -483,6 +485,20 @@ describe('the lead agent plans a new project’s chats', () => {
       expect(existsSync(opened.at(-1)!)).toBe(false);
     }
     expect(new Set(opened).size).toBe(2);
+    // A member's runs keep one slot of copies while the server runs: what they are denied stays the same from turn to
+    // turn, so a CLI that keeps the sandbox its session was made with (Grok, Muse Code) resumes it.
+    expect(denied.Alice).toHaveLength(2);
+    expect(denied.Alice![0]!.length).toBeGreaterThan(0);
+    expect(denied.Alice![1]).toEqual(denied.Alice![0]);
+    const aliceSlot = resolve(opened[0]!, '../../..');
+    expect(coveredBy(denied.Alice![0]!, aliceSlot)).toBe(false);
+    // Another member's runs have their own: never Alice's copies.
+    await orchestrator.send(chat.id, '@Bob read the brief too');
+    await finish(chat.id);
+    expect(denied.Bob).toHaveLength(1);
+    expect(denied.Bob![0]).not.toEqual(denied.Alice![0]);
+    expect(coveredBy(denied.Bob![0]!, aliceSlot)).toBe(true);
+    expect(coveredBy(denied.Alice![0]!, resolve(opened.at(-1)!, '../../..'))).toBe(true);
     store.moveToGroup(chat.id, null);
     fake.inTurn = undefined;
     calls.length = 0;
