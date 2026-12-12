@@ -263,6 +263,19 @@ src/
     locales/               zh-TW.ts（訊息結構的來源）、en.ts
     draftApps.ts, draftAppStatus.ts, useDraftApps.ts   草稿所選 App、權限狀態快取及送出前重新驗證
     notePreview.ts         Obsidian 筆記預覽的變更區塊、BOM 與行尾格式
+    appPreview.ts          app 預覽的純邏輯：一個路徑或一則回覆可以預覽什麼、它的終端機串流與狀態、面板寬度、步驟（準備、建置、啟動），以及把錯誤寫成一則訊息
+    autoTeam.ts            新對話與新自動任務的團隊：替我核准，或在拒絕編輯模式的資料夾改成唯讀，以及預設工作目錄與團隊檢查
+    browserSessions.ts     登入的瀏覽器，以及手機是否已配對或在線上（useBrowserSessions），配對畫面開著時會更新
+    flows.ts               三步驟建立流程的邏輯：哪一步完成、每段摘要寫什麼、自動任務下次執行的時間，以及使用者離開時保留的草稿
+    followUpRoute.ts       訊息框接下來送出的話由誰回答（上次回答的成員、另一則回覆的成員，或整個團隊），顯示在訊息框上方
+    meetingCapture.ts meetingCutter.ts meetingManager.ts meetingSetup.ts   會議筆記：錄下麥克風與電腦的聲音（MeetingCaptureSession）、在停頓處切段送去轉錄（PauseCutter）、跨對話錄音中的會議（meetingManager），以及何時預熱語音引擎
+    notebook.ts            讀取 Jupyter notebook 來預覽：儲存格與輸出，圖片只用 notebook 自己的
+    projectMessages.ts     看板的訊息：列、日期、寄件與收件對象，以及搜尋（messageRows、searchMessages）
+    questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段，以及它們的 token 與費用各列
+    connectors.ts          郵件與行事曆帳號表單的非 React 部分：各服務常用的伺服器、新帳號的 id、表單要儲存什麼
+    publish.ts             發布到雲端對話框的邏輯：app 名稱、它的環境變數（來自 compose 檔或自行加入）、哪些可以送出
+    dialogs.css            對話框的樣式（設計規範 §10.1，搭配 components/DialogShell.tsx）
+    flows.css generativeUi.css meetings.css toolLibrary.css   建立流程、互動式回覆、會議筆記與工具庫分頁的樣式
     components/            Sidebar（新對話與它旁邊的 ▾ 選單）、SidebarGroups（各段：已釘選、專案、群組、對話；拖放；每一列的 ⋯ 選單）、MenuButton（▾ 與 ⋯ 的選單）、SidebarSearch、
                            Home（app 打開時有動畫的 logo 與標語）、NewChat、TemplateEditor（範本對話框）、TeamEditor、TeamReviser（團隊設定的
                            「請首席 agent 調整」）、LeadAsk（團隊設定、範本編輯器、團隊檢查和排程表單共用的首席 agent 輸入框）、
@@ -300,6 +313,18 @@ src/
                            TaskDepends（DependsPicker 與 DependsEditor：任務依賴哪些任務）、TaskDialogs（新專案、轉成專案、移動警告）、ProjectAdjustments（看板上 lead 建議的調整）、
                            ChecksEditor、ChecksCard（團隊檢查：設定，以及對話裡的檢查卡片）、PublishDialog、PublishSettings（發布到雲端，以及設定 → 進階 → 發布到雲端）、
                            ResultCard（成果卡片，經 filePlaces.ts 開啟）、PdfPreview（檔案面板裡的 PDF，用 pdf.js 繪製）、AgentEnvSettings（設定 → 進階 → 環境變數，每個 CLI 一個摺疊區）、createMenu（新對話 ▾ 和首頁的選項）、
+                           DialogShell（設計規範裡的對話框：標題、內容、按鈕；手機上是從底部出現的面板）、DiscardConfirm（捨棄輸入的內容，或繼續編輯）、Loading（轉動的 logo）、useAfter（某件事是否已經花了一段時間）、
+                           CreationPage（新對話與新自動任務的卡片，按鈕固定在底部）、CreationOptions（它們的更多設定：團隊的選項與檢查）、TaskInput（第一個問題、專案目標或自動任務的訊息）、TemplateLibrary（儲存的團隊）、
+                           Flow（三步驟建立流程共用的部分）、SkillMenu（文字框的 / 技能選單，邏輯在 src/web/skills.ts）、AccountPicker（成員用它的 CLI 哪個帳號執行）、RoleText（角色說明，超過幾行就收合）、
+                           BranchDialog（從一則回覆開新對話）、QueueTray（等團隊處理的訊息，以及為什麼在等）、QuestionUsage（問題用量明細：一個問題的各階段、token 與費用）、MessageFiles（等著隨訊息送出的檔案與資料夾）、
+                           CodeView（有行號、上色的文字）、TextContent（文字檔：Markdown 會渲染，其他當程式碼）、NotebookPreview（Jupyter notebook）、LocalMedia（這台電腦上的圖片、影片或音訊，經 /media 提供）、MathTex（KaTeX 公式）、Mermaid（mermaid 區塊，畫成圖片）、
+                           RelayUi、RelayUiChart（互動式回覆的 relay-ui 卡片與圖表）、HtmlWidget（在沙箱 iframe 裡的 relay-html 畫布，以及它的側邊面板）、GenerativeUiSettings（設定 → 進階 → 工具庫 → 互動式回覆）、
+                           AppPreview（對話旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
+                           ConnectorsSettings（設定 → App 連線 → 郵件與行事曆帳號）、ICloudCalendar（iCloud 行事曆的表單）、GithubConnectionRow、GoogleProjectConnection（常用 App 裡的 GitHub 與 Google 列）、PhoneLink（在其他裝置打開，附手機的狀態）、
+                           MeetingPanel（對話旁的會議筆記：即時逐字稿、隨手筆記與錄音）、MeetingCard（對話裡的會議卡片）、GlobalMeetingStrip（在別的對話錄音中的會議）、
+                           ProjectMessages（看板的訊息、篩選與搜尋）、PendingProjectMessages（看板的待我處理）、ProjectSectionNav（專案頁的區段捷徑）、PlanThreadEditor（在方框裡修改 lead 規劃中的一個對話）、
+                           Highlight（在文字裡標出搜尋的字）、ScheduleTracking（自動任務追蹤的目標進行到哪裡：ScheduleProgress；它的 webhook：ScheduleHookPanel）、
+                           WithheldEnvDialog（伺服器環境裡某個 CLI 不再拿到的金鑰，在新對話打開時說一次）、
                            useDialog（對話框的焦點處理）、useSidebarDrawer（側邊欄抽屜滑動的觸控，src/web/swipe.ts，以及在寬螢幕上收起它）
 test/                      Vitest 測試；fixtures/<agent>/ 放從開源 agent、Antigravity、Copilot 與 Muse Code 真正的 CLI 錄下的訊息（fixtures/antigravity/cli/ 與 fixtures/muse/cli/：agy 與 muse 自己的清單，但 agy 的 models-other-makers*.txt 是依 Antigravity 的模型頁手寫的 Google AI 方案清單；fixtures/copilot/cli/：copilot 的；fixtures/usage/：各 CLI 對帳號方案用量的回答；fixtures/cli-check/<cli>/：scripts/cli-check.ts 第 2、3 層裡各 CLI 說話的形狀，以驗證過的版本錄下），fake-*.ts 是重播它們的替身（fake-antigravity.ts 給 antigravity.test.ts 與 providers.test.ts 中 Antigravity 的帳號用，fake-copilot.ts 給 copilot.test.ts 用，fake-muse.ts 給 muse.test.ts 與 providers.test.ts 中 Muse Code 的登入用）；fake-mail-servers.ts：這台電腦上一個郵件帳號的 IMAP（有 UIDVALIDITY、UIDNEXT 與 UID 範圍）、SMTP 與 CalDAV 伺服器，前兩者接受測試指定的 XOAUTH2 權杖；fake-oauth-server.ts：Microsoft 的登入（權杖只屬於一個資源，Graph 的或 Exchange Online 的）與 Graph，以及 Google 的登入（漸進式同意）、userinfo 與 CalDAV（只接受權杖）；fake-mcp-auth-server.ts：用 OAuth 登入的 MCP 伺服器與它的授權伺服器；fake-cua-viewer.ts：Cua 檢視器的替身（cua-spacesd 的頁面、gRPC-web 呼叫、OpenMedia 的回應與串流），以及瀏覽器對它前面代理的請求與串流；setup.ts 與 timeouts.ts：測試等多久（Windows 上較長）；orchestrator-harness.ts：協調器測試共用的假 CLI；workflow-steps.ts：發佈與 Pages workflow 的步驟（以及 workflow 的 job），給會執行或讀取它們的測試用；site-pages.ts：網站的頁面，依 sitemap 的順序，給網站的測試用；pgUri.ts：測試用的 Postgres 位址，虛構的密碼在測試執行時才放進去，因為寫在原始碼裡的會被 GitHub 的 secret scanning 當成外洩的連線字串
 e2e/                       端對端測試（Playwright）：npm run test:e2e
