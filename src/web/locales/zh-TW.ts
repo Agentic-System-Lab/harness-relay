@@ -1,4 +1,10 @@
-import { FIXED_COMMAND_NEWS, type FileNameProblem, type TaskMessageRefusal } from '../../shared/types';
+import {
+  FIXED_COMMAND_NEWS,
+  type FileNameProblem,
+  type TaskBlockKind,
+  type TaskBlockMiss,
+  type TaskMessageRefusal,
+} from '../../shared/types';
 import type {
   OAuthProviderId,
   OAuthUse,
@@ -51,12 +57,38 @@ const EFFORT: Record<string, string> = {
 
 /**
  * A project message a reply wrote that was not sent, as its line on the reply's project card says it: to whom, how long it
- * was (`chars`), and the limit it went past (`max`: characters for `too-long`, blocks for `too-many`).
+ * was (`chars`), and the characters a message holds (`max`).
  */
 export type NotSentMessage = { to?: string; toUser?: true; chars: number; max: number };
 
+/**
+ * A block of a reply not applied (`TaskPartAction` `unapplied`), as its line on the reply's project card says it: what it
+ * was (a message's address, a card's title) and why (`max`: the blocks a reply may hold, for `too-many`).
+ */
+export type UnappliedBlock = { block: TaskBlockKind; reason: TaskBlockMiss; to?: string; toUser?: true; title?: string; max: number };
+
 /** Who a message not sent was for, starting its line. */
-const notSentTo = (m: NotSentMessage) => (m.toUser ? '沒有傳給你' : m.to !== undefined ? `沒有傳給「${m.to}」` : '沒有傳給全部任務');
+const notSentTo = (m: { to?: string; toUser?: true }) =>
+  m.toUser ? '沒有傳給你' : m.to !== undefined ? `沒有傳給「${m.to}」` : '沒有傳給全部任務';
+
+/** What a block not applied was, starting its line. */
+const unappliedWhat = (a: UnappliedBlock) =>
+  a.block === 'message'
+    ? notSentTo(a)
+    : a.block === 'card'
+      ? a.title
+        ? `沒有新增或修改卡片「${a.title}」`
+        : '沒有新增或修改卡片'
+      : a.block === 'purpose'
+        ? '沒有更新這個任務負責什麼'
+        : '沒有分享到專案資料夾';
+
+/** Why a block was not applied, after what it was. */
+const UNAPPLIED_WHY: Record<TaskBlockMiss, (max: number) => string> = {
+  malformed: () => '沒有寫成獨立的區塊（在清單或引用裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
+  'too-many': (max) => `超過一則回覆最多 ${max} 個專案區塊的上限（分享不算）`,
+  unfinished: () => '回覆沒有完成',
+};
 
 /** A length of time in minutes, as whole days, else hours, else minutes. */
 const duration = (m: number) => (m % 1440 === 0 ? `${m / 1440} 天` : m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`);
@@ -1145,8 +1177,10 @@ export const zhTW = {
         empty: () => '沒有傳出：訊息是空的',
         'too-long': (m: NotSentMessage) =>
           `${notSentTo(m)}：訊息有 ${m.chars.toLocaleString('zh-TW')} 字，超過一則最多的 ${m.max.toLocaleString('zh-TW')} 字，不會截斷送出`,
-        'too-many': (m: NotSentMessage) => `${notSentTo(m)}：一則回覆最多 ${m.max} 個專案區塊，它在那之後`,
       } as Record<TaskMessageRefusal, (m: NotSentMessage) => string>,
+      unapplied: (a: UnappliedBlock) => `${unappliedWhat(a)}：${UNAPPLIED_WHY[a.reason](a.max)}`,
+      /** A long quote of what a block not sent or applied said, folded (`n`: its characters). */
+      showWritten: (n: number) => `顯示它寫的內容（${n.toLocaleString('zh-TW')} 字）`,
       cardCreated: (title: string, column: string) => `新增卡片「${title}」到「${column}」`,
       cardUpdated: (title: string, column: string) => `卡片「${title}」在「${column}」`,
       cardOn: (thread: string) => `由「${thread}」負責`,

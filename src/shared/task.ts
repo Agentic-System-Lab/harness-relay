@@ -1,4 +1,4 @@
-import { TASK_CARD_STATUSES, type TaskCardStatus } from './types';
+import { TASK_CARD_STATUSES, type TaskBlockKind, type TaskCardStatus } from './types';
 
 /*
  * Task groups (docs/architecture.md, "Task groups"): the agents of a task's threads write to the task in
@@ -12,8 +12,11 @@ import { TASK_CARD_STATUSES, type TaskCardStatus } from './types';
  * The blocks are taken out of the reply's text, the chat shows what they did as a card instead, and the
  * server applies them. As with long-term memory's blocks (`src/shared/memory.ts`), only what is plainly a
  * block is taken: it starts a line (indented at most three spaces), only other blocks follow it on its
- * last line, it is not code (in a fence, or indented as code) and it does not run across a fence. Anything
- * else, an example of the syntax among them, stays as text. Pure, shared by the server and the UI.
+ * last line, it is not code (in a fence, or indented as code), it does not run across a fence and holds no
+ * other task tag. Anything else stays as text; but a line outside code that starts with a block's opening tag
+ * (after a list's or a quote's marker too) and is not taken is a stray, which the server says was not applied
+ * and asks its writer to write again (`applyTaskOps()`): a block meant as one is never lost unsaid. Pure,
+ * shared by the server and the UI.
  */
 
 /** What one block asks. `to`, `thread`: a thread's title or id as the agent wrote it (`all`: every thread; `user`: the project user; `none`: nobody). */
@@ -22,7 +25,13 @@ export type TaskOp =
   | { kind: 'card'; id?: string; title: string; status?: TaskCardStatus; thread?: string; notes?: string }
   | { kind: 'purpose'; text: string }
   /** `<task-share>`: the chat's folder shared with the project's (docs/architecture.md, "Project folders"), what changed and why. */
-  | { kind: 'share'; text: string };
+  | { kind: 'share'; text: string }
+  /**
+   * A block's opening tag starting a line outside code (after a list's or a quote's marker too) that was not taken as a
+   * block: not closed, text after its closing tag, a code fence or another task tag in it, in a list or a quote. Left in
+   * the text; never applied, said so, and asked for again (`malformed`).
+   */
+  | { kind: 'stray'; block: TaskBlockKind; to?: string };
 
 const TAGS = ['task-message', 'task-card', 'task-purpose', 'task-share'] as const;
 type Tag = (typeof TAGS)[number];
@@ -37,6 +46,13 @@ const FENCE_LINE = /(?:^|\n)[ \t]{0,3}(?:`{3,}|~{3,})/;
  * says so (`applyTaskOps()`), never left as text nor cut.
  */
 const OPEN = /<(task-message|task-card|task-purpose|task-share)\b((?:[^>"'\n]|"[^"\n]*"|'[^'\n]*')*)>/iy;
+
+/**
+ * A line that starts with a block's opening tag, after at most three spaces and any list or quote markers: one meant as
+ * a block, which is a stray when it is not taken as one.
+ */
+const STRAY =
+  /^[ \t]{0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ \t]?)*<(task-message|task-card|task-purpose|task-share)\b((?:[^>"'\n]|"[^"\n]*"|'[^'\n]*')*)>/i;
 
 /**
  * A value of the attributes of an opening tag, quoted or not, read in order so that what a quoted value
@@ -150,10 +166,20 @@ function fenceEnd(text: string, end: number, mark: string): number {
 /** A line of indented code: four spaces (or a tab) in, after a blank line or another such line. */
 const indentedCode = (line: string) => /^(?: {4}|\t)/.test(line);
 
+/** The stray a line not taken as blocks holds (see `TaskOp`), if it starts with a block's opening tag. */
+function strayOf(line: string): TaskOp | undefined {
+  const m = STRAY.exec(line);
+  if (!m) return undefined;
+  const block = m[1]!.toLowerCase().slice('task-'.length) as TaskBlockKind;
+  const to = block === 'message' ? attr(m[2] ?? '', 'to') : undefined;
+  return { kind: 'stray', block, ...(to ? { to } : {}) };
+}
+
 /**
  * The task blocks of a reply, in order, and its text without them. Only lines of blocks alone are taken, outside code
  * (see the top of this file). Every one is taken out of the text: those past `TASK_LIMITS.blocksPerReply` too, which
- * the server does not apply (a message among them is said not sent, `applyTaskOps()`).
+ * the server does not apply and says so (`applyTaskOps()`). A line outside code that starts with a block's opening tag
+ * and is not taken stays in the text, and is among the ops as a stray, in its place.
  */
 export function splitTask(text: string): { text: string; ops: TaskOp[] } {
   if (!/<task-(?:message|card|purpose|share)\b/i.test(text)) return { text, ops: [] };
@@ -181,6 +207,8 @@ export function splitTask(text: string): { text: string; ops: TaskOp[] } {
     else if (!blank) inCode = false;
     const run = !inCode && !blank ? blocksAt(src, pos) : undefined;
     if (!run) {
+      const stray = !inCode && !blank ? strayOf(line) : undefined;
+      if (stray) ops.push(stray);
       out += src.slice(pos, next);
       pos = next;
       prevBlank = blank;
@@ -195,7 +223,8 @@ export function splitTask(text: string): { text: string; ops: TaskOp[] } {
     }
     prevBlank = true;
   }
-  if (!ops.length) return { text, ops };
+  // Strays alone: the text as it was.
+  if (ops.every((op) => op.kind === 'stray')) return { text, ops };
   return { text: out.trimEnd(), ops };
 }
 

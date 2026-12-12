@@ -4632,9 +4632,16 @@ export interface ProjectAdjustmentPlan {
 /** A plan's sizes: the most chats it proposes, and how long each part may be. */
 export const PROJECT_PLAN_LIMITS = { threads: 6, title: 80, message: 4000, direction: 1200 } as const;
 
-/** Why a project message a reply wrote was not sent (`TaskPartAction` of kind `message`, `applyTaskOps()`). */
-export const TASK_MESSAGE_REFUSALS = ['unknown-thread', 'self', 'empty', 'too-long', 'too-many'] as const;
-export type TaskMessageRefusal = (typeof TASK_MESSAGE_REFUSALS)[number];
+/** Why a project message whose block was applied was not sent (`TaskPartAction` of kind `message`, `applyTaskOps()`). */
+export type TaskMessageRefusal = 'unknown-thread' | 'self' | 'empty' | 'too-long';
+/** A reply's task block, by what it writes: `<task-message>`, `<task-card>`, `<task-purpose>`, `<task-share>`. */
+export type TaskBlockKind = 'message' | 'card' | 'purpose' | 'share';
+/**
+ * Why a reply's task block was not applied, for where or how it was written (`TaskPartAction` of kind `unapplied`):
+ * `malformed`, not taken as a block (in a list or a quote, not closed, text after its closing tag on that line, a code fence
+ * or another task tag in it); `too-many`, past `TASK_LIMITS.blocksPerReply`; `unfinished`, its reply failed or was stopped.
+ */
+export type TaskBlockMiss = 'malformed' | 'too-many' | 'unfinished';
 
 /** What one task block of a reply did (`MessagePart` `task`). */
 export type TaskPartAction =
@@ -4649,8 +4656,7 @@ export type TaskPartAction =
       status: 'sent' | 'skipped';
       /**
        * `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text; `too-long`: longer than
-       * `TASK_LIMITS.messageChars` (`chars`), refused whole rather than cut; `too-many`: past the reply's
-       * `TASK_LIMITS.blocksPerReply` blocks.
+       * `TASK_LIMITS.messageChars` (`chars`), refused whole rather than cut.
        */
       reason?: TaskMessageRefusal;
       /** A message `too-long`: how long it was, in characters as `TASK_LIMITS.messageChars` counts them (UTF-16 units). */
@@ -4688,6 +4694,22 @@ export type TaskPartAction =
     }
   | {
       /**
+       * A block of the reply not applied, for where or how it was written (`reason`), whatever it said: its writer is asked
+       * to write it again in the same reply, or told at its next turn (`asksAgain()`, `stillUndone()`).
+       */
+      kind: 'unapplied';
+      block: TaskBlockKind;
+      reason: TaskBlockMiss;
+      /** A message's address as written; for the user, `toUser`. */
+      to?: string;
+      toUser?: true;
+      /** What it said, secrets blanked (a message's text, a card's title, a purpose, a share's summary); empty for a block not taken. */
+      text: string;
+      /** How many secrets were blanked in it. */
+      hidden?: number;
+    }
+  | {
+      /**
        * What the chat's team changed in its worktree of the project's folder, shared with it (docs/architecture.md,
        * "Project folders"): `<task-share>`, or the user's.
        */
@@ -4707,6 +4729,13 @@ export type TaskPartAction =
       detail?: string;
     };
 
+/**
+ * A block of a reply Harness Relay did not send or apply for how it was written: a message refused, or a block not applied.
+ * Its writer is asked to write it again in the same reply, or told at its next turn.
+ */
+export type TaskUndone =
+  Extract<TaskPartAction, { kind: 'unapplied' }> | (Extract<TaskPartAction, { kind: 'message' }> & { status: 'skipped' });
+
 /** Task groups' sizes. */
 export const TASK_LIMITS = {
   goalChars: 2000,
@@ -4723,7 +4752,10 @@ export const TASK_LIMITS = {
   messagesShown: 100,
   /** The newest messages an agent is given in one turn (those waiting for its thread). */
   messagesPerTurn: 20,
-  /** The most task blocks applied from a reply: those past it are taken out of its text too, a message among them said not sent. */
+  /**
+   * The most task blocks applied from a reply, its shares aside (they make one share): those past it are taken out of its
+   * text too, and each is said not applied (`unapplied`, `too-many`).
+   */
   blocksPerReply: 10,
   /**
    * The most turns in a row a chat starts by itself for the project messages other chats sent it by name

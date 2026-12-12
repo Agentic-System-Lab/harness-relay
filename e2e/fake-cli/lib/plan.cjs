@@ -80,6 +80,8 @@ const DIRECTIVES = {
     'as the lead agent naming a new conversation, give it the title `=<words>`, with _ for a space (none by default: it keeps its first line)',
   taskmsg:
     "in a task group's thread, end the reply with a <task-message> block sending what the user said (without the directives) to the thread named `=<title>`, with _ for a space (every thread by default)",
+  tasklong:
+    "in a task group's thread, end the reply with a <task-message> block too long to send (what the user said, then about 5,600 characters) to the thread named `=<title>`, with _ for a space (every thread by default); asked again, it sends a short one instead",
   taskcard:
     'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread (on the thread named `=<title>`, with _ for a space), titled with what the user said',
   taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
@@ -510,19 +512,24 @@ const SECRETS_SCRIPT = '#!/bin/sh\ncat "$RELAY_SECRETS_FILE"\n';
 
 /**
  * The answer to Harness Relay asking once more for the cards a reply left out (`handoffRepairPrompt()`):
- * a fixed command for each script it names, with the token it reads, and each secret it names; the pass
- * token when it names none.
+ * a fixed command for each script it names, with the token it reads, and each secret it names; and for each
+ * project message too long to send (`replyRepairPrompt()`), a short one to the same task; the pass token
+ * when it names none of them.
  */
 function repairReply(prompt) {
   const scripts = [...prompt.matchAll(/^- The file ("(?:[^"\\]|\\.)*"), which you wrote in this turn, reads \$RELAY_SECRETS_FILE/gm)].map(
     (m) => JSON.parse(m[1]),
   );
   const secrets = [...prompt.matchAll(/names the secret (\w+), which is not kept/g)].map((m) => m[1]);
-  if (!scripts.length && !secrets.length) return '[PASS]';
+  const long = [...prompt.matchAll(/^- Your message (to "(?:[^"\\]|\\.)*"|to every task|to the user) was \d+ characters/gm)].map((m) =>
+    m[1] === 'to every task' ? 'all' : m[1] === 'to the user' ? 'user' : JSON.parse(m[1].slice(3)),
+  );
+  if (!scripts.length && !secrets.length && !long.length) return '[PASS]';
   const names = [...new Set([...(scripts.length ? ['E2E_TOKEN'] : []), ...secrets])];
   return [
     ...names.map((n) => `<secret name="${n}" label="E2E token">The fake needs it for the e2e check.</secret>`),
     ...scripts.map((path, i) => `<command name="e2e-fetch${i ? `-${i + 1}` : ''}" secrets="E2E_TOKEN">sh ${path}</command>`),
+    ...long.map((to) => `<task-message to="${to}">The full summary is in summary.md.</task-message>`),
   ].join('\n');
 }
 
@@ -673,6 +680,8 @@ function plan(prompt, turn) {
   }
   if (d.taskmsg)
     text += `\n\n<task-message to="${typeof d.taskmsg === 'string' ? d.taskmsg.replace(/_/g, ' ') : 'all'}">${said}</task-message>`;
+  if (d.tasklong)
+    text += `\n\n<task-message to="${typeof d.tasklong === 'string' ? d.tasklong.replace(/_/g, ' ') : 'all'}">${said}\n${'The full summary, line by line. '.repeat(176)}</task-message>`;
   if (d.taskcard)
     text += `\n\n<task-card status="doing"${typeof d.taskcard === 'string' ? ` thread="${d.taskcard.replace(/_/g, ' ')}"` : ''}>${said}</task-card>`;
   if (d.share) text += `\n\n<task-share>${said}</task-share>`;

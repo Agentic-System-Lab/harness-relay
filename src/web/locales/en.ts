@@ -1,9 +1,27 @@
-import { FIXED_COMMAND_NEWS } from '../../shared/types';
-import type { Messages, NotSentMessage } from './zh-TW';
+import { FIXED_COMMAND_NEWS, type TaskBlockMiss } from '../../shared/types';
+import type { Messages, UnappliedBlock } from './zh-TW';
 
 /** Who a project message not sent was for, starting its line. */
-const notSentTo = (m: NotSentMessage) =>
+const notSentTo = (m: { to?: string; toUser?: true }) =>
   m.toUser ? 'Not sent to you' : m.to !== undefined ? `Not sent to "${m.to}"` : 'Not sent to all tasks';
+
+const unappliedWhat = (a: UnappliedBlock) =>
+  a.block === 'message'
+    ? notSentTo(a)
+    : a.block === 'card'
+      ? a.title
+        ? `Card "${a.title}" not added or changed`
+        : 'Card not added or changed'
+      : a.block === 'purpose'
+        ? 'This task’s purpose not updated'
+        : 'Not shared with the project’s folder';
+
+const UNAPPLIED_WHY: Record<TaskBlockMiss, (max: number) => string> = {
+  malformed: () =>
+    'not written as a block of its own (in a list or a quote, not closed, with text after its closing tag, or with a code fence or another project block inside)',
+  'too-many': (max) => `past the ${max} project blocks a reply may hold (shares aside)`,
+  unfinished: () => 'the reply did not finish',
+};
 
 const EFFORT: Record<string, string> = {
   none: 'None',
@@ -1108,9 +1126,10 @@ export const en: Messages = {
         self: () => 'Not sent: a task cannot message itself',
         empty: () => 'Not sent: the message was empty',
         'too-long': (m) =>
-          `${notSentTo(m)}: ${m.chars.toLocaleString('en')} characters, more than the ${m.max.toLocaleString('en')} a message holds, and none is sent cut`,
-        'too-many': (m) => `${notSentTo(m)}: a reply holds at most ${m.max} project blocks, and it came after them`,
+          `${notSentTo(m)}: ${m.chars.toLocaleString('en')} characters, over the ${m.max.toLocaleString('en')} a message holds (a message is never sent cut)`,
       },
+      unapplied: (a) => `${unappliedWhat(a)}: ${UNAPPLIED_WHY[a.reason](a.max)}`,
+      showWritten: (n) => `Show what it wrote (${n.toLocaleString('en')} characters)`,
       cardCreated: (title, column) => `Added the card "${title}" to ${column}`,
       cardUpdated: (title, column) => `The card "${title}" is in ${column}`,
       cardOn: (thread) => `handled by "${thread}"`,

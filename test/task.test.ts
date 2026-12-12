@@ -7,10 +7,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../src/server/db';
 import { Store } from '../src/server/store';
 import { applyTaskOps, changesTask, taskNow } from '../src/server/taskGroups';
-import { TASK_LEFT, buildTurnPrompt, replyRepairPrompt, taskContext, unsentNote } from '../src/server/prompt';
+import { TASK_LEFT, buildTurnPrompt, replyRepairPrompt, taskContext, undoneNote } from '../src/server/prompt';
 import { buildOrganizePrompt, checkReorganize, decideOrganize } from '../src/server/grouping';
 import { cardStatusOf, findThread, splitTask, toEveryone, withoutTaskBlocks } from '../src/shared/task';
-import { TASK_LIMITS, type AgentConfig, type Conversation } from '../src/shared/types';
+import { TASK_LIMITS, type AgentConfig, type Conversation, type TaskUndone } from '../src/shared/types';
 
 describe('task blocks in a reply', () => {
   it('takes the blocks on lines of their own out of the text, in order', () => {
@@ -56,15 +56,36 @@ describe('task blocks in a reply', () => {
     expect(withoutTaskBlocks('Done.\n<task-share>Wrote the')).toBe('Done.');
   });
 
-  it('leaves blocks in code, inline in a sentence and unfinished as text', () => {
+  it('leaves blocks in code and inline in a sentence as text, and finds one meant as a block but not taken (a stray), left in the text', () => {
     const fenced = '```\n<task-message to="all">not sent</task-message>\n```';
     expect(splitTask(fenced)).toEqual({ text: fenced, ops: [] });
-    const inline = 'Write <task-card status="todo">x</task-card> to add a card.';
+    const indented = 'Done.\n\n    <task-message to="API">code</task-message>';
+    expect(splitTask(indented)).toEqual({ text: indented, ops: [] });
+    const inline = 'Write <task-card status="todo">x</task-card> to add a card, or `<task-message to="API">`.';
     expect(splitTask(inline)).toEqual({ text: inline, ops: [] });
     const unfinished = '<task-message to="all">never closed';
-    expect(splitTask(unfinished)).toEqual({ text: unfinished, ops: [] });
+    expect(splitTask(unfinished)).toEqual({ text: unfinished, ops: [{ kind: 'stray', block: 'message', to: 'all' }] });
     // A self-closed card with no id is not a change of one.
-    expect(splitTask('<task-card status="done"/>').ops).toEqual([]);
+    expect(splitTask('<task-card status="done"/>').ops).toEqual([{ kind: 'stray', block: 'card' }]);
+    // Each way a block meant as one is not taken: in a list or a quote, text after it, a code fence or another task tag
+    // in it. Its place among the blocks is kept.
+    for (const line of [
+      '- <task-message to="API">In a list</task-message>',
+      '2. <task-message to="API">Numbered</task-message>',
+      '> <task-message to="API">Quoted</task-message>',
+      '<task-message to="API">Done</task-message> (sent)',
+      '<task-message to="API">Code:\n```ts\nconst x = 1;\n```\n</task-message>',
+      '<task-message to="API">Please send a <task-share> once ready.</task-message>',
+    ]) {
+      const text = `Done.\n\n<task-card status="todo">First</task-card>\n${line}\n<task-purpose>Last</task-purpose>`;
+      const split = splitTask(text);
+      expect(split.ops, line).toEqual([
+        { kind: 'card', title: 'First', status: 'todo' },
+        { kind: 'stray', block: 'message', to: 'API' },
+        { kind: 'purpose', text: 'Last' },
+      ]);
+      expect(split.text, line).toContain('<task-message to="API">');
+    }
   });
 
   it('takes every block out of the text, past a reply’s worth of them too, which the server says it did not send', () => {
@@ -574,7 +595,7 @@ describe('what a reply’s task blocks do', () => {
     expect(store.taskCard('g', fromC2.id)!.source).toBeUndefined();
   });
 
-  it('sends a message whole or not at all: one longer than a message holds, or past the blocks a reply may hold, is refused and kept on the card', () => {
+  it('sends a message whole or not at all: one longer than a message holds is refused and kept on the card; a block past those a reply may hold, a stray, or one of a reply that did not finish is not applied, and said so', () => {
     const c1 = conv('c1', 'Schema');
     conv('c2', 'API');
     store.moveToGroup('c1', 'g');
@@ -585,23 +606,57 @@ describe('what a reply’s task blocks do', () => {
     const done = applyTaskOps(store, c1, alice, [
       { kind: 'message', to: 'API', text: full },
       { kind: 'message', to: 'API', text: over },
+      // A stray and the shares count against nothing.
+      { kind: 'stray', block: 'message', to: 'API' },
+      { kind: 'share', text: 'Shared.' },
       { kind: 'message', to: 'user', text: over },
       ...cards,
-      // Past the blocks a reply may hold: a message said not sent, a card not made.
+      // Past the blocks a reply may hold: a message not sent, a card not made, a purpose not said; a share still made.
       { kind: 'message', text: 'To everyone, too late.' },
       { kind: 'card', title: 'Too late' },
+      { kind: 'purpose', text: 'Too late too' },
+      { kind: 'share', text: 'Shared again.' },
+      { kind: 'stray', block: 'card' },
     ])!;
-    expect(done.actions.filter((a) => a.kind === 'message')).toEqual([
+    expect(done.actions.filter((a) => a.kind === 'message' || a.kind === 'unapplied')).toEqual([
       { kind: 'message', to: 'API', text: full, status: 'sent' },
       { kind: 'message', to: 'API', text: over, status: 'skipped', reason: 'too-long', chars: TASK_LIMITS.messageChars + 1 },
+      { kind: 'unapplied', block: 'message', reason: 'malformed', to: 'API', text: '' },
       { kind: 'message', toUser: true, text: over, status: 'skipped', reason: 'too-long', chars: TASK_LIMITS.messageChars + 1 },
-      { kind: 'message', text: 'To everyone, too late.', status: 'skipped', reason: 'too-many' },
+      { kind: 'unapplied', block: 'message', reason: 'too-many', text: 'To everyone, too late.' },
+      { kind: 'unapplied', block: 'card', reason: 'too-many', text: 'Too late' },
+      { kind: 'unapplied', block: 'purpose', reason: 'too-many', text: 'Too late too' },
+      { kind: 'unapplied', block: 'card', reason: 'malformed', text: '' },
     ]);
     expect(done.actions.filter((a) => a.kind === 'card')).toHaveLength(cards.length);
     // Only the whole one went, never a cut one.
     expect(store.taskMessages('g').map((m) => m.text)).toEqual([full]);
     expect(store.taskBoard('g')!.pendingForUser).toEqual([]);
     expect(store.taskCards('g').map((c) => c.title)).not.toContain('Too late');
+    expect(store.taskThreads('g').find((th) => th.id === 'c1')!.purpose).toBeUndefined();
+
+    // A reply that did not finish: nothing applied, each block said so, a share too.
+    const unfinished = applyTaskOps(
+      store,
+      c1,
+      alice,
+      [
+        { kind: 'message', to: 'API', text: 'Half done.' },
+        { kind: 'card', title: 'Half' },
+        { kind: 'share', text: 'Half shared.' },
+      ],
+      Date.now(),
+      [],
+      undefined,
+      false,
+    )!;
+    expect(unfinished.actions).toEqual([
+      { kind: 'unapplied', block: 'message', reason: 'unfinished', to: 'API', text: 'Half done.' },
+      { kind: 'unapplied', block: 'card', reason: 'unfinished', text: 'Half' },
+      { kind: 'unapplied', block: 'share', reason: 'unfinished', text: 'Half shared.' },
+    ]);
+    expect(store.taskMessages('g').map((m) => m.text)).toEqual([full]);
+    expect(store.taskCards('g').map((c) => c.title)).not.toContain('Half');
   });
 
   it('blanks keys in their makers’ formats and the values the thread knows are secret, never a password made up for a test, and says how many', () => {
@@ -753,39 +808,53 @@ describe('what a member’s turn is told of its task', () => {
     );
   });
 
-  it('tells members how long a message may be, and asks again, by its reason, for each one not sent', () => {
+  it('tells members the limits and shape of a block, and asks again, by its reason, for each one not sent or applied', () => {
     const told = taskContext({ name: 'X', goal: '', self: { id: 'c1', title: 'T' }, threads: [{ id: 'c1', title: 'T' }], cards: [] });
     expect(told).toContain(
-      `A message holds at most ${TASK_LIMITS.messageChars} characters, and a reply at most ${TASK_LIMITS.blocksPerReply} of these blocks`,
+      `A message holds at most ${TASK_LIMITS.messageChars} characters, and a reply at most ${TASK_LIMITS.blocksPerReply} project blocks besides <task-share>; each block is on lines of its own (not in a list or a quote), closed, with nothing after its closing tag and no code fence or other task tag inside it.`,
     );
-    expect(told).toContain('Put a longer result in a file shared with the project');
-    const unsent = [
-      { kind: 'message' as const, to: 'Compare', text: 'x', status: 'skipped' as const, reason: 'too-long' as const, chars: 8892 },
-      { kind: 'message' as const, text: 'y', status: 'skipped' as const, reason: 'too-many' as const },
-      { kind: 'message' as const, to: 'Nobody', text: 'z', status: 'skipped' as const, reason: 'unknown-thread' as const },
-      { kind: 'message' as const, toUser: true as const, text: '', status: 'skipped' as const, reason: 'empty' as const },
+    expect(told).toContain('Put a longer result, or code, in a file shared with the project');
+    const undone: TaskUndone[] = [
+      { kind: 'message', to: 'Compare', text: 'x', status: 'skipped', reason: 'too-long', chars: 8892 },
+      { kind: 'unapplied', block: 'message', reason: 'too-many', text: 'y' },
+      { kind: 'message', to: 'Nobody', text: 'z', status: 'skipped', reason: 'unknown-thread' },
+      { kind: 'message', toUser: true, text: '', status: 'skipped', reason: 'empty' },
+      { kind: 'unapplied', block: 'message', reason: 'malformed', to: 'Compare', text: '' },
+      { kind: 'unapplied', block: 'card', reason: 'too-many', text: 'Ship it' },
+      { kind: 'unapplied', block: 'share', reason: 'unfinished', text: 'Wrote it' },
     ];
-    const asked = replyRepairPrompt([], unsent);
+    const asked = replyRepairPrompt([], undone);
     expect(
-      asked.startsWith('Harness Relay checked your reply before the user answers it: it did not send these project messages of yours.'),
+      asked.startsWith(
+        'Harness Relay checked your reply before the user answers it: it did not send or apply these project blocks of yours.',
+      ),
     ).toBe(true);
     expect(asked).toContain(
       `- Your message to "Compare" was 8892 characters, more than the ${TASK_LIMITS.messageChars} a project message holds; Harness Relay sends none cut.`,
     );
-    expect(asked).toContain(`- Your message to every task came after the ${TASK_LIMITS.blocksPerReply} project blocks a reply may hold.`);
+    expect(asked).toContain(
+      `- Your <task-message> block to every task came after the ${TASK_LIMITS.blocksPerReply} project blocks a reply may hold (its <task-share> blocks aside), so it was not applied.`,
+    );
     expect(asked).toContain('- Your message to "Nobody": the project has no task by that name');
     expect(asked).toContain('- Your message to the user was empty.');
-    expect(asked).toContain('reply with [PASS] alone');
-    // With cards left out too: the cards' request as it was, then the messages'.
-    const both = replyRepairPrompt([{ kind: 'secret', name: 'TOKEN', command: 'post' }], unsent.slice(0, 1));
-    expect(both.startsWith(replyRepairPrompt([{ kind: 'secret', name: 'TOKEN', command: 'post' }], []))).toBe(true);
-    expect(both).toContain('It did not send these project messages of yours either.');
-    expect(both).toContain('Reply with [PASS] alone only when neither a block above nor a message is needed.');
-    // What the member hears at its next turn when it could not be asked, or wrote one too long again.
-    expect(unsentNote(unsent.slice(0, 1))).toMatch(
-      /^Harness Relay did not send a project message of your last reply\. Your message to "Compare" was 8892 characters.*Send again each one the project still needs, as a <task-message> block/,
+    expect(asked).toContain(
+      '- Your <task-message> block to "Compare" was not taken as a block: a block is on lines of its own (not in a list or a quote, never in code), closed, with nothing after its closing tag on that line, and with no code fence or other task tag inside it.',
     );
-    expect(unsentNote(unsent)).toMatch(/^Harness Relay did not send 4 project messages of your last reply\./);
+    expect(asked).toContain('- Your <task-card> block "Ship it" came after the');
+    expect(asked).toContain('- Your <task-share> block was not applied: the reply did not finish.');
+    expect(asked).toContain('reply with [PASS] alone');
+    // With cards left out too: the cards' request as it was, then the blocks'; its pass token answers the cards only.
+    const both = replyRepairPrompt([{ kind: 'secret', name: 'TOKEN', command: 'post' }], undone.slice(0, 1));
+    expect(both.startsWith(replyRepairPrompt([{ kind: 'secret', name: 'TOKEN', command: 'post' }], []))).toBe(true);
+    expect(both).toContain('It did not send or apply these project blocks of yours either.');
+    expect(both).toContain(
+      '[PASS] answers the cards above only: when none of them is needed, write it on a line of its own, beside the blocks you write again (or alone when none is needed either).',
+    );
+    // What the member hears at its next turn when it could not be asked, or wrote one not sent again.
+    expect(undoneNote(undone.slice(0, 1))).toMatch(
+      /^Harness Relay did not send or apply a project block of your last reply\. Your message to "Compare" was 8892 characters.*Write again each one the project still needs, each on lines of its own/,
+    );
+    expect(undoneNote(undone)).toMatch(/^Harness Relay did not send or apply 7 project blocks of your last reply\./);
   });
 
   it('puts the task and its messages in the turn prompt', () => {

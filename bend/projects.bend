@@ -558,16 +558,38 @@ def releases_dependents(step: RunEndStep) -> Bool:
 def task_finished(settled: Bool, handed_back: Bool) -> Bool:
   Bool.and(settled, Bool.not(handed_back))
 
-# What becomes of a project message a reply wrote (`messageSent()`, `applyTaskOps()` in src/server/taskGroups.ts): sent
-# whole when it has text, names a task of the project other than its own (or every task, or the user), comes within the
-# blocks a reply may hold (`TASK_LIMITS.blocksPerReply`) and within the characters a message holds
-# (`TASK_LIMITS.messageChars`); refused whole otherwise, its line on the reply's card saying why. Never cut, and never
-# left as text: the parser takes a block by its shape, however long (`splitTask()`).
+# What becomes of a project block a reply wrote (`blockApplied()`, `applyTaskOps()` in src/server/taskGroups.ts): applied
+# only when its reply finished (`finished`: not failed, not stopped), it was taken as a block (`well_formed`: on lines of
+# its own, closed, nothing after its closing tag, no code fence or other task tag in it; one that is not is still found,
+# `splitTask()`'s strays, never left unsaid) and it comes within the blocks a reply may hold (`within_blocks`,
+# `TASK_LIMITS.blocksPerReply`, shares aside). Otherwise it is not applied, its line on the reply's card saying why.
+type BlockFate is Data:
+  Applied{}
+  Unapplied{}
+
+def block_fate(finished: Bool, well_formed: Bool, within_blocks: Bool) -> BlockFate:
+  match finished:
+    case False{}:
+      Unapplied{}
+    case True{}:
+      match well_formed:
+        case False{}:
+          Unapplied{}
+        case True{}:
+          match within_blocks:
+            case False{}:
+              Unapplied{}
+            case True{}:
+              Applied{}
+
+# What becomes of a project message whose block is applied (`messageSent()`): sent whole when it has text, names a task
+# of the project other than its own (or every task, or the user) and is within the characters a message holds
+# (`TASK_LIMITS.messageChars`); refused whole otherwise, its line on the reply's card saying why. Never cut.
 type MessageFate is Data:
   MessageSent{}
   MessageRefused{}
 
-def message_fate(has_text: Bool, addressed: Bool, within_blocks: Bool, within_chars: Bool) -> MessageFate:
+def message_fate(has_text: Bool, addressed: Bool, within_chars: Bool) -> MessageFate:
   match has_text:
     case False{}:
       MessageRefused{}
@@ -576,21 +598,31 @@ def message_fate(has_text: Bool, addressed: Bool, within_blocks: Bool, within_ch
         case False{}:
           MessageRefused{}
         case True{}:
-          match within_blocks:
+          match within_chars:
             case False{}:
               MessageRefused{}
             case True{}:
-              match within_chars:
-                case False{}:
-                  MessageRefused{}
-                case True{}:
-                  MessageSent{}
+              MessageSent{}
 
-# Mirrors `unsentToTell()`: whether the project messages of a reply that were not sent are told to their writer at its
-# next turn (a note of the reply's, `forAgent`). Once it was asked again in the same reply (`asks_again` in
+# Whether a message goes out (stored for its reader, held or not): its block applied and the message sent; a block not
+# applied sends nothing whatever it says.
+def message_goes(block: BlockFate, message: MessageFate) -> Bool:
+  match block:
+    case Unapplied{}:
+      False{}
+    case Applied{}:
+      match message:
+        case MessageRefused{}:
+          False{}
+        case MessageSent{}:
+          True{}
+
+# Mirrors `stillUndone()`: whether the project blocks of a reply that were not sent or applied are told to their writer
+# at its next turn (a note of the reply's, `forAgent`). Once it was asked again in the same reply (`asks_again` in
 # bend/orchestrator.bend) and that run finished (`repaired`), the first ones were named to it then, and those it wrote in
-# that run and were refused too (`again`) are told; otherwise the reply's own ones (`first`) are.
-def tells_unsent(asked: Bool, repaired: Bool, first: Bool, again: Bool) -> Bool:
+# that run and were not done either (`again`) are told; otherwise the reply's own ones (`first`) are, a reply that did
+# not finish among them.
+def still_undone(asked: Bool, repaired: Bool, first: Bool, again: Bool) -> Bool:
   match asked:
     case False{}:
       first

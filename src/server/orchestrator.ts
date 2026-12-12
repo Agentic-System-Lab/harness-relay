@@ -59,6 +59,7 @@ import type {
   SecretAsk,
   HandoffBlock,
   StepsPart,
+  TaskUndone,
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
 import {
@@ -158,7 +159,8 @@ import {
   stoppedLast,
   taskDone,
   taskNow,
-  unsentToTell,
+  stillUndone,
+  undoneOf,
   wakesInARow,
 } from './taskGroups';
 import { handBackNote, handBackOf, handBackReason, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../shared/handBack';
@@ -230,8 +232,7 @@ import {
   canReadFiles,
   handoffsNow,
   replyRepairPrompt,
-  unsentNote,
-  type UnsentMessage,
+  undoneNote,
   scheduleNow,
   notesForAgent,
   outboxNotes,
@@ -1384,6 +1385,11 @@ interface Schedule {
    * the team waits again, for these agents and any that ask now.
    */
   waiting?: RunPause;
+}
+
+/** How many lines a reply's project cards have (`task` parts' actions). */
+function taskActionCount(msg: ChatMessage): number {
+  return msg.parts.reduce((n, p) => n + (p.type === 'task' ? p.actions.length : 0), 0);
 }
 
 /**
@@ -3186,21 +3192,24 @@ export class Orchestrator {
   }
 
   /**
-   * Takes a reply's task blocks out of its text (see `src/shared/task.ts`) while the conversation is a
-   * thread of a task group, and (`apply`: the reply finished) does what they say: the reply keeps what
-   * they did as a `task` part. A reply that failed or was stopped sends nothing, and its blocks never
-   * show as text. Outside a task group, the blocks stay in the text: its agents were never told of them.
+   * Takes the reply's task blocks (messages to other threads, cards, its thread's purpose, a share) out of its text, in a
+   * thread of a task group, from its parts at `from` on (those a run of its added), and does what they say
+   * (`applyTaskOps()`): the reply keeps what each did as a `task` part, done or not and why. A reply that did not finish
+   * (`finished` false: failed or stopped) applies none, each said not applied; nor does a stray, which stays in the text.
+   * Returns the shares to do and the blocks not sent or applied (`undone`), which its writer is asked for again or told.
+   * Outside a task group, the blocks stay in the text: its agents were never told of them.
    */
   private async takeTask(
     conv: Conversation,
     msg: ChatMessage,
     agent: AgentConfig,
-    apply: boolean,
-  ): Promise<{ shares: string[]; unsent: UnsentMessage[] }> {
-    const none = { shares: [], unsent: [] };
+    finished: boolean,
+    from = 0,
+  ): Promise<{ shares: string[]; undone: TaskUndone[] }> {
+    const none = { shares: [], undone: [] };
     if (!this.store.taskGroupOf(conv.id)) return none;
     const ops: TaskOp[] = [];
-    for (let i = msg.parts.length - 1; i >= 0; i--) {
+    for (let i = msg.parts.length - 1; i >= from; i--) {
       const part = msg.parts[i]!;
       if (part.type !== 'text') continue;
       const split = splitTask(part.text);
@@ -3209,12 +3218,11 @@ export class Orchestrator {
       if (split.text) part.text = split.text;
       else msg.parts.splice(i, 1);
     }
-    if (!ops.length || !apply) return none;
-    // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once. Past the blocks a
-    // reply may hold, none is (`applyTaskOps()` says a message there not sent).
-    const shares = ops.slice(0, TASK_LIMITS.blocksPerReply).flatMap((op) => (op.kind === 'share' ? [op.text] : []));
+    if (!ops.length) return none;
+    // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
+    const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
     const known = await this.threadSecrets(conv, agent);
-    const done = applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id);
+    const done = applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished);
     if (done?.actions.length) {
       this.addTaskActions(msg, done.groupId, done.name, done.actions);
       if (
@@ -3224,8 +3232,7 @@ export class Orchestrator {
       )
         this.adjustments.activity(done.groupId);
     }
-    const unsent = (done?.actions ?? []).filter((a): a is UnsentMessage => a.kind === 'message' && a.status === 'skipped');
-    return { shares, unsent };
+    return { shares, undone: undoneOf(done?.actions ?? []) };
   }
 
   /** Adds what a reply's task blocks did to its project card (made when it has none). */
@@ -10280,6 +10287,13 @@ export class Orchestrator {
     let steered: string[] = [];
     /** How the turn ended, for a message its CLI took as it was ending (`took` comes after it then). */
     let outcome: 'done' | 'failed' | undefined;
+    /**
+     * What the reply's applied project blocks still owe until its turn ends: the wake of the chats its messages name, put
+     * off while it is asked to write some again, and the note of those not sent or applied; `from`, the part from which
+     * its blocks were not taken yet (a stray stays in the text, never taken twice). Settled where the turn ends, or in its
+     * failure path should it fail in between.
+     */
+    let owed: { wake: boolean; undone: readonly TaskUndone[]; from: number } | undefined;
     const took = (messageId: string) => {
       if (!outcome) steered.push(messageId);
       else if (outcome === 'done' && !state.seen.includes(messageId)) {
@@ -11069,11 +11083,20 @@ export class Orchestrator {
       this.takeMemory(conv, msg, agent);
       takeSchedule(msg);
       // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
-      // then its share with the project's folder. A message not sent is asked for again below.
+      // then its share with the project's folder. A block not sent or applied is asked for again below.
       const task = await this.takeTask(conv, msg, agent, true);
       await this.shareFromReply(conv, msg, agent, task.shares);
-      // Its share done, the chats it sent messages to by name take them up.
-      this.wakeRecipients(conv, msg);
+      // Its share done, the chats it sent messages to by name take them up: once the blocks it is asked to write again
+      // are in too, when it is (below), so that none starts on part of what it was sent.
+      const wakeAfterAsking = asksAgain({
+        stopped: run.abort.signal.aborted,
+        session: Boolean(state.sessionId),
+        unattended: Boolean(run.unattended),
+        cardGaps: false,
+        undone: task.undone.length > 0,
+      });
+      if (!wakeAfterAsking) this.wakeRecipients(conv, msg);
+      owed = { wake: wakeAfterAsking, undone: task.undone, from: msg.parts.length };
       // Secrets asked for and fixed commands proposed wait for the user, as a question does.
       const handedOff = this.takeHandoffs(conv, msg, agent, { automation: Boolean(run.unattended) });
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.
@@ -11091,9 +11114,9 @@ export class Orchestrator {
       if (tracked && progress) this.recordProgress(tracked, conv, msg, progress);
       // A card the reply needs but left out (a script written for a fixed command with none proposed, a
       // command that runs one and names no secret, a secret its command names that nobody asks for), where
-      // someone may answer it, and a project message Harness Relay did not send (too long, past the blocks a
-      // reply may hold, to no task of the project…): asked for once more, in the same reply (`asksAgain()`);
-      // what is still missing then, Harness Relay asks for itself or says.
+      // someone may answer it, and a project block Harness Relay did not send or apply (a message too long or
+      // to no task of the project, a block not taken as one or past those a reply may hold…): asked for once
+      // more, in the same reply (`asksAgain()`); what is still missing then, Harness Relay asks for itself or says.
       await recordChanges();
       const worktrees = run.ws.isolated ? wts : undefined;
       let { gaps, scripts } = await this.replyGaps(conv, msg, { worktrees });
@@ -11103,41 +11126,41 @@ export class Orchestrator {
         session: Boolean(state.sessionId),
         unattended: Boolean(run.unattended),
         cardGaps: cardGaps.length > 0,
-        unsent: task.unsent.length > 0,
+        undone: task.undone.length > 0,
       });
       let repaired = false;
-      let unsentAgain: UnsentMessage[] = [];
+      let undoneAgain: TaskUndone[] = [];
       if (askedAgain) {
         const askingCards: MessagePart | undefined = cardGaps.length
           ? { type: 'notice', text: t().handoffs.askedAgain(agent.name) }
           : undefined;
         textOpen = false;
         if (askingCards) msg.parts.push(askingCards);
-        if (task.unsent.length) msg.parts.push({ type: 'notice', text: t().taskUnsentAsked(agent.name, task.unsent.length) });
+        if (task.undone.length) msg.parts.push({ type: 'notice', text: t().taskUndoneAsked(agent.name, task.undone.length) });
         const from = msg.parts.length;
+        const actionsBefore = taskActionCount(msg);
         this.hub.emit(conv.id, { type: 'message', message: msg });
         this.store.saveMessage(conv.id, msg, true);
         let failed = false;
         try {
-          await attempt(false, replyRepairPrompt(cardGaps, task.unsent));
+          await attempt(false, replyRepairPrompt(cardGaps, task.undone));
         } catch (err) {
           // Stopped, or its CLI failed: the reply stands as it was, what that run wrote of the hand-off
           // and steps blocks taken out unacted (as from a reply that failed), what it spent added, and
           // what is still missing filled below.
           failed = true;
           if (!(err instanceof AgentRunError && err.aborted))
-            console.warn(`[orchestrator] @${agent.name} gave no missing cards or messages:`, (err as Error).message);
+            console.warn(`[orchestrator] @${agent.name} gave no missing cards or project blocks:`, (err as Error).message);
         }
         repaired = !failed;
         // Its notes and a schedule it proposed are kept, as from any reply, finished or not.
         this.takeMemory(conv, msg, agent);
         takeSchedule(msg);
-        const repairTask = await this.takeTask(conv, msg, agent, !failed);
-        unsentAgain = repairTask.unsent;
-        if (!failed) {
-          await this.shareFromReply(conv, msg, agent, repairTask.shares);
-          this.wakeRecipients(conv, msg);
-        }
+        // Only the blocks that run wrote: those of the reply before it were taken, and its strays stay in its text.
+        const repairTask = await this.takeTask(conv, msg, agent, !failed, from);
+        undoneAgain = repairTask.undone;
+        owed = { wake: wakeAfterAsking, undone: stillUndone(true, repaired, task.undone, undoneAgain), from: msg.parts.length };
+        if (!failed) await this.shareFromReply(conv, msg, agent, repairTask.shares);
         if (!failed) {
           if (this.takeHandoffs(conv, msg, agent, { again: true })) asks = true;
           if (takeAsk(msg)) asks = true;
@@ -11161,24 +11184,30 @@ export class Orchestrator {
             passedOn = true;
           }
         }
-        // Its run changed files (for a message it was asked to send again, or after all): recorded again once the turn ends.
+        // Its run changed files (for a block it was asked to write again, or after all): recorded again once the turn ends.
         if (msg.parts.slice(from).some((p) => p.type === 'tool')) changesKept = false;
         ({ gaps } = await this.replyGaps(conv, msg, { worktrees, scripts }));
         // Asked for the cards and passing: no script there was meant for a fixed command.
         if (passedOn && askingCards) gaps = gaps.filter((g) => g.kind === 'secret');
-        // No card was missing after all, and the run that asked said nothing else: the note that it was asked goes.
+        // No card was missing after all, and the run that asked did nothing else (no text, tool or project block, its
+        // lines on the reply's card counted, wherever the card is): the note that it was asked goes.
         if (
           askingCards &&
           passedOn &&
           !gaps.length &&
-          !msg.parts.slice(from).some((p) => p.type === 'text' || p.type === 'tool' || p.type === 'task')
+          taskActionCount(msg) === actionsBefore &&
+          !msg.parts.slice(from).some((p) => p.type === 'text' || p.type === 'tool')
         ) {
           msg.parts.splice(msg.parts.indexOf(askingCards), 1);
         }
       }
-      // The project messages still not sent: said to the user, and to their writer at its next turn (`forAgent`).
-      const untold = unsentToTell(askedAgain, repaired, task.unsent, unsentAgain);
-      if (untold.length) msg.parts.push({ type: 'notice', text: t().taskUnsent(agent.name, untold.length), forAgent: unsentNote(untold) });
+      // The chats its messages name take them up, once: those it was asked to write again are in by now. A run that
+      // asked for cards alone wakes them again for what it sent then.
+      owed = undefined;
+      if (wakeAfterAsking || (askedAgain && repaired)) this.wakeRecipients(conv, msg);
+      // The project blocks still not sent or applied: said to the user, and to their writer at its next turn (`forAgent`).
+      const untold = stillUndone(askedAgain, repaired, task.undone, undoneAgain);
+      if (untold.length) msg.parts.push({ type: 'notice', text: t().taskUndone(agent.name, untold.length), forAgent: undoneNote(untold) });
       if (this.fillGaps(conv, msg, agent, gaps)) asks = true;
       if (asks) msg.asked = true;
       const text = textOf(msg);
@@ -11227,9 +11256,18 @@ export class Orchestrator {
         console.warn('[orchestrator] could not record memory notes:', (memoryErr as Error).message);
       }
       takeSchedule(msg);
-      // Its task blocks do nothing: taken out, never shown as text.
+      // Its task blocks do nothing: taken out, never shown as text, each said not applied on its card, and its writer
+      // told at its next turn, its session holding the reply (`stillUndone()`: never asked again). Those it applied
+      // before it failed (its turn failing after its blocks were taken) are settled as its turn's end would have: the
+      // chats their messages name woken, and those not done told too.
+      const left = owed;
+      owed = undefined;
       try {
-        await this.takeTask(conv, msg, agent, false);
+        if (left?.wake) this.wakeRecipients(conv, msg);
+        const taken = await this.takeTask(conv, msg, agent, false, left?.from ?? 0);
+        const untold = [...(left?.undone ?? []), ...stillUndone(false, false, taken.undone, [])];
+        if (untold.length)
+          msg.parts.push({ type: 'notice', text: t().taskUndone(agent.name, untold.length), forAgent: undoneNote(untold) });
       } catch (taskErr) {
         console.warn('[orchestrator] could not take task blocks:', (taskErr as Error).message);
       }

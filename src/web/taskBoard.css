@@ -2699,3 +2699,26 @@ a.task-badge span {
     transition: none;
   }
 }
+
+/* What a block not sent or applied said, when long: folded under a muted line, its text scrolling inside once open. */
+.task-part-fold > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  width: max-content;
+  max-width: 100%;
+}
+
+.task-part-fold > .task-part-quote {
+  max-height: 260px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* 44 to tap (12 + 20 + 12), its disclosure triangle kept. */
+@media (pointer: coarse) {
+  .task-part-fold > summary {
+    padding-block: 12px;
+    line-height: 20px;
+  }
+}

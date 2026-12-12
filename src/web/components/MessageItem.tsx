@@ -562,6 +562,22 @@ function ScheduleCard({
  * cards it added or moved, and what it said this thread handles; a link to the project's board (its page, opened at
  * the Board section).
  */
+/** A quote this long or longer, of what a block not sent or applied said, is folded: it may be as long as the agent wrote. */
+const QUOTE_FOLD_AT = 280;
+
+/** What a block not sent or applied said, which its reply's text no longer has: folded when long. */
+function WrittenQuote({ text }: { text: string }) {
+  const p = useT().taskGroup.part;
+  if (!text) return null;
+  if (text.length < QUOTE_FOLD_AT) return <span className="task-part-quote">{text}</span>;
+  return (
+    <details className="task-part-fold">
+      <summary>{p.showWritten(text.length)}</summary>
+      <span className="task-part-quote">{text}</span>
+    </details>
+  );
+}
+
 function TaskPartCard({ part }: { part: TaskPart }) {
   const t = useT();
   const k = t.taskGroup;
@@ -583,22 +599,19 @@ function TaskPartCard({ part }: { part: TaskPart }) {
           const hidden = 'hidden' in a && a.hidden ? <span className="task-part-hidden">{p.hidden(a.hidden)}</span> : null;
           if (a.kind === 'message') {
             // Not sent: why, and what it said (taken out of the reply's text, so shown here).
-            if (a.status === 'skipped') {
-              const reason = a.reason ?? 'empty';
-              const max = reason === 'too-many' ? TASK_LIMITS.blocksPerReply : TASK_LIMITS.messageChars;
+            if (a.status === 'skipped')
               return (
                 <li key={i} className="skipped">
-                  {p.notSent[reason]({
+                  {p.notSent[a.reason ?? 'empty']({
                     ...(a.to !== undefined ? { to: a.to } : {}),
                     ...(a.toUser ? { toUser: true } : {}),
                     chars: a.chars ?? a.text.length,
-                    max,
+                    max: TASK_LIMITS.messageChars,
                   })}
-                  {a.text && <span className="task-part-quote">{a.text}</span>}
+                  <WrittenQuote text={a.text} />
                   {hidden}
                 </li>
               );
-            }
             return (
               <li key={i}>
                 {a.toUser ? p.sentToUser : a.to ? p.sentTo(a.to) : p.sentAll}
@@ -608,6 +621,22 @@ function TaskPartCard({ part }: { part: TaskPart }) {
               </li>
             );
           }
+          // Not applied for where or how it was written, or its reply not finished: why, and what it said, if taken.
+          if (a.kind === 'unapplied')
+            return (
+              <li key={i} className="skipped">
+                {p.unapplied({
+                  block: a.block,
+                  reason: a.reason,
+                  ...(a.to !== undefined ? { to: a.to } : {}),
+                  ...(a.toUser ? { toUser: true } : {}),
+                  ...(a.block === 'card' && a.text ? { title: a.text } : {}),
+                  max: TASK_LIMITS.blocksPerReply,
+                })}
+                {a.block !== 'card' && <WrittenQuote text={a.text} />}
+                {hidden}
+              </li>
+            );
           if (a.kind === 'card') {
             if (a.skipped)
               return (

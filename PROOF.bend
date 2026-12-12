@@ -463,18 +463,29 @@ def Laws.opening_waits_for_handed_back_dependency(s):
     case False{}:
       {==}
 
-def Laws.too_long_message_never_sent(t, a, b):
-  match t a b:
-    case False{} _ _:
+def Laws.unfinished_reply_applies_no_block(w, b):
+  {==}
+
+def Laws.stray_block_never_applied(f, b):
+  match f:
+    case False{}:
       {==}
-    case True{} False{} _:
-      {==}
-    case True{} True{} False{}:
-      {==}
-    case True{} True{} True{}:
+    case True{}:
       {==}
 
-def Laws.message_past_reply_blocks_never_sent(t, a, c):
+def Laws.block_past_reply_limit_never_applied(f, w):
+  match f w:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.whole_block_applied():
+  {==}
+
+def Laws.too_long_message_never_sent(t, a):
   match t a:
     case False{} _:
       {==}
@@ -483,20 +494,26 @@ def Laws.message_past_reply_blocks_never_sent(t, a, c):
     case True{} True{}:
       {==}
 
-def Laws.unaddressed_message_never_sent(t, b, c):
+def Laws.unaddressed_message_never_sent(t, c):
   match t:
     case False{}:
       {==}
     case True{}:
       {==}
 
-def Laws.empty_message_never_sent(a, b, c):
+def Laws.empty_message_never_sent(a, c):
   {==}
 
 def Laws.whole_addressed_message_sent():
   {==}
 
-def Laws.unsent_message_always_heard(asked, repaired, again):
+def Laws.unapplied_block_sends_no_message(m):
+  {==}
+
+def Laws.applied_sent_message_goes():
+  {==}
+
+def Laws.undone_block_always_heard(asked, repaired, again):
   match asked repaired again:
     case False{} _ _:
       {==}
@@ -507,7 +524,7 @@ def Laws.unsent_message_always_heard(asked, repaired, again):
     case True{} True{} False{}:
       {==}
 
-def Laws.unsent_again_always_told(f):
+def Laws.undone_again_always_told(f):
   {==}
 
 def Laws.project_chat_never_writes_root():
@@ -786,7 +803,7 @@ def Laws.unattended_run_never_asks_for_cards_alone(st, s, c):
     case False{} True{} False{}:
       {==}
 
-def Laws.unsent_message_asked_again(u, c):
+def Laws.undone_block_asked_again(u, c):
   {==}
 
 def Laws.busy_refuses_review_again(p, q, u, l):

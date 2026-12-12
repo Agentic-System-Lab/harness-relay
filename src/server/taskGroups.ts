@@ -6,7 +6,10 @@ import {
   type ChatMessage,
   type Conversation,
   type TaskCardStatus,
+  type TaskBlockMiss,
+  type TaskMessageRefusal,
   type TaskPartAction,
+  type TaskUndone,
   type TaskReview,
 } from '../shared/types';
 import { findThread, messageTarget, toNobody, type TaskOp } from '../shared/task';
@@ -118,30 +121,67 @@ export function changesTask(store: Store, convId: string, to: string | null): bo
 }
 
 /**
- * What becomes of a project message a reply wrote (`applyTaskOps()`, `message_fate` in `bend/projects.bend`): sent
- * whole when it has text, names a task of the project other than its own (or every task, or the user), comes within
- * the blocks a reply may hold and within the characters a message holds; otherwise refused whole, its writer asked to
- * send it again or told (`asksAgain()`, `unsentToTell()`). Never cut.
+ * Whether a reply's task block is applied (`applyTaskOps()`, `block_fate` in `bend/projects.bend`): only from a reply that
+ * finished, taken as a block (not a stray, `splitTask()`) and within the blocks a reply may hold (shares aside); otherwise
+ * it is said not applied, and its writer asked to write it again or told (`asksAgain()`, `stillUndone()`).
  */
-export function messageSent(hasText: boolean, addressed: boolean, withinBlocks: boolean, withinChars: boolean): boolean {
-  return hasText && addressed && withinBlocks && withinChars;
+export function blockApplied(finished: boolean, wellFormed: boolean, withinBlocks: boolean): boolean {
+  return finished && wellFormed && withinBlocks;
 }
 
 /**
- * The project messages a reply's member did not get sent that it is told of at its next turn (`tells_unsent` in
- * `bend/projects.bend`): once it was asked again in the same reply (`asked`) and that run finished (`repaired`), only
- * those it wrote then and were refused too (`again`), the first ones having been named to it; otherwise every one its
- * reply's own blocks had (`first`). So no message goes unsent without its writer hearing why.
+ * Whether a project message whose block is applied is sent (`applyTaskOps()`, `message_fate` in `bend/projects.bend`):
+ * whole, when it has text, names a task of the project other than its own (or every task, or the user) and is within the
+ * characters a message holds; otherwise refused whole, never cut.
  */
-export function unsentToTell<T>(asked: boolean, repaired: boolean, first: readonly T[], again: readonly T[]): readonly T[] {
+export function messageSent(hasText: boolean, addressed: boolean, withinChars: boolean): boolean {
+  return hasText && addressed && withinChars;
+}
+
+/**
+ * The blocks of a reply not sent or applied that its member is told of at its next turn (`still_undone` in
+ * `bend/projects.bend`): once it was asked again in the same reply (`asked`) and that run finished (`repaired`), only
+ * those it wrote then and were not done either (`again`), the first ones having been named to it; otherwise every one its
+ * reply's own blocks had (`first`), a reply that did not finish among them. So no block goes undone without its writer
+ * hearing why.
+ */
+export function stillUndone<T>(asked: boolean, repaired: boolean, first: readonly T[], again: readonly T[]): readonly T[] {
   return asked && repaired ? again : first;
 }
 
+/** The blocks of a reply's card that were not sent or applied for how they were written (`TaskUndone`). */
+export function undoneOf(actions: readonly TaskPartAction[]): TaskUndone[] {
+  return actions.filter((a): a is TaskUndone => a.kind === 'unapplied' || (a.kind === 'message' && a.status === 'skipped'));
+}
+
+/** How a message block not applied was addressed, as its line on the reply's card says it. */
+function addressOf(to: string | undefined): { to?: string; toUser?: true } {
+  if (to === undefined) return {};
+  const target = messageTarget(to);
+  return target === 'user' ? { toUser: true } : target === 'all' ? {} : { to };
+}
+
+/** A block not applied (`blockApplied()`): its line on the reply's card, with what it said, secrets blanked. */
+function unapplied(op: TaskOp, reason: TaskBlockMiss, blank: (text: string) => { text: string; hidden: number }): TaskPartAction {
+  if (op.kind === 'stray') return { kind: 'unapplied', block: op.block, reason, ...addressOf(op.to), text: '' };
+  const blanked = blank(op.kind === 'card' ? op.title || op.id || '' : op.text);
+  return {
+    kind: 'unapplied',
+    block: op.kind,
+    reason,
+    ...(op.kind === 'message' ? addressOf(op.to) : {}),
+    text: blanked.text,
+    ...(blanked.hidden ? { hidden: blanked.hidden } : {}),
+  };
+}
+
 /**
- * Applies a finished reply's task blocks for the thread `conv` of its task group: messages sent, cards
- * made or changed, the thread's purpose said. Returns what each block did, for the reply's card;
- * undefined when the conversation is not a thread of a task group (the blocks then stay in the text).
- * The blocks past `TASK_LIMITS.blocksPerReply` are not applied: a message among them is said not sent.
+ * Applies a reply's task blocks for the thread `conv` of its task group: messages sent, cards made or changed, the
+ * thread's purpose said. Returns what each block did, for the reply's card: every block has its line, done or not and
+ * why; undefined when the conversation is not a thread of a task group (the blocks then stay in the text). A block is
+ * applied only as `blockApplied()` says: none from a reply that did not finish (`finished`), no stray, none past
+ * `TASK_LIMITS.blocksPerReply` (shares, which make one, aside); each such is said not applied (`unapplied`). A share
+ * applied is the orchestrator's (`Orchestrator.shareWork()`).
  */
 export function applyTaskOps(
   store: Store,
@@ -151,6 +191,7 @@ export function applyTaskOps(
   now = Date.now(),
   known: readonly string[] = [],
   messageId?: string,
+  finished = true,
 ): { groupId: string; name: string; actions: TaskPartAction[] } | undefined {
   const group = store.taskGroupOf(conv.id);
   if (!group) return undefined;
@@ -170,36 +211,49 @@ export function applyTaskOps(
   // In a project whose tasks the user reviews, what a task tells the other tasks waits for the user to approve its work.
   const held = holdsTaskMessage(group.task.review, false) ? { held: true as const } : {};
   const actions: TaskPartAction[] = [];
-  for (const [index, op] of ops.entries()) {
-    const withinBlocks = index < TASK_LIMITS.blocksPerReply;
+  let counted = 0;
+  for (const op of ops) {
+    // Shares make one share, and a stray is no block: neither counts against the blocks a reply may hold.
+    const withinBlocks = op.kind === 'share' || op.kind === 'stray' || counted++ < TASK_LIMITS.blocksPerReply;
+    if (!blockApplied(finished, op.kind !== 'stray', withinBlocks)) {
+      actions.push(unapplied(op, !finished ? 'unfinished' : op.kind === 'stray' ? 'malformed' : 'too-many', blank));
+      continue;
+    }
     // A share is the orchestrator's (`Orchestrator.shareWork()`): it records and checks the chat's folder.
-    if (op.kind === 'share') continue;
+    if (op.kind === 'share' || op.kind === 'stray') continue;
     if (op.kind === 'message') {
       const blanked = blank(op.text);
       // Whole: one longer than a message holds is refused, never cut (`messageSent()`).
       const text = blanked.text;
       const hidden = hiddenOf(blanked.hidden);
-      if (!text) {
-        actions.push({ kind: 'message', text: '', status: 'skipped', reason: 'empty' });
-        continue;
-      }
       const target = messageTarget(op.to);
       const to = target === 'thread' ? findThread(threads, op.to!) : undefined;
-      if (target === 'thread' && !to) {
-        actions.push({ kind: 'message', to: op.to, text, status: 'skipped', reason: 'unknown-thread', ...hidden });
-        continue;
-      }
-      if (to?.id === conv.id) {
-        actions.push({ kind: 'message', to: to.title, text, status: 'skipped', reason: 'self', ...hidden });
-        continue;
-      }
-      const recipient = target === 'user' ? { toUser: true as const } : to ? { to: to.title } : {};
-      if (!withinBlocks) {
-        actions.push({ kind: 'message', ...recipient, text, status: 'skipped', reason: 'too-many', ...hidden });
-        continue;
-      }
-      if (text.length > TASK_LIMITS.messageChars) {
-        actions.push({ kind: 'message', ...recipient, text, status: 'skipped', reason: 'too-long', chars: text.length, ...hidden });
+      const addressed = target !== 'thread' || (to !== undefined && to.id !== conv.id);
+      const recipient =
+        target === 'user'
+          ? { toUser: true as const }
+          : to
+            ? { to: to.title }
+            : op.to !== undefined && target === 'thread'
+              ? { to: op.to }
+              : {};
+      if (!messageSent(Boolean(text), addressed, text.length <= TASK_LIMITS.messageChars)) {
+        const reason: TaskMessageRefusal = !text
+          ? 'empty'
+          : target === 'thread' && !to
+            ? 'unknown-thread'
+            : !addressed
+              ? 'self'
+              : 'too-long';
+        actions.push({
+          kind: 'message',
+          ...recipient,
+          text,
+          status: 'skipped',
+          reason,
+          ...(reason === 'too-long' ? { chars: text.length } : {}),
+          ...hidden,
+        });
         continue;
       }
       // Held until the user approves this task's work, where they review the tasks; never one to the user.
@@ -218,8 +272,6 @@ export function applyTaskOps(
       actions.push({ kind: 'message', ...recipient, text, status: 'sent', ...hidden, ...hold });
       continue;
     }
-    // Past the blocks a reply may hold: not applied.
-    if (!withinBlocks) continue;
     if (op.kind === 'purpose') {
       const blanked = blank(op.text);
       const text = blanked.text.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.purposeChars);

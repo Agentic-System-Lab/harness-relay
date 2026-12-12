@@ -328,46 +328,64 @@ law opening_waits_for_handed_back_dependency:
   for s: Bool
   {Proj.opening_starts(Bool.not(Proj.task_finished(s, True{})), False{}) == False{} : Bool}
 
-# A project message a reply wrote is sent whole or not at all: one longer than a message holds, past the blocks a
-# reply may hold, empty, or to no task of the project but its own is refused, never cut nor dropped unsaid.
+# A project block a reply wrote is applied only from a reply that finished, taken as a block and within the blocks a reply
+# may hold; one that is not is never applied, whatever it says.
+law unfinished_reply_applies_no_block:
+  for w: Bool
+  for b: Bool
+  {Proj.block_fate(False{}, w, b) == Proj.Unapplied{} : Proj.BlockFate}
+
+law stray_block_never_applied:
+  for f: Bool
+  for b: Bool
+  {Proj.block_fate(f, False{}, b) == Proj.Unapplied{} : Proj.BlockFate}
+
+law block_past_reply_limit_never_applied:
+  for f: Bool
+  for w: Bool
+  {Proj.block_fate(f, w, False{}) == Proj.Unapplied{} : Proj.BlockFate}
+
+law whole_block_applied:
+  {Proj.block_fate(True{}, True{}, True{}) == Proj.Applied{} : Proj.BlockFate}
+
+# A project message is sent whole or not at all: one longer than a message holds, empty, or to no task of the project but
+# its own is refused, never cut; and a block not applied sends none.
 law too_long_message_never_sent:
   for t: Bool
   for a: Bool
-  for b: Bool
-  {Proj.message_fate(t, a, b, False{}) == Proj.MessageRefused{} : Proj.MessageFate}
-
-law message_past_reply_blocks_never_sent:
-  for t: Bool
-  for a: Bool
-  for c: Bool
-  {Proj.message_fate(t, a, False{}, c) == Proj.MessageRefused{} : Proj.MessageFate}
+  {Proj.message_fate(t, a, False{}) == Proj.MessageRefused{} : Proj.MessageFate}
 
 law unaddressed_message_never_sent:
   for t: Bool
-  for b: Bool
   for c: Bool
-  {Proj.message_fate(t, False{}, b, c) == Proj.MessageRefused{} : Proj.MessageFate}
+  {Proj.message_fate(t, False{}, c) == Proj.MessageRefused{} : Proj.MessageFate}
 
 law empty_message_never_sent:
   for a: Bool
-  for b: Bool
   for c: Bool
-  {Proj.message_fate(False{}, a, b, c) == Proj.MessageRefused{} : Proj.MessageFate}
+  {Proj.message_fate(False{}, a, c) == Proj.MessageRefused{} : Proj.MessageFate}
 
 law whole_addressed_message_sent:
-  {Proj.message_fate(True{}, True{}, True{}, True{}) == Proj.MessageSent{} : Proj.MessageFate}
+  {Proj.message_fate(True{}, True{}, True{}) == Proj.MessageSent{} : Proj.MessageFate}
 
-# A message not sent is never left unsaid to its writer: named to it in the same reply (asked again, and that run
-# finished), or told at its next turn; one refused again in that run is always told.
-law unsent_message_always_heard:
+law unapplied_block_sends_no_message:
+  for m: Proj.MessageFate
+  {Proj.message_goes(Proj.Unapplied{}, m) == False{} : Bool}
+
+law applied_sent_message_goes:
+  {Proj.message_goes(Proj.Applied{}, Proj.MessageSent{}) == True{} : Bool}
+
+# A block not sent or applied is never left unsaid to its writer: named to it in the same reply (asked again, and that run
+# finished), or told at its next turn; one not done again in that run is always told.
+law undone_block_always_heard:
   for asked: Bool
   for repaired: Bool
   for again: Bool
-  {Bool.or(Bool.and(asked, repaired), Proj.tells_unsent(asked, repaired, True{}, again)) == True{} : Bool}
+  {Bool.or(Bool.and(asked, repaired), Proj.still_undone(asked, repaired, True{}, again)) == True{} : Bool}
 
-law unsent_again_always_told:
+law undone_again_always_told:
   for f: Bool
-  {Proj.tells_unsent(True{}, True{}, f, True{}) == True{} : Bool}
+  {Proj.still_undone(True{}, True{}, f, True{}) == True{} : Bool}
 
 law project_chat_never_writes_root:
   {Proj.project_writes_in_root(True{}) == False{} : Bool}
@@ -633,7 +651,7 @@ law busy_refuses_steps_answer:
   {Orch.can_answer_steps_card(True{}, rev, wait, ans) == False{} : Bool}
 
 # Asking a reply's member again in the same reply: never once its run was stopped, never without the session it
-# resumes, never for the cards alone in an unattended run; for a project message not sent, always otherwise.
+# resumes, never for the cards alone in an unattended run; for a project block not sent or applied, always otherwise.
 law stopped_run_never_asks_again:
   for s: Bool
   for u: Bool
@@ -653,7 +671,7 @@ law unattended_run_never_asks_for_cards_alone:
   for c: Bool
   {Orch.asks_again(st, s, True{}, c, False{}) == False{} : Bool}
 
-law unsent_message_asked_again:
+law undone_block_asked_again:
   for u: Bool
   for c: Bool
   {Orch.asks_again(False{}, True{}, u, c, True{}) == True{} : Bool}

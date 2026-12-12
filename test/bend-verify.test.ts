@@ -64,11 +64,12 @@ import { messageTarget, splitTask } from '../src/shared/task';
 import {
   applyTaskOps,
   holdsTaskMessage,
+  blockApplied,
   messageSent,
   openingGoes,
   runEndStep,
   taskDone,
-  unsentToTell,
+  stillUndone,
   wakesInARow,
 } from '../src/server/taskGroups';
 import { asksAgain } from '../src/server/handoffGaps';
@@ -897,11 +898,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('sends a project message whole or not at all, asks its writer again in the same reply, and tells it what still did not go', async () => {
+  it('applies a project block only from a finished reply, taken as a block, within those a reply may hold; sends a message whole or not at all; asks its writer again in the same reply, and tells it what still did not go', async () => {
     const projects = await load('projects');
     const orch = await load('orchestrator');
     const bools = [false, true] as const;
-    // What becomes of a message: the real parser and `applyTaskOps()` on a real store, against `message_fate`.
+    // What becomes of a block and its message: the real parser and `applyTaskOps()` on a real store, against `block_fate`,
+    // `message_fate` and `message_goes`.
     const db = openDatabase(':memory:');
     try {
       const store = new Store(db);
@@ -924,35 +926,69 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         store.moveToGroup(id, g);
       }
       const ann = { id: 'a', name: 'Ann', provider: 'claude' as const, role: '' };
-      for (const hasText of bools) {
-        for (const addressed of bools) {
+      // Each way a block is not taken as one (a stray), in turn.
+      const strays = [
+        (b: string) => `- ${b}`,
+        (b: string) => `> ${b}`,
+        (b: string) => `${b} (sent)`,
+        (b: string) => b.replace('>', '>Code:\n```\nx\n```\n'),
+        (b: string) => b.replace(/<\/task-message>$/, ''),
+        (b: string) => b.replace('>', '>See <task-share>.\n'),
+      ];
+      let n = 0;
+      for (const finished of bools) {
+        for (const wellFormed of bools) {
           for (const withinBlocks of bools) {
-            for (const withinChars of bools) {
-              const at = JSON.stringify({ hasText, addressed, withinBlocks, withinChars });
-              // Past the limit by one character (or one block), and at it.
-              const body = hasText ? '字'.repeat(TASK_LIMITS.messageChars + (withinChars ? 0 : 1)) : '';
-              const before = withinBlocks
-                ? []
-                : Array.from({ length: TASK_LIMITS.blocksPerReply }, (_, i) => `<task-purpose>Part ${i}</task-purpose>`);
-              const reply = splitTask([...before, `<task-message to="${addressed ? 'API' : 'Nobody'}">${body}</task-message>`].join('\n'));
-              // However long, every block is taken out of the text: none is left there unsaid.
-              expect(reply.text, at).toBe('');
-              const count = store.taskMessages(g, 'all').length;
-              const done = applyTaskOps(store, store.get(ids[0]!)!, ann, reply.ops)!;
-              const action = done.actions.findLast((a) => a.kind === 'message')!;
-              const fate = (projects.message_fate!(hasText, addressed, withinBlocks, withinChars) as { $: string }).$;
-              expect(messageSent(hasText, addressed, withinBlocks, withinChars), at).toBe(fate === 'MessageSent');
-              expect(action.kind === 'message' && action.status, at).toBe(fate === 'MessageSent' ? 'sent' : 'skipped');
-              const stored = store.taskMessages(g, 'all');
-              if (fate === 'MessageSent') {
-                // Whole: the very text, never cut.
-                expect(stored.length, at).toBe(count + 1);
-                expect(stored.at(-1)!.text, at).toBe(body);
-              } else {
-                expect(stored.length, at).toBe(count);
-                expect(action.kind === 'message' && action.reason, at).toBeTruthy();
-                // What it said is kept on the card, whole, for the user to read.
-                expect(action.kind === 'message' && action.text, at).toBe(body);
+            for (const hasText of bools) {
+              for (const addressed of bools) {
+                for (const withinChars of bools) {
+                  // At the limit, one past it, and three times it: a block is one by its shape however long.
+                  for (const extra of withinChars ? [0] : [1, 2 * TASK_LIMITS.messageChars]) {
+                    const at = JSON.stringify({ finished, wellFormed, withinBlocks, hasText, addressed, withinChars, extra });
+                    const body = hasText ? '字'.repeat(TASK_LIMITS.messageChars + extra) : '';
+                    const before = withinBlocks
+                      ? []
+                      : Array.from({ length: TASK_LIMITS.blocksPerReply }, (_, i) => `<task-purpose>Part ${i}</task-purpose>`);
+                    const block = `<task-message to="${addressed ? 'API' : 'Nobody'}">${body}</task-message>`;
+                    const written = wellFormed ? block : strays[n++ % strays.length]!(block);
+                    const reply = splitTask([...before, written].join('\n'));
+                    // A block taken is out of the text, however long; a stray stays, and is found all the same.
+                    if (wellFormed) expect(reply.text, at).toBe('');
+                    else expect(reply.text, at).toContain('<task-message');
+                    expect(reply.ops.at(-1)!.kind, at).toBe(wellFormed ? 'message' : 'stray');
+                    const count = store.taskMessages(g, 'all').length;
+                    const purpose = store.taskThreads(g).find((th) => th.id === ids[0])!.purpose;
+                    const done = applyTaskOps(store, store.get(ids[0]!)!, ann, reply.ops, Date.now(), [], undefined, finished)!;
+                    const line = done.actions.at(-1)!;
+                    const blockFate = projects.block_fate!(finished, wellFormed, withinBlocks) as { $: string };
+                    const messageFate = projects.message_fate!(hasText, addressed, withinChars) as { $: string };
+                    const goes = projects.message_goes!(blockFate, messageFate) as boolean;
+                    expect(blockApplied(finished, wellFormed, withinBlocks), at).toBe(blockFate.$ === 'Applied');
+                    expect(messageSent(hasText, addressed, withinChars), at).toBe(messageFate.$ === 'MessageSent');
+                    const stored = store.taskMessages(g, 'all');
+                    if (goes) {
+                      // Whole: the very text, never cut.
+                      expect(stored.length, at).toBe(count + 1);
+                      expect(stored.at(-1)!.text, at).toBe(body);
+                      expect(line, at).toMatchObject({ kind: 'message', status: 'sent', text: body });
+                    } else expect(stored.length, at).toBe(count);
+                    if (blockFate.$ === 'Unapplied') {
+                      // Said not applied and why; what it said kept for the user to read, whole (none for a stray).
+                      const reason = !finished ? 'unfinished' : !wellFormed ? 'malformed' : 'too-many';
+                      expect(line, at).toMatchObject({ kind: 'unapplied', block: 'message', reason, text: wellFormed ? body : '' });
+                    } else if (!goes) expect(line, at).toMatchObject({ kind: 'message', status: 'skipped', text: body });
+                    // A reply that did not finish applies nothing at all, its purposes neither.
+                    if (!finished) {
+                      expect(
+                        done.actions.every((a) => a.kind === 'unapplied'),
+                        at,
+                      ).toBe(true);
+                      expect(store.taskThreads(g).find((th) => th.id === ids[0])!.purpose, at).toBe(purpose);
+                    }
+                    // Every block has its line on the card: none goes unsaid.
+                    expect(done.actions, at).toHaveLength(reply.ops.length);
+                  }
+                }
               }
             }
           }
@@ -961,16 +997,16 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     } finally {
       db.close();
     }
-    // Asking again in the same reply (`asksAgain()`), and who is told the rest (`unsentToTell()`).
+    // Asking again in the same reply (`asksAgain()`), and who is told the rest (`stillUndone()`).
     for (const stopped of bools) {
       for (const session of bools) {
         for (const unattended of bools) {
           for (const cardGaps of bools) {
-            for (const unsent of bools) {
+            for (const undone of bools) {
               expect(
-                asksAgain({ stopped, session, unattended, cardGaps, unsent }),
-                JSON.stringify({ stopped, session, unattended, cardGaps, unsent }),
-              ).toBe(orch.asks_again!(stopped, session, unattended, cardGaps, unsent));
+                asksAgain({ stopped, session, unattended, cardGaps, undone }),
+                JSON.stringify({ stopped, session, unattended, cardGaps, undone }),
+              ).toBe(orch.asks_again!(stopped, session, unattended, cardGaps, undone));
             }
           }
         }
@@ -980,16 +1016,22 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const repaired of bools) {
         for (const first of bools) {
           for (const again of bools) {
-            const told = unsentToTell(asked, repaired, first ? ['first'] : [], again ? ['again'] : []).length > 0;
-            expect(told, JSON.stringify({ asked, repaired, first, again })).toBe(projects.tells_unsent!(asked, repaired, first, again));
+            const told = stillUndone(asked, repaired, first ? ['first'] : [], again ? ['again'] : []).length > 0;
+            expect(told, JSON.stringify({ asked, repaired, first, again })).toBe(projects.still_undone!(asked, repaired, first, again));
           }
         }
       }
     }
-    // The orchestrator decides through them: once each, where a reply's turn ends.
+    // The orchestrator decides through them, where a reply's turn ends: whether it is asked again (and its messages' chats
+    // woken once, after), what it is told then, and what a reply that did not finish tells; its blocks applied in one place.
     const source = readFileSync(join(process.cwd(), 'src', 'server', 'orchestrator.ts'), 'utf8');
-    expect(source.match(/\basksAgain\(\{/g)).toHaveLength(1);
-    expect(source.match(/\bunsentToTell\(askedAgain, repaired, /g)).toHaveLength(1);
+    expect(source.match(/\basksAgain\(\{/g)).toHaveLength(2);
+    expect(source.match(/\bstillUndone\(askedAgain, repaired, task\.undone, undoneAgain\)/g)).toHaveLength(1);
+    expect(source).toContain('const taken = await this.takeTask(conv, msg, agent, false, left?.from ?? 0);');
+    expect(source.match(/\bstillUndone\(false, false, taken\.undone, \[\]\)/g)).toHaveLength(1);
+    expect(source.match(/\bstillUndone\(true, repaired, task\.undone, undoneAgain\)/g)).toHaveLength(1);
+    expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
+    expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished)');
     expect(source).toContain('attempt(false, replyRepairPrompt(');
   });
 

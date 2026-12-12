@@ -7,8 +7,8 @@
  * names no secret; and a secret a command the reply proposes names, which is neither kept nor asked for
  * on a card. The orchestrator asks the agent once, in the same reply, for the blocks
  * (`handoffRepairPrompt()` in `prompt.ts`); what is still missing then it asks for itself (a secret) or
- * says (a script, a command). The same run also asks again for the project messages of the reply that it did
- * not send (`asksAgain()`, `replyRepairPrompt()`).
+ * says (a script, a command). The same run also asks again for the project blocks of the reply that it did
+ * not send or apply (`asksAgain()`, `replyRepairPrompt()`).
  */
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
@@ -28,12 +28,12 @@ export type HandoffGap =
 /**
  * Whether a finished reply's member is asked once more, in the same reply (`Orchestrator.turn()`, `asks_again` in
  * `bend/orchestrator.bend`): for the cards the reply left out (`cardGaps`) only where someone may answer them (not in an
- * unattended run, an automation's that asks nothing), and for the project messages Harness Relay did not send
- * (`unsent`, `applyTaskOps()`) in any run; never once its run was stopped, nor without the session it resumes. The run
- * that asks is the reply's last: what it leaves is said, never asked again (`unsentToTell()`, `fillGaps()`).
+ * unattended run, an automation's that asks nothing), and for the project blocks Harness Relay did not send or apply
+ * (`undone`, `applyTaskOps()`) in any run; never once its run was stopped, nor without the session it resumes. The run
+ * that asks is the reply's last: what it leaves is said, never asked again (`stillUndone()`, `fillGaps()`).
  */
-export function asksAgain(o: { stopped: boolean; session: boolean; unattended: boolean; cardGaps: boolean; unsent: boolean }): boolean {
-  return !o.stopped && o.session && ((o.cardGaps && !o.unattended) || o.unsent);
+export function asksAgain(o: { stopped: boolean; session: boolean; unattended: boolean; cardGaps: boolean; undone: boolean }): boolean {
+  return !o.stopped && o.session && ((o.cardGaps && !o.unattended) || o.undone);
 }
 
 /** The variable a fixed command's run names its secrets' file in, which its script reads. */
