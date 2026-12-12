@@ -800,6 +800,7 @@ export const zhTW = {
     create: '建立專案',
     nameLabel: '專案名稱',
     returnToDraft: '返回新專案草稿',
+    openCreated: '開啟已建立的專案',
     makeTitle: (name: string) => `把「${name}」轉成專案`,
     makeIntro:
       '專案把一個複雜任務拆成數個子任務（對話）一起做。每個對話是專案的一條線，有自己的團隊和脈絡，共用同一個目標和看板，還能互相傳訊息。',
@@ -809,7 +810,7 @@ export const zhTW = {
       '每則訊息、每張卡片你都看得到，也能自己改。',
     ],
     makeRisk:
-      '成員可能把自己對話裡的內容（你貼上的資料、讀過的檔案或郵件）寫進專案訊息或卡片，群組裡其他對話的成員都讀得到。有不該讓其他對話知道的內容（私人資料、其他客戶的資訊、直接貼在對話裡的密碼），就不要放進這個專案。',
+      '成員可能把自己對話裡的內容（你貼上的資料、讀過的檔案或郵件）寫進專案訊息或卡片，專案裡其他每個對話的成員都讀得到。有不該讓其他對話知道的內容（私人資料、其他客戶的資訊、直接貼在對話裡的密碼），就不要放進這個專案。',
     goalLabel: '專案目標',
     goalTooLong: (max: number) => `專案目標含所選 App 在內，最多 ${max} 個字。`,
     goalHelp:
@@ -877,7 +878,7 @@ export const zhTW = {
       reviewHelp: '只影響之後完成的任務；改成自動往下進行時，正在等你審核的任務都會當作已確認。',
       /** The page's line of what the project's settings are, beside its dates. */
       permissionTerm: '檔案權限',
-      reviewTerm: '任務審核',
+      reviewTerm: '任務人工審核',
       reviewValue: { manual: '完成後先等你審核', auto: '完成就自動往下進行' } as Record<'manual' | 'auto', string>,
       saveFailed: (reason: string) => `沒能儲存：${reason}`,
     },

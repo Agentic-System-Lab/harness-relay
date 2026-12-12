@@ -582,19 +582,16 @@ test.describe('files and changes', () => {
     // Only its beginning came: nothing to copy that would pass for the whole file (Download has it all).
     await expect(copyButton).toHaveCount(0);
 
-    // A narrow window with a mouse (the desktop app's, a browser's): the list and the file take turns, but a
-    // code file keeps its own box, scrolling both ways under its name and actions, so that its sideways
-    // scrollbar is at the pane's foot, not under its last line.
+    // A narrow window with a mouse (the desktop app's, a browser's): the list and the file take turns, and a code
+    // file reads as a page, as on a phone: its long lines wrap, so there is no sideways scrollbar to reach.
     await page.setViewportSize({ width: 800, height: 700 });
     await browser.getByRole('button', { name: 'Back to the list', exact: true }).click();
     await list.getByText('long.ts', { exact: true }).click();
     const code = browser.locator('.code-view');
     await expect(code).toContainText('line120');
-    expect(await code.evaluate((el) => [el.scrollWidth > el.clientWidth, el.scrollHeight > el.clientHeight])).toEqual([true, true]);
+    expect(await code.evaluate((el) => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight])).toEqual([0, 0]);
     const pane = browser.locator('.preview-pane');
-    expect(await pane.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
-    const [codeBox, paneBox] = [(await code.boundingBox())!, (await pane.boundingBox())!];
-    expect(codeBox.y + codeBox.height).toBeLessThanOrEqual(paneBox.y + paneBox.height + 1);
+    expect(await pane.evaluate((el) => [el.scrollWidth - el.clientWidth <= 1, el.scrollHeight > el.clientHeight])).toEqual([true, true]);
     await expect(browser.locator('.preview-actions')).toBeInViewport();
     await page.keyboard.press('Escape');
     await expect(browser).toBeHidden();
@@ -707,6 +704,97 @@ test.describe('files and changes', () => {
         }
       });
     });
+
+  test('nothing in a file scrolls sideways at any width: code wraps under its numbers, and a table too wide goes a row under another', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(120_000);
+    const word = 'a_value_that_runs_well_past_a_narrow_window_whichever_monospace_font_draws_it';
+    const columns = Array.from({ length: 16 }, (_, i) => `Column ${i}`);
+    writeFileSync(
+      join(relay.workDir, 'long.ts'),
+      Array.from({ length: 30 }, (_, i) => `export const line${i + 1} = '${word} ${word}';`).join('\n'),
+    );
+    writeFileSync(join(relay.workDir, 'rows.csv'), [columns.join(','), columns.map((c) => `${c} value`).join(',')].join('\n'));
+    writeFileSync(
+      join(relay.workDir, 'wide.md'),
+      [
+        '# Wide',
+        `| ${columns.join(' | ')} |`,
+        `| ${columns.map(() => '---').join(' | ')} |`,
+        `| ${columns.map((c) => `${c} value`).join(' | ')} |`,
+        '',
+        '| Name | Value |',
+        '| --- | --- |',
+        '| short | a few words that wrap in a narrow column |',
+        '',
+        '```',
+        `${word} ${word}`,
+        '```',
+      ].join('\n'),
+    );
+    writeFileSync(
+      join(relay.workDir, 'wide.ipynb'),
+      JSON.stringify({
+        nbformat: 4,
+        metadata: { kernelspec: { language: 'python' } },
+        cells: [{ cell_type: 'code', execution_count: 1, source: `print('${word} ${word}')`, outputs: [] }],
+      }),
+    );
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await chooseChatAction(page, 'Files');
+    const browser = page.getByRole('dialog', { name: 'Files' });
+    const back = browser.getByRole('button', { name: 'Back to the list', exact: true });
+    /** Whatever in the panel, or the page, scrolls sideways or is wider than it can scroll. */
+    const sideways = () =>
+      page.evaluate(() => {
+        const found: string[] = [];
+        const doc = document.scrollingElement!;
+        if (doc.scrollWidth > doc.clientWidth + 1) found.push('the page');
+        for (const el of document.querySelectorAll<HTMLElement>('.file-browser, .file-browser *')) {
+          const x = getComputedStyle(el).overflowX;
+          if ((x === 'auto' || x === 'scroll' || el.matches('.file-browser')) && el.scrollWidth > el.clientWidth + 1)
+            found.push(`${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`);
+        }
+        return found;
+      });
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const name of ['long.ts', 'rows.csv', 'wide.md', 'wide.ipynb']) {
+        if (await back.isVisible()) await back.click();
+        await browser.locator('.file-list').getByTitle(name, { exact: true }).click();
+        await expect(browser.locator('.preview-title strong')).toHaveText(name);
+        await expect(browser.locator('.code-view, .preview-markdown, .notebook-preview').first()).toBeVisible();
+        expect(await sideways(), `${width}px, ${name}`).toEqual([]);
+        if (name === 'long.ts') {
+          // Each line's number on its first row only, its text the file's own.
+          const first = browser.locator('.code-line').first();
+          expect(await first.evaluate((el) => el.getClientRects().length), `${width}px: the line wraps`).toBeGreaterThan(1);
+          expect(await first.evaluate((el) => getComputedStyle(el, '::before').content)).toMatch(/"1"/);
+          expect(await browser.locator('.code-text').evaluate((el) => el.textContent)).toBe(
+            readFileSync(join(relay.workDir, 'long.ts'), 'utf8'),
+          );
+        }
+        if (name === 'wide.md') {
+          // The sixteen columns go a row under another at every width here, each cell under its column's name;
+          // the two fit as a table.
+          const [wide, narrow] = [browser.locator('.preview-markdown table').first(), browser.locator('.preview-markdown table').nth(1)];
+          await expect(wide).toHaveClass(/\bstacked\b/);
+          await expect(narrow).not.toHaveClass(/\bstacked\b/);
+          await expect(wide.locator('td').nth(3)).toHaveAttribute('data-label', 'Column 3');
+          await expect(wide.locator('thead')).toBeHidden();
+        }
+      }
+    }
+    // Back at a desktop's width, editing wraps the long lines too.
+    if (await back.isVisible()) await back.click();
+    await browser.locator('.file-list').getByTitle('long.ts', { exact: true }).click();
+    await browser.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = browser.getByRole('textbox', { name: 'Contents of long.ts' });
+    await expect(editor).toBeVisible();
+    expect(await editor.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  });
 
   test('a text file is edited and saved in Files, and a save over a newer version offers to reload', async ({ page, relay }) => {
     writeFileSync(join(relay.workDir, 'queue.csv'), 'date,text\r\n2026-11-23,Hello\r\n');

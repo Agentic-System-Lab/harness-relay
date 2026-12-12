@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { FILE_LIMITS, type FilePreview } from '../../shared/types';
 import { codeLanguage, isMarkdown } from '../files';
 import { useT } from '../i18n';
 import { formatBytes } from '../util';
 import { CodeView } from './CodeView';
 import { Markdown } from './Markdown';
+import { useStackedTables } from './useStackedTables';
 import '../dialogs.css';
 
 /**
@@ -23,6 +24,8 @@ export function TextContent({
   download?: ReactNode;
 }) {
   const t = useT();
+  const doc = useRef<HTMLDivElement>(null);
+  useStackedTables(doc);
   if (preview.kind !== 'text')
     return (
       <div className="preview-empty preview-unshown">
@@ -35,7 +38,7 @@ export function TextContent({
     <>
       {preview.truncated && <p className="warn-line small">{t.files.truncatedText(formatBytes(FILE_LIMITS.maxPreviewBytes))}</p>}
       {isMarkdown(name) && !source ? (
-        <div className="preview-markdown">
+        <div className="preview-markdown" ref={doc}>
           <Markdown text={preview.text} />
         </div>
       ) : (

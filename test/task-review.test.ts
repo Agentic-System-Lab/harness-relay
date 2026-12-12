@@ -13,7 +13,7 @@ import { handBackOf, handBackReason, handedBack } from '../src/shared/handBack';
 import { AlertTracker, alertDetail } from '../src/shared/notify';
 import { alertPayload } from '../src/server/alerts';
 import { t, withLang } from '../src/server/i18n';
-import { TASK_LIMITS, type Conversation, type TaskReview } from '../src/shared/types';
+import { TASK_LIMITS, type ChatMessage, type Conversation, type TaskReview } from '../src/shared/types';
 
 const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
 const PLAN = {
@@ -157,7 +157,7 @@ describe('a project whose tasks the user reviews', () => {
       expect(textOf(store.get(rules.id)!.messages.at(-1)!)).toBe(t().taskReview.note(0, 1));
       expect(byTitle().get('Build the page')!.held).toBe(true);
       expect(userMessages(page.id)).toEqual([]);
-      expect(store.taskOpenings(g)).toEqual([{ convId: page.id, message: 'Build the page from the rules', suggested: true }]);
+      expect(store.taskOpenings(g)).toEqual([{ convId: page.id, message: 'Build the page from the rules', suggested: true, lang: 'en' }]);
 
       orchestrator.approveTask(rules.id);
       await vi.waitFor(() => expect(userMessages(page.id)).toHaveLength(1));
@@ -240,6 +240,65 @@ describe('a project whose tasks the user reviews', () => {
     expect(calls.some((c) => c.name === 'Alice' && c.prompt.includes('Add an index on email.'))).toBe(true);
   });
 
+  it('starts the tasks waiting for an approved task even when it is woken at once for a message sent it meanwhile', async () => {
+    const g = project_('manual');
+    const [schema, api] = twoTasks(g);
+    const docs = conversation({ mode: 'relay', permission: 'read-only' });
+    docs.title = 'Docs';
+    store.saveMeta(docs);
+    store.moveToGroup(docs.id, g);
+    let sent = false;
+    fake.reply = (name, prompt) => {
+      if (name !== 'Alice' || sent || !prompt.includes('write the docs')) return undefined;
+      sent = true;
+      return 'Docs done.\n\n<task-message to="Schema">Document the email column.</task-message>';
+    };
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    await orchestrator.send(schema.id, '@Alice design the schema');
+    await finish(schema.id);
+    await orchestrator.send(docs.id, '@Alice write the docs');
+    await finish(docs.id);
+    orchestrator.approveTask(docs.id);
+    expect(userMessages(schema.id)).toHaveLength(1);
+    // Schema approved: API starts with its first message, and Schema takes up Docs' message too.
+    orchestrator.approveTask(schema.id);
+    await vi.waitFor(() => expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['Build the endpoints']));
+    await vi.waitFor(() => expect(userMessages(schema.id)).toHaveLength(2));
+    await finish(api.id);
+    await finish(schema.id);
+  });
+
+  it('asks at startup for the review of a task whose run ended as Harness Relay stopped, before its waiting tasks start', async () => {
+    await withLang('en', async () => {
+      const g = project_('manual');
+      const [schema, api] = twoTasks(g);
+      const at = Date.now();
+      const reply: ChatMessage = {
+        id: 'r1',
+        author: { kind: 'agent', agentId: 'a' },
+        agentName: 'Alice',
+        createdAt: at + 1,
+        status: 'done',
+        parts: [{ type: 'text', text: 'Schema done.' }],
+      };
+      schema.messages.push(reply);
+      store.saveMessage(schema.id, reply, true);
+      // Where the turns stood, as a server that stopped left it (as the next start reads it): Alice had answered.
+      schema.resume = { mode: 'relay', active: ['a'], rest: [], participants: ['a', 'b'], round: 1, rounds: 1, resumes: 0, lang: 'en', at };
+      store.saveResume(schema.id, schema.resume);
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
+      await orchestrator.resumeInterrupted();
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(userMessages(api.id)).toEqual([]);
+      orchestrator.approveTask(schema.id);
+      await vi.waitFor(() => expect(userMessages(api.id)).toHaveLength(1));
+      await finish(api.id);
+    });
+  });
+
   it('asks for the review of a task whose team checks the user skipped, once its hand-back for them settles', async () => {
     await withLang('en', async () => {
       const g = project_('manual');
@@ -267,7 +326,7 @@ describe('a project whose tasks the user reviews', () => {
     await finish(schema.id);
     expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
     store.moveToGroup(schema.id, null);
-    orchestrator.leftProject([schema.id]);
+    orchestrator.leftProject(g, [schema.id]);
     expect(handedBack(store.get(schema.id)!.messages)).toBe(false);
   });
 
@@ -351,6 +410,8 @@ describe('a project that goes on by itself', () => {
     orchestrator.releaseOpenings(g);
     await new Promise((r) => setTimeout(r, 50));
     expect(userMessages(api.id)).toEqual([]);
+    // The board says which task it still waits for: Schema, handed back for its checks.
+    expect(orchestrator.taskBoard(g)!.threads.find((th) => th.id === api.id)).toMatchObject({ held: true, waitsFor: [schema.id] });
     orchestrator.skipChecks(schema.id, card.id);
     await vi.waitFor(() => expect(userMessages(api.id)).toHaveLength(1));
     await finish(api.id);
@@ -363,12 +424,61 @@ describe('a project that goes on by itself', () => {
     store.setTaskDepends(api.id, g, [schema.id]);
     store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
     await orchestrator.send(api.id, '@Alice start on the endpoints now');
-    expect(store.taskOpenings(g)).toEqual([]);
+    // It waits for nothing now, on the board; its first message is forgotten once anything releases the openings.
+    expect(orchestrator.taskBoard(g)!.threads.find((th) => th.id === api.id)).not.toHaveProperty('held');
     await finish(api.id);
     await orchestrator.send(schema.id, '@Alice design the schema');
     await finish(schema.id);
     await new Promise((r) => setTimeout(r, 50));
     expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['@Alice start on the endpoints now']);
+    expect(store.taskOpenings(g)).toEqual([]);
+  });
+
+  it('starts a waiting task with its first message when the user reads its waiting messages now', async () => {
+    const g = project_('auto');
+    const [schema, api] = twoTasks(g);
+    fake.gate = new Promise(() => undefined);
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    store.addTaskMessage(g, { from: from(schema), to: to(api), text: 'The users table has an email column.' });
+    await orchestrator.readTaskMessages(g, api.id);
+    expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['Build the endpoints']);
+    expect(store.taskOpenings(g)).toEqual([]);
+    await orchestrator.stop(api.id);
+  });
+
+  it('keeps out of a task that leaves for another project the review and the held marks of the one it left', async () => {
+    const g = project_('manual');
+    const [schema] = twoTasks(g);
+    schemaMessagesApi();
+    await orchestrator.send(schema.id, '@Alice design the schema');
+    await finish(schema.id);
+    expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
+    store.createGroup({ id: 'g2', name: 'Other' });
+    store.setTaskGroup('g2', true, 'Other goal', undefined, {});
+    store.moveToGroup(schema.id, 'g2');
+    orchestrator.leftProject(g, [schema.id]);
+    const conv = store.get(schema.id)!;
+    expect(handedBack(conv.messages)).toBe(false);
+    const card = agentMessages(conv)[0]!.parts.find((p) => p.type === 'task');
+    expect(card?.type === 'task' && card.actions[0]).not.toHaveProperty('held');
+  });
+
+  it('names on the board only the tasks a waiting task still waits for, not those finished', async () => {
+    const g = project_('auto');
+    const [schema, api] = twoTasks(g);
+    const docs = conversation({ mode: 'relay', permission: 'read-only' });
+    docs.title = 'Docs';
+    store.saveMeta(docs);
+    store.moveToGroup(docs.id, g);
+    await orchestrator.send(schema.id, '@Alice design the schema');
+    await finish(schema.id);
+    store.setTaskDepends(api.id, g, [schema.id, docs.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    const thread = orchestrator.taskBoard(g)!.threads.find((th) => th.id === api.id)!;
+    expect(thread).toMatchObject({ held: true, waitsFor: [docs.id] });
+    expect([...thread.dependsOn!].sort()).toEqual([schema.id, docs.id].sort());
+    expect(orchestrator.taskBoard(g)!.threads.find((th) => th.id === schema.id)).not.toHaveProperty('waitsFor');
   });
 
   it('sends at startup a first message whose tasks finished before Harness Relay stopped', async () => {

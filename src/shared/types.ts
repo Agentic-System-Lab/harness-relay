@@ -4379,7 +4379,7 @@ export interface TaskGroupInfo {
   permission?: PermissionLevel;
   /** How its tasks go on once one finishes (`TaskReview`): `manual`, else absent (`auto`, as a project made before the choice). */
   review?: 'manual';
-  /** How it was set to start (`ProjectStart`), as New project or Adjust project last chose it; absent: not said. */
+  /** How it was set to start (`ProjectStart`), as New project or Project settings last chose it; absent: not said. */
   start?: ProjectStart;
 }
 
@@ -4408,6 +4408,8 @@ export interface TaskThread {
    * on to finish (and, in a project whose tasks the user reviews, to be approved): it has not started yet.
    */
   held?: true;
+  /** While `held`: the tasks it depends on that are not finished yet (`Orchestrator.taskBoard()`), the project's order. */
+  waitsFor?: string[];
 }
 
 /** A task board card's column, in the board's order. */
@@ -4568,7 +4570,7 @@ export const PROJECT_STARTS = ['review', 'auto', 'manual'] as const;
 export type ProjectStart = (typeof PROJECT_STARTS)[number];
 
 /**
- * How a project's tasks go on once one finishes (New project, Adjust project): `manual`, the default, notifies the user
+ * How a project's tasks go on once one finishes (New project, Project settings): `manual`, the default, notifies the user
  * and hands the task back for their review (`HandBackReason` `task-review`); its messages to the other tasks are held
  * and the tasks that depend on it wait until the user approves it. `auto`: they go on at once, the tasks that depend on
  * it starting once it finishes. A project made before the choice is `auto`.

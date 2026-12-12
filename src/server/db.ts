@@ -891,6 +891,7 @@ const MIGRATIONS: string[] = [
     group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
     message         TEXT NOT NULL,
     suggested       INTEGER NOT NULL DEFAULT 0,
+    lang            TEXT,
     created_at      INTEGER NOT NULL
   );
   CREATE INDEX task_openings_group ON task_openings(group_id);`,

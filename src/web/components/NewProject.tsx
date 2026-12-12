@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { GROUP_LIMITS, TASK_LIMITS, levelSettings, type PermissionLevel, type ProjectStart, type TaskReview } from '../../shared/types';
 import type { DraftApp } from '../../shared/apps';
-import { ApiError, api, orCreateCwd } from '../api';
-import { navigate } from '../App';
+import { api, orCreateCwd } from '../api';
 import { autoTeam } from '../autoTeam';
 import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
 import { taskWithApps } from '../draftApps';
@@ -11,7 +10,7 @@ import { useI18n } from '../i18n';
 import { settingsHref } from '../route';
 import { siteDocUrl } from '../siteDocs';
 import { skillRequests, typedPicks, withoutPicks, type SkillPick } from '../skills';
-import { normalizeProjectStart, projectStartOptions } from '../taskGroups';
+import { forgetsMadeGroup, normalizeProjectStart, projectGroupStep, projectStartOptions } from '../taskGroups';
 import { useDraftApps } from '../useDraftApps';
 import { CreationPage } from './CreationPage';
 import { readUploads, type PendingFile } from './MessageFiles';
@@ -52,6 +51,7 @@ export function NewProject({
   draft,
   onDraft,
   onChanged,
+  onCreated,
 }: {
   appStatus: DraftAppStatus;
   draft: NewProjectDraft;
@@ -59,6 +59,8 @@ export function NewProject({
   onDraft: (change: (draft: NewProjectDraft) => NewProjectDraft) => void;
   /** The sidebar's groups changed (the project made, or its group made before its goal was refused). */
   onChanged: () => void;
+  /** Made: its page opens (`project`; with skills, its first chat), or, when the user left meanwhile, Settings offers it. */
+  onCreated: (id: string, project: boolean) => void;
 }) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
@@ -106,9 +108,9 @@ export function NewProject({
   const folder = chosen ? draft.root![0] : suggestion;
   const ready = Boolean(keptGoal && !overLimit && !appChoices.checkingSelection && named && folder);
 
-  const made = () => {
+  const made = (id: string, project: boolean) => {
     onDraft(() => emptyProjectDraft);
-    onChanged();
+    onCreated(id, project);
   };
   const make = async () => {
     if (busy || !ready || !folder) return;
@@ -120,10 +122,11 @@ export function NewProject({
       const project = await orCreateCwd(
         async (create) => {
           await appChoices.verify();
-          if (!id) {
+          const step = projectGroupStep(latest.current.made, named);
+          if (step === 'create' || !id) {
             id = (await api.createGroup(named)).id;
             update({ made: { id, name: named } });
-          } else if (latest.current.made?.name !== named) {
+          } else if (step === 'rename') {
             // Renamed before trying again: its group takes the new name.
             await api.renameGroup(id, named);
             update({ made: { id, name: named } });
@@ -138,8 +141,8 @@ export function NewProject({
       id = project.id;
     } catch (e) {
       setError(k.makeFailed((e as Error).message));
-      // Its group deleted meanwhile: the next try makes another.
-      if (e instanceof ApiError && e.status === 404) update({ made: undefined });
+      // Its group deleted meanwhile: the next try makes another (never for the folder the user chose not to create).
+      if (forgetsMadeGroup(e)) update({ made: undefined });
       setBusy(false);
       onChanged();
       return;
@@ -158,8 +161,7 @@ export function NewProject({
           ...(skills ? { skills } : {}),
         });
         rememberAutoConfirm(team.settings.autoConfirm);
-        made();
-        navigate({ page: 'chat', id: chat.id });
+        made(chat.id, false);
       } catch (e) {
         setError(k.startFailed((e as Error).message));
         setBusy(false);
@@ -170,8 +172,7 @@ export function NewProject({
     const start = normalizeProjectStart(draft.start, false);
     // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
     if (start !== 'manual') await api.planProject(id, start).catch(() => undefined);
-    made();
-    navigate({ page: 'task', id });
+    made(id, true);
   };
 
   return (

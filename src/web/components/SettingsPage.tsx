@@ -165,9 +165,13 @@ export function SettingsPage({
   const [langFailed, setLangFailed] = useState<Lang | null>(null);
   const [backendsTick, setBackendsTick] = useState(0);
   const returnText = settingsReturn?.page === 'new' ? t.newChat : t.newSchedule;
-  // New project's page has a draft to return to, and nothing made to open from here.
+  // New project's page has a draft to return to, or the project (or its first chat) it made meanwhile.
   const returnLabel = settingsReturn?.createdId
-    ? returnText.openCreated
+    ? settingsReturn.createdProject
+      ? t.taskGroup.openCreated
+      : settingsReturn.page === 'newProject'
+        ? t.newChat.openCreated
+        : returnText.openCreated
     : settingsReturn?.page === 'newProject'
       ? t.taskGroup.returnToDraft
       : returnText.returnToDraft;
@@ -177,7 +181,7 @@ export function SettingsPage({
       className="settings-return-draft"
       href={hashFor(
         settingsReturn.createdId
-          ? { page: 'chat', id: settingsReturn.createdId }
+          ? { page: settingsReturn.createdProject ? 'task' : 'chat', id: settingsReturn.createdId }
           : settingsReturn.page === 'new'
             ? { page: 'new', ...(settingsReturn.group ? { group: settingsReturn.group } : {}) }
             : { page: settingsReturn.page },

@@ -298,9 +298,19 @@ describe('tables', () => {
       ['| 模式 | 排程 | OK |', '| --- | --- | :-: |', '| Roundtable | 依隊伍順序一個接一個發言，後面的人看得到前面的發言 | ✓ |'].join('\n'),
     );
     expect(out).toContain('<th class="one-line">模式</th>');
-    expect(out).toContain('<td class="one-line">Roundtable</td>');
-    expect(out).toContain('<td class="wrap">依隊伍順序');
+    expect(out).toContain('<td data-label="模式" class="one-line">Roundtable</td>');
+    expect(out).toContain('<td data-label="排程" class="wrap">依隊伍順序');
     expect(out).toContain('<th style="text-align:center" class="one-line">OK</th>');
+  });
+
+  it("name each body cell by its column's header, for the file browser's rows one under another", () => {
+    const out = html(['| **Name** | | Note |', '| --- | --- | --- |', '| a | b | c |', '| d | e |'].join('\n'));
+    // Its header's text (without its markup), none where the header is empty; the header cells themselves unnamed.
+    expect(out).toContain(
+      '<td data-label="Name" class="one-line">a</td><td class="one-line">b</td><td data-label="Note" class="one-line">c</td>',
+    );
+    expect(out).toContain('<td data-label="Name" class="one-line">d</td><td class="one-line">e</td>');
+    expect(out).not.toMatch(/<th[^>]*data-label/);
   });
 });
 

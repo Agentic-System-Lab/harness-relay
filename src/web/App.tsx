@@ -401,10 +401,10 @@ function RelayApp() {
     refreshConversations();
   };
 
-  const showCreated = (page: SettingsReturn['page'], id: string) => {
+  const showCreated = (page: SettingsReturn['page'], id: string, project = false) => {
     refreshConversations();
-    if (parseHash().page === page) navigate({ page: 'chat', id });
-    else setSettingsReturn((from) => (from?.page === page ? { page, createdId: id } : from));
+    if (parseHash().page === page) navigate(project ? { page: 'task', id } : { page: 'chat', id });
+    else setSettingsReturn((from) => (from?.page === page ? { page, createdId: id, ...(project ? { createdProject: true } : {}) } : from));
   };
 
   // Each CLI's status as the server checked it last (`newerStatuses`): an answer that comes in after a
@@ -847,7 +847,13 @@ function RelayApp() {
             />
           )}
           {route.page === 'newProject' && (
-            <NewProject appStatus={appStatus} draft={projectDraft} onDraft={setProjectDraft} onChanged={refreshConversations} />
+            <NewProject
+              appStatus={appStatus}
+              draft={projectDraft}
+              onDraft={setProjectDraft}
+              onChanged={refreshConversations}
+              onCreated={(id, project) => showCreated('newProject', id, project)}
+            />
           )}
           {route.page === 'schedule' && (
             <NewSchedule

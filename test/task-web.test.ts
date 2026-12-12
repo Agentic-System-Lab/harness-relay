@@ -19,7 +19,9 @@ import { hashFor, routeFromHash } from '../src/web/route';
 import { statusLabel } from '../src/web/util';
 import {
   awaitsReview,
+  forgetsMadeGroup,
   heldBy,
+  projectGroupStep,
   boardCardsHeight,
   boardColumns,
   boardProgress,
@@ -363,6 +365,16 @@ describe('a project’s task review', () => {
     expect(heldBy({ dependsOn: ['c1'] }, tasks)).toBeUndefined();
     expect(heldBy({ held: true, dependsOn: ['c1', 'c2', 'gone'] }, tasks)).toEqual({ review: true, titles: ['Data'] });
     expect(heldBy({ held: true, dependsOn: ['c1', 'c3'] }, tasks)).toEqual({ review: false, titles: ['Rules', 'Copy'] });
+    // A failed New project try: what it does with the group made before, and when it forgets it.
+    expect(projectGroupStep(undefined, 'Launch')).toBe('create');
+    expect(projectGroupStep({ id: 'g', name: 'Launch' }, 'Launch')).toBe('keep');
+    expect(projectGroupStep({ id: 'g', name: 'Launch' }, 'Launch v2')).toBe('rename');
+    expect(forgetsMadeGroup({ status: 404 })).toBe(true);
+    expect(forgetsMadeGroup({ status: 404, code: 'cwd-missing' })).toBe(false);
+    expect(forgetsMadeGroup({ status: 400 })).toBe(false);
+    expect(forgetsMadeGroup(new Error('offline'))).toBe(false);
+    // Those finished already are not named, when the server says which are not (`waitsFor`).
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'], waitsFor: ['c3'] }, tasks)).toEqual({ review: false, titles: ['Copy'] });
     expect(en.taskGroup.held(['Rules'])).toBe('Starts once “Rules” is done');
     expect(en.taskGroup.held(['Rules', 'Copy', 'Data'])).toBe('Starts once “Rules”, “Copy” and “Data” are done');
     expect(en.taskGroup.heldReview(['Data'])).toBe('Starts once you approve “Data”');

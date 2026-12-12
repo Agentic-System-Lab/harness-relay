@@ -1318,6 +1318,11 @@ a.task-badge span {
   width: min(680px, 100%);
 }
 
+/* A failure to save wraps above the buttons on a phone, as an automation's drawer does. */
+.project-settings-drawer .drawer-foot {
+  flex-wrap: wrap;
+}
+
 .task-start-label {
   font-weight: 500;
 }

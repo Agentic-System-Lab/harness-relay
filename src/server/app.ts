@@ -1901,7 +1901,7 @@ export function createApp({
       store.deleteGroup(id);
     });
     // The chats it kept: a review they waited for is settled.
-    orchestrator.leftProject(threads);
+    orchestrator.leftProject(id, threads);
     return c.json({ ok: true });
   });
 
@@ -1987,14 +1987,14 @@ export function createApp({
     if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, permission, review, start, attachments }))
       throw new HttpError(404, t().groupNotFound);
     // A plain group again: a review its chats waited for is settled.
-    if (!b.task) orchestrator.leftProject(threads);
+    if (!b.task) orchestrator.leftProject(group.id, threads);
     if (b.task && goal !== undefined) orchestrator.adjustments.changedGoal(group.id);
     // Its tasks no longer wait for the user's review: what waited goes on.
     if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
     return c.json(store.getGroup(group.id));
   });
 
-  app.get('/api/groups/:id/task', (c) => c.json(store.taskBoard(getTaskGroup(c.req.param('id')).id)));
+  app.get('/api/groups/:id/task', (c) => c.json(orchestrator.taskBoard(getTaskGroup(c.req.param('id')).id)));
 
   // Only the signed-in browser can download an original from the project it belongs to.
   app.get('/api/groups/:id/task/attachments/:attachmentId', (c) => {
@@ -2041,7 +2041,7 @@ export function createApp({
     if (b.mode !== 'review' && b.mode !== 'auto') throw new HttpError(400, t().invalidField('mode'));
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
     orchestrator.planProject(group.id, b.mode, request);
-    return c.json(store.taskBoard(group.id));
+    return c.json(orchestrator.taskBoard(group.id));
   });
 
   // Starts the plan's chats the user kept (including edits); the receipt also handles a lost response.
@@ -2100,7 +2100,7 @@ export function createApp({
       dependsOn: dependsOn as string[],
       renameMentions: b.renameMentions === true,
     });
-    return c.json(store.taskBoard(group.id));
+    return c.json(orchestrator.taskBoard(group.id));
   });
 
   // Sets the plan aside: stopped while it is being made.
@@ -2116,7 +2116,7 @@ export function createApp({
     if (b.initial !== undefined && typeof b.initial !== 'boolean') throw new HttpError(400, t().invalidField('initial'));
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
     orchestrator.adjustments.request(group.id, request, b.version, b.initial === true);
-    return c.json(store.taskBoard(group.id));
+    return c.json(orchestrator.taskBoard(group.id));
   });
 
   app.post('/api/groups/:id/task/adjustments/apply', async (c) => {
@@ -2687,7 +2687,7 @@ export function createApp({
     await orchestrator.moveFamilyToProject(conv.id, groupId, root);
     if (left && left !== groupId) {
       // A review the chats that left waited for is settled; the tasks that waited for them start, if nothing else holds them.
-      orchestrator.leftProject(before);
+      orchestrator.leftProject(left, before);
       orchestrator.releaseOpenings(left);
     }
     return c.json({ ok: true });

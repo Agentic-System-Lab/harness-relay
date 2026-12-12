@@ -106,16 +106,16 @@ export function awaitsReview(conv: Pick<ConversationSummary, 'handedBack' | 'han
 }
 
 /**
- * What a task that waits to start (`TaskThread.held`) waits for, as its row says it: the tasks it depends on that wait
- * for the user's review (`review`), when any do, else those not finished yet; their titles, in the project's order.
- * Undefined when it does not wait.
+ * What a task that waits to start (`TaskThread.held`) waits for, as its row says it: of the tasks it depends on that
+ * are not finished yet (`waitsFor`, else every one it depends on), those that wait for the user's review (`review`),
+ * when any do, else all of them; their titles, in the project's order. Undefined when it does not wait.
  */
 export function heldBy(
-  thread: Pick<TaskThread, 'held' | 'dependsOn'> | undefined,
+  thread: Pick<TaskThread, 'held' | 'dependsOn' | 'waitsFor'> | undefined,
   tasks: readonly Pick<ConversationSummary, 'id' | 'title' | 'handedBack' | 'handBackReason' | 'running'>[],
 ): { review: boolean; titles: string[] } | undefined {
   if (!thread?.held) return undefined;
-  const deps = (thread.dependsOn ?? []).flatMap((id) => tasks.find((task) => task.id === id) ?? []);
+  const deps = (thread.waitsFor ?? thread.dependsOn ?? []).flatMap((id) => tasks.find((task) => task.id === id) ?? []);
   const reviewing = deps.filter(awaitsReview);
   if (reviewing.length) return { review: true, titles: reviewing.map((task) => task.title) };
   return { review: false, titles: deps.map((task) => task.title) };
@@ -345,4 +345,23 @@ export function taskAutomationState(item: TaskAutomation, t: Messages, lang: str
     return t.schedule.finished;
   }
   return t.schedule.paused;
+}
+
+/**
+ * What New project does first with the group an earlier try made (`NewProjectDraft.made`): makes one when none was
+ * made, renames the one made to the name now typed when it changed since, else keeps it as it is.
+ */
+export function projectGroupStep(made: { id: string; name: string } | undefined, name: string): 'create' | 'rename' | 'keep' {
+  if (!made) return 'create';
+  return made.name === name ? 'keep' : 'rename';
+}
+
+/**
+ * Whether a failed New project try forgets the group it made, so that the next makes another: only when that group
+ * is gone (404 with no code, deleted meanwhile); never when the folder it asked to create was not created
+ * (`cwd-missing`, the user said no), which the next try asks about again with the same group.
+ */
+export function forgetsMadeGroup(err: unknown): boolean {
+  const e = err as { status?: unknown; code?: unknown } | null;
+  return e?.status === 404 && e.code === undefined;
 }

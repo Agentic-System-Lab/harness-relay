@@ -27,6 +27,8 @@ const isProjectSection = (s: string): s is ProjectSection => s !== 'overview' &&
 export interface SettingsReturn {
   page: 'new' | 'schedule' | 'newProject';
   createdId?: string;
+  /** What was made is a project, opened at its page (New project without skills); else a chat. */
+  createdProject?: boolean;
   /** The project New chat was started in (its board's New task). */
   group?: string;
 }

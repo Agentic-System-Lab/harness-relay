@@ -1159,6 +1159,46 @@ describe('task groups API', () => {
     opened.mockRestore();
   });
 
+  it('settles the review a chat waited for once it leaves the project: moved out, the project made plain, or deleted', async () => {
+    const reviewing = (c: Conversation) => {
+      const note: ChatMessage = {
+        id: `note-${c.id}`,
+        author: { kind: 'system' },
+        parts: [{ type: 'text', text: 'Done, waits for your review.', handBack: 'task-review' }],
+        createdAt: 2,
+        status: 'done',
+      };
+      c.messages.push(note);
+      store.saveMessage(c.id, note, true);
+    };
+    const waits = (id: string) =>
+      store
+        .get(id)!
+        .messages.at(-1)!
+        .parts.some((p) => p.type === 'text' && p.handBack);
+    const project = async (name: string) => {
+      const group = await taskGroup(name);
+      await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, review: 'manual' }));
+      return group;
+    };
+    const moved = conv('leave-move', 'Moved');
+    const plain = conv('leave-plain', 'Plain');
+    const gone = conv('leave-gone', 'Gone');
+    const [first, second, third] = [await project('First'), await project('Second'), await project('Third')];
+    store.moveToGroup(moved.id, first.id);
+    store.moveToGroup(plain.id, second.id);
+    store.moveToGroup(gone.id, third.id);
+    for (const c of [moved, plain, gone]) reviewing(c);
+    // Into another project: not that project's review to wait for.
+    await json(await send('PUT', `/api/conversations/${moved.id}/group`, { groupId: second.id, confirmTask: true }));
+    expect(waits(moved.id)).toBe(false);
+    expect(waits(plain.id)).toBe(true);
+    await json(await send('PUT', `/api/groups/${second.id}/task`, { task: false }));
+    expect(waits(plain.id)).toBe(false);
+    await json(await send('DELETE', `/api/groups/${third.id}`));
+    expect(waits(gone.id)).toBe(false);
+  });
+
   it('validates and forwards initial flag on project adjustment reviews', async () => {
     const draft = vi.spyOn(orchestrator.drafts, 'adjustments').mockResolvedValue([]);
     const group = await taskGroup();

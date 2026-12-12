@@ -761,6 +761,7 @@ export const en: Messages = {
     create: 'Create project',
     nameLabel: 'Project name',
     returnToDraft: 'Return to new project draft',
+    openCreated: 'Open created project',
     makeTitle: (name) => `Make "${name}" a project`,
     makeIntro:
       'A project splits a complex task into several subtasks (chats). Each chat is one thread of the project, with its own team and context; they share one goal and one board, and can send each other messages.',

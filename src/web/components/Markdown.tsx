@@ -168,14 +168,36 @@ export function remarkRelay({
 
 const rehypePlugins: Options['rehypePlugins'] = [
   [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid', 'math', 'relay-ui', 'relay-html'] }],
+  rehypeCellLabels,
 ];
+
+/**
+ * Each body cell of a table named by its column's header (`data-label`): where a table is too wide for the file
+ * browser, its rows go one under another, each cell under its column's name (`useStackedTables()`).
+ */
+export function rehypeCellLabels() {
+  return (tree: HtmlNode) => labelCells(tree);
+}
+
+function labelCells(node: HtmlNode): void {
+  if (node.tagName !== 'table') return node.children?.forEach(labelCells);
+  const rows = (section: string) =>
+    (node.children ?? []).filter((c) => c.tagName === section).flatMap((c) => (c.children ?? []).filter((r) => r.tagName === 'tr'));
+  const cells = (row: HtmlNode) => (row.children ?? []).filter((c) => c.tagName === 'th' || c.tagName === 'td');
+  const head = rows('thead')[0];
+  const names = head ? cells(head).map((c) => textOf(c).trim()) : [];
+  for (const row of rows('tbody'))
+    cells(row).forEach((cell, i) => {
+      if (names[i]) cell.properties = { ...cell.properties, dataLabel: names[i] };
+    });
+}
 
 /** The few fields of an HTML syntax tree (hast) node used here. */
 interface HtmlNode {
   type: string;
   tagName?: string;
   value?: string;
-  properties?: { className?: unknown; dataMedia?: unknown; dataFile?: unknown; dataAttachment?: unknown };
+  properties?: { className?: unknown; dataMedia?: unknown; dataFile?: unknown; dataAttachment?: unknown; dataLabel?: unknown };
   children?: HtmlNode[];
 }
 

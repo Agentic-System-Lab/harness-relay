@@ -25,7 +25,7 @@ import {
   type PickedFile,
   type UploadRefusal,
 } from '../fileEdit';
-import { isMarkdown, joinPath } from '../files';
+import { joinPath } from '../files';
 import { useT } from '../i18n';
 import type { Messages } from '../locales/zh-TW';
 import { toBase64 } from '../util';
@@ -160,8 +160,8 @@ export function FileEditor({
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        // Prose wraps; code and tables (a CSV's rows) keep a line to a line.
-        wrap={isMarkdown(name) || /\.txt$/i.test(name) ? 'soft' : 'off'}
+        // Every file's long lines wrap, code too: nothing in Files scrolls sideways (design language 11.3).
+        wrap="soft"
       />
       {asking && (
         <DiscardConfirm

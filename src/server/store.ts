@@ -3356,13 +3356,13 @@ export class Store {
    * The first message of a lead-planned chat that waits for the tasks it depends on (`TaskThread.held`), kept until it
    * is sent (`dropTaskOpening()`).
    */
-  holdTaskOpening(groupId: string, convId: string, message: string, suggested: boolean, now = Date.now()): void {
+  holdTaskOpening(groupId: string, convId: string, message: string, suggested: boolean, lang?: Lang, now = Date.now()): void {
     this.db
       .prepare(
-        `INSERT INTO task_openings (conversation_id, group_id, message, suggested, created_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(conversation_id) DO UPDATE SET message = excluded.message, suggested = excluded.suggested`,
+        `INSERT INTO task_openings (conversation_id, group_id, message, suggested, lang, created_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(conversation_id) DO UPDATE SET message = excluded.message, suggested = excluded.suggested, lang = excluded.lang`,
       )
-      .run(convId, groupId, message, suggested ? 1 : 0, now);
+      .run(convId, groupId, message, suggested ? 1 : 0, nul(lang), now);
   }
 
   /** The projects with a chat whose first message waits (`holdTaskOpening()`). */
@@ -3370,14 +3370,24 @@ export class Store {
     return (this.db.prepare('SELECT DISTINCT group_id FROM task_openings').all() as { group_id: string }[]).map((r) => r.group_id);
   }
 
-  /** The first messages a project's chats wait with, the oldest first (`holdTaskOpening()`). */
-  taskOpenings(groupId: string): { convId: string; message: string; suggested: boolean }[] {
+  /**
+   * The first messages a project's chats wait with, the oldest first (`holdTaskOpening()`), each with the language it
+   * was planned in (`lang`, when known), which its sending speaks whatever started it.
+   */
+  taskOpenings(groupId: string): { convId: string; message: string; suggested: boolean; lang?: Lang }[] {
     const rows = this.db
-      .prepare('SELECT conversation_id, message, suggested FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id')
-      .all(groupId) as { conversation_id: string; message: string; suggested: number }[];
+      .prepare(
+        'SELECT conversation_id, message, suggested, lang FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id',
+      )
+      .all(groupId) as { conversation_id: string; message: string; suggested: number; lang: string | null }[];
     return rows
       .filter((r) => !this.deleted.has(r.conversation_id))
-      .map((r) => ({ convId: r.conversation_id, message: r.message, suggested: r.suggested === 1 }));
+      .map((r) => ({
+        convId: r.conversation_id,
+        message: r.message,
+        suggested: r.suggested === 1,
+        ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
+      }));
   }
 
   /** The first message a chat waited with is sent (or the chat is gone): it waits no more. Whether it waited. */
