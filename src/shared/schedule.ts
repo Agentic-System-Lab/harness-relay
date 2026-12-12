@@ -220,26 +220,46 @@ export function filePattern(v: string): string | undefined {
   return pattern;
 }
 
-/** What an event an automation is sent came from: a webhook's call, or one of its triggers (`triggerKey()`). */
-export type EventFrom = { kind: 'webhook' } | { kind: 'event_trigger'; trigger: string };
+/**
+ * What an event an automation is sent came from: a webhook's call, or one of its triggers (`triggerKey()`), and the
+ * automation it came for (`ConversationSchedule.id`). Recorded with its signal (`eventFromPayload()`) and read back at
+ * each try (`signalEventFrom()`).
+ */
+export type EventFrom = { kind: 'webhook'; automation: string } | { kind: 'event_trigger'; trigger: string; automation: string };
+
+/** What a signal keeps of where its event came from (`EventFrom`), beside the event in its payload. */
+export function eventFromPayload(from: EventFrom): { automation: string; trigger?: string } {
+  return from.kind === 'webhook' ? { automation: from.automation } : { automation: from.automation, trigger: from.trigger };
+}
+
+/** Where a signal's event came from, as `eventFromPayload()` kept it; undefined when its payload does not say. */
+export function signalEventFrom(kind: string, payload: Readonly<Record<string, unknown>>): EventFrom | undefined {
+  const automation = payload.automation;
+  if (typeof automation !== 'string' || !automation) return undefined;
+  if (kind === 'webhook') return { kind, automation };
+  if (kind === 'event_trigger' && typeof payload.trigger === 'string') return { kind, trigger: payload.trigger, automation };
+  return undefined;
+}
 
 /** Why an automation, as it is now, does not take an event: see `eventRefusal()`. */
-export type EventRefusal = 'gone' | 'commandOnly' | 'noHook' | 'goalReached' | 'triggerGone' | 'off';
+export type EventRefusal = 'gone' | 'remade' | 'commandOnly' | 'noHook' | 'goalReached' | 'triggerGone' | 'off';
 
 /**
  * Why an automation, as it is now, does not take an event one of its triggers found or a webhook's call, or undefined
  * when it does: one test, at the call (`POST /api/hooks/:id`), at the send (`sendScheduled()`) and before each retry of
  * the event's signal (`retrySignal()`), so that what an automation was sent is acted on only while it would still be
- * sent. One that only runs its fixed command takes none (its body would reach no one, and a program could run a
- * command that posts at any time); a webhook's call needs the webhook, and a goal reached and turned off refuses it;
- * an event needs the trigger that found it. A retry, which nobody asked for at that time, also needs the automation on.
+ * sent. It goes only to the automation it came for: never to one made again in its chat after that one was deleted.
+ * One that only runs its fixed command takes none (its body would reach no one, and a program could run a command that
+ * posts at any time); a webhook's call needs the webhook, and a goal reached and turned off refuses it; an event needs
+ * the trigger that found it. A retry, which nobody asked for at that time, also needs the automation on.
  */
 export function eventRefusal(
-  s: Pick<ConversationSchedule, 'enabled' | 'commandOnly' | 'hook' | 'goal' | 'tracking' | 'repeat'> | undefined,
+  s: Pick<ConversationSchedule, 'id' | 'enabled' | 'commandOnly' | 'hook' | 'goal' | 'tracking' | 'repeat'> | undefined,
   from: EventFrom,
   opts: { retry: boolean },
 ): EventRefusal | undefined {
   if (!s) return 'gone';
+  if (s.id !== from.automation) return 'remade';
   if (s.commandOnly) return 'commandOnly';
   if (opts.retry && !s.enabled) return 'off';
   if (from.kind === 'webhook') {

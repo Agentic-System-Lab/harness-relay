@@ -21,7 +21,7 @@ import { runProcess } from '../src/server/process';
 import { ProviderService } from '../src/server/providers';
 import { Scheduler } from '../src/server/scheduler';
 import { checksHold } from '../src/shared/checks';
-import { triggerKey } from '../src/shared/schedule';
+import { eventFromPayload, triggerKey, type EventFrom } from '../src/shared/schedule';
 import { DURABLE_LIMITS, cutOffKind, designOf } from '../src/shared/durable';
 import {
   DEFAULT_LIMITS,
@@ -117,6 +117,17 @@ const automation = (over: Partial<ConversationSchedule> = {}): ConversationSched
   hook: { createdAt: 0 },
   ...over,
 });
+
+/**
+ * Where an event of the chat's automation (saved, so it has its id) came from, as its intake records it: a webhook's call,
+ * or what its first trigger found.
+ */
+const fromOf = (conv: Conversation, kind: EventFrom['kind'] = 'webhook'): EventFrom => {
+  const s = conv.schedule!;
+  if (kind === 'webhook') return { kind, automation: s.id! };
+  if (s.repeat.kind !== 'event') throw new Error('no trigger');
+  return { kind, trigger: triggerKey(s.repeat.triggers[0]!), automation: s.id! };
+};
 
 describe('the run records (DurableRunStore)', () => {
   it('keeps one unsettled run a conversation: a new one ends the others, and their timers with them', () => {
@@ -1070,15 +1081,16 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     const conv = solo();
     conv.schedule = automation({ updatedAt: now });
     store.saveSchedule(conv);
+    const from = fromOf(conv, 'event_trigger');
     const { signal } = store.durable.recordSignal({
       conversationId: conv.id,
       kind: 'event_trigger',
-      payload: { event: 'x' },
+      payload: { event: 'x', ...eventFromPayload(from) },
       maxAttempts: 3,
     });
     let release!: () => void;
     fake.gate = new Promise((r) => (release = r));
-    await withLang('en', () => o.sendScheduled(conv.id, now, { event: 'x', signalId: signal.id }));
+    await withLang('en', () => o.sendScheduled(conv.id, now, { event: 'x', from, signalId: signal.id }));
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     o.stopAll();
     release();
@@ -1394,62 +1406,76 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(store.durable.liveTimers(conv.id)).toEqual([]);
   });
 
-  it("waits behind the messages a Stop left, which are the user's to send first, and takes none of them", async () => {
-    let now = 1_700_000_000_000;
-    const resetsAt = now + HOUR;
-    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
-    const o = usageLimited(resetsAt, () => now);
-    const conv = duo();
-    fake.fail = outOfUsage();
-    await withLang('en', () => o.send(conv.id, 'long task'));
-    await finish(conv.id);
-    fake.fail = undefined;
-    // The user asks Bob something, writes to the whole team meanwhile, then presses Stop: that message keeps waiting.
-    let release!: () => void;
-    fake.gate = new Promise((r) => (release = r));
-    await withLang('en', () => o.send(conv.id, '@Bob quick question'));
-    await vi.waitFor(() => expect(calls.some((c) => c.name === 'Bob' && c.prompt.includes('quick question'))).toBe(true));
-    await withLang('en', () => o.send(conv.id, 'please summarize for the whole team'));
-    o.stop(conv.id);
-    release();
-    fake.gate = Promise.resolve();
-    await finish(conv.id);
-    expect(conv.queue?.map(textOf)).toEqual(['please summarize for the whole team']);
-    calls.length = 0;
-    // The reset comes: Alice's turn waits behind it, never taking it for her alone.
-    now = wake(resetsAt);
-    await new Scheduler(store, o, () => now).durableTimersTick(now);
-    await finish(conv.id);
-    expect(calls).toEqual([]);
-    expect(conv.queue?.map(textOf)).toEqual(['please summarize for the whole team']);
-    expect(store.durable.liveTimers(conv.id)).toEqual([
-      expect.objectContaining({ kind: 'usage_reset', payload: expect.objectContaining({ tries: 1 }) }),
-    ]);
-    // Still waiting behind them at its last look: given up, the note saying they are the user's to send (no run is under
-    // way to send them).
-    const last = store.durable.liveTimers(conv.id)[0]!;
-    store.durable.scheduleTimer({
-      kind: 'usage_reset',
-      conversationId: conv.id,
-      dedupeKey: last.dedupeKey!,
-      wakeAt: last.wakeAt,
-      payload: { ...last.payload, tries: DURABLE_LIMITS.queueRetries },
-    });
-    now = last.wakeAt;
-    await withLang('en', () => new Scheduler(store, o, () => now).durableTimersTick(now));
-    expect(calls).toEqual([]);
-    expect(notes(conv).at(-1)).toBe(
-      "The plan's usage limit has reset, but messages kept waiting above the message box for you to send, so @Alice did not take its turn again by itself. Send them, or ask it directly.",
-    );
-    // The user lets the team go on: the message goes to the whole team.
-    await withLang('en', () => o.send(conv.id, ''));
-    await finish(conv.id);
-    expect(calls.map((c) => c.name)).toEqual(['Alice', 'Bob']);
-    expect(calls.every((c) => c.prompt.includes('please summarize for the whole team'))).toBe(true);
-    expect(store.durable.liveTimers(conv.id)).toEqual([]);
+  it('waits behind the messages left to the user, by their Stop or a start that failed, and takes none of them', async () => {
+    for (const left of ['stop', 'failedStart'] as const) {
+      calls.length = 0;
+      let now = 1_700_000_000_000;
+      const resetsAt = now + HOUR;
+      settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+      const o = usageLimited(resetsAt, () => now);
+      const conv = duo();
+      fake.fail = outOfUsage();
+      await withLang('en', () => o.send(conv.id, 'long task'));
+      await finish(conv.id);
+      fake.fail = undefined;
+      // The user asks Bob something and writes to the whole team meanwhile; then presses Stop, or the run that would take
+      // that message cannot start: it keeps waiting.
+      let release!: () => void;
+      fake.gate = new Promise((r) => (release = r));
+      await withLang('en', () => o.send(conv.id, '@Bob quick question'));
+      await vi.waitFor(() => expect(calls.some((c) => c.name === 'Bob' && c.prompt.includes('quick question'))).toBe(true));
+      await withLang('en', () => o.send(conv.id, 'please summarize for the whole team'));
+      if (left === 'stop') o.stop(conv.id);
+      else vi.spyOn(o, 'prepareWorkspace').mockRejectedValueOnce(new Error('the disk is full'));
+      release();
+      fake.gate = Promise.resolve();
+      await finish(conv.id);
+      await vi.waitFor(() => expect(o.isRunning(conv.id)).toBe(false));
+      const label = JSON.stringify({ left });
+      expect(conv.queue?.map(textOf), label).toEqual(['please summarize for the whole team']);
+      expect(Boolean(store.get(conv.id)!.heldByStop), label).toBe(left === 'stop');
+      calls.length = 0;
+      // The reset comes: Alice's turn waits behind it, never taking it for her alone.
+      now = wake(resetsAt);
+      await new Scheduler(store, o, () => now).durableTimersTick(now);
+      await finish(conv.id);
+      expect(calls, label).toEqual([]);
+      expect(conv.queue?.map(textOf), label).toEqual(['please summarize for the whole team']);
+      expect(store.durable.liveTimers(conv.id), label).toEqual([
+        expect.objectContaining({ kind: 'usage_reset', payload: expect.objectContaining({ tries: 1 }) }),
+      ]);
+      // Still waiting behind them at its last look: given up, the note saying why (the user stopped the team; or the
+      // messages are theirs to send, no run being under way to send them).
+      const last = store.durable.liveTimers(conv.id)[0]!;
+      store.durable.scheduleTimer({
+        kind: 'usage_reset',
+        conversationId: conv.id,
+        dedupeKey: last.dedupeKey!,
+        wakeAt: last.wakeAt,
+        payload: { ...last.payload, tries: DURABLE_LIMITS.queueRetries },
+      });
+      now = last.wakeAt;
+      await withLang('en', () => new Scheduler(store, o, () => now).durableTimersTick(now));
+      expect(calls, label).toEqual([]);
+      expect(notes(conv).at(-1), label).toBe(
+        left === 'stop'
+          ? "The plan's usage limit has reset, but you stopped the team, so @Alice did not take its turn again by itself. Ask it directly if you still need its answer."
+          : "The plan's usage limit has reset, but messages kept waiting above the message box for you to send, so @Alice did not take its turn again by itself. Send them, or ask it directly.",
+      );
+      // The user lets the team go on: the message goes to the whole team, and the Stop holds the chat no more.
+      await withLang('en', () => o.send(conv.id, ''));
+      await finish(conv.id);
+      expect(
+        calls.map((c) => c.name),
+        label,
+      ).toEqual(['Alice', 'Bob']);
+      expect(calls.every((c) => c.prompt.includes('please summarize for the whole team'))).toBe(true);
+      expect(store.durable.liveTimers(conv.id), label).toEqual([]);
+      expect(store.get(conv.id)!.heldByStop, label).toBeUndefined();
+    }
   });
 
-  it('takes a turn put off until a usage limit reset as soon as a request that held the chat lets go, unless it was stopped', async () => {
+  it("takes a turn put off until a usage limit reset as soon as a request that held the chat lets go, unless the user's Stop holds it", async () => {
     for (const stopped of [false, true]) {
       let now = 1_700_000_000_000;
       const resetsAt = now + HOUR;
@@ -1460,21 +1486,30 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
       await withLang('en', () => o.send(conv.id, 'long task'));
       await finish(conv.id);
       fake.fail = undefined;
+      if (stopped) {
+        // The user stops a run of theirs as it is set up: no turn of it ran, and the chat is held for them.
+        const open = holdNextSetUp(o);
+        const sending = withLang('en', () => o.send(conv.id, 'something else'));
+        await vi.waitFor(() => expect(o.isRunning(conv.id)).toBe(true));
+        o.stop(conv.id);
+        open();
+        await sending;
+        await finish(conv.id);
+        expect(store.get(conv.id)!.heldByStop).toBe(true);
+      }
       // A request holds the chat when the reset comes (a settings change, an apply, a team checks' command): the turn waits.
       let release!: () => void;
       const held = new Promise<void>((r) => (release = r));
-      const abort = new AbortController();
-      const request = o.exclusive(conv.id, 'busy', () => held, { abort: abort.signal });
+      const request = o.exclusive(conv.id, 'busy', () => held);
       calls.length = 0;
       now = wake(resetsAt);
       await new Scheduler(store, o, () => now).durableTimersTick(now);
       expect(calls).toEqual([]);
       expect(store.durable.liveTimers(conv.id)[0]).toMatchObject({ kind: 'usage_reset', payload: expect.objectContaining({ tries: 1 }) });
-      if (stopped) abort.abort();
       release();
       await request;
       await finish(conv.id);
-      // Let go: taken at once, not at the timer's next look; stopped, it waits for that look.
+      // Let go: taken at once, not at the timer's next look; held by the Stop, it waits for that look.
       expect(calls.map((c) => c.name)).toEqual(stopped ? [] : ['Alice']);
       expect(store.durable.liveTimers(conv.id).map((t) => t.kind)).toEqual(stopped ? ['usage_reset'] : []);
     }
@@ -1520,7 +1555,7 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
       expect(looked).toMatchObject({ kind: 'usage_reset', payload: expect.objectContaining({ tries: 1 }) });
       // Something else that held the chat lets go meanwhile (a command's hold, say): still held for the user, the turn is
       // neither taken nor looked at there, its timer's own looks alone counting towards giving up.
-      expect((o as unknown as { startNext(c: Conversation): boolean }).startNext(conv)).toBe(false);
+      await o.exclusive(conv.id, 'busy', async () => undefined);
       expect(calls).toEqual([]);
       expect(store.durable.liveTimers(conv.id)).toEqual([
         expect.objectContaining({ id: looked.id, status: 'pending', wakeAt: looked.wakeAt, payload: looked.payload }),
@@ -2356,7 +2391,12 @@ describe("an automation's event, or a webhook's call, whose run failed", () => {
     const conv = solo();
     conv.schedule = automation({ updatedAt: now });
     store.saveSchedule(conv);
-    const { signal } = store.durable.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'x' }, maxAttempts: 3 });
+    const { signal } = store.durable.recordSignal({
+      conversationId: conv.id,
+      kind: 'webhook',
+      payload: { event: 'x', ...eventFromPayload(fromOf(conv)) },
+      maxAttempts: 3,
+    });
     const { timer } = store.durable.failSignal(signal.id, { reason: 'not started', retryFirstMs: RETRY_MS, ts: now });
     vi.spyOn(o, 'sendScheduled').mockRejectedValueOnce(new Error('the disk is full'));
     await new Scheduler(store, o, () => timer!.wakeAt).durableTimersTick(timer!.wakeAt);
@@ -2454,10 +2494,10 @@ describe("an automation's event, or a webhook's call, whose run failed", () => {
     const { signal } = store.durable.recordSignal({
       conversationId: conv.id,
       kind: 'webhook',
-      payload: { event: '{"n":1}' },
+      payload: { event: '{"n":1}', ...eventFromPayload(fromOf(conv)) },
       maxAttempts: 3,
     });
-    const sent = await withLang('en', () => o.sendScheduled(conv.id, now, { event: '{"n":1}', signalId: signal.id }));
+    const sent = await withLang('en', () => o.sendScheduled(conv.id, now, { event: '{"n":1}', from: fromOf(conv), signalId: signal.id }));
     o.settleSent(signal, sent, { held: 'settle', failed: 'settle' });
     expect(sent).toEqual({ result: 'sent' });
     expect(store.durable.getSignal(signal.id)!.status).toBe('delivered');
@@ -2716,7 +2756,10 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(cut.kept.map((m) => m.id)).toEqual(['m2', 'm10']);
     expect(cut.kept.reduce((n, m) => n + size(m), 0)).toBeLessThanOrEqual(500);
     expect(cut.kept.length + cut.omitted).toBe(delta.length);
-    expect(cut.snapshot).toContain('The message being answered, from the user, comes after them: it is sent below as it is.');
+    // Where it was, among the summarized messages: after the opening request, before the replies.
+    expect(cut.snapshot).toContain(
+      'The message being answered, from the user, comes after the first one of them: it is sent below as it is.',
+    );
     expect(cut.snapshot).not.toContain('END OF THE QUESTION');
     expect(cut.snapshot).toContain('Opening request: the opening request');
     expect(cut.snapshot).not.toContain('file');
@@ -2771,13 +2814,40 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       });
       expect(cut.kept[0]).toBe(long);
       expect(cut.snapshot).toMatch(
-        /The message being answered, from (an automation|a background job|Harness Relay, to fix the team checks), comes after them/,
+        /The message being answered, from (an automation|a background job|Harness Relay, to fix the team checks), comes after the first one of them/,
       );
       expect(cut.snapshot).not.toContain('END OF THE EVENT');
     }
     // A turn that answers no message of its own names none.
     const none = compactFreshHistory(conv, delta, { fresh: true, maxChars: 500, renderLength: size });
     expect(none.snapshot).not.toContain('being answered');
+  });
+
+  it("reads each summarized message at its own place, the one being answered among them: what was asked after it stays open, and it is no other's opening request", () => {
+    const conv = solo();
+    const size = (m: ChatMessage) => textOf(m).length;
+    const replies = (from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => msg(from + i, 'r'.repeat(100), { kind: 'agent', agentId: 'a' }));
+    const asks = (id: number, text: string) => ({ ...msg(id, text, { kind: 'agent', agentId: 'a' }), asked: true });
+    // The opening request is the message answered (a turn taken again after a usage limit, a run carried on): it goes as it
+    // is, and a later question nobody answered since stays open, as does one asked before a later user message's answer.
+    const delta = [
+      msg(1, `the opening request ${'o '.repeat(150)}`),
+      asks(2, 'WHICH DATABASE?'),
+      msg(3, 'sqlite please'),
+      asks(4, 'WHICH PORT?'),
+      ...replies(5, 8),
+    ];
+    const cut = compactFreshHistory(conv, delta, { fresh: true, maxChars: 500, renderLength: size, answering: 'm1' });
+    expect(cut.kept[0]!.id).toBe('m1');
+    expect(cut.snapshot).toContain('Opening request: the message being answered, below');
+    expect(cut.snapshot).toContain('The message being answered, from the user, comes before them: it is sent below as it is.');
+    // The user's own words after it are the latest in this part, never called the opening request.
+    expect(cut.snapshot).toContain('Latest user message in this part: sqlite please');
+    expect(cut.snapshot).not.toContain('Opening request: sqlite please');
+    // Asked after the answered message and answered by the user since: not open; asked after that: still open.
+    expect(cut.snapshot).not.toContain('asked: WHICH DATABASE?');
+    expect(cut.snapshot).toContain('asked: WHICH PORT?');
   });
 
   it('sends a fresh session the summary in place of the oldest messages, logs it, and counts them all as seen', async () => {
@@ -2895,7 +2965,9 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     calls.length = 0;
     fake.reply = (name) => (name === 'Bob' ? `Bob's long answer: ${'b'.repeat(1_800)}` : undefined);
     try {
-      const sent = await withLang('en', () => o.sendScheduled(hooked.id, Date.now(), { event: '{"issue": "ISSUE #42 the login fails"}' }));
+      const sent = await withLang('en', () =>
+        o.sendScheduled(hooked.id, Date.now(), { event: '{"issue": "ISSUE #42 the login fails"}', from: fromOf(hooked) }),
+      );
       expect(sent.result).toBe('sent');
       await finish(hooked.id);
     } finally {
@@ -3728,6 +3800,84 @@ describe('what a timer, or a run that ended, hands to the run it starts', () => 
     }
   });
 
+  it('goes no further than its round when Harness Relay stopped after the turn of a member the user answered alone, the others waiting still', async () => {
+    calls.length = 0;
+    const o = orchestratorWith();
+    const conv = solo({ mode: 'parallel', rounds: 2 });
+    conv.agents = [agents[0]!, agents[1]!];
+    store.saveMeta(conv);
+    fake.asking = new Set(['Alice', 'Bob']);
+    try {
+      await withLang('en', () => o.send(conv.id, 'set it up'));
+      await finish(conv.id);
+      expect(conv.pause).toMatchObject({ askers: ['a', 'b'] });
+      // The user answers Alice alone; her turn ends well, and Harness Relay stops before the run does (as the chat
+      // would wait for Bob again).
+      fake.asking = new Set();
+      calls.length = 0;
+      const inner = o as unknown as { pauseFor: (...args: unknown[]) => void };
+      vi.spyOn(inner, 'pauseFor').mockImplementationOnce(() => o.stopAll());
+      await withLang('en', () => o.send(conv.id, 'for Alice: done', undefined, false, undefined, { answers: 'a' }));
+      await o.settled(10_000);
+      o.stoppedCleanly();
+      expect(calls.map((c) => c.name)).toEqual(['Alice']);
+      const [rec] = store.durable.listRuns(conv.id);
+      expect(rec!.status).toBe('running');
+      expect(rec!.checkpoint.resume).toMatchObject({ active: ['a'], answersOne: true, round: 1, rounds: 2 });
+      // The next start: nobody is left in its round, and it goes no further (not Bob, whose question waits, nor the next
+      // round): the chat waits for Bob's answer, as it did.
+      calls.length = 0;
+      const s2 = new Store(db);
+      await withLang('en', () => orchestratorWith({}, undefined, s2).resumeInterrupted());
+      await finish(conv.id);
+      expect(calls).toEqual([]);
+      expect(s2.get(conv.id)!.pause).toMatchObject({ askers: ['b'] });
+      expect(s2.durable.getRun(rec!.id)!.status).toBe('waiting_user');
+    } finally {
+      fake.asking = new Set();
+    }
+  });
+
+  it('names who speaks next when a run carries on into its next round after a restart', async () => {
+    const conv = solo({ mode: 'parallel', rounds: 2 });
+    conv.agents = [agents[0]!, agents[1]!];
+    store.saveMeta(conv);
+    // A run whose first round ended (Alice's turn, the one it stood at, is done) when Harness Relay stopped.
+    const at = Date.now() - 10_000;
+    const question: ChatMessage = {
+      id: `${conv.id}-q`,
+      author: { kind: 'user' },
+      createdAt: at - 1,
+      parts: [{ type: 'text', text: 'go' }],
+      status: 'done',
+    };
+    const reply: ChatMessage = {
+      id: `${conv.id}-r`,
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: at + 1,
+      parts: [{ type: 'text', text: 'done' }],
+      status: 'done',
+    };
+    conv.messages.push(question, reply);
+    store.saveMessage(conv.id, question, true);
+    store.saveMessage(conv.id, reply, true);
+    store.durable.createRun({
+      conversationId: conv.id,
+      origin: 'user',
+      checkpoint: {
+        resume: { mode: 'parallel', active: ['a'], rest: [], participants: ['a', 'b'], round: 1, rounds: 2, at, lang: 'en' },
+        lang: 'en',
+      },
+    });
+    calls.length = 0;
+    const s2 = new Store(db);
+    await withLang('en', () => orchestratorWith({}, undefined, s2).resumeInterrupted());
+    await finish(conv.id);
+    expect(notes(s2.get(conv.id)!)).toContain('Harness Relay stopped while the team was replying; carrying on now with @Alice, @Bob.');
+    expect(calls.map((c) => c.name).sort()).toEqual(['Alice', 'Bob']);
+  });
+
   it('ends a run that handed over as it ended when the run it handed to cannot start, and says why', async () => {
     const o = orchestratorWith();
     const conv = solo();
@@ -3742,6 +3892,51 @@ describe('what a timer, or a run that ended, hands to the run it starts', () => 
     await finish(conv.id);
     expect(store.durable.listRuns(conv.id)).toEqual([expect.objectContaining({ status: 'completed' })]);
     expect(o.isRunning(conv.id)).toBe(false);
+  });
+
+  it('never sends a call to an automation made again in its chat, even one delivered to a run still going as the first was deleted', async () => {
+    const now = 1_700_000_000_000;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = orchestratorWith({}, () => now);
+    const conv = solo();
+    conv.schedule = automation({ repeat: { kind: 'manual' }, updatedAt: now });
+    store.saveSchedule(conv);
+    const first = conv.schedule.id;
+    const from = fromOf(conv);
+    const { signal } = store.durable.recordSignal({
+      conversationId: conv.id,
+      kind: 'webhook',
+      payload: { event: 'OLD-WEBHOOK-BODY', ...eventFromPayload(from) },
+      maxAttempts: 3,
+    });
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    fake.fail = () => new AgentRunError('the CLI exited with code 1');
+    const sent = await withLang('en', () => o.sendScheduled(conv.id, now, { event: 'OLD-WEBHOOK-BODY', from, signalId: signal.id }));
+    o.settleSent(signal, sent, { held: 'settle', failed: 'settle' });
+    expect(store.durable.getSignal(signal.id)!.status).toBe('delivered');
+    // Deleted while its run goes, and made again, with a webhook too: another automation, with an id of its own.
+    delete conv.schedule;
+    store.saveSchedule(conv);
+    conv.schedule = automation({ text: 'NEW AUTOMATION', repeat: { kind: 'manual' }, updatedAt: now });
+    store.saveSchedule(conv);
+    expect(conv.schedule.id).toEqual(expect.any(String));
+    expect(conv.schedule.id).not.toBe(first);
+    // The first one's run fails: its call is never tried again for the new one.
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    fake.fail = undefined;
+    for (const timer of store.durable.liveTimers(conv.id).filter((t) => t.kind === 'signal_retry'))
+      await withLang('en', () => new Scheduler(store, o, () => timer.wakeAt).durableTimersTick(timer.wakeAt));
+    await finish(conv.id);
+    expect(calls.filter((c) => c.prompt.includes('OLD-WEBHOOK-BODY'))).toHaveLength(1);
+    expect(calls.some((c) => c.prompt.includes('NEW AUTOMATION'))).toBe(false);
+    expect(store.durable.getSignal(signal.id)).toMatchObject({ status: 'completed', payload: {} });
+    // Sent with no word of where it came from (as no intake sends it), an event goes nowhere.
+    const lost = await withLang('en', () => o.sendScheduled(conv.id, now, { event: 'x' }));
+    expect(lost).toMatchObject({ result: 'skipped' });
+    expect(calls.some((c) => c.prompt.includes('NEW AUTOMATION'))).toBe(false);
   });
 
   it('carries a run that handed over on from a restart as the step it handed over, then ends it as it ended', async () => {
@@ -3776,7 +3971,7 @@ describe('what a timer, or a run that ended, hands to the run it starts', () => 
       const { signal } = store.durable.recordSignal({
         conversationId: conv.id,
         kind,
-        payload: { event: 'found', ...(kind === 'event_trigger' ? { eventSource: 'file', trigger: triggerKey(trigger) } : {}) },
+        payload: { event: 'found', ...(kind === 'event_trigger' ? { eventSource: 'file' } : {}), ...eventFromPayload(fromOf(conv, kind)) },
         maxAttempts: 3,
       });
       store.durable.failSignal(signal.id, { reason: 'not started', retryFirstMs: 60_000 });
@@ -3822,7 +4017,7 @@ describe('what a timer, or a run that ended, hands to the run it starts', () => 
     const conv = solo();
     conv.schedule = automation({ updatedAt: now, command: 'post', commandOnly: true });
     store.saveSchedule(conv);
-    const sent = await withLang('en', () => o.sendScheduled(conv.id, now, { event: '{"x":1}' }));
+    const sent = await withLang('en', () => o.sendScheduled(conv.id, now, { event: '{"x":1}', from: fromOf(conv) }));
     expect(sent).toMatchObject({ result: 'skipped', reason: expect.stringContaining('only runs its fixed command') });
     expect(calls).toEqual([]);
     expect(conv.messages).toEqual([]);
@@ -3834,13 +4029,18 @@ describe('what a timer, or a run that ended, hands to the run it starts', () => 
     const conv = solo();
     conv.schedule = automation({ updatedAt: now });
     store.saveSchedule(conv);
-    const { signal } = store.durable.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'x' }, maxAttempts: 3 });
+    const { signal } = store.durable.recordSignal({
+      conversationId: conv.id,
+      kind: 'webhook',
+      payload: { event: 'x', ...eventFromPayload(fromOf(conv)) },
+      maxAttempts: 3,
+    });
     const before = store.durable.getSignal(signal.id)!;
     const inner = o as unknown as { markInFlight: (...args: unknown[]) => void };
     vi.spyOn(inner, 'markInFlight').mockImplementationOnce(() => {
       throw new Error('database is locked');
     });
-    const sent = await withLang('en', () => o.sendScheduled(conv.id, now, { event: 'x', signalId: signal.id }));
+    const sent = await withLang('en', () => o.sendScheduled(conv.id, now, { event: 'x', from: fromOf(conv), signalId: signal.id }));
     expect(sent.result).toBe('failed');
     o.settleSent(before, sent, { held: 'settle', failed: 'retry' });
     expect(o.isRunning(conv.id)).toBe(false);
@@ -4076,6 +4276,153 @@ describe('a Stop pressed while a run is being set up', () => {
     await finish(conv.id);
     expect(calls.map((c) => c.name)).toEqual(['Alice']);
     expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'done' });
+  });
+});
+
+describe("the user's Stop", () => {
+  const heldRow = (id: string) => (db.prepare('SELECT held_by_stop AS h FROM conversations WHERE id = ?').get(id) as { h: number }).h;
+
+  it('holds what waits for the user wherever the chat comes free, across a restart, until their next run takes it along', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await withLang('en', () => o.send(conv.id, 'WAITING'));
+    o.stop(conv.id);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    expect(conv.queue?.map(textOf)).toEqual(['WAITING']);
+    expect(heldRow(conv.id)).toBe(1);
+    calls.length = 0;
+    // A request lets go of the chat (a settings change, an apply, a team checks' command): nothing starts.
+    await o.exclusive(conv.id, 'busy', async () => undefined);
+    await finish(conv.id);
+    expect(calls).toEqual([]);
+    // Nor after a restart: the hold is saved with the chat.
+    const s2 = new Store(db);
+    const o2 = orchestratorWith({}, undefined, s2);
+    await withLang('en', () => o2.resumeInterrupted());
+    await o2.exclusive(conv.id, 'busy', async () => undefined);
+    await finish(conv.id);
+    expect(calls).toEqual([]);
+    const after = s2.get(conv.id)!;
+    expect(after.heldByStop).toBe(true);
+    expect(after.queue?.map(textOf)).toEqual(['WAITING']);
+    // The user's next message takes it along, and the hold goes with that run's start.
+    await withLang('en', () => o2.send(conv.id, 'go on'));
+    await finish(conv.id);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toContain('WAITING');
+    expect(calls[0]!.prompt).toContain('go on');
+    expect(after.heldByStop).toBeUndefined();
+    expect(heldRow(conv.id)).toBe(0);
+    // What waits at the end of a later run goes as before.
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => o2.send(conv.id, 'next'));
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    await withLang('en', () => o2.send(conv.id, 'AFTER IT'));
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]!.prompt).toContain('AFTER IT');
+  });
+
+  it("holds the chat when it stops a run being set up, which starts no turn, until the user's next run", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    const open = holdNextSetUp(o);
+    const sending = withLang('en', () => o.send(conv.id, 'first'));
+    await vi.waitFor(() => expect(o.isRunning(conv.id)).toBe(true));
+    o.stop(conv.id);
+    open();
+    await sending;
+    await finish(conv.id);
+    expect(calls).toEqual([]);
+    // The run stopped as it was set up never let go of the hold: it was no run the user let start.
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    await withLang('en', () => o.send(conv.id, 'again'));
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
+  it('sends what the user or their automation sent as a stopped run wound down once it ends, what the Stop left first', async () => {
+    for (const by of ['user', 'automation'] as const) {
+      calls.length = 0;
+      const o = orchestratorWith();
+      const conv = solo();
+      conv.schedule = automation({ text: 'WRITTEN SINCE', repeat: { kind: 'manual' }, hook: undefined });
+      store.saveSchedule(conv);
+      let release!: () => void;
+      fake.gate = new Promise((r) => (release = r));
+      await withLang('en', () => o.send(conv.id, 'first'));
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      await withLang('en', () => o.send(conv.id, 'LEFT BY THE STOP'));
+      o.stop(conv.id);
+      expect(store.get(conv.id)!.heldByStop, by).toBe(true);
+      // Sent while the stopped run winds down: they go on.
+      if (by === 'user') expect((await withLang('en', () => o.send(conv.id, 'WRITTEN SINCE'))).queued).toBe(true);
+      else expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now()))).toEqual({ result: 'queued' });
+      expect(store.get(conv.id)!.heldByStop, by).toBeUndefined();
+      release();
+      fake.gate = Promise.resolve();
+      await finish(conv.id);
+      await vi.waitFor(() => expect(calls, by).toHaveLength(2));
+      await finish(conv.id);
+      const prompt = calls[1]!.prompt;
+      expect(prompt.indexOf('LEFT BY THE STOP'), by).toBeGreaterThan(-1);
+      expect(prompt.indexOf('WRITTEN SINCE'), by).toBeGreaterThan(prompt.indexOf('LEFT BY THE STOP'));
+      expect(conv.queue ?? [], by).toEqual([]);
+    }
+  });
+
+  it("starts nothing as a run ends that the user's Stop-and-send stopped, before the message sent with it", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await withLang('en', () => o.send(conv.id, 'WAITING'));
+    const sending = withLang('en', () => o.send(conv.id, 'NOW', undefined, true));
+    release();
+    fake.gate = Promise.resolve();
+    expect(await sending).toEqual({ queued: false });
+    await finish(conv.id);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prompt).toContain('WAITING');
+    expect(calls[1]!.prompt).toContain('NOW');
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
+  it('never takes the step a run it stopped was about to take at its end (a designed team answering)', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    // Its team designed by the lead agent, to answer once the run ends, when the user presses Stop.
+    (o as unknown as { runs: Map<string, { answerNext?: boolean }> }).runs.get(conv.id)!.answerNext = true;
+    o.stop(conv.id);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    expect(o.isRunning(conv.id)).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+  });
+
+  it('holds nothing when there was nothing to stop', () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    o.stop(conv.id);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    expect(heldRow(conv.id)).toBe(0);
   });
 });
 

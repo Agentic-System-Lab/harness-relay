@@ -2951,36 +2951,17 @@ def durable_steps_left(+p: Dur.Pending, k: Nat, +r: Nat, +d: Nat) -> {Dur.restar
 def Laws.durable_step_taken_as_many_times_as_the_limit(p, l, d):
   durable_steps_left(p, l, 0n, d)
 
-def add_zero_right(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
-  match n:
-    case 0n:
-      {==}
-    case 1n+ +s:
-      %add_zero_right(s) : {1n+Nat.add(s, 0n) == 1n+_ : Nat}
-      {==}
-
-def Laws.durable_waiting_messages_never_lost_nor_taken_twice(f, m, n):
-  match f:
-    case True{}:
-      {==}
-    case False{}:
-      match m:
-        case True{}:
-          {==}
-        case False{}:
-          add_zero_right(n)
-
-def Laws.durable_check_fix_leaves_every_waiting_message(m, n):
+def Laws.durable_check_fix_takes_no_waiting_message(m):
   {==}
 
-def Laws.durable_made_up_turn_leaves_every_waiting_message(f, n):
+def Laws.durable_made_up_turn_takes_no_waiting_message(f):
   match f:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.durable_other_runs_take_every_waiting_message(n):
+def Laws.durable_other_runs_take_the_waiting_messages():
   {==}
 
 def Laws.durable_event_tried_at_least_once(r):
@@ -3010,37 +2991,24 @@ def Laws.durable_signal_retry_waits_at_least_a_minute(a, f):
 def Laws.durable_first_signal_retry_waits_the_set_time(f):
   {==}
 
-def Laws.durable_stopped_hold_starts_nothing(r, c, d):
+def Laws.durable_stop_holds_through_every_let_go(n, h, p, pl, d, c, b):
+  match n:
+    case 0n:
+      {==}
+    case 1n+q:
+      Laws.durable_stop_holds_through_every_let_go(q, h, p, pl, d, c, b)
+
+def Laws.durable_going_on_ends_the_stop_hold(h):
   {==}
 
-def Laws.durable_hold_starts_nothing_while_a_run_goes(s, c, d):
-  match s:
-    case True{}:
+def Laws.durable_let_go_never_holds_a_free_chat(n):
+  match n:
+    case 0n:
       {==}
-    case False{}:
-      {==}
+    case 1n+q:
+      Laws.durable_let_go_never_holds_a_free_chat(q)
 
-def Laws.durable_hold_starts_nothing_as_the_server_stops(s, r, d):
-  match s r:
-    case True{} _:
-      {==}
-    case False{} True{}:
-      {==}
-    case False{} False{}:
-      {==}
-
-def Laws.durable_hold_starts_nothing_in_a_chat_that_goes(s, r, c):
-  match s r c:
-    case True{} _ _:
-      {==}
-    case False{} True{} _:
-      {==}
-    case False{} False{} True{}:
-      {==}
-    case False{} False{} False{}:
-      {==}
-
-def Laws.durable_hold_takes_up_what_waits():
+def Laws.durable_nothing_holds_a_free_chat():
   {==}
 
 def Laws.durable_claim_held_within_its_life(k, d):

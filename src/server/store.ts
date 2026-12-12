@@ -226,6 +226,7 @@ interface ConversationRow {
   allow_rules: string | null;
   queue: string | null;
   pause: string | null;
+  held_by_stop: number;
   branch: string | null;
 }
 
@@ -304,6 +305,7 @@ interface ScheduleRow {
   command: string | null;
   command_only: number;
   skills: string | null;
+  made_id: string | null;
 }
 
 interface ChangeRow {
@@ -955,6 +957,7 @@ function toSchedule(r: ScheduleRow): ConversationSchedule | undefined {
   const hook = parseHook(r.hook);
   const watches = repeat.kind === 'event' ? parseWatches(r.watch, repeat.triggers) : undefined;
   return {
+    ...(r.made_id ? { id: r.made_id } : {}),
     text: r.text,
     repeat,
     timeZone: r.time_zone,
@@ -1787,6 +1790,7 @@ export class Store {
       ...(c.allow_rules ? { allowRules: parseJson(c.allow_rules, []) } : {}),
       ...queueOf(c.queue, messages),
       ...pauseOf(c.pause),
+      ...(c.held_by_stop ? { heldByStop: true as const } : {}),
       ...(schedule ? { schedule } : {}),
       ...branchOf(c.branch),
     };
@@ -1936,6 +1940,12 @@ export class Store {
     return linked;
   }
 
+  /** Persist whether the user's Stop holds the chat (`Conversation.heldByStop`). */
+  saveHeldByStop(conv: Conversation): void {
+    if (this.deleted.has(conv.id)) return;
+    this.db.prepare('UPDATE conversations SET held_by_stop = ? WHERE id = ?').run(conv.heldByStop ? 1 : 0, conv.id);
+  }
+
   /** Persist the messages waiting to be delivered. */
   saveQueue(conv: Conversation, request?: TaskRequest): void {
     if (this.deleted.has(conv.id)) return;
@@ -2080,7 +2090,9 @@ export class Store {
 
   /**
    * Persist the conversation's schedule (none: delete it, with what it held for its next try, and, in the same
-   * transaction, the events and webhook calls that wait for a retry: a new automation of the chat never sends them).
+   * transaction, the events and webhook calls that wait for a retry: a new automation of the chat never sends them). Its
+   * id is made when it is first saved and kept through every change after (`ConversationSchedule.id`), the one it was
+   * saved with given back to it.
    */
   saveSchedule(conv: Conversation): void {
     if (this.deleted.has(conv.id)) return;
@@ -2092,12 +2104,12 @@ export class Store {
       });
       return;
     }
-    this.db
+    const saved = this.db
       .prepare(
         `INSERT INTO schedules (conversation_id, text, repeat, time_zone, lang, enabled, approvals, missed, new_chat, updated_at,
                                 next_run_at, last_run_at, last_result, last_error, last_chat_id, goal, tracking, hook, watch, command,
-                                command_only, skills)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                command_only, skills, made_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, repeat = excluded.repeat,
            time_zone = excluded.time_zone, lang = excluded.lang, enabled = excluded.enabled, approvals = excluded.approvals,
            missed = excluded.missed, new_chat = excluded.new_chat, updated_at = excluded.updated_at,
@@ -2106,9 +2118,11 @@ export class Store {
            tracking = excluded.tracking, hook = excluded.hook, watch = excluded.watch, command = excluded.command,
            command_only = excluded.command_only, skills = excluded.skills,
            held_event = CASE WHEN schedules.command IS excluded.command AND excluded.command_only = 0
-                             THEN schedules.held_event END`,
+                             THEN schedules.held_event END,
+           made_id = COALESCE(schedules.made_id, excluded.made_id)
+         RETURNING made_id`,
       )
-      .run(
+      .get(
         conv.id,
         s.text,
         storedRepeat(s.repeat),
@@ -2131,7 +2145,9 @@ export class Store {
         nul(s.command),
         s.command && s.commandOnly ? 1 : 0,
         s.skills?.length && !(s.command && s.commandOnly) ? JSON.stringify(s.skills) : null,
-      );
+        s.id ?? randomUUID(),
+      ) as { made_id: string };
+    s.id = saved.made_id;
     // A schedule without a webhook has no token either.
     if (!s.hook) this.db.prepare('UPDATE schedules SET hook_hash = NULL WHERE conversation_id = ?').run(conv.id);
   }

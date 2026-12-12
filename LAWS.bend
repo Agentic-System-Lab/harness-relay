@@ -2456,28 +2456,19 @@ law durable_step_taken_as_many_times_as_the_limit:
   for d: Nat
   {Dur.restarts_taking_step(1n+Nat.add(l, d), Dur.next_of(p), 0n, l) == l : Nat}
 
-# Of the messages waiting, a run takes all or none, so none is lost nor taken twice: what it leaves waits for the run
-# after it. A run that answers a message of its own (a fix of the team checks, or a member's turn taken again after a
-# usage limit reset) leaves every one, whatever else it is; any other run takes every one.
-law durable_waiting_messages_never_lost_nor_taken_twice:
-  for f: Bool
+# The messages that wait for the team: a run that answers a message of its own (a fix of the team checks, or a member's
+# turn taken again after a usage limit reset) takes none of them, whatever else it is, and they wait for the run after
+# it; any other run takes them.
+law durable_check_fix_takes_no_waiting_message:
   for m: Bool
-  for n: Nat
-  {Nat.add(Dur.messages_taken(f, m, n), Dur.messages_left(f, m, n)) == n : Nat}
+  {Dur.takes_waiting_messages(True{}, m) == False{} : Bool}
 
-law durable_check_fix_leaves_every_waiting_message:
-  for m: Bool
-  for n: Nat
-  {Dur.messages_left(True{}, m, n) == n : Nat}
-
-law durable_made_up_turn_leaves_every_waiting_message:
+law durable_made_up_turn_takes_no_waiting_message:
   for f: Bool
-  for n: Nat
-  {Dur.messages_left(f, True{}, n) == n : Nat}
+  {Dur.takes_waiting_messages(f, True{}) == False{} : Bool}
 
-law durable_other_runs_take_every_waiting_message:
-  for n: Nat
-  {Dur.messages_taken(False{}, False{}, n) == n : Nat}
+law durable_other_runs_take_the_waiting_messages:
+  {Dur.takes_waiting_messages(False{}, False{}) == True{} : Bool}
 
 # An automation's event is tried at least once, whatever its retries (0 turns them off, never the first try); with
 # retries off, its first failure gives it up; with one or more, it is tried again.
@@ -2503,34 +2494,30 @@ law durable_first_signal_retry_waits_the_set_time:
   for f: Nat
   {Dur.signal_retry_wait(1n, 1n+f) == 1n+f : Nat}
 
-# A carry-on's hold as it lets go of its chat: a Stop goes with its claim, so the run the user stopped starts nothing
-# after it; nor does a hold while something runs there, or when the server stops or the chat goes.
-law durable_stopped_hold_starts_nothing:
-  for r: Bool
-  for c: Bool
+# The user's Stop holds the chat for them, whatever held it before, through everything that lets go of the chat after it
+# (a request, a folder's hold, a carried-on run's hold, a run's end, a restart): Harness Relay starts nothing there by
+# itself, whatever else holds it or not, until a run starts, which ends the hold. Nothing but a Stop sets it.
+law durable_stop_holds_through_every_let_go:
+  for n: Nat
+  for h: Bool
+  for p: Bool
+  for pl: Bool
   for d: Bool
-  {Dur.hold_release_starts(True{}, r, c, d) == False{} : Bool}
-
-law durable_hold_starts_nothing_while_a_run_goes:
-  for s: Bool
   for c: Bool
-  for d: Bool
-  {Dur.hold_release_starts(s, True{}, c, d) == False{} : Bool}
+  for b: Bool
+  {Dur.held_for_user(Dur.hold_after_let_gos(n, Dur.stop_hold_after(h, Dur.HoldStop{})), p, pl, d, c, b) == True{} : Bool}
 
-law durable_hold_starts_nothing_as_the_server_stops:
-  for s: Bool
-  for r: Bool
-  for d: Bool
-  {Dur.hold_release_starts(s, r, True{}, d) == False{} : Bool}
+law durable_going_on_ends_the_stop_hold:
+  for h: Bool
+  {Dur.stop_hold_after(h, Dur.HoldGoOn{}) == False{} : Bool}
 
-law durable_hold_starts_nothing_in_a_chat_that_goes:
-  for s: Bool
-  for r: Bool
-  for c: Bool
-  {Dur.hold_release_starts(s, r, c, True{}) == False{} : Bool}
+law durable_let_go_never_holds_a_free_chat:
+  for n: Nat
+  {Dur.hold_after_let_gos(n, False{}) == False{} : Bool}
 
-law durable_hold_takes_up_what_waits:
-  {Dur.hold_release_starts(False{}, False{}, False{}, False{}) == True{} : Bool}
+# With nothing holding it for the user, a chat that comes free takes up what waits.
+law durable_nothing_holds_a_free_chat:
+  {Dur.held_for_user(False{}, False{}, False{}, False{}, False{}, False{}) == False{} : Bool}
 
 # The claims on a chat while a run is set up there (`StartClaims`): the user's Stop marks the claims held when it is
 # pressed, and only those. A claim made after the Stop starts unstopped (so a Stop never reaches a later run); one let go

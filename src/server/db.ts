@@ -1009,6 +1009,12 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (cli, session_id)
   );
   DELETE FROM durable_signals WHERE kind NOT IN ('event_trigger', 'webhook', 'job_ended');`,
+  // 74: the user's Stop holds the chat until they go on (`conversations.held_by_stop`: Harness Relay starts nothing there
+  // by itself meanwhile, across a restart too), and an automation's own id (`schedules.made_id`, made when it is first
+  // saved): the signals of one deleted and made again in its chat name the first, and are never sent to the second.
+  `ALTER TABLE conversations ADD COLUMN held_by_stop INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE schedules ADD COLUMN made_id TEXT;
+  UPDATE schedules SET made_id = lower(hex(randomblob(16))) WHERE made_id IS NULL;`,
 ];
 
 /**

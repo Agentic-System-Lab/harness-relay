@@ -256,28 +256,6 @@ def takes_waiting_messages(fix_checks: Bool, made_up: Bool) -> Bool:
     case False{}:
       Bool.not(made_up)
 
-def all_if(takes: Bool, n: Nat) -> Nat:
-  match takes:
-    case True{}:
-      n
-    case False{}:
-      0n
-
-def none_if(takes: Bool, n: Nat) -> Nat:
-  match takes:
-    case True{}:
-      0n
-    case False{}:
-      n
-
-# Of the `n` messages waiting (`deliverBefore()`, `steerTargets()`): those a run's turns take, and those left for the run
-# after it.
-def messages_taken(fix_checks: Bool, made_up: Bool, n: Nat) -> Nat:
-  all_if(takes_waiting_messages(fix_checks, made_up), n)
-
-def messages_left(fix_checks: Bool, made_up: Bool, n: Nat) -> Nat:
-  none_if(takes_waiting_messages(fix_checks, made_up), n)
-
 # Mirrors waitsAtRestart(): a run a restart cut off waits for the user when the chat waits for an answer, unless it was
 # answering one of several members that wait (a steps card) and has turns left, which it carries on, the chat waiting
 # for the others meanwhile.
@@ -520,24 +498,38 @@ def signal_fails_with_run(failed: Bool, stopped: Bool, waiting_user: Bool, put_o
             case False{}:
               Bool.not(put_off)
 
-# --- A carry-on's hold letting go of its chat -----------------------------------
+# --- The user's Stop and what holds the chat for the user ---------------------------
 
-# Whether the hold starts what waits there (`holdReleaseStarts()`), as a run's end would: never when the user stopped the
-# run it held the chat for, nor while something runs there, nor when the server stops or the chat goes.
-def hold_release_starts(stopped: Bool, running: Bool, closing: Bool, deleting: Bool) -> Bool:
-  match stopped:
-    case True{}:
+# What changes the Stop's hold (`StopHoldEvent`): the user's Stop, the user going on (a message of theirs or their
+# automation's, started or queued, or a run that starts), and anything else that lets go of the chat (a request, a
+# folder's hold, a carried-on run's hold, a run's end, a restart).
+type HoldEvent is Data:
+  HoldStop{}
+  HoldGoOn{}
+  HoldLetGo{}
+
+# Mirrors stopHoldAfter(): the Stop sets the hold, the user going on ends it, nothing else changes it.
+def stop_hold_after(held: Bool, e: HoldEvent) -> Bool:
+  match e:
+    case HoldStop{}:
+      True{}
+    case HoldGoOn{}:
       False{}
-    case False{}:
-      match running:
-        case True{}:
-          False{}
-        case False{}:
-          match closing:
-            case True{}:
-              False{}
-            case False{}:
-              Bool.not(deleting)
+    case HoldLetGo{}:
+      held
+
+# The hold after `n` events that let go of the chat, one after the other (no run starting in between).
+def hold_after_let_gos(n: Nat, held: Bool) -> Bool:
+  match n:
+    case 0n:
+      held
+    case 1n+p:
+      stop_hold_after(hold_after_let_gos(p, held), HoldLetGo{})
+
+# Mirrors heldForUser(): any one hold (the Stop's, an agent's question, a design to confirm or one that failed, checks that
+# did not pass, a hand-back) holds the chat for the user, and Harness Relay starts nothing there by itself.
+def held_for_user(stopped: Bool, paused: Bool, plan: Bool, design_failed: Bool, checks: Bool, handed_back: Bool) -> Bool:
+  Bool.or(stopped, Bool.or(paused, Bool.or(plan, Bool.or(design_failed, Bool.or(checks, handed_back)))))
 
 # --- The claims on a chat while a run is set up there ----------------------------
 

@@ -108,7 +108,9 @@ import {
   recoveryStep as durableRecoveryStep,
   shouldContinueAsNew,
   signalDisposition,
-  holdReleaseStarts,
+  heldForUser,
+  stopHoldAfter,
+  type StopHoldEvent,
   attemptSession,
   resumesAfterStep,
   signalAtRestart,
@@ -2618,17 +2620,10 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const turnsLeft of [false, true])
           expect(waitsAtRestart({ chatPaused, answersOne, turnsLeft })).toBe(dur.waits_at_restart!(chatPaused, answersOne, turnsLeft));
 
-    // Who takes the messages that wait, and those sent while it runs: every kind of run, and what it takes of a queue
-    // and leaves there.
+    // Who takes the messages that wait, and those sent while it runs: every kind of run.
     for (const fixChecks of [false, true])
-      for (const madeUp of [false, true]) {
-        const takes = takesWaitingMessages({ fixChecks, madeUp });
-        expect(takes).toBe(dur.takes_waiting_messages!(fixChecks, madeUp));
-        for (const n of [0, 1, 3]) {
-          expect(Number(dur.messages_taken!(fixChecks, madeUp, n))).toBe(takes ? n : 0);
-          expect(Number(dur.messages_left!(fixChecks, madeUp, n))).toBe(takes ? 0 : n);
-        }
-      }
+      for (const madeUp of [false, true])
+        expect(takesWaitingMessages({ fixChecks, madeUp })).toBe(dur.takes_waiting_messages!(fixChecks, madeUp));
 
     // The tries an automation's event gets, and the waits between them, in minutes on the model's side: every setting the
     // limits allow at their ends and around the default, every try.
@@ -2743,14 +2738,32 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 ).toBe(true);
               }
 
-    // A carry-on's hold letting go of its chat: every input.
-    for (const stopped of [false, true])
-      for (const running of [false, true])
-        for (const closing of [false, true])
-          for (const deleting of [false, true])
-            expect(holdReleaseStarts({ stopped, running, closing, deleting })).toBe(
-              dur.hold_release_starts!(stopped, running, closing, deleting),
-            );
+    // The user's Stop hold after each event, from either state; and a run of events that let go of the chat after a Stop,
+    // as the orchestrator applies them, one at a time.
+    const holdEvent: Record<StopHoldEvent, string> = { stop: 'HoldStop', go_on: 'HoldGoOn', let_go: 'HoldLetGo' };
+    for (const held of [false, true])
+      for (const event of ['stop', 'go_on', 'let_go'] as const)
+        expect(stopHoldAfter(held, event)).toBe(dur.stop_hold_after!(held, { $: holdEvent[event] }));
+    for (const n of [0, 1, 4]) {
+      let held = stopHoldAfter(false, 'stop');
+      for (let i = 0; i < n; i++) held = stopHoldAfter(held, 'let_go');
+      expect(held).toBe(dur.hold_after_let_gos!(n, dur.stop_hold_after!(false, { $: 'HoldStop' })));
+    }
+
+    // What holds a chat for the user: every combination of the six holds.
+    for (let bits = 0; bits < 64; bits++) {
+      const [stopped, pause, plan, designFailed, checks, handedBack] = [0, 1, 2, 3, 4, 5].map((i) => Boolean(bits & (1 << i))) as [
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+      ];
+      expect(heldForUser({ stopped, pause, plan, designFailed, checks, handedBack })).toBe(
+        dur.held_for_user!(stopped, pause, plan, designFailed, checks, handedBack),
+      );
+    }
 
     for (const fresh of [false, true])
       for (const max of [0, 100])

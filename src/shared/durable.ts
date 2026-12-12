@@ -139,14 +139,6 @@ export function recoveryStep(i: RecoveryInput): RecoveryStep {
 }
 
 /**
- * What a restart that ends a run (`settle`) does with the signal that started it, still delivered to it: tried again
- * (`retry`) when no turn of the run began (`DurableCheckpoint.began`), it handed nothing over, and the run is in the
- * signal's own chat, since nothing acted on it yet (a stop while its team was designed) and it would go there again;
- * else settled with the run (`settle`): one that acted on it, or one in a chat its automation opened for that time (a
- * new chat each time), where sending it again would open another and leave this one unanswered (its note says what to
- * press).
- */
-/**
  * Whether a run a restart cut off waits for the user (`recoveryStep()`'s `waitingUser`): the chat waits for an answer,
  * unless the run was answering one of several members that wait (`RunResume.answersOne`) and has turns left, which it
  * carries on, the chat waiting for the others meanwhile as it did before the stop.
@@ -155,6 +147,14 @@ export function waitsAtRestart(i: { chatPaused: boolean; answersOne: boolean; tu
   return i.chatPaused && !(i.answersOne && i.turnsLeft);
 }
 
+/**
+ * What a restart that ends a run (`settle`) does with the signal that started it, still delivered to it: tried again
+ * (`retry`) when no turn of the run began (`DurableCheckpoint.began`), it handed nothing over, and the run is in the
+ * signal's own chat, since nothing acted on it yet (a stop while its team was designed) and it would go there again;
+ * else settled with the run (`settle`): one that acted on it, or one in a chat its automation opened for that time (a
+ * new chat each time), where sending it again would open another and leave this one unanswered (its note says what to
+ * press).
+ */
 export function signalAtRestart(i: { began: boolean; handedOver: boolean; ownChat: boolean }): 'retry' | 'settle' {
   return !i.began && !i.handedOver && i.ownChat ? 'retry' : 'settle';
 }
@@ -353,25 +353,46 @@ export function signalFailsWithRun(i: SignalRunEndInput): boolean {
   return i.failed && !i.stopped && !i.waitingUser && !i.turnPutOff;
 }
 
-/** A carry-on's hold as it lets go of its chat (`Orchestrator.holdForCarryOn()`). */
-export interface HoldReleaseInput {
-  /** The user stopped the run the hold was for (the hold's claim, its start's too). */
+/**
+ * What changes the user's Stop hold (`Conversation.heldByStop`): their Stop (`stop`); the user going on (`go_on`: a
+ * message of theirs or their automation's that starts a run or waits in the queue, or a run that starts, theirs or their
+ * automation's, as Harness Relay's own starts wait on the hold); and anything else that lets go of the chat (`let_go`:
+ * a request's reservation, a folder's hold, a carried-on run's hold, a run's end, a restart).
+ */
+export type StopHoldEvent = 'stop' | 'go_on' | 'let_go';
+
+/**
+ * The Stop hold after `event`: the user's Stop sets it, the user going on ends it (a run stopped while it was being set
+ * up does not start: its Stop holds), and nothing else changes it, so that whatever lets go of the chat after a Stop
+ * starts nothing by itself (`heldForUser()`) until the user goes on.
+ */
+export function stopHoldAfter(held: boolean, event: StopHoldEvent): boolean {
+  return event === 'stop' ? true : event === 'go_on' ? false : held;
+}
+
+/** What holds a chat for the user (`Orchestrator.userHolds()`). */
+export interface UserHolds {
+  /** The user pressed Stop and has not gone on since (`Conversation.heldByStop`, `stopHoldAfter()`). */
   stopped: boolean;
-  /** Something runs there now, or is being set up. */
-  running: boolean;
-  /** Harness Relay is stopping. */
-  closing: boolean;
-  /** The chat is being deleted. */
-  deleting: boolean;
+  /** An agent asked the user something (`Conversation.pause`). */
+  pause: boolean;
+  /** A team design waits for the user to confirm it. */
+  plan: boolean;
+  /** The latest team design failed. */
+  designFailed: boolean;
+  /** Team checks did not pass: the user decides (Send, Skip or Fix). */
+  checks: boolean;
+  /** Harness Relay handed the chat back at one of its limits. */
+  handedBack: boolean;
 }
 
 /**
- * Whether a carry-on's hold, as it lets go of its chat, starts what waits there (its queue, or a project's chat woken), as
- * a run's end would: never when the user stopped the run it held the chat for (a Stop goes with its claim, never to
- * what comes after), nor while something runs there, nor when the server stops or the chat goes.
+ * Whether the chat is held for the user (any of `UserHolds`): wherever it comes free, Harness Relay starts nothing there
+ * by itself (the messages that wait, a job's end, a turn put off until a usage limit reset), and what it would start
+ * waits for them.
  */
-export function holdReleaseStarts(i: HoldReleaseInput): boolean {
-  return !i.stopped && !i.running && !i.closing && !i.deleting;
+export function heldForUser(h: UserHolds): boolean {
+  return h.stopped || h.pause || h.plan || h.designFailed || h.checks || h.handedBack;
 }
 
 /**

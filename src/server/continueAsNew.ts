@@ -81,23 +81,36 @@ function sentBy(m: ChatMessage): string {
 }
 
 /**
- * The summary of `messages` (oldest first), made from them alone but for the user's words after them (`later`, the
- * messages sent as they are), which answer the questions asked before. `answered`: the message the turn answers, sent
- * as it is among the later ones although it comes earlier, which the summary says.
+ * The summary of the first `cut` messages of `delta` (oldest first), the one the turn answers (`answered`, at `delta`'s
+ * index `at`) left out: it is sent as it is, wherever it comes, which the summary says. Each message is read at its own
+ * place in `delta`: a question is answered once the user wrote after it, there or in the messages sent as they are; the
+ * opening request and the latest user message are the summarized part's, the answered one included.
  */
 function buildCarryOverSnapshot(
   conv: Conversation,
-  messages: readonly ChatMessage[],
-  later: readonly ChatMessage[],
-  answered: ChatMessage | undefined,
+  delta: readonly ChatMessage[],
+  cut: number,
+  answered: { message: ChatMessage; at: number } | undefined,
 ): CarryOverSnapshot {
-  const byUser = messages.filter(userWords);
+  const part = delta.slice(0, cut);
+  const messages = part.filter((m) => m !== answered?.message);
+  const byUser = part.filter(userWords);
   const first = byUser[0];
   const last = byUser.at(-1);
   const summary: string[] = [];
-  if (first) summary.push(`Opening request: ${short(textOf(first), 300)}`);
-  if (last && last !== first) summary.push(`Latest user message in this part: ${short(textOf(last), 300)}`);
-  if (answered) summary.push(`The message being answered, from ${sentBy(answered)}, comes after them: it is sent below as it is.`);
+  const isAnswered = (m: ChatMessage) => m === answered?.message;
+  if (first) summary.push(`Opening request: ${isAnswered(first) ? 'the message being answered, below' : short(textOf(first), 300)}`);
+  if (last && last !== first && !isAnswered(last)) summary.push(`Latest user message in this part: ${short(textOf(last), 300)}`);
+  if (answered) {
+    // Where it was in the chat: after every summarized message, or among them.
+    const place =
+      answered.at === cut - 1
+        ? 'comes after them'
+        : answered.at === 0
+          ? 'comes before them'
+          : `comes after the first ${answered.at === 1 ? 'one' : answered.at} of them`;
+    summary.push(`The message being answered, from ${sentBy(answered.message)}, ${place}: it is sent below as it is.`);
+  }
   const s = conv.schedule;
   if (s?.goal) {
     summary.push(`Tracked goal (${s.tracking?.status ?? 'working'}): ${short(s.goal, 260)}`);
@@ -114,11 +127,11 @@ function buildCarryOverSnapshot(
   for (const m of [...messages].reverse())
     for (const c of [...(m.changes ?? [])].reverse())
       for (const f of [...c.files].reverse()) if (files.size < MAX_CHANGED) files.add(f.path);
-  // Answered once the user wrote after it, in the summarized part or in the messages sent as they are.
-  const all = [...messages, ...later];
-  const answeredLater = (i: number) => all.slice(i + 1).some(userWords);
-  for (const [i, m] of messages.entries()) {
-    if (m.author.kind !== 'agent' || m.status !== 'done' || m.passed) continue;
+  // Answered once the user wrote after it, in the summarized part (the answered message included) or in the messages
+  // sent as they are: by place in `delta`.
+  const answeredLater = (i: number) => delta.slice(i + 1).some(userWords);
+  for (const [i, m] of part.entries()) {
+    if (isAnswered(m) || m.author.kind !== 'agent' || m.status !== 'done' || m.passed) continue;
     const text = textOf(m);
     if (text) decisions.push(`${speaker(conv, m)}: ${short(text.split('\n')[0]!, 220)}`);
     if (m.asked && !answeredLater(i)) openItems.push(`${speaker(conv, m)} asked: ${short(text, 180, true)}`);
@@ -207,7 +220,7 @@ export function compactFreshHistory(
   const earlier = delta.slice(0, cut).filter((m) => m !== answered);
   if (!earlier.length) return whole();
   const kept = [...(answered ? [answered] : []), ...delta.slice(cut)];
-  const snap = buildCarryOverSnapshot(conv, earlier, kept, answered);
+  const snap = buildCarryOverSnapshot(conv, delta, cut, answered ? { message: answered, at } : undefined);
   return {
     kept,
     snapshot: renderCarryOverSnapshot(snap),

@@ -436,7 +436,8 @@
             minutes later; after the third failure a note says it is not tried again. How many times and the first wait are
             in <a href="../tools/#runtime-limits"><b>Settings → Advanced → Runtime limits</b></a>; 0 retries turns them off.
             It goes again only while the automation still takes it: once you turned it off, switched it to only its command,
-            removed what it waits for, or deleted it, nothing is sent and no command runs.
+            removed what it waits for, or deleted it, nothing is sent and no command runs; an automation you made again in
+            the same chat is a new one, which never gets what the deleted one was sent.
           </p>
         </section>
 
@@ -560,7 +561,8 @@
             </p>
             <p>
               When the run a call started fails, the same message, with what the program sent, goes again 2 and then 10
-              minutes later, as for an event. A call that comes while the team is busy is refused at once, so the program can call again.
+              minutes later, as for an event, but not a call that came while the automation was off. A call that comes while
+              the team is busy is refused at once, so the program can call again.
             </p>
           </section>
         </details>

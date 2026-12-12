@@ -37,13 +37,17 @@ function reopen(): Database {
   return db;
 }
 
-/** Restore the project tables from schema 54 before replaying migrations against older databases. */
-/** Undoes schema 70 (a project's task review, held messages and first messages); 71's tables are made only when missing. */
-/** What a rewind to before schema 72 takes away: a column cannot be added twice (migration 72). */
-const UNDO_SCHEMA_72 = 'ALTER TABLE schedules DROP COLUMN held_event;';
-/** What a rewind to before schema 70 takes away, and what came after it that cannot be made twice (72). */
-const UNDO_FROM_SCHEMA_70 = `${UNDO_SCHEMA_72} DROP TABLE task_openings; DROP INDEX task_messages_held; ALTER TABLE task_messages DROP COLUMN held; ALTER TABLE conversation_groups DROP COLUMN task_review; ALTER TABLE conversation_groups DROP COLUMN task_start;`;
+/** What a rewind to before schema 74 takes away: its columns, which cannot be added twice. */
+const UNDO_SCHEMA_74 = 'ALTER TABLE conversations DROP COLUMN held_by_stop; ALTER TABLE schedules DROP COLUMN made_id;';
+/** What a rewind to before schema 72 takes away: the columns added since, which cannot be added twice (72 and 74). */
+const UNDO_SINCE_SCHEMA_72 = `ALTER TABLE schedules DROP COLUMN held_event; ${UNDO_SCHEMA_74}`;
+/**
+ * What a rewind to before schema 70 takes away (a project's task review, held messages and first messages), and what
+ * came after it that cannot be made twice (72 and 74's columns); 71's and 73's tables are made only when missing.
+ */
+const UNDO_FROM_SCHEMA_70 = `${UNDO_SINCE_SCHEMA_72} DROP TABLE task_openings; DROP INDEX task_messages_held; ALTER TABLE task_messages DROP COLUMN held; ALTER TABLE conversation_groups DROP COLUMN task_review; ALTER TABLE conversation_groups DROP COLUMN task_start;`;
 
+/** Restore the project tables from schema 54 before replaying migrations against older databases. */
 function restoreProjectSchema54(): void {
   db.exec(UNDO_FROM_SCHEMA_70);
   const triggers = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'task_updated_*'").all();
@@ -1031,7 +1035,7 @@ describe('Store (SQLite)', () => {
       at: 5,
     };
     // As a server before schema 71 left them: where the turns stood on the conversation, the run in flight on its schedule.
-    db.exec(`${UNDO_SCHEMA_72} DROP TABLE cli_session_grants; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers;
+    db.exec(`${UNDO_SINCE_SCHEMA_72} DROP TABLE cli_session_grants; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers;
              DROP TABLE durable_runs; PRAGMA user_version = 70;`);
     db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(JSON.stringify({ ...resume, resumes: 1, clean: true }), conv.id);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
@@ -1069,7 +1073,7 @@ describe('Store (SQLite)', () => {
     after.create(third);
     third.schedule = { ...schedule };
     after.saveSchedule(third);
-    db.exec(`${UNDO_SCHEMA_72} DROP TABLE cli_session_grants; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers;
+    db.exec(`${UNDO_SINCE_SCHEMA_72} DROP TABLE cli_session_grants; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers;
              DROP TABLE durable_runs; PRAGMA user_version = 70;`);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
       JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),
@@ -1838,6 +1842,61 @@ describe('Store (SQLite)', () => {
     expect(store.heldScheduleEvent(b.id, 'check')).toBeUndefined();
   });
 
+  it("keeps the user's Stop holding a chat, and an automation's own id: kept through its changes, another one's once made again (schema 74)", () => {
+    const store = new Store(db);
+    const conv = { ...sampleConversation(), id: 'held-and-made' };
+    store.create(conv);
+    conv.schedule = {
+      text: 'handle it',
+      repeat: { kind: 'manual' },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 1,
+    };
+    store.saveSchedule(conv);
+    const first = conv.schedule.id!;
+    expect(first).toMatch(/^[0-9a-f-]{32,36}$/);
+    // Changed: the same automation. Saved from a copy that never had its id (the HTTP API's): the same still.
+    conv.schedule = { ...conv.schedule, text: 'handle it better', id: undefined };
+    store.saveSchedule(conv);
+    expect(conv.schedule.id).toBe(first);
+    expect(new Store(reopen()).get(conv.id)!.schedule).toMatchObject({ id: first, text: 'handle it better' });
+    // Deleted and made again: another one.
+    const again = new Store(db);
+    const live = again.get(conv.id)!;
+    const made = { ...live.schedule!, id: undefined };
+    delete live.schedule;
+    again.saveSchedule(live);
+    live.schedule = made;
+    again.saveSchedule(live);
+    expect(live.schedule.id).toEqual(expect.any(String));
+    expect(live.schedule.id).not.toBe(first);
+    // The Stop's hold, saved and read back; let go, not.
+    live.heldByStop = true;
+    again.saveHeldByStop(live);
+    expect(new Store(reopen()).get(conv.id)!.heldByStop).toBe(true);
+    const held = new Store(db).get(conv.id)!;
+    delete held.heldByStop;
+    new Store(db).saveHeldByStop(held);
+    expect(new Store(reopen()).get(conv.id)!.heldByStop).toBeUndefined();
+    // A database from before 74: the automation it had gets an id of its own, kept from then on, and no chat is held.
+    db.exec(`${UNDO_SCHEMA_74} PRAGMA user_version = 73;`);
+    const upgraded = new Store(reopen());
+    const made_id = (db.prepare('SELECT made_id FROM schedules WHERE conversation_id = ?').get(conv.id) as { made_id: string | null })
+      .made_id;
+    expect(made_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(upgraded.get(conv.id)!.schedule!.id).toBe(made_id);
+    expect(upgraded.get(conv.id)!.heldByStop).toBeUndefined();
+    const changed = upgraded.get(conv.id)!;
+    changed.schedule = { ...changed.schedule!, text: 'after the upgrade', id: undefined };
+    upgraded.saveSchedule(changed);
+    expect(changed.schedule.id).toBe(made_id);
+  });
+
   it('settles the events and webhook calls an automation waits to try again when it is deleted, its timers with them', () => {
     const store = new Store(db);
     const conv = { ...sampleConversation(), id: 'settled-on-delete' };
@@ -1882,7 +1941,9 @@ describe('Store (SQLite)', () => {
     // no build reads any more.
     const conv = { ...sampleConversation(), id: 'old-build' };
     new Store(db).create(conv);
-    db.exec('DROP TABLE cli_session_grants; DROP INDEX durable_signals_run; DROP INDEX durable_timers_run; PRAGMA user_version = 72;');
+    db.exec(
+      `${UNDO_SCHEMA_74} DROP TABLE cli_session_grants; DROP INDEX durable_signals_run; DROP INDEX durable_timers_run; PRAGMA user_version = 72;`,
+    );
     db.prepare(
       `INSERT INTO durable_signals (id, conversation_id, kind, payload, status, attempts, max_attempts, created_at, updated_at)
        VALUES ('old', ?, 'command_event', '{}', 'pending', 0, 1, 1, 1)`,

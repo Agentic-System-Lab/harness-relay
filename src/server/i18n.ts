@@ -1200,8 +1200,9 @@ const zhTW = {
   },
   turnHeartbeatTimeout: (minutes: number) =>
     `CLI 已經 ${minutes} 分鐘沒有任何動靜，當作卡住停下，再試一次。模型若需要安靜想更久（例如較慢的本機模型），可以在「設定 → 進階 → 執行上限與環境參數 → 失敗與重新啟動 → 回合沒有動靜多久就重試」調長或關閉。`,
-  limitRetryGaveUp: (name: string, why: 'busy' | 'user' | 'queue') =>
+  limitRetryGaveUp: (name: string, why: 'stopped' | 'busy' | 'user' | 'queue') =>
     ({
+      stopped: `方案的額度已經重置，但你停止了團隊，@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
       busy: `方案的額度已經重置，但對話一直在忙，@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
       user: `方案的額度已經重置，但對話一直在等你處理（回答、核准、確認團隊或沒通過的檢查），@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
       queue: `方案的額度已經重置，但輸入框上方還有等你送出的訊息，@${name} 沒有自己再回覆一次；請送出它們，或直接問它。`,
@@ -1582,6 +1583,7 @@ const zhTW = {
   eventRefused: (why: EventRefusal) =>
     ({
       gone: '這個對話沒有自動任務了',
+      remade: '這個自動任務刪除後重新建立過，已經不是這件事要交給的那一個',
       commandOnly: '這個自動任務現在只執行它的固定指令，不再把事件交給團隊',
       noHook: '這個自動任務的 webhook 已經移除',
       goalReached: '這個自動任務追蹤的目標已經達成，它也已關閉',
@@ -3092,6 +3094,7 @@ const en: ServerMessages = {
     `The CLI showed no sign of activity for ${minutes} minutes: stopped as stuck, and tried again. If the model needs to think quietly for longer (a slow local model, say), raise or turn off Settings → Advanced → Runtime limits → Failures & restarts → Silence before a turn is tried again.`,
   limitRetryGaveUp: (name, why) =>
     ({
+      stopped: `The plan's usage limit has reset, but you stopped the team, so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
       busy: `The plan's usage limit has reset, but the chat stayed busy, so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
       user: `The plan's usage limit has reset, but the chat kept waiting for you (an answer, an approval, a team to confirm or checks that did not pass), so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
       queue: `The plan's usage limit has reset, but messages kept waiting above the message box for you to send, so @${name} did not take its turn again by itself. Send them, or ask it directly.`,
@@ -3490,6 +3493,7 @@ const en: ServerMessages = {
   eventRefused: (why) =>
     ({
       gone: 'This conversation has no automation any more',
+      remade: 'This automation was deleted and made again: it is not the one this came for',
       commandOnly: 'This automation now only runs its fixed command, and gives the team no event',
       noHook: "This automation's webhook was removed",
       goalReached: 'The goal this automation tracks is reached, and it is turned off',

@@ -3995,6 +3995,12 @@ export interface NewScheduleHook {
  * conversation.
  */
 export interface ConversationSchedule {
+  /**
+   * The automation's own id, made when it is first saved and kept through every change (`schedules.made_id`, schema 74):
+   * one deleted and made again in the chat is another, which never takes what was found or called for the first
+   * (`EventFrom.automation`, `eventRefusal()`). Never sent to the browser.
+   */
+  id?: string;
   text: string;
   /** Files sent with every run. Only their metadata goes to the browser. */
   attachments?: Extract<MessagePart, { type: 'attachment' }>[];
@@ -4402,6 +4408,13 @@ export interface Conversation {
   queue?: ChatMessage[];
   /** An agent asked the user something and the team waits for the answer. */
   pause?: RunPause;
+  /**
+   * The user pressed Stop, and has not gone on since: Harness Relay starts nothing here by itself (`userHolds()`),
+   * neither the messages that wait, a job's end, a turn put off until a usage limit reset, nor a project's wake, until
+   * the user goes on (`stopHoldAfter()`): a run that starts, theirs or their automation's (`start()`), or a message of
+   * theirs or their automation's that waits in the queue (`enqueue()`). Saved in `conversations.held_by_stop`, schema 74.
+   */
+  heldByStop?: true;
   /** A message the team is sent at set times. */
   schedule?: ConversationSchedule;
   /** It was branched from another conversation (see `ConversationBranch`). */

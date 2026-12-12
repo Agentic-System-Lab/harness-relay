@@ -82,7 +82,7 @@ import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHa
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
-import { eventRefusal, nextRun, type EventFrom } from '../shared/schedule';
+import { eventRefusal, nextRun, signalEventFrom, type EventFrom } from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
 import {
   CHECK_LIMITS,
@@ -254,7 +254,10 @@ import {
   eventSignalAttempts,
   pauseReminderSends,
   recoveryStep as durableRecoveryStep,
-  holdReleaseStarts,
+  heldForUser as holdsForUser,
+  stopHoldAfter,
+  type StopHoldEvent,
+  type UserHolds,
   attemptSession,
   signalAtRestart,
   takesWaitingMessages,
@@ -453,11 +456,12 @@ export function forClient(conv: Conversation): Conversation {
 /**
  * A schedule as browsers get it (in a conversation, its `conversation` event, the schedule routes'
  * answers): what an automation's checks keep of every event and file they saw (each trigger's
- * `seen`, `files`) stays in the server, where only the checks read it.
+ * `seen`, `files`) stays in the server, where only the checks read it, and so does its own id.
  */
 export function scheduleForClient(s: ConversationSchedule): ConversationSchedule {
-  if (!s.watches) return s;
-  return { ...s, watches: s.watches.map(({ seen: _seen, files: _files, heldFiles: _held, ...watch }) => watch) };
+  const { id: _id, ...rest } = s;
+  if (!rest.watches) return rest;
+  return { ...rest, watches: rest.watches.map(({ seen: _seen, files: _files, heldFiles: _held, ...watch }) => watch) };
 }
 
 /** A reversible import of one chat’s files into its project worktree. */
@@ -826,6 +830,20 @@ function originOf(opts: StartOptions): DurableRunOrigin {
  * conversation, or the server is stopping — so
  * try again shortly (`reason` says why). `chatId`: the conversation it opened (`newChat`).
  */
+/**
+ * How an automation's message is sent (`sendScheduled()`): with an event, where it came from (`from`: the automation it
+ * came for, a trigger's or a webhook's call); a time the scheduler sends (`retries`, its try `attempt`); the signal that
+ * records it (`signalId`).
+ */
+export interface ScheduledSendOptions {
+  event?: string;
+  eventSource?: EventSource;
+  from?: EventFrom;
+  attempt?: number;
+  retries?: boolean;
+  signalId?: string;
+}
+
 export type ScheduledSend =
   | { result: 'sent'; chatId?: string }
   | { result: 'queued' }
@@ -1561,9 +1579,9 @@ export class Orchestrator {
    * Conversations whose run is being set up, by what holds each meanwhile (a message sent then waits in the queue):
    * a start (`start()`), or the hold of a run a restart carries on (`holdForCarryOn()`), from the moment that is decided
    * until its start lets go. The user's Stop marks the claims a conversation has then (`stop()`), before there is a run to
-   * stop, and each owner reads its own: a start stops the run it registers (which so ends as any run stopped does), a
-   * hold starts nothing as it lets go (`holdReleaseStarts()`). A claim goes with its owner, and its Stop with it: a
-   * Stop never reaches a later run.
+   * stop, and a start reads its own: it stops the run it registers (which so ends as any run stopped does). A claim goes
+   * with its owner, and its Stop with it: a Stop never reaches a later run (what Harness Relay would start by itself
+   * after it waits on the Stop's own hold, `Conversation.heldByStop`).
    */
   private claims = new StartClaims();
   /** Conversations whose run (running or being set up) only designs the team: nobody is replying yet. */
@@ -1888,17 +1906,22 @@ export class Orchestrator {
 
   /**
    * Run `fn` with the conversation reserved: no run, apply or settings change can start on it until
-   * `fn` settles (requests in between get 409 `busyMessage`), and a delete waits for it. Once it is let go, what waited
-   * for the chat starts (`startWhenFree()`), unless `abort` was aborted (the user stopped it, or the chat is deleted).
+   * `fn` settles (requests in between get 409 `busyMessage`), and a delete waits for it. Once it is let go, one decision
+   * picks what starts: what the request starts itself, once `fn` went well (`then`, whether it started something: a team
+   * set by hand answers the question its design was for), else what waits for the chat (`startWhenFree()`, which the
+   * user's Stop holds: `userHolds()`).
    */
-  async exclusive<T>(convId: string, busyMessage: string, fn: () => Promise<T>, opts: { abort?: AbortSignal } = {}): Promise<T> {
+  async exclusive<T>(convId: string, busyMessage: string, fn: () => Promise<T>, opts: { then?: () => boolean } = {}): Promise<T> {
     this.checkAvailable(convId, busyMessage);
     const release = this.reserve(convId);
+    let went = false;
     try {
-      return await fn();
+      const out = await fn();
+      went = true;
+      return out;
     } finally {
       release();
-      if (!opts.abort?.aborted) this.startWhenFree(convId);
+      if (!(went && opts.then?.())) this.startWhenFree(convId);
     }
   }
 
@@ -2454,11 +2477,13 @@ export class Orchestrator {
 
   /**
    * Starts what waits for the chat (`startNext()`) once something that held it let go, if nothing else holds it: a
-   * schedule's own command run, a request that reserved it (`exclusive()`).
+   * schedule's own command run, a request that reserved it (`exclusive()`), a folder's hold (`holdFolder()`), the hold of
+   * a run a restart carries on (`holdForCarryOn()`). The one way each of them starts what waits: never after the user's
+   * Stop, which holds it until the user goes on (`userHolds()`). Whether something started.
    */
-  private startWhenFree(convId: string): void {
+  private startWhenFree(convId: string): boolean {
     const conv = this.store.get(convId);
-    if (conv && !this.closing && !this.deleting.has(convId) && !this.isBusy(convId)) this.startNext(conv);
+    return Boolean(conv && !this.closing && !this.deleting.has(convId) && !this.isBusy(convId) && this.startNext(conv));
   }
 
   /**
@@ -3126,8 +3151,7 @@ export class Orchestrator {
       if (o.files) count(this.filesHolds, -1);
       const left = count(this.folderHolds, -1);
       this.emitStatus(conv.id);
-      const now = this.store.get(conv.id);
-      if (left <= 0 && o.startQueue !== false && now && !this.closing && !this.deleting.has(conv.id)) this.startNext(now);
+      if (left <= 0 && o.startQueue !== false) this.startWhenFree(conv.id);
     };
   }
 
@@ -4141,32 +4165,24 @@ export class Orchestrator {
    * A time not skipped (sent, queued, failed) ends the note of the times skipped before it, also when it
    * wrote nothing in this chat (a new chat each time).
    */
-  async sendScheduled(
-    convId: string,
-    at = Date.now(),
-    opts: { event?: string; eventSource?: EventSource; trigger?: string; attempt?: number; retries?: boolean; signalId?: string } = {},
-  ): Promise<ScheduledSend> {
+  async sendScheduled(convId: string, at = Date.now(), opts: ScheduledSendOptions = {}): Promise<ScheduledSend> {
     const sent = await this.trySendScheduled(convId, at, opts);
     if (sent.result !== 'skipped' && sent.result !== 'busy') this.skipNotes.delete(convId);
     return sent;
   }
 
-  private async trySendScheduled(
-    convId: string,
-    at: number,
-    opts: { event?: string; eventSource?: EventSource; trigger?: string; attempt?: number; retries?: boolean; signalId?: string },
-  ): Promise<ScheduledSend> {
+  private async trySendScheduled(convId: string, at: number, opts: ScheduledSendOptions): Promise<ScheduledSend> {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     const s = conv.schedule;
     if (!s) throw new HttpError(404, t().scheduleNotFound);
     // Not lost: sent (or counted as missed) when the server is back.
     if (this.closing) return { result: 'busy', reason: t().shuttingDown };
-    // An event (one of its triggers' when `trigger` names it, else a webhook's call) goes only while the automation, as
-    // it is now, takes it (`eventRefusal()`): the test its call and each retry of its signal pass too.
+    // An event (what one of its triggers found, a webhook's call) goes only while the automation it came for, as it is
+    // now, takes it (`eventRefusal()`): the test its call and each retry of its signal pass too. One that says not where
+    // it came from goes nowhere.
     if (opts.event !== undefined) {
-      const from: EventFrom = opts.trigger !== undefined ? { kind: 'event_trigger', trigger: opts.trigger } : { kind: 'webhook' };
-      const refused = eventRefusal(s, from, { retry: false });
+      const refused = opts.from ? eventRefusal(s, opts.from, { retry: false }) : 'gone';
       if (refused) return { result: 'skipped', reason: t().eventRefused(refused) };
     }
     // Only its fixed command runs, never the team. A webhook's call, whose body only the team would read,
@@ -5467,10 +5483,14 @@ export class Orchestrator {
     if (conv.pause || conv.queue?.length) throw new HttpError(409, t().scheduleSkillsDesignLater);
   }
 
-  /** Stop the conversation's run, if there is one, and wait until it has wound down. */
+  /**
+   * Stop the conversation's run, if there is one, and wait until it has wound down: the user's Stop, which holds the chat
+   * as theirs does (`stopHold()`), so that its end starts nothing before the message they send with it.
+   */
   private async interrupt(convId: string): Promise<void> {
     const run = this.runs.get(convId);
     if (!run) return;
+    this.stopHold(convId, 'stop');
     run.abort.abort();
     await run.done;
   }
@@ -5532,6 +5552,9 @@ export class Orchestrator {
       removeAttachments(conv.id, files);
       throw err;
     }
+    // A message of the user's or their automation's: they go on, and what the Stop left goes ahead of it once the chat
+    // is free (behind a team checks' command, say). A job's end is Harness Relay's own: it waits on the hold.
+    if (!job) this.stopHold(conv.id, 'go_on');
   }
 
   private saveQueue(conv: Conversation, request?: TaskRequest): void {
@@ -5588,6 +5611,8 @@ export class Orchestrator {
   private startQueued(conv: Conversation, claims?: readonly string[]): boolean {
     if (!conv.queue?.length || !this.mayStart(conv)) return false;
     const holds = this.userHolds(conv);
+    // The user stopped the team: what waits is theirs to send (their next message or Continue takes it along).
+    if (holds.stopped) return false;
     if (holds.designFailed) return false;
     // An agent asked the user something: what was written before the question waits for the answer.
     if (holds.pause) return false;
@@ -5630,21 +5655,18 @@ export class Orchestrator {
   }
 
   /**
-   * What holds the chat for the user, so that what Harness Relay would start there by itself waits for them: an agent's
-   * question (`pause`), a team design to confirm (`plan`, which `mayStart()` also refuses) or one that failed, team
-   * checks that did not pass (they decide: Send, Skip or Fix), the chat handed back at one of Relay's limits. Every
-   * start Harness Relay makes by itself reads them here: the messages waiting (`startQueued()`, which lets an
+   * What holds the chat for the user, so that what Harness Relay would start there by itself waits for them: their Stop
+   * (`stopped`, until the user goes on: `Conversation.heldByStop`), an agent's question (`pause`), a team design to confirm
+   * (`plan`, which `mayStart()` also refuses) or one that failed, team checks that did not pass (they decide: Send, Skip
+   * or Fix), the chat handed back at one of Relay's limits. Every start Harness Relay makes by itself reads them here,
+   * wherever the chat comes free (`startWhenFree()`, a run's end): the messages waiting (`startQueued()`, which lets an
    * automation's through failed checks, and the user's own through a hand-back), a turn taken again after a usage limit
-   * reset (`makeUpStepOf()`, whose note names what held it: `madeUpHeldBy()`), a job's end (`jobEnded()`).
+   * reset (`makeUpStepOf()`, whose note names what held it: `madeUpHeldBy()`), a job's end (`jobEnded()`); a project's
+   * wake reads the Stop (`wakeThread()`).
    */
-  private userHolds(conv: Conversation): {
-    pause: boolean;
-    plan: boolean;
-    designFailed: boolean;
-    checks: boolean;
-    handedBack: boolean;
-  } {
+  private userHolds(conv: Conversation): UserHolds {
     return {
+      stopped: Boolean(conv.heldByStop),
       pause: Boolean(conv.pause),
       plan: Boolean(pendingPlan(conv.messages)),
       designFailed: latestDesignSinceReply(conv.messages)?.status === 'failed',
@@ -5655,8 +5677,7 @@ export class Orchestrator {
 
   /** Something holds the chat for the user (`userHolds()`). */
   private heldForUser(conv: Conversation): boolean {
-    const h = this.userHolds(conv);
-    return h.pause || h.plan || h.designFailed || h.checks || h.handedBack;
+    return holdsForUser(this.userHolds(conv));
   }
 
   /** Nothing else is going on, and a team may answer (none is waiting for confirmation). */
@@ -6829,6 +6850,10 @@ export class Orchestrator {
       // A tracking schedule's message goes out now (or one that waited in the queue): its time is in flight.
       this.markInFlight(tracking, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
+      // The user goes on: their Stop held the chat until a run (theirs, or their automation's: Harness Relay's own starts
+      // wait on the hold) started, and what Harness Relay starts by itself goes again after it. Not one stopped while it
+      // was being set up, which leaves it held.
+      if (!claim.stopped) this.stopHold(convId, 'go_on');
       this.runs.set(convId, run);
       // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
       if (claim.stopped) run.abort.abort();
@@ -6897,13 +6922,15 @@ export class Orchestrator {
           if (!this.closing) this.memory.maybeTidy();
           // And looks through the chats for topics to suggest, once a day at most, when enough is new.
           if (!this.closing) this.suggestions.maybeLook();
-          // What its end starts (`afterRunEnd()`). After Stop, messages sent meanwhile keep waiting.
-          const next =
-            !run.abort.signal.aborted &&
-            this.afterRunEnd(conv, {
-              ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
-              ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
-            });
+          // What its end starts (`afterRunEnd()`). A stopped run's own next steps (a design's answer, a fix) never start;
+          // what waits starts as wherever the chat comes free, which the Stop holds until the user goes on (a message
+          // they sent as it wound down).
+          const next = run.abort.signal.aborted
+            ? this.startNext(conv)
+            : this.afterRunEnd(conv, {
+                ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
+                ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
+              });
           if (!next) {
             // Nothing took over from it: its record ends as it ended.
             if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
@@ -6941,7 +6968,7 @@ export class Orchestrator {
    * first (`startQueued()`, which nothing else calls), then a turn put off until a usage limit reset whose reset came,
    * then a project's messages. Whether something started; a run it starts takes over `claims`.
    */
-  startNext(conv: Conversation, claims?: readonly string[]): boolean {
+  private startNext(conv: Conversation, claims?: readonly string[]): boolean {
     return this.startQueued(conv, claims) || this.takeMadeUpTurn(conv) || this.wakeThread(conv.id);
   }
 
@@ -7169,6 +7196,8 @@ export class Orchestrator {
     // The team's run first: a fixed command run meanwhile (an outbox Send, a Try it) is left to its own card,
     // where Stop stops it; a command that publishes is not stopped halfway by a Stop meant for the team.
     if (this.isRunning(convId)) {
+      // Held for the user from now on, before anything it stops lets go of the chat (`heldByStop`).
+      this.stopHold(convId, 'stop');
       this.runs.get(convId)?.abort.abort();
       this.checking.get(convId)?.abort();
       // A run being set up (one a restart carries on, held, too): stopped as soon as it is one.
@@ -7177,7 +7206,24 @@ export class Orchestrator {
     }
     // Else a fixed command's run its cards follow (`commandRunning()`): the chat's Stop is there even where
     // the chat has no card of it (a run of a command saved from another chat of the folder, or removed since).
-    for (const r of this.commandRuns.values()) if (r.convId === convId) r.abort.abort();
+    const runs = [...this.commandRuns.values()].filter((r) => r.convId === convId);
+    if (runs.length) this.stopHold(convId, 'stop');
+    for (const r of runs) r.abort.abort();
+  }
+
+  /**
+   * The user's Stop hold (`Conversation.heldByStop`, saved) after `event` (`stopHoldAfter()`): set by their Stop, so that
+   * what Harness Relay would start there by itself waits (`userHolds()`), ended when the user goes on: a run that starts
+   * (`start()`), or a message of theirs or their automation's that waits in the queue (`enqueue()`).
+   */
+  private stopHold(convId: string, event: StopHoldEvent): void {
+    const conv = this.store.get(convId);
+    if (!conv) return;
+    const held = stopHoldAfter(Boolean(conv.heldByStop), event);
+    if (Boolean(conv.heldByStop) === held) return;
+    if (held) conv.heldByStop = true;
+    else delete conv.heldByStop;
+    this.store.saveHeldByStop(conv);
   }
 
   /** Whether a fixed command's run of this conversation goes (its folder held): the chat offers Stop. */
@@ -7586,100 +7632,95 @@ export class Orchestrator {
     const abort = new AbortController();
     // Reserved at once (before anything is awaited), so the team cannot start writing (and take over
     // these locks) while the patches are checked and applied; what waited meanwhile starts once it is let go, unless
-    // its checks were stopped (`exclusive()`).
-    const work = this.exclusive(
-      convId,
-      t().busyApply,
-      async () => {
-        const wts = await this.currentWorktrees(conv, agentId);
-        if (!wts.length) throw new HttpError(400, t().nothingToApply);
-        const roots = wts.map((w) => w.root);
-        this.lockDirs(roots, conv, t().applyLocked);
-        try {
-          const checked: CheckedPatch[] = [];
-          const span = new Map<string, { base: string; head: string; files: Set<string> }>();
-          const heads: string[] = [];
-          for (const wt of wts) {
-            const head = await worktreeHead(wt.root, wt.branch);
-            heads.push(head);
-            const patch = await checkPatch(wt.root, wt.base, head);
-            if (!patch) continue;
-            checked.push(patch);
-            span.set(wt.root, { base: wt.base, head, files: new Set(patch.files.map((f) => f.path)) });
-          }
-          if (!checked.length) throw new HttpError(400, t().nothingToApply);
-          const name = team ? t().teamName : (this.agentById(conv, agentId)?.name ?? agentId);
-          const of = { agentId, name, heads: heads.join(' ') };
-          let card: ChatMessage | undefined;
-          // Applied anyway, or its commands confirmed: only for the result the latest card held back (this
-          // member's, as it was then), whose card then says it was applied (it still did not pass). Any other
-          // (a result changed since, another member's card latest) is checked again, from the start.
-          const latest = latestChecks(conv.messages);
-          const mine =
-            latest?.checks?.when === 'apply' && latest.checks.applyOf?.agentId === agentId && latest.checks.applyOf.heads === of.heads
-              ? latest
-              : undefined;
-          const force = Boolean(o.force && mine);
-          const confirm = Boolean(o.confirm && mine);
-          if (force && !mine!.checks!.applied) card = mine;
-          if (!force && hasApplyChecks(conv.settings.checks)) {
-            const folders = await this.foldersNow(conv);
-            if (conv.settings.checks.commands?.length && this.checkCommandDeps.platform !== 'win32') {
-              const extra = [...new Set(folders.map((f) => f.root))].filter((root) => !roots.includes(root));
-              this.lockDirs(extra, conv, t().applyLocked);
-              roots.push(...extra);
-            }
-            this.checking.set(convId, abort);
-            this.emitStatus(convId);
-            try {
-              card = await this.checkBeforeApply(conv, folders, of, checked, span, abort.signal, confirm);
-            } finally {
-              this.checking.delete(convId);
-              this.emitStatus(convId);
-            }
-            if (abort.signal.aborted || card.checks!.outcomes.some(blocking)) return { files: [], held: card.id };
-          }
-          const resetAll = () => {
-            for (const [id, list] of Object.entries(conv.worktrees)) {
-              for (const w of list) {
-                w.needsReset = true;
-                this.store.saveWorktree(conv.id, id, w);
-              }
-            }
-          };
-          let applied = 0;
-          try {
-            for (const patch of checked) {
-              await applyPatch(patch);
-              applied++;
-            }
-          } catch (err) {
-            // A file changed between the check and the apply: what was applied stays, and the
-            // directories have changed, so the worktrees start again from them.
-            if (applied) {
-              resetAll();
-              this.emitConversation(conv);
-            }
-            throw err;
-          }
-          const files = checked.flatMap((p) => p.files);
-          resetAll();
-          // The result that checked what was just applied still says how the folders are.
-          this.markChecksStale(conv, card);
-          if (card?.checks) {
-            card.checks = { ...card.checks, applied: true };
-            this.hub.emit(conv.id, { type: 'message', message: card });
-            this.store.saveMessage(conv.id, card, true);
-          }
-          this.systemNote(conv, team ? t().appliedTeamNote(files.length) : t().appliedNote(name, files.length));
-          this.emitConversation(conv);
-          return { files };
-        } finally {
-          this.unlockDirs(roots, conv.id);
+    // the user stopped its checks (`exclusive()`, the Stop's hold: `userHolds()`).
+    const work = this.exclusive(convId, t().busyApply, async () => {
+      const wts = await this.currentWorktrees(conv, agentId);
+      if (!wts.length) throw new HttpError(400, t().nothingToApply);
+      const roots = wts.map((w) => w.root);
+      this.lockDirs(roots, conv, t().applyLocked);
+      try {
+        const checked: CheckedPatch[] = [];
+        const span = new Map<string, { base: string; head: string; files: Set<string> }>();
+        const heads: string[] = [];
+        for (const wt of wts) {
+          const head = await worktreeHead(wt.root, wt.branch);
+          heads.push(head);
+          const patch = await checkPatch(wt.root, wt.base, head);
+          if (!patch) continue;
+          checked.push(patch);
+          span.set(wt.root, { base: wt.base, head, files: new Set(patch.files.map((f) => f.path)) });
         }
-      },
-      { abort: abort.signal },
-    );
+        if (!checked.length) throw new HttpError(400, t().nothingToApply);
+        const name = team ? t().teamName : (this.agentById(conv, agentId)?.name ?? agentId);
+        const of = { agentId, name, heads: heads.join(' ') };
+        let card: ChatMessage | undefined;
+        // Applied anyway, or its commands confirmed: only for the result the latest card held back (this
+        // member's, as it was then), whose card then says it was applied (it still did not pass). Any other
+        // (a result changed since, another member's card latest) is checked again, from the start.
+        const latest = latestChecks(conv.messages);
+        const mine =
+          latest?.checks?.when === 'apply' && latest.checks.applyOf?.agentId === agentId && latest.checks.applyOf.heads === of.heads
+            ? latest
+            : undefined;
+        const force = Boolean(o.force && mine);
+        const confirm = Boolean(o.confirm && mine);
+        if (force && !mine!.checks!.applied) card = mine;
+        if (!force && hasApplyChecks(conv.settings.checks)) {
+          const folders = await this.foldersNow(conv);
+          if (conv.settings.checks.commands?.length && this.checkCommandDeps.platform !== 'win32') {
+            const extra = [...new Set(folders.map((f) => f.root))].filter((root) => !roots.includes(root));
+            this.lockDirs(extra, conv, t().applyLocked);
+            roots.push(...extra);
+          }
+          this.checking.set(convId, abort);
+          this.emitStatus(convId);
+          try {
+            card = await this.checkBeforeApply(conv, folders, of, checked, span, abort.signal, confirm);
+          } finally {
+            this.checking.delete(convId);
+            this.emitStatus(convId);
+          }
+          if (abort.signal.aborted || card.checks!.outcomes.some(blocking)) return { files: [], held: card.id };
+        }
+        const resetAll = () => {
+          for (const [id, list] of Object.entries(conv.worktrees)) {
+            for (const w of list) {
+              w.needsReset = true;
+              this.store.saveWorktree(conv.id, id, w);
+            }
+          }
+        };
+        let applied = 0;
+        try {
+          for (const patch of checked) {
+            await applyPatch(patch);
+            applied++;
+          }
+        } catch (err) {
+          // A file changed between the check and the apply: what was applied stays, and the
+          // directories have changed, so the worktrees start again from them.
+          if (applied) {
+            resetAll();
+            this.emitConversation(conv);
+          }
+          throw err;
+        }
+        const files = checked.flatMap((p) => p.files);
+        resetAll();
+        // The result that checked what was just applied still says how the folders are.
+        this.markChecksStale(conv, card);
+        if (card?.checks) {
+          card.checks = { ...card.checks, applied: true };
+          this.hub.emit(conv.id, { type: 'message', message: card });
+          this.store.saveMessage(conv.id, card, true);
+        }
+        this.systemNote(conv, team ? t().appliedTeamNote(files.length) : t().appliedNote(name, files.length));
+        this.emitConversation(conv);
+        return { files };
+      } finally {
+        this.unlockDirs(roots, conv.id);
+      }
+    });
     this.checkWork.add(work);
     try {
       return await work;
@@ -9172,8 +9213,9 @@ export class Orchestrator {
     const pending = this.store.pendingTaskWake(convId);
     if (!group || !pending) return false;
     const byUser = Boolean(pending.request);
-    if (this.projectNeedsUser(conv) || conv.queue?.length || conv.agents.length === 0 || !this.mayStart(conv) || stoppedLast(conv.messages))
-      return false;
+    // The user stopped its latest reply, or stopped the chat since (`heldByStop`): its project messages wait for them.
+    const stopped = stoppedLast(conv.messages) || Boolean(conv.heldByStop);
+    if (this.projectNeedsUser(conv) || conv.queue?.length || conv.agents.length === 0 || !this.mayStart(conv) || stopped) return false;
     if (!byUser && handedBack(conv.messages)) return false;
     const attempt = wakesInARow(conv.messages) + 1;
     // The wakes in a row ran out: Relay hands the chat back (once; the messages wait for the user).
@@ -9428,27 +9470,23 @@ export class Orchestrator {
     const as = permission ?? conv.settings.permission;
     if (as === 'read-only') throw new HttpError(409, t().checksTryReadOnly);
     const abort = new AbortController();
-    // What waited meanwhile starts once it is let go, unless the command was stopped (`exclusive()`).
-    const work = this.exclusive(
-      convId,
-      t().busy,
-      async () => {
-        const roots = [...new Set((await this.foldersNow(conv)).map((f) => f.root))];
-        this.lockDirs(roots, conv);
-        this.checking.set(convId, abort);
+    // What waited meanwhile starts once it is let go, unless the user stopped the command (`exclusive()`, the Stop's
+    // hold: `userHolds()`).
+    const work = this.exclusive(convId, t().busy, async () => {
+      const roots = [...new Set((await this.foldersNow(conv)).map((f) => f.root))];
+      this.lockDirs(roots, conv);
+      this.checking.set(convId, abort);
+      this.emitStatus(convId);
+      try {
+        // In parallel mode as the checks before applying run: in the sandbox with full access too, when it starts.
+        const sandboxFirst = as === 'full' && conv.settings.mode === 'parallel' && (await this.checkCommandDeps.sandboxAvailable()).ok;
+        return await runCheckCommand(cmd, this.commandPlace(conv, abort.signal, sandboxFirst ? 'edit' : as), this.checkCommandDeps);
+      } finally {
+        this.unlockDirs(roots, conv.id);
+        this.checking.delete(convId);
         this.emitStatus(convId);
-        try {
-          // In parallel mode as the checks before applying run: in the sandbox with full access too, when it starts.
-          const sandboxFirst = as === 'full' && conv.settings.mode === 'parallel' && (await this.checkCommandDeps.sandboxAvailable()).ok;
-          return await runCheckCommand(cmd, this.commandPlace(conv, abort.signal, sandboxFirst ? 'edit' : as), this.checkCommandDeps);
-        } finally {
-          this.unlockDirs(roots, conv.id);
-          this.checking.delete(convId);
-          this.emitStatus(convId);
-        }
-      },
-      { abort: abort.signal },
-    );
+      }
+    });
     this.checkWork.add(work);
     try {
       return await work;
@@ -10166,7 +10204,9 @@ export class Orchestrator {
         );
       const msgs: ChatMessage[] = [];
       if (mode === 'parallel') {
-        if (!speakers.length) continue; // the user let the team go on without answering
+        // Nobody speaks this round when the user let the team go on without answering: on to the next. Never in a run
+        // that answers one member: a restart that finds that member's turn done ends it there (`restartSchedule()`).
+        if (!speakers.length) continue;
         // The round's turns run side by side: they all see what was sent before it starts.
         this.deliverBefore(conv, run, speakers);
         this.checkpoint(conv, run, s, {
@@ -10189,8 +10229,7 @@ export class Orchestrator {
         msgs.push(...settled.map((r) => (r as PromiseFulfilledResult<ChatMessage>).value));
         // The others answered already; the ones that asked answer again once the user replied.
         const askers = speakers.filter((_, i) => msgs[i]!.asked);
-        if (s.waiting) return waitAgain(s.waiting, askers);
-        if (askers.length) return pause(askers, []);
+        if (askers.length && !s.waiting) return pause(askers, []);
       } else {
         for (const [i, a] of speakers.entries()) {
           if (aborted()) break;
@@ -10208,12 +10247,14 @@ export class Orchestrator {
           msgs.push(msg);
           if (msg.asked && !s.waiting) return pause([a], speakers.slice(i + 1));
         }
-        if (s.waiting)
-          return waitAgain(
-            s.waiting,
-            speakers.filter((_, i) => msgs[i]?.asked),
-          );
       }
+      // A run that answers one of several members that wait (`waiting`) never goes past its round, whatever spoke in
+      // it: the team waits again, for the others and for any that asked now.
+      if (s.waiting)
+        return waitAgain(
+          s.waiting,
+          speakers.filter((_, i) => msgs[i]?.asked),
+        );
       if (msgs.length && !msgs.some(spoke)) break; // everyone passed: the discussion has converged
       prevRoundMsgs = msgs;
     }
@@ -10321,8 +10362,9 @@ export class Orchestrator {
    * round it stood at; later rounds with its participants. None when nobody is left. `cutOff`: the members whose turn
    * the stop cut off, each told so on its next turn (never one that had finished it). The members the user's answer is
    * for are told so still, and a run that answers one of several that wait leaves the chat waiting for the others
-   * (`RunResume.answersOne`), then waits for them again. None too for a record in a shape this server cannot read (an
-   * older or newer one's).
+   * (`RunResume.answersOne`), then waits for them again: it never goes past its round, so none when nobody is left in
+   * it (the chat waits for the others). None too for a record in a shape this server cannot read (an older or newer
+   * one's).
    */
   private restartSchedule(conv: Conversation, r: RunResume): { schedule: Schedule; cutOff: string[] } | undefined {
     if (!resumeReadable(r)) return undefined;
@@ -10334,7 +10376,7 @@ export class Orchestrator {
       const agent = byId(f.agentId);
       return agent ? [{ agent, ...(f.handedBy ? { handedBy: f.handedBy } : {}) }] : [];
     });
-    if (!first.length && (r.mode === 'relay' || r.round >= r.rounds)) return undefined;
+    if (!first.length && (r.mode === 'relay' || r.round >= r.rounds || r.answersOne)) return undefined;
     const participants = r.participants.flatMap((id) => byId(id) ?? []);
     return {
       schedule: {
@@ -10521,7 +10563,9 @@ export class Orchestrator {
       }
     }
     if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
-    this.systemNote(conv, t().resumedAfterRestart(schedule.first.map((f) => `@${f.agent.name}`)));
+    // Who speaks first: those its round still had, else the next round's.
+    const speaking = schedule.first.length ? schedule.first.map((f) => f.agent) : schedule.participants;
+    this.systemNote(conv, t().resumedAfterRestart(speaking.map((a) => `@${a.name}`)));
     const release = this.holdForCarryOn(conv.id, runId);
     return () => (this.closing ? Promise.resolve() : this.carryOnRun(conv, runId, cp, { schedule, cutOff })).finally(release);
   }
@@ -10531,8 +10575,8 @@ export class Orchestrator {
    * (`start()` holds it then): as a run starting, so that nothing else starts there meanwhile (a timer, an automation's
    * time: `isBusy()`), a message the user sends waits in the queue for it, and the user's Stop stops it as it starts
    * (the Stop marks the hold's claim and its start's: `claims`). What lets it go: when no run took it (its start failed,
-   * or it had nothing to carry on), the messages sent meanwhile are answered then, as at a run's end (a project's chat
-   * woken as at a run's end too), unless the user stopped it (`holdReleaseStarts()`).
+   * or it had nothing to carry on), what waits starts as wherever the chat comes free (`startWhenFree()`): the messages
+   * sent meanwhile, or a project's chat woken; never after the user's Stop, which holds it (`userHolds()`).
    */
   private holdForCarryOn(convId: string, runId: string): () => void {
     const release = this.reserve(convId);
@@ -10540,15 +10584,7 @@ export class Orchestrator {
     return () => {
       release();
       this.claims.unclaim(convId, claim);
-      const conv = this.store.get(convId);
-      const starts = holdReleaseStarts({
-        stopped: claim.stopped,
-        running: this.isRunning(convId),
-        closing: this.closing,
-        deleting: this.deleting.has(convId),
-      });
-      const next = conv && starts && this.startNext(conv);
-      if (!next) this.emitStatus(convId);
+      if (!this.startWhenFree(convId)) this.emitStatus(convId);
     };
   }
 
@@ -10787,11 +10823,12 @@ export class Orchestrator {
 
   /**
    * What held a turn put off until a usage limit reset at its last look (`makeUpStepOf()`), for the note that it gave up:
-   * the user's word (`heldForUser()`), a run or a request, or messages left waiting with nothing under way to send them
-   * (a Stop left them, or their start failed), which are the user's to send: a turn taken again would send them after it
-   * by itself (`startNext()`).
+   * the user's Stop, the user's word (`heldForUser()`), a run or a request, or messages left waiting with nothing under
+   * way to send them (their start failed), which are the user's to send: a turn taken again would send them after it by
+   * itself (`startNext()`).
    */
-  private madeUpHeldBy(conv: Conversation): 'busy' | 'user' | 'queue' {
+  private madeUpHeldBy(conv: Conversation): 'stopped' | 'busy' | 'user' | 'queue' {
+    if (conv.heldByStop) return 'stopped';
     if (this.heldForUser(conv)) return 'user';
     return this.mayStart(conv) && conv.queue?.length ? 'queue' : 'busy';
   }
@@ -10921,13 +10958,7 @@ export class Orchestrator {
     const sig = durable.getSignal(signalId);
     if (!sig || sig.status !== 'pending') return;
     const event = typeof sig.payload.event === 'string' ? sig.payload.event : undefined;
-    const trigger = typeof sig.payload.trigger === 'string' ? sig.payload.trigger : undefined;
-    const from: EventFrom | undefined =
-      sig.kind === 'webhook'
-        ? { kind: 'webhook' }
-        : sig.kind === 'event_trigger' && trigger !== undefined
-          ? { kind: 'event_trigger', trigger }
-          : undefined;
+    const from = signalEventFrom(sig.kind, sig.payload);
     if (event === undefined || !from || eventRefusal(conv.schedule, from, { retry: true })) {
       durable.completeSignal(sig.id);
       return;
@@ -10938,7 +10969,7 @@ export class Orchestrator {
       sent = await this.sendScheduled(conv.id, this.clock(), {
         event,
         ...(eventSource ? { eventSource } : {}),
-        ...(from.kind === 'event_trigger' ? { trigger: from.trigger } : {}),
+        from,
         signalId: sig.id,
       });
     } catch (err) {

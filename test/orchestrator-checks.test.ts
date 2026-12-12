@@ -695,6 +695,39 @@ describe('team checks: commands', () => {
     expect(conv.queue ?? []).toEqual([]);
   });
 
+  it('after a Stop, Check again sends what the user wrote meanwhile once its commands pass, what the Stop left first', async () => {
+    const conv = commanded('true');
+    orchestrator.checkCommandDeps = gated(Promise.resolve());
+    await orchestrator.send(conv.id, 'go');
+    await finish(conv.id);
+    // A message waits behind the team's next reply, and the user presses Stop: it is theirs to send.
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await orchestrator.send(conv.id, 'and then');
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(true));
+    expect((await orchestrator.send(conv.id, 'LEFT BY THE STOP')).queued).toBe(true);
+    orchestrator.stop(conv.id);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // Check again; meanwhile the user writes: it waits for the commands' result, and they went on.
+    let open!: () => void;
+    orchestrator.checkCommandDeps = gated(new Promise((r) => (open = r)));
+    await orchestrator.recheckChecks(conv.id, lastCard(conv).id);
+    expect((await orchestrator.send(conv.id, 'WRITTEN SINCE')).queued).toBe(true);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    const before = calls.length;
+    open();
+    await vi.waitFor(() => expect(lastCard(conv).checks!.status).toBe('passed'));
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    await finish(conv.id);
+    const prompt = calls.at(-1)!.prompt;
+    expect(prompt.indexOf('LEFT BY THE STOP')).toBeGreaterThan(-1);
+    expect(prompt.indexOf('WRITTEN SINCE')).toBeGreaterThan(prompt.indexOf('LEFT BY THE STOP'));
+    expect(conv.queue ?? []).toEqual([]);
+  });
+
   it('tries a command on the working directory as it is, posting nothing', async () => {
     const conv = commanded('true');
     orchestrator.checkCommandDeps = gated(Promise.resolve());

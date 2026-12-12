@@ -1,5 +1,5 @@
 import type { Conversation, ConversationSchedule, ScheduleResult, ScheduleTrigger, ScheduleWatch, WatchState } from '../shared/types';
-import { nextRun, triggerKey, watchOf } from '../shared/schedule';
+import { eventFromPayload, nextRun, triggerKey, watchOf, type EventFrom } from '../shared/schedule';
 import { DURABLE_LIMITS } from '../shared/durable';
 import { HttpError } from './errors';
 import { t, withLang } from './i18n';
@@ -416,10 +416,12 @@ export class Scheduler {
     await withLang(s.lang, async () => {
       // Recorded before it is sent (`durable_signals`): a run it starts that fails, or a send that fails, is sent again
       // (`signal_retry`). Each find is a signal of its own: the same text found again later is news again.
+      // Found for this automation: sent to it alone, never to one made again in the chat before it goes.
+      const from: EventFrom = { kind: 'event_trigger', trigger: key, automation: s.id ?? '' };
       const { signal } = this.store.durable.recordSignal({
         conversationId: convId,
         kind: 'event_trigger',
-        payload: { event: found.event, eventSource: trigger.source, trigger: key },
+        payload: { event: found.event, eventSource: trigger.source, ...eventFromPayload(from) },
         maxAttempts: this.orchestrator.eventSignalAttempts(),
       });
       let sent: ScheduledSend;
@@ -427,7 +429,7 @@ export class Scheduler {
         sent = await this.orchestrator.sendScheduled(convId, now, {
           event: found.event,
           eventSource: trigger.source,
-          trigger: key,
+          from,
           signalId: signal.id,
         });
       } catch (err) {

@@ -418,9 +418,9 @@ describe('background jobs in a conversation', () => {
       runs[0]!.end({ code: 0 });
       const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
       await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
-      // Not started, nor startable by itself: it waits for the user, and the chat still does.
+      // Not started, nor started when something that held the chat lets go: it waits for the user, and the chat still does.
       expect(conv.queue?.map((m) => m.eventSource)).toEqual(['job']);
-      expect(orchestrator.startNext(conv)).toBe(false);
+      await orchestrator.exclusive(conv.id, 'busy', async () => undefined);
       expect(orchestrator.isRunning(conv.id)).toBe(false);
       expect(calls).toHaveLength(1);
       expect(handedBack(conv.messages)).toBe(true);
@@ -431,6 +431,44 @@ describe('background jobs in a conversation', () => {
       expect(calls[1]!.prompt).toContain('<event source="job">');
       expect(conv.queue ?? []).toEqual([]);
       expect(handedBack(conv.messages)).toBe(false);
+    }));
+
+  it("holds a job's end in the queue after the user's Stop, which it does not end, until the user goes on", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      // The user asks something else, then presses Stop.
+      let release!: () => void;
+      fake.gate = new Promise((r) => (release = r));
+      await orchestrator.send(conv.id, 'meanwhile, tidy the README');
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      orchestrator.stop(conv.id);
+      release();
+      fake.gate = Promise.resolve();
+      await finish(conv.id);
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      // The job ends: Harness Relay's own message, it waits in the queue, and the Stop still holds the chat.
+      runs[0]!.end({ code: 0 });
+      const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+      await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
+      expect(conv.queue?.map((m) => m.eventSource)).toEqual(['job']);
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      await orchestrator.exclusive(conv.id, 'busy', async () => undefined);
+      expect(orchestrator.isRunning(conv.id)).toBe(false);
+      expect(calls).toHaveLength(2);
+      expect(store.durable.liveTimers(conv.id)).toEqual([]);
+      // Let the team continue: the job's end goes along.
+      await orchestrator.send(conv.id, '');
+      await finish(conv.id);
+      expect(calls).toHaveLength(3);
+      expect(calls[2]!.prompt).toContain('<event source="job">');
+      expect(conv.queue ?? []).toEqual([]);
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
     }));
 
   it.each(['failed', 'to confirm'] as const)(
@@ -465,7 +503,8 @@ describe('background jobs in a conversation', () => {
         // Waiting for the user, not for something that lets go by itself: no timer looks at it again.
         expect(conv.queue?.map((m) => m.eventSource)).toEqual(['job']);
         expect(store.durable.liveTimers(conv.id)).toEqual([]);
-        expect(orchestrator.startNext(conv)).toBe(false);
+        await orchestrator.exclusive(conv.id, 'busy', async () => undefined);
+        expect(orchestrator.isRunning(conv.id)).toBe(false);
         expect(calls).toHaveLength(1);
         // The user goes on (a message, or their word on the design): the job's end goes along.
         if (state === 'failed') await orchestrator.send(conv.id, 'go on');

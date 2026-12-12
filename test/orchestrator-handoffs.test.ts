@@ -575,6 +575,11 @@ describe('fixed command cards', () => {
       expect(orchestrator.folderHeld(conv.id)).toBe(false);
       expect(offered.at(-1)).toBe(false);
       expect(held.at(-1)).toBe(false);
+      // As when it stops the team, the chat's Stop holds the chat for the user until they go on (`heldByStop`).
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      await orchestrator.send(conv.id, 'go on');
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+      await finish(conv.id);
 
       // Removed in Settings while it runs (the route calls forgetCommand()): its run stops.
       h.aborted = false;

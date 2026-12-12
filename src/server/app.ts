@@ -220,7 +220,7 @@ import { buildMeetingSummaryPrompt, meetingSummaryTemplate } from '../shared/mee
 import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
-import { eventRefusal, nextRun, validTimeZone, watchOf } from '../shared/schedule';
+import { eventFromPayload, eventRefusal, nextRun, validTimeZone, watchOf, type EventFrom } from '../shared/schedule';
 import { proposalUpdate } from '../shared/scheduleProposal';
 import { checkReorganize } from './grouping';
 import { cardStatus, changesTask, projectFolderOf, taskText, threadOf } from './taskGroups';
@@ -2635,38 +2635,46 @@ export function createApp({
     if (!b.agents && !b.settings) return save(); // renaming is fine while the team replies
     let confirmed = false;
     // Reserved while the workspace is prepared, so no run starts with half-changed settings.
-    const res = await orchestrator.exclusive(conv.id, t().busySettings, async () => {
-      const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
-      // After the agents: creating a missing working directory is a side effect.
-      if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
-      const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
-      // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
-      if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
-        throw new HttpError(409, t().projectCwdFixed);
-      }
-      refuseRelayFolder(next);
-      // Edits never switch auto team on or off; a team set by hand replaces the lead agent's pending
-      // design (the next question is designed again).
-      if (conv.settings.autoTeam) next.autoTeam = true;
-      else delete next.autoTeam;
-      if (b.settings) await orchestrator.prepareWorkspace({ ...conv, settings: next });
-      if (Boolean(conv.settings.leadReview) !== reviewBefore) {
-        if (conv.settings.leadReview) next.leadReview = true;
-        else delete next.leadReview;
-      }
-      if (Boolean(conv.settings.steer) !== steerBefore) {
-        if (conv.settings.steer) next.steer = true;
-        else delete next.steer;
-      }
-      conv.agents = agents;
-      conv.settings = next;
-      confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents));
-      return save();
-    });
-    // Its folders (or permission) changed: their change tracking prepared ahead of the next turn.
-    if (b.settings) orchestrator.warmTracking(conv);
-    // The team set by hand answers the question its design was for.
-    if (confirmed) orchestrator.startConfirmed(conv);
+    const res = await orchestrator.exclusive(
+      conv.id,
+      t().busySettings,
+      async () => {
+        const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
+        // After the agents: creating a missing working directory is a side effect.
+        if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
+        const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
+        // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
+        if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
+          throw new HttpError(409, t().projectCwdFixed);
+        }
+        refuseRelayFolder(next);
+        // Edits never switch auto team on or off; a team set by hand replaces the lead agent's pending
+        // design (the next question is designed again).
+        if (conv.settings.autoTeam) next.autoTeam = true;
+        else delete next.autoTeam;
+        if (b.settings) await orchestrator.prepareWorkspace({ ...conv, settings: next });
+        if (Boolean(conv.settings.leadReview) !== reviewBefore) {
+          if (conv.settings.leadReview) next.leadReview = true;
+          else delete next.leadReview;
+        }
+        if (Boolean(conv.settings.steer) !== steerBefore) {
+          if (conv.settings.steer) next.steer = true;
+          else delete next.steer;
+        }
+        conv.agents = agents;
+        conv.settings = next;
+        confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents));
+        return save();
+      },
+      {
+        // Once it is let go: its folders (or permission) changed, their change tracking prepared ahead of the next turn; and
+        // the team set by hand answers the question its design was for, before anything else that waits (`exclusive()`).
+        then: () => {
+          if (b.settings) orchestrator.warmTracking(conv);
+          return confirmed && orchestrator.startConfirmed(conv);
+        },
+      },
+    );
     return res;
   });
 
@@ -2945,11 +2953,14 @@ export function createApp({
     const stored = store.hookHash(id);
     if (!given || !stored || !sameHash(hookHash(given), stored)) throw new HttpError(404, t().hookNotFound);
     const conv = getConv(id);
+    // For the automation as it is called: its send, and each retry of its signal, go to that one only, never to one made
+    // again in the chat meanwhile (the body is read first).
+    const from: EventFrom = { kind: 'webhook', automation: conv.schedule?.id ?? '' };
     // The test its send and each retry of its signal pass too (`eventRefusal()`): one that only runs its fixed command
     // never takes a webhook's call (its body would reach no one, and a program on this computer could run a command
     // that posts, even while the automation is paused), nor one whose goal is reached and that was turned off.
-    const refused = eventRefusal(conv.schedule, { kind: 'webhook' }, { retry: false });
-    if (!conv.schedule || refused === 'gone' || refused === 'noHook') throw new HttpError(404, t().hookNotFound);
+    const refused = eventRefusal(conv.schedule, from, { retry: false });
+    if (!conv.schedule || refused === 'gone' || refused === 'remade' || refused === 'noHook') throw new HttpError(404, t().hookNotFound);
     if (refused === 'commandOnly') throw new HttpError(409, t().hookCommandOnly);
     // Refused before it is read when it says it is larger, and read no further than the limit when it does not say.
     const tooLarge = () => new HttpError(413, t().hookBodyTooLarge(TRACKING_LIMITS.eventBytes / 1000));
@@ -2976,7 +2987,7 @@ export function createApp({
     const { signal } = store.durable.recordSignal({
       conversationId: id,
       kind: 'webhook',
-      payload: { event },
+      payload: { event, ...eventFromPayload(from) },
       maxAttempts: orchestrator.eventSignalAttempts(),
     });
     // In the automation's language as it was called: the automation may be removed while its call is sent.
@@ -2985,15 +2996,16 @@ export function createApp({
       withLang(lang, () => orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'settle' }));
     let sent: ScheduledSend;
     try {
-      sent = await withLang(lang, () => orchestrator.sendScheduled(id, now, { event, signalId: signal.id }));
+      sent = await withLang(lang, () => orchestrator.sendScheduled(id, now, { event, from, signalId: signal.id }));
     } catch (err) {
       settle({ result: 'failed', reason: (err as Error).message });
       throw err;
     }
     // Not taken, the caller is told now, and calls again: not sent again behind its back.
     settle(sent);
+    // The automation it was for, when that one is still there: one made again meanwhile was not called.
     const s = store.get(id)?.schedule;
-    if (s?.hook) {
+    if (s?.hook && s.id === from.automation) {
       s.hook = { ...s.hook, lastAt: now };
       store.saveSchedule(store.get(id)!);
       orchestrator.emitConversation(store.get(id)!);

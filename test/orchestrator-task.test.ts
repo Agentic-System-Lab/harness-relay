@@ -404,6 +404,33 @@ describe('a project message sent to a chat by name', () => {
     store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
     expect(orchestrator.wakeThread(a.id)).toBe(false);
   });
+
+  it('waits for the user after a Stop that left no stopped reply (a run stopped as it was set up), until they go on', async () => {
+    const { g, a } = twoThreads();
+    const real = orchestrator.prepareWorkspace.bind(orchestrator);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    vi.spyOn(orchestrator, 'prepareWorkspace').mockImplementationOnce(async (c) => {
+      await gate;
+      return real(c);
+    });
+    const sending = orchestrator.send(a.id, 'Start');
+    await vi.waitFor(() => expect(orchestrator.isRunning(a.id)).toBe(true));
+    orchestrator.stop(a.id);
+    open();
+    await sending.catch(() => undefined);
+    await finish(a.id);
+    expect(agentMessages(store.get(a.id)!)).toEqual([]);
+    expect(store.get(a.id)!.heldByStop).toBe(true);
+    store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+    expect(calls).toEqual([]);
+    // The user goes on: the project's message goes with their run.
+    await orchestrator.send(a.id, 'Go on');
+    await finish(a.id);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toContain('For A');
+  });
 });
 
 describe('the lead agent plans a new project’s chats', () => {
