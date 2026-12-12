@@ -6,6 +6,7 @@ import type { NativeProbe } from '../src/server/native';
 import { branchPause, type ScheduledSend } from '../src/server/orchestrator';
 import { DOCTOR_SKILL, LEAD_SKILL_AGENT_ID, type Conversation, type SkillUse } from '../src/shared/types';
 import {
+  AgentRunError,
   Hub,
   Orchestrator,
   agentMessages,
@@ -16,6 +17,7 @@ import {
   orchestrator,
   project,
   root,
+  runners,
   setOrchestrator,
   settings,
   store,
@@ -1079,10 +1081,22 @@ describe('skills picked with /', () => {
       { ...conv.agents[1]!, name: 'Bea' },
     ];
     store.saveMeta(conv);
-    expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'sent' });
-    await finish(conv.id);
-    // Each skill with its member: Alice, now on Codex (which this harness does not fake: its turn ends in an error),
-    // is still given hers, rather than both going to Bea, the first on Claude Code.
+    // Codex, which this harness does not fake, fails at once: never the machine's own, whatever it has installed.
+    const codex = runners.codex;
+    runners.codex = {
+      provider: 'codex',
+      run: async () => {
+        throw new AgentRunError('codex: not installed here');
+      },
+    };
+    try {
+      expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'sent' });
+      await finish(conv.id);
+    } finally {
+      runners.codex = codex;
+    }
+    // Each skill with its member: Alice, now on Codex (her turn ends in an error), is still given hers, rather than
+    // both going to Bea, the first on Claude Code.
     expect(conv.messages.find((m) => m.author.kind === 'user')!.parts[0]).toMatchObject({
       skills: [
         { name: 'alpha', provider: 'codex', agentId: 'a' },
