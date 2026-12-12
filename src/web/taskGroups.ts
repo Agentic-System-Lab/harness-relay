@@ -113,6 +113,28 @@ export function offersReadNow(
 }
 
 /**
+ * Whether a thread's work is over, as its row and its box on the map say it: cards are assigned to it and every
+ * one is done, its last turn did not fail, and it is not at work, has nothing queued and waits for no decision of
+ * the user's. The project messages still waiting for it then wait for its next turn (or Read pending messages now),
+ * not for work it is behind on, so they are told quietly (`waitingLater`) rather than as something to act on
+ * (`waiting`). A failed last turn, seen or not, keeps them as they were: its work may not be over.
+ */
+export function taskFinished(
+  conv: Pick<ConversationSummary, 'running' | 'hasQueuedMessages' | 'lastStatus'>,
+  cards: readonly Pick<TaskCard, 'status'>[],
+  decision: TaskDecision | undefined,
+): boolean {
+  return (
+    cards.length > 0 &&
+    cards.every((card) => card.status === 'done') &&
+    !conv.running &&
+    !conv.hasQueuedMessages &&
+    conv.lastStatus !== 'error' &&
+    !decision
+  );
+}
+
+/**
  * Whether a project task's chat offers to read its pending project messages directly on its active
  * `task-wakes` hand-back note: idle, connected, with a team, folder not held, nothing queued and no
  * other user decision waiting (matching the server's `readTaskMessages()` gate).

@@ -32,6 +32,7 @@ import {
   offersReadNow,
   taskAutomationState,
   taskDecision,
+  taskFinished,
   taskThreads,
   type CardSort,
 } from '../taskGroups';
@@ -981,6 +982,8 @@ function ThreadRow({
   const href = hashFor({ page: 'chat', id: conv.id });
   const decided = taskDecision(status);
   const decision = decided && k.taskDecision[decided];
+  /** Its cards all done and nothing going on: the messages waiting for it are kept for its next turn, said quietly. */
+  const finished = taskFinished(conv, cards, decided);
   const purpose = thread?.purpose ?? conv.taskPurpose ?? '';
   const save = async () => {
     setBusy(true);
@@ -1163,7 +1166,12 @@ function ThreadRow({
       )}
       {(waiting > 0 || decision) && (
         <div className="task-waiting">
-          {waiting > 0 && <span className="task-waiting-count">{k.waiting(waiting)}</span>}
+          {waiting > 0 &&
+            (finished ? (
+              <span className="task-waiting-later">{k.waitingLater(waiting)}</span>
+            ) : (
+              <span className="task-waiting-count">{k.waiting(waiting)}</span>
+            ))}
           {decision && <a href={href}>{decision}</a>}
         </div>
       )}

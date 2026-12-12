@@ -954,6 +954,7 @@ export const en: Messages = {
     editPurpose: (title) => `Edit what "${title}" handles`,
     noPurpose: 'Not said yet what it handles',
     waiting: (n) => `${n} ${n === 1 ? 'message waits' : 'messages wait'} for it`,
+    waitingLater: (n) => `Done · ${n} new ${n === 1 ? 'message' : 'messages'} kept for its next turn`,
     unshared: 'Has changes not shared yet',
     unsharedShort: 'Unshared changes',
     readNow: 'Process pending messages now',

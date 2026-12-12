@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { dependsGraph } from '../../shared/taskDepends';
 import { TASK_CARD_STATUSES, type ConversationSummary, type TaskBoard, type TaskCardStatus } from '../../shared/types';
 import { useI18n } from '../i18n';
-import { boardProgress, cardsByThread, previewCardCount } from '../taskGroups';
+import { boardProgress, cardsByThread, previewCardCount, taskDecision, taskFinished } from '../taskGroups';
 import {
   hasUnshared,
   MAP_SIZES,
@@ -174,6 +174,9 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
     const on = chosen === id;
     const waiting = board.waiting[id] ?? 0;
     const cards = assignedCards.get(id) ?? [];
+    // Its cards all done and nothing going on: the messages waiting for it are kept for its next turn, in muted.
+    const later = waiting > 0 && taskFinished(conv, cards, taskDecision(status));
+    const waitingText = later ? t.taskGroup.waitingLater(waiting) : t.taskGroup.waiting(waiting);
     const progress = cards.length ? boardProgress(cards) : undefined;
     const summaryLabel = progress
       ? t.taskGroup.assignedCardsSummary(
@@ -227,10 +230,10 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
           <MemberDots agents={conv.agents} className="conv-dots" />
           {status && <span className={`conv-status ${status}`}>{t.sidebar.status[status]}</span>}
           {waiting > 0 && (
-            <span className="task-map-waiting" title={t.taskGroup.waiting(waiting)}>
+            <span className={`task-map-waiting${later ? ' later' : ''}`} title={waitingText}>
               <MailIcon size={12} />
               <span aria-hidden>{waiting}</span>
-              <span className="visually-hidden">{t.taskGroup.waiting(waiting)}</span>
+              <span className="visually-hidden">{waitingText}</span>
             </span>
           )}
           {unshared.has(id) && (

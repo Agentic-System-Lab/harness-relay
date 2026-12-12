@@ -629,6 +629,11 @@ a.task-new-chat:hover {
   font-weight: 600;
 }
 
+/* The same once its cards are all done and it is idle: kept for its next turn, nothing to act on. */
+.task-waiting-later {
+  color: var(--muted);
+}
+
 /* A new card: its title, its thread and Add a card in one row, wrapping on a narrow screen. */
 .task-new-card {
   display: flex;
@@ -2268,6 +2273,12 @@ a.task-badge span {
   font-size: 12px;
   font-weight: 600;
   line-height: 18px;
+}
+
+/* Its cards all done and nothing going on: kept for its next turn, nothing to act on, so muted. */
+.task-map-waiting.later {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 /* Its team's changes not shared with the project yet, on its box: the list row's note, short. */
