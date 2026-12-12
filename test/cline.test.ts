@@ -58,7 +58,7 @@ import { t, withLang } from '../src/server/i18n';
 import type { RelaySandboxCommand, RelaySandboxSpec } from '../src/server/relaySandbox';
 import { OPEN_AGENT_HOME_ENV } from '../src/server/settings';
 import { writeFakeCline } from './fake-cline';
-import { stuck } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 /*
  * The Cline adapter (src/server/agents/cline.ts), offline: its config, environment and arguments for
@@ -573,7 +573,7 @@ describe('its tool calls', () => {
       kind: 'read',
       title: 'skills: relay-skill',
     });
-    // Its subagents run every tool without asking: no thinking, which read-only would let through.
+    // Its subagents run every tool without asking: no thinking, which read-only would run by itself.
     expect(clineCallInfo(call('spawn_agent: x', 'think', {}))).toEqual({ tool: 'spawn_agent', title: 'spawn_agent', kind: 'other' });
     expect(clineCallInfo(call('ux_verifier: x', 'other', {}))).toEqual({ tool: 'ux_verifier', title: 'ux_verifier', kind: 'other' });
     for (const tool of ['spawn_agent', 'ux_verifier'])
@@ -728,11 +728,12 @@ describe('its errors and usage', () => {
       const xhigh = "Invalid value for 'reasoning_effort': 'xhigh' is not supported with this model.";
       expect(clineError(rpc(xhigh), run, 'xhigh').message).toBe(t().clineBadEffort('gpt-5.4-mini', 'xhigh', xhigh));
       expect(clineError(rpc('thinking.type.enabled is not supported for this model'), run, 'high').kind).toBe('model');
-      // The same in other providers' words: Anthropic's (whose error type would pass for a bad key), Gemini's, an
-      // OpenAI model that has no reasoning setting at all.
+      // The same in other providers' words: Anthropic's (whose error type would pass for a bad key), Gemini's, vLLM's,
+      // an OpenAI model that has no reasoning setting at all.
       for (const refused of [
         '400 {"type":"error","error":{"type":"invalid_request_error","message":"`max_tokens` must be greater than `thinking.budget_tokens`."}}',
-        '400 {"type":"error","error":{"type":"invalid_request_error","message":"thinking.budget_tokens: Input should be greater than or equal to 1024"}}',
+        'thinking.enabled.budget_tokens: Input should be greater than or equal to 1024',
+        'reasoning_effort must be one of low, medium, high',
         'Budget 0 is invalid. This model only works in thinking mode.',
         'Unrecognized request argument supplied: reasoning_effort',
         "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
@@ -742,6 +743,22 @@ describe('its errors and usage', () => {
       }
       // A key error stays one, its words about tokens included.
       expect(clineError(rpc('Invalid authentication token: thinking budget unchanged'), run, 'high').kind).toBe('auth');
+      for (const key of ['invalid_token', 'Invalid bearer token', 'Invalid OAuth token', 'invalid or expired token', 'Invalid token.'])
+        expect(clineError(rpc(key), run).kind, key).toBe('auth');
+      // A model's limits, in words about tokens, are no key: Cline's own reason, its kind left to the turn's reading.
+      for (const limit of [
+        '400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}',
+        '400 {"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 64000 > 32000, which is the maximum allowed number of output tokens"}}',
+        "Invalid 'max_output_tokens': integer below minimum value.",
+      ]) {
+        const e = clineError(rpc(limit), run);
+        expect([e.kind, e.message], limit).toEqual([undefined, t().clineFailed(limit)]);
+      }
+      // A long reason is read only as far as a reason goes: in a moment, whatever it holds (these took seconds whole).
+      const started = performance.now();
+      for (const long of ['invalid '.repeat(40_000), 'model '.repeat(50_000), 'reasoning effort '.repeat(20_000)])
+        expect(clineError(rpc(long), run).kind).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(slow(1000));
       // A word about reasoning that is no refusal is Cline's own reason, as before.
       expect(clineError(rpc('reasoning effort high used 3 seconds'), run, 'high').message).toBe(
         t().clineFailed('reasoning effort high used 3 seconds'),

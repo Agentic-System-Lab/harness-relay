@@ -1103,11 +1103,14 @@ export function claudeOtherAccountSession(text: string): boolean {
 }
 
 /**
- * What Claude Code itself wrote of a run, in full: its stderr, and the lines of its stdout that are not stream-json
- * (the model's text and the tools' results are all in those, and may quote anything, its own words included).
+ * What Claude Code itself wrote of a run, as kept: its stderr, and the lines of its stdout that are not stream-json
+ * (the model's text and the tools' results are all in those, and may quote anything, its own words included). Stdout
+ * cut to its end (`stdoutTruncated`, `runProcess()` keeps 64 KiB) starts inside a line, which may be one of those: left out.
  */
-export function claudeOwnText(res: { stdout?: string; stderr?: string }): string {
-  const own = (res.stdout ?? '').split('\n').filter((line) => !line.trimStart().startsWith('{'));
+export function claudeOwnText(res: { stdout?: string; stderr?: string; stdoutTruncated?: boolean }): string {
+  const lines = (res.stdout ?? '').split('\n');
+  if (res.stdoutTruncated) lines.shift();
+  const own = lines.filter((line) => !line.trimStart().startsWith('{'));
   return `${res.stderr ?? ''}\n${own.join('\n')}`;
 }
 

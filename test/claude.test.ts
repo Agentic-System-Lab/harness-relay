@@ -67,6 +67,7 @@ import {
   claudeHookOutput,
   claudeHooksConfig,
   claudeOtherAccountSession,
+  claudeOwnText,
   setClaudeStopGrace,
 } from '../src/server/agents/claude';
 import type { TurnHooks } from '../src/server/hooks';
@@ -2001,6 +2002,16 @@ describe("the answer's shape, a budget and a stop", () => {
       });
       expect(lost.kind).toBeUndefined();
       expect(classifyRunError(lost.message, lost.kind)).toBe('connection');
+      // The same before a result that failed on its own: an overloaded model stays one.
+      const busy = await fails({ FAKE_CLAUDE_RESULT_STDOUT: quoted, FAKE_CLAUDE_RESULT: result('API Error: 529 Overloaded') });
+      expect(busy.kind).toBeUndefined();
+      expect(classifyRunError(busy.message, busy.kind)).toBe('overloaded');
+      // Stdout cut to its last 64 KiB starts inside a line, whoever wrote it: left out; whole lines after it still read.
+      const cut = { stdout: `x --allow-account-switch"}]}}\n${words}\n{"type":"result"}`, stderr: '' };
+      expect(claudeOtherAccountSession(claudeOwnText({ ...cut, stdoutTruncated: true }))).toBe(true);
+      const head = cut.stdout.split('\n')[0]!;
+      expect(claudeOtherAccountSession(claudeOwnText({ stdout: head, stdoutTruncated: true }))).toBe(false);
+      expect(claudeOtherAccountSession(claudeOwnText({ stdout: head }))).toBe(true);
       // A sign-in that failed stays one, as before.
       const signedOut = await fails({ FAKE_CLAUDE_RESULT: result('Invalid API key · Please run /login') });
       expect(signedOut.kind).toBeUndefined();

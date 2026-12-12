@@ -373,7 +373,7 @@ function inputFacts(
 /**
  * Cline's tools whose ACP kind is wrong or missing for the permission: `apply_patch` edits, `skills` only reads its
  * instructions, and its subagents are no thinking (Cline sends `think` for `spawn_agent`): theirs run every tool
- * without asking, so read-only refuses them, should one be offered despite `CLINE_SUBAGENT_TOOLS`.
+ * without asking, so read-only never runs one by itself (it asks), should one be offered despite `CLINE_SUBAGENT_TOOLS`.
  */
 const KIND: Record<string, string> = {
   run_commands: 'execute',
@@ -507,29 +507,33 @@ export function clineError(err: unknown, run: Pick<BackendRun, 'kind' | 'backend
   const detail = rpcText(err);
   const where = run.endpoint?.name || run.backend;
   const code = err instanceof RpcError ? err.code : undefined;
+  // What is read of it, as `classifyRunError()` reads: a reason is short, and some of these expressions take longer than
+  // linear time on a long one.
+  const text = detail.slice(0, 4000);
+  // A key, or a token, it names as refused ("invalid_token", "Invalid bearer token"; never "invalid_request_error" or
+  // "max_tokens", which a model's limits and reasoning settings are refused in).
   const keyRefused =
-    code === -32000 || /api[ _-]?key|unauthori[sz]ed|authenticat|\b401\b|\b403\b|forbidden|permission denied/i.test(detail);
+    code === -32000 ||
+    /api[ _-]?key|unauthori[sz]ed|authenticat|\b401\b|\b403\b|forbidden|permission denied/i.test(text) ||
+    /\binvalid[ _-]?(?:or[ _-]expired[ _-]?)?(?:api[ _-]?|auth[ _-]?|access[ _-]?|bearer[ _-]?|oauth[ _-]?|session[ _-]?)?(?:token|key)\b/i.test(
+      text,
+    );
   // The model refused the reasoning setting Cline sent: `--thinking`, or without one thinking off, which Cline sends
-  // as effort "none" for a reasoning model it does not list (OpenAI's before gpt-5.1 take no "none"). Read before the
-  // looser sign of a key below, which a provider's own words for it ("invalid_request_error", "budget_tokens") pass for.
+  // as effort "none" for a reasoning model it does not list (OpenAI's before gpt-5.1 take no "none").
   if (
     !keyRefused &&
-    /reasoning[._ ]?effort|thinking[._ ]?(type|budget|config|level|mode)|budget[._ ]?tokens/i.test(detail) &&
-    /unsupported|not supported|does not support|invalid|not allowed|supported values|unrecognized|must be|should be/i.test(detail)
+    /reasoning[._ ]?effort|thinking[._ ]?(type|budget|config|level|mode)|budget[._ ]?tokens/i.test(text) &&
+    /unsupported|not supported|does not support|invalid|not allowed|supported values|unrecognized|must be|should be/i.test(text)
   ) {
     return new AgentRunError(t().clineBadEffort(run.model, effort, detail), false, undefined, 'model');
   }
-  if (keyRefused || /invalid.*token/i.test(detail)) {
-    return new AgentRunError(t().clineBadKey(where, detail), false, undefined, 'auth');
-  }
+  if (keyRefused) return new AgentRunError(t().clineBadKey(where, detail), false, undefined, 'auth');
   if (
-    /model\b.*(does not exist|not found|not_found|unknown|invalid|not supported|no access)|no such model|unknown model|\b404\b/i.test(
-      detail,
-    )
+    /model\b.*(does not exist|not found|not_found|unknown|invalid|not supported|no access)|no such model|unknown model|\b404\b/i.test(text)
   ) {
     return new AgentRunError(t().clineBadModel(run.model, where, detail), false, undefined, 'model');
   }
-  if (/cannot connect|unable to connect|econnrefused|enotfound|fetch failed|getaddrinfo|connection refused|timed? ?out/i.test(detail)) {
+  if (/cannot connect|unable to connect|econnrefused|enotfound|fetch failed|getaddrinfo|connection refused|timed? ?out/i.test(text)) {
     return new AgentRunError(t().clineUnreachable(run.endpoint ? run.endpoint.baseUrl : where, detail), false, undefined, 'connection');
   }
   return new AgentRunError(t().clineFailed(detail));
