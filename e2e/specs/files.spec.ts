@@ -743,7 +743,19 @@ test.describe('files and changes', () => {
       JSON.stringify({
         nbformat: 4,
         metadata: { kernelspec: { language: 'python' } },
-        cells: [{ cell_type: 'code', execution_count: 1, source: `print('${word} ${word}')`, outputs: [] }],
+        cells: [
+          { cell_type: 'code', execution_count: 1, source: `print('${word} ${word}')`, outputs: [] },
+          ...Array.from({ length: 39 }, (_, i) => ({ cell_type: 'markdown', source: `Note ${i + 1}` })),
+          // The 41st cell: shown only once the user asks for more cells.
+          {
+            cell_type: 'markdown',
+            source: [
+              `| ${columns.join(' | ')} |`,
+              `| ${columns.map(() => '---').join(' | ')} |`,
+              `| ${columns.map((c) => `${c} value`).join(' | ')} |`,
+            ].join('\n'),
+          },
+        ],
       }),
     );
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
@@ -797,6 +809,36 @@ test.describe('files and changes', () => {
           const headerOnly = browser.locator('.preview-markdown table').nth(2);
           await expect(headerOnly).toHaveClass(/\bstacked\b/);
           await expect(headerOnly.getByText('Column 15', { exact: true })).toBeVisible();
+          if (width === 390) {
+            // Measured again when the Markdown is shown again after its source…
+            await browser.getByRole('radio', { name: 'Source' }).click();
+            await browser.getByRole('radio', { name: 'Preview' }).click();
+            await expect(wide).toHaveClass(/\bstacked\b/);
+            await expect(narrow).not.toHaveClass(/\bstacked\b/);
+            // …when a font loads (here a wider header stands for one, a style change no observer sees)…
+            await narrow
+              .locator('th')
+              .first()
+              .evaluate((el) => (el.style.paddingLeft = '1000px'));
+            await page.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone')));
+            await expect(narrow).toHaveClass(/\bstacked\b/);
+            // …and when what a table holds changes on its own, as a formula typeset later does.
+            await browser.getByRole('radio', { name: 'Source' }).click();
+            await browser.getByRole('radio', { name: 'Preview' }).click();
+            await expect(narrow).not.toHaveClass(/\bstacked\b/);
+            await narrow.evaluate((table) => {
+              for (const row of table.querySelectorAll('tr'))
+                for (let i = 0; i < 14; i++) row.append(document.createElement(row.parentElement!.tagName === 'THEAD' ? 'th' : 'td'));
+              for (const cell of table.querySelectorAll('th, td')) if (!cell.textContent) cell.textContent = 'another column';
+            });
+            await expect(narrow).toHaveClass(/\bstacked\b/);
+          }
+        }
+        if (name === 'wide.ipynb' && width === 390) {
+          // A table in a cell shown later is measured too.
+          await browser.getByRole('button', { name: 'Show 1 more cell' }).click();
+          await expect(browser.locator('.notebook-preview table')).toHaveClass(/\bstacked\b/);
+          expect(await sideways(), `${width}px, all of ${name}`).toEqual([]);
         }
       }
     }

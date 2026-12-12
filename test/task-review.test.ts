@@ -14,6 +14,7 @@ import { AlertTracker, alertDetail } from '../src/shared/notify';
 import { alertPayload } from '../src/server/alerts';
 import { t, withLang } from '../src/server/i18n';
 import { TASK_LIMITS, type ChatMessage, type Conversation, type TaskReview } from '../src/shared/types';
+import { slow } from './timeouts';
 
 const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
 const PLAN = {
@@ -83,7 +84,7 @@ describe('a project whose tasks the user reviews', () => {
       expect(store.taskMessagesFor(g, api.id, 0, 10).messages).toEqual([]);
       expect(store.taskBoard(g)!.messages).toMatchObject([{ to: { threadId: api.id }, held: true }]);
       expect(store.heldTaskMessages(g, schema.id)).toBe(1);
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, slow(50)));
       expect(userMessages(api.id)).toEqual([]);
 
       // Handed back for review: Relay's note, the alert saying so.
@@ -228,7 +229,7 @@ describe('a project whose tasks the user reviews', () => {
 
     // Schema approved: its message goes out, but API waits for its own review, so it is not woken yet.
     orchestrator.approveTask(schema.id);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, slow(50)));
     expect(userMessages(api.id)).toHaveLength(1);
     // API approved: its message wakes Schema, and API itself takes up Schema's message now.
     orchestrator.approveTask(api.id);
@@ -291,7 +292,7 @@ describe('a project whose tasks the user reviews', () => {
       store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
       await orchestrator.resumeInterrupted();
       expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, slow(50)));
       expect(userMessages(api.id)).toEqual([]);
       orchestrator.approveTask(schema.id);
       await vi.waitFor(() => expect(userMessages(api.id)).toHaveLength(1));
@@ -308,6 +309,8 @@ describe('a project whose tasks the user reviews', () => {
     fake.gates.Alice = new Promise((resolve) => (done = resolve));
     await orchestrator.send(schema.id, '@Alice design the schema');
     await vi.waitFor(() => expect(calls.some((c) => c.name === 'Alice')).toBe(true));
+    // As `stopAll()` sets it; checked first, so a renamed field fails here instead of testing nothing.
+    expect(orchestrator).toHaveProperty('closing', false);
     const stopping = orchestrator as unknown as { closing: boolean };
     stopping.closing = true;
     try {
@@ -353,7 +356,7 @@ describe('a project whose tasks the user reviews', () => {
       store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
       await orchestrator.resumeInterrupted();
       expect(handBackReason(store.get(schema.id)!.messages)).toBe('relay');
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, slow(50)));
       expect(userMessages(api.id)).toEqual([]);
       expect(store.taskOpenings(g).map((o) => o.convId)).toEqual([api.id]);
     });
@@ -490,7 +493,7 @@ describe('a project that goes on by itself', () => {
     store.setTaskDepends(api.id, g, [schema.id]);
     store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
     orchestrator.releaseOpenings(g);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, slow(50)));
     expect(userMessages(api.id)).toEqual([]);
     // The board says which task it still waits for: Schema, handed back for its checks.
     expect(orchestrator.taskBoard(g)!.threads.find((th) => th.id === api.id)).toMatchObject({ held: true, waitsFor: [schema.id] });
@@ -511,7 +514,7 @@ describe('a project that goes on by itself', () => {
     await finish(api.id);
     await orchestrator.send(schema.id, '@Alice design the schema');
     await finish(schema.id);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, slow(50)));
     expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['@Alice start on the endpoints now']);
     expect(store.taskOpenings(g)).toEqual([]);
   });

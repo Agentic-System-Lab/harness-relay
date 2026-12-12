@@ -5,7 +5,8 @@ import { useLayoutEffect, type RefObject } from 'react';
  * (no word broken, `width: min-content`) is still wider than its place lays its rows out one under another
  * (`table.stacked`), each cell under its column's name (`rehypeCellLabels()`); one that fits stays a table.
  * Measured when `content` changes, again when what the element holds changes on its own (a formula KaTeX typesets
- * later), and checked again as the element changes width.
+ * later) or a font it uses finishes loading (KaTeX's own, fetched once a formula is first laid out), and checked
+ * again as the element changes width.
  */
 export function useStackedTables(root: RefObject<HTMLElement | null>, content: unknown): void {
   useLayoutEffect(() => {
@@ -32,21 +33,25 @@ export function useStackedTables(root: RefObject<HTMLElement | null>, content: u
     };
     measure();
     fit();
-    // What it holds changed (not the classes and sizes set here, which are attributes): measured again, once a frame.
+    // What it holds changed (not the classes and sizes set here, which are attributes), or a font loaded: measured
+    // again, once a frame.
     let frame = 0;
-    const changed = new MutationObserver(() => {
+    const again = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         measure();
         fit();
       });
-    });
+    };
+    const changed = new MutationObserver(again);
     changed.observe(el, { childList: true, subtree: true, characterData: true });
+    document.fonts?.addEventListener('loadingdone', again);
     const resized = new ResizeObserver(fit);
     resized.observe(el);
     return () => {
       cancelAnimationFrame(frame);
       changed.disconnect();
+      document.fonts?.removeEventListener('loadingdone', again);
       resized.disconnect();
     };
   }, [root, content]);
