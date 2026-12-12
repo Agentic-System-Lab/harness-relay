@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_LIMITS,
   SERVER_LIMIT_SPECS,
@@ -10,6 +10,7 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { applyLimits } from '../limits';
 import { sectionId } from '../route';
+import { nameParts } from '../skills';
 import {
   LIMIT_GROUPS,
   limitGroupAnchor,
@@ -164,7 +165,15 @@ export function LimitsCard() {
                           <label htmlFor={inputId} className="runtime-limit-label">
                             {item.label}
                           </label>
-                          <code className="runtime-limit-env">{spec.env}</code>
+                          <code className="runtime-limit-env">
+                            {/* A name too long for the row (320 wide, in a folded group) wraps after a `_`. */}
+                            {nameParts(spec.env).map((part, i) => (
+                              <Fragment key={i}>
+                                {i > 0 && <wbr />}
+                                {part}
+                              </Fragment>
+                            ))}
+                          </code>
                           <span className={`runtime-limit-source is-${source}`}>{rl.sources[source]}</span>
                         </div>
                         <p id={descId} className="muted small runtime-limit-desc">

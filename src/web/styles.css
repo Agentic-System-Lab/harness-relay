@@ -12104,6 +12104,7 @@ a.share-action {
 }
 
 .runtime-limit-env {
+  overflow-wrap: anywhere;
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 6px;
@@ -12137,11 +12138,18 @@ a.share-action {
   margin: 0;
 }
 
+/* The field, its unit and Reset; where they do not fit on one line (320 wide, in a folded group), Reset goes
+   under the field, still at the right edge. */
 .runtime-limit-control {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.runtime-limit-control > .small-button {
+  margin-inline-start: auto;
 }
 
 .runtime-limit-input-wrap {

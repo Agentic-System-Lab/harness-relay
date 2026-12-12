@@ -248,4 +248,51 @@ test.describe('limits the environment sets', () => {
       pauseReminderHours: 8,
     });
   });
+
+  test("on a 320-wide screen, every limit's row keeps its name, its variable, its field and Reset inside it, in either language", async ({
+    page,
+    relay,
+  }) => {
+    const card = page.locator('#settings-limits');
+    const rows = card.locator('.runtime-limit-row');
+    // How far each row's widest part passes its right edge, and how far the page scrolls sideways.
+    const overflow = () =>
+      rows.evaluateAll((els) =>
+        els
+          .map((row) => {
+            const right = row.getBoundingClientRect().right;
+            const worst = Math.max(...[...row.querySelectorAll('*')].map((el) => el.getBoundingClientRect().right - right));
+            return { key: (row as HTMLElement).dataset.limitKey, worst: Math.round(worst) };
+          })
+          .filter((r) => r.worst > 1),
+      );
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    // Reset beside the field (one line) or under it, at the right edge either way.
+    const resetBeside = (key: string) =>
+      card.locator(`[data-limit-key="${key}"] .runtime-limit-control`).evaluate((control) => {
+        const field = control.querySelector('input')!.getBoundingClientRect();
+        const reset = control.querySelector('button')!.getBoundingClientRect();
+        return { sameLine: reset.top < field.bottom, atEnd: Math.abs(reset.right - control.getBoundingClientRect().right) <= 1 };
+      });
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.goto(`${relay.base}/#/settings/limits`);
+      await page.reload();
+      await expect(card.locator('.runtime-limits-group')).toHaveCount(4);
+      for (const summary of await card.locator('.runtime-limits-group > summary').all()) await summary.click();
+      await expect(rows).toHaveCount(17);
+      expect(await overflow(), `${lang} at 320`).toEqual([]);
+      expect(await sideways(), `${lang} at 320`).toBeLessThanOrEqual(0);
+      // The longest variable, RELAY_FRESH_HISTORY_MAX_CHARS, wraps after a `_` rather than leave its row.
+      expect(await card.locator('[data-limit-key="freshHistoryMaxChars"] .runtime-limit-env').innerText()).toBe(
+        'RELAY_FRESH_HISTORY_MAX_CHARS',
+      );
+      expect(await resetBeside('eventRetries')).toMatchObject({ atEnd: true });
+      // Where there is room, Reset stays on the field's line.
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await overflow(), `${lang} at 390`).toEqual([]);
+      expect(await resetBeside('eventRetries'), `${lang} at 390`).toEqual({ sameLine: true, atEnd: true });
+    }
+  });
 });
