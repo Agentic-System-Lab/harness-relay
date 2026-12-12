@@ -1679,6 +1679,26 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
     expect(text(r)).toBe('hello');
   });
 
+  it("runs without Context workspace's hooks alone when they cannot be installed, asking about the project's hooks once", async () => {
+    const asked: ApprovalRequest[] = [];
+    let disposed = 0;
+    const noProgram: TurnHooks = { ...teamHookOptions()!, program: () => undefined, dispose: async () => void disposed++, optional: true };
+    const r = run(undefined, { hooks: noProgram }, (req) => (asked.push(req), { allow: true }));
+    mkdirSync(join(r.o.cwd, '.github', 'hooks'), { recursive: true });
+    writeFileSync(join(r.o.cwd, '.github', 'hooks', 'h.json'), '{"version":1,"hooks":{}}');
+    await expect(withLang('en', () => copilotRunner.run(r.o))).resolves.toMatchObject({ sessionId: 's-1' });
+    expect(asked.filter((a) => a.tool?.startsWith('Copilot project hooks'))).toHaveLength(1);
+    expect(disposed).toBe(1);
+    expect(text(r)).toBe('hello');
+    // The team's hooks without a program fail the turn, before the project's hooks are asked about.
+    asked.length = 0;
+    const team = run(undefined, { hooks: { ...noProgram, optional: undefined } }, (req) => (asked.push(req), { allow: true }));
+    mkdirSync(join(team.o.cwd, '.github', 'hooks'), { recursive: true });
+    writeFileSync(join(team.o.cwd, '.github', 'hooks', 'h.json'), '{"version":1,"hooks":{}}');
+    await expect(withLang('en', () => copilotRunner.run(team.o))).rejects.toThrow(withLang('en', () => t().hooksNoProgram('Copilot')));
+    expect(asked).toEqual([]);
+  });
+
   it("asks nothing about Context workspace's hooks alone: one Copilot did not load leaves an output as it was", async () => {
     const r = run(undefined, { hooks: { ...teamHookOptions()!, optional: true }, nativeOff: ['hooks'] });
     await expect(copilotRunner.run(r.o)).resolves.toMatchObject({ sessionId: 's-1' });

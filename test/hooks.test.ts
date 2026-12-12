@@ -498,38 +498,52 @@ describe('a turn whose optional hooks its CLI cannot take', () => {
     await expect(withoutOptionalHooks({ ...base, signal: stop.signal, hooks: hooks(true) }, run)).rejects.toThrow('no hook program');
   });
 
-  it('asks a CLI that could not take them no more, until it changes, and never leaves the team’s hooks out', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'relay-optional-hooks-'));
-    try {
-      const bin = join(dir, 'cli');
-      writeFileSync(bin, 'v1');
-      const runs: boolean[] = [];
-      const run = async (o: RunOptions) => {
-        runs.push(Boolean(o.hooks));
-        if (o.hooks) throw new HooksUnavailableError('no hook program');
-        return { sessionId: 's' } as never;
-      };
-      const turn = (optional: boolean) =>
-        withoutOptionalHooks({ ...base, bin, signal: new AbortController().signal, hooks: hooks(optional) }, run);
-      expect(optionalHooksRefused(bin)).toBe(false);
-      await turn(true);
-      expect(optionalHooksRefused(bin)).toBe(true);
-      runs.length = 0;
-      await turn(true);
-      // Straight to the run without them: no first try.
-      expect(runs).toEqual([false]);
-      await expect(turn(false)).rejects.toThrow('no hook program');
-      // A new version (its file changed) is asked again.
-      writeFileSync(bin, 'v2');
-      utimesSync(bin, new Date(), new Date(Date.now() + 60_000));
-      expect(optionalHooksRefused(bin)).toBe(false);
-      runs.length = 0;
-      await turn(true);
-      expect(runs).toEqual([true, false]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  it.skipIf(process.platform === 'win32')(
+    'asks a CLI that could not take them no more, found by name on the PATH, until its program changes; never the team’s',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'relay-optional-hooks-'));
+      try {
+        // The default program name, as Settings gives it: found on the run's PATH.
+        const bin = 'relay-test-cli';
+        const file = join(dir, bin);
+        writeFileSync(file, '#!/bin/sh\necho v1\n', { mode: 0o755 });
+        const env = { PATH: dir };
+        const runs: boolean[] = [];
+        let refusal = (): HooksUnavailableError => HooksUnavailableError.ofTheCli('hooks/list not answered');
+        const run = async (o: RunOptions) => {
+          runs.push(Boolean(o.hooks));
+          if (o.hooks) throw refusal();
+          return { sessionId: 's' } as never;
+        };
+        const turn = (optional: boolean) =>
+          withoutOptionalHooks({ ...base, bin, env, signal: new AbortController().signal, hooks: hooks(optional) }, run);
+        // A refusal of the moment (no hook program, a turn's setting) is not remembered.
+        refusal = () => new HooksUnavailableError('no hook program');
+        await turn(true);
+        expect(optionalHooksRefused(bin, env)).toBe(false);
+        // One of the CLI's own is.
+        refusal = () => HooksUnavailableError.ofTheCli('hooks/list not answered');
+        await turn(true);
+        expect(optionalHooksRefused(bin, env)).toBe(true);
+        runs.length = 0;
+        await turn(true);
+        // Straight to the run without them: no first try.
+        expect(runs).toEqual([false]);
+        await expect(turn(false)).rejects.toThrow('hooks/list not answered');
+        // Another program by that name elsewhere is its own.
+        expect(optionalHooksRefused(bin, { PATH: tmpdir() })).toBe(false);
+        // Updated (its file changed), it is asked again.
+        writeFileSync(file, '#!/bin/sh\necho v2 updated\n', { mode: 0o755 });
+        utimesSync(file, new Date(), new Date(Date.now() + 60_000));
+        expect(optionalHooksRefused(bin, env)).toBe(false);
+        runs.length = 0;
+        await turn(true);
+        expect(runs).toEqual([true, false]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe.skipIf(process.platform === 'win32')('the hook program through the gateway', () => {

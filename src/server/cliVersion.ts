@@ -39,7 +39,7 @@ export const VERSION_TTL_MS = 10 * 60_000;
 const read = new Map<string, { file: string; at: number; version: Promise<string | undefined>; value?: string }>();
 
 /** Where `bin` is and what it is now (its real path, size and time), to tell an updated program; empty when it cannot be found. */
-function fileOf(bin: string, env: NodeJS.ProcessEnv): string {
+export function programFile(bin: string, env: NodeJS.ProcessEnv): string {
   try {
     const found = /[\\/]/.test(bin) ? bin : findOnPath(bin, env, process.platform);
     if (!found) return '';
@@ -57,7 +57,7 @@ function fileOf(bin: string, env: NodeJS.ProcessEnv): string {
  */
 export function knownVersion(bin: string, env: NodeJS.ProcessEnv): string | undefined {
   const kept = read.get(`${bin}\0${env.PATH ?? env.Path ?? ''}`);
-  const file = kept && fileOf(bin, env);
+  const file = kept && programFile(bin, env);
   return kept && file && kept.file === file && Date.now() - kept.at < VERSION_TTL_MS ? kept.value : undefined;
 }
 
@@ -67,7 +67,7 @@ export function knownVersion(bin: string, env: NodeJS.ProcessEnv): string | unde
  */
 export function cliVersion(bin: string, env: NodeJS.ProcessEnv, fresh = false): Promise<string | undefined> {
   const key = `${bin}\0${env.PATH ?? env.Path ?? ''}`;
-  const file = fileOf(bin, env);
+  const file = programFile(bin, env);
   const kept = read.get(key);
   if (!fresh && file && kept && kept.file === file && Date.now() - kept.at < VERSION_TTL_MS) return kept.version;
   const version = capture(bin, ['--version'], env, { timeoutMs: 10_000 }).then((r) => {

@@ -10865,15 +10865,18 @@ export class Orchestrator {
       // A CLI whose hooks are a program per call gets Context workspace's own where the team's could run (a run that
       // may write, not on native Windows), from the gateway's grant.
       const gateway = this.gateway;
-      // Never for a CLI older than the version they were seen to work with (`contextHooksFit()`, its version as the run's
-      // check read it), nor one that could not take them before (`optionalHooksRefused()`): its turns run without them.
+      // Never for a CLI older than the version they were seen to work with (`contextHooksFit()`, its version as an earlier
+      // run's check read it), with the team's hooks or without: nothing to set aside, so its hooks stay the team's. Not
+      // read yet, the run's check takes them off such a CLI (`newEnoughOnly()`).
+      const contextFits = this.contextHooksFit(agent.provider, account);
+      // Nor a hook program of their own for a CLI that could not take them before (`optionalHooksRefused()`).
       const hookPrograms: NonNullable<TurnHooksOptions['program']> | undefined =
         gateway &&
         contextOn &&
+        contextFits &&
         conv.settings.permission !== 'read-only' &&
         this.checkCommandDeps.platform !== 'win32' &&
-        !optionalHooksRefused(this.settings.bin(agent.provider)) &&
-        this.contextHooksFit(agent.provider, account)
+        !optionalHooksRefused(this.settings.bin(agent.provider), this.settings.env(agent.provider, account))
           ? (handle, mode) => gateway.hookProgram(handle, mode)
           : undefined;
       const hooks = withContextHooks(teamHooks, {
@@ -10882,7 +10885,7 @@ export class Orchestrator {
         gatewayGranted: Boolean(relay),
         permission: conv.settings.permission,
         ...(this.contextNet ? { net: this.contextNet } : {}),
-        ...(contextStore
+        ...(contextStore && contextFits
           ? { capture: (call: HookResult, cancelled: () => boolean) => captureCommandOutput(contextStore, conv.id, call, { cancelled }) }
           : {}),
         ...(hookPrograms ? { program: hookPrograms, signal: turnSignal } : {}),

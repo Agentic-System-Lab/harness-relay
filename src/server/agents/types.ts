@@ -14,6 +14,7 @@ import {
   type ToolCallKind,
 } from '../../shared/types';
 import type { RunErrorKind, TokenLimits } from '../../shared/types';
+import { programFile } from '../cliVersion';
 import { CONFIG } from '../config';
 import type { TurnHooks } from '../hooks';
 import type { WriteGuard } from '../writeGuard';
@@ -361,7 +362,17 @@ export class AgentRunError extends Error {
  * the team's hooks the turn fails closed; with Context workspace's own alone (`TurnHooks.optional`) the
  * adapter runs it again without them (`withoutOptionalHooks()`).
  */
-export class HooksUnavailableError extends AgentRunError {}
+export class HooksUnavailableError extends AgentRunError {
+  /** The CLI itself cannot take them (not this turn's setting, nor a gateway away for a moment): not asked again. */
+  ofTheCli = false;
+
+  /** One the CLI itself gives: `withoutOptionalHooks()` remembers it, until the CLI's program changes. */
+  static ofTheCli(message: string): HooksUnavailableError {
+    const err = new HooksUnavailableError(message);
+    err.ofTheCli = true;
+    return err;
+  }
+}
 
 /**
  * `run(o)`, and when it fails only because the turn's optional hooks (`TurnHooks.optional`: Context
@@ -377,24 +388,27 @@ export async function withoutOptionalHooks(o: RunOptions, run: (o: RunOptions) =
     return run(rest);
   };
   // A CLI that could not take them once is not asked again, until it changes: each try costs a start of it.
-  if (o.hooks?.optional && optionalHooksRefused(o.bin)) return without();
+  if (o.hooks?.optional && optionalHooksRefused(o.bin, o.env)) return without();
   try {
     return await run(o);
   } catch (err) {
     if (!(err instanceof HooksUnavailableError) || err.aborted || !o.hooks?.optional || o.signal.aborted) throw err;
     console.warn(`[hooks] ${err.message}: this turn runs without Context workspace's hooks`);
-    REFUSED_OPTIONAL_HOOKS.add(cliKey(o.bin));
+    if (err.ofTheCli) {
+      const key = programFile(o.bin, o.env);
+      if (key) REFUSED_OPTIONAL_HOOKS.add(key);
+    }
     return without();
   }
 }
 
-/** The CLIs (by program and its last change) that could not take Context workspace's own hooks, for the server's life. */
+/** The CLIs (by the program file and its size and time, `programFile()`) that could not take Context workspace's own hooks, for the server's life. */
 const REFUSED_OPTIONAL_HOOKS = new Set<string>();
-const cliKey = (bin: string) => `${bin}\0${statSync(bin, { throwIfNoEntry: false })?.mtimeMs ?? ''}`;
 
 /** Whether this CLI could not take Context workspace's own hooks before (`withoutOptionalHooks()`): then a turn has none. */
-export function optionalHooksRefused(bin: string): boolean {
-  return REFUSED_OPTIONAL_HOOKS.has(cliKey(bin));
+export function optionalHooksRefused(bin: string, env: NodeJS.ProcessEnv): boolean {
+  const key = programFile(bin, env);
+  return Boolean(key) && REFUSED_OPTIONAL_HOOKS.has(key);
 }
 
 /** For tests: forget the CLIs that could not take them. */

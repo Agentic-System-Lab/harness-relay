@@ -285,35 +285,41 @@ posix("a CLI's version, read from its program", () => {
       }
     });
 
-    it("leaves Context workspace's hooks of its own out of a CLI older than they were seen to work with, never the team's", async () => {
+    it("leaves Context workspace's hooks out of a CLI older than they were seen to work with, the team's kept as they are", async () => {
       const seen: (string | undefined)[] = [];
       let disposed = 0;
-      const hooks = (optional: boolean): TurnHooks =>
+      const plain = (name: string): TurnHooks =>
         ({
+          name,
           kinds: () => new Set(['command']),
           budgetSec: () => 30,
           before: async () => undefined,
           after: async () => undefined,
           program: () => undefined,
           dispose: async () => void disposed++,
-          ...(optional ? { optional } : {}),
-        }) as TurnHooks;
+        }) as unknown as TurnHooks;
+      const team = plain('team');
+      // As `withContextHooks()` gives them: Context workspace's alone (optional), or around the team's.
+      const own: TurnHooks = { ...plain('context alone'), optional: true, context: {} };
+      const around: TurnHooks = { ...plain('context around the team'), context: { team } };
       const runner = newEnoughOnly('copilot', () => ({
         provider: 'copilot',
         run: async (o) => {
-          seen.push(o.hooks ? (o.hooks.optional ? 'optional' : 'team') : undefined);
+          seen.push(o.hooks ? (o.hooks as unknown as { name: string }).name : undefined);
           return { sessionId: 's' };
         },
       }));
-      const turn = (bin: string, optional: boolean) => runner.run({ ...options(bin), hooks: hooks(optional), onEvent: () => undefined });
+      const turn = (bin: string, hooks: TurnHooks) => runner.run({ ...options(bin), hooks, onEvent: () => undefined });
       const old = logging('runner-hooks-old', 'GitHub Copilot CLI 1.0.110.');
       const checked = logging('runner-hooks-checked', `GitHub Copilot CLI ${CONTEXT_HOOKS_FROM.copilot}.`);
       expect(knownVersion(old, process.env)).toBeUndefined();
-      await turn(old, true);
-      await turn(checked, true);
-      await turn(old, false);
-      expect(seen).toEqual([undefined, 'optional', 'team']);
-      // Their grant revoked as they are left out.
+      await turn(old, own);
+      await turn(old, around);
+      await turn(old, team);
+      await turn(checked, own);
+      await turn(checked, around);
+      expect(seen).toEqual([undefined, 'team', 'team', 'context alone', 'context around the team']);
+      // Only Context workspace's own grant revoked as they are left out: the team's go at the turn's end.
       expect(disposed).toBe(1);
       // Read once for the run's check and kept: the orchestrator sees it without starting the CLI.
       expect(knownVersion(old, process.env)).toBe('1.0.110');

@@ -111,7 +111,7 @@ export async function codexListTeamHooks(
   } catch {
     // An older CLI can ignore the config keys. With team hooks installed, it must confirm them.
   }
-  throw new HooksUnavailableError(t().codexHooksUnchecked);
+  throw HooksUnavailableError.ofTheCli(t().codexHooksUnchecked);
 }
 
 /** Match only the definitions passed by this invocation. Codex supplies the current hash for each. */
@@ -125,7 +125,7 @@ export function codexBindTeamHooks(
     const matches = hooks.filter((hook) => matchesDefinition(hook, definition));
     const hook = matches[0];
     if (matches.length !== 1 || typeof hook?.key !== 'string' || typeof hook.currentHash !== 'string' || !hook.currentHash) {
-      throw new HooksUnavailableError(t().codexHooksUnchecked);
+      throw HooksUnavailableError.ofTheCli(t().codexHooksUnchecked);
     }
     return { key: hook.key, hash: hook.currentHash, definition };
   });
@@ -163,7 +163,7 @@ export function codexVerifyTeamHooks(list: HookList, bindings: HookBinding[]): S
       hook.currentHash !== hash ||
       !matchesDefinition(hook, definition)
     ) {
-      throw new HooksUnavailableError(t().codexHooksUnchecked);
+      throw HooksUnavailableError.ofTheCli(t().codexHooksUnchecked);
     }
   }
   return new Set(bindings.map(({ key }) => key));

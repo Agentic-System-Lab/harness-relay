@@ -1178,7 +1178,16 @@ const codexTurnRunner: AgentRunner = {
       if (userAborted) throw new AgentRunError(t().stopped, true);
       const list = bound && (await codexListTeamHooks(conn, { threadId }));
       const checked = bound && list ? { list, keys: codexVerifyTeamHooks(list, bound.bindings) } : undefined;
-      await codexConfirmLeftOut(conn, o, threadId, checked);
+      try {
+        await codexConfirmLeftOut(conn, o, threadId, checked);
+      } catch (err) {
+        // With Harness Relay's hooks the ones left out are switched off one by one, not all at once: with Context
+        // workspace's alone, one still on is no reason to fail the turn, which runs again without them, as before.
+        if (o.hooks?.optional && bound && err instanceof AgentRunError && !err.aborted && !(err instanceof HooksUnavailableError)) {
+          throw new HooksUnavailableError(err.message);
+        }
+        throw err;
+      }
       // Stopped during the check: there is no turn to interrupt yet, so do not start one.
       if (userAborted) throw new AgentRunError(t().stopped, true);
 

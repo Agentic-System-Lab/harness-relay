@@ -2117,8 +2117,9 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
  *   team's hooks cover commands already, so that no program starts before every command for it.
  * - After a shell call, its long output is set aside where the CLI lets a hook replace the result
  *   (`capture`, given as `replaceOutput`, within `captureDeadlineMs`), never twice for the same command
- *   in a turn: run again, it comes back whole. Where it cannot be (Copilot, Codex's code mode) a note
- *   says so (`contextNudgeAfter()`). A CLI that starts a program per hook gets this after hook even
+ *   in a turn: run again, it comes back whole. Where the call keeps its result (Codex's code mode) a note
+ *   says how to set it aside from there (`contextNudgeAfter()`); an output Copilot set aside itself reaches
+ *   the hook as Copilot's short notice only, which gets none. A CLI that starts a program per hook gets this after hook even
  *   without the team's hooks, from the gateway's grant (`program`), when `programs` says the turn may
  *   (a run that may write, not on native Windows, as the team's hooks): those hooks alone are
  *   `optional`, so a turn whose CLI cannot take them runs without them.
@@ -2163,6 +2164,7 @@ export function withContextHooks(
     program: base.program.bind(base),
     dispose: base.dispose.bind(base),
     ...(inner ? {} : { optional: true }),
+    context: { team: inner },
     kinds(when) {
       const kinds = new Set<HookTools>(inner?.kinds(when) ?? []);
       // Before a call: Claude Code always; Pi's before hooks turn its gate on for every call (`piGated()`), and a program

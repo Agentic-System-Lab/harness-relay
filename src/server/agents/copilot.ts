@@ -1972,6 +1972,9 @@ async function copilotTurn(o: RunOptions, args: string[], env: NodeJS.ProcessEnv
         hookSocketDir: how.hookSocketDir,
       });
       if (problem) {
+        // The gateway's socket folder, read-only for Context workspace's hooks alone (Linux, edit): the turn runs again
+        // without them, and without it.
+        if (o.hooks?.optional && how.hookSocketDir) throw new HooksUnavailableError(t().copilotSandbox(problem));
         // A working directory its sandbox keeps writable by itself (a temporary folder): not one a read-only chat can protect.
         const kept = o.permission === 'read-only' ? copilotKeptWritable(text, [how.cwd, ...(o.addDirs ?? [])]) : undefined;
         throw new AgentRunError(kept && problem === amongReadWrite(kept) ? t().copilotKeptWritable(kept) : t().copilotSandbox(problem));

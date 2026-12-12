@@ -83,6 +83,11 @@ export interface TurnHooks {
    * without them, as it would have run, never failing it. The team's hooks fail closed.
    */
   optional?: boolean;
+  /**
+   * Set by `withContextHooks()` when it added Context workspace's own hooks: the team's hooks without them (undefined:
+   * the team had none), for a run that cannot have them (`newEnoughOnly()`: a CLI older than they were checked with).
+   */
+  context?: { team?: TurnHooks };
 }
 
 /** The longest value of the call's arguments in `RELAY_HOOK_INPUT` (a file's whole content is cut), and of all of it. */

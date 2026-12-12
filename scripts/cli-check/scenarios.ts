@@ -379,8 +379,8 @@ const hookContextCapture = (
 
 /**
  * Context workspace's own hooks alone, none of the team's, on a CLI whose hooks are a program per call: the after hook
- * the gateway's program answers sets a long output aside (Codex, Muse Code) or adds a note naming context_search
- * (Copilot, whose hooks only add words); nothing is asked before the call.
+ * the gateway's program answers sets a long output aside (Codex's `decision: block`, Copilot's `modifiedResult`, Muse
+ * Code's `decision: block`); nothing is asked before the call.
  */
 const hookContextOwn = (name: string, permission: Permission): Scenario => ({
   name,

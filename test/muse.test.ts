@@ -579,6 +579,8 @@ describe('Muse Code session updates', () => {
       status: 'failed',
       _meta: { 'dev.muse': { unknownItemKind: 'hookRun', status: 'rejected' } },
     });
+    // A later update of it without the mark shows nothing either.
+    h.handle({ sessionUpdate: 'tool_call_update', toolCallId: '01a26a2c-2714-7053-b0f2-d0d73524251c', status: 'failed' });
     expect(events).toEqual([]);
   });
 
@@ -1629,6 +1631,26 @@ describe.skipIf(process.platform === 'win32')(
     /** What a run with `r`'s permission and protected paths is granted, as Muse keeps it for a session. */
     const grantOf = (r: Run) => museGrant(r.o.permission, r.o.permission === 'full' ? [] : (r.o.protectedPaths ?? []));
 
+    it("runs without Context workspace's hooks alone when they have no program, and fails a turn whose team hooks have none", async () => {
+      let disposed = 0;
+      const noProgram = (optional: boolean): TurnHooks => ({
+        kinds: () => new Set(['command']),
+        budgetSec: () => 30,
+        before: async () => undefined,
+        after: async () => undefined,
+        program: () => undefined,
+        dispose: async () => void disposed++,
+        ...(optional ? { optional } : {}),
+      });
+      const own = run('plain', { permission: 'full', hooks: noProgram(true) });
+      await expect(withLang('en', () => museRunner.run(own.o))).resolves.toEqual({ sessionId: '01a1d2b6-32bc-7741-9ad9-901d5dc0d0c7' });
+      expect(own.events).toContainEqual({ type: 'text', text: 'pong' });
+      // Their grant revoked before the run without them.
+      expect(disposed).toBe(1);
+      const team = run('plain', { permission: 'full', hooks: noProgram(false) });
+      await expect(withLang('en', () => museRunner.run(team.o))).rejects.toThrow(withLang('en', () => t().hooksNoProgram('Muse Code')));
+    });
+
     it("runs a turn in a config folder of its own, with Harness Relay's profile, the briefing as its developer prompt, and no approval judge", async () => {
       const r = run('plain', { model: 'muse-spark-1.3', effort: 'low' });
       writeFileSync(join(r.config, 'trust.json'), JSON.stringify({ schema_version: 1, projects: { [r.o.cwd]: { decision: 'trusted' } } }));
@@ -2357,17 +2379,25 @@ describe("the team's hooks, through Muse Code's own hooks", () => {
       ...fake({ after: ['command'] }, undefined, said),
       replaceOutput: async (call) => (seen.push(call.output), `SET ASIDE ${'x'.repeat(2_000)}`),
     });
-    const response = JSON.stringify({ chunk_id: 'c1', command: 'make', exit_code: 0, output: 'line 1\nline 2\n', truncated: false });
+    const fields = { chunk_id: 'c1', command: 'make', exit_code: 2, truncated: true, original_output_bytes: 90_000 };
+    const response = JSON.stringify({ ...fields, output: 'line 1\nline 2\n' });
     const payload = { tool_name: 'bash', tool_input: { command: 'make' }, tool_response: response };
     const plain = JSON.parse((await museHookHandler(replacing())('after', payload)).stdout!);
     expect(seen).toEqual(['line 1\nline 2\n']);
-    expect(plain).toEqual({ decision: 'block', reason: `SET ASIDE ${'x'.repeat(2_000)}` });
+    // Muse's result as it was, its output replaced: its exit code and that Muse cut the output stay for the model.
+    expect(plain.decision).toBe('block');
+    expect(JSON.parse(plain.reason)).toEqual({ ...fields, output: `SET ASIDE ${'x'.repeat(2_000)}` });
+    // A result that is not Muse's JSON is replaced by the text alone.
+    const bare = JSON.parse((await museHookHandler(replacing())('after', { ...payload, tool_response: 'plain text' })).stdout!);
+    expect(bare.reason).toBe(`SET ASIDE ${'x'.repeat(2_000)}`);
     // The team's words past what Muse reads: cut, their start and the replacement kept, the answer within the limit.
     const long = `lint failed: ${'é'.repeat(20_000)}`;
     const answer = (await museHookHandler(replacing(long))('after', payload)).stdout!;
     expect(Buffer.byteLength(answer)).toBeLessThanOrEqual(MUSE_HOOK_ANSWER_MAX);
     const reason = JSON.parse(answer).reason as string;
-    expect(reason.startsWith(`SET ASIDE ${'x'.repeat(2_000)}\n\nlint failed: éé`)).toBe(true);
+    const [result, words] = [reason.slice(0, reason.indexOf('\n\nlint failed')), reason.slice(reason.indexOf('\n\nlint failed') + 2)];
+    expect(JSON.parse(result)).toEqual({ ...fields, output: `SET ASIDE ${'x'.repeat(2_000)}` });
+    expect(words.startsWith('lint failed: éé')).toBe(true);
     expect(reason).toMatch(/cut to the length Muse Code reads/);
     // Without a replacement, the result's end where the words leave room for it.
     const noisy = JSON.stringify({ output: '\u0001'.repeat(5_000), exit_code: 0 });

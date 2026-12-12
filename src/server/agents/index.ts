@@ -50,13 +50,16 @@ export function newEnoughOnly(provider: Provider, runner: () => AgentRunner): Ag
       });
       if (old) throw new AgentRunError(new CliTooOldError(provider, old).message);
       // Context workspace's hooks of its own only from the version they were seen to work with (`CONTEXT_HOOKS_FROM`),
-      // its version as just read: an older CLI, or one whose version cannot be read, runs without them.
-      if (o.hooks?.optional && CONTEXT_HOOKS_FROM[provider]) {
+      // its version as just read: an older CLI, or one whose version cannot be read, runs with the team's hooks alone, as
+      // the team has them, or with none.
+      if (o.hooks?.context && CONTEXT_HOOKS_FROM[provider]) {
         const version = await cliVersion(o.bin, versionEnv(provider, o.env)).catch(() => undefined);
         if (!contextHooksFit(provider, version)) {
           const { hooks, ...rest } = o;
-          await hooks.dispose().catch(() => undefined);
-          o = rest;
+          const team = hooks.context?.team;
+          // The team's hooks the orchestrator disposes of at the turn's end; Context workspace's alone go now.
+          if (!team) await hooks.dispose().catch(() => undefined);
+          o = team ? { ...rest, hooks: team } : rest;
         }
       }
       // Every session the CLI reports, as soon as it does (a run that fails later made one all the same).

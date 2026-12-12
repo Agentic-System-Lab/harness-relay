@@ -7,10 +7,14 @@
  *
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CONTEXT_HOOKS_FROM } from '../src/shared/cliVersions';
 import { TEAM_WORKTREE, type GatewayGroup } from '../src/shared/types';
+import { forgetRefusedOptionalHooks, HooksUnavailableError, optionalHooksRefused, withoutOptionalHooks } from '../src/server/agents/types';
+import { cliVersion } from '../src/server/cliVersion';
 import { ContextWorkspaceStore } from '../src/server/contextWorkspace';
 import { DATA_DIR } from '../src/server/settings';
 import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/gateway';
@@ -90,7 +94,7 @@ describe('Context workspace in a conversation', () => {
     const briefing = calls.at(-1)!.systemPrompt!;
     expect(briefing).toContain('context_fetch (instead of curl or wget)');
     expect(briefing).toContain('context_run runs the command in Harness Relay');
-    expect(briefing).toContain('Harness Relay indexes the output');
+    expect(briefing).toContain('Harness Relay may index the output');
 
     const ro = solo('read-only');
     await turn(ro);
@@ -243,7 +247,7 @@ describe('Context workspace in a conversation', () => {
         expect(typeof hooks.replaceOutput).toBe('function');
         expect(seen.at(-1)!.program).toEqual({ bin: 'node', args: ['hook-shim.js'] });
         // The briefing says long output is set aside, and to Codex how to do it from code mode's JavaScript.
-        expect(seen.at(-1)!.prompt).toContain('Harness Relay indexes the output');
+        expect(seen.at(-1)!.prompt).toContain('Harness Relay may index the output');
         expect(seen.at(-1)!.prompt?.includes('tools.mcp__relay__context_index')).toBe(provider === 'codex');
         // The grant is gone with the turn.
         expect(revoked).toHaveLength(programs.length);
@@ -260,9 +264,94 @@ describe('Context workspace in a conversation', () => {
         store.saveMeta(win);
         await turn(win);
         expect(seen.at(-1)!.hooks, provider).toBeUndefined();
-        expect(seen.at(-1)!.prompt ?? '').not.toContain('Harness Relay indexes the output');
+        expect(seen.at(-1)!.prompt ?? '').not.toContain('Harness Relay may index the output');
       } finally {
         runners[provider] = before;
+      }
+    },
+  );
+
+  // A stand-in program that answers `--version`, as the run's check reads it.
+  it.skipIf(process.platform === 'win32')(
+    'gives a CLI known to be older than they were checked with none of them, the team’s hooks as the team has them; nor one that refused them',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'relay-context-version-'));
+      const provider = 'codex';
+      const before = runners[provider];
+      const seen: (TurnHooks | undefined)[] = [];
+      const programs: string[] = [];
+      try {
+        fakeGateway();
+        orchestrator.gateway!.hookProgram = ((_handle: unknown, mode?: string) => {
+          programs.push(mode ?? 'file');
+          return { program: { bin: 'node', args: ['hook-shim.js'] }, revoke: () => undefined };
+        }) as ToolGateway['hookProgram'];
+        runners[provider] = {
+          provider,
+          async run(o) {
+            seen.push(o.hooks);
+            o.onEvent({ type: 'text', text: 'done' });
+            return { sessionId: 'codex-session' };
+          },
+        };
+        const old = join(dir, 'codex-old');
+        writeFileSync(old, '#!/bin/sh\necho "codex-cli 0.150.0"\n', { mode: 0o755 });
+        settings.update(provider, { bin: old });
+        // Read by an earlier run's check (`tooOld()`), never by the orchestrator.
+        expect(await cliVersion(old, settings.env(provider))).toBe('0.150.0');
+        const teamHooks = { hooks: [{ id: 'h', when: 'after' as const, tools: 'command' as const, run: 'exit 0' }] };
+        for (const checks of [undefined, teamHooks]) {
+          const conv = solo('edit', checks ? { checks } : {});
+          conv.agents = [{ id: 'c', name: 'Member', provider, role: '' }];
+          store.saveMeta(conv);
+          await turn(conv);
+          const hooks = seen.at(-1);
+          if (!checks) expect(hooks).toBeUndefined();
+          else {
+            // The team's hooks alone: nothing set aside, no word of Context workspace's.
+            expect(hooks?.context).toBeUndefined();
+            expect(hooks?.replaceOutput).toBeUndefined();
+          }
+        }
+        expect(programs).toEqual([]);
+
+        // A checked version gets them; one that refused them before (`optionalHooksRefused()`) gets no program of theirs.
+        const now = join(dir, 'codex-now');
+        writeFileSync(now, `#!/bin/sh\necho "codex-cli ${CONTEXT_HOOKS_FROM.codex}"\n`, { mode: 0o755 });
+        settings.update(provider, { bin: now });
+        await cliVersion(now, settings.env(provider));
+        const conv = solo('edit');
+        conv.agents = [{ id: 'c', name: 'Member', provider, role: '' }];
+        store.saveMeta(conv);
+        await turn(conv);
+        expect(seen.at(-1)?.optional).toBe(true);
+        await withoutOptionalHooks(
+          {
+            bin: now,
+            env: settings.env(provider),
+            prompt: '',
+            systemPrompt: '',
+            cwd: dir,
+            permission: 'edit',
+            onEvent: () => undefined,
+            signal: new AbortController().signal,
+            hooks: seen.at(-1)!,
+          },
+          async (o) => {
+            if (o.hooks) throw HooksUnavailableError.ofTheCli('hooks/list not answered');
+            return { sessionId: 's' };
+          },
+        );
+        expect(optionalHooksRefused(now, settings.env(provider))).toBe(true);
+        programs.length = 0;
+        await turn(conv);
+        expect(seen.at(-1)).toBeUndefined();
+        expect(programs).toEqual([]);
+      } finally {
+        runners[provider] = before;
+        settings.update(provider, { bin: '' });
+        forgetRefusedOptionalHooks();
+        rmSync(dir, { recursive: true, force: true });
       }
     },
   );

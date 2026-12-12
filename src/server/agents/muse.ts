@@ -357,21 +357,36 @@ function cutToFit(text: string, keep: 'start' | 'end', fits: (t: string) => bool
   return lo ? cut(lo) : MUSE_CUT_MARK;
 }
 
-/** What Muse ran a command to print: its result's `output`, not the JSON around it, for a capture to index. */
-function museOutputText(output: string | undefined): string | undefined {
+/** A command's result as Muse gives it to the model (a JSON text): the object, when it has an `output`. */
+function museResultObject(output: string | undefined): Record<string, unknown> | undefined {
   try {
     const r: unknown = output === undefined ? undefined : JSON.parse(output);
-    return isObject(r) && typeof r.output === 'string' ? r.output : output;
+    return isObject(r) && typeof r.output === 'string' ? r : undefined;
   } catch {
-    return output;
+    return undefined;
   }
+}
+
+/** What Muse ran a command to print: its result's `output`, not the JSON around it, for a capture to index. */
+function museOutputText(output: string | undefined): string | undefined {
+  const r = museResultObject(output);
+  return r ? (r.output as string) : output;
+}
+
+/**
+ * The result Muse would have given the model with `text` as its output: the rest as Muse wrote it (its exit code,
+ * whether Muse cut the output and from how many bytes, a terminal's status and chunk), or `text` alone.
+ */
+function museResultWith(output: string | undefined, text: string): string {
+  const r = museResultObject(output);
+  return r ? JSON.stringify({ ...r, output: text }, null, 2) : text;
 }
 
 /**
  * The answer to Muse's hook program: Claude Code's, after a call the call's result with what the hooks
  * said, Muse giving the model a `decision: block`'s reason in place of the result. A long output set
  * aside (`TurnHooks.replaceOutput`, given the command's own text) is replaced there by its start, its end
- * and its source's id. The answer stays within what Muse reads (`MUSE_HOOK_ANSWER_MAX`): the result (or
+ * and its source's id, in Muse's result as it was (its exit code, `truncated`, a terminal's status). The answer stays within what Muse reads (`MUSE_HOOK_ANSWER_MAX`): the result (or
  * what replaces it) within half of it where the hooks said something, their words, from their start, in the rest.
  */
 export function museHookHandler(hooks: TurnHooks): HookHandler {
@@ -386,8 +401,12 @@ export function museHookHandler(hooks: TurnHooks): HookHandler {
     museHookCall,
     (said, call, replaced) => {
       const first = fitsIn(said ? MUSE_HOOK_ANSWER_MAX / 2 : MUSE_HOOK_ANSWER_MAX);
+      // Set aside: Muse's result with its output replaced, so that its exit code and whether it cut the output stay.
       const out = replaced
-        ? cutToFit(replaced, 'start', (t) => first(answer(t)))
+        ? museResultWith(
+            call.output,
+            cutToFit(replaced, 'start', (t) => first(answer(museResultWith(call.output, t)))),
+          )
         : cutToFit(call.output ? keptOutput(call.output, CHECK_RESULT_LIMITS.promptOutput) : '', 'end', (t) => first(answer(t)));
       const words = said === undefined ? undefined : cutToFit(said, 'start', (t) => fitsIn(MUSE_HOOK_ANSWER_MAX)(answer(out, t)));
       return answer(out, words);
@@ -935,6 +954,8 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
   const refused = new Map<string, string>();
   /** Calls reported over before their result came (a refused write's reason comes in the next update). */
   const endedEarly = new Map<string, Record<string, any>>();
+  /** The run's own hooks Muse reported as calls (`hookRun`): their later updates, with or without the mark, show nothing. */
+  const hookRuns = new Set<string>();
   let inText = false;
 
   const closeText = () => {
@@ -1037,7 +1058,8 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
         // A hook of the run's own (1.4.18: `postToolUse`, its `_meta` naming a `hookRun`): no call of the member's. One
         // that answered `decision: block` (Harness Relay's, setting a long output aside or adding the hooks' words) says
         // it failed, though the call went as it should.
-        if (u._meta?.['dev.muse']?.unknownItemKind === 'hookRun') break;
+        if (u._meta?.['dev.muse']?.unknownItemKind === 'hookRun') hookRuns.add(id);
+        if (hookRuns.has(id)) break;
         closeText();
         const c = remember(id, u);
         if (!open.has(id)) start(id, c);

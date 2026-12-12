@@ -499,7 +499,7 @@ function toolSections(tools: BriefingTools, ownSkills: boolean, reads = true, cw
   }${
     tools.contextWorkspace.captured
       ? `
-  - When a shell command of yours prints more than about 8,000 characters, Harness Relay indexes the output and gives you its start, its end and a source id: search the rest with context_search, or read all of it in order with context_list rather than running the command again. A command that only prints files (cat, sed -n, head, tail, nl, git show <rev>:<path>, maybe piped through grep or sed) comes back whole.`
+  - When a shell command of yours prints more than about 8,000 characters, Harness Relay may index the output and give you its start, its end and a source id in its place: then search the rest with context_search, or read all of it in order with context_list rather than running the command again. A command that only prints files (cat, sed -n, head, tail, nl, git show <rev>:<path>, maybe piped through grep or sed) comes back whole.`
       : ''
   }${
     tools.contextWorkspace.codeMode

@@ -33,7 +33,13 @@ import {
   codexGuardRefuses,
 } from '../src/server/agents/codex';
 import { RpcError } from '../src/server/agents/acp';
-import { AgentRunError, TURN_TIMEOUT_MS, type AgentEvent } from '../src/server/agents/types';
+import {
+  AgentRunError,
+  forgetRefusedOptionalHooks,
+  optionalHooksRefused,
+  TURN_TIMEOUT_MS,
+  type AgentEvent,
+} from '../src/server/agents/types';
 import { withLang } from '../src/server/i18n';
 import { turnHooks, type TurnHooks } from '../src/server/hooks';
 import { codexHookCall, codexTeamHooks } from '../src/server/agents/codexHooks';
@@ -1207,6 +1213,35 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     });
     await expect(r.result).rejects.toThrow(/team's hooks/i);
     expect(r.methods()).toEqual(['initialize', 'hooks/list', 'thread/start', 'hooks/list']);
+  });
+
+  it("runs again without Context workspace's hooks alone when Codex did not take them, and asks it no more", async () => {
+    try {
+      const own: TurnHooks = { ...teamHooks()!, optional: true };
+      const r = run({ FAKE_CODEX_TEAM_HOOKS: '1', FAKE_CODEX_IGNORE: '1' }, undefined, [], {
+        permission: 'full',
+        nativeOff: [],
+        hooks: own,
+      });
+      await expect(r.result).resolves.toMatchObject({ sessionId: 'thr-1' });
+      // The first try stopped at the check, before any turn; the second ran without them.
+      expect(r.methods()).toEqual(['initialize', 'hooks/list', 'thread/start', 'hooks/list', 'initialize', 'thread/start', 'turn/start']);
+      expect(optionalHooksRefused(bin, process.env)).toBe(true);
+      const next = run({ FAKE_CODEX_TEAM_HOOKS: '1', FAKE_CODEX_IGNORE: '1' }, undefined, [], {
+        permission: 'full',
+        nativeOff: [],
+        hooks: { ...teamHooks()!, optional: true },
+      });
+      await expect(next.result).resolves.toMatchObject({ sessionId: 'thr-1' });
+      expect(next.methods()).toEqual(['initialize', 'thread/start', 'turn/start']);
+      // A program missing for a moment is not the CLI's: not remembered.
+      forgetRefusedOptionalHooks();
+      const away = run({}, undefined, [], { permission: 'full', hooks: { ...teamHooks(false)!, optional: true } });
+      await expect(away.result).resolves.toMatchObject({ sessionId: 'thr-1' });
+      expect(optionalHooksRefused(bin, process.env)).toBe(false);
+    } finally {
+      forgetRefusedOptionalHooks();
+    }
   });
 
   it('does not launch Codex when the hook program is unavailable', async () => {
