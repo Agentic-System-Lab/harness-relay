@@ -4130,6 +4130,17 @@ export interface RunResume {
   rounds: number;
   /** Relay: the handoffs left, the active members' own included. */
   hopsLeft?: number;
+  /**
+   * The members whose question the user's message answers, not yet told so (`Schedule.answering`): told on their next
+   * turn, the one a restart carries on included.
+   */
+  answering?: string[];
+  /**
+   * The run answers one of several members that wait for the user (a steps card), the chat waiting for the others
+   * meanwhile (`Schedule.waiting`, the conversation's `RunPause`): a restart carries it on past that pause
+   * (`waitsAtRestart()`), and the team waits for the others again once it is over.
+   */
+  answersOne?: true;
   /** The run's flags that change what its turns are told or may do (`Run`). */
   followUp?: boolean;
   direct?: boolean;

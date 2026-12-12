@@ -22,7 +22,9 @@ export class TurnHeartbeat {
   private readonly now: () => number;
   private readonly heartbeatMs: number;
   private lastEventAt: number;
+  /** The tool calls under way, by id; and those that ended (a CLI that tells a call's start again after its end). */
   private readonly tools = new Set<string>();
+  private readonly ended = new Set<string>();
   private waiting = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private expired = false;
@@ -45,19 +47,31 @@ export class TurnHeartbeat {
     return this.expired;
   }
 
-  /** An event of the CLI's; a tool call's start and end are told with their id. */
+  /**
+   * An event of the CLI's, a sign of life as any output is (`alive()`); a tool call's start and end are told with their
+   * id, and the timer is set again only when one starts or ends a call under way. A start told again for a call that
+   * ended (Copilot sends one) is only a sign of life: never a call under way that nothing ends, which would keep the
+   * watchdog from ever firing.
+   */
   beat(tool?: { start: string } | { end: string }): void {
     if (this.disposed || this.expired) return;
-    if (tool && 'start' in tool) this.tools.add(tool.start);
-    else if (tool) this.tools.delete(tool.end);
-    this.lastEventAt = this.now();
+    this.alive();
+    if (!tool) return;
+    if ('start' in tool) {
+      if (this.ended.has(tool.start) || this.tools.has(tool.start)) return;
+      this.tools.add(tool.start);
+    } else {
+      // Ended, also when its start was never told (or comes after): never a call under way after this.
+      this.ended.add(tool.end);
+      if (!this.tools.delete(tool.end)) return;
+    }
     this.arm();
   }
 
   /**
-   * Output of the CLI's process that made no event (a log line, a chunk the adapter waits to complete): a sign of life,
-   * which starts the silence again. Its timer is not set again for each piece (a chatty CLI writes many): it looks at
-   * when the last one came once it fires (`check()`).
+   * Output of the CLI's process that made no event (a log line, a chunk the adapter waits to complete), or any event: a
+   * sign of life, which starts the silence again. Its timer is not set again for each piece (a chatty CLI writes many):
+   * it looks at when the last one came once it fires (`check()`).
    */
   alive(): void {
     if (this.disposed || this.expired) return;

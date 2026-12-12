@@ -797,8 +797,6 @@ export class DurableRunStore {
     return signal;
   }
 
-  // An automation's fixed command's finding, held ------------------------------------------------------
-
   getSignal(signalId: string): DurableSignalRecord | undefined {
     const row = this.db.prepare('SELECT * FROM durable_signals WHERE id = ?').get(signalId) as unknown as SignalRow | undefined;
     return row ? toSignal(row) : undefined;
@@ -839,6 +837,28 @@ export class DurableRunStore {
     for (const r of rows) {
       this.db.prepare(`UPDATE durable_signals SET status = 'completed', payload = '{}', updated_at = ? WHERE id = ?`).run(ts, r.id);
       this.log(r.conversation_id, runId, 'signal_completed', { signalId: r.id, kind: r.kind }, ts);
+    }
+  }
+
+  /**
+   * The conversation's automation was deleted (`Store.saveSchedule()`, inside its transaction): what its triggers found
+   * and its webhook's calls that wait for a retry are settled, their timers cancelled, never sent to an automation made
+   * there later. One delivered to a run is the run's to settle; tried again after it, it finds no automation
+   * (`eventRefusal()`).
+   */
+  settleAutomationSignals(conversationId: string): void {
+    const ts = this.now();
+    const rows = this.db
+      .prepare(
+        `SELECT id, kind FROM durable_signals WHERE conversation_id = ? AND status = 'pending' AND kind IN ('event_trigger', 'webhook')`,
+      )
+      .all(conversationId) as unknown as Pick<SignalRow, 'id' | 'kind'>[];
+    for (const r of rows) {
+      this.db.prepare(`UPDATE durable_signals SET status = 'completed', payload = '{}', updated_at = ? WHERE id = ?`).run(ts, r.id);
+      this.db
+        .prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE dedupe_key = ? AND ${LIVE}`)
+        .run(ts, `signal-retry:${r.id}`);
+      this.log(conversationId, undefined, 'signal_completed', { signalId: r.id, kind: r.kind, reason: 'automation removed' }, ts);
     }
   }
 
@@ -949,11 +969,12 @@ export class DurableRunStore {
     if (edge) this.db.prepare('DELETE FROM run_events WHERE conversation_id = ? AND seq <= ?').run(conversationId, edge.seq);
   }
 
+  /** A run's log, oldest first: its newest `limit` entries, so that a long run's end is always among them. */
   runEvents(runId: string, limit = 200): RunEventRecord[] {
     const rows = this.db
-      .prepare('SELECT * FROM run_events WHERE run_id = ? ORDER BY seq ASC LIMIT ?')
+      .prepare('SELECT * FROM run_events WHERE run_id = ? ORDER BY seq DESC LIMIT ?')
       .all(runId, limit) as unknown as EventRow[];
-    return rows.map(toEvent);
+    return rows.reverse().map(toEvent);
   }
 
   conversationEvents(conversationId: string, limit = 100): RunEventRecord[] {

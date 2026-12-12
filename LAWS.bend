@@ -2401,23 +2401,52 @@ law durable_signal_fails_with_a_run_that_failed_alone:
 # A restart that ends a run: the signal it acted on (a turn of it began, or it handed over) is settled with it, never
 # sent again for a second run, and so is one whose run is in a chat its automation opened for that time (sent again, it
 # would open another); one nothing acted on yet in its own chat is tried again, never lost.
-law durable_signal_of_a_begun_run_settled_at_restart:
+# Whatever tries it has left: delivered to no other run after the restart (at most one run acts on it).
+law durable_signal_of_a_begun_run_never_delivered_after_restart:
   for h: Bool
   for o: Bool
-  {Dur.signal_retried_at_restart(True{}, h, o) == False{} : Bool}
+  for a: Nat
+  for m: Nat
+  {Dur.signal_disposition(Dur.signal_after_restart(True{}, h, o), a, m, False{}) == Dur.DispIgnore{} : Dur.SignalDisp}
 
-law durable_signal_handed_over_settled_at_restart:
+law durable_signal_handed_over_never_delivered_after_restart:
   for b: Bool
   for o: Bool
-  {Dur.signal_retried_at_restart(b, True{}, o) == False{} : Bool}
+  for a: Nat
+  for m: Nat
+  {Dur.signal_disposition(Dur.signal_after_restart(b, True{}, o), a, m, False{}) == Dur.DispIgnore{} : Dur.SignalDisp}
 
-law durable_signal_of_a_new_chat_settled_at_restart:
+law durable_signal_of_a_new_chat_never_delivered_after_restart:
   for b: Bool
   for h: Bool
-  {Dur.signal_retried_at_restart(b, h, False{}) == False{} : Bool}
+  for a: Nat
+  for m: Nat
+  {Dur.signal_disposition(Dur.signal_after_restart(b, h, False{}), a, m, False{}) == Dur.DispIgnore{} : Dur.SignalDisp}
 
-law durable_signal_never_acted_on_retried_at_restart:
-  {Dur.signal_retried_at_restart(False{}, False{}, True{}) == True{} : Bool}
+# With a try left (`a` made, `a + 1 + k` allowed), one nothing acted on in its own chat is delivered again: never lost.
+law durable_signal_never_acted_on_delivered_again_after_restart:
+  for a: Nat
+  for k: Nat
+  {Dur.signal_disposition(Dur.signal_after_restart(False{}, False{}, True{}), a, 1n+Nat.add(a, k), False{}) == Dur.DispDeliver{} : Dur.SignalDisp}
+
+# A run answering one of several members that wait (a steps card) is carried on past the others' pause while it has
+# turns left, as any run below the limit (in the members' sessions after a shutdown, fresh ones after a crash); any
+# other run in a chat that waits for an answer waits with it, whatever else holds.
+law durable_run_answering_one_carried_on_past_the_others_pause:
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, Dur.waits_at_restart(True{}, True{}, True{}), False{}, True{}, n, c, r, l) == Dur.resume_by_limit(Nat.is_lt(r, l), c) : Dur.RecoveryStep}
+
+law durable_run_in_a_paused_chat_waits_for_the_answer:
+  for t: Bool
+  for tr: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, Dur.waits_at_restart(True{}, False{}, t), tr, t, n, c, r, l) == Dur.StepWaitUser{} : Dur.RecoveryStep}
 
 # A restart limit of L: a run whose end keeps its step (each start of it cut off again) takes it L times, each counted,
 # then hands it back with a note, never more however many restarts follow (`d`), and never at 0.
@@ -2427,18 +2456,28 @@ law durable_step_taken_as_many_times_as_the_limit:
   for d: Nat
   {Dur.restarts_taking_step(1n+Nat.add(l, d), Dur.next_of(p), 0n, l) == l : Nat}
 
-# A run that answers a message of its own takes neither the queue nor what the user sends while it runs: a fix of the
-# team checks, or a member's turn taken again after a usage limit reset; any other run does.
-law durable_check_fix_takes_no_waiting_message:
-  for m: Bool
-  {Dur.takes_waiting_messages(True{}, m) == False{} : Bool}
-
-law durable_made_up_turn_takes_no_waiting_message:
+# Of the messages waiting, a run takes all or none, so none is lost nor taken twice: what it leaves waits for the run
+# after it. A run that answers a message of its own (a fix of the team checks, or a member's turn taken again after a
+# usage limit reset) leaves every one, whatever else it is; any other run takes every one.
+law durable_waiting_messages_never_lost_nor_taken_twice:
   for f: Bool
-  {Dur.takes_waiting_messages(f, True{}) == False{} : Bool}
+  for m: Bool
+  for n: Nat
+  {Nat.add(Dur.messages_taken(f, m, n), Dur.messages_left(f, m, n)) == n : Nat}
 
-law durable_other_runs_take_waiting_messages:
-  {Dur.takes_waiting_messages(False{}, False{}) == True{} : Bool}
+law durable_check_fix_leaves_every_waiting_message:
+  for m: Bool
+  for n: Nat
+  {Dur.messages_left(True{}, m, n) == n : Nat}
+
+law durable_made_up_turn_leaves_every_waiting_message:
+  for f: Bool
+  for n: Nat
+  {Dur.messages_left(f, True{}, n) == n : Nat}
+
+law durable_other_runs_take_every_waiting_message:
+  for n: Nat
+  {Dur.messages_taken(False{}, False{}, n) == n : Nat}
 
 # An automation's event is tried at least once, whatever its retries (0 turns them off, never the first try); with
 # retries off, its first failure gives it up; with one or more, it is tried again.

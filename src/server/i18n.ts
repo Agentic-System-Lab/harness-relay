@@ -11,6 +11,7 @@ import {
   type Lang,
 } from '../shared/types';
 import { refusedHostsToTell } from '../shared/handoffs';
+import type { EventRefusal } from '../shared/schedule';
 
 /*
  * Language of user-facing server text (errors, system notes, adapter messages).
@@ -1578,6 +1579,15 @@ const zhTW = {
   hookTooOften: (seconds: number) => `這個 webhook 每 ${seconds} 秒最多呼叫一次`,
   hookNeedsSchedule: '請先設定自動任務，再建立 webhook',
   hookCommandOnly: '只執行固定指令的自動任務不接受 webhook：它的內容沒有人會讀，也不能讓別的程式在任何時間執行會發文的指令。',
+  eventRefused: (why: EventRefusal) =>
+    ({
+      gone: '這個對話沒有自動任務了',
+      commandOnly: '這個自動任務現在只執行它的固定指令，不再把事件交給團隊',
+      noHook: '這個自動任務的 webhook 已經移除',
+      goalReached: '這個自動任務追蹤的目標已經達成，它也已關閉',
+      triggerGone: '這個自動任務不再等候找到這件事的觸發條件',
+      off: '這個自動任務已經關閉',
+    })[why],
   browserNotFound: (path: string) => `「${path}」不是檔案：請填瀏覽器執行檔的完整路徑`,
   hookGoalReached: '這個自動任務追蹤的目標已經達成；重新開啟它之後才能再呼叫',
   hookBodyTooLarge: (kb: number) => `webhook 的內容最多 ${kb} KB`,
@@ -3477,6 +3487,15 @@ const en: ServerMessages = {
   hookNeedsSchedule: 'Set up an automation before you add a webhook',
   hookCommandOnly:
     'An automation that only runs its fixed command takes no webhook: nobody would read what it sends, and no other program should run a command that posts at any time.',
+  eventRefused: (why) =>
+    ({
+      gone: 'This conversation has no automation any more',
+      commandOnly: 'This automation now only runs its fixed command, and gives the team no event',
+      noHook: "This automation's webhook was removed",
+      goalReached: 'The goal this automation tracks is reached, and it is turned off',
+      triggerGone: 'This automation no longer waits for the trigger that found this',
+      off: 'This automation is turned off',
+    })[why],
   browserNotFound: (path) => `There is no file at "${path}": give the browser's executable, as a full path`,
   hookGoalReached: 'The goal this automation tracks is reached; turn it on again before calling it',
   hookBodyTooLarge: (kb) => `A webhook's body can be at most ${kb} KB`,

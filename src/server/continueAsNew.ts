@@ -2,12 +2,12 @@
  * A fresh session's history, cut down (docs/proposals/durable-runs.md, Continue-As-New): a member whose session is
  * fresh is sent the whole chat at once, which in a conversation that went on for days can outgrow the model's
  * context. Past `ServerLimits.freshHistoryMaxChars`, the older messages go as one summary (`<carry_over_snapshot>`),
- * made here from the messages themselves (no model is asked), and the newest as they are. The summary keeps the
- * user's opening request and latest word (the message the turn answers whole, when it is among them), the tracked
- * goal and its notes, the files changed, the files the user attached (each with the path to read it from), each reply's
- * first line, and the questions and steps still open. Which attachments the turn gets (its images, its read of the
- * attachments folder) is decided apart from how its history is cut down: those of the messages it sends as they are and
- * of the message it answers, and the folder whenever it names one. As Temporal's
+ * made here from the messages themselves (no model is asked), and the newest as they are, with the message the turn
+ * answers, wherever it is (its event and form answer with it, counted in the limit). The summary keeps the user's
+ * opening request and latest word, the tracked goal and its notes, the newest files changed, the files the user
+ * attached (each with the path to read it from), each reply's first line, and the questions nobody answered since and
+ * the steps still open. Which attachments the turn gets (its images, its read of the attachments folder) follows: those
+ * of the messages it sends as they are, and the folder whenever the summary names one. As Temporal's
  * Continue-As-New carries a workflow's state into a new run and leaves its history behind, the session carries the
  * summary on: the older messages themselves stay in the chat for the user, not in the session. Every piece of it is
  * data from the chat: escaped as the chat is.
@@ -35,8 +35,9 @@ interface CarryOverSnapshot {
   moreAttached: number;
 }
 
-/** The most attachments the summary names one by one. */
+/** The most attachments, and changed files, the summary names one by one (the newest). */
 const MAX_ATTACHED = 40;
+const MAX_CHANGED = 40;
 
 /** The files and folders the user attached to a message (only a user's message carries any). */
 function attachmentsOf(m: ChatMessage): AttachmentPart[] {
@@ -50,10 +51,11 @@ function textOf(m: ChatMessage): string {
     .join('\n');
 }
 
-/** On one line, at most `max` characters. */
-function short(text: string, max: number): string {
+/** On one line, at most `max` characters: its start, or its end (`end`, where a reply asks its question). */
+function short(text: string, max: number, end = false): string {
   const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  if (flat.length <= max) return flat;
+  return end ? `…${flat.slice(flat.length - (max - 1))}` : `${flat.slice(0, max - 1)}…`;
 }
 
 function speaker(conv: Conversation, m: ChatMessage): string {
@@ -79,22 +81,23 @@ function sentBy(m: ChatMessage): string {
 }
 
 /**
- * The summary of `messages` (oldest first), made from them alone. `answering`: the message the turn answers (the run's
- * own, `Run.usageQuestionId`), kept as written when it is among them; no other is ever called the one being answered.
+ * The summary of `messages` (oldest first), made from them alone but for the user's words after them (`later`, the
+ * messages sent as they are), which answer the questions asked before. `answered`: the message the turn answers, sent
+ * as it is among the later ones although it comes earlier, which the summary says.
  */
 function buildCarryOverSnapshot(
   conv: Conversation,
   messages: readonly ChatMessage[],
-  opts: { answering?: string } = {},
+  later: readonly ChatMessage[],
+  answered: ChatMessage | undefined,
 ): CarryOverSnapshot {
   const byUser = messages.filter(userWords);
   const first = byUser[0];
   const last = byUser.at(-1);
-  const answered = opts.answering === undefined ? undefined : messages.find((m) => m.id === opts.answering);
   const summary: string[] = [];
-  if (first && first !== answered) summary.push(`Opening request: ${short(textOf(first), 300)}`);
-  if (last && last !== first && last !== answered) summary.push(`Latest user message in this part: ${short(textOf(last), 300)}`);
-  if (answered) summary.push(`The message being answered, from ${sentBy(answered)}, as written: ${textOf(answered)}`);
+  if (first) summary.push(`Opening request: ${short(textOf(first), 300)}`);
+  if (last && last !== first) summary.push(`Latest user message in this part: ${short(textOf(last), 300)}`);
+  if (answered) summary.push(`The message being answered, from ${sentBy(answered)}, comes after them: it is sent below as it is.`);
   const s = conv.schedule;
   if (s?.goal) {
     summary.push(`Tracked goal (${s.tracking?.status ?? 'working'}): ${short(s.goal, 260)}`);
@@ -107,12 +110,18 @@ function buildCarryOverSnapshot(
   const attachedAll = messages.flatMap((m) =>
     attachmentsOf(m).map((a) => `${attachmentLabel(a)} (${a.mimeType}), attached by ${sentBy(m)}: ${attachmentPath(conv.id, a)}`),
   );
-  for (const m of messages) {
-    for (const c of m.changes ?? []) for (const f of c.files) if (files.size < 40) files.add(f.path);
+  // The newest files changed: a long chat's first ones matter least now.
+  for (const m of [...messages].reverse())
+    for (const c of [...(m.changes ?? [])].reverse())
+      for (const f of [...c.files].reverse()) if (files.size < MAX_CHANGED) files.add(f.path);
+  // Answered once the user wrote after it, in the summarized part or in the messages sent as they are.
+  const all = [...messages, ...later];
+  const answeredLater = (i: number) => all.slice(i + 1).some(userWords);
+  for (const [i, m] of messages.entries()) {
     if (m.author.kind !== 'agent' || m.status !== 'done' || m.passed) continue;
     const text = textOf(m);
     if (text) decisions.push(`${speaker(conv, m)}: ${short(text.split('\n')[0]!, 220)}`);
-    if (m.asked) openItems.push(`${speaker(conv, m)} asked: ${short(text, 180)}`);
+    if (m.asked && !answeredLater(i)) openItems.push(`${speaker(conv, m)} asked: ${short(text, 180, true)}`);
     for (const p of m.parts) {
       if (p.type !== 'steps' || p.answer) continue;
       const left = p.items.filter((it) => !it.done).length;
@@ -124,7 +133,7 @@ function buildCarryOverSnapshot(
     summary,
     decisions: decisions.slice(-10),
     openItems: openItems.slice(-8),
-    changedFiles: [...files],
+    changedFiles: [...files].reverse(),
     attached: attachedAll.slice(-MAX_ATTACHED),
     moreAttached: Math.max(0, attachedAll.length - MAX_ATTACHED),
   };
@@ -156,7 +165,7 @@ interface FreshHistory {
   omitted: number;
   /**
    * The attachments the turn gets as files (images shown to it, the attachments folder readable): those of the
-   * messages sent as they are and of the message the turn answers, wherever it is.
+   * messages sent as they are, the message the turn answers among them.
    */
   files: AttachmentPart[];
   /** Whether the summary names attachments: the turn may read the attachments folder then too. */
@@ -165,8 +174,9 @@ interface FreshHistory {
 
 /**
  * What a turn sends of `delta` (oldest first): all of it, unless the session is fresh and it is longer than
- * `maxChars` (`shouldContinueAsNew()`); then the newest messages that fit in most of the limit (at least the last,
- * and the newest `continueAsNewKeepRecent` when they fit), and the summary of the rest.
+ * `maxChars` (`shouldContinueAsNew()`); then the message the turn answers and the newest messages that fit in most of
+ * the limit with it (at least the last, and the newest `continueAsNewKeepRecent` when they fit), as they are, in the
+ * chat's order, and the summary of the rest.
  */
 export function compactFreshHistory(
   conv: Conversation,
@@ -175,7 +185,7 @@ export function compactFreshHistory(
     fresh: boolean;
     maxChars: number;
     renderLength: (m: ChatMessage) => number;
-    /** The message the turn answers (`Run.usageQuestionId`): summarized, it goes whole. */
+    /** The message the turn answers (`Run.usageQuestionId`): it always goes as it is, whatever its place. */
     answering?: string;
   },
 ): FreshHistory {
@@ -184,28 +194,25 @@ export function compactFreshHistory(
   const whole = (): FreshHistory => ({ kept: [...delta], omitted: 0, files: delta.flatMap(attachmentsOf), namesAttachments: false });
   if (!shouldContinueAsNew(opts.fresh, total, opts.maxChars)) return whole();
   const budget = Math.floor(opts.maxChars * TAIL_SHARE);
+  // The message the turn answers counts first, whatever its place: the newest ones fit in what it leaves.
+  const at = opts.answering === undefined ? -1 : delta.findIndex((m) => m.id === opts.answering);
+  const sizeAt = (i: number) => (i === at ? 0 : sizes[i]!);
   let cut = delta.length;
-  let used = 0;
-  while (cut > 0) {
-    const size = sizes[cut - 1]!;
-    const count = delta.length - cut;
-    if (count >= 1 && used + size > budget) break;
-    used += size;
-    cut--;
-  }
+  let used = at >= 0 ? sizes[at]! : 0;
+  while (cut > 0 && !(delta.length - cut >= 1 && used + sizeAt(cut - 1) > budget)) used += sizeAt(--cut);
   // The newest few go as they are when they fit in the whole limit, even past the share kept for them.
   const keep = Math.min(DURABLE_LIMITS.continueAsNewKeepRecent, delta.length);
-  while (delta.length - cut < keep && cut > 0 && used + sizes[cut - 1]! <= opts.maxChars) used += sizes[--cut]!;
-  if (cut === 0) return whole();
-  const kept = delta.slice(cut);
-  const earlier = delta.slice(0, cut);
-  const snap = buildCarryOverSnapshot(conv, earlier, opts.answering === undefined ? {} : { answering: opts.answering });
-  const answered = opts.answering === undefined ? undefined : earlier.find((m) => m.id === opts.answering);
+  while (delta.length - cut < keep && cut > 0 && used + sizeAt(cut - 1) <= opts.maxChars) used += sizeAt(--cut);
+  const answered = at >= 0 && at < cut ? delta[at] : undefined;
+  const earlier = delta.slice(0, cut).filter((m) => m !== answered);
+  if (!earlier.length) return whole();
+  const kept = [...(answered ? [answered] : []), ...delta.slice(cut)];
+  const snap = buildCarryOverSnapshot(conv, earlier, kept, answered);
   return {
     kept,
     snapshot: renderCarryOverSnapshot(snap),
-    omitted: cut,
-    files: [...(answered ? attachmentsOf(answered) : []), ...kept.flatMap(attachmentsOf)],
+    omitted: earlier.length,
+    files: kept.flatMap(attachmentsOf),
     namesAttachments: snap.attached.length > 0,
   };
 }

@@ -995,6 +995,20 @@ const MIGRATIONS: string[] = [
   // next try (`schedules.held_event`: the event and its source, as JSON, for the command the row names), across a
   // restart too, and gone with the automation, or once its command changes (`Store.saveSchedule()`).
   `ALTER TABLE schedules ADD COLUMN held_event TEXT;`,
+  // 73: the signals delivered to a run, and its timers, found by it as the run ends (`durable_signals_run`,
+  // `durable_timers_run`). Also what unreleased builds of 71 and 72 left in a development database, which those
+  // migrations, applied there already, never make again: the table of Muse Code's session grants, and signals of a kind
+  // no build reads any more (what a fixed command found, now kept with its automation).
+  `CREATE INDEX IF NOT EXISTS durable_signals_run ON durable_signals(run_id, status);
+  CREATE INDEX IF NOT EXISTS durable_timers_run ON durable_timers(run_id, status);
+  CREATE TABLE IF NOT EXISTS cli_session_grants (
+    cli             TEXT NOT NULL,
+    session_id      TEXT NOT NULL,
+    grant_hash      TEXT NOT NULL,
+    at              INTEGER NOT NULL,
+    PRIMARY KEY (cli, session_id)
+  );
+  DELETE FROM durable_signals WHERE kind NOT IN ('event_trigger', 'webhook', 'job_ended');`,
 ];
 
 /**

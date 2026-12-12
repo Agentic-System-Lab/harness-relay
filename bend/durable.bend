@@ -256,6 +256,38 @@ def takes_waiting_messages(fix_checks: Bool, made_up: Bool) -> Bool:
     case False{}:
       Bool.not(made_up)
 
+def all_if(takes: Bool, n: Nat) -> Nat:
+  match takes:
+    case True{}:
+      n
+    case False{}:
+      0n
+
+def none_if(takes: Bool, n: Nat) -> Nat:
+  match takes:
+    case True{}:
+      0n
+    case False{}:
+      n
+
+# Of the `n` messages waiting (`deliverBefore()`, `steerTargets()`): those a run's turns take, and those left for the run
+# after it.
+def messages_taken(fix_checks: Bool, made_up: Bool, n: Nat) -> Nat:
+  all_if(takes_waiting_messages(fix_checks, made_up), n)
+
+def messages_left(fix_checks: Bool, made_up: Bool, n: Nat) -> Nat:
+  none_if(takes_waiting_messages(fix_checks, made_up), n)
+
+# Mirrors waitsAtRestart(): a run a restart cut off waits for the user when the chat waits for an answer, unless it was
+# answering one of several members that wait (a steps card) and has turns left, which it carries on, the chat waiting
+# for the others meanwhile.
+def waits_at_restart(chat_paused: Bool, answers_one: Bool, turns_left: Bool) -> Bool:
+  match chat_paused:
+    case False{}:
+      False{}
+    case True{}:
+      Bool.not(Bool.and(answers_one, turns_left))
+
 # --- Durable timers and a usage limit's sleep ---------------------------------
 
 # `TimerClaimed`: taken to act on, until what it starts holds its work (the run's record) or its handler is done.
@@ -426,6 +458,18 @@ def signal_disposition(status: SignalStatus, attempts: Nat, max_attempts: Nat, f
       signal_by_attempts(Nat.is_lt(attempts, max_attempts), failed)
     case SigDelivered{}:
       signal_by_attempts(Nat.is_lt(attempts, max_attempts), failed)
+
+def status_if_retried(retried: Bool) -> SignalStatus:
+  match retried:
+    case True{}:
+      SigPending{}
+    case False{}:
+      SigCompleted{}
+
+# A signal's status once a restart ended the run it was delivered to (`signalAtRestart()`, `failSignal()` or
+# `completeSignal()`): pending for another try, or settled.
+def signal_after_restart(began: Bool, handed_over: Bool, own_chat: Bool) -> SignalStatus:
+  status_if_retried(signal_retried_at_restart(began, handed_over, own_chat))
 
 # The tries an automation's event or webhook call gets (`eventSignalAttempts()`): the first, and `retries` more.
 def event_signal_attempts(retries: Nat) -> Nat:

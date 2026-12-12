@@ -115,6 +115,7 @@ import {
   signalFailsWithRun,
   signalRetryDelayMs,
   takesWaitingMessages,
+  waitsAtRestart,
   releasedTimerStatus,
   replacedRunStatus,
   timerIsDue,
@@ -2601,18 +2602,33 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               dur.signal_fails_with_run!(failed, stopped, waitingUser, turnPutOff),
             );
 
-    // The signal still delivered to a run a restart ends: every input.
+    // The signal still delivered to a run a restart ends: every input, and the status it is left in (tried again by
+    // `failSignal()`, pending; settled by `completeSignal()`).
     for (const began of [false, true])
       for (const handedOver of [false, true])
-        for (const ownChat of [false, true])
-          expect(signalAtRestart({ began, handedOver, ownChat }) === 'retry').toBe(
-            dur.signal_retried_at_restart!(began, handedOver, ownChat),
-          );
+        for (const ownChat of [false, true]) {
+          const retried = signalAtRestart({ began, handedOver, ownChat }) === 'retry';
+          expect(retried).toBe(dur.signal_retried_at_restart!(began, handedOver, ownChat));
+          expect(tag(dur.signal_after_restart!(began, handedOver, ownChat))).toBe(retried ? 'SigPending' : 'SigCompleted');
+        }
 
-    // Who takes the messages that wait, and those sent while it runs: every kind of run.
+    // Whether a run a restart cut off waits for the user (`recoverRun()`'s `waitingUser`): every input.
+    for (const chatPaused of [false, true])
+      for (const answersOne of [false, true])
+        for (const turnsLeft of [false, true])
+          expect(waitsAtRestart({ chatPaused, answersOne, turnsLeft })).toBe(dur.waits_at_restart!(chatPaused, answersOne, turnsLeft));
+
+    // Who takes the messages that wait, and those sent while it runs: every kind of run, and what it takes of a queue
+    // and leaves there.
     for (const fixChecks of [false, true])
-      for (const madeUp of [false, true])
-        expect(takesWaitingMessages({ fixChecks, madeUp })).toBe(dur.takes_waiting_messages!(fixChecks, madeUp));
+      for (const madeUp of [false, true]) {
+        const takes = takesWaitingMessages({ fixChecks, madeUp });
+        expect(takes).toBe(dur.takes_waiting_messages!(fixChecks, madeUp));
+        for (const n of [0, 1, 3]) {
+          expect(Number(dur.messages_taken!(fixChecks, madeUp, n))).toBe(takes ? n : 0);
+          expect(Number(dur.messages_left!(fixChecks, madeUp, n))).toBe(takes ? 0 : n);
+        }
+      }
 
     // The tries an automation's event gets, and the waits between them, in minutes on the model's side: every setting the
     // limits allow at their ends and around the default, every try.

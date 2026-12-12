@@ -2858,17 +2858,17 @@ def Laws.durable_signal_settled_with_a_run_that_did_not_fail(s, w, p):
 def Laws.durable_signal_fails_with_a_run_that_failed_alone():
   {==}
 
-def Laws.durable_signal_of_a_begun_run_settled_at_restart(h, o):
+def Laws.durable_signal_of_a_begun_run_never_delivered_after_restart(h, o, a, m):
   {==}
 
-def Laws.durable_signal_handed_over_settled_at_restart(b, o):
+def Laws.durable_signal_handed_over_never_delivered_after_restart(b, o, a, m):
   match b:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.durable_signal_of_a_new_chat_settled_at_restart(b, h):
+def Laws.durable_signal_of_a_new_chat_never_delivered_after_restart(b, h, a, m):
   match b:
     case True{}:
       {==}
@@ -2879,8 +2879,26 @@ def Laws.durable_signal_of_a_new_chat_settled_at_restart(b, h):
         case False{}:
           {==}
 
-def Laws.durable_signal_never_acted_on_retried_at_restart():
+# `a` tries made of `a + 1 + k`: one is left.
+def durable_signal_with_a_try_left_delivered(a: Nat, k: Nat) -> {Dur.signal_by_attempts(Nat.is_lt(a, 1n+Nat.add(a, k)), False{}) == Dur.DispDeliver{} : Dur.SignalDisp}:
+  match a:
+    case 0n:
+      {==}
+    case 1n+s:
+      durable_signal_with_a_try_left_delivered(s, k)
+
+def Laws.durable_signal_never_acted_on_delivered_again_after_restart(a, k):
+  durable_signal_with_a_try_left_delivered(a, k)
+
+def Laws.durable_run_answering_one_carried_on_past_the_others_pause(n, c, r, l):
   {==}
+
+def Laws.durable_run_in_a_paused_chat_waits_for_the_answer(t, tr, n, c, r, l):
+  match t:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 # Below the limit (`r` less than `r + 1 + q`): the step is taken.
 def durable_step_below_limit(r: Nat, q: Nat, p: Dur.Pending) -> {True{} == Dur.takes_step(Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.next_of(p), False{}, r, Nat.add(r, 1n+q))) : Bool}:
@@ -2933,17 +2951,36 @@ def durable_steps_left(+p: Dur.Pending, k: Nat, +r: Nat, +d: Nat) -> {Dur.restar
 def Laws.durable_step_taken_as_many_times_as_the_limit(p, l, d):
   durable_steps_left(p, l, 0n, d)
 
-def Laws.durable_check_fix_takes_no_waiting_message(m):
+def add_zero_right(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+ +s:
+      %add_zero_right(s) : {1n+Nat.add(s, 0n) == 1n+_ : Nat}
+      {==}
+
+def Laws.durable_waiting_messages_never_lost_nor_taken_twice(f, m, n):
+  match f:
+    case True{}:
+      {==}
+    case False{}:
+      match m:
+        case True{}:
+          {==}
+        case False{}:
+          add_zero_right(n)
+
+def Laws.durable_check_fix_leaves_every_waiting_message(m, n):
   {==}
 
-def Laws.durable_made_up_turn_takes_no_waiting_message(f):
+def Laws.durable_made_up_turn_leaves_every_waiting_message(f, n):
   match f:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.durable_other_runs_take_waiting_messages():
+def Laws.durable_other_runs_take_every_waiting_message(n):
   {==}
 
 def Laws.durable_event_tried_at_least_once(r):

@@ -435,6 +435,8 @@
             When the run something started fails, the same message, with what was found, goes again by itself 2 and then 10
             minutes later; after the third failure a note says it is not tried again. How many times and the first wait are
             in <a href="../tools/#runtime-limits"><b>Settings → Advanced → Runtime limits</b></a>; 0 retries turns them off.
+            It goes again only while the automation still takes it: once you turned it off, switched it to only its command,
+            removed what it waits for, or deleted it, nothing is sent and no command runs.
           </p>
         </section>
 

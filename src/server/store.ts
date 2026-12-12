@@ -1379,6 +1379,14 @@ function toMemoryNote(r: MemoryRow): MemoryNote {
   };
 }
 
+/**
+ * The automation an automation's fixed command's finding is held for (`Store.holdScheduleEvent()`), and read back for
+ * (`Store.heldScheduleEvent()`): one that still runs that command first, then sends to the team. One that runs it alone
+ * now neither keeps a finding nor gives back one kept before, which it would send the team later without running the
+ * command again. Its parameters: the conversation's id, then the fixed command's.
+ */
+const HELD_FOR = 'conversation_id = ? AND command = ? AND command_only = 0';
+
 export class Store {
   private cache = new Map<string, Conversation>();
   private dirty = new Map<string, Set<string>>();
@@ -2070,12 +2078,18 @@ export class Store {
     );
   }
 
-  /** Persist the conversation's schedule (none: delete it). */
+  /**
+   * Persist the conversation's schedule (none: delete it, with what it held for its next try, and, in the same
+   * transaction, the events and webhook calls that wait for a retry: a new automation of the chat never sends them).
+   */
   saveSchedule(conv: Conversation): void {
     if (this.deleted.has(conv.id)) return;
     const s = conv.schedule;
     if (!s) {
-      this.db.prepare('DELETE FROM schedules WHERE conversation_id = ?').run(conv.id);
+      transaction(this.db, () => {
+        this.db.prepare('DELETE FROM schedules WHERE conversation_id = ?').run(conv.id);
+        this.durable.settleAutomationSignals(conv.id);
+      });
       return;
     }
     this.db
@@ -2126,20 +2140,21 @@ export class Store {
    * What the automation's fixed command (`command`) found while its chat could not take it, kept with the automation
    * for its next try (`schedules.held_event`, never sent to the client), the one before replaced: across a restart, and
    * gone with the automation, once its command changes or it runs that command alone (`saveSchedule()`), or once its
-   * message went (`dropScheduleEvent()`). None kept for an automation that runs another command now.
+   * message went (`dropScheduleEvent()`). None kept for an automation that runs another command now, or that command
+   * alone (`HELD_FOR`).
    */
   holdScheduleEvent(convId: string, command: string, found: { event: string; eventSource: string }): void {
     this.db
-      .prepare('UPDATE schedules SET held_event = ? WHERE conversation_id = ? AND command = ?')
+      .prepare(`UPDATE schedules SET held_event = ? WHERE ${HELD_FOR}`)
       .run(JSON.stringify({ event: found.event, eventSource: found.eventSource }), convId, command);
   }
 
   /**
    * What the automation's fixed command `command` found and its chat holds for its next try (`holdScheduleEvent()`): the
-   * row's own command names whose it is, since any save that changes the command clears it.
+   * row's own command names whose it is, since any save that changes the command clears it (`HELD_FOR`).
    */
   heldScheduleEvent(convId: string, command: string): { event: string; eventSource: string } | undefined {
-    const row = this.db.prepare('SELECT held_event FROM schedules WHERE conversation_id = ? AND command = ?').get(convId, command) as
+    const row = this.db.prepare(`SELECT held_event FROM schedules WHERE ${HELD_FOR}`).get(convId, command) as
       { held_event: string | null } | undefined;
     const held = parseJson<{ event?: unknown; eventSource?: unknown }>(row?.held_event ?? null, {});
     return typeof held.event === 'string' && typeof held.eventSource === 'string'

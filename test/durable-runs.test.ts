@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
 import { compactFreshHistory } from '../src/server/continueAsNew';
+import { CUT_OFF_NOTE } from '../src/server/prompt';
 import { DurableRunStore } from '../src/server/durableRuns';
 import type { GatewayContext, ToolGateway } from '../src/server/gateway';
 import { TurnHeartbeat } from '../src/server/heartbeat';
@@ -20,6 +21,7 @@ import { runProcess } from '../src/server/process';
 import { ProviderService } from '../src/server/providers';
 import { Scheduler } from '../src/server/scheduler';
 import { checksHold } from '../src/shared/checks';
+import { triggerKey } from '../src/shared/schedule';
 import { DURABLE_LIMITS, cutOffKind, designOf } from '../src/shared/durable';
 import {
   DEFAULT_LIMITS,
@@ -111,6 +113,8 @@ const automation = (over: Partial<ConversationSchedule> = {}): ConversationSched
   missed: 'skip',
   newChat: false,
   updatedAt: 0,
+  // A webhook too: an event sent without its trigger's key is a webhook's call (`eventRefusal()`).
+  hook: { createdAt: 0 },
   ...over,
 });
 
@@ -134,6 +138,8 @@ describe('the run records (DurableRunStore)', () => {
     expect(d.runEvents(next.id).map((e) => e.kind)).toEqual(['run_started', 'signal_delivered', 'run_aborted', 'signal_completed']);
     expect(d.runEvents(next.id).at(-2)!.detail).toMatchObject({ from: 'running', reason: 'replaced' });
     expect(d.getSignal(signal.id)).toMatchObject({ status: 'completed', payload: {} });
+    // A long run's log: its newest entries, oldest first, its end among them.
+    expect(d.runEvents(next.id, 2).map((e) => e.kind)).toEqual(['run_aborted', 'signal_completed']);
   });
 
   it('never leaves an ended run, nor goes back to designing, nor moves after done', () => {
@@ -414,6 +420,48 @@ describe("a turn's inactivity watchdog (TurnHeartbeat)", () => {
     now = 10 * HOUR;
     expect(off.check()).toBe(false);
     off.dispose();
+  });
+
+  it('takes a call told again after its end for a sign of life, never a call under way, and sets its timer only when a call starts or ends', () => {
+    let now = 0;
+    const hb = new TurnHeartbeat({ heartbeatMs: 1_000, now: () => now });
+    hb.beat({ start: 'tool-1' });
+    hb.beat({ end: 'tool-1' });
+    now = 500;
+    // Its start told again after its end (Copilot does): a sign of life, the watchdog still on.
+    hb.beat({ start: 'tool-1' });
+    now = 1_499;
+    expect(hb.check()).toBe(false);
+    now = 1_500;
+    expect(hb.check()).toBe(true);
+    hb.dispose();
+    // An end told before its start: that call is over all the same.
+    const early = new TurnHeartbeat({ heartbeatMs: 1_000, now: () => now });
+    early.beat({ end: 'tool-2' });
+    early.beat({ start: 'tool-2' });
+    now += 1_000;
+    expect(early.check()).toBe(true);
+    early.dispose();
+    // Events as they come set no timer each: it is set at the start, and again only when a call starts or ends.
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const chatty = new TurnHeartbeat({ heartbeatMs: 1_000, now: () => now });
+      const armed = timers.mock.calls.length;
+      for (let i = 0; i < 50; i++) {
+        now += 10;
+        chatty.beat();
+      }
+      expect(timers.mock.calls.length).toBe(armed);
+      chatty.beat({ start: 'tool-3' });
+      chatty.beat({ end: 'tool-3' });
+      expect(timers.mock.calls.length).toBe(armed + 1);
+      // It still looks at when the last event came: not hung 999 ms after it.
+      now += 999;
+      expect(chatty.check()).toBe(false);
+      chatty.dispose();
+    } finally {
+      timers.mockRestore();
+    }
   });
 
   it('stops a CLI that went silent, logs it, and tries the turn again', async () => {
@@ -1289,7 +1337,7 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(calls).toEqual([]);
   });
 
-  it('waits while the chat is held, then gives up saying so', async () => {
+  it.each(['question', 'design to confirm'])('waits while the chat is held (%s), then gives up saying so', async (hold) => {
     let now = 1_700_000_000_000;
     const resetsAt = now + HOUR;
     settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
@@ -1298,9 +1346,20 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     fake.fail = outOfUsage();
     await withLang('en', () => o.send(conv.id, 'long task'));
     await finish(conv.id);
-    // A question waits for the user's answer: the turn is not taken over it.
-    conv.pause = { askers: ['a'], rest: [], mode: 'roundtable', participants: ['a'], round: 1, rounds: 1 };
-    store.saveMeta(conv);
+    if (hold === 'question') {
+      // A question waits for the user's answer: the turn is not taken over it.
+      conv.pause = { askers: ['a'], rest: [], mode: 'roundtable', participants: ['a'], round: 1, rounds: 1 };
+      store.saveMeta(conv);
+    } else {
+      // A team the lead member designed waits for the user to confirm it.
+      conv.messages.push({
+        id: 'design',
+        author: { kind: 'system' },
+        parts: [],
+        createdAt: now,
+        plan: { status: 'ready', awaitingConfirmation: true, lead: { provider: 'claude' } },
+      } as unknown as ChatMessage);
+    }
     const s = new Scheduler(store, o, () => now);
     calls.length = 0;
     now = wake(resetsAt);
@@ -1388,6 +1447,37 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(calls.map((c) => c.name)).toEqual(['Alice', 'Bob']);
     expect(calls.every((c) => c.prompt.includes('please summarize for the whole team'))).toBe(true);
     expect(store.durable.liveTimers(conv.id)).toEqual([]);
+  });
+
+  it('takes a turn put off until a usage limit reset as soon as a request that held the chat lets go, unless it was stopped', async () => {
+    for (const stopped of [false, true]) {
+      let now = 1_700_000_000_000;
+      const resetsAt = now + HOUR;
+      settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+      const o = usageLimited(resetsAt, () => now);
+      const conv = solo();
+      fake.fail = outOfUsage();
+      await withLang('en', () => o.send(conv.id, 'long task'));
+      await finish(conv.id);
+      fake.fail = undefined;
+      // A request holds the chat when the reset comes (a settings change, an apply, a team checks' command): the turn waits.
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      const abort = new AbortController();
+      const request = o.exclusive(conv.id, 'busy', () => held, { abort: abort.signal });
+      calls.length = 0;
+      now = wake(resetsAt);
+      await new Scheduler(store, o, () => now).durableTimersTick(now);
+      expect(calls).toEqual([]);
+      expect(store.durable.liveTimers(conv.id)[0]).toMatchObject({ kind: 'usage_reset', payload: expect.objectContaining({ tries: 1 }) });
+      if (stopped) abort.abort();
+      release();
+      await request;
+      await finish(conv.id);
+      // Let go: taken at once, not at the timer's next look; stopped, it waits for that look.
+      expect(calls.map((c) => c.name)).toEqual(stopped ? [] : ['Alice']);
+      expect(store.durable.liveTimers(conv.id).map((t) => t.kind)).toEqual(stopped ? ['usage_reset'] : []);
+    }
   });
 
   it("waits while a team design that failed, or a hand-back at one of Relay's limits, holds the chat for the user's word", async () => {
@@ -2612,22 +2702,32 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(huge.kept.map((m) => m.id)).toEqual(['m2']);
   });
 
-  it('keeps the question being answered whole', () => {
+  it('sends the question being answered as it is, whatever its place, counted in the limit', () => {
     const conv = solo();
     const size = (m: ChatMessage) => textOf(m).length;
-    const question = `please compare these: ${'detail '.repeat(120)}END OF THE QUESTION`;
+    const question = `please compare these: ${'detail '.repeat(40)}END OF THE QUESTION`;
     const delta = [
       msg(1, 'the opening request'),
       msg(2, question),
       ...Array.from({ length: 8 }, (_, i) => msg(i + 3, 'r'.repeat(100), { kind: 'agent', agentId: 'a' })),
     ];
     const cut = compactFreshHistory(conv, delta, { fresh: true, maxChars: 500, renderLength: size, answering: 'm2' });
-    // Only replies kept as they are: the message the turn answers goes whole in the summary.
-    expect(cut.kept.every((m) => m.author.kind === 'agent')).toBe(true);
-    expect(cut.snapshot).toContain('The message being answered, from the user, as written');
-    expect(cut.snapshot).toContain('END OF THE QUESTION');
+    // Sent as it is, first, in the chat's order: the newest replies fit in what it leaves of the limit.
+    expect(cut.kept.map((m) => m.id)).toEqual(['m2', 'm10']);
+    expect(cut.kept.reduce((n, m) => n + size(m), 0)).toBeLessThanOrEqual(500);
+    expect(cut.kept.length + cut.omitted).toBe(delta.length);
+    expect(cut.snapshot).toContain('The message being answered, from the user, comes after them: it is sent below as it is.');
+    expect(cut.snapshot).not.toContain('END OF THE QUESTION');
     expect(cut.snapshot).toContain('Opening request: the opening request');
     expect(cut.snapshot).not.toContain('file');
+    // Past the limit itself, it goes all the same, with the last message.
+    const huge = compactFreshHistory(conv, [msg(1, 'the opening request'), msg(2, 'q'.repeat(800)), ...delta.slice(2)], {
+      fresh: true,
+      maxChars: 500,
+      renderLength: size,
+      answering: 'm2',
+    });
+    expect(huge.kept.map((m) => m.id)).toEqual(['m2', 'm10']);
     // The message answered kept as it is: the summarized ones are cut short as before.
     const asked = compactFreshHistory(conv, [...delta, msg(20, 'and now?')], {
       fresh: true,
@@ -2637,6 +2737,14 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     });
     expect(asked.snapshot).not.toContain('END OF THE QUESTION');
     expect(asked.snapshot).not.toContain('being answered');
+    // Among the newest, it is counted once: as many of them go beside it as the limit leaves.
+    const newest = compactFreshHistory(conv, [msg(1, 'the opening request'), ...delta.slice(2), msg(20, 'q'.repeat(200))], {
+      fresh: true,
+      maxChars: 500,
+      renderLength: size,
+      answering: 'm20',
+    });
+    expect(newest.kept.map((m) => m.id)).toEqual(['m8', 'm9', 'm10', 'm20']);
   });
 
   it("never calls another message the one being answered: an automation's, a job's or a fix's message answered, the user's older words are cut short", () => {
@@ -2653,18 +2761,19 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       expect(kept.snapshot).not.toContain('being answered');
       expect(kept.snapshot).toContain('Latest user message in this part: OLD QUESTION ALREADY ANSWERED');
       expect(kept.snapshot).not.toContain('END OF THE OLD QUESTION');
-      // The run's message summarized: it goes whole, named by who sent it.
-      const long = { ...msg(20, `the latest event ${'e '.repeat(200)}END OF THE EVENT`), ...flag };
+      // The run's message pushed out by later replies: sent as it is all the same, named by who sent it.
+      const long = { ...msg(20, `the latest event ${'e '.repeat(100)}END OF THE EVENT`), ...flag };
       const cut = compactFreshHistory(conv, [msg(1, 'the opening request'), long, ...replies(21)], {
         fresh: true,
         maxChars: 500,
         renderLength: size,
         answering: 'm20',
       });
+      expect(cut.kept[0]).toBe(long);
       expect(cut.snapshot).toMatch(
-        /The message being answered, from (an automation|a background job|Harness Relay, to fix the team checks), as written: the latest event/,
+        /The message being answered, from (an automation|a background job|Harness Relay, to fix the team checks), comes after them/,
       );
-      expect(cut.snapshot).toContain('END OF THE EVENT');
+      expect(cut.snapshot).not.toContain('END OF THE EVENT');
     }
     // A turn that answers no message of its own names none.
     const none = compactFreshHistory(conv, delta, { fresh: true, maxChars: 500, renderLength: size });
@@ -2708,13 +2817,57 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(calls[0]!.prompt).toContain('thanks');
   });
 
-  it("names the run's own message whole in a fresh session's summary when later replies push it out", async () => {
+  it('lists in the summary only the questions nobody answered since, quoting their end, and the newest files changed', () => {
+    const conv = solo();
+    const size = (m: ChatMessage) => textOf(m).length;
+    const asked = (i: number, text: string): ChatMessage => ({ ...msg(i, text, { kind: 'agent', agentId: 'a' }), asked: true });
+    const changed = (i: number, paths: string[]): ChatMessage => ({
+      ...msg(i, `changed ${i}`, { kind: 'agent', agentId: 'a' }),
+      changes: [
+        { root: '/r', base: 'b', head: 'h', isolated: false, files: paths.map((path) => ({ path, status: 'M', added: 1, deleted: 0 })) },
+      ],
+    });
+    const delta = [
+      msg(1, 'the opening request'),
+      asked(2, `${'long preamble '.repeat(30)}FIRST QUESTION: which format?`),
+      msg(3, 'csv, please'),
+      ...Array.from({ length: 5 }, (_, i) =>
+        changed(
+          4 + i,
+          Array.from({ length: 10 }, (_, j) => `f${i * 10 + j}.ts`),
+        ),
+      ),
+      asked(9, `${'long preamble '.repeat(30)}SECOND QUESTION: which folder?`),
+      ...Array.from({ length: 6 }, (_, i) => msg(10 + i, 'r'.repeat(100), { kind: 'agent', agentId: 'a' })),
+      msg(16, 'the docs folder'),
+    ];
+    const cut = compactFreshHistory(conv, delta, { fresh: true, maxChars: 600, renderLength: size });
+    expect(cut.omitted).toBeGreaterThanOrEqual(9);
+    // The first was answered in the summarized part, the second by the user's newest message, sent as it is.
+    expect(cut.snapshot).not.toContain('FIRST QUESTION');
+    expect(cut.snapshot).not.toContain('SECOND QUESTION');
+    const open = compactFreshHistory(conv, delta.slice(0, -1), { fresh: true, maxChars: 600, renderLength: size });
+    expect(open.snapshot).not.toContain('FIRST QUESTION');
+    expect(open.snapshot).toMatch(/@\S+ asked: ….*SECOND QUESTION: which folder\?/);
+    // The newest 40 of the 50 files changed, oldest first: the first ten are left out.
+    expect(cut.snapshot).toContain('f49.ts');
+    expect(cut.snapshot).toContain('f10.ts');
+    expect(cut.snapshot).not.toMatch(/- f9\.ts/);
+    expect(cut.snapshot!.indexOf('f10.ts')).toBeLessThan(cut.snapshot!.indexOf('f49.ts'));
+  });
+
+  it("sends the run's own message to a fresh session as it is, with the event it carries, when later replies push it out", async () => {
     settings.setLimits({ freshHistoryMaxChars: 2_000 });
     const o = orchestratorWith();
     // Bob speaks first, at length; Alice, new to the chat, reads the question only in the summary.
     const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
     conv.agents = [agents[1]!, agents[0]!];
     store.saveMeta(conv);
+    await withLang('en', () => o.send(conv.id, `the opening request ${'o'.repeat(600)}`));
+    await finish(conv.id);
+    conv.agentState.a = { seen: [] };
+    store.saveAgentState(conv.id, 'a', conv.agentState.a);
+    calls.length = 0;
     fake.reply = (name) => (name === 'Bob' ? `Bob's long answer: ${'b'.repeat(1_800)}` : undefined);
     try {
       await withLang('en', () => o.send(conv.id, `QUESTION START ${'q '.repeat(400)}QUESTION END`));
@@ -2725,9 +2878,33 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     const alice = calls.find((c) => c.name === 'Alice')!;
     expect(alice.sessionId).toBeUndefined();
     expect(alice.prompt).toContain('<carry_over_snapshot messages=');
-    expect(alice.prompt).toContain('The message being answered, from the user, as written: QUESTION START');
-    expect(alice.prompt).toContain('QUESTION END');
+    expect(alice.prompt).toContain('The message being answered, from the user, comes after them: it is sent below as it is.');
+    const chat = alice.prompt.slice(alice.prompt.indexOf('</carry_over_snapshot>'));
+    expect(chat).toMatch(/QUESTION START[^]*QUESTION END/);
     expect(alice.prompt).not.toContain('Opening request: QUESTION START');
+    // An automation's message, with what its webhook's call brought: the event goes with it.
+    const hooked = conversation({ mode: 'roundtable', permission: 'read-only' });
+    hooked.agents = [agents[1]!, agents[0]!];
+    hooked.schedule = automation({ text: 'Handle what the call brought' });
+    store.saveMeta(hooked);
+    store.saveSchedule(hooked);
+    await withLang('en', () => o.send(hooked.id, `the opening request ${'o'.repeat(600)}`));
+    await finish(hooked.id);
+    hooked.agentState.a = { seen: [] };
+    store.saveAgentState(hooked.id, 'a', hooked.agentState.a);
+    calls.length = 0;
+    fake.reply = (name) => (name === 'Bob' ? `Bob's long answer: ${'b'.repeat(1_800)}` : undefined);
+    try {
+      const sent = await withLang('en', () => o.sendScheduled(hooked.id, Date.now(), { event: '{"issue": "ISSUE #42 the login fails"}' }));
+      expect(sent.result).toBe('sent');
+      await finish(hooked.id);
+    } finally {
+      fake.reply = undefined;
+    }
+    const fresh = calls.find((c) => c.name === 'Alice')!;
+    expect(fresh.prompt).toContain('The message being answered, from an automation, comes after them');
+    const sentAsIs = fresh.prompt.slice(fresh.prompt.indexOf('</carry_over_snapshot>'));
+    expect(sentAsIs).toMatch(/Handle what the call brought[^]*<event source="webhook">[^]*ISSUE #42 the login fails/);
   });
 
   /** A chat long enough to be cut down for a fresh session, whose member's next turn begins one. */
@@ -3365,11 +3542,11 @@ describe('what a timer, or a run that ended, hands to the run it starts', () => 
   });
 
   it('carries a run on from its start when Harness Relay stopped while it was set up, its record kept where it stood', async () => {
-    for (const mode of ['roundtable', 'relay'] as const) {
+    for (const mode of ['roundtable', 'relay', 'parallel'] as const) {
       calls.length = 0;
       const o = orchestratorWith();
       const conv = solo({ mode });
-      if (mode === 'relay') {
+      if (mode !== 'roundtable') {
         conv.agents = [agents[0]!, agents[1]!];
         store.saveMeta(conv);
       }
@@ -3408,12 +3585,146 @@ describe('what a timer, or a run that ended, hands to the run it starts', () => 
       const next = orchestratorWith({}, undefined, s2);
       await withLang('en', () => next.resumeInterrupted());
       await finish(conv.id);
-      // The first to speak (in relay mode, the one the queue started with; nobody handed over to Bob).
-      expect(calls.map((c) => c.name)).toEqual(['Alice']);
+      // The first to speak (in relay mode, the one the queue started with; nobody handed over to Bob; in parallel mode,
+      // both, side by side), none told it was cut off.
+      expect(calls.map((c) => c.name).sort()).toEqual(mode === 'parallel' ? ['Alice', 'Bob'] : ['Alice']);
       expect(calls[0]!.prompt).toContain('do it');
+      expect(calls.some((c) => c.prompt.includes(CUT_OFF_NOTE))).toBe(false);
       expect(s2.durable.getRun(rec!.id)).toMatchObject({ status: 'completed', resumes: 1, phase: 'done' });
       // Said only that it stopped, and that it carries on: no note of a run cut off that waits for the user.
       expect(notes(s2.get(conv.id)!)).toEqual(['Stopped.', expect.stringContaining('carrying on now with @Alice')]);
+    }
+  });
+
+  it('carries a turn taken again after a usage limit reset on from its start when Harness Relay stopped while it was set up', async () => {
+    let now = 1_700_000_000_000;
+    const resetsAt = now + HOUR;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(resetsAt, () => now);
+    const conv = solo();
+    fake.fail = (name) => (name === 'Alice' ? new AgentRunError("You've hit your usage limit") : undefined);
+    await withLang('en', () => o.send(conv.id, 'long task'));
+    await finish(conv.id);
+    fake.fail = undefined;
+    const asked = conv.messages.find((m) => m.author.kind === 'user')!;
+    const inner = o as unknown as { startChecks: (...args: unknown[]) => Promise<void> };
+    const real = inner.startChecks.bind(o);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const inSetup = new Promise<void>((r) => (entered = r));
+    vi.spyOn(inner, 'startChecks').mockImplementationOnce(async (...args) => {
+      entered();
+      await gate;
+      return real(...args);
+    });
+    calls.length = 0;
+    now = wake(resetsAt);
+    await new Scheduler(store, o, () => now).durableTimersTick(now);
+    await inSetup;
+    const made = store.durable.listRuns(conv.id).find((r) => r.origin === 'usage_reset')!;
+    // Its starting place: Alice alone to speak, for the message it answers.
+    expect(made.checkpoint.resume).toMatchObject({ active: [], rest: [{ agentId: 'a' }], question: asked.id });
+    o.stopAll();
+    open();
+    await o.settled(10_000);
+    o.stoppedCleanly();
+    const s2 = new Store(db);
+    await withLang('en', () => usageLimited(resetsAt, () => now, s2).resumeInterrupted());
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(calls[0]!.prompt).toContain('long task');
+    expect(s2.durable.getRun(made.id)).toMatchObject({ status: 'completed', resumes: 1 });
+  });
+
+  it("keeps where a carried-on run's turns stood while it is set up again: stopped once more, its member is told still it was cut off", async () => {
+    calls.length = 0;
+    const o = orchestratorWith();
+    const conv = solo();
+    // Alice's turn is under way when Harness Relay stops.
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => o.send(conv.id, 'do it'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const [rec] = store.durable.listRuns(conv.id);
+    o.stopAll();
+    release();
+    await o.settled(10_000);
+    o.stoppedCleanly();
+    fake.gate = Promise.resolve();
+    expect(store.durable.getRun(rec!.id)!.checkpoint.resume).toMatchObject({ active: ['a'], rest: [] });
+    // The next start carries it on, and Harness Relay stops again while that run is set up (its team checks' baseline).
+    const s2 = new Store(db);
+    const o2 = orchestratorWith({}, undefined, s2);
+    const inner = o2 as unknown as { startChecks: (...args: unknown[]) => Promise<void> };
+    const real = inner.startChecks.bind(o2);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const inSetup = new Promise<void>((r) => (entered = r));
+    vi.spyOn(inner, 'startChecks').mockImplementationOnce(async (...args) => {
+      entered();
+      await gate;
+      return real(...args);
+    });
+    calls.length = 0;
+    await withLang('en', () => o2.resumeInterrupted());
+    await inSetup;
+    // Its record still says whose turn the first stop cut off: a carried-on run writes no starting place of its own.
+    expect(s2.durable.getRun(rec!.id)!.checkpoint.resume).toMatchObject({ active: ['a'], rest: [] });
+    o2.stopAll();
+    open();
+    await o2.settled(10_000);
+    o2.stoppedCleanly();
+    expect(calls).toEqual([]);
+    // The start after it: Alice carries on, told her turn was cut off.
+    const s3 = new Store(db);
+    await withLang('en', () => orchestratorWith({}, undefined, s3).resumeInterrupted());
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(calls[0]!.prompt).toContain(CUT_OFF_NOTE);
+    expect(s3.durable.getRun(rec!.id)).toMatchObject({ status: 'completed', resumes: 2 });
+  });
+
+  it('carries on the turn of a member the user answered alone when Harness Relay stopped during it, the others waiting still', async () => {
+    calls.length = 0;
+    const o = orchestratorWith();
+    const conv = solo({ mode: 'parallel', rounds: 2 });
+    conv.agents = [agents[0]!, agents[1]!];
+    store.saveMeta(conv);
+    fake.asking = new Set(['Alice', 'Bob']);
+    try {
+      await withLang('en', () => o.send(conv.id, 'set it up'));
+      await finish(conv.id);
+      expect(conv.pause).toMatchObject({ askers: ['a', 'b'] });
+      // The user answers Alice alone (her steps card); Harness Relay stops during her turn.
+      fake.asking = new Set(['Bob']);
+      calls.length = 0;
+      let release!: () => void;
+      fake.gate = new Promise((r) => (release = r));
+      await withLang('en', () => o.send(conv.id, 'for Alice: done', undefined, false, undefined, { answers: 'a' }));
+      await vi.waitFor(() => expect(calls.map((c) => c.name)).toEqual(['Alice']));
+      const [rec] = store.durable.listRuns(conv.id);
+      // Its record keeps whom the answer is for, and that the chat waits for the others beside it.
+      expect(rec!.checkpoint.resume).toMatchObject({ active: ['a'], answering: ['a'], answersOne: true });
+      o.stopAll();
+      release();
+      await o.settled(10_000);
+      o.stoppedCleanly();
+      fake.gate = Promise.resolve();
+      // The next start carries Alice's turn on, told she was answered, while Bob's question keeps waiting.
+      calls.length = 0;
+      const s2 = new Store(db);
+      await withLang('en', () => orchestratorWith({}, undefined, s2).resumeInterrupted());
+      await finish(conv.id);
+      expect(calls.map((c) => c.name)).toEqual(['Alice']);
+      expect(calls[0]!.prompt).toContain('You asked the user a question');
+      const after = s2.get(conv.id)!;
+      expect(after.pause).toMatchObject({ askers: ['b'] });
+      expect(s2.durable.getRun(rec!.id)).toMatchObject({ resumes: 1 });
+      expect(s2.durable.getRun(rec!.id)!.status).not.toBe('running');
+    } finally {
+      fake.asking = new Set();
     }
   });
 
@@ -3450,6 +3761,71 @@ describe('what a timer, or a run that ended, hands to the run it starts', () => 
     expect(rec).toMatchObject({ status: 'failed', phase: 'done' });
     expect(store.durable.getRun(other.id)).toMatchObject({ status: 'completed', phase: 'done' });
     expect(calls).toEqual([]);
+  });
+
+  it("tries an event or a webhook's call again only while the automation, as it is now, still takes it", async () => {
+    const now = 1_700_000_000_000;
+    const trigger = { source: 'file', pattern: 'inbox/*.txt' } as const;
+    for (const change of ['none', 'commandOnly', 'noHook', 'triggerGone', 'off', 'recreated'] as const) {
+      calls.length = 0;
+      const o = orchestratorWith({}, () => now);
+      const conv = solo();
+      conv.schedule = automation({ updatedAt: now, repeat: { kind: 'event', triggers: [trigger] } });
+      store.saveSchedule(conv);
+      const kind = change === 'triggerGone' || change === 'none' ? 'event_trigger' : 'webhook';
+      const { signal } = store.durable.recordSignal({
+        conversationId: conv.id,
+        kind,
+        payload: { event: 'found', ...(kind === 'event_trigger' ? { eventSource: 'file', trigger: triggerKey(trigger) } : {}) },
+        maxAttempts: 3,
+      });
+      store.durable.failSignal(signal.id, { reason: 'not started', retryFirstMs: 60_000 });
+      const [timer] = store.durable.liveTimers(conv.id);
+      // The automation changes before its retry.
+      const s = conv.schedule;
+      if (change === 'commandOnly') conv.schedule = { ...s, command: 'post', commandOnly: true };
+      if (change === 'noHook') conv.schedule = { ...s, hook: undefined };
+      if (change === 'triggerGone') conv.schedule = { ...s, repeat: { kind: 'event', triggers: [{ source: 'file', pattern: 'other/*' }] } };
+      if (change === 'off') conv.schedule = { ...s, enabled: false };
+      if (change === 'recreated') {
+        delete conv.schedule;
+        store.saveSchedule(conv);
+        conv.schedule = automation({ text: 'something else now', updatedAt: now });
+      }
+      store.saveSchedule(conv);
+      const label = JSON.stringify({ change });
+      if (change === 'recreated') {
+        // Deleting it settled what waited for a retry: the new automation never sends the old one's event.
+        expect(store.durable.liveTimers(conv.id), label).toEqual([]);
+      } else {
+        await withLang('en', () => new Scheduler(store, o, () => timer!.wakeAt).durableTimersTick(timer!.wakeAt));
+        await finish(conv.id);
+      }
+      if (change === 'none') {
+        expect(
+          calls.map((c) => c.name),
+          label,
+        ).toEqual(['Alice']);
+        expect(calls[0]!.prompt).toContain('found');
+      } else {
+        // Settled, never sent, and no command run in its place.
+        expect(calls, label).toEqual([]);
+        expect(store.durable.getSignal(signal.id), label).toMatchObject({ status: 'completed', payload: {} });
+        expect(store.durable.liveTimers(conv.id), label).toEqual([]);
+      }
+    }
+  });
+
+  it('sends an event to an automation that runs its fixed command alone never, whoever sends it: its team reads nothing', async () => {
+    const now = 1_700_000_000_000;
+    const o = orchestratorWith({}, () => now);
+    const conv = solo();
+    conv.schedule = automation({ updatedAt: now, command: 'post', commandOnly: true });
+    store.saveSchedule(conv);
+    const sent = await withLang('en', () => o.sendScheduled(conv.id, now, { event: '{"x":1}' }));
+    expect(sent).toMatchObject({ result: 'skipped', reason: expect.stringContaining('only runs its fixed command') });
+    expect(calls).toEqual([]);
+    expect(conv.messages).toEqual([]);
   });
 
   it('lets go of the chat when what the run holds cannot be written, giving its signal back for another try', async () => {

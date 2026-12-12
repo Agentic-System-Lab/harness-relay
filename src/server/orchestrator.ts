@@ -82,7 +82,7 @@ import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHa
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
-import { nextRun } from '../shared/schedule';
+import { eventRefusal, nextRun, type EventFrom } from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
 import {
   CHECK_LIMITS,
@@ -258,6 +258,7 @@ import {
   attemptSession,
   signalAtRestart,
   takesWaitingMessages,
+  waitsAtRestart,
   signalFailsWithRun,
   usageResetWakeAt,
   type MakeUpStep,
@@ -805,7 +806,8 @@ function resumeReadable(r: RunResume): boolean {
     Number.isFinite(r.round) &&
     Number.isFinite(r.rounds) &&
     Number.isFinite(r.at) &&
-    (r.question === undefined || typeof r.question === 'string')
+    (r.question === undefined || typeof r.question === 'string') &&
+    (r.answering === undefined || ids(r.answering))
   );
 }
 
@@ -1886,15 +1888,17 @@ export class Orchestrator {
 
   /**
    * Run `fn` with the conversation reserved: no run, apply or settings change can start on it until
-   * `fn` settles (requests in between get 409 `busyMessage`), and a delete waits for it.
+   * `fn` settles (requests in between get 409 `busyMessage`), and a delete waits for it. Once it is let go, what waited
+   * for the chat starts (`startWhenFree()`), unless `abort` was aborted (the user stopped it, or the chat is deleted).
    */
-  async exclusive<T>(convId: string, busyMessage: string, fn: () => Promise<T>): Promise<T> {
+  async exclusive<T>(convId: string, busyMessage: string, fn: () => Promise<T>, opts: { abort?: AbortSignal } = {}): Promise<T> {
     this.checkAvailable(convId, busyMessage);
     const release = this.reserve(convId);
     try {
       return await fn();
     } finally {
       release();
+      if (!opts.abort?.aborted) this.startWhenFree(convId);
     }
   }
 
@@ -2448,8 +2452,11 @@ export class Orchestrator {
     return { ...manifest.view, digest: manifestDigest(manifest.now) };
   }
 
-  /** Starts what waits for the chat (`startNext()`) once a schedule's own command run let go of the folder, if nothing else started. */
-  private queueAfterHold(convId: string): void {
+  /**
+   * Starts what waits for the chat (`startNext()`) once something that held it let go, if nothing else holds it: a
+   * schedule's own command run, a request that reserved it (`exclusive()`).
+   */
+  private startWhenFree(convId: string): void {
     const conv = this.store.get(convId);
     if (conv && !this.closing && !this.deleting.has(convId) && !this.isBusy(convId)) this.startNext(conv);
   }
@@ -2824,7 +2831,7 @@ export class Orchestrator {
    */
   private jobWakeDue(conv: Conversation, tries: number, claims?: readonly string[]): boolean {
     if (!conv.queue?.some((m) => m.eventSource === 'job')) return false;
-    if (this.mayStart(conv)) return this.startQueued(conv, claims);
+    if (this.mayStart(conv)) return this.startNext(conv, claims);
     if (tries < DURABLE_LIMITS.queueRetries) this.retryJobWake(conv.id, tries + 1);
     return false;
   }
@@ -4137,7 +4144,7 @@ export class Orchestrator {
   async sendScheduled(
     convId: string,
     at = Date.now(),
-    opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean; signalId?: string } = {},
+    opts: { event?: string; eventSource?: EventSource; trigger?: string; attempt?: number; retries?: boolean; signalId?: string } = {},
   ): Promise<ScheduledSend> {
     const sent = await this.trySendScheduled(convId, at, opts);
     if (sent.result !== 'skipped' && sent.result !== 'busy') this.skipNotes.delete(convId);
@@ -4147,7 +4154,7 @@ export class Orchestrator {
   private async trySendScheduled(
     convId: string,
     at: number,
-    opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean; signalId?: string },
+    opts: { event?: string; eventSource?: EventSource; trigger?: string; attempt?: number; retries?: boolean; signalId?: string },
   ): Promise<ScheduledSend> {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
@@ -4155,6 +4162,13 @@ export class Orchestrator {
     if (!s) throw new HttpError(404, t().scheduleNotFound);
     // Not lost: sent (or counted as missed) when the server is back.
     if (this.closing) return { result: 'busy', reason: t().shuttingDown };
+    // An event (one of its triggers' when `trigger` names it, else a webhook's call) goes only while the automation, as
+    // it is now, takes it (`eventRefusal()`): the test its call and each retry of its signal pass too.
+    if (opts.event !== undefined) {
+      const from: EventFrom = opts.trigger !== undefined ? { kind: 'event_trigger', trigger: opts.trigger } : { kind: 'webhook' };
+      const refused = eventRefusal(s, from, { retry: false });
+      if (refused) return { result: 'skipped', reason: t().eventRefused(refused) };
+    }
     // Only its fixed command runs, never the team. A webhook's call, whose body only the team would read,
     // is refused before it gets here (`POST /api/hooks/:id`).
     if (s.command && s.commandOnly) return this.runCommandOnly(conv, s);
@@ -4206,7 +4220,7 @@ export class Orchestrator {
       const ran = await this.runScheduledCommand(conv, command);
       if ('result' in ran) {
         // No message of the schedule follows: what waited in the queue while it ran goes now.
-        this.queueAfterHold(convId);
+        this.startWhenFree(convId);
         return ran;
       }
       found = { event: ran.event, eventSource: 'command' };
@@ -4219,7 +4233,7 @@ export class Orchestrator {
     // try, the command having perhaps recorded it as seen; else it went (or could not start, which a note says).
     if (sent.result !== 'busy' && sent.result !== 'skipped') this.store.dropScheduleEvent(convId);
     // Its command ran here, and its message went elsewhere (a new chat) or not at all: the queue goes now.
-    if (s.newChat || sent.result !== 'sent') this.queueAfterHold(convId);
+    if (s.newChat || sent.result !== 'sent') this.startWhenFree(convId);
     return sent;
   }
 
@@ -4466,7 +4480,7 @@ export class Orchestrator {
     if (this.writingIn(conv.id, cmd.folder)) return { result: 'busy', reason: t().handoffs.folderBusy };
     const run = await this.trackCommand(this.executeCommand(conv, cmd, 'schedule', {}));
     // Its folder let go: what waits in the queue goes now, when nothing else holds the chat.
-    this.queueAfterHold(conv.id);
+    this.startWhenFree(conv.id);
     const now = this.store.get(conv.id) ?? conv;
     if (run.stopped) return { result: 'skipped', reason: t().handoffs.commandStopped(cmd.name) };
     switch (run.status) {
@@ -5571,7 +5585,7 @@ export class Orchestrator {
    * team answers. Returns whether it starts; a run that fails to start says why in the chat, and its
    * messages keep waiting.
    */
-  startQueued(conv: Conversation, claims?: readonly string[]): boolean {
+  private startQueued(conv: Conversation, claims?: readonly string[]): boolean {
     if (!conv.queue?.length || !this.mayStart(conv)) return false;
     const holds = this.userHolds(conv);
     if (holds.designFailed) return false;
@@ -5617,14 +5631,22 @@ export class Orchestrator {
 
   /**
    * What holds the chat for the user, so that what Harness Relay would start there by itself waits for them: an agent's
-   * question (`pause`), a team design that failed, team checks that did not pass (they decide: Send, Skip or Fix), the
-   * chat handed back at one of Relay's limits. Every start Harness Relay makes by itself reads them here: the messages
-   * waiting (`startQueued()`, which lets an automation's through failed checks, and the user's own through a
-   * hand-back), a turn taken again after a usage limit reset (`makeUpStepOf()`), a job's end (`jobEnded()`).
+   * question (`pause`), a team design to confirm (`plan`, which `mayStart()` also refuses) or one that failed, team
+   * checks that did not pass (they decide: Send, Skip or Fix), the chat handed back at one of Relay's limits. Every
+   * start Harness Relay makes by itself reads them here: the messages waiting (`startQueued()`, which lets an
+   * automation's through failed checks, and the user's own through a hand-back), a turn taken again after a usage limit
+   * reset (`makeUpStepOf()`, whose note names what held it: `madeUpHeldBy()`), a job's end (`jobEnded()`).
    */
-  private userHolds(conv: Conversation): { pause: boolean; designFailed: boolean; checks: boolean; handedBack: boolean } {
+  private userHolds(conv: Conversation): {
+    pause: boolean;
+    plan: boolean;
+    designFailed: boolean;
+    checks: boolean;
+    handedBack: boolean;
+  } {
     return {
       pause: Boolean(conv.pause),
+      plan: Boolean(pendingPlan(conv.messages)),
       designFailed: latestDesignSinceReply(conv.messages)?.status === 'failed',
       checks: Boolean(checksHold(conv.messages)),
       handedBack: handedBack(conv.messages),
@@ -5634,7 +5656,7 @@ export class Orchestrator {
   /** Something holds the chat for the user (`userHolds()`). */
   private heldForUser(conv: Conversation): boolean {
     const h = this.userHolds(conv);
-    return h.pause || h.designFailed || h.checks || h.handedBack;
+    return h.pause || h.plan || h.designFailed || h.checks || h.handedBack;
   }
 
   /** Nothing else is going on, and a team may answer (none is waiting for confirmation). */
@@ -6707,10 +6729,13 @@ export class Orchestrator {
       if (own) posted.push(own);
       else if (opts.request) this.store.recordTask(opts.request, convId, false);
       if (teamNote) this.systemNote(conv, teamNote);
-      const pausedTracked = conv.pause?.tracked;
-      const pausedFollowUp = conv.pause?.followUp;
-      const pausedDirect = conv.pause?.direct;
-      const resumed = this.takePause(conv, posted, only, planning, opts.answers);
+      // A run a restart carries on takes no pause, nor reads one: one the chat has then is for other members, which it
+      // waits for beside the run (`RunResume.answersOne`). Its kind is its record's.
+      const paused = opts.restart ? undefined : conv.pause;
+      const pausedTracked = paused?.tracked;
+      const pausedFollowUp = paused?.followUp;
+      const pausedDirect = paused?.direct;
+      const resumed = paused && this.takePause(conv, posted, only, planning, opts.answers);
       resume = resumed?.schedule ?? opts.restart?.schedule;
       const restarted = opts.restart?.record;
       const pausedChecks = resumed ? this.pendingPauseChecks(conv) : undefined;
@@ -6911,12 +6936,13 @@ export class Orchestrator {
 
   /**
    * What starts by itself once the chat is free, in one order wherever it comes free (a run's end, a carried-on run's
-   * hold let go, a schedule's command or a folder's hold let go, the team checks over or skipped, a schedule's team
-   * confirmed): the messages that waited first, then a turn put off until a usage limit reset whose reset came, then a
-   * project's messages. Whether something started.
+   * hold let go, a schedule's command or a folder's hold let go, a request's reservation let go (`exclusive()`), the
+   * team checks over or skipped, a schedule's team confirmed, a job's end looked at again): the messages that waited
+   * first (`startQueued()`, which nothing else calls), then a turn put off until a usage limit reset whose reset came,
+   * then a project's messages. Whether something started; a run it starts takes over `claims`.
    */
-  private startNext(conv: Conversation): boolean {
-    return this.startQueued(conv) || this.takeMadeUpTurn(conv) || this.wakeThread(conv.id);
+  startNext(conv: Conversation, claims?: readonly string[]): boolean {
+    return this.startQueued(conv, claims) || this.takeMadeUpTurn(conv) || this.wakeThread(conv.id);
   }
 
   /**
@@ -7558,105 +7584,107 @@ export class Orchestrator {
     if (!conv.worktrees[agentId]?.length) throw new HttpError(404, team ? t().noTeamWorktree : t().noWorktree);
     if (conv.worktrees[agentId]!.some((w) => w.needsReset)) throw new HttpError(409, t().resultStale);
     const abort = new AbortController();
-    let checkedFirst = false;
     // Reserved at once (before anything is awaited), so the team cannot start writing (and take over
-    // these locks) while the patches are checked and applied.
-    const work = this.exclusive(convId, t().busyApply, async () => {
-      const wts = await this.currentWorktrees(conv, agentId);
-      if (!wts.length) throw new HttpError(400, t().nothingToApply);
-      const roots = wts.map((w) => w.root);
-      this.lockDirs(roots, conv, t().applyLocked);
-      try {
-        const checked: CheckedPatch[] = [];
-        const span = new Map<string, { base: string; head: string; files: Set<string> }>();
-        const heads: string[] = [];
-        for (const wt of wts) {
-          const head = await worktreeHead(wt.root, wt.branch);
-          heads.push(head);
-          const patch = await checkPatch(wt.root, wt.base, head);
-          if (!patch) continue;
-          checked.push(patch);
-          span.set(wt.root, { base: wt.base, head, files: new Set(patch.files.map((f) => f.path)) });
-        }
-        if (!checked.length) throw new HttpError(400, t().nothingToApply);
-        const name = team ? t().teamName : (this.agentById(conv, agentId)?.name ?? agentId);
-        const of = { agentId, name, heads: heads.join(' ') };
-        let card: ChatMessage | undefined;
-        // Applied anyway, or its commands confirmed: only for the result the latest card held back (this
-        // member's, as it was then), whose card then says it was applied (it still did not pass). Any other
-        // (a result changed since, another member's card latest) is checked again, from the start.
-        const latest = latestChecks(conv.messages);
-        const mine =
-          latest?.checks?.when === 'apply' && latest.checks.applyOf?.agentId === agentId && latest.checks.applyOf.heads === of.heads
-            ? latest
-            : undefined;
-        const force = Boolean(o.force && mine);
-        const confirm = Boolean(o.confirm && mine);
-        if (force && !mine!.checks!.applied) card = mine;
-        if (!force && hasApplyChecks(conv.settings.checks)) {
-          const folders = await this.foldersNow(conv);
-          if (conv.settings.checks.commands?.length && this.checkCommandDeps.platform !== 'win32') {
-            const extra = [...new Set(folders.map((f) => f.root))].filter((root) => !roots.includes(root));
-            this.lockDirs(extra, conv, t().applyLocked);
-            roots.push(...extra);
-          }
-          checkedFirst = true;
-          this.checking.set(convId, abort);
-          this.emitStatus(convId);
-          try {
-            card = await this.checkBeforeApply(conv, folders, of, checked, span, abort.signal, confirm);
-          } finally {
-            this.checking.delete(convId);
-            this.emitStatus(convId);
-          }
-          if (abort.signal.aborted || card.checks!.outcomes.some(blocking)) return { files: [], held: card.id };
-        }
-        const resetAll = () => {
-          for (const [id, list] of Object.entries(conv.worktrees)) {
-            for (const w of list) {
-              w.needsReset = true;
-              this.store.saveWorktree(conv.id, id, w);
-            }
-          }
-        };
-        let applied = 0;
+    // these locks) while the patches are checked and applied; what waited meanwhile starts once it is let go, unless
+    // its checks were stopped (`exclusive()`).
+    const work = this.exclusive(
+      convId,
+      t().busyApply,
+      async () => {
+        const wts = await this.currentWorktrees(conv, agentId);
+        if (!wts.length) throw new HttpError(400, t().nothingToApply);
+        const roots = wts.map((w) => w.root);
+        this.lockDirs(roots, conv, t().applyLocked);
         try {
-          for (const patch of checked) {
-            await applyPatch(patch);
-            applied++;
+          const checked: CheckedPatch[] = [];
+          const span = new Map<string, { base: string; head: string; files: Set<string> }>();
+          const heads: string[] = [];
+          for (const wt of wts) {
+            const head = await worktreeHead(wt.root, wt.branch);
+            heads.push(head);
+            const patch = await checkPatch(wt.root, wt.base, head);
+            if (!patch) continue;
+            checked.push(patch);
+            span.set(wt.root, { base: wt.base, head, files: new Set(patch.files.map((f) => f.path)) });
           }
-        } catch (err) {
-          // A file changed between the check and the apply: what was applied stays, and the
-          // directories have changed, so the worktrees start again from them.
-          if (applied) {
-            resetAll();
-            this.emitConversation(conv);
+          if (!checked.length) throw new HttpError(400, t().nothingToApply);
+          const name = team ? t().teamName : (this.agentById(conv, agentId)?.name ?? agentId);
+          const of = { agentId, name, heads: heads.join(' ') };
+          let card: ChatMessage | undefined;
+          // Applied anyway, or its commands confirmed: only for the result the latest card held back (this
+          // member's, as it was then), whose card then says it was applied (it still did not pass). Any other
+          // (a result changed since, another member's card latest) is checked again, from the start.
+          const latest = latestChecks(conv.messages);
+          const mine =
+            latest?.checks?.when === 'apply' && latest.checks.applyOf?.agentId === agentId && latest.checks.applyOf.heads === of.heads
+              ? latest
+              : undefined;
+          const force = Boolean(o.force && mine);
+          const confirm = Boolean(o.confirm && mine);
+          if (force && !mine!.checks!.applied) card = mine;
+          if (!force && hasApplyChecks(conv.settings.checks)) {
+            const folders = await this.foldersNow(conv);
+            if (conv.settings.checks.commands?.length && this.checkCommandDeps.platform !== 'win32') {
+              const extra = [...new Set(folders.map((f) => f.root))].filter((root) => !roots.includes(root));
+              this.lockDirs(extra, conv, t().applyLocked);
+              roots.push(...extra);
+            }
+            this.checking.set(convId, abort);
+            this.emitStatus(convId);
+            try {
+              card = await this.checkBeforeApply(conv, folders, of, checked, span, abort.signal, confirm);
+            } finally {
+              this.checking.delete(convId);
+              this.emitStatus(convId);
+            }
+            if (abort.signal.aborted || card.checks!.outcomes.some(blocking)) return { files: [], held: card.id };
           }
-          throw err;
+          const resetAll = () => {
+            for (const [id, list] of Object.entries(conv.worktrees)) {
+              for (const w of list) {
+                w.needsReset = true;
+                this.store.saveWorktree(conv.id, id, w);
+              }
+            }
+          };
+          let applied = 0;
+          try {
+            for (const patch of checked) {
+              await applyPatch(patch);
+              applied++;
+            }
+          } catch (err) {
+            // A file changed between the check and the apply: what was applied stays, and the
+            // directories have changed, so the worktrees start again from them.
+            if (applied) {
+              resetAll();
+              this.emitConversation(conv);
+            }
+            throw err;
+          }
+          const files = checked.flatMap((p) => p.files);
+          resetAll();
+          // The result that checked what was just applied still says how the folders are.
+          this.markChecksStale(conv, card);
+          if (card?.checks) {
+            card.checks = { ...card.checks, applied: true };
+            this.hub.emit(conv.id, { type: 'message', message: card });
+            this.store.saveMessage(conv.id, card, true);
+          }
+          this.systemNote(conv, team ? t().appliedTeamNote(files.length) : t().appliedNote(name, files.length));
+          this.emitConversation(conv);
+          return { files };
+        } finally {
+          this.unlockDirs(roots, conv.id);
         }
-        const files = checked.flatMap((p) => p.files);
-        resetAll();
-        // The result that checked what was just applied still says how the folders are.
-        this.markChecksStale(conv, card);
-        if (card?.checks) {
-          card.checks = { ...card.checks, applied: true };
-          this.hub.emit(conv.id, { type: 'message', message: card });
-          this.store.saveMessage(conv.id, card, true);
-        }
-        this.systemNote(conv, team ? t().appliedTeamNote(files.length) : t().appliedNote(name, files.length));
-        this.emitConversation(conv);
-        return { files };
-      } finally {
-        this.unlockDirs(roots, conv.id);
-      }
-    });
+      },
+      { abort: abort.signal },
+    );
     this.checkWork.add(work);
     try {
       return await work;
     } finally {
       this.checkWork.delete(work);
-      // Only after checks, during which what was sent waited: an apply alone holds nothing back.
-      if (checkedFirst && !abort.signal.aborted) this.startNext(conv);
     }
   }
 
@@ -9400,27 +9428,32 @@ export class Orchestrator {
     const as = permission ?? conv.settings.permission;
     if (as === 'read-only') throw new HttpError(409, t().checksTryReadOnly);
     const abort = new AbortController();
-    const work = this.exclusive(convId, t().busy, async () => {
-      const roots = [...new Set((await this.foldersNow(conv)).map((f) => f.root))];
-      this.lockDirs(roots, conv);
-      this.checking.set(convId, abort);
-      this.emitStatus(convId);
-      try {
-        // In parallel mode as the checks before applying run: in the sandbox with full access too, when it starts.
-        const sandboxFirst = as === 'full' && conv.settings.mode === 'parallel' && (await this.checkCommandDeps.sandboxAvailable()).ok;
-        return await runCheckCommand(cmd, this.commandPlace(conv, abort.signal, sandboxFirst ? 'edit' : as), this.checkCommandDeps);
-      } finally {
-        this.unlockDirs(roots, conv.id);
-        this.checking.delete(convId);
+    // What waited meanwhile starts once it is let go, unless the command was stopped (`exclusive()`).
+    const work = this.exclusive(
+      convId,
+      t().busy,
+      async () => {
+        const roots = [...new Set((await this.foldersNow(conv)).map((f) => f.root))];
+        this.lockDirs(roots, conv);
+        this.checking.set(convId, abort);
         this.emitStatus(convId);
-      }
-    });
+        try {
+          // In parallel mode as the checks before applying run: in the sandbox with full access too, when it starts.
+          const sandboxFirst = as === 'full' && conv.settings.mode === 'parallel' && (await this.checkCommandDeps.sandboxAvailable()).ok;
+          return await runCheckCommand(cmd, this.commandPlace(conv, abort.signal, sandboxFirst ? 'edit' : as), this.checkCommandDeps);
+        } finally {
+          this.unlockDirs(roots, conv.id);
+          this.checking.delete(convId);
+          this.emitStatus(convId);
+        }
+      },
+      { abort: abort.signal },
+    );
     this.checkWork.add(work);
     try {
       return await work;
     } finally {
       this.checkWork.delete(work);
-      if (!abort.signal.aborted) this.startNext(conv);
     }
   }
 
@@ -9878,7 +9911,7 @@ export class Orchestrator {
     // Where its turns start, in its record before anything of the run is awaited (its worktrees, its checks): Harness
     // Relay stopping while it is set up carries it on from there, as between two turns, so that no run is left with
     // nothing to carry on. A run a restart carries on keeps the place its record holds, and whom the stop cut off.
-    if (!run.cutOff) this.checkpoint(conv, run, startPlace(conv.settings.mode, s), { starting: true });
+    if (!run.cutOff) this.checkpoint(conv, run, s, startPlace(conv.settings.mode, s), { starting: true });
     // Before the checks, which look in the team's own worktrees when it works there.
     if (run.ws.team) await this.prepareTeamWorktrees(conv, rootsOf(run.ws));
     else if (run.dropTeamWorktrees) {
@@ -10063,7 +10096,7 @@ export class Orchestrator {
           hopsLeft: left,
         });
         // Where the relay stands, its handoff for this turn still to make, should Harness Relay stop meanwhile.
-        this.checkpoint(conv, run, relayStand([{ agent, handedBy }], hopsLeft));
+        this.checkpoint(conv, run, s, relayStand([{ agent, handedBy }], hopsLeft));
         hopsLeft--;
         this.deliverBefore(conv, run, [agent]);
         const msg = await this.turn(conv, agent, run, { mode, round: 1, rounds: 1, handedBy, hopsLeft, answered: answered(agent) });
@@ -10074,7 +10107,7 @@ export class Orchestrator {
           }
         }
         // Its turn over, with the teammates it handed to: a stop now loses neither.
-        this.checkpoint(conv, run, relayStand([], hopsLeft));
+        this.checkpoint(conv, run, s, relayStand([], hopsLeft));
         // A reply that asks the user (a question, steps, a secret) and hands off too: the teammates it
         // named wait with the rest of the queue, and speak once it has had the user's answer.
         if (msg.asked) {
@@ -10136,7 +10169,14 @@ export class Orchestrator {
         if (!speakers.length) continue; // the user let the team go on without answering
         // The round's turns run side by side: they all see what was sent before it starts.
         this.deliverBefore(conv, run, speakers);
-        this.checkpoint(conv, run, { mode, active: ids(speakers), rest: [], participants: ids(s.participants), round, rounds: s.rounds });
+        this.checkpoint(conv, run, s, {
+          mode,
+          active: ids(speakers),
+          rest: [],
+          participants: ids(s.participants),
+          round,
+          rounds: s.rounds,
+        });
         // A message steered into the round goes into all of its turns, or into none (`steerTargets`).
         run.round = ids(speakers);
         // Every turn settles before the run can end, even when one of them fails.
@@ -10154,7 +10194,7 @@ export class Orchestrator {
       } else {
         for (const [i, a] of speakers.entries()) {
           if (aborted()) break;
-          this.checkpoint(conv, run, {
+          this.checkpoint(conv, run, s, {
             mode,
             active: [a.id],
             rest: speakers.slice(i + 1).map((r) => ({ agentId: r.id })),
@@ -10243,6 +10283,7 @@ export class Orchestrator {
   private checkpoint(
     conv: Conversation,
     run: Run,
+    s: Schedule,
     at: Pick<RunResume, 'mode' | 'active' | 'rest' | 'handedBy' | 'participants' | 'round' | 'rounds' | 'hopsLeft'>,
     opts: { starting?: true } = {},
   ): void {
@@ -10253,6 +10294,9 @@ export class Orchestrator {
       ...(opts.starting ? {} : { began: true }),
       resume: {
         ...at,
+        // Whom the user's answer is for, and whether the chat waits for the others meanwhile: as the schedule has it.
+        ...(s.answering.size ? { answering: [...s.answering] } : {}),
+        ...(s.waiting ? { answersOne: true as const } : {}),
         ...(run.followUp !== undefined ? { followUp: true } : {}),
         ...(run.direct ? { direct: true } : {}),
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
@@ -10275,8 +10319,10 @@ export class Orchestrator {
    * Who speaks when a run a stop cut off carries on: the members it cut off first (not one that finished its turn
    * since the record was written, nor one whose turn failed: as without the stop), then those still to speak, in the
    * round it stood at; later rounds with its participants. None when nobody is left. `cutOff`: the members whose turn
-   * the stop cut off, each told so on its next turn (never one that had finished it). None too for a record in a shape
-   * this server cannot read (an older or newer one's).
+   * the stop cut off, each told so on its next turn (never one that had finished it). The members the user's answer is
+   * for are told so still, and a run that answers one of several that wait leaves the chat waiting for the others
+   * (`RunResume.answersOne`), then waits for them again. None too for a record in a shape this server cannot read (an
+   * older or newer one's).
    */
   private restartSchedule(conv: Conversation, r: RunResume): { schedule: Schedule; cutOff: string[] } | undefined {
     if (!resumeReadable(r)) return undefined;
@@ -10297,7 +10343,8 @@ export class Orchestrator {
         rounds: r.rounds,
         first,
         hopsLeft: r.hopsLeft ?? conv.settings.maxHops,
-        answering: new Set(),
+        answering: new Set((r.answering ?? []).filter((id) => byId(id))),
+        ...(r.answersOne && conv.pause ? { waiting: conv.pause } : {}),
       },
       cutOff,
     };
@@ -10379,8 +10426,13 @@ export class Orchestrator {
       // Taken for something else meanwhile (a request about to change it, a command holding its folder): the user
       // moved on, so the run is not carried on, now or at a later start.
       busy: this.runs.has(conv.id) || this.isBusy(conv.id),
-      // A member asked the user meanwhile: the answer goes on from there.
-      waitingUser: Boolean(conv.pause),
+      // A member asked the user meanwhile: the answer goes on from there. Not a run answering one of several members that
+      // wait, which the chat waits for the others beside (`waitsAtRestart()`).
+      waitingUser: waitsAtRestart({
+        chatPaused: Boolean(conv.pause),
+        answersOne: Boolean(cp.resume?.answersOne),
+        turnsLeft: Boolean(restart),
+      }),
       tracked: Boolean(cp.tracking?.retries) && !handedOver,
       turnsLeft: Boolean(restart),
       ...(next ? { next } : {}),
@@ -10860,24 +10912,33 @@ export class Orchestrator {
   }
 
   /**
-   * An automation's event, or a webhook's call, whose run failed is sent again, as it came (`signal_retry`): while its
-   * automation is still on; the run it starts settles it, else it is tried again later or given up.
+   * An automation's event, or a webhook's call, whose run failed is sent again, as it came (`signal_retry`): only while
+   * the automation, as it is now and on, still takes it (`eventRefusal()`), else it is settled; the run it starts settles
+   * it, else it is tried again later or given up.
    */
   private async retrySignal(conv: Conversation, signalId: string): Promise<void> {
     const durable = this.store.durable;
     const sig = durable.getSignal(signalId);
     if (!sig || sig.status !== 'pending') return;
-    if (!conv.schedule?.enabled) {
+    const event = typeof sig.payload.event === 'string' ? sig.payload.event : undefined;
+    const trigger = typeof sig.payload.trigger === 'string' ? sig.payload.trigger : undefined;
+    const from: EventFrom | undefined =
+      sig.kind === 'webhook'
+        ? { kind: 'webhook' }
+        : sig.kind === 'event_trigger' && trigger !== undefined
+          ? { kind: 'event_trigger', trigger }
+          : undefined;
+    if (event === undefined || !from || eventRefusal(conv.schedule, from, { retry: true })) {
       durable.completeSignal(sig.id);
       return;
     }
-    const event = typeof sig.payload.event === 'string' ? sig.payload.event : undefined;
     const eventSource = typeof sig.payload.eventSource === 'string' ? (sig.payload.eventSource as EventSource) : undefined;
     let sent: ScheduledSend;
     try {
       sent = await this.sendScheduled(conv.id, this.clock(), {
-        ...(event !== undefined ? { event } : {}),
+        event,
         ...(eventSource ? { eventSource } : {}),
+        ...(from.kind === 'event_trigger' ? { trigger: from.trigger } : {}),
         signalId: sig.id,
       });
     } catch (err) {

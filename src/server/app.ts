@@ -220,7 +220,7 @@ import { buildMeetingSummaryPrompt, meetingSummaryTemplate } from '../shared/mee
 import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
-import { nextRun, validTimeZone, watchOf } from '../shared/schedule';
+import { eventRefusal, nextRun, validTimeZone, watchOf } from '../shared/schedule';
 import { proposalUpdate } from '../shared/scheduleProposal';
 import { checkReorganize } from './grouping';
 import { cardStatus, changesTask, projectFolderOf, taskText, threadOf } from './taskGroups';
@@ -2945,10 +2945,12 @@ export function createApp({
     const stored = store.hookHash(id);
     if (!given || !stored || !sameHash(hookHash(given), stored)) throw new HttpError(404, t().hookNotFound);
     const conv = getConv(id);
-    if (!conv.schedule) throw new HttpError(404, t().hookNotFound);
-    // One that only runs its fixed command never takes a webhook's call: its body would reach no one, and a
-    // program on this computer could run a command that posts, even while the automation is paused.
-    if (conv.schedule.commandOnly) throw new HttpError(409, t().hookCommandOnly);
+    // The test its send and each retry of its signal pass too (`eventRefusal()`): one that only runs its fixed command
+    // never takes a webhook's call (its body would reach no one, and a program on this computer could run a command
+    // that posts, even while the automation is paused), nor one whose goal is reached and that was turned off.
+    const refused = eventRefusal(conv.schedule, { kind: 'webhook' }, { retry: false });
+    if (!conv.schedule || refused === 'gone' || refused === 'noHook') throw new HttpError(404, t().hookNotFound);
+    if (refused === 'commandOnly') throw new HttpError(409, t().hookCommandOnly);
     // Refused before it is read when it says it is larger, and read no further than the limit when it does not say.
     const tooLarge = () => new HttpError(413, t().hookBodyTooLarge(TRACKING_LIMITS.eventBytes / 1000));
     if (Number(c.req.header('content-length') ?? 0) > TRACKING_LIMITS.eventBytes) throw tooLarge();
@@ -2968,8 +2970,7 @@ export function createApp({
     const last = hookCalls.get(id);
     if (last !== undefined && now - last < TRACKING_LIMITS.hookIntervalMs)
       throw new HttpError(429, t().hookTooOften(TRACKING_LIMITS.hookIntervalMs / 1000));
-    if (conv.schedule.goal && conv.schedule.tracking?.status === 'done' && !conv.schedule.enabled)
-      throw new HttpError(409, t().hookGoalReached);
+    if (refused === 'goalReached') throw new HttpError(409, t().hookGoalReached);
     hookCalls.set(id, now);
     // Recorded before it is sent (`durable_signals`): a run it starts that fails is sent again (`signal_retry`).
     const { signal } = store.durable.recordSignal({

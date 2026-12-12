@@ -1829,6 +1829,67 @@ describe('Store (SQLite)', () => {
     b.schedule = automation('check');
     store.saveSchedule(b);
     expect(store.heldScheduleEvent(b.id, 'check')).toBeUndefined();
+    // One that runs the command alone neither keeps a finding (one held as it was switched) nor gives back one kept.
+    b.schedule = automation('check', { commandOnly: true });
+    store.saveSchedule(b);
+    store.holdScheduleEvent(b.id, 'check', { event: 'while switched', eventSource: 'command' });
+    expect(db.prepare('SELECT held_event FROM schedules WHERE conversation_id = ?').get(b.id)).toEqual({ held_event: null });
+    db.prepare('UPDATE schedules SET held_event = ? WHERE conversation_id = ?').run('{"event":"old","eventSource":"command"}', b.id);
+    expect(store.heldScheduleEvent(b.id, 'check')).toBeUndefined();
+  });
+
+  it('settles the events and webhook calls an automation waits to try again when it is deleted, its timers with them', () => {
+    const store = new Store(db);
+    const conv = { ...sampleConversation(), id: 'settled-on-delete' };
+    store.create(conv);
+    conv.schedule = {
+      text: 'handle it',
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 1,
+    };
+    store.saveSchedule(conv);
+    const d = store.durable;
+    const waiting = d.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'a' }, maxAttempts: 3 }).signal;
+    d.failSignal(waiting.id, { reason: 'not started', retryFirstMs: 60_000 });
+    const job = d.recordSignal({ conversationId: conv.id, kind: 'job_ended', payload: { jobId: 'j' }, maxAttempts: 1 }).signal;
+    const run = d.createRun({ conversationId: conv.id, origin: 'webhook' });
+    const delivered = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', payload: { event: 'b' }, maxAttempts: 3 }).signal;
+    d.deliverSignal(delivered.id, run.id);
+    expect(d.liveTimers(conv.id).map((t) => t.kind)).toEqual(['signal_retry']);
+    delete conv.schedule;
+    store.saveSchedule(conv);
+    // The one waiting for a retry: settled, what it carried gone, its timer cancelled. A job's end is not the
+    // automation's, and one delivered to a run is the run's to settle.
+    expect(d.getSignal(waiting.id)).toMatchObject({ status: 'completed', payload: {} });
+    expect(d.liveTimers(conv.id)).toEqual([]);
+    expect(d.getSignal(job.id)!.status).toBe('pending');
+    expect(d.getSignal(delivered.id)!.status).toBe('delivered');
+  });
+
+  it('looks up the signals and timers of a run by its index, and mends what unreleased builds of schemas 71 and 72 left', () => {
+    const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
+    expect(indexes).toEqual(expect.arrayContaining(['durable_signals_run', 'durable_timers_run']));
+    const plan = (sql: string) => JSON.stringify(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all());
+    expect(plan(`SELECT id FROM durable_signals WHERE run_id = 'r' AND status = 'delivered'`)).toContain('durable_signals_run');
+    expect(plan(`SELECT id FROM durable_timers WHERE run_id = 'r' AND status = 'pending'`)).toContain('durable_timers_run');
+    // A development database an earlier build of 71 and 72 made: no table of session grants, and a signal of a kind
+    // no build reads any more.
+    const conv = { ...sampleConversation(), id: 'old-build' };
+    new Store(db).create(conv);
+    db.exec('DROP TABLE cli_session_grants; DROP INDEX durable_signals_run; DROP INDEX durable_timers_run; PRAGMA user_version = 72;');
+    db.prepare(
+      `INSERT INTO durable_signals (id, conversation_id, kind, payload, status, attempts, max_attempts, created_at, updated_at)
+       VALUES ('old', ?, 'command_event', '{}', 'pending', 0, 1, 1, 1)`,
+    ).run(conv.id);
+    const after = new Store(reopen());
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'cli_session_grants'").get()).toBeDefined();
+    expect(after.durable.getSignal('old')).toBeUndefined();
   });
 
   it("keeps a schedule's goal, its tracking state and its webhook (never the token), a webhook's body on its message, and a reply's notice", () => {

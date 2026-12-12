@@ -388,9 +388,14 @@ describe('fixed command cards', () => {
     expect(userTexts(conv.id).at(-1)).toContain('post');
   });
 
-  it('holds its folder while it runs: nothing starts in its chat meanwhile', async () => {
+  it('holds its folder while it runs: nothing starts in its chat meanwhile, and what waits goes once it lets go', async () => {
     const { conv, msg, part } = await propose();
     const { id } = await saveSeen(conv.id, msg.id, part.id);
+    // The member's question answered: nothing but the command will hold the chat.
+    fake.reply = () => 'Noted.';
+    await orchestrator.send(conv.id, 'thanks');
+    await finish(conv.id);
+    expect(store.get(conv.id)!.pause).toBeUndefined();
     let finishRun!: () => void;
     const deps = orchestrator.fixedCommandDeps;
     orchestrator.fixedCommandDeps = {
@@ -419,8 +424,14 @@ describe('fixed command cards', () => {
         status: 409,
         message: expect.stringMatching(/command is running in this conversation's folder/),
       });
+      // What waited in the queue before (a message a run's end left there, say) goes once it lets go of the folder.
+      const c = store.get(conv.id)!;
+      c.queue = [{ id: 'mine', author: { kind: 'user' }, createdAt: 1, parts: [{ type: 'text', text: 'Mine, queued' }], status: 'done' }];
+      (orchestrator as unknown as { saveQueue: (conv: unknown) => void }).saveQueue(c);
       finishRun();
       await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run?.status).toBe('passed'));
+      await vi.waitFor(() => expect(userTexts(conv.id)).toContain('Mine, queued'));
+      await finish(conv.id);
       await orchestrator.send(conv.id, 'after');
       await finish(conv.id);
       expect(userTexts(conv.id)).toContain('after');

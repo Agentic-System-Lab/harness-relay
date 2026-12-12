@@ -419,7 +419,7 @@ export class Scheduler {
       const { signal } = this.store.durable.recordSignal({
         conversationId: convId,
         kind: 'event_trigger',
-        payload: { event: found.event, eventSource: trigger.source },
+        payload: { event: found.event, eventSource: trigger.source, trigger: key },
         maxAttempts: this.orchestrator.eventSignalAttempts(),
       });
       let sent: ScheduledSend;
@@ -427,6 +427,7 @@ export class Scheduler {
         sent = await this.orchestrator.sendScheduled(convId, now, {
           event: found.event,
           eventSource: trigger.source,
+          trigger: key,
           signalId: signal.id,
         });
       } catch (err) {

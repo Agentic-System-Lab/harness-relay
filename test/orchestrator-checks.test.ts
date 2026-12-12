@@ -678,6 +678,23 @@ describe('team checks: commands', () => {
     open();
   });
 
+  it('Check again sends the message that waited once its commands pass', async () => {
+    const conv = commanded('true');
+    await orchestrator.send(conv.id, 'go');
+    await finish(conv.id);
+    let open!: () => void;
+    orchestrator.checkCommandDeps = gated(new Promise((r) => (open = r)));
+    await orchestrator.recheckChecks(conv.id, lastCard(conv).id);
+    expect((await orchestrator.send(conv.id, 'meanwhile')).queued).toBe(true);
+    const before = calls.length;
+    open();
+    await vi.waitFor(() => expect(lastCard(conv).checks!.status).toBe('passed'));
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(before));
+    await finish(conv.id);
+    expect(calls.at(-1)!.prompt).toContain('meanwhile');
+    expect(conv.queue ?? []).toEqual([]);
+  });
+
   it('tries a command on the working directory as it is, posting nothing', async () => {
     const conv = commanded('true');
     orchestrator.checkCommandDeps = gated(Promise.resolve());

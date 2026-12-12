@@ -146,6 +146,15 @@ export function recoveryStep(i: RecoveryInput): RecoveryStep {
  * new chat each time), where sending it again would open another and leave this one unanswered (its note says what to
  * press).
  */
+/**
+ * Whether a run a restart cut off waits for the user (`recoveryStep()`'s `waitingUser`): the chat waits for an answer,
+ * unless the run was answering one of several members that wait (`RunResume.answersOne`) and has turns left, which it
+ * carries on, the chat waiting for the others meanwhile as it did before the stop.
+ */
+export function waitsAtRestart(i: { chatPaused: boolean; answersOne: boolean; turnsLeft: boolean }): boolean {
+  return i.chatPaused && !(i.answersOne && i.turnsLeft);
+}
+
 export function signalAtRestart(i: { began: boolean; handedOver: boolean; ownChat: boolean }): 'retry' | 'settle' {
   return !i.began && !i.handedOver && i.ownChat ? 'retry' : 'settle';
 }
