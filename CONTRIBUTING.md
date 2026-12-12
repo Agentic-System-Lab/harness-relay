@@ -119,7 +119,7 @@ The website in `site/` has an English and a Chinese page. Read [`site/DESIGN-GUI
 
 ### Tests
 
-Add or update tests with every change in behaviour. Tests stay offline: no real CLI runs, no network and no real credential store. Follow the existing patterns:
+Add or update tests with every change in behaviour. Tests stay offline: no real CLI runs (on macOS and Linux the tests find none of the CLIs you have installed), no network and no real credential store. Follow the existing patterns:
 
 - a fake runner swapped into `runners` (`test/orchestrator-harness.ts`);
 - recorded CLI messages for the adapters;

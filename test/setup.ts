@@ -2,12 +2,19 @@
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { vi } from 'vitest';
+import { pathWithoutClis } from './pathWithoutClis';
 import { slow, stuck } from './timeouts';
 
 // The developer's own Harness Relay variables, such as a team limit or a voice folder set in a shell
 // profile for the desktop app, must not change what the tests see (`src/server/config.ts` reads them
 // as it loads, and the test file's modules load after this). A test that needs one sets it itself.
 for (const k of Object.keys(process.env)) if (k.startsWith('RELAY_')) delete process.env[k];
+
+// No agent CLI of this machine's: the tests find none, as on CI, where none is installed (a test that runs
+// one gives it a stand-in). The PATH's folders that hold one are copies without it (test/pathWithoutClis.ts):
+// otherwise a run of a CLI the machine has starts the real one, which waits on its model, or uses it.
+// Links ask for Developer Mode on Windows: there the tests see what is installed.
+if (process.platform !== 'win32' && process.env.PATH) process.env.PATH = pathWithoutClis(process.env.PATH);
 
 // The lead agent does not name new conversations unless a test turns it on (`SettingsStore.setChatTitles`):
 // a lead run for every first message would change what most tests' fake runners are asked. Long-term memory
