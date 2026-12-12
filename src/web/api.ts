@@ -81,6 +81,8 @@ import type {
   LoginSessionView,
   McpServerUpdate,
   McpServerView,
+  NativeItemsOff,
+  NativePart,
   NativeSetup,
   PickedFolders,
   Provider,
@@ -1158,10 +1160,14 @@ export const api = {
     return request<AccountUsage>('GET', `/api/providers/${p}/usage${query ? `?${query}` : ''}`);
   },
   /** What a CLI loads by itself in an account's home (empty: the default account's), with what its runs leave out. */
-  nativeSetup: (p: Provider, refresh = false, account = '') =>
-    request<NativeSetup>('POST', `/api/providers/${p}/native${accountQuery(account)}`, { refresh }),
-  nativeFile: (p: Provider, path: string, account = '') =>
-    request<FilePreview>('POST', `/api/providers/${p}/native/file${accountQuery(account)}`, { path }),
+  nativeSetup: (
+    p: Provider,
+    refresh = false,
+    account = '',
+    lead?: { scope: 'lead'; nativeOff?: NativePart[]; nativeItems?: NativeItemsOff },
+  ) => request<NativeSetup>('POST', `/api/providers/${p}/native${accountQuery(account)}`, { refresh, ...(lead ?? {}) }),
+  nativeFile: (p: Provider, path: string, account = '', scope?: 'account' | 'lead') =>
+    request<FilePreview>('POST', `/api/providers/${p}/native/file${accountQuery(account)}`, { path, ...(scope ? { scope } : {}) }),
   /**
    * Whether Grok trusts `cwd`. With `trustFolder`, trust it first: only after the user confirmed that
    * folder (the `folder` of an earlier answer); the server refuses if Grok now names another.

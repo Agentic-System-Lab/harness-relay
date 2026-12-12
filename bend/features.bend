@@ -353,3 +353,117 @@ def recommended_decision_preset(has_gpu: Bool) -> DecisionPreset:
       PresetWinnowE4b{}
     case False{}:
       PresetLayaAuto{}
+
+# Lead member agent config (`src/shared/types.ts` resolveLeadNative, `src/server/settings.ts`
+# runNative vs leadRunNative): a lead-only override applies ONLY to lead runs, never to regular
+# team members; when absent, lead runs inherit the account's native setup; security-isolated lead
+# runs (suggestions, untrusted project-folder drafts) ALWAYS force every native part off; and
+# read-only / below-full-access subagent & workflow restrictions ALWAYS hold even when customized.
+type RunRole is Data:
+  RoleMember{}
+  RoleLead{}
+
+type NativeSource is Data:
+  SourceAccount{}
+  SourceLeadCustom{}
+  SourceForcedAllOff{}
+
+def resolve_native_source(
+  role: RunRole,
+  has_lead_custom: Bool,
+  forced_all_off: Bool
+) -> NativeSource:
+  match role has_lead_custom forced_all_off:
+    case RoleMember{} _ _:
+      SourceAccount{}
+    case RoleLead{} _ True{}:
+      SourceForcedAllOff{}
+    case RoleLead{} True{} False{}:
+      SourceLeadCustom{}
+    case RoleLead{} False{} False{}:
+      SourceAccount{}
+
+def run_allows_native_subagents(
+  source: NativeSource,
+  perm: P.Permission,
+  full_access_only: Bool,
+  requested_on: Bool
+) -> Bool:
+  match source:
+    case SourceForcedAllOff{}:
+      False{}
+    case _:
+      match perm full_access_only:
+        case P.ReadOnly{} True{}:
+          False{}
+        case P.Edit{} True{}:
+          False{}
+        case _ _:
+          requested_on
+
+# Which config a lead run uses also depends on what the run does (`LeadRunKind` in src/shared/types.ts,
+# `SettingsStore.leadRunNative()`): the runs that read beyond the chat they answer in (the user's other sessions and
+# chats, a project board's chats, a project folder's files) leave everything out (`leadRunForcedAllOff()`), and only
+# a built-in skill's turn in a chat may turn anything on (`leadRunMayTurnOn()`); background runs never do.
+type LeadRun is Data:
+  LeadDesign{}
+  LeadReview{}
+  LeadApprove{}
+  LeadName{}
+  LeadTidy{}
+  LeadDraft{}
+  LeadDataDraft{}
+  LeadProjectDraft{}
+  LeadSuggest{}
+  LeadDoctor{}
+
+def lead_run_forced_all_off(run: LeadRun) -> Bool:
+  match run:
+    case LeadDataDraft{}:
+      True{}
+    case LeadProjectDraft{}:
+      True{}
+    case LeadSuggest{}:
+      True{}
+    case _:
+      False{}
+
+def lead_run_may_turn_on(run: LeadRun) -> Bool:
+  match run:
+    case LeadDoctor{}:
+      True{}
+    case _:
+      False{}
+
+# Workflows (`nativeOn`, `runNativeOn()`): never in a forced-off run nor one that may turn nothing on, never below
+# full access for a CLI whose subagents are full access only (`SUBAGENTS_FULL_ACCESS_ONLY`), else as asked.
+def run_allows_native_workflows(
+  source: NativeSource,
+  may_turn_on: Bool,
+  perm: P.Permission,
+  full_access_only: Bool,
+  requested_on: Bool
+) -> Bool:
+  match source:
+    case SourceForcedAllOff{}:
+      False{}
+    case _:
+      match may_turn_on:
+        case False{}:
+          False{}
+        case True{}:
+          match perm full_access_only:
+            case P.ReadOnly{} True{}:
+              False{}
+            case P.Edit{} True{}:
+              False{}
+            case _ _:
+              requested_on
+
+# Ultracode only with workflows (`nativeOnFor()`).
+def run_allows_ultracode(workflows_on: Bool, requested_on: Bool) -> Bool:
+  match workflows_on:
+    case False{}:
+      False{}
+    case True{}:
+      requested_on

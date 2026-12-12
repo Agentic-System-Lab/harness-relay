@@ -475,8 +475,9 @@ export class LongTermMemory {
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),
       backends: this.settings.backendsFor(lead.provider),
-      nativeOff: this.settings.nativeOff(lead.provider, lead.account),
-      nativeItems: this.settings.nativeItems(lead.provider, lead.account),
+      // The lead member's own config (else its account's) leaves out what it says; tidying, a background run, turns
+      // nothing on (`leadRunMayTurnOn()`).
+      ...this.settings.leadRunNative(lead, 'tidy'),
       sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
       prompt: buildTidyPrompt(notes, sources, lang),
       systemPrompt: TIDY_BRIEFING,

@@ -273,6 +273,7 @@
                 <li><a href="#models" aria-label="Default models and the lead member overview">Overview</a></li>
                 <li><a href="#default-model">Default model and reasoning effort</a></li>
                 <li><a href="#lead-agent">Choose the lead member</a></li>
+                <li><a href="#lead-agent-config">Agent config</a></li>
                 <li><a href="#long-term-memory">Long-term memory</a></li>
                 <li><a href="#suggestions-to-explore">Suggestions to explore</a></li>
               </ol>
@@ -475,12 +476,14 @@
             It also writes for you when you ask: a template, the <a href="../teams/#checks">team checks</a> or an
             <a href="../automations/#create">automation</a> from a sentence, and suggestions to
             <a href="../conversations/#conversation-groups">organize your groups</a>. You review what it wrote, and nothing is
-            saved until you save it. Four folded rows below it in the same card open with a click: <b>Name new chats</b>,
-            <b>Long-term memory</b>, <b>Suggestions to explore</b> and
-            <a href="../first-chat/#focus-reading"><b>Focus reading</b></a>. All four are on by default, and each can be adjusted or
-            turned off there; with <b>Name new chats</b> off, new chats keep the first line of their first message as their
-            title. What you change in the card, the lead member and the rows' switches and options alike, takes effect
-            together when you click <b>Save</b> at its bottom right; a row you fold keeps what you changed in it.
+            saved until you save it. Five folded rows below it in the same card open with a click: <b>Agent config</b>,
+            <b>Name new chats</b>, <b>Long-term memory</b>, <b>Suggestions to explore</b> and
+            <a href="../first-chat/#focus-reading"><b>Focus reading</b></a>. The last four are on by
+            default, and each can be adjusted or turned off there; with <b>Name new chats</b> off, new chats keep the first line
+            of their first message as their title. <b>Agent config</b> chooses what the lead member's CLI loads by itself in its own runs
+            (<a href="#lead-agent-config">below</a>). What you change in the card, the lead member and the rows' switches and options
+            alike, takes effect together when you click <b>Save</b> at its bottom right; a row you fold keeps what you changed in
+            it.
           </p>
           <figure class="doc-figure">
             <img
@@ -491,6 +494,21 @@
               loading="lazy"
             />
             <figcaption>The lead member can use a model from your custom endpoint. See the <a href="../../use-cases/#contract-review">contract review example</a> for this setup.</figcaption>
+          </figure>
+          <h3 id="lead-agent-config">Agent config</h3>
+          <p>
+            In <b>Settings → Members → Lead member → Agent config</b>, choose what the lead member's CLI loads by itself in its own
+            runs: MCP servers and their tools, skills, hooks, built-in tools, instruction and memory files, plugins, subagents and
+            workflows. Team members on the same CLI and account keep what their member card leaves out. Until you tick
+            <b>Customize agent config for the lead member only</b>, the lead member uses its account's choices; once ticked, it
+            starts from them, and <b>Ask</b> lists what the CLI loads, so you can leave out a whole kind or single items. Click the
+            card's <b>Save</b> to keep it. Suggestions to explore, a project board's proposed changes and a project folder's plan
+            always leave all of it out, and only the built-in doctor's turn in a chat turns workflows on, never the lead member's
+            background runs.
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/agents-lead-config-en.webp"><img src="../../assets/media/docs/agents-lead-config-en.webp" width="676" height="1171" alt="The Agent config row of the Lead member card, opened, with Customize agent config for the lead member only ticked: Claude Code's subagents and workflows switches, then what it loads by itself after Ask again, its Skills tab listing pdf-forms and release-notes, release-notes ticked and marked left out." loading="lazy" /></a>
+            <figcaption>A skill left out of the lead member's runs alone; team members on Claude Code still load it.</figcaption>
           </figure>
           <h3 id="long-term-memory">Long-term memory</h3>
           <p>

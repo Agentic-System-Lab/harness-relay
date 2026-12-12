@@ -279,6 +279,8 @@ beforeAll(() => {
           model: o.model,
           effort: o.effort,
           nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           ...(o.toolless ? { toolless: true } : {}),
           ...(o.protectedPaths ? { protectedPaths: o.protectedPaths } : {}),
           ...(o.readDirs ? { readDirs: o.readDirs } : {}),
@@ -302,6 +304,7 @@ beforeAll(() => {
           prompt: o.prompt,
           nativeOff: o.nativeOff,
           nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           sandboxTerminal: o.sandboxTerminal,
           stateKey: o.stateKey,
           model: o.model,
@@ -325,6 +328,9 @@ beforeAll(() => {
           permission: o.permission,
           model: o.model,
           effort: o.effort,
+          nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           ...(o.requestApproval ? { asksApproval: true } : {}),
         };
         calls.push(call);
@@ -348,6 +354,9 @@ beforeAll(() => {
           permission: o.permission,
           model: o.model,
           effort: o.effort,
+          nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           ...(o.requestApproval ? { asksApproval: true } : {}),
         });
         if (fake.reviewGate && !o.signal?.aborted) {
@@ -376,6 +385,9 @@ beforeAll(() => {
           stateKey: o.stateKey,
           freshState: o.freshState,
           permission: o.permission,
+          nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
         });
         if (fake.tidyGate && !o.signal?.aborted) {
           await Promise.race([fake.tidyGate, new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }))]);
@@ -394,6 +406,8 @@ beforeAll(() => {
           freshState: o.freshState,
           permission: o.permission,
           nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           ...(o.toolless ? { toolless: true } : {}),
         });
         fake.schemas.suggester = o.outputSchema;
@@ -414,6 +428,8 @@ beforeAll(() => {
           model: o.model,
           effort: o.effort,
           nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           home: o.env?.CLAUDE_CONFIG_DIR,
         });
         // Only the run that starts while it is set lingers.
@@ -442,6 +458,7 @@ beforeAll(() => {
           prompt: o.prompt,
           nativeOff: o.nativeOff,
           nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           sandboxTerminal: o.sandboxTerminal,
           stateKey: o.stateKey,
           home: o.env?.CLAUDE_CONFIG_DIR,
