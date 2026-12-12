@@ -19,6 +19,7 @@ import {
   orchestrator,
   Scheduler,
   scheduleTime,
+  setOrchestrator,
   settings,
   store,
   Store,
@@ -146,6 +147,58 @@ describe('a schedule that tracks a goal', () => {
     await finish(asking.id);
     expect(asking.schedule).toMatchObject({ enabled: false, tracking: { status: 'done' } });
     expect(textOf(asking.messages.findLast((m) => m.author.kind === 'agent')!)).toBe('Fixed.');
+  });
+
+  it("keeps the user's run theirs when the schedule's message that waited joins it between turns: carried on after a restart, never tried again", async () => {
+    const conv = tracked();
+    conv.agents = [agents[0]!, agents[1]!];
+    store.saveMeta(conv);
+    // Alice works on the user's message when the time comes: the schedule's message waits, then reaches Bob's turn.
+    let release!: () => void;
+    fake.gates = { Alice: new Promise((r) => (release = r)) };
+    await orchestrator.send(conv.id, 'quick question');
+    now = T0 + HOUR;
+    await scheduler().tick();
+    expect(conv.queue?.map(textOf)).toEqual(['check CI']);
+    const run = store.durable.activeRun(conv.id)!;
+    expect(run.origin).toBe('user');
+    let bobStarted!: () => void;
+    const atBob = new Promise<void>((r) => (bobStarted = r));
+    let releaseBob!: () => void;
+    fake.gates = { Bob: new Promise((r) => (releaseBob = r)) };
+    fake.inTurn = async (name) => {
+      if (name === 'Bob') bobStarted();
+    };
+    release();
+    await atBob;
+    expect(conv.queue ?? []).toEqual([]);
+    // Joined the user's run: its goal is reported on at the run's end, but the run is still where the user's turns
+    // stand (kept for a restart), and nothing tries the schedule's run again over it.
+    const live = store.durable.getRun(run.id)!;
+    expect(live).toMatchObject({ status: 'running', origin: 'user' });
+    expect(live.checkpoint.tracking).toMatchObject({ sourceId: conv.id, retries: false });
+    expect(live.checkpoint.resume).toBeDefined();
+    expect(store.durable.inFlight(run.id)).toBeUndefined();
+    // Harness Relay stops during Bob's turn: the run carries on at the next start, Bob's turn again, and still
+    // reports on the goal at its end.
+    fake.inTurn = undefined;
+    orchestrator.stopAll();
+    releaseBob();
+    await orchestrator.settled(10_000);
+    orchestrator.stoppedCleanly();
+    fake.gates = {};
+    fake.reply = (name) => `${name} looked.\n<progress status="working">3 of 5 jobs pass</progress>`;
+    calls.length = 0;
+    const next = new Orchestrator(new Store(db), new Hub(), settings, {
+      context: async () => ({ available: ['claude'], catalog: [], presets: store.listPresets() }),
+    });
+    next.clock = () => now;
+    setOrchestrator(next);
+    await next.resumeInterrupted();
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Bob']);
+    expect(new Store(db).durable.getRun(run.id)).toMatchObject({ status: 'completed', resumes: 1 });
+    expect(new Store(db).get(conv.id)!.schedule!.tracking!.notes.at(-1)).toMatchObject({ text: '3 of 5 jobs pass', agent: 'Bob' });
   });
 
   it("goes on with the goal when the user retries a reply of the schedule's run, or continues after it, and then tries nothing again", async () => {

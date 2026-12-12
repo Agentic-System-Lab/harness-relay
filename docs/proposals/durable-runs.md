@@ -26,8 +26,8 @@ Temporal Server is a separate service (a Go server and a database) with workers 
 | Temporal | Here |
 | --- | --- |
 | a workflow execution and its state | `durable_runs`: one record of each run, whatever started it, its status and phase checked by `canTransitionRunStatus()` and `canAdvancePhase()` |
-| durable timers (`workflow.sleep`) | `durable_timers`, looked at by the scheduler every few seconds, each fired once |
-| an activity's heartbeat timeout | `TurnHeartbeat`: a CLI that says nothing for `turnHeartbeatMinutes` is stopped and its turn tried again |
+| durable timers (`workflow.sleep`) | `durable_timers`, looked at by the scheduler every 15 seconds, each fired once |
+| an activity's heartbeat timeout | `TurnHeartbeat`: a CLI that neither says nor writes anything for `turnHeartbeatMinutes` is stopped and its turn tried again |
 | signals, with deduplication | `durable_signals`: an event trigger's find, a webhook's call, a job's end, recorded before they are acted on, by key, tried again within a cap |
 | Continue-As-New | a fresh session's history cut down: the oldest messages as a summary, the newest as they are |
 | the event history | `run_events`: a log of each run's life, for reading only; nothing is replayed from it |
@@ -40,12 +40,12 @@ One owner for each fact, one path for each decision, one dispatcher for every ti
 
 Every run has one record, from its start to its end: the user's message, Continue, Retry, an answer, an automation's set time, its **Run once now**, its event trigger or webhook, a background job's end, a team checks fix, a project task's wake (`origin`). It holds:
 
-- **`status`**: `running`, `waiting_user` (a member asked the user), `sleeping` (a usage limit), then one of `completed`, `failed` or `aborted`, which never change again (`isTerminalRunStatus()`).
+- **`status`**: `running`, `waiting_user` (a member asked the user), then one of `completed`, `failed` or `aborted`, which never change again (`isTerminalRunStatus()`).
 - **`phase`**: `planning` (the lead designs the team), `turns`, `checks`, `auto_fix`, `lead_review`, `done`. It only moves forward, and never back to `planning`.
-- **`checkpoint`** (`DurableCheckpoint`), what a stop must not lose: where the turns stand (`resume`: `RunResume`, as before), the tracking schedule's run it is while the schedule counts on it (`tracking`, once `tracking.inFlight`), the signal that started it, the step its end was about to take (`answerNext`, `autoFixNext`), when it wakes from a sleep, and its language.
+- **`checkpoint`** (`DurableCheckpoint`), what a stop must not lose: where the turns stand (`resume`: `RunResume`, as before), the tracking schedule's run it is while the schedule counts on it (`tracking`, once `tracking.inFlight`; with `retries` false for a schedule's message that joined another run, whose goal is still reported on at its end), the signal that started it, the step its end was about to take (`answerNext`, `autoFixNext`), and its language.
 - **`resumes`** and **`clean`**: how many times in a row a restart carried it on, and whether the last stop left no CLI running (once in `RunResume`).
 
-A conversation has at most one run that is not over: a new one ends the others (`createRun()`: one waiting for the user is `completed`, as answered; one running or asleep is `aborted`, as replaced), with their timers. A run's end decides its status in one place (`endRunRecord()`).
+A conversation has at most one run that is not over: a new one ends the others (`createRun()`: one waiting for the user is `completed`, as answered; one running is `aborted`, as replaced), with their timers and the signals delivered to them. A run's end decides its status in one place (`endRunRecord()`), and settles the signals it took.
 
 ### 3.2 One recovery path
 
@@ -68,33 +68,35 @@ One table, one dispatcher: `Scheduler.durableTimersTick()` claims each timer tha
 
 | Kind | Set by | What it does |
 | --- | --- | --- |
-| `usage_reset` | a turn that ran out of retries and models on a plan's usage limit (3.4) | wakes the sleeping run |
+| `usage_reset` | a member's turn that ran out of retries and models on a plan's usage limit (3.4), one for each member of a conversation | that member takes its turn again, alone |
 | `signal_retry` | an event's or a webhook's run that failed (3.6) | sends the same event again |
 | `queue_retry` | a job's end held in a queue that lets go by itself | sends it once the hold ends, every 30 s, 60 times at most |
-| `pause_reminder` | a member asking the user in a chat with an automation | a note, once, 4 hours later, that the automation's times are skipped until the answer |
+| `pause_reminder` | a member asking the user in a chat with an automation | once, 4 hours later: a note that the automation's times are skipped until the answer, and a notification (push and inbox) of the question again |
 | `model_cooldown` | a model passed over (`passOver()`) | fires nothing: the turn that picks a model reads it (`cooling()`), so a restart no longer forgets it |
 
 The waits between a turn's retries stay in the turn (10 s to 2 min, `waitOrStop()`): a restart cuts the turn off anyway, and the run carries on through 3.2. A tracking schedule's retries stay the schedule's own time (`tracking.retry` and `nextRunAt`), which its own path already kept.
 
-### 3.4 Sleeping through a usage limit
+### 3.4 A member's turn put off until a usage limit resets
 
-When a member's turn fails on a plan's usage limit with no retry and no other model or account left, and its provider says when the exhausted window resets (`ProviderUsage`, a window at 100% with `resetsAt`), the run sleeps instead of failing: its record goes `sleeping`, with a `usage_reset` timer at the reset plus a minute, and the reply says when it carries on. At that time, through a restart too, it carries on where its turns stood, as the same run, the members whose turn failed first. Never for another kind of error, a stopped run, a reset unknown, past or more than 7 days off (`usageResetWakeAt()`), a tracking schedule's run (its schedule retries it) or a team design. A message the user sends meanwhile replaces it, and calls the wake off.
+When a member's turn fails on a plan's usage limit with no retry and no other model or account left, and its provider says when the exhausted window resets (`ProviderUsage`, a window at 100% with `resetsAt`), that member's turn is put off rather than lost: its reply keeps the time (`ChatMessage.limitRetryAt`, `messages.limit_retry_at`) and says when, with a **Cancel** link, and a `usage_reset` timer is set at the reset plus a minute (`usage-reset:<conversation>:<member>`). The run itself is not held: the rest of the team goes on, and the run ends as any run does, its team checks and the lead's review included.
+
+At that time, through a restart too, `makeUpStep()` decides: the member takes its turn again, alone, in a run of its own (origin `usage_reset`, `only` that member), reading the question it did not answer; or nothing happens if the member is gone or answered since (a message the user sent meanwhile, say: any turn the member takes calls its put-off one off); or, while the chat is held (a run under way, a question or an approval waiting, a design to confirm), it looks again every 30 s, 60 times at most, then gives up with a note saying to ask the member directly. A turn taken again that runs out once more fails as any turn: a member's turn is put off once at most (`madeUp`), so a limit never holds a chat in a loop. Never for another kind of error, a stopped run, a reset unknown, past or more than 7 days off (`usageResetWakeAt()`), a tracking schedule's run (its schedule retries it) or a team design. The user's **Cancel** (`DELETE /api/conversations/:id/messages/:messageId/limit-retry`) calls it off.
 
 ### 3.5 The turn's watchdog (`TurnHeartbeat`)
 
-Every event of a member's CLI counts as a sign of life. One that says nothing for `turnHeartbeatMinutes` (15 by default, `RELAY_TURN_HEARTBEAT_MIN`, 0 turns it off) is taken for hung: its attempt is stopped and the turn goes through the usual retries (a `connection` error). It never fires while a tool call of the CLI's is under way (a build, a test run, a subagent, which may say nothing for long), nor while an approval or a browser hand-over waits for the user (`heartbeatExpired()`). The turn's time limit stays the bound on a tool call that never ends.
+Every event of a member's CLI counts as a sign of life, and so does any output of its process, parsed or not (a log line, a chunk its adapter waits to complete: `withOutputActivity()` in `process.ts`, for the processes the turn starts however deep). One that says nothing for `turnHeartbeatMinutes` (15 by default, `RELAY_TURN_HEARTBEAT_MIN`, 0 turns it off) is taken for hung: its attempt is stopped and the turn goes through the usual retries (a `connection` error). It never fires while a tool call of the CLI's is under way (a build, a test run, a subagent, which may say nothing for long), nor while an approval or a browser hand-over waits for the user (`heartbeatExpired()`). The turn's time limit stays the bound on a tool call that never ends. The note of a turn stopped this way names the setting to raise (**Settings → Advanced → Runtime limits**).
 
 ### 3.6 Signals (`durable_signals`)
 
-What starts a run from outside is recorded before it is acted on: an event trigger's find, a webhook's call, a background job's end. A key (`job:<id>`) keeps a job's end from waking the team twice. Its life: `pending`, `delivered` once a run takes it, then `completed` when that run goes well, or tried again when it fails: an event or a webhook call is sent again 2 and 10 minutes later (`signal_retry`), 3 tries in all, each try counted whether or not a run took it, then `dead_letter` with a note saying to use **Run once now**. A webhook's call that was refused at once (the team busy) is settled: its caller heard 409 and calls again. A job's end is never sent twice (its message is in the chat).
+What starts a run from outside is recorded before it is acted on: an event trigger's find, a webhook's call, a background job's end. A key (`job:<id>`) keeps a job's end from waking the team twice. Its life: `pending`, `delivered` once a run takes it (with that run's id), then `completed` when that run ends however (it goes well, is stopped, or is replaced), or tried again when it fails: an event or a webhook call is sent again 2 and 10 minutes later (`signal_retry`), 3 tries in all, each try counted whether or not a run took it, then `dead_letter` with a note saying to use **Run once now**. A webhook's call that was refused at once (the team busy) is settled: its caller heard 409 and calls again. An event found while the chat is busy is found again at the next look; a retry that finds it busy is tried again later, with a note saying so. A send that throws before any run took it settles its signal all the same, and what the send says never overrides a run that took the signal meanwhile. A job's end is never sent twice (its message is in the chat). What a signal carries (the event, the webhook's body) is cleared once it is settled or given up, and never goes out through the HTTP API; a delivered signal whose run is gone, or a pending one left an hour with no retry set, is settled when the tables are kept short (every hour).
 
 ### 3.7 A fresh session's history (Continue-As-New)
 
-A member starting a fresh session (a new member, a model switched, a crash) used to get the whole chat. Past `freshHistoryMaxChars` (200,000 by default, `RELAY_FRESH_HISTORY_MAX_CHARS`, 0: the whole chat), `compactFreshHistory()` keeps the newest messages as they are (within 70% of the limit, the last one however long, and up to the newest 8 when they fit in the whole limit) and gives the older ones as one `<carry_over_snapshot>` block, made from the messages themselves with no model asked: the opening request, the user's latest message in that part, the tracked goal with its 5 latest notes, the files changed, the first line of the 10 latest replies, and the questions and steps still open, escaped as data like every block of the prompt. The member counts them all as seen, so its next turn, in its session, gets only what is new. A resumed session is never cut down: it already holds the chat.
+A member starting a fresh session (a new member, a model switched, a crash) used to get the whole chat. Past `freshHistoryMaxChars` (200,000 by default, `RELAY_FRESH_HISTORY_MAX_CHARS`, 0: the whole chat), `compactFreshHistory()` keeps the newest messages as they are (within 70% of the limit, the last one however long, and up to the newest 8 when they fit in the whole limit) and gives the older ones as one `<carry_over_snapshot>` block, made from the messages themselves with no model asked: the opening request, the user's latest message in that part (whole, as written, when it is the one being answered: no message of the user's is among those kept), the tracked goal with its 5 latest notes, the files changed, the first line of the 10 latest replies, and the questions and steps still open, escaped as data like every block of the prompt. The summarized messages themselves are written, whole, to a file of the chat's own the member may read (`<data>/attachments/<conversation>/earlier-messages/<member>.txt`), which the block names, so a detail the summary left out is still there to look up. The member counts them all as seen, so its next turn, in its session, gets only what is new. A resumed session is never cut down: it already holds the chat.
 
 ### 3.8 The run log (`run_events`)
 
-Each run's life, appended as it goes: started, phases, paused, asleep, carried on, ended; each turn's start, retries, model switches, failure, watchdog; timers and signals. For reading only (nothing is replayed from it), and never a message's or an error's text: only names, kinds, counts and ids. The newest 500 entries a conversation are kept, the newest 50 runs that are over, and spent timers and settled signals for 30 days.
+Each run's life, appended as it goes: started, phases, paused, carried on, ended; each turn's start, retries, model switches, failure, watchdog, put off for a usage limit and taken again; timers and signals. For reading only (nothing is replayed from it), and never a message's or an error's text: only names, kinds, counts and ids. The newest 500 entries a conversation are kept, the newest 50 runs that are over, and spent timers, models' cooldowns long over and settled signals for 30 days: at startup and every hour while the server runs.
 
 ### 3.9 Before and after
 
@@ -102,23 +104,24 @@ Each run's life, appended as it goes: started, phases, paused, asleep, carried o
 | --- | --- | --- |
 | 1 | `conversations.resume`, the team's turns only | the run record's `checkpoint.resume`, `resumes` and `clean`; every phase and origin has a record, and a stop after the turns still starts what came next |
 | 2 | `tracking.inFlight` and `Scheduler.recover()` | the run record's `checkpoint.tracking`, recovered by `recoveryStep()` like any run; the schedule keeps only its retry time |
-| 3 | `conversations.pause` | stays the one store of what the pause holds; the record says the run waits (`waiting_user`), and a `pause_reminder` timer says so once in the chat |
-| 4 | `passedOver` in memory; a usage limit failed the run | `model_cooldown` records in `durable_timers`; a usage limit with a known reset sleeps until it (`usage_reset`) |
-| 5 | the turn's 24 h limit alone | `TurnHeartbeat` within it |
+| 3 | `conversations.pause` | stays the one store of what the pause holds; the record says the run waits (`waiting_user`), and a `pause_reminder` timer says so once, in the chat and as a notification |
+| 4 | `passedOver` in memory; a usage limit failed the run | `model_cooldown` records in `durable_timers`; a member that hits a usage limit with a known reset takes its turn again once it resets (`usage_reset`), while the team goes on |
+| 5 | the turn's 24 h limit alone | `TurnHeartbeat` within it, fed by the CLI's events and its process's output |
 | 6 | `jobWakeRetries` in memory | `queue_retry` timers; a job's end is a signal, acted on once |
 
 ## 4. The database (schema 70)
 
-Migration 70 adds `durable_runs`, `durable_timers`, `durable_signals` and `run_events`, each deleted with its conversation. It moves what was in flight when the older version stopped: each valid `conversations.resume` becomes a `running` record (its `resumes` and `clean` moved onto the record), and each `tracking.inFlight` a `running` record of the chat it ran in, with its `tracking`; then both are cleared. A run an older version stopped so carries on as it would have.
+Migration 70 adds `durable_runs`, `durable_timers`, `durable_signals` and `run_events`, each deleted with its conversation. It moves what was in flight when the older version stopped: each valid `conversations.resume` becomes a `running` record (its `resumes` and `clean` moved onto the record), and each `tracking.inFlight` a `running` record of the chat it ran in, with its `tracking`; then both are cleared. A run an older version stopped so carries on as it would have. A conversation that had both keeps the turns (one run at a time): the schedule's goal goes on at its next time. It also adds `messages.limit_retry_at`, the time a member's put-off turn is taken again.
 
 ## 5. The HTTP API
 
-Two routes, read-only, behind sign-in like every other:
+Three routes, behind sign-in like every other:
 
-- `GET /api/conversations/:id/durable`: the conversation's run now, its latest runs, its pending timers, its latest signals and its log (`DurableConversationView`).
+- `GET /api/conversations/:id/durable`: the conversation's run now, its latest runs, its pending timers, its latest signals (without what they carry) and its log (`DurableConversationView`).
 - `GET /api/conversations/:id/runs/:runId/events`: one run's log; 404 for a run of another conversation.
+- `DELETE /api/conversations/:id/messages/:messageId/limit-retry`: the reply's **Cancel**: its member's turn put off until a usage limit resets is called off (3.4).
 
-There is no route to start, cancel or wake anything: the orchestrator alone changes the records.
+There is no route to start or wake anything: the orchestrator alone changes the records.
 
 ## 6. Proofs (Bend 2)
 
@@ -127,7 +130,8 @@ There is no route to start, cancel or wake anything: the orchestrator alone chan
 - An ended run (`completed`, `failed`, `aborted`) never changes again; `done` is the last phase and `planning` never comes back.
 - Recovery: a conversation taken meanwhile settles; one waiting for the user never carries on; a tracking schedule's run goes to its schedule; turns are handed back at the limit and when it is 0; a pending step never runs past the limit; a run with nothing left settles; after a crash the members start fresh, after a clean stop they resume.
 - A timer fires once, never early, never once cancelled.
-- A run sleeps only for a usage limit, never once stopped, only for a reset to come within its cap.
+- A member's turn is put off only for a usage limit, never once stopped, at most once (never a turn taken again), only for a reset to come within its cap; taken again never while the chat is held, never once the member spoke, and given up when its looks are used up.
+- The pause reminder is never sent once the user answered, nor once the automation is off.
 - The watchdog never fires when off, while the user is waited for or during a tool call.
 - A signal settled or given up is never acted on again; one is never tried past its cap; a failed one below it is tried again.
 - A history is cut down only for a fresh session, only when on and only past the limit; always then.
@@ -135,8 +139,7 @@ There is no route to start, cancel or wake anything: the orchestrator alone chan
 ## 7. What it does not do
 
 - **No Temporal Server, no replay**, for the reasons in section 2.
-- **No UI for the log yet**: the records are read through the two routes. A run's panel in the chat could show them later.
-- **The reminder is a note in the chat**, not a notification of its own: a member asking already notifies the user as before.
-- **A sleeping run's team checks wait for its wake**: they run at its end, like any run's. If the user's message replaces it meanwhile, the new run's checks are those that run.
-- **A tool call that never ends** is still bounded only by the turn's time limit: the watchdog leaves tool calls alone.
-- **A tracking schedule's run does not sleep** through a usage limit: its schedule's retries and next times already take it up.
+- **No UI for the log yet**: the records are read through the routes above. A run's panel in the chat could show them later. (AgentsView reads the CLIs' own sessions, not these records: it shows what each member did in its turns, not the run's statuses, timers or signals.)
+- **A turn taken again after a usage limit is its member's alone**: the run it failed in has ended, with its checks and review. If others' work depended on its answer, ask them again once it came.
+- **A tool call that never ends** is still bounded only by the turn's time limit: the watchdog leaves tool calls alone (whatever their output).
+- **A tracking schedule's run is not put off** for a usage limit: its schedule's retries and next times already take it up.

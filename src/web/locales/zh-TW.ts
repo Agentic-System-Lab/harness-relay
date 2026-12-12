@@ -1506,6 +1506,7 @@ export const zhTW = {
     retryTitle: '讓這位成員重新回答',
     limitRetry: (name: string, when: string) => `方案的額度在 ${when} 重置後，@${name} 會自己再回覆一次。`,
     limitRetryCancel: '取消',
+    limitRetryCancelLabel: (name: string) => `取消 @${name} 在額度重置後自動再回覆`,
     share: '分享',
     shareTitle: '把到這則回覆為止的對話複製或分享出去',
     branch: '分支對話',

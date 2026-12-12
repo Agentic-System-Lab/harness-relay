@@ -9610,10 +9610,14 @@ export class Orchestrator {
     }
     // A tracking schedule's message that waited in the queue joins this run: the goal is reported on at the run's end
     // (`trackedRunEnded()`), but the run stays the one it was (the user's, say), carried on after a restart where its
-    // turns stood: its schedule does not try it again (`retries`), nor send its message again over it.
+    // turns stood: its schedule does not try it again (`retries`), nor send its message again over it. Kept in the
+    // run's record, so that the run carried on after a restart still reports on the goal (`carryOnRun()`).
     if (!run.tracking) {
       const tracked = delivered.find((m) => m.tracked)?.tracked;
-      if (tracked) run.tracking = { ...tracked, retries: false, from: conv.messages.length };
+      if (tracked) {
+        run.tracking = { ...tracked, retries: false, from: conv.messages.length };
+        this.store.durable.patchCheckpoint(run.durableRunId, { tracking: { ...tracked, retries: false } });
+      }
     }
   }
 
@@ -9849,6 +9853,9 @@ export class Orchestrator {
       await this.start(conv, '', {
         restart: { runId, record: cp.resume!, ...restart },
         ...(cp.signalId ? { signalId: cp.signalId } : {}),
+        // A tracking schedule's message that joined the run (`deliverBefore()`): its goal is still reported on at the
+        // end. (One its schedule counts on is never carried on: it is tried again, `retry_tracked`.)
+        ...(cp.tracking && !cp.tracking.retries ? { tracking: cp.tracking } : {}),
       });
     } catch (err) {
       // Harness Relay stopping again: the record stays (counted), for the next start.

@@ -4169,7 +4169,8 @@ export type DurableRunOrigin =
 /**
  * What a run keeps so that Harness Relay stopping, or a wait, cuts nothing off (`durable_runs.checkpoint`), the one
  * record of it: where the team's turns stand (`resume`), the goal's run it is for a tracking schedule while the
- * schedule still counts on it (`tracking`, once the schedule's `inFlight`), the signal that
+ * schedule still counts on it (`tracking`, once the schedule's `inFlight`; `retries` false once it no longer does, or
+ * for a schedule's message that joined another run, whose goal is still reported on at its end), the signal that
  * started it, and the step its end was about to take (`answerNext`, `autoFixNext`).
  */
 export interface DurableCheckpoint {

@@ -1484,6 +1484,7 @@ export const en: Messages = {
     retryTitle: 'Let this member answer again',
     limitRetry: (name, when) => `@${name} answers again by itself once the plan's limit resets, at ${when}.`,
     limitRetryCancel: 'Cancel',
+    limitRetryCancelLabel: (name) => `Cancel @${name}'s answer once the limit resets`,
     share: 'Share',
     shareTitle: 'Copy or share the conversation up to this reply',
     branch: 'Branch conversation',

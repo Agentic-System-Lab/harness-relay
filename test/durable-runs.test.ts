@@ -9,6 +9,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { compactFreshHistory } from '../src/server/continueAsNew';
 import { DurableRunStore } from '../src/server/durableRuns';
 import { TurnHeartbeat } from '../src/server/heartbeat';
@@ -24,6 +26,7 @@ import {
   Store,
   agentMessages,
   agents,
+  attachmentsDir,
   calls,
   conversation,
   db,
@@ -344,6 +347,18 @@ describe("a turn's inactivity watchdog (TurnHeartbeat)", () => {
     expect(hb.signal.aborted).toBe(true);
     hb.dispose();
 
+    // Output of the CLI's that made no event starts the silence again too.
+    const quiet = new TurnHeartbeat({ heartbeatMs: 1_000, now: () => now });
+    now += 900;
+    quiet.alive();
+    now += 900;
+    expect(quiet.check()).toBe(false);
+    now += 100;
+    expect(quiet.check()).toBe(true);
+    quiet.alive();
+    expect(quiet.timedOut).toBe(true);
+    quiet.dispose();
+
     const off = new TurnHeartbeat({ heartbeatMs: 0, now: () => now });
     now = 10 * HOUR;
     expect(off.check()).toBe(false);
@@ -401,6 +416,33 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     expect(store.durable.getRun(nothing.id)).toMatchObject({ status: 'aborted', phase: 'done' });
     expect(store.durable.getRun(waits.id)).toMatchObject({ status: 'waiting_user' });
     expect(store.durable.getRun(waits.id)!.checkpoint.resume).toBeUndefined();
+    expect(calls).toEqual([]);
+  });
+
+  it('ends a record it cannot read, or cannot decide on, and carries the others on all the same', async () => {
+    const [a, b, c] = [solo(), solo(), solo()];
+    // Where its turns stood, as no server writes it: nothing to carry on.
+    const malformed = store.durable.createRun({
+      conversationId: a.id,
+      origin: 'user',
+      checkpoint: { resume: { mode: 'roundtable', active: 'a', rest: [null], participants: [], round: 1, rounds: 1, at: 0 } as never },
+    });
+    // One whose decision fails (a newer server's record, say).
+    const failing = store.durable.createRun({ conversationId: b.id, origin: 'user' });
+    const fine = store.durable.createRun({ conversationId: c.id, origin: 'project_wake', phase: 'checks' });
+    const o = orchestratorWith();
+    const real = (o as unknown as { recoverRun: (id: string) => unknown }).recoverRun.bind(o);
+    vi.spyOn(o as unknown as { recoverRun: (id: string) => unknown }, 'recoverRun').mockImplementation((id) => {
+      if (id === failing.id) throw new Error('unknown origin');
+      return real(id);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await o.resumeInterrupted();
+    warn.mockRestore();
+    expect(store.durable.getRun(malformed.id)).toMatchObject({ status: 'aborted', phase: 'done' });
+    expect(store.durable.getRun(failing.id)).toMatchObject({ status: 'aborted', phase: 'done' });
+    expect(store.durable.runEvents(failing.id).at(-1)!.detail).toMatchObject({ reason: 'unreadable' });
+    expect(store.durable.getRun(fine.id)).toMatchObject({ status: 'aborted', phase: 'done' });
     expect(calls).toEqual([]);
   });
 
@@ -692,6 +734,30 @@ describe("an automation's event, or a webhook's call, whose run failed", () => {
     await finish(conv.id);
     expect(store.durable.pendingTimers(conv.id)).toEqual([]);
   });
+
+  it('is left to the run that took it while it was sent, whatever the send said', () => {
+    const conv = solo();
+    const o = orchestratorWith();
+    const d = store.durable;
+    // Taken by a run, still at work: settled when that run ends, not by the send.
+    const { signal } = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', maxAttempts: 3 });
+    const run = d.createRun({ conversationId: conv.id, origin: 'event' });
+    d.deliverSignal(signal.id, run.id);
+    o.settleSent(signal, { result: 'failed', reason: 'x' }, { held: 'retry', failed: 'retry' });
+    expect(d.getSignal(signal.id)).toMatchObject({ status: 'delivered', attempts: 1 });
+    // Taken by a run that failed at once, and put back for a retry: not counted a second time.
+    const { signal: again } = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', maxAttempts: 3 });
+    const failing = d.createRun({ conversationId: conv.id, origin: 'event' });
+    d.deliverSignal(again.id, failing.id);
+    d.failSignal(again.id, failing.id);
+    o.settleSent(again, { result: 'failed', reason: 'x' }, { held: 'retry', failed: 'retry' });
+    expect(d.getSignal(again.id)).toMatchObject({ status: 'pending', attempts: 1 });
+    // No run took it: what the send said settles it.
+    const { signal: alone } = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', maxAttempts: 3 });
+    withLang('en', () => o.settleSent(alone, { result: 'busy', reason: 'busy' }, { held: 'retry', failed: 'retry' }));
+    expect(d.getSignal(alone.id)).toMatchObject({ status: 'pending', attempts: 1 });
+    expect(notes(conv).at(-1)).toBe('The chat was busy, so this was not sent: the same message is sent again in 2 min.');
+  });
 });
 
 describe('an automation waiting for the answer', () => {
@@ -709,11 +775,15 @@ describe('an automation waiting for the answer', () => {
     expect(run.status).toBe('waiting_user');
     const [timer] = store.durable.pendingTimers(conv.id);
     expect(timer).toMatchObject({ kind: 'pause_reminder', runId: run.id, wakeAt: now + DURABLE_LIMITS.pauseReminderMs });
+    const reminded: string[] = [];
+    o.onReminder = (id) => reminded.push(id);
     const s = new Scheduler(store, o, () => now);
     now = timer!.wakeAt;
     await s.durableTimersTick(now);
     const reminder = 'This automation is still waiting for your answer; its next times are skipped until you reply.';
     expect(notes(conv).filter((n) => n === reminder)).toHaveLength(1);
+    // Pushed to the user's devices and kept in the inbox too (`index.ts`), once.
+    expect(reminded).toEqual([conv.id]);
     // A time that comes meanwhile is skipped, and sets no second reminder.
     expect(await withLang('en', () => o.sendScheduled(conv.id, now))).toMatchObject({ result: 'skipped' });
     expect(store.durable.pendingTimers(conv.id)).toEqual([]);
@@ -737,6 +807,32 @@ describe('an automation waiting for the answer', () => {
     now += DURABLE_LIMITS.pauseReminderMs;
     await s.durableTimersTick(now);
     expect(notes(conv).filter((n) => n === reminder)).toHaveLength(1);
+    expect(reminded).toEqual([conv.id]);
+  });
+
+  it('keeps its tables short once an hour while it runs, not at each look', async () => {
+    let now = 1_700_000_000_000;
+    const o = orchestratorWith({}, () => now);
+    const s = new Scheduler(store, o, () => now);
+    const prune = vi.spyOn(store.durable, 'prune');
+    try {
+      await s.durableTimersTick(now);
+      now += DURABLE_LIMITS.pruneEveryMs - 1;
+      await s.durableTimersTick(now);
+      expect(prune).not.toHaveBeenCalled();
+      now += 1;
+      await s.durableTimersTick(now);
+      expect(prune).toHaveBeenCalledTimes(1);
+      // One that fails is tried again at the next hour, and the timers still fire.
+      prune.mockImplementationOnce(() => {
+        throw new Error('database busy');
+      });
+      now += DURABLE_LIMITS.pruneEveryMs;
+      await expect(s.durableTimersTick(now)).resolves.not.toThrow();
+      expect(prune).toHaveBeenCalledTimes(2);
+    } finally {
+      prune.mockRestore();
+    }
   });
 });
 
@@ -773,6 +869,51 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(huge.kept.map((m) => m.id)).toEqual(['m2']);
   });
 
+  it('keeps the question being answered whole, and the messages it summarizes in a file it names', () => {
+    const conv = solo();
+    const size = (m: ChatMessage) => textOf(m).length;
+    const question = `please compare these: ${'detail '.repeat(120)}END OF THE QUESTION`;
+    const delta = [
+      msg(1, 'the opening request'),
+      msg(2, question),
+      ...Array.from({ length: 8 }, (_, i) => msg(i + 3, 'r'.repeat(100), { kind: 'agent', agentId: 'a' })),
+    ];
+    let given: ChatMessage[] = [];
+    const cut = compactFreshHistory(conv, delta, {
+      fresh: true,
+      maxChars: 500,
+      renderLength: size,
+      keepEarlier: (earlier) => ((given = earlier), '/data/attachments/c1/earlier-messages/a.txt'),
+    });
+    // Only replies kept as they are: the user's latest words, the ones the turn answers, go whole in the summary.
+    expect(cut.kept.every((m) => m.author.kind === 'agent')).toBe(true);
+    expect(cut.snapshot).toContain('the one being answered, as written');
+    expect(cut.snapshot).toContain('END OF THE QUESTION');
+    expect(cut.snapshot).toContain('Opening request: the opening request');
+    // Every message summarized went to the file, which the summary names.
+    expect(given.map((m) => m.id)).toEqual(delta.slice(0, cut.omitted).map((m) => m.id));
+    expect(cut.fullTextPath).toBe('/data/attachments/c1/earlier-messages/a.txt');
+    expect(cut.snapshot).toContain('earlier-messages/a.txt');
+    // The user's words kept as they are: the summarized ones are cut short as before.
+    const asked = compactFreshHistory(conv, [...delta, msg(20, 'and now?')], { fresh: true, maxChars: 500, renderLength: size });
+    expect(asked.snapshot).not.toContain('END OF THE QUESTION');
+    expect(asked.snapshot).not.toContain('this file');
+    // A file that cannot be written: the summary alone.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const failed = compactFreshHistory(conv, delta, {
+      fresh: true,
+      maxChars: 500,
+      renderLength: size,
+      keepEarlier: () => {
+        throw new Error('disk full');
+      },
+    });
+    warn.mockRestore();
+    expect(failed.fullTextPath).toBeUndefined();
+    expect(failed.snapshot).toContain('END OF THE QUESTION');
+    expect(failed.snapshot).not.toContain('this file');
+  });
+
   it('sends a fresh session the summary in place of the oldest messages, logs it, and counts them all as seen', async () => {
     settings.setLimits({ freshHistoryMaxChars: 2_000 });
     const o = orchestratorWith();
@@ -794,6 +935,12 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(chat).not.toContain('question 0:');
     expect(chat).toContain('question 11:');
     expect(calls[0]!.prompt).toContain('and now?');
+    // The messages it summarized, whole, in a file of the chat's own it may read, named in the summary.
+    const file = join(attachmentsDir(conv.id), 'earlier-messages', 'a.txt');
+    expect(existsSync(file)).toBe(true);
+    expect(readFileSync(file, 'utf8')).toContain('question 0:');
+    expect(calls[0]!.prompt).toContain('earlier-messages');
+    expect(calls[0]!.attachmentsDir).toBe(attachmentsDir(conv.id));
     const logged = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'history_compacted');
     expect(logged).toHaveLength(1);
     expect(logged[0]!.detail).toMatchObject({ agent: 'Alice' });
@@ -846,5 +993,52 @@ describe('the run records over the HTTP API', () => {
     expect(await elsewhere.json()).toMatchObject({ error: 'Run not found' });
     // Signed out: nothing.
     expect((await app.request(`/api/conversations/${conv.id}/durable`, { headers: { Host: headers.Host } })).status).toBe(401);
+  });
+
+  it("calls off a member's turn put off until its usage limit resets, for that reply alone", async () => {
+    const hub = new Hub();
+    const auth = new AuthStore(db);
+    const s = new SettingsStore(db);
+    s.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = new Orchestrator(store, hub, s, {
+      context: async () => ({ available: ['claude'], catalog: [], presets: store.listPresets() }),
+      models: async () => CATALOG,
+      accounts: async () => [''],
+      usageResetAt: async () => Date.now() + HOUR,
+    });
+    o.retryWaitMs = () => 0;
+    setOrchestrator(o);
+    const app = createApp({ store, hub, orchestrator: o, providers: new ProviderService(s), settings: s, auth });
+    const signIn = auth.redeem(auth.createCode(60_000).code, 'Durable test')!;
+    const headers = {
+      Host: '127.0.0.1:8787',
+      Origin: 'http://127.0.0.1:8787',
+      Cookie: `${SESSION_COOKIE}=${signIn.cookie}`,
+      'x-relay-key': signIn.key,
+      'Content-Type': 'application/json',
+      'Accept-Language': 'en',
+    };
+    const conv = solo();
+    fake.fail = () => new AgentRunError("You've hit your usage limit");
+    await withLang('en', () => o.send(conv.id, 'long task'));
+    await finish(conv.id);
+    const reply = agentMessages(conv).at(-1)!;
+    expect(reply.limitRetryAt).toBeDefined();
+    const url = (id: string) => `/api/conversations/${conv.id}/messages/${encodeURIComponent(id)}/limit-retry`;
+    // Signed out, or from another site: refused, and it still waits.
+    expect(
+      (await app.request(url(reply.id), { method: 'DELETE', headers: { Host: headers.Host, 'Content-Type': 'application/json' } })).status,
+    ).toBe(401);
+    expect((await app.request(url(reply.id), { method: 'DELETE', headers: { ...headers, Origin: 'https://evil.example' } })).status).toBe(
+      403,
+    );
+    expect(store.durable.pendingTimers(conv.id)).toHaveLength(1);
+    const missing = await app.request(url('nope'), { method: 'DELETE', headers });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: 'Message not found' });
+    const done = await app.request(url(reply.id), { method: 'DELETE', headers });
+    expect(done.status).toBe(200);
+    expect(store.durable.pendingTimers(conv.id)).toEqual([]);
+    expect(store.get(conv.id)!.messages.find((m) => m.id === reply.id)!.limitRetryAt).toBeUndefined();
   });
 });

@@ -2059,7 +2059,13 @@ function LimitRetry({ convId, messageId, name, at }: { convId: string; messageId
   return (
     <div className="limit-retry">
       <span className="muted">{t.message.limitRetry(name, formatWhen(at, lang))}</span>
-      <button type="button" className="ghost small-button" disabled={busy} onClick={() => void cancel()}>
+      <button
+        type="button"
+        className="ghost small-button"
+        disabled={busy}
+        aria-label={t.message.limitRetryCancelLabel(name)}
+        onClick={() => void cancel()}
+      >
         {t.message.limitRetryCancel}
       </button>
       {failed && (
