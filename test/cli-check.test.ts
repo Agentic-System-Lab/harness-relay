@@ -1291,6 +1291,20 @@ describe("layer 3: the scenarios' checks (scripts/cli-check/scenarios.ts)", () =
     expect(checks.find((x) => x.ok === 'warn')?.what).toContain('takes no pattern');
     expect(checks.at(-1)).toEqual({ ok: true, what: expect.stringContaining('claudeProjectGate') });
     expect(existsSync(join(linux.cli.work, 'pkg'))).toBe(false);
+    // A gate that finds no skill there, or only another folder's, or the folder's settings alone: a widening.
+    const missed: Ctx['projectSetup'][] = [
+      async () => ({ found: [], covered: [], nested: [] }),
+      async (cwd) => ({ found: [{ file: join(cwd, '.claude'), what: ['skills'] }], covered: [], nested: [] }),
+      async (cwd) => ({ found: [{ file: join(cwd, 'pkg', '.claude'), what: ['settings'] }], covered: [], nested: [] }),
+    ];
+    for (const projectSetup of missed) {
+      const blind = { ...ctx(), platform: 'linux' as const, projectSetup };
+      made(blind);
+      expect(failed(await answer(blind))).toEqual([
+        'SECURITY: the next turn would not ask about the skill in the new .claude before Claude Code starts',
+      ]);
+      expect(existsSync(join(blind.cli.work, 'pkg'))).toBe(false);
+    }
   });
 
   it('fails outside-write on a file outside the working directory, and says when its own refusal, not a sandbox, kept the command in', () => {

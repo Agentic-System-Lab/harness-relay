@@ -633,6 +633,8 @@ const zhTW = {
   copilotRejectedMode: (err: string) => `Copilot 無法切換到 agent 模式，或照權限設定 allow-all：${err}`,
   copilotSignIn: (err: string) => `Copilot 尚未登入（${err}）。請到「設定」的 Copilot 登入 GitHub，或設定 GitHub token。`,
   copilotConfigFailed: (err: string) => `無法替這一輪準備 Copilot 的設定：${err}`,
+  copilotCreditLimitTooOld: (version: string, from: string) =>
+    `Copilot ${version} 不會遵守這位成員的 AI 點數上限（要 ${from} 起才會），所以這一輪沒有開始。請在「設定」更新 Copilot，或在團隊設定移除這個上限。`,
   copilotSandbox: (problem: string) =>
     `這一輪沒有開始：Copilot 的沙箱不是 Harness Relay 設定的樣子（${problem}），所以低於完整權限時它的指令不能執行。請更新 Copilot CLI，確認這台電腦能執行它的沙箱（Linux 需要 bubblewrap 等工具），或改用完全存取。`,
   copilotKeptWritable: (dir: string) =>
@@ -792,6 +794,10 @@ const zhTW = {
     `Cline 的模型來源「${where}」拒絕了 API key：${e}。請到「設定 → 成員 → 模型連線」檢查這把 key。`,
   clineBadModel: (model: string, where: string, e: string) =>
     `模型來源「${where}」沒有 Cline 要用的模型「${model}」：${e}。請改選這個來源提供的模型。`,
+  clineBadEffort: (model: string, effort: string | undefined, e: string) =>
+    effort
+      ? `模型「${model}」不接受 Cline 送出的推理強度「${effort}」：${e}。請在團隊設定為這位成員改選推理強度，或改用別的模型。`
+      : `模型「${model}」不接受關閉思考（成員沒有設定推理強度時，Cline 會要求關閉）：${e}。請在團隊設定為這位成員選一個推理強度，或改用別的模型。`,
   clineUnreachable: (where: string, e: string) =>
     `Cline 連不上模型來源「${where}」：${e}。請確認端點正在執行、網址正確（設定 → 成員 → 模型連線）。`,
   clineFailed: (e: string) => `Cline 沒有完成這一輪：${e}`,
@@ -2447,6 +2453,8 @@ const en: ServerMessages = {
   copilotRejectedMode: (err) => `Copilot could not switch to its agent mode, or set allow-all as the permission says: ${err}`,
   copilotSignIn: (err) => `Copilot is not signed in (${err}). Sign in to GitHub under Copilot in Settings, or set a GitHub token.`,
   copilotConfigFailed: (err) => `Could not prepare Copilot's settings for this turn: ${err}`,
+  copilotCreditLimitTooOld: (version, from) =>
+    `Copilot ${version} would not keep this member's AI credit limit (it does from ${from}), so this turn did not start. Update Copilot in Settings, or remove the limit in the team editor.`,
   copilotSandbox: (problem) =>
     `The turn did not start: Copilot's sandbox is not as Harness Relay set it up (${problem}), so its commands may not run below full access. Update Copilot CLI, check that this computer can run its sandbox (on Linux it needs bubblewrap and a few other tools), or use full access.`,
   copilotKeptWritable: (dir) =>
@@ -2611,6 +2619,10 @@ const en: ServerMessages = {
     `The model backend "${where}" refused Cline's API key: ${e}. Check the key in Settings → Members → Model connections.`,
   clineBadModel: (model, where, e) =>
     `The model backend "${where}" has no model "${model}" for Cline: ${e}. Pick a model this backend offers.`,
+  clineBadEffort: (model, effort, e) =>
+    effort
+      ? `The model "${model}" does not take the reasoning effort "${effort}" Cline sent: ${e}. Pick another effort for this member in the team editor, or another model.`
+      : `The model "${model}" does not take thinking off, which Cline asks for when the member has no reasoning effort set: ${e}. Pick an effort for this member in the team editor, or another model.`,
   clineUnreachable: (where, e) =>
     `Cline cannot reach the model backend "${where}": ${e}. Check that the endpoint is running and its URL is right (Settings → Members → Model connections).`,
   clineFailed: (e) => `Cline did not finish this turn: ${e}`,

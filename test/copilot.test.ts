@@ -27,6 +27,7 @@ const dataDir = await vi.hoisted(async () => {
 afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
 
 import {
+  COPILOT_CREDIT_LIMIT_FROM,
   COPILOT_AGENT_MODE,
   COPILOT_NO_TOOL,
   COPILOT_NO_TOOL_NOTICE,
@@ -74,6 +75,7 @@ import {
   copilotGuardArgs,
 } from '../src/server/agents/copilot';
 import { copilotHookCall, copilotHooksListed, copilotTeamHooks } from '../src/server/agents/copilotHooks';
+import { forgetVersions } from '../src/server/cliVersion';
 import { turnHooks } from '../src/server/hooks';
 import { AgentRunError, type AgentEvent, type ApprovalRequest, type RunOptions } from '../src/server/agents/types';
 import { t, withLang } from '../src/server/i18n';
@@ -1806,10 +1808,16 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
     expect(await copilotRunner.run(none.o)).toMatchObject({ inputTokens: 1060, outputTokens: 45, aiCredits: 1.75 });
   });
 
+  /** The `copilot --acp` a run started, past the `--version` asked before a turn with a credit limit. */
+  const acp = (log: { argv?: string[] }[]) => log.find((l) => l.argv?.includes('--acp')) as { argv: string[] } | undefined;
+
   it("gives Copilot the member's AI credit limit, but not on the user's own endpoint", async () => {
-    const r = run(undefined, { permission: 'full', limits: { aiCredits: 50 } });
+    forgetVersions();
+    const r = run(undefined, { permission: 'full', limits: { aiCredits: 50 } }, undefined, {
+      FAKE_COPILOT_VERSION: COPILOT_CREDIT_LIMIT_FROM,
+    });
     await copilotRunner.run(r.o);
-    expect(r.log()[0]!.argv.slice(-2)).toEqual(['--max-ai-credits', '50']);
+    expect(acp(r.log())!.argv.slice(-2)).toEqual(['--max-ai-credits', '50']);
     const other = run(undefined, { permission: 'full', limits: { usd: 5 } });
     await copilotRunner.run(other.o);
     expect(other.log()[0]!.argv).not.toContain('--max-ai-credits');
@@ -1821,6 +1829,30 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
     const own = run(undefined, { permission: 'full', limits: { aiCredits: 50 }, model: 'homelab/gemma4', backends });
     await copilotRunner.run(own.o);
     expect(own.log()[0]!.argv).not.toContain('--max-ai-credits');
+  });
+
+  it('starts no turn with an AI credit limit on a Copilot older than 1.0.119, whose --acp would run past it', async () => {
+    forgetVersions();
+    const old = { FAKE_COPILOT_VERSION: '1.0.118' };
+    const capped = run(undefined, { permission: 'full', limits: { aiCredits: 50 } }, undefined, old);
+    const err = (await withLang('en', () => copilotRunner.run(capped.o)).catch((e: unknown) => e)) as AgentRunError;
+    expect(err).toBeInstanceOf(AgentRunError);
+    expect(err.message).toBe(
+      "Copilot 1.0.118 would not keep this member's AI credit limit (it does from 1.0.119), so this turn did not start. Update Copilot in Settings, or remove the limit in the team editor.",
+    );
+    expect(acp(capped.log())).toBeUndefined();
+    // Without a limit, or on the user's own endpoint (no AI credits), it runs as before.
+    const free = run(undefined, { permission: 'full' }, undefined, old);
+    await copilotRunner.run(free.o);
+    expect(acp(free.log())!.argv).not.toContain('--max-ai-credits');
+    const backends = {
+      apis: {},
+      endpoints: [{ id: 'homelab', name: 'Homelab', baseUrl: 'http://127.0.0.1:11434/v1', models: ['gemma4'] }],
+    };
+    const own = run(undefined, { permission: 'full', limits: { aiCredits: 50 }, model: 'homelab/gemma4', backends }, undefined, old);
+    await copilotRunner.run(own.o);
+    expect(acp(own.log())).toBeDefined();
+    forgetVersions();
   });
 
   it("resumes a session with session/load, and what it replays is not this turn's", async () => {

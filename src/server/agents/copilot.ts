@@ -15,7 +15,9 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { agentLimitsFor, endpointEffort, PROVIDER_LABEL, type NativeItemsOff, type NativePart, type Permission } from '../../shared/types';
+import { versionBefore } from '../../shared/cliVersions';
 import { endpointRunModel, type EndpointModel } from '../backends';
+import { cliVersion } from '../cliVersion';
 import { isPublishCommand } from '../commands';
 import { t } from '../i18n';
 import { converse, runProcess, stripAnsi, tail } from '../process';
@@ -1646,6 +1648,9 @@ export function copilotSignedOut(message: string): boolean {
   return /^Authentication required\b|not (logged|signed) in to (GitHub|Copilot)|copilot login\b/i.test(message.trim());
 }
 
+/** The first Copilot whose `--acp` keeps `--max-ai-credits` (its 1.0.119 release notes); an older one ignores it. */
+export const COPILOT_CREDIT_LIMIT_FROM = '1.0.119';
+
 export const copilotRunner: AgentRunner = {
   provider: 'copilot',
   async run(asked): Promise<RunResult> {
@@ -1695,6 +1700,12 @@ export const copilotRunner: AgentRunner = {
     });
     const effort = endpoint ? endpointEffort('copilot', o.effort) : o.effort?.trim() || undefined;
     const maxAiCredits = endpoint ? undefined : agentLimitsFor('copilot', o.limits)?.aiCredits;
+    // An older `copilot --acp` takes the limit and runs past it without a word: the turn does not start.
+    if (maxAiCredits) {
+      const version = await cliVersion(o.bin, o.env).catch(() => undefined);
+      if (version && versionBefore(version, COPILOT_CREDIT_LIMIT_FROM) === true)
+        throw new AgentRunError(t().copilotCreditLimitTooOld(version, COPILOT_CREDIT_LIMIT_FROM));
+    }
     const args = (withEffort: boolean) =>
       copilotArgs({
         permission: o.permission,

@@ -1962,31 +1962,35 @@ describe("the answer's shape, a budget and a stop", () => {
     });
 
     it("takes Claude Code's refusal to go on in another account's session for a session to start again, not a sign-in", async () => {
-      // As `claude -p` says it from 2.1.341 (rolling out): it names --allow-account-switch, which 2.1.332 does not have.
+      // As `claude -p` 2.1.346 words it (from 2.1.341, rolling out): it names --allow-account-switch, which 2.1.332 does not have.
       const words =
-        'This session belongs to another account. To continue on the current sign-in, add --allow-account-switch (same session), or sign in again.';
+        "Nothing was sent: this session can't continue on your current sign-in. To continue it here, sign in again with the account or API key it began with. To keep your current sign-in, start a new session. To continue on the current sign-in, add --allow-account-switch (same session)";
       expect(claudeOtherAccountSession(words)).toBe(true);
-      const fails = async (env: Record<string, string>) => (await run(env).result.catch((e: unknown) => e)) as AgentRunError;
-      // In its result, or as it stops before giving one: tried once more in a fresh session (kind `other`).
+      const fails = async (env: Record<string, string>, resumed = true) =>
+        (await run(env, resumed ? { sessionId: 'session-of-another-key' } : {}).result.catch((e: unknown) => e)) as AgentRunError;
+      const result = (text: string) => JSON.stringify({ subtype: 'error_during_execution', is_error: true, result: null, errors: [text] });
+      // A resumed session, in its result or as it stops before giving one, whichever stream says it and however much
+      // follows: tried once more in a fresh session (kind `other`).
       for (const err of [
-        await fails({
-          FAKE_CLAUDE_RESULT: JSON.stringify({ subtype: 'error_during_execution', is_error: true, result: null, errors: [words] }),
-        }),
+        await fails({ FAKE_CLAUDE_RESULT: result(words) }),
         await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_TEXT: words }),
+        await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_STDOUT: words, FAKE_CLAUDE_EARLY_EXIT_TEXT: 'a warning' }),
+        await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_TEXT: `${words}\n${'more output '.repeat(100)}` }),
       ]) {
         expect(err).toBeInstanceOf(AgentRunError);
         expect(err.kind).toBe('other');
         expect(classifyRunError(err.message, err.kind)).toBe('other');
       }
+      // A turn that resumed nothing is never this refusal: its words are read as they say (here a sign-in).
+      for (const err of [
+        await fails({ FAKE_CLAUDE_RESULT: result(words) }, false),
+        await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_TEXT: words }, false),
+      ]) {
+        expect(err.kind).toBeUndefined();
+        expect(classifyRunError(err.message, err.kind)).toBe('auth');
+      }
       // A sign-in that failed stays one, as before.
-      const signedOut = await fails({
-        FAKE_CLAUDE_RESULT: JSON.stringify({
-          subtype: 'error_during_execution',
-          is_error: true,
-          result: null,
-          errors: ['Invalid API key · Please run /login'],
-        }),
-      });
+      const signedOut = await fails({ FAKE_CLAUDE_RESULT: result('Invalid API key · Please run /login') });
       expect(signedOut.kind).toBeUndefined();
       expect(classifyRunError(signedOut.message, signedOut.kind)).toBe('auth');
       expect(claudeOtherAccountSession('Not logged in · Please run /login, or sign in again')).toBe(false);

@@ -89,6 +89,7 @@ const flag = (name) => { const i = args.indexOf(name); return i < 0 ? undefined 
 const has = (name) => args.includes(name);
 if (process.env.FAKE_CLAUDE_EARLY_EXIT && has('-p')) {
   record({ earlyExit: true });
+  if (process.env.FAKE_CLAUDE_EARLY_EXIT_STDOUT) process.stdout.write(process.env.FAKE_CLAUDE_EARLY_EXIT_STDOUT);
   process.stderr.write(process.env.FAKE_CLAUDE_EARLY_EXIT_TEXT || 'private diagnostic detail');
   process.exit(1);
 }

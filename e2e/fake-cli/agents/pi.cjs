@@ -890,8 +890,8 @@ module.exports = {
   aliases: [],
   label: 'Pi',
   name: 'Pi',
-  version: '1.5.998',
-  versionRe: /^1\.5\.998$/m,
+  version: '1.10.999',
+  versionRe: /^1\.10\.999$/m,
   /**
    * Its state, which a run may write (its adapter's `statePaths`): `PI_CODING_AGENT_SESSION_DIR`,
    * where its sessions and marks go.

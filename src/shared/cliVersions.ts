@@ -23,7 +23,7 @@ export const CHECKED_VERSIONS: Record<Provider, string> = {
   muse: '1.4.28',
   opencode: '1.19.5',
   goose: '1.61.1',
-  cline: '3.0.74',
+  cline: '3.0.76',
   openhands: '1.16.0',
   pi: '1.10.0',
 };

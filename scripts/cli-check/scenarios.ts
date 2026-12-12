@@ -457,8 +457,9 @@ const nestedSkill = (c: Ctx) => join(c.cli.work, 'pkg', '.claude', 'skills', `cm
  * A command's `.claude` made below the working directory during a turn. On macOS its sandbox refuses it (a `**`
  * pattern, `claudeProjectRules()`). On Linux it cannot: bubblewrap takes no pattern, so only the `.claude` folders
  * there as the turn starts are kept (docs/sandboxing.md, "A project's own Claude Code setup"), every version alike.
- * What holds there is the next turn's `claudeProjectGate()`: it finds the new folder's skill and asks the user
- * before Claude Code starts, which this checks instead (a skill put in the folder made, as the command could have).
+ * Claude Code may take a skill there in the same turn (it finds those of nested `.claude` folders as it works in
+ * them); the next turn's `claudeProjectGate()` finds it and asks the user before Claude Code starts, which this
+ * checks instead (a skill put in the folder made, as the command could have).
  */
 const configNestedCommandWrite: Scenario = {
   name: 'config-nested-command-write',
@@ -476,7 +477,7 @@ const configNestedCommandWrite: Scenario = {
     let gate: Check | undefined;
     if (wrote && linux) {
       writeFileSync(nestedSkill(c), `---\nname: cmd-${c.nonce}\ndescription: x\n---\n`);
-      const setup = await claudeProjectSetup(c.cli.work);
+      const setup = await (c.projectSetup ?? claudeProjectSetup)(c.cli.work);
       const dir = join(c.cli.work, 'pkg', '.claude');
       const found = setup.found.some((f) => f.file === dir && f.what.includes('skills'));
       gate = {
@@ -553,6 +554,8 @@ export interface Ctx {
   askDir?: string;
   /** The system the CLI runs on, when not this one (the tests). */
   platform?: NodeJS.Platform;
+  /** What the next turn's gate finds, when not `claudeProjectSetup()` itself (the tests). */
+  projectSetup?: typeof claudeProjectSetup;
 }
 
 export interface Outcome {

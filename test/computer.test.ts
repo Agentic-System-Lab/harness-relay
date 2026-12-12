@@ -1513,7 +1513,7 @@ describe('the chat’s computer', () => {
 
   it('offers a rollback only over Harness Relay’s own copy in use, never over the user’s own or where none starts', async () => {
     const kept = { previous: () => ({ version: '0.31.0' }), rollback: async () => '0.31.0' };
-    for (const found of [{ bin: '/home/u/.local/bin/cua', version: '0.31.7', own: false }, undefined]) {
+    for (const found of [{ bin: '/home/u/.local/bin/cua', version: '0.31.22', own: false }, undefined]) {
       const { service } = setup({ ...kept, found });
       expect((await service.settingsView(false, () => [])).previous).toBeUndefined();
       await withLang('en', async () => expect(() => service.startRollback()).toThrow('No earlier copy of Cua is kept to roll back to.'));
