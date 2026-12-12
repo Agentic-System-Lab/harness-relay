@@ -563,6 +563,17 @@ export class DurableRunStore {
     return out;
   }
 
+  /**
+   * Whether the run put off a member's turn until a usage limit resets (a `usage_reset` timer naming it in its payload),
+   * whatever became of that timer since: waiting, taken, or cancelled.
+   */
+  putOffBy(conversationId: string, runId: string): boolean {
+    const rows = this.db
+      .prepare(`SELECT payload FROM durable_timers WHERE conversation_id = ? AND kind = 'usage_reset'`)
+      .all(conversationId) as unknown as { payload: string }[];
+    return rows.some((r) => parseJson<{ runId?: unknown }>(r.payload, {}).runId === runId);
+  }
+
   /** The conversation's pending timers, the earliest first. */
   pendingTimers(conversationId: string): DurableTimerRecord[] {
     const rows = this.db

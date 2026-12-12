@@ -9,21 +9,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { compactFreshHistory, historyDir, removeEarlierMessages, writeEarlierMessages } from '../src/server/continueAsNew';
+import { dirname, join, sep } from 'node:path';
+import { compactFreshHistory, earlierKey, earlierMessages } from '../src/server/continueAsNew';
+import { turnInputs } from '../src/server/projectInputs';
+import { projectInputsRoot } from '../src/server/protect';
 import { DurableRunStore } from '../src/server/durableRuns';
 import { TurnHeartbeat } from '../src/server/heartbeat';
 import { runProcess } from '../src/server/process';
@@ -39,7 +30,6 @@ import {
   Store,
   agentMessages,
   agents,
-  attachmentsDir,
   calls,
   conversation,
   db,
@@ -466,55 +456,89 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     return { convs, s2: new Store(db) };
   }
 
-  it('holds each chat it carries on until its run starts: a message sent meanwhile waits for it, and Stop there keeps it from carrying on', async () => {
-    const { convs, s2 } = await cutOff(3);
-    const [first, second, third] = convs.map((c) => s2.get(c.id)!);
+  it('sets up every chat it carries on at once, each held until its run starts: a message sent meanwhile waits for it, and Stop then stops its run as it starts', async () => {
+    const { convs, s2 } = await cutOff(2);
+    const [held, stopped] = convs.map((c) => s2.get(c.id)!);
     const runOf = (c: Conversation) => s2.durable.listRuns(c.id)[0]!.id;
-    const [, secondRun, thirdRun] = [first!, second!, third!].map(runOf);
-    // The first chat's run carries on, and its turn waits: the others wait for it, held.
-    let release!: () => void;
-    fake.gate = new Promise<void>((r) => (release = r));
-    let inFirst!: () => void;
-    const firstIn = new Promise<void>((r) => (inFirst = r));
-    fake.inTurn = async () => inFirst();
+    const [heldRun, stoppedRun] = [held!, stopped!].map(runOf);
     const o2 = orchestratorWith({}, undefined, s2);
+    // Both being set up at once (their workspaces, say), neither a run yet: none waits for another.
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let setting = 0;
+    let both!: () => void;
+    const bothIn = new Promise<void>((r) => (both = r));
+    const prepare = o2.prepareWorkspace.bind(o2);
+    vi.spyOn(o2, 'prepareWorkspace').mockImplementation(async (c) => {
+      if (++setting === 2) both();
+      await gate;
+      return prepare(c);
+    });
     const carrying = o2.resumeInterrupted();
-    await firstIn;
-    expect(o2.isRunning(second!.id)).toBe(true);
-    expect(o2.isRunning(third!.id)).toBe(true);
-    // Sent to a held chat: it waits in the queue for the run that carries on there, as for any run starting.
-    await withLang('en', () => o2.send(second!.id, 'and also this'));
-    expect(s2.get(second!.id)!.queue).toHaveLength(1);
-    // Stopped while held: its run does not carry on, and ends as a stopped run does.
-    o2.stop(third!.id);
-    const thirdReplies = agentMessages(third!).length;
-    fake.inTurn = undefined;
-    release();
+    await bothIn;
+    expect(o2.isRunning(held!.id)).toBe(true);
+    // Sent to a chat whose run is being set up: it waits in the queue for that run, as for any run starting.
+    await withLang('en', () => o2.send(held!.id, 'and also this'));
+    expect(s2.get(held!.id)!.queue).toHaveLength(1);
+    // Stopped before there was a run to stop: its run stops as it starts, and ends as any run stopped does.
+    o2.stop(stopped!.id);
+    const replies = agentMessages(stopped!).length;
+    open();
     await carrying;
-    for (const c of [first!, second!, third!]) await finish(c.id);
-    expect(s2.durable.getRun(secondRun!)).toMatchObject({ status: 'completed', resumes: 1 });
-    expect(s2.get(second!.id)!.queue ?? []).toHaveLength(0);
-    expect(textOf(s2.get(second!.id)!.messages.findLast((m) => m.author.kind === 'user')!)).toBe('and also this');
-    expect(s2.durable.getRun(thirdRun!)).toMatchObject({ status: 'aborted' });
-    expect(agentMessages(s2.get(third!.id)!)).toHaveLength(thirdReplies);
-    expect(o2.isRunning(third!.id)).toBe(false);
+    for (const c of [held!, stopped!]) await finish(c.id);
+    expect(s2.durable.getRun(heldRun!)).toMatchObject({ status: 'completed', resumes: 1 });
+    expect(s2.get(held!.id)!.queue ?? []).toHaveLength(0);
+    expect(textOf(s2.get(held!.id)!.messages.findLast((m) => m.author.kind === 'user')!)).toBe('and also this');
+    expect(s2.durable.getRun(stoppedRun!)).toMatchObject({ status: 'aborted' });
+    expect(agentMessages(s2.get(stopped!.id)!)).toHaveLength(replies);
+    expect(notes(s2.get(stopped!.id)!).at(-1)).toBe('Stopped.');
+    expect(o2.isRunning(stopped!.id)).toBe(false);
   });
 
-  it('lets every other chat it holds carry on when one carry-on throws', async () => {
-    const { convs, s2 } = await cutOff(2);
-    const [first, second] = convs;
+  it('lets every other chat it holds carry on when one carry-on throws, and answers there then what was sent meanwhile', async () => {
+    const { convs, s2 } = await cutOff(4);
+    const [failing, quiet, other, stopped] = convs;
     const o2 = orchestratorWith({}, undefined, s2);
-    const own = o2 as unknown as { carryOnRun: (conv: Conversation, ...rest: unknown[]) => Promise<void> };
+    const own = o2 as unknown as { carryOnRun: (conv: Conversation, ...rest: unknown[]) => Promise<void>; hub: InstanceType<typeof Hub> };
     const carryOn = own.carryOnRun.bind(o2);
-    own.carryOnRun = (conv, ...rest) => (conv.id === first!.id ? Promise.reject(new Error('the disk is full')) : carryOn(conv, ...rest));
-    await o2.resumeInterrupted();
-    await finish(second!.id);
-    expect(o2.isRunning(first!.id)).toBe(false);
-    expect(s2.durable.listRuns(second!.id)[0]).toMatchObject({ status: 'completed', resumes: 1 });
-    // The one that threw is let go too: a message sent there now starts a run.
-    await withLang('en', () => o2.send(first!.id, 'are you there?'));
-    await finish(first!.id);
-    expect(textOf(agentMessages(s2.get(first!.id)!).at(-1)!)).toBeTruthy();
+    let fail!: () => void;
+    const failGate = new Promise<void>((r) => (fail = r));
+    own.carryOnRun = (conv, ...rest) =>
+      conv.id === failing!.id || conv.id === stopped!.id
+        ? failGate.then(() => Promise.reject(new Error('the disk is full')))
+        : conv.id === quiet!.id
+          ? Promise.reject(new Error('the disk is full'))
+          : carryOn(conv, ...rest);
+    const statuses: boolean[] = [];
+    own.hub.subscribe(quiet!.id, (e) => {
+      if (e.type === 'status') statuses.push(e.running);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const carrying = o2.resumeInterrupted();
+    await vi.waitFor(() => expect(s2.durable.listRuns(other!.id)[0]).toMatchObject({ status: 'completed', resumes: 1 }));
+    // Let go at once, with nothing to answer: no longer busy, and the chat is told so.
+    expect(o2.isRunning(quiet!.id)).toBe(false);
+    expect(statuses.at(-1)).toBe(false);
+    // Sent while the other still waits for its carry-on: queued, then answered once that one let go of it.
+    await withLang('en', () => o2.send(failing!.id, 'are you there?'));
+    expect(s2.get(failing!.id)!.queue).toHaveLength(1);
+    // There too, but the user stopped it then: what was sent waits, as after any Stop.
+    await withLang('en', () => o2.send(stopped!.id, 'hold on'));
+    o2.stop(stopped!.id);
+    const before = agentMessages(s2.get(stopped!.id)!).length;
+    fail();
+    await carrying;
+    await finish(failing!.id);
+    await finish(stopped!.id);
+    warn.mockRestore();
+    expect(s2.get(stopped!.id)!.queue).toHaveLength(1);
+    expect(agentMessages(s2.get(stopped!.id)!)).toHaveLength(before);
+    expect(o2.isRunning(stopped!.id)).toBe(false);
+    const chat = s2.get(failing!.id)!;
+    expect(chat.queue ?? []).toHaveLength(0);
+    const asked = chat.messages.findLastIndex((m) => m.author.kind === 'user');
+    expect(textOf(chat.messages[asked]!)).toBe('are you there?');
+    expect(chat.messages.slice(asked).some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
   });
 
   it('ends a run with nothing left to do, and leaves one waiting for the user to the answer', async () => {
@@ -1030,7 +1054,7 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(agentMessages(conv).every((m) => m.limitRetryAt === undefined)).toBe(true);
   });
 
-  it('takes together only the turns one run put off, so each is taken again as its own run would have', async () => {
+  it('takes together only the turns to be taken the same way, so each is taken again as its own run would have', async () => {
     let now = 1_700_000_000_000;
     const resetsAt = now + HOUR;
     settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
@@ -1079,6 +1103,113 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(alice.unattended).toBeUndefined();
     expect(store.durable.pendingTimers(conv.id)).toEqual([]);
     start.mockRestore();
+  });
+
+  it('takes together the turns several runs put off to the same reset, when they are taken the same way', async () => {
+    let now = 1_700_000_000_000;
+    const resetsAt = now + HOUR;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(resetsAt, () => now);
+    const conv = duo();
+    fake.fail = () => new AgentRunError("You've hit your usage limit");
+    await withLang('en', () => o.send(conv.id, '@Alice first task'));
+    await finish(conv.id);
+    await withLang('en', () => o.send(conv.id, '@Bob second task'));
+    await finish(conv.id);
+    const put = store.durable.pendingTimers(conv.id);
+    expect(put.map((t) => t.kind)).toEqual(['usage_reset', 'usage_reset']);
+    expect(new Set(put.map((t) => t.payload.runId)).size).toBe(2);
+    fake.fail = undefined;
+    calls.length = 0;
+    now = wake(resetsAt);
+    await new Scheduler(store, o, () => now).durableTimersTick(now);
+    await finish(conv.id);
+    // One run takes both: neither waits behind the other's.
+    expect(calls.map((c) => c.name).sort()).toEqual(['Alice', 'Bob']);
+    expect(store.durable.listRuns(conv.id).filter((r) => r.origin === 'usage_reset')).toHaveLength(1);
+    expect(store.durable.pendingTimers(conv.id)).toEqual([]);
+  });
+
+  it("leaves an automation's event settled when the user calls off, while its run still goes, the turn it put off", async () => {
+    const now = 1_700_000_000_000;
+    const resetsAt = now + HOUR;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(resetsAt, () => now);
+    const conv = duo();
+    conv.schedule = automation({ text: 'sort the new mail', updatedAt: now });
+    store.saveSchedule(conv);
+    const s = new Scheduler(
+      store,
+      o,
+      () => now,
+      async () => ({ state: { files: { 'inbox/a.txt': '1:1' } }, event: '{"file":"inbox/a.txt"}', total: 1 }),
+    );
+    // Alice runs out of her plan; while Bob works the user calls her turn off; then Bob's turn fails by itself.
+    fake.fail = (name) =>
+      name === 'Alice'
+        ? new AgentRunError("You've hit your usage limit")
+        : name === 'Bob'
+          ? new AgentRunError('the CLI crashed')
+          : undefined;
+    fake.inTurn = async (name) => {
+      if (name === 'Bob') o.cancelLimitRetry(conv.id, agentMessages(conv).find((m) => m.limitRetryAt !== undefined)!.id);
+    };
+    await withLang('en', () => s.check(conv.id));
+    await finish(conv.id);
+    expect(store.durable.listRuns(conv.id)[0]).toMatchObject({ status: 'failed' });
+    // Called off as after the run: neither taken again nor sent again in its place.
+    expect(store.durable.listSignals(conv.id)[0]!.status).toBe('completed');
+    expect(store.durable.pendingTimers(conv.id)).toEqual([]);
+  });
+
+  it("leaves an automation's event to the turn its run put off when the run a restart carries on cannot start, and sends it again when none was", async () => {
+    for (const putOff of [true, false]) {
+      const now = 1_700_000_000_000;
+      const resetsAt = now + 2 * HOUR;
+      settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+      const o = usageLimited(resetsAt, () => now);
+      const conv = duo();
+      conv.schedule = automation({ text: 'sort the new mail', updatedAt: now });
+      store.saveSchedule(conv);
+      const s = new Scheduler(
+        store,
+        o,
+        () => now,
+        async () => ({ state: { files: { 'inbox/a.txt': '1:1' } }, event: '{"file":"inbox/a.txt"}', total: 1 }),
+      );
+      // Alice runs out of her plan or answers; Bob's turn is then cut off by Harness Relay stopping.
+      fake.fail = putOff ? outOfUsage() : undefined;
+      let inBob!: () => void;
+      const bobStarted = new Promise<void>((r) => (inBob = r));
+      let release!: () => void;
+      fake.gates = { Bob: new Promise<void>((r) => (release = r)) };
+      fake.inTurn = async (name) => {
+        if (name === 'Bob') inBob();
+      };
+      await withLang('en', () => s.check(conv.id));
+      await bobStarted;
+      fake.inTurn = undefined;
+      o.stopAll();
+      release();
+      await o.settled(10_000);
+      o.stoppedCleanly();
+      fake.gates = {};
+      fake.fail = undefined;
+      // At the next start, the run that carries on cannot start (its working folder gone, say).
+      const s2 = new Store(db);
+      const o2 = usageLimited(resetsAt, () => now, s2);
+      vi.spyOn(o2 as unknown as { start: () => Promise<void> }, 'start').mockRejectedValue(new Error('the folder is gone'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await o2.resumeInterrupted();
+      warn.mockRestore();
+      const label = JSON.stringify({ putOff });
+      expect(s2.durable.listRuns(conv.id)[0]!.status, label).toBe('aborted');
+      expect(s2.durable.listSignals(conv.id)[0]!.status, label).toBe(putOff ? 'completed' : 'pending');
+      expect(
+        s2.durable.pendingTimers(conv.id).map((t) => t.kind),
+        label,
+      ).toEqual(putOff ? ['usage_reset'] : ['signal_retry']);
+    }
   });
 
   it('goes when a team the lead designed leaves its member out', () => {
@@ -1359,7 +1490,7 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(huge.kept.map((m) => m.id)).toEqual(['m2']);
   });
 
-  it('keeps the question being answered whole, and the messages it summarizes in a file it names', () => {
+  it('keeps the question being answered whole, and names the latest message it summarizes', () => {
     const conv = solo();
     const size = (m: ChatMessage) => textOf(m).length;
     const question = `please compare these: ${'detail '.repeat(120)}END OF THE QUESTION`;
@@ -1368,85 +1499,76 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       msg(2, question),
       ...Array.from({ length: 8 }, (_, i) => msg(i + 3, 'r'.repeat(100), { kind: 'agent', agentId: 'a' })),
     ];
-    let given: ChatMessage[] = [];
-    const cut = compactFreshHistory(conv, delta, {
-      fresh: true,
-      maxChars: 500,
-      renderLength: size,
-      keepEarlier: (earlier) => ((given = earlier), '/data/attachments/c1/earlier-messages/a.txt'),
-    });
+    const cut = compactFreshHistory(conv, delta, { fresh: true, maxChars: 500, renderLength: size });
     // Only replies kept as they are: the user's latest words, the ones the turn answers, go whole in the summary.
     expect(cut.kept.every((m) => m.author.kind === 'agent')).toBe(true);
     expect(cut.snapshot).toContain('the one being answered, as written');
     expect(cut.snapshot).toContain('END OF THE QUESTION');
     expect(cut.snapshot).toContain('Opening request: the opening request');
-    // Every message summarized went to the file, which the summary names.
-    expect(given.map((m) => m.id)).toEqual(delta.slice(0, cut.omitted).map((m) => m.id));
-    expect(cut.fullTextPath).toBe('/data/attachments/c1/earlier-messages/a.txt');
-    expect(cut.snapshot).toContain('earlier-messages/a.txt');
+    // The latest it stands for, for the session to keep (`earlierKey()`); no file of its own in the summary.
+    expect(cut.through).toBe(delta[cut.omitted - 1]!.id);
+    expect(cut.snapshot).not.toContain('file');
     // The user's words kept as they are: the summarized ones are cut short as before.
     const asked = compactFreshHistory(conv, [...delta, msg(20, 'and now?')], { fresh: true, maxChars: 500, renderLength: size });
     expect(asked.snapshot).not.toContain('END OF THE QUESTION');
-    expect(asked.snapshot).not.toContain('this file');
-    // A file that cannot be written: the summary alone.
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const failed = compactFreshHistory(conv, delta, {
-      fresh: true,
-      maxChars: 500,
-      renderLength: size,
-      keepEarlier: () => {
-        throw new Error('disk full');
-      },
-    });
-    warn.mockRestore();
-    expect(failed.fullTextPath).toBeUndefined();
-    expect(failed.snapshot).toContain('END OF THE QUESTION');
-    expect(failed.snapshot).not.toContain('this file');
+    // Nothing cut: nothing named.
+    expect(compactFreshHistory(conv, delta, { fresh: false, maxChars: 500, renderLength: size }).through).toBeUndefined();
   });
 
-  // Only Harness Relay writes the history folder (no turn is given it to write in): a member's file there is replaced
-  // whole, never written through, even a link left there (as only a member at full access could).
-  it.skipIf(process.platform === 'win32')(
-    "writes each member's earlier messages whole in a folder only Harness Relay writes, never through a link there, and deletes them with the chat",
-    () => {
-      const convId = `earlier-${Date.now()}`;
-      const dir = historyDir(convId);
-      mkdirSync(dir, { recursive: true });
-      const outside = mkdtempSync(join(tmpdir(), 'relay-outside-'));
-      writeFileSync(join(outside, 'precious.txt'), 'keep me');
-      symlinkSync(join(outside, 'precious.txt'), join(dir, 'a.txt'));
-      try {
-        const first = writeEarlierMessages(convId, 'a', 'first');
-        expect(first).toBe(join(dir, 'a.txt'));
-        expect(lstatSync(first).isSymbolicLink()).toBe(false);
-        expect(readFileSync(first, 'utf8')).toBe('first');
-        expect(statSync(first).mode & 0o777).toBe(0o600);
-        expect(readFileSync(join(outside, 'precious.txt'), 'utf8')).toBe('keep me');
-        // Replaced whole at the member's next fresh session; another member's file is its own; nothing half-written left.
-        expect(writeEarlierMessages(convId, 'a', 'second')).toBe(first);
-        expect(readFileSync(first, 'utf8')).toBe('second');
-        writeEarlierMessages(convId, 'b', 'theirs');
-        expect(readdirSync(dir).sort()).toEqual(['a.txt', 'b.txt']);
-        removeEarlierMessages(convId);
-        expect(existsSync(dir)).toBe(false);
-        expect(readdirSync(outside)).toEqual(['precious.txt']);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-        rmSync(outside, { recursive: true, force: true });
-      }
-    },
-  );
+  it("gives back the messages a session's summary stands for as the chat has them now, none once the latest is gone", () => {
+    const conv = solo();
+    conv.messages = [msg(1, 'one'), msg(2, 'two'), msg(3, 'three')];
+    expect(earlierMessages(conv, ['m1', earlierKey('m2')])?.map(textOf)).toEqual(['one', 'two']);
+    // Changed since: as it is now.
+    conv.messages[0]!.parts = [{ type: 'text', text: 'one, edited' }];
+    expect(earlierMessages(conv, [earlierKey('m2')])?.map(textOf)).toEqual(['one, edited', 'two']);
+    expect(earlierMessages(conv, ['m1', 'm2'])).toBeUndefined();
+    conv.messages = conv.messages.filter((m) => m.id !== 'm2');
+    expect(earlierMessages(conv, [earlierKey('m2')])).toBeUndefined();
+  });
+
+  it("writes a turn's earlier messages in a folder of its own, which every other turn's sandbox is kept from, and removes it with the turn", () => {
+    const root = mkdtempSync(join(tmpdir(), 'relay-inputs-'));
+    try {
+      const one = turnInputs(store, null, { earlier: 'first' }, root)!;
+      const two = turnInputs(store, null, { earlier: 'second' }, root)!;
+      expect(readFileSync(one.earlierPath!, 'utf8')).toBe('first');
+      expect(dirname(one.earlierPath!)).toBe(one.cwd);
+      if (process.platform !== 'win32') expect(statSync(one.earlierPath!).mode & 0o777).toBe(0o600);
+      // No project files: nothing more to tell.
+      expect(one.prompt).toBe('');
+      // Each turn's denials cover the other's folder, never its own.
+      const under = (path: string, dirs: readonly string[]) => dirs.some((d) => path === d || path.startsWith(d + sep));
+      expect(under(two.earlierPath!, one.denied)).toBe(true);
+      expect(under(one.earlierPath!, two.denied)).toBe(true);
+      expect(under(one.earlierPath!, one.denied)).toBe(false);
+      one.remove();
+      expect(existsSync(one.cwd)).toBe(false);
+      expect(readFileSync(two.earlierPath!, 'utf8')).toBe('second');
+      two.remove();
+      // Nothing to give: no folder.
+      expect(turnInputs(store, null, {}, root)).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it('sends a fresh session the summary in place of the oldest messages, logs it, and counts them all as seen', async () => {
     settings.setLimits({ freshHistoryMaxChars: 2_000 });
     const o = orchestratorWith();
+    // What each turn's file of the earlier messages holds, read during the turn.
+    const given: { path: string; text: string }[] = [];
+    fake.inTurn = async (_name, run) => {
+      const at = run.prompt.match(/is in this file, for this turn only[^\n]*?: (\S+earlier-messages\.txt)/)?.[1];
+      if (at) given.push({ path: at, text: readFileSync(at, 'utf8') });
+    };
     const conv = solo();
     for (let i = 0; i < 12; i++) {
       await withLang('en', () => o.send(conv.id, `question ${i}: ${'z'.repeat(300)}`));
       await finish(conv.id);
     }
-    // A fresh session (a new member's, say), with the whole chat to read.
-    conv.agentState.a = { seen: [] };
+    // A fresh session (a CLI that keeps none, say), with the whole chat to read: the summary it had before is replaced.
+    conv.agentState.a = { seen: [earlierKey('an-earlier-summary')] };
     store.saveAgentState(conv.id, 'a', conv.agentState.a);
     calls.length = 0;
     await withLang('en', () => o.send(conv.id, 'and now?'));
@@ -1458,26 +1580,93 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(chat).not.toContain('question 0:');
     expect(chat).toContain('question 11:');
     expect(calls[0]!.prompt).toContain('and now?');
-    // The messages it summarized, whole, in a file of the chat's own it is given to read (never to write: not the
-    // attachments folder, which the chat has none of), named in the summary.
-    const file = join(historyDir(conv.id), 'a.txt');
-    expect(readFileSync(file, 'utf8')).toContain('question 0:');
-    expect(calls[0]!.prompt).toContain(file);
-    expect(calls[0]!.readDirs).toContain(historyDir(conv.id));
+    // The messages it summarized, whole, in a file of the turn's own folder, given to read, which every other turn's
+    // sandbox is kept from (the folder of all of them is not kept from this one, as it is from a turn with none).
+    const first = given[0]!;
+    expect(first.text).toContain('question 0:');
+    expect(calls[0]!.prompt).toContain(first.path);
+    expect(calls[0]!.readDirs).toContain(dirname(first.path));
+    expect(first.path.startsWith(projectInputsRoot() + sep)).toBe(true);
+    expect(calls[0]!.protectedPaths).not.toContain(projectInputsRoot());
+    expect(calls[0]!.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep))).toBe(true);
     expect(calls[0]!.attachmentsDir).toBeUndefined();
+    // Removed with the turn.
+    expect(existsSync(first.path)).toBe(false);
     const logged = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'history_compacted');
     expect(logged).toHaveLength(1);
     expect(logged[0]!.detail).toMatchObject({ agent: 'Alice' });
-    // Its next turn, in its session, gets only what is new.
+    // Its next turn, in its session, gets only what is new, and those messages again in a file of its own, as the
+    // chat has them now.
+    const opening = conv.messages.find((m) => m.author.kind === 'user')!;
+    opening.parts = [{ type: 'text', text: 'question 0, edited' }];
     calls.length = 0;
     await withLang('en', () => o.send(conv.id, 'thanks'));
     await finish(conv.id);
-    expect(calls[0]!.prompt).not.toContain('question 0:');
-    expect(calls[0]!.prompt).not.toContain('<carry_over_snapshot');
-    expect(calls[0]!.readDirs ?? []).not.toContain(historyDir(conv.id));
-    // Deleted with the chat.
-    await o.deleteConversation(conv.id);
-    expect(existsSync(historyDir(conv.id))).toBe(false);
+    expect(calls[0]!.prompt).not.toContain('question 0');
+    expect(calls[0]!.prompt).not.toContain('<carry_over_snapshot messages=');
+    const second = given[1]!;
+    expect(second.path).not.toBe(first.path);
+    expect(calls[0]!.prompt).toContain(second.path);
+    expect(second.text).toContain('question 0, edited');
+    expect(existsSync(second.path)).toBe(false);
+    // A fresh session with no summary (a short chat): no file.
+    const short = solo();
+    await withLang('en', () => o.send(short.id, 'hello'));
+    await finish(short.id);
+    expect(given).toHaveLength(2);
+  });
+});
+
+describe('a Stop pressed while a run is being set up', () => {
+  it('stops the run as it starts, which ends as any run stopped does, and leaves nothing behind', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let setting!: () => void;
+    const inSetup = new Promise<void>((r) => (setting = r));
+    const prepare = o.prepareWorkspace.bind(o);
+    const spy = vi.spyOn(o, 'prepareWorkspace').mockImplementation(async (c) => {
+      setting();
+      await gate;
+      return prepare(c);
+    });
+    const sent = withLang('en', () => o.send(conv.id, 'question'));
+    await inSetup;
+    expect(o.isRunning(conv.id)).toBe(true);
+    o.stop(conv.id);
+    open();
+    await sent;
+    await finish(conv.id);
+    spy.mockRestore();
+    expect(calls).toEqual([]);
+    expect(store.durable.listRuns(conv.id)[0]).toMatchObject({ status: 'aborted' });
+    expect(notes(conv).at(-1)).toBe('Stopped.');
+    // Nothing of it left: the next message starts a run as usual.
+    await withLang('en', () => o.send(conv.id, 'again'));
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    // Stopped while being set up, and the setup failed: no run to stop, and the Stop is for nothing after it.
+    let failOpen!: () => void;
+    const failGate = new Promise<void>((r) => (failOpen = r));
+    let failing!: () => void;
+    const inFailing = new Promise<void>((r) => (failing = r));
+    const broken = vi.spyOn(o, 'prepareWorkspace').mockImplementationOnce(async () => {
+      failing();
+      await failGate;
+      throw new Error('the folder is gone');
+    });
+    const lost = withLang('en', () => o.send(conv.id, 'once more')).catch((err: Error) => err.message);
+    await inFailing;
+    o.stop(conv.id);
+    failOpen();
+    expect(await lost).toBe('the folder is gone');
+    broken.mockRestore();
+    calls.length = 0;
+    await withLang('en', () => o.send(conv.id, 'and now?'));
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'done' });
   });
 });
 

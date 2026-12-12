@@ -138,7 +138,7 @@ import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
-import { projectInputs } from './projectInputs';
+import { turnInputs } from './projectInputs';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { editPlannedThread, needsPlanOpening, planEditable, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
@@ -243,7 +243,7 @@ import {
   type MakeUpStep,
   type PendingStep,
 } from '../shared/durable';
-import { compactFreshHistory, historyDir, removeEarlierMessages, writeEarlierMessages } from './continueAsNew';
+import { compactFreshHistory, earlierKey, earlierMessages, earlierMessagesNote, isEarlierKey } from './continueAsNew';
 import { withOutputActivity } from './process';
 import { limitRetryTime, type TimerOptions } from './durableRuns';
 import { TurnHeartbeat } from './heartbeat';
@@ -733,11 +733,12 @@ function limitRetryKey(convId: string, agentId: string): string {
 }
 
 /**
- * Whether two turns put off until a usage limit resets are taken again in one run (`makeUpTurn()`): put off in the same
- * run, and to be taken the same way (its approvals, its automation), so the run that takes them is each one's own.
+ * Whether two turns put off until a usage limit resets are taken again in one run (`makeUpTurn()`): to be taken the same
+ * way (its approvals, its automation), so the run that takes them is as each one's own would have been, whichever runs
+ * put them off (one taken apart from the other would wait for it, and might give up).
  */
 function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord): boolean {
-  const way = (t: DurableTimerRecord) => [t.payload.runId, t.payload.refuseApprovals === true, t.payload.unattended ?? null];
+  const way = (t: DurableTimerRecord) => [t.payload.refuseApprovals === true, t.payload.unattended ?? null];
   return JSON.stringify(way(a)) === JSON.stringify(way(b));
 }
 
@@ -1490,12 +1491,13 @@ export class Orchestrator {
   private reserved = new Map<string, Promise<void>>();
   /** Conversations whose run is being set up: a message sent meanwhile waits in the queue. */
   private starting = new Set<string>();
-  /**
-   * Conversations held for a run a restart carries on, until it starts (`holdForCarryOn()`), and those of them the user
-   * stopped meanwhile: their run does not carry on (`carryOnRun()`).
-   */
+  /** Conversations held for a run a restart carries on, until it starts (`holdForCarryOn()`). */
   private carryingOn = new Set<string>();
-  private carryOnStopped = new Set<string>();
+  /**
+   * Conversations the user stopped while their run was being set up (`starting`, a carry-on held included), before
+   * there was a run to stop: the run is stopped as it starts (`start()`), and so ends as any run stopped does.
+   */
+  private stopBeforeStart = new Set<string>();
   /** Conversations whose run (running or being set up) only designs the team: nobody is replying yet. */
   private designing = new Set<string>();
   /** Conversations whose run has the lead agent review the team's replies: the team has answered. */
@@ -6602,6 +6604,8 @@ export class Orchestrator {
         done: Promise.resolve(),
       };
       this.runs.set(convId, run);
+      // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
+      if (this.stopBeforeStart.delete(convId)) run.abort.abort();
       // The run takes the signal that started it: its end settles it (`endRunRecord()`).
       if (signalId) this.store.durable.deliverSignal(signalId, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
@@ -6620,6 +6624,8 @@ export class Orchestrator {
       throw err;
     } finally {
       this.starting.delete(convId);
+      // A Stop that found no run: for nothing now, but when a carry-on holds the chat (its hold decides).
+      if (!this.runs.has(convId) && !this.carryingOn.has(convId)) this.stopBeforeStart.delete(convId);
       release();
       // No run after all: a hand-back that came meanwhile is written now (the run's end would have).
       if (!this.runs.has(convId)) this.takeHandBack(conv, false);
@@ -6856,8 +6862,8 @@ export class Orchestrator {
     if (this.isRunning(convId)) {
       this.runs.get(convId)?.abort.abort();
       this.checking.get(convId)?.abort();
-      // Held for a run a restart carries on, which has not started yet: it will not.
-      if (!this.runs.has(convId) && this.carryingOn.has(convId)) this.carryOnStopped.add(convId);
+      // A run being set up (one a restart carries on, held, too): stopped as soon as it is one.
+      if (!this.runs.has(convId) && this.starting.has(convId)) this.stopBeforeStart.add(convId);
       return;
     }
     // Else a fixed command's run its cards follow (`commandRunning()`): the chat's Stop is there even where
@@ -9299,7 +9305,6 @@ export class Orchestrator {
     }
     rmSync(join(DATA_DIR, 'worktrees', conv.id), { recursive: true, force: true });
     removeAttachments(conv.id);
-    removeEarlierMessages(conv.id);
     const cwdRoots = await Promise.all(cwdsOf(conv.settings).map((cwd) => repoRoot(cwd).catch(() => null)));
     const roots = new Set([
       ...worktrees.map((w) => w.root),
@@ -9781,15 +9786,15 @@ export class Orchestrator {
         }
       }
     }
-    // Each lets go of its conversation however it ends: when Harness Relay is stopping (the next start carries it on),
-    // or when its start throws, which leaves the others to start.
-    for (const go of carry) {
-      try {
-        await go();
-      } catch (err) {
-        console.warn('[orchestrator] could not carry on a run Harness Relay stopping cut off:', (err as Error).message);
-      }
-    }
+    // Each starts on its own, none waiting for another, and lets go of its conversation however it ends: when Harness
+    // Relay is stopping (the next start carries it on), or when its start throws.
+    await Promise.all(
+      carry.map((go) =>
+        go().catch((err) =>
+          console.warn('[orchestrator] could not carry on a run Harness Relay stopping cut off:', (err as Error).message),
+        ),
+      ),
+    );
   }
 
   /**
@@ -9891,7 +9896,9 @@ export class Orchestrator {
   /**
    * A conversation whose cut-off run carries on is held for it from the moment that is decided until its run takes it
    * (`start()` holds it then): as a run starting, so that nothing else starts there meanwhile (a timer, an automation's
-   * time: `isBusy()`) and a message the user sends waits in the queue for it. What lets it go.
+   * time: `isBusy()`), a message the user sends waits in the queue for it, and the user's Stop stops it as it starts
+   * (`stopBeforeStart`). What lets it go: when no run took it (its start failed, or it had nothing to carry on), the
+   * messages sent meanwhile are answered then, as at a run's end, unless the user stopped it.
    */
   private holdForCarryOn(convId: string): () => void {
     const release = this.reserve(convId);
@@ -9900,10 +9907,12 @@ export class Orchestrator {
     return () => {
       release();
       this.carryingOn.delete(convId);
-      this.carryOnStopped.delete(convId);
+      const stopped = !this.runs.has(convId) && this.stopBeforeStart.delete(convId);
       // Unless a start holds it now (its own reservation): that one lets go of it.
       if (!this.reserved.has(convId)) this.starting.delete(convId);
-      this.emitStatus(convId);
+      const conv = this.store.get(convId);
+      const next = conv && !this.isRunning(convId) && !stopped && !this.closing && !this.deleting.has(convId) && this.startQueued(conv);
+      if (!next) this.emitStatus(convId);
     };
   }
 
@@ -9916,11 +9925,6 @@ export class Orchestrator {
   ): Promise<void> {
     // Replaced meanwhile by a run the user's message started (`createRun()` ended this one).
     if (this.closing || this.runs.has(conv.id) || this.store.durable.getRun(runId)?.status !== 'running') return;
-    // The user pressed Stop while it waited to start: it ends as a run stopped does (its signal settled with it).
-    if (this.carryOnStopped.has(conv.id)) {
-      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
-      return;
-    }
     try {
       await this.start(conv, '', {
         restart: { runId, record: cp.resume!, ...restart },
@@ -9987,7 +9991,8 @@ export class Orchestrator {
    * A member's turn that failed on its plan's usage limit, put off until the limit reset (`putOffForUsageReset()`),
    * comes due (`makeUpStep()`, proved in `bend/durable.bend`): taken now, at the end of the chat, as the run it failed in
    * would have taken it (its approvals and automation), when its reply is still there and the conversation is free,
-   * with every other member's put off to this moment in the same run (members of one account that ran out together):
+   * with every other member's put off to this moment to be taken the same way (members of one account that ran out
+   * together, `takenAlike()`):
    * a run of origin `usage_reset`, whose own failure on the limit is not put off again, the model passed over for the
    * limit taken again now it reset. Looked at again every `queueRetryMs` while the conversation is held, then given up
    * with a note; dropped without a word when the reply is gone, or its member left or spoke since. (The user's Cancel,
@@ -10013,9 +10018,13 @@ export class Orchestrator {
     });
   }
 
-  /** Whether a turn of this run (`runId`) waits for a usage limit to reset (`usage_reset`, its timer pending). */
+  /**
+   * Whether this run (`runId`) put off a turn of its until a usage limit resets (`usage_reset`), which then owns what is
+   * left of it: whatever became of that turn since, the user's Cancel included, which calls it off, never the event
+   * that started the run sent again in its place.
+   */
   private turnsPutOffBy(convId: string, runId: string): boolean {
-    return this.store.durable.pendingTimers(convId).some((t) => t.kind === 'usage_reset' && t.payload.runId === runId);
+    return this.store.durable.putOffBy(convId, runId);
   }
 
   /**
@@ -10918,8 +10927,8 @@ export class Orchestrator {
       committedSeen = seenBefore;
       let prompt: string;
       let files: AttachmentPart[] = [];
-      /** A fresh session's earlier messages, kept whole in a file its summary names (`compactFreshHistory()`). */
-      let historyFile: string | undefined;
+      /** The messages its session's summary stands for (`compactFreshHistory()`), as the chat has them now: for a file. */
+      let earlierText: string | undefined;
       if (repair !== undefined) prompt = repair;
       else {
         const seen = new Set(state.seen);
@@ -10965,14 +10974,13 @@ export class Orchestrator {
               ? (await Promise.all(several.uses.map((u) => this.skillNote(conv, agent, u)))).join('\n\n')
               : undefined;
         // A fresh session's history past `freshHistoryMaxChars`: its newest messages as they are, a summary of the
-        // others (Continue-As-New). They all count as seen, as when sent whole.
+        // others (Continue-As-New). They all count as seen, as when sent whole; the session keeps the latest the
+        // summary stands for (`earlierKey()`), so that each of its turns is given them whole in a file of its own.
         const fresh = compactFreshHistory(conv, delta, {
           fresh: !state.sessionId,
           maxChars: this.settings.limits().freshHistoryMaxChars,
           renderLength: (m) => renderMessage(conv, m).length,
-          keepEarlier: (earlier) => writeEarlierMessages(conv.id, agent.id, earlier.map((m) => renderMessage(conv, m)).join('\n')),
         });
-        historyFile = fresh.fullTextPath;
         if (fresh.omitted) {
           this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', {
             agent: agent.name,
@@ -11007,9 +11015,11 @@ export class Orchestrator {
             (k) =>
               !(handoffs && k.startsWith(HANDOFFS_SEEN)) &&
               !(scheduled && k.startsWith(SCHEDULE_SEEN)) &&
-              !(tasked && (k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN))),
+              !(tasked && (k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN))) &&
+              !(fresh.through && isEarlierKey(k)),
           ),
           ...delta.map((m) => m.id).filter((id) => !seen.has(id)),
+          ...(fresh.through ? [earlierKey(fresh.through)] : []),
           ...recalled.map((n) => memorySeenKey(n.id)),
           ...(noted.id ? [`notice:${noted.id}`] : []),
           ...outcomes.ids.map((id) => `outbox:${id}`),
@@ -11019,6 +11029,9 @@ export class Orchestrator {
           ...(tasked ? tasked.keys : []),
           ...(several ? [several.key] : []),
         ];
+        earlierText = earlierMessages(conv, state.seen)
+          ?.map((m) => renderMessage(conv, m))
+          .join('\n');
       }
       // Read on every turn, so library changes reach agents at their next turn. Its MCP servers that
       // signed in themselves get an access token each, good for a while yet; one whose sign-in needs
@@ -11179,7 +11192,7 @@ export class Orchestrator {
               { http: GATEWAY_OVER_HTTP.includes(agent.provider), fallback: full || !GATEWAY_SANDBOXED_MCP.includes(agent.provider) },
             )
           : undefined;
-      let inputs: ReturnType<typeof projectInputs>;
+      let inputs: ReturnType<typeof turnInputs>;
       const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
       activeHeartbeat = new TurnHeartbeat({
         heartbeatMs: heartbeatMin * 60_000,
@@ -11193,7 +11206,9 @@ export class Orchestrator {
         fresh: !state.sessionId,
       });
       try {
-        if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id));
+        // The project's files, and the messages its session's summary stands for: in a folder of this turn's own.
+        if (repair === undefined)
+          inputs = turnInputs(this.store, this.store.groupOf(conv.id), earlierText === undefined ? {} : { earlier: earlierText });
         const heartbeat = activeHeartbeat;
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
@@ -11207,7 +11222,11 @@ export class Orchestrator {
               nativeItems,
               nativeOn,
               sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-              prompt: prompt + (inputs?.prompt ?? '') + (meetingDelta?.block ?? ''),
+              prompt:
+                prompt +
+                (inputs?.prompt ?? '') +
+                (inputs?.earlierPath ? earlierMessagesNote(inputs.earlierPath) : '') +
+                (meetingDelta?.block ?? ''),
               systemPrompt: buildBriefing(
                 conv,
                 agent,
@@ -11244,13 +11263,7 @@ export class Orchestrator {
               images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
               attachmentsDir: files.length ? attachmentsDir(conv.id) : undefined,
               mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
-              // The earlier messages a fresh session's summary names (`writeEarlierMessages()`), to read only.
-              readDirs: [
-                ...tools.skills.map((s) => s.dir),
-                ...(inputs ? [inputs.cwd] : []),
-                ...projectRead,
-                ...(historyFile ? [historyDir(conv.id)] : []),
-              ],
+              readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
               ...(denied.length || inputs
                 ? {
                     protectedPaths: [

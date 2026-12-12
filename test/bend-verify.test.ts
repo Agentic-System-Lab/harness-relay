@@ -1149,6 +1149,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const last = relay.first.findLastIndex((f) => skilled.some((a) => a.id === f.agent.id));
           expect(relay.hopsLeft, label).toBe(Number(orchMod.relay_hops!(1, last + 1)));
         }
+      // A relay run given its members (several turns put off to one reset, taken again in one run): each of them
+      // starts, in turn, with a handoff for each however few the team's are (`relay_hops`, the last of them given one).
+      for (let k = 1; k < 8; k++)
+        for (const maxHops of [1, 2, 5]) {
+          const only = members.filter((_, i) => k & (1 << i));
+          const relay = inner.schedule(chat('relay', maxHops), [said('q')], only);
+          const label = JSON.stringify({ k, maxHops });
+          expect(
+            relay.first.map((f) => f.agent.id),
+            label,
+          ).toEqual(only.map((a) => a.id));
+          expect(relay.hopsLeft, label).toBe(Number(orchMod.relay_hops!(maxHops, only.length)));
+        }
 
       // Who of the members given a skill is still to answer its question: a reply stopped or failed is no answer.
       for (const given of bools)

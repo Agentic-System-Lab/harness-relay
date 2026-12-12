@@ -546,7 +546,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     console.log(`Sign this browser in (once, within an hour): ${signInLink(code, { host, port: info.port, dev })}`);
   }
   // The runs a stop of the server cut off carry on, or go back to their schedules (decided before it returns its
-  // promise, so before the scheduler's first look below); the ones that carry on start one after another.
+  // promise, so before the scheduler's first look below); the ones that carry on start each on its own.
   void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
   // Times missed while the server was not running are handled now, by each schedule's choice.
   scheduler.start();

@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isFolderAttachment, isInlineImage } from '../shared/types';
 import { writeAttachmentsIn } from './attachments';
@@ -80,7 +80,18 @@ const readersByStore = new WeakMap<Store, ProjectInputReaders>();
 /** A run's own copies of the originals. Never start a CLI inside an uploaded folder or put an upload
  * in a working repository. Each upload has a generated parent, including two with the same name. */
 export function projectInputs(store: Store, group: string | null, root = projectInputsRoot()) {
-  if (!group || !store.hasProjectFiles(group)) return;
+  return turnInputs(store, group, {}, root);
+}
+
+/**
+ * A turn's own folder of files to read (`ProjectInputReaders`), which no other turn can read and only the server
+ * writes, removed when the turn ends: the copies of its project's files, when its group has any, and `earlier`, a
+ * fresh session's earlier messages its summary stands for (`compactFreshHistory()`), as the chat has them now, in a
+ * file of their own (`earlierPath`). None when there is neither.
+ */
+export function turnInputs(store: Store, group: string | null, o: { earlier?: string }, root = projectInputsRoot()) {
+  const project = Boolean(group && store.hasProjectFiles(group));
+  if (!project && o.earlier === undefined) return;
   let readers = readersByStore.get(store);
   if (readers?.root !== root) {
     readers = new ProjectInputReaders(root, store.nextProjectInputGeneration());
@@ -89,15 +100,20 @@ export function projectInputs(store: Store, group: string | null, root = project
   const slot = readers.next();
   const own = questionDir(slot.files);
   try {
-    const parts = writeAttachmentsIn(own.cwd, store.storedFileData('project', group));
+    const parts = project ? writeAttachmentsIn(own.cwd, store.storedFileData('project', group!)) : [];
     const paths = parts.map((p) => ({ path: join(own.cwd, p.id, p.name), part: p }));
     const images = paths.filter(({ part }) => isInlineImage(part.mimeType)).map(({ path, part }) => ({ path, mimeType: part.mimeType }));
     // JSON strings keep a name with line breaks or quotes from creating another entry.
     const manifest = paths.map(({ path, part }) =>
       JSON.stringify({ name: part.name, kind: isFolderAttachment(part) ? 'folder' : 'file', path }),
     );
-    const prompt = `\n\nThe user attached these files to the project's goal. Use them as source material. The paths are temporary for this turn. Refer to files by their names when communicating with other chats.\n${manifest.join('\n')}`;
-    return { ...own, prompt, images, denied: slot.denied };
+    const prompt = project
+      ? `\n\nThe user attached these files to the project's goal. Use them as source material. The paths are temporary for this turn. Refer to files by their names when communicating with other chats.\n${manifest.join('\n')}`
+      : '';
+    // Beside the uploads, whose folders are named by their ids: never one of theirs.
+    const earlierPath = o.earlier === undefined ? undefined : join(own.cwd, 'earlier-messages.txt');
+    if (earlierPath) writeFileSync(earlierPath, o.earlier!, { flag: 'wx', mode: 0o600 });
+    return { ...own, prompt, images, denied: slot.denied, ...(earlierPath ? { earlierPath } : {}) };
   } catch (err) {
     own.remove();
     throw err;
