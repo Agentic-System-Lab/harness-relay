@@ -120,6 +120,41 @@ test('a task done waits for my review, its message held, and goes on once I appr
   await expect(page.locator('.msg-system').last()).toHaveText('You approved this task’s result, and the project goes on.');
 });
 
+test('a planned task that waits for another says so on the map and in the list, and Start now starts it at once', async ({
+  page,
+  relay,
+}) => {
+  test.setTimeout(TURN_MS * 3);
+  await chooseToCreate(page, 'New project');
+  const form = newProjectPage(page);
+  await form.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Minesweeper');
+  await form.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Build a minesweeper web game');
+  await form.getByRole('radio', { name: /starts them/ }).check();
+  await form.getByRole('button', { name: en.taskGroup.create }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Minesweeper' })).toBeVisible();
+  // The rules, done, wait for my review (the default); the page, planned to depend on them, waits too.
+  await expect(page.locator('.project-pending-decision')).toContainText('Write the rules', { timeout: TURN_MS * 2 });
+  await expect(page.locator('.task-map-node').filter({ hasText: 'Build the page' }).locator('.task-map-held')).toContainText(
+    en.taskGroup.heldShort,
+  );
+  await showTaskList(page);
+  const row = page.locator('.task-thread').filter({ has: page.locator('.task-thread-title', { hasText: 'Build the page' }) });
+  await expect(row).toContainText(en.taskGroup.heldReview(['Write the rules']));
+  const build = (await relay.api<Conversation[]>('/api/conversations')).find((c) => c.title === 'Build the page')!;
+  expect((await relay.api<Conversation>(`/api/conversations/${build.id}`)).messages).toEqual([]);
+  // Start now: the plan's first message goes, before the review, and the task waits no longer.
+  await row.getByRole('button', { name: en.taskGroup.decideIn(en.taskGroup.startNow, 'Build the page') }).click();
+  await expect(row).not.toContainText(en.taskGroup.heldReview(['Write the rules']));
+  await expect(page.locator('.task-map-held')).toHaveCount(0);
+  await page.goto(`${relay.base}/#/c/${build.id}`);
+  await expect(page.locator('.msg-user').first()).toContainText('Build the game page from the rules');
+  await finishedReply(page, 'Claude');
+  // The rules still wait for my review.
+  const rules = (await relay.api<Conversation[]>('/api/conversations')).find((c) => c.title === 'Write the rules')!;
+  await page.goto(`${relay.base}/#/c/${rules.id}`);
+  await expect(page.locator('.msg-system').last()).toContainText('This task is done and waits for your review.');
+});
+
 test('Project settings, a drawer as a chat’s team settings, change the name, goal, permission, start and review together, saying what each change does', async ({
   page,
   relay,
