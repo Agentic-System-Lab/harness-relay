@@ -10,6 +10,7 @@ export type Route =
   | { page: 'home' }
   | { page: 'new'; group?: string }
   | { page: 'schedule' }
+  | { page: 'newProject' }
   | { page: 'chat'; id: string; messageId?: string }
   | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem };
@@ -24,8 +25,10 @@ const isProjectSection = (s: string): s is ProjectSection => s !== 'overview' &&
 
 /** Where to continue after visiting Settings from a creation form. */
 export interface SettingsReturn {
-  page: 'new' | 'schedule';
+  page: 'new' | 'schedule' | 'newProject';
   createdId?: string;
+  /** What was made is a project, opened at its page (New project without skills); else a chat. */
+  createdProject?: boolean;
   /** The project New chat was started in (its board's New task). */
   group?: string;
 }
@@ -157,6 +160,7 @@ export function routeFromHash(hash: string): Route {
     }
   }
   if (h === 'schedule') return { page: 'schedule' };
+  if (h === 'new-project') return { page: 'newProject' };
   if (h === 'settings') return { page: 'settings' };
   if (h.startsWith('settings/')) {
     const [name = '', item, ...more] = h.slice('settings/'.length).split('/');
@@ -180,6 +184,7 @@ export function hashFor(r: Route): string {
   }
   if (r.page === 'new') return r.group ? `#/new/${encodeURIComponent(r.group)}` : '#/new';
   if (r.page === 'schedule') return '#/schedule';
+  if (r.page === 'newProject') return '#/new-project';
   return '#/';
 }
 

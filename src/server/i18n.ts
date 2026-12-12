@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type { CliInstallBlock, OAuthUse, Permission, FileNameProblem, JobStatus, RunErrorKind } from '../shared/types';
+import type { CliInstallBlock, OAuthUse, Permission, FileNameProblem, HandBackReason, JobStatus, RunErrorKind } from '../shared/types';
 import {
   FIXED_COMMAND_NEWS,
   INTERACTIVE_LIMITS,
@@ -702,7 +702,8 @@ const zhTW = {
     confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
-    handback: (_agent?: string) => '團隊到了上限，交還給你',
+    handback: (_agent?: string, reason?: HandBackReason): string =>
+      reason === 'task-review' ? '任務完成了，等你審核' : '團隊到了上限，交還給你',
     adjustments: (_agent?: string) => '首席成員建議調整任務',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
@@ -1058,6 +1059,18 @@ const zhTW = {
   taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
   taskWakeLimit: (n: number) =>
     `其他任務已連續自動觸發這個任務 ${n} 次，為避免無限循環先暫停交還給你。新傳來的專案訊息會先保留，可按「立即處理待讀訊息」或傳訊息讓團隊繼續。`,
+  // A project's task review (`TaskReview` `manual`, `Orchestrator.taskRunEnded()`)
+  taskReview: {
+    note: (held: number, waiting: number) => {
+      const next = [held ? `它給其他任務的 ${held} 則訊息才會送出` : '', waiting ? `依賴它的 ${waiting} 個任務才會開始` : '']
+        .filter(Boolean)
+        .join('，');
+      return `這個任務完成了，等你審核。看過結果沒問題就按「確認，往下進行」${next ? `：${next}` : '，專案才往下進行'}。要修改的話，直接在這裡說。`;
+    },
+    approved: '你確認了這個任務的結果，專案往下進行。',
+    gone: '這個任務沒有在等你審核。',
+    started: '這個任務已經開始了。',
+  },
   checksAutoFixLimit: (n: number) => `團隊檢查自動修正 ${n} 次後仍未通過，交還給你。可在檢查卡片上請成員修正或略過，或傳一則訊息給團隊。`,
   checksPreviewNoApp: '這次沒有任何一輪做出或修改應用程式。',
   checksScheduleFailed: '團隊檢查未通過',
@@ -2507,7 +2520,8 @@ const en: ServerMessages = {
     answer: (agent?: string) => (agent ? `${agent} asked you something` : 'A member asked you something'),
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
-    handback: (_agent?: string) => 'The team reached a limit and handed the chat back to you',
+    handback: (_agent?: string, reason?: HandBackReason) =>
+      reason === 'task-review' ? 'A task is done and waits for your review' : 'The team reached a limit and handed the chat back to you',
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
@@ -2875,6 +2889,20 @@ const en: ServerMessages = {
   taskWakeMessage: (name) => `The project "${name}" has new messages for this chat: read them first, then carry on.`,
   taskWakeLimit: (n) =>
     `Other tasks triggered this task ${n} times in a row; paused to avoid a loop. Messages wait — press "Process pending messages now" or reply.`,
+  taskReview: {
+    note: (held, waiting) => {
+      const next = [
+        held ? (held === 1 ? 'its message to the other tasks goes out' : `its ${held} messages to the other tasks go out`) : '',
+        waiting ? (waiting === 1 ? 'the task that depends on it starts' : `the ${waiting} tasks that depend on it start`) : '',
+      ]
+        .filter(Boolean)
+        .join(' and ');
+      return `This task is done and waits for your review. If the result looks right, press "Approve and continue"${next ? `: only then ${next}` : ', and the project goes on'}. To change something, say so here.`;
+    },
+    approved: 'You approved this task’s result, and the project goes on.',
+    gone: 'This task isn’t waiting for your review.',
+    started: 'This task has already started.',
+  },
   checksAutoFixLimit: (n) =>
     `The team checks still fail after ${n} automatic fixes; back to you. Ask a member to fix them or skip them on the checks card, or send the team a message.`,
   checksPreviewNoApp: 'No turn of this run made or changed an app.',

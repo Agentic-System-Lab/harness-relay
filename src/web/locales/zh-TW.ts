@@ -193,6 +193,8 @@ export const zhTW = {
       error: '出錯了',
       unread: '新回覆',
     } as Record<ConvStatus, string>,
+    /** `handback` for a project's task that waits for the user's review (`task-review`). */
+    reviewStatus: '等你審核',
     confirmDelete: (title: string) => `刪除對話「${title}」？`,
     confirmDeleteBranched: (title: string, n: number) => `刪除對話「${title}」？從它分支出去的 ${n} 個對話會保留。`,
     deleteFailed: (message: string) => `無法刪除對話：${message}`,
@@ -797,6 +799,8 @@ export const zhTW = {
     make: '轉成專案',
     create: '建立專案',
     nameLabel: '專案名稱',
+    returnToDraft: '返回新專案草稿',
+    openCreated: '開啟已建立的專案',
     makeTitle: (name: string) => `把「${name}」轉成專案`,
     makeIntro:
       '專案把一個複雜任務拆成數個子任務（對話）一起做。每個對話是專案的一條線，有自己的團隊和脈絡，共用同一個目標和看板，還能互相傳訊息。',
@@ -806,7 +810,7 @@ export const zhTW = {
       '每則訊息、每張卡片你都看得到，也能自己改。',
     ],
     makeRisk:
-      '成員可能把自己對話裡的內容（你貼上的資料、讀過的檔案或郵件）寫進專案訊息或卡片，群組裡其他對話的成員都讀得到。有不該讓其他對話知道的內容（私人資料、其他客戶的資訊、直接貼在對話裡的密碼），就不要放進這個專案。',
+      '成員可能把自己對話裡的內容（你貼上的資料、讀過的檔案或郵件）寫進專案訊息或卡片，專案裡其他每個對話的成員都讀得到。有不該讓其他對話知道的內容（私人資料、其他客戶的資訊、直接貼在對話裡的密碼），就不要放進這個專案。',
     goalLabel: '專案目標',
     goalTooLong: (max: number) => `專案目標含所選 App 在內，最多 ${max} 個字。`,
     goalHelp:
@@ -846,6 +850,47 @@ export const zhTW = {
       legend: string;
       skills: string;
     },
+    /** How the project's tasks go on once one finishes (`TaskReview`): the user reviews each one first, or not. */
+    review: {
+      legend: '任務人工審核',
+      manual: {
+        label: '每個任務完成先通知我審核，確認後才往下進行',
+        hint: '任務完成時通知你。你看過結果、按「確認，往下進行」後，它給其他任務的訊息才送出，依賴它的任務才開始；要修改就直接在那個任務裡說。',
+      },
+      auto: {
+        label: '每個任務完成就自動往下進行',
+        hint: '不等你審核：它的訊息立即送出，依賴它的任務在它完成後自動開始。你隨時可以介入任何一個任務。',
+      },
+    } as Record<'manual' | 'auto', { label: string; hint: string }> & { legend: string },
+    /** Project settings: the project's name, goal, default file permission, how it starts and its task review, in a drawer. */
+    settings: {
+      open: '專案設定',
+      intro: (name: string) =>
+        `「${name}」的名稱、目標、檔案權限、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
+      nameHelp: '改名不會打斷進行中的任務：各任務的成員從下一回合起看到新名稱。',
+      goalHelp:
+        '儲存新目標後，首席成員會檢視一次目前的任務分工，提出調整建議等你決定；進行中的任務不會被打斷，成員從下一回合起看到新目標。',
+      goalHelpNoTasks: '還沒有任務：首席成員之後規劃任務時照新目標。',
+      permissionHelp: '只套用到之後開始的任務；已經開始的任務維持各自的權限。',
+      startHelp: '改了怎麼開始並儲存後，首席成員會依目前的目標規劃任務；已有任務時，改為提出調整建議等你決定。',
+      reviewToAuto: '改成自動往下進行後，正在等你審核的任務都會當作已確認，專案立刻往下進行。',
+      reviewToManual: '改成先通知你審核後，從下一個完成的任務起才等你審核；已經完成的任務不受影響。',
+      reviewHelp: '只影響之後完成的任務；改成自動往下進行時，正在等你審核的任務都會當作已確認。',
+      /** The page's line of what the project's settings are, beside its dates. */
+      permissionTerm: '檔案權限',
+      reviewTerm: '任務人工審核',
+      reviewValue: { manual: '完成後先等你審核', auto: '完成就自動往下進行' } as Record<'manual' | 'auto', string>,
+      saveFailed: (reason: string) => `沒能儲存：${reason}`,
+    },
+    /** A task the user reviews when it finishes (`task-review`), and one that waits for the tasks it depends on. */
+    approve: '確認，往下進行',
+    heldMessage: '等你審核後送出',
+    held: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}完成後開始`,
+    heldReview: (titles: string[]) => `等你審核${titles.map((x) => `「${x}」`).join('、')}後開始`,
+    startNow: '現在開始',
+    /** The same, short, on the task's box in the map. */
+    heldShort: '等待開始',
+    heldShortTitle: '等它依賴的任務完成後才開始',
     plan: {
       title: '首席成員的規劃',
       planning: '首席成員正在規劃這個專案需要哪些任務…',
@@ -925,9 +970,6 @@ export const zhTW = {
     moveAcross: '移到另一個專案',
     goal: '目標',
     noGoal: '還沒寫目標。說明想達成的成果、產出或排程，成員會照著它規劃與分工。',
-    projectActions: '專案選單',
-    goalChangeReview: '儲存新目標後，首席成員會重新檢視目前的任務分工。',
-    editGoal: '編輯專案目標',
     progress: (done: number, total: number) => `${done} / ${total} 完成`,
     sectionNav: '專案頁區段',
     overview: '總覽',
@@ -993,11 +1035,14 @@ export const zhTW = {
     waitingLater: (n: number) => `已完成 · ${n} 則新訊息留到它下一回合`,
     readNow: '立即處理待讀訊息',
     taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務', handback: '前往接手' },
+    /** The link to a task that waits for the user's review (`task-review`), in place of Pick it up. */
+    reviewTask: '前往審核',
     handBackReason: {
       'task-wakes': '交還給你：其他任務已連續自動觸發多次，為避免無限循環先暫停。',
       relay: '交還給你：接力已達交棒上限，先暫停等你確認。',
       'job-wakes': '交還給你：背景工作連續自動觸發多次，先暫停等你確認。',
       checks: '交還給你：團隊檢查自動修正多次仍未通過，等你決定修正或略過。',
+      'task-review': '完成了，等你審核：看過結果沒問題，就確認往下進行。',
     } as Record<HandBackReason, string>,
     /** The link in For me to handle, for a screen reader: the action and the task it opens. */
     decideIn: (action: string, task: string) => `${action}：${task}`,
@@ -3000,7 +3045,8 @@ export const zhTW = {
       confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
       answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
       blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
-      handback: (_agent?: string) => '團隊到了上限，交還給你',
+      handback: (_agent?: string, reason?: HandBackReason): string =>
+        reason === 'task-review' ? '任務完成了，等你審核' : '團隊到了上限，交還給你',
       adjustments: (_agent?: string) => '首席成員建議調整任務',
     },
     testTitle: 'Harness Relay',

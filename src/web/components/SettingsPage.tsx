@@ -165,20 +165,29 @@ export function SettingsPage({
   const [langFailed, setLangFailed] = useState<Lang | null>(null);
   const [backendsTick, setBackendsTick] = useState(0);
   const returnText = settingsReturn?.page === 'new' ? t.newChat : t.newSchedule;
+  // New project's page has a draft to return to, or the project (or its first chat) it made meanwhile.
+  const returnLabel = settingsReturn?.createdId
+    ? settingsReturn.createdProject
+      ? t.taskGroup.openCreated
+      : settingsReturn.page === 'newProject'
+        ? t.newChat.openCreated
+        : returnText.openCreated
+    : settingsReturn?.page === 'newProject'
+      ? t.taskGroup.returnToDraft
+      : returnText.returnToDraft;
   // Above the categories, whichever one shows: back to the draft that came here (8.5).
   const draftLink = settingsReturn && (
     <a
       className="settings-return-draft"
       href={hashFor(
         settingsReturn.createdId
-          ? { page: 'chat', id: settingsReturn.createdId }
+          ? { page: settingsReturn.createdProject ? 'task' : 'chat', id: settingsReturn.createdId }
           : settingsReturn.page === 'new'
             ? { page: 'new', ...(settingsReturn.group ? { group: settingsReturn.group } : {}) }
             : { page: settingsReturn.page },
       )}
     >
-      <span aria-hidden="true">{settingsReturn.createdId ? '→' : '‹'}</span>{' '}
-      <span aria-live="polite">{settingsReturn.createdId ? returnText.openCreated : returnText.returnToDraft}</span>
+      <span aria-hidden="true">{settingsReturn.createdId ? '→' : '‹'}</span> <span aria-live="polite">{returnLabel}</span>
     </a>
   );
   const theme = useThemeChoice();

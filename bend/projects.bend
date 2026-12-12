@@ -484,6 +484,85 @@ def depends_accepted(in_project: Bool, closes_loop: Bool, within_limit: Bool) ->
 def depends_survives(dependent_left: Bool, prerequisite_left: Bool, project_kept: Bool) -> Bool:
   Bool.and(Bool.not(dependent_left), Bool.and(Bool.not(prerequisite_left), project_kept))
 
+# A project's task review (`TaskReview`, `conversation_groups.task_review`): the user reviews each task once it is
+# done for now (`ReviewManual`), or the project goes on by itself (`ReviewAuto`, as a project made before the choice).
+type TaskReviewMode is Data:
+  ReviewManual{}
+  ReviewAuto{}
+
+# Mirrors `holdsTaskMessage()` in src/server/taskGroups.ts: in a project the user reviews, a task's message to another
+# task or to every task is held until the user approves its sender's work; never one to the user, which is theirs.
+def holds_task_message(mode: TaskReviewMode, to_user: Bool) -> Bool:
+  match mode:
+    case ReviewManual{}:
+      Bool.not(to_user)
+    case ReviewAuto{}:
+      False{}
+
+# A held message is read by no task and wakes none (`held IS NULL` in `Store.taskMessagesFor()`, `taskWaiting()`,
+# `pendingTaskWake()`) until `Store.releaseTaskMessages()` sends it out.
+def task_message_readable(held: Bool) -> Bool:
+  Bool.not(held)
+
+# Who sends what a task held on (`Store.releaseTaskMessages()`) and starts what waited for it: the user only, approving
+# its work (`POST /api/conversations/:id/task-review`) or switching the project to going on by itself. A member's
+# reply never does: `applyTaskOps()` has no approval, and no Relay-made message approves anything.
+def may_approve_task(actor: Actor) -> Bool:
+  match actor:
+    case ActorUser{}:
+      True{}
+    case ActorAgent{}:
+      False{}
+
+# What a project task's run ending does (`runEndStep()`, `Orchestrator.taskRunEnded()`): nothing unless it is settled
+# and not handed back already; else a hand-back for the user's review where they review the tasks, or the tasks
+# that wait for it may start. Decided again when a hand-back of Relay's is settled with no run after it (the team
+# checks skipped, `settleHandBack()`): a task is never finished without the user's review where they review them.
+type RunEndStep is Data:
+  StepNone{}
+  StepReview{}
+  StepRelease{}
+
+def run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool) -> RunEndStep:
+  match mode:
+    case ReviewManual{}:
+      match settled:
+        case False{}:
+          StepNone{}
+        case True{}:
+          match handed_back:
+            case True{}:
+              StepNone{}
+            case False{}:
+              StepReview{}
+    case ReviewAuto{}:
+      match settled:
+        case False{}:
+          StepNone{}
+        case True{}:
+          match handed_back:
+            case True{}:
+              StepNone{}
+            case False{}:
+              StepRelease{}
+
+def releases_dependents(step: RunEndStep) -> Bool:
+  match step:
+    case StepRelease{}:
+      True{}
+    case _:
+      False{}
+
+# Mirrors `taskDone()`: a task counts as finished for the tasks that depend on it once settled and not handed back
+# (in a project the user reviews, until they approve it).
+def task_finished(settled: Bool, handed_back: Bool) -> Bool:
+  Bool.and(settled, Bool.not(handed_back))
+
+# Mirrors `openingGoes()`: a lead-planned chat's first message goes out once no task it depends on is unfinished, or
+# when the user starts it now.
+def opening_starts(waits_for_depends: Bool, by_user: Bool) -> Bool:
+  Bool.or(by_user, Bool.not(waits_for_depends))
+
 # Walks whose result protects something (src/server/treeScan.ts: a project's secret files, `secretScan()`;
 # the team's protected paths as names, `scanGuard()`; the `.env` files `knownSecrets()` reads).
 # What a walk knows of a folder, as `Walk.mayRead()`, `Walk.begin()` and `Walk.failed()` decide it.

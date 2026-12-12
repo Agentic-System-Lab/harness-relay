@@ -277,8 +277,9 @@
           </p>
           <ul>
             <li>
-              <b>Make one</b>: choose <b>New project</b> in the <b>▾</b> beside <b>New chat</b>. The dialog says what
-              changes. Write the <b>Project name</b> and the <b>Goal of the project</b> (describe the outcome, deliverables,
+              <b>Make one</b>: choose <b>New project</b> in the <b>▾</b> beside <b>New chat</b>. It opens as a page, as New chat
+              does, with <b>Change the lead member →</b> after its description; what you write stays while you look at
+              another page. Write the <b>Project name</b> and the <b>Goal of the project</b> (describe the outcome, deliverables,
               audience, or recurring schedule you want so members can plan and split the work; it needs both). Place
               reference files in the project folder or attach files and folders directly in the dialog so members can read
               them when planning tasks. You can also choose apps or dictate your goal, check the <b>Project folder</b> and
@@ -296,6 +297,15 @@
               title, what it handles, its first message and what it depends on, and click <b>Save</b> (renamed, the tasks that depend
               on it follow, and so can the messages that name it, never inside another task’s title); or write what should change and click <b>Plan again</b>. When it
               looks right, click <b>Start</b>.
+            </li>
+            <li>
+              <b>Task review</b>: below <b>How it starts</b>, choose how the project goes on once a task is done. With
+              <b>Notify me to review each task when it’s done; go on once I approve</b> (the default), you’re notified when a
+              task is done, and it waits in <b>For me to handle</b>: its messages to the other tasks wait, and the tasks that
+              depend on it don’t start. Look at the result, then click <b>Approve and continue</b> (under its note in the chat,
+              or in <b>For me to handle</b>), or say what to change in that task. With <b>Go on automatically when each task is
+              done</b>, its messages go out at once and the tasks that depend on it start once it’s done. Either way, a planned
+              task that depends on others waits until they’re done; <b>Start now</b> on its row starts it anyway.
             </li>
             <li>
               <b>Start with skills</b>: type <code>/</code> at the start of the goal to pick skills. The project then starts with one
@@ -445,7 +455,7 @@
 
         <section id="review" aria-labelledby="review-title">
           <h2 id="review-title">Review the division of work</h2>
-          <p>When a member updates a card or sends a project message, the lead member can review the work. You can also describe a change or a blocker under <b>Tasks → Review tasks</b> and ask for a review. To change the goal itself, choose <b>⋯ → Edit project goal</b> in the project header. If the project already has tasks, saving a new goal requests a fresh review. Whenever the lead member proposes changes, they also appear in <b>For me to handle</b> and in notifications (clicking a notification opens the project with its suggestions expanded). Each suggestion explains why it would help. Select the suggestions you want to use, then apply them. For example, you can add a task to verify a new payment method and leave a completed card as it is.</p>
+          <p>When a member updates a card or sends a project message, the lead member can review the work. You can also describe a change or a blocker under <b>Tasks → Review tasks</b> and ask for a review. To change the goal itself, use <b>Project settings</b> at the top right of the project’s page. If the project already has tasks, saving a new goal requests a fresh review. Whenever the lead member proposes changes, they also appear in <b>For me to handle</b> and in notifications (clicking a notification opens the project with its suggestions expanded). Each suggestion explains why it would help. Select the suggestions you want to use, then apply them. For example, you can add a task to verify a new payment method and leave a completed card as it is.</p>
           <figure class="doc-figure">
             <img src="../../assets/media/docs/conversations-project-review-request-en.webp" width="956" height="201" loading="lazy" alt="Expanded review under Tasks, with the optional context field and the request button beside it on desktop." />
             <figcaption>On desktop, request a review beside the context field. On phones and tablets, the button sits below it on the right.</figcaption>
@@ -469,6 +479,16 @@
               and the lead member never moves a chat into or out of a project. A branch of a chat in a project joins the
               project (the branch dialog says so first); a new topic and the new chats an automation opens do not: they go
               to <b>Chats</b>.
+            </li>
+            <li>
+              The project’s page shows its file permission and task review beside its dates.
+              <b>Project settings</b>, at the top right beside <b>Files</b>, opens a panel from the side, as a chat’s
+              team settings do, and changes its name, goal,
+              default file permission, how it starts and its task review together. A line under each says what the change does
+              to the tasks to come: a new name or file permission reaches tasks from their next turn or new tasks only; a new
+              goal on a project with tasks asks the lead member for one review of the division of work, without interrupting
+              tasks at work; a new way to start has the lead member plan (or, with tasks, suggest changes); switching to going on
+              automatically approves every task waiting for your review at once.
             </li>
             <li>
               <b>Make it a plain group</b>, in the project's <b>⋯</b>, stops the sharing and deletes the board’s cards, goal attachments and

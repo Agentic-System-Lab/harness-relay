@@ -878,6 +878,23 @@ const MIGRATIONS: string[] = [
   CREATE INDEX notifications_by_group ON notifications(group_id);`,
   // 69: default file permission level for a project's new tasks (`TaskGroupInfo.permission`: 'read-only' | 'edit' | 'auto' | 'full').
   `ALTER TABLE conversation_groups ADD COLUMN task_permission TEXT;`,
+  // 70: how a project's tasks go on once one finishes (`TaskGroupInfo.review`: 'manual' | 'auto', NULL: 'auto', a project
+  // made before the choice) and how it was set to start (`TaskGroupInfo.start`); a task's message to the other tasks held
+  // until the user approves its sender (`task_messages.held`); and the first message of a lead-planned chat that waits
+  // for the tasks it depends on (`task_openings`), deleted with the chat or the project, or once it is sent.
+  `ALTER TABLE conversation_groups ADD COLUMN task_review TEXT;
+  ALTER TABLE conversation_groups ADD COLUMN task_start TEXT;
+  ALTER TABLE task_messages ADD COLUMN held INTEGER;
+  CREATE INDEX task_messages_held ON task_messages(group_id, from_conversation_id) WHERE held = 1;
+  CREATE TABLE task_openings (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    message         TEXT NOT NULL,
+    suggested       INTEGER NOT NULL DEFAULT 0,
+    lang            TEXT,
+    created_at      INTEGER NOT NULL
+  );
+  CREATE INDEX task_openings_group ON task_openings(group_id);`,
 ];
 
 /**
