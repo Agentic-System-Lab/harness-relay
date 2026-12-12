@@ -38,7 +38,10 @@ function reopen(): Database {
 }
 
 /** Restore the project tables from schema 54 before replaying migrations against older databases. */
-/** Undoes schema 70 (a project's task review, held messages and first messages), the newest. */
+/**
+ * Undoes schema 70 (a project's task review, held messages and first messages). Schema 71's Context workspace tables
+ * need no undo: replayed, its migration creates only what is missing.
+ */
 const UNDO_SCHEMA_70 =
   'DROP TABLE task_openings; DROP INDEX task_messages_held; ALTER TABLE task_messages DROP COLUMN held; ALTER TABLE conversation_groups DROP COLUMN task_review; ALTER TABLE conversation_groups DROP COLUMN task_start;';
 
