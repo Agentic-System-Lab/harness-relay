@@ -1,6 +1,6 @@
 {
   "provider": "pi",
-  "version": "1.5.1",
+  "version": "1.10.0",
   "shapes": {
     "probe": {
       "kinds": {
@@ -46,7 +46,6 @@
           "data.models[].input[]:string",
           "data.models[].maxTokens:number",
           "data.models[].name:string",
-          "data.models[].name=GPT-4",
           "data.models[].name=GPT-4.1",
           "data.models[].name=GPT-4o",
           "data.models[].name=GPT-5",
@@ -54,12 +53,8 @@
           "data.models[].name=GPT-5.2",
           "data.models[].name=GPT-5.4",
           "data.models[].name=GPT-5.5",
-          "data.models[].name=o1",
-          "data.models[].name=o1-pro",
           "data.models[].name=o3",
-          "data.models[].name=o3-mini",
           "data.models[].name=o3-pro",
-          "data.models[].name=o4-mini",
           "data.models[].promptCache.long:number",
           "data.models[].promptCache.short:number",
           "data.models[].provider:string",
@@ -88,6 +83,7 @@
         ]
       },
       "flags": [
+        "--agent-dir",
         "--api-key",
         "--append-system-prompt",
         "--approve",

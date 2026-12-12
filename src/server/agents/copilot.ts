@@ -550,8 +550,9 @@ export const COPILOT_NO_TOOL_NOTICE = `Info: Unknown tool name in the tool allow
 
 /**
  * A toolless run's reply without Copilot's own lines before it: the tools the allowlist left out
- * ("Info: Disabled tools: …") and `COPILOT_NO_TOOL_NOTICE`, one after the other with nothing between
- * them and the reply (copilot 1.0.112), however their chunks were cut. Text that is not that is the model's.
+ * ("Info: Disabled tools: …", which `copilot --acp` leaves out of the reply from 1.0.123) and
+ * `COPILOT_NO_TOOL_NOTICE`, one after the other with nothing between them and the reply (copilot
+ * 1.0.112; 1.0.125 sends the notice alone), however their chunks were cut. Text that is not that is the model's.
  */
 export function copilotToollessReply(text: string): string {
   let t = text.replace(/^\s+/, '');

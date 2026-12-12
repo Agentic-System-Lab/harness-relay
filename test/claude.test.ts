@@ -66,12 +66,14 @@ import {
   claudeHookCall,
   claudeHookOutput,
   claudeHooksConfig,
+  claudeOtherAccountSession,
   setClaudeStopGrace,
 } from '../src/server/agents/claude';
 import type { TurnHooks } from '../src/server/hooks';
 import { AgentRunError, TURN_TIMEOUT_MS, clip, clipPath, summarizeInput, type AgentEvent } from '../src/server/agents/types';
 import type { NativeItemsOff, NativePart } from '../src/shared/types';
 import { withLang } from '../src/server/i18n';
+import { classifyRunError } from '../src/server/turnRecovery';
 
 // The glob matcher Claude Code uses for claudeMdExcludes (here through Vitest's own dependencies).
 const picomatch = createRequire(import.meta.url)('picomatch') as (
@@ -1957,6 +1959,37 @@ describe("the answer's shape, a budget and a stop", () => {
       const own = run({}, { limits: { usd: 2 }, ...endpoint });
       await own.result;
       expect(own.lines()[0]!.args).not.toContain('--max-budget-usd');
+    });
+
+    it("takes Claude Code's refusal to go on in another account's session for a session to start again, not a sign-in", async () => {
+      // As `claude -p` says it from 2.1.341 (rolling out): it names --allow-account-switch, which 2.1.332 does not have.
+      const words =
+        'This session belongs to another account. To continue on the current sign-in, add --allow-account-switch (same session), or sign in again.';
+      expect(claudeOtherAccountSession(words)).toBe(true);
+      const fails = async (env: Record<string, string>) => (await run(env).result.catch((e: unknown) => e)) as AgentRunError;
+      // In its result, or as it stops before giving one: tried once more in a fresh session (kind `other`).
+      for (const err of [
+        await fails({
+          FAKE_CLAUDE_RESULT: JSON.stringify({ subtype: 'error_during_execution', is_error: true, result: null, errors: [words] }),
+        }),
+        await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_TEXT: words }),
+      ]) {
+        expect(err).toBeInstanceOf(AgentRunError);
+        expect(err.kind).toBe('other');
+        expect(classifyRunError(err.message, err.kind)).toBe('other');
+      }
+      // A sign-in that failed stays one, as before.
+      const signedOut = await fails({
+        FAKE_CLAUDE_RESULT: JSON.stringify({
+          subtype: 'error_during_execution',
+          is_error: true,
+          result: null,
+          errors: ['Invalid API key · Please run /login'],
+        }),
+      });
+      expect(signedOut.kind).toBeUndefined();
+      expect(classifyRunError(signedOut.message, signedOut.kind)).toBe('auth');
+      expect(claudeOtherAccountSession('Not logged in · Please run /login, or sign in again')).toBe(false);
     });
 
     it('asks Claude Code to interrupt a stopped turn, keeping the usage its result gives', async () => {

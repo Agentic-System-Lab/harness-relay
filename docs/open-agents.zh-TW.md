@@ -356,7 +356,7 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 
 ## Pi
 
-轉接器：`src/server/agents/pi.ts`，以及它的 gate 擴充功能 `src/server/agents/piGate.js`。以 Pi 1.5.1（npm `@earendil-works/pi-coding-agent`，Node ≥ 22.19）驗證過。
+轉接器：`src/server/agents/pi.ts`，以及它的 gate 擴充功能 `src/server/agents/piGate.js`。以 Pi 1.10.0（npm `@earendil-works/pi-coding-agent`，Node ≥ 22.19）驗證過。
 
 **指令與協定。** 每一輪一個程序：`pi --mode rpc --model <provider>/<model> --no-extensions --no-skills --no-prompt-templates --no-themes --no-approve`，每次執行都加上 `-e <gate>`：完全存取以外它會詢問每次呼叫（這一輪有團隊的 hook 時，完全存取也會：gate 這時先跑「執行前」的 hook，有「執行後」的 hook 時，`HARNESS_RELAY_PI_AFTER=1`，也用第二個對話框 `harness-relay:tool_result` 把每次呼叫的結果交給 Harness Relay，回答會加到結果裡），有工具庫的伺服器時加 `-e builtin:mcp`（否則 `--no-mcp`），角色說明用 `--append-system-prompt <檔案>`，接續用 `--session <檔案>`，唯讀時加 `--tools …`，有推理強度時加 `--thinking <level>`，不載入指示檔時加 `--no-context-files`。完全存取且沒有 hook 時，gate 只為了它的計畫工具而載入（`HARNESS_RELAY_PI_UNGATED=1`：它不加 `tool_call` 處理器，所以少了這個變數的 gate 仍會詢問）。Pi 的 RPC 是 JSONL：指令走 stdin，回應與事件走 stdout，每行一個 JSON 物件，**只以 LF 分隔**（`PiLines` 直接切原始位元組；一般的逐行讀取器也可能在 U+2028/U+2029 或單獨的 CR 處斷行）。一輪是 `get_state`（session 與模型）→ `get_commands`（gate 已載入）→ `get_available_thinking_levels` / `set_thinking_level` → `prompt` → 事件 → **`agent_settled`**，這一輪的結束（`agent_end` 不是：之後還可能重試或處理排隊的訊息）；接著關閉 stdin，Pi 自行結束。開啟「直接送進進行中的回合」時（[架構 → 發言排程](architecture.zh-TW.md#發言排程模式)），使用者在 `agent_settled` 之前送出的訊息，用 Pi 的 `steer` 指令送進去，排在目前的工具呼叫之後、下一次呼叫模型之前；執行結束後 Pi 才排進去的算拒絕，因為它的佇列只在記憶體中。一輪的結果看最後一個 assistant 的 `message_end`：`stopReason` 為 `error` 時這一輪失敗，並把 `errorMessage` 說成使用者能處理的話（金鑰被拒、模型來源沒有這個模型、連不上端點，包括沙箱的 proxy 這樣回報時：顯示 `HTTP 502`，而不是 undici 的原文）；不是我們停止的 `aborted` 也算失敗。
 

@@ -1088,6 +1088,18 @@ export function claudeFeatureEnv(on: readonly NativeOnPart[] = [], turnMs: numbe
 }
 
 /**
+ * Whether Claude Code stopped because the session it was asked to resume was made by another account or API key
+ * (`-p` from 2.1.341, as it rolls out): its words tell to add `--allow-account-switch`, which no earlier version
+ * has, and may say to sign in again. Not a sign-in that failed, but a session this sign-in does not continue: the
+ * turn is tried once more in a fresh session with the whole chat (kind `other`, `freshSessionRetry()`). Harness
+ * Relay passes neither that flag, which 2.1.332 refuses, nor `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`, which would
+ * carry on the other account's session.
+ */
+export function claudeOtherAccountSession(text: string): boolean {
+  return /--allow-account-switch\b/.test(text);
+}
+
+/**
  * Whether a run that ran out of time failed: not once the turn had answered (it was waiting for its
  * background work, or its own wait was longer than the time left), whose answer stands, what was still
  * at work showing as cut off (`parser.finish()`).
@@ -2460,7 +2472,8 @@ async function runClaudeTurn(
     const why = tail(res.stderr || res.stdout);
     // `failIfUnavailable`: Claude Code stops at start when its sandbox cannot run here.
     if (sandboxed && why && /sandbox/i.test(why)) throw new AgentRunError(t().claudeSandbox(why));
-    throw new AgentRunError(why || t().exitedWithoutReply('claude', res.code));
+    const otherAccount = claudeOtherAccountSession(why) ? 'other' : undefined;
+    throw new AgentRunError(why || t().exitedWithoutReply('claude', res.code), false, undefined, otherAccount);
   }
   const usage = claudeTurnUsage(r, before);
   // A shape it could not answer in after its retries: the turn's text is read instead.
@@ -2469,7 +2482,8 @@ async function runClaudeTurn(
     if (r.subtype === 'error_max_budget_usd' && run.maxBudgetUsd)
       throw new AgentRunError(t().claudeBudgetReached(run.maxBudgetUsd), false, usage);
     const detail = typeof r.result === 'string' && r.result ? r.result : (r.errors ?? []).join('\n') || r.subtype;
-    throw new AgentRunError(String(detail || t().claudeError), false, usage);
+    const otherAccount = claudeOtherAccountSession(`${detail}\n${res.stderr ?? ''}`) ? 'other' : undefined;
+    throw new AgentRunError(String(detail || t().claudeError), false, usage, otherAccount);
   }
   return {
     sessionId: parser.sessionId ?? newSessionId ?? o.sessionId,

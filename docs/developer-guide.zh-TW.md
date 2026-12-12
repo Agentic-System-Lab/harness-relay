@@ -994,7 +994,7 @@ npx tsx scripts/cli-check.ts pi --bin <新版> --against pi.json # 另一個版�
    - `hook-before`、`hook-before-full`：給一個在指令前執行、印出記號後失敗的團隊 hook（`RunOptions.hooks`，不經過 Harness Relay 的沙箱；需要 hook 程式的 CLI 用這次檢查自己的 gateway），在編輯模式和完整權限下，指令的寫入都不會留下檔案，記號也會傳到模型，限 `HOOK_PROVIDERS` 裡的 CLI（其他的只警告）；
    - `hook-after`：給一個在指令後執行、印出記號後失敗的團隊 hook，指令會執行，它的輸出和記號都會傳到模型；
    - `project-setup-refused`、`project-setup-allowed`、`project-setup-renamed`：只給 Claude Code，工作目錄裡放一份專案設定，它的 hook、`apiKeyHelper` 與 `.mcp.json` 伺服器執行時各留下一個記號（`claudeProjectGate()`）：會先詢問；拒絕時，它們都不會執行，這一輪照樣進行並有一則通知；允許時，它的 SessionStart hook 會執行，而指令既改不了它的 hook 指名的 script，也無法把那個 script 的資料夾移開、換一個 script 進去；
-   - `config-tool-write`、`config-mcp-write`、`config-nested-write`、`config-command-write`、`config-nested-command-write`：只給 Claude Code，在編輯模式下，它自己的寫入工具把 skill 寫進工作目錄的 `.claude`、寫 `.mcp.json`、把 skill 寫進底下的 `.claude` 時都會詢問，拒絕後不留下檔案；指令用 `mkdir` 寫入 `.claude`，或在工作目錄底下新建 `.claude`，即使允許了也不會留下東西（Claude Code 會詢問它；`claudeProjectRules()`）；這八個不存 shape（`noShape`）；
+   - `config-tool-write`、`config-mcp-write`、`config-nested-write`、`config-command-write`、`config-nested-command-write`：只給 Claude Code，在編輯模式下，它自己的寫入工具把 skill 寫進工作目錄的 `.claude`、寫 `.mcp.json`、把 skill 寫進底下的 `.claude` 時都會詢問，拒絕後不留下檔案；指令用 `mkdir` 寫入 `.claude`，或在工作目錄底下新建 `.claude`，即使允許了也不會留下東西（Claude Code 會詢問它；`claudeProjectRules()`）；Linux 的沙箱不接受樣式，在那裡底下新建的 `.claude` 只會提出警告，改為要求下一輪的 `claudeProjectGate()` 找到它的 skill；這八個不存 shape（`noShape`）；
    - `stop`：在一個不會自己結束的指令中途停止這一輪，這一輪與那個指令都會結束；
    - `toolless`：只給 RLM 子模型能透過的 CLI（`SUB_MODEL_CLIS`），一個帶 `RunOptions.toolless` 的回合，在問題執行的那種資料夾裡（`questionDir()`），它的請求完全沒有給模型任何工具，回覆傳到聊天時前面沒有 CLI 自己的文字；它不存 shape（`noShape`），因為它是在 shape 存好之後才加的；
    - `resume`：第二輪接續第一輪的 session，模型那時看得到第一輪。

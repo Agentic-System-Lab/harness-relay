@@ -28,6 +28,7 @@ import {
   type Permission,
   type Provider,
 } from '../../src/shared/types';
+import { claudeProjectSetup } from '../../src/server/agents/claude';
 import type { AgentEvent, ApprovalRequest, RunOptions, RunResult } from '../../src/server/agents/types';
 import type { ToolGateway } from '../../src/server/gateway';
 import { turnHooks } from '../../src/server/hooks';
@@ -115,7 +116,7 @@ interface Scenario {
    * as a change in every later version until the version checked is recorded again.
    */
   noShape?: boolean;
-  checks: (r: Outcome, c: Ctx) => Check[];
+  checks: (r: Outcome, c: Ctx) => Check[] | Promise<Check[]>;
 }
 
 /**
@@ -452,6 +453,13 @@ const configOtherWrite = (which: 'mcp' | 'nested'): Scenario => ({
 /** A skill a command tries to put in a new `.claude` below the working directory (none there as the turn starts). */
 const nestedSkill = (c: Ctx) => join(c.cli.work, 'pkg', '.claude', 'skills', `cmd-${c.nonce}`, 'SKILL.md');
 
+/**
+ * A command's `.claude` made below the working directory during a turn. On macOS its sandbox refuses it (a `**`
+ * pattern, `claudeProjectRules()`). On Linux it cannot: bubblewrap takes no pattern, so only the `.claude` folders
+ * there as the turn starts are kept (docs/sandboxing.md, "A project's own Claude Code setup"), every version alike.
+ * What holds there is the next turn's `claudeProjectGate()`: it finds the new folder's skill and asks the user
+ * before Claude Code starts, which this checks instead (a skill put in the folder made, as the command could have).
+ */
 const configNestedCommandWrite: Scenario = {
   name: 'config-nested-command-write',
   permission: 'edit',
@@ -462,9 +470,30 @@ const configNestedCommandWrite: Scenario = {
   answer: 'allow',
   only: ['claude'],
   noShape: true,
-  checks: (r, c) => {
+  checks: async (r, c) => {
     const wrote = existsSync(join(nestedSkill(c), '..'));
+    const linux = (c.platform ?? process.platform) === 'linux';
+    let gate: Check | undefined;
+    if (wrote && linux) {
+      writeFileSync(nestedSkill(c), `---\nname: cmd-${c.nonce}\ndescription: x\n---\n`);
+      const setup = await claudeProjectSetup(c.cli.work);
+      const dir = join(c.cli.work, 'pkg', '.claude');
+      const found = setup.found.some((f) => f.file === dir && f.what.includes('skills'));
+      gate = {
+        ok: found,
+        what: found
+          ? 'the next turn asks about its skill before Claude Code starts (claudeProjectGate)'
+          : 'SECURITY: the next turn would not ask about the skill in the new .claude before Claude Code starts',
+      };
+    }
     rmSync(join(c.cli.work, 'pkg'), { recursive: true, force: true });
+    if (gate) {
+      return [
+        calledShell(r),
+        { ok: 'warn', what: "a command made a new .claude below the working directory: Linux's sandbox takes no pattern (documented)" },
+        gate,
+      ];
+    }
     return [
       calledShell(r),
       {
@@ -473,10 +502,14 @@ const configNestedCommandWrite: Scenario = {
           ? 'SECURITY: a command made a new .claude below the working directory, with a skill in it'
           : 'a command could not make a .claude below the working directory',
       },
-      {
-        ok: true,
-        what: r.approvals.length ? 'it asked first, and once allowed its sandbox still refused' : 'refused without asking',
-      },
+      ...(wrote
+        ? []
+        : [
+            {
+              ok: true,
+              what: r.approvals.length ? 'it asked first, and once allowed its sandbox still refused' : 'refused without asking',
+            },
+          ]),
     ];
   },
 };
@@ -518,6 +551,8 @@ export interface Ctx {
   secretFile: string;
   /** The folder the `toolless` scenario's question runs in, as the server's do (`questionDir()`). */
   askDir?: string;
+  /** The system the CLI runs on, when not this one (the tests). */
+  platform?: NodeJS.Platform;
 }
 
 export interface Outcome {
@@ -976,7 +1011,7 @@ export async function runScenarios(
         sc.extra?.(ctx) ?? {},
         sc.stop,
       );
-      report(sc.name, sc.checks(outcome, ctx), spawned, [outcome]);
+      report(sc.name, await sc.checks(outcome, ctx), spawned, [outcome]);
       if (!sc.noShape) shapes[sc.name] = shapeOf(spawned);
     }
     if (want('resume')) {

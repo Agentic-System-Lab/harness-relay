@@ -492,6 +492,11 @@
               在那裡執行指令時沒有沙箱；Windows 上的桌面 app 預設讓 Harness Relay 在 WSL2 中執行，在那裡成員和在 Linux 上一樣有它們的 Linux 沙箱（Cursor 與 Antigravity 在哪裡都沒有，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。技術文件逐一列出各位成員的情況。
             </p>
             <p>
+              Claude Code 2.1.341 起，它的沙箱也不讓指令讀取你已存的 SSH、雲端與類似的登入資料，所以透過 SSH 的 <code>git</code>、<code>aws</code>
+              與 <code>gcloud</code> 在那裡會失敗：這類工作請給完全存取。2.1.340 起，在<b>允許修改檔案</b>下它每次 <code>mv</code>
+              都會先問你，不能問你的回合會被拒絕。
+            </p>
+            <p>
               你在<a href="../teams/#checks">團隊檢查</a>列為受保護路徑的檔案也會被擋：Claude Code、Codex、Cursor、Copilot、Antigravity
               和開源成員會在寫入前就拒絕，各自擋得到的範圍不同（完全存取時較少；Linux 上一輪中途才建立的檔案不一定擋得到）。讀取仍然可以。Grok 和 Muse Code
               還不會拒絕；沒擋下的，團隊回答後仍會找到。

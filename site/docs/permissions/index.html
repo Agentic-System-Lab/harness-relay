@@ -556,6 +556,12 @@
               default, where the members have their Linux sandboxes, as on Linux (Cursor and Antigravity have none anywhere, OpenCode needs full access there, and Grok's was not tried there yet). The technical docs list it member by member.
             </p>
             <p>
+              From Claude Code 2.1.341, its sandbox also keeps commands from your saved SSH, cloud and similar logins, so
+              <code>git</code> over SSH, <code>aws</code> and <code>gcloud</code> fail there: give such work full access. From
+              2.1.340, with <b>Allow file changes</b> it asks you before each <code>mv</code>, which a turn that cannot ask you
+              is refused.
+            </p>
+            <p>
               The files you list as protected paths in <a href="../teams/#checks">team checks</a> are fenced off too: Claude
               Code, Codex, Cursor, Copilot, Antigravity and the open-source members refuse to write them before it happens, each
               as far as it can (fewer of them with full access, and on Linux not always a file made during the turn). Reading

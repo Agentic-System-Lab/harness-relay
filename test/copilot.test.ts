@@ -91,7 +91,8 @@ import { writeFakeCopilot } from './fake-copilot';
  * models (`real-*`), scrubbed (the working directory is /work/app, the protected folder /work/secret,
  * another folder /work/outside), replayed through a stand-in (test/fake-copilot.ts). Its listings
  * (`mcp list --json`…) are recorded too (test/fixtures/copilot/cli/), and so is the policy copilot
- * 1.0.112 printed on Linux for a read-only run's settings (`policy-read-only.txt`).
+ * 1.0.112 printed on Linux for a read-only run's settings (`policy-read-only.txt`), and 1.0.125 on macOS
+ * (`policy-read-only-1.0.125.txt`).
  */
 const FIX = fileURLToPath(new URL('./fixtures/copilot/', import.meta.url));
 const CLI = join(FIX, 'cli');
@@ -1253,6 +1254,32 @@ describe("Copilot's sandbox policy, checked before each turn below full access",
     expect(copilotPolicyProblem(printed, { ...given, addDirs: ['/work/other'] })).toBe('/work/other is not among its read-only paths');
     // Edit mode wants the other ones read-write, as before: the read-only policy does not do.
     expect(copilotPolicyProblem(printed, { ...given, permission: 'edit' })).toBe('/work/outside is not among its read-write paths');
+  });
+
+  it('reads the policy as copilot 1.0.125 prints it: the paths in force, never the configured ones by system alone', () => {
+    // What copilot 1.0.125 printed on macOS for the CLI check's read-only run, its paths scrubbed: an "Execution OS"
+    // line, the configured paths per system ("Configured filesystem", indented further), then "Effective configured
+    // paths" where 1.0.112 had "User-configured paths", with four settings files of its own among the denied ones.
+    const printed = readFileSync(join(FIX, 'policy-read-only-1.0.125.txt'), 'utf8');
+    const given = { ...readOnly, protectedPaths: ['/relay/data/relay.db', '/relay/data/secrets.key', '/relay/data/tmp'] };
+    expect(copilotPolicyProblem(printed, given)).toBeUndefined();
+    expect(copilotPolicyPaths(printed).denied).toContain('/work/app/.claude/settings.json');
+    // A protected path configured but not among the paths in force: refused.
+    const onlyConfigured = printed.replace('\n    /relay/data/secrets.key\n', '\n');
+    expect(onlyConfigured).toContain('\n      /relay/data/secrets.key\n');
+    expect(copilotPolicyProblem(onlyConfigured, given)).toBe('/relay/data/secrets.key is not among its denied paths');
+    // The working directory read-write too, as an edit run's policy lists it: refused in a read-only run.
+    const writable = printed.replace(
+      '\u001b[1mSystem:',
+      '\u001b[1mWorking directory:\u001b[22m\n  Read-write paths (1):\n    /work/app\n\n\u001b[1mSystem:',
+    );
+    expect(copilotPolicyProblem(writable, given)).toBe('/work/app is among its read-write paths');
+    // Another working directory edit mode wants read-write, which this read-only policy does not have.
+    expect(copilotPolicyProblem(printed, { ...given, permission: 'edit', addDirs: ['/work/outside'] })).toBe(
+      '/work/outside is not among its read-write paths',
+    );
+    // Its dev tools' section, read by name, is still there.
+    expect(copilotPolicyPaths(printed, 'Dev tools')['read-only']).toContain('/usr/local/bin');
   });
 
   it('names a working directory its sandbox keeps writable by itself (a temporary folder) in a read-only run', () => {

@@ -1,6 +1,6 @@
 {
   "provider": "claude",
-  "version": "2.1.332",
+  "version": "2.1.346",
   "shapes": {
     "probe": {
       "kinds": {
@@ -49,6 +49,7 @@
           "response.response.eventCatalog[].name=ElicitationResult",
           "response.response.eventCatalog[].name=FileChanged",
           "response.response.eventCatalog[].name=InstructionsLoaded",
+          "response.response.eventCatalog[].name=Interrupt",
           "response.response.eventCatalog[].name=MessageDisplay",
           "response.response.eventCatalog[].name=Notification",
           "response.response.eventCatalog[].name=PermissionDenied",
@@ -91,6 +92,7 @@
         "from-cli control_response:get_settings": [
           "response.request_id:string",
           "response.response.applied.advisor:null",
+          "response.response.applied.apiProvider:string",
           "response.response.applied.effort:string",
           "response.response.applied.launchEnvLeftOwnFilesInPlace:boolean",
           "response.response.applied.model:string",
@@ -143,6 +145,9 @@
           "response.response.commands[].argumentHint:string",
           "response.response.commands[].builtin:boolean",
           "response.response.commands[].description:string",
+          "response.response.commands[].descriptionEnding:string",
+          "response.response.commands[].hostLineRunsOwn:boolean",
+          "response.response.commands[].menuDescription:string",
           "response.response.commands[].name=__remote-workflow",
           "response.response.commands[].name=agents",
           "response.response.commands[].name=auto-mode-setup",
@@ -218,6 +223,9 @@
           "response.response.sandbox_enabled:boolean",
           "response.response.session_state:string",
           "response.response.user_output_styles_dir:string",
+          "response.response.work_in_flight.background_tasks:number",
+          "response.response.work_in_flight.busy:boolean",
+          "response.response.work_in_flight.session_crons:number",
           "response.subtype=success",
           "type=control_response"
         ],
@@ -282,7 +290,8 @@
           "usage.server_tool_use.web_search_requests:number",
           "usage.service_tier:string",
           "usage.speed:string",
-          "uuid:string"
+          "uuid:string",
+          "written_at:string"
         ],
         "from-cli system:init": [
           "additional_directories:[]",
@@ -306,6 +315,7 @@
           "plugins[].name=cc-plugin-plugin-authoring",
           "plugins[].name=cc-plugin-privacy",
           "plugins[].name=cc-plugin-telemetry",
+          "plugins[].name=cc-plugin-verbs",
           "plugins[].path:string",
           "plugins[].source:string",
           "product_feedback_disabled:boolean",
@@ -321,7 +331,16 @@
           "ultrathink_available:boolean",
           "ultrathink_typed_raises:boolean",
           "uuid:string",
-          "view_mode:string"
+          "view_mode:string",
+          "written_at:string"
+        ],
+        "from-cli system:ui_invalidate": [
+          "event:string",
+          "session_id:string",
+          "subtype=ui_invalidate",
+          "type=system",
+          "uuid:string",
+          "written_at:string"
         ],
         "to-cli control_request:get_hooks_listing": [
           "request.subtype=get_hooks_listing",
@@ -359,6 +378,7 @@
         "--agent",
         "--agents",
         "--all",
+        "--allow-account-switch",
         "--allow-dangerously-skip-permissions",
         "--allowed-tools",
         "--allowedtools",
@@ -507,6 +527,7 @@
           "mods[].name=cc-plugin-plugin-authoring@builtin",
           "mods[].name=cc-plugin-privacy@builtin",
           "mods[].name=cc-plugin-telemetry@builtin",
+          "mods[].name=cc-plugin-verbs@builtin",
           "nativeItems:{}",
           "nativeOff:[]",
           "plugins:[]",
