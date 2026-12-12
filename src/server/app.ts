@@ -2972,7 +2972,12 @@ export function createApp({
       throw new HttpError(409, t().hookGoalReached);
     hookCalls.set(id, now);
     // Recorded before it is sent (`durable_signals`): a run it starts that fails is sent again (`signal_retry`).
-    const { signal } = store.durable.recordSignal({ conversationId: id, kind: 'webhook', payload: { event } });
+    const { signal } = store.durable.recordSignal({
+      conversationId: id,
+      kind: 'webhook',
+      payload: { event },
+      maxAttempts: orchestrator.eventSignalAttempts(),
+    });
     const settle = (sent: ScheduledSend) =>
       withLang(conv.schedule!.lang, () => orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'settle' }));
     let sent: ScheduledSend;

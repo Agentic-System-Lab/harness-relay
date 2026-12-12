@@ -4,13 +4,17 @@
  * context. Past `ServerLimits.freshHistoryMaxChars`, the older messages go as one summary (`<carry_over_snapshot>`),
  * made here from the messages themselves (no model is asked), and the newest as they are. The summary keeps the
  * user's opening request and latest word (the message the turn answers whole, when it is among them), the tracked
- * goal and its notes, the files changed, each reply's first line, and the questions and steps still open. As Temporal's
+ * goal and its notes, the files changed, the files the user attached (each with the path to read it from), each reply's
+ * first line, and the questions and steps still open. Which attachments the turn gets (its images, its read of the
+ * attachments folder) is decided apart from how its history is cut down: those of the messages it sends as they are and
+ * of the message it answers, and the folder whenever it names one. As Temporal's
  * Continue-As-New carries a workflow's state into a new run and leaves its history behind, the session carries the
  * summary on: the older messages themselves stay in the chat for the user, not in the session. Every piece of it is
  * data from the chat: escaped as the chat is.
  */
 import { DURABLE_LIMITS, shouldContinueAsNew } from '../shared/durable';
-import type { ChatMessage, Conversation } from '../shared/types';
+import { attachmentLabel, type ChatMessage, type Conversation } from '../shared/types';
+import { attachmentPath, type AttachmentPart } from './attachments';
 import { dataBody, dataLine } from './gateway';
 
 /** The blocks of a turn's prompt the summary's text can neither end nor open. */
@@ -26,6 +30,17 @@ interface CarryOverSnapshot {
   decisions: string[];
   openItems: string[];
   changedFiles: string[];
+  /** What the user attached in them, each with the path to read it from; how many more past the first ones. */
+  attached: string[];
+  moreAttached: number;
+}
+
+/** The most attachments the summary names one by one. */
+const MAX_ATTACHED = 40;
+
+/** The files and folders the user attached to a message (only a user's message carries any). */
+function attachmentsOf(m: ChatMessage): AttachmentPart[] {
+  return m.author.kind === 'user' ? m.parts.filter((p): p is AttachmentPart => p.type === 'attachment') : [];
 }
 
 function textOf(m: ChatMessage): string {
@@ -89,6 +104,9 @@ function buildCarryOverSnapshot(
   const files = new Set<string>();
   const decisions: string[] = [];
   const openItems: string[] = [];
+  const attachedAll = messages.flatMap((m) =>
+    attachmentsOf(m).map((a) => `${attachmentLabel(a)} (${a.mimeType}), attached by ${sentBy(m)}: ${attachmentPath(conv.id, a)}`),
+  );
   for (const m of messages) {
     for (const c of m.changes ?? []) for (const f of c.files) if (files.size < 40) files.add(f.path);
     if (m.author.kind !== 'agent' || m.status !== 'done' || m.passed) continue;
@@ -107,6 +125,8 @@ function buildCarryOverSnapshot(
     decisions: decisions.slice(-10),
     openItems: openItems.slice(-8),
     changedFiles: [...files],
+    attached: attachedAll.slice(-MAX_ATTACHED),
+    moreAttached: Math.max(0, attachedAll.length - MAX_ATTACHED),
   };
 }
 
@@ -118,6 +138,10 @@ function renderCarryOverSnapshot(snap: CarryOverSnapshot): string {
     ...snap.summary.map(item),
   ];
   if (snap.changedFiles.length) lines.push('Files changed in them:', ...snap.changedFiles.map(item));
+  if (snap.attached.length) {
+    lines.push('Files attached in them (read them from these paths with your file tools):', ...snap.attached.map(item));
+    if (snap.moreAttached) lines.push(`- and ${snap.moreAttached} attached earlier, in the same folder`);
+  }
   if (snap.decisions.length) lines.push("Replies' first lines:", ...snap.decisions.map(item));
   if (snap.openItems.length) lines.push('Still open:', ...snap.openItems.map(item));
   return `<carry_over_snapshot messages="${snap.messageCount}">\n${lines.join('\n')}\n</carry_over_snapshot>`;
@@ -130,6 +154,13 @@ interface FreshHistory {
   snapshot?: string;
   /** How many the block stands for. */
   omitted: number;
+  /**
+   * The attachments the turn gets as files (images shown to it, the attachments folder readable): those of the
+   * messages sent as they are and of the message the turn answers, wherever it is.
+   */
+  files: AttachmentPart[];
+  /** Whether the summary names attachments: the turn may read the attachments folder then too. */
+  namesAttachments: boolean;
 }
 
 /**
@@ -150,7 +181,8 @@ export function compactFreshHistory(
 ): FreshHistory {
   const sizes = delta.map(opts.renderLength);
   const total = sizes.reduce((a, b) => a + b, 0);
-  if (!shouldContinueAsNew(opts.fresh, total, opts.maxChars)) return { kept: [...delta], omitted: 0 };
+  const whole = (): FreshHistory => ({ kept: [...delta], omitted: 0, files: delta.flatMap(attachmentsOf), namesAttachments: false });
+  if (!shouldContinueAsNew(opts.fresh, total, opts.maxChars)) return whole();
   const budget = Math.floor(opts.maxChars * TAIL_SHARE);
   let cut = delta.length;
   let used = 0;
@@ -164,9 +196,16 @@ export function compactFreshHistory(
   // The newest few go as they are when they fit in the whole limit, even past the share kept for them.
   const keep = Math.min(DURABLE_LIMITS.continueAsNewKeepRecent, delta.length);
   while (delta.length - cut < keep && cut > 0 && used + sizes[cut - 1]! <= opts.maxChars) used += sizes[--cut]!;
-  if (cut === 0) return { kept: [...delta], omitted: 0 };
+  if (cut === 0) return whole();
   const kept = delta.slice(cut);
   const earlier = delta.slice(0, cut);
   const snap = buildCarryOverSnapshot(conv, earlier, opts.answering === undefined ? {} : { answering: opts.answering });
-  return { kept, snapshot: renderCarryOverSnapshot(snap), omitted: cut };
+  const answered = opts.answering === undefined ? undefined : earlier.find((m) => m.id === opts.answering);
+  return {
+    kept,
+    snapshot: renderCarryOverSnapshot(snap),
+    omitted: cut,
+    files: [...(answered ? attachmentsOf(answered) : []), ...kept.flatMap(attachmentsOf)],
+    namesAttachments: snap.attached.length > 0,
+  };
 }

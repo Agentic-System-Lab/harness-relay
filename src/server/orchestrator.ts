@@ -249,6 +249,7 @@ import {
 import {
   DURABLE_LIMITS,
   makeUpStep,
+  eventSignalAttempts,
   pauseReminderSends,
   recoveryStep as durableRecoveryStep,
   holdReleaseStarts,
@@ -733,8 +734,17 @@ interface StartOptions {
   signalId?: string;
   /** What started it, when the options alone do not say (`DurableRunOrigin`). */
   origin?: DurableRunOrigin;
-  /** A member's turn taken again once its plan's usage limit reset (`makeUpTurn()`, `Run.madeUp`). */
-  madeUp?: boolean;
+  /**
+   * A member's turn taken again once its plan's usage limit reset (`makeUpTurn()`, `Run.madeUp`), with the message its
+   * failed reply answered (`question`, none when it answered none): the run posts nothing of its own, so it answers that
+   * one, never the chat's newest message guessed in its place.
+   */
+  madeUp?: { question: string | undefined };
+  /**
+   * The timers whose handler starts this run (`handleDurableTimer()`): claimed until its record exists, which fires them
+   * (`createRun()`), so Harness Relay stopping before then leaves them to fire again.
+   */
+  claims?: readonly string[];
   /**
    * The automation whose run this carries on, where no message of it starts this one (`Run.unattended`): a turn put
    * off in an automation's run is taken again as that run would have taken it.
@@ -749,11 +759,17 @@ function limitRetryKey(convId: string, agentId: string): string {
 
 /**
  * Whether two turns put off until a usage limit resets are taken again in one run (`makeUpTurn()`): to be taken the same
- * way (its approvals, its automation), so the run that takes them is as each one's own would have been, whichever runs
- * put them off (one taken apart from the other would wait for it, and might give up).
+ * way (its approvals, its automation) for the same message (what their failed replies answered, `questionOf`), so the
+ * run that takes them is as each one's own would have been, whichever runs put them off (one taken apart from the
+ * other waits for it, and may give up).
  */
-function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord): boolean {
-  const way = (t: DurableTimerRecord) => [t.payload.refuseApprovals === true, t.payload.unattended ?? null];
+/** The phases a run cut off in that do not carry on by themselves after a restart, which the chat says (`recoverRun()`). */
+function cutOffNotes(phase: DurableRunRecord['phase']): boolean {
+  return phase === 'planning' || phase === 'checks' || phase === 'lead_review';
+}
+
+function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord, questionOf: (t: DurableTimerRecord) => string | undefined): boolean {
+  const way = (t: DurableTimerRecord) => [t.payload.refuseApprovals === true, t.payload.unattended ?? null, questionOf(t) ?? null];
   return JSON.stringify(way(a)) === JSON.stringify(way(b));
 }
 
@@ -781,7 +797,8 @@ function resumeReadable(r: RunResume): boolean {
     r.rest.every((x) => typeof x?.agentId === 'string') &&
     Number.isFinite(r.round) &&
     Number.isFinite(r.rounds) &&
-    Number.isFinite(r.at)
+    Number.isFinite(r.at) &&
+    (r.question === undefined || typeof r.question === 'string')
   );
 }
 
@@ -1504,6 +1521,8 @@ export class Orchestrator {
    * applied, settings being changed. Nothing else may start on them meanwhile.
    */
   private reserved = new Map<string, Promise<void>>();
+  /** Runs started without waiting for them (`startInBackground()`), until each is set up or fails. */
+  private starting = new Map<string, Promise<void>>();
   /**
    * Conversations whose run is being set up, by what holds each meanwhile (a message sent then waits in the queue):
    * a start (`start()`), or the hold of a run a restart carries on (`holdForCarryOn()`), from the moment that is decided
@@ -2718,7 +2737,7 @@ export class Orchestrator {
     if (duplicate) return;
     if (replying || conv.pause || checksHold(conv.messages) || back || !this.mayStart(conv)) {
       if ((conv.queue?.length ?? 0) >= MAX_QUEUE) {
-        this.store.durable.failSignal(signal.id, { reason: 'queue full' });
+        this.store.durable.failSignal(signal.id, { reason: 'queue full', retryFirstMs: this.eventRetryFirstMs() });
         return woke('none');
       }
       this.enqueue(conv, text, undefined, { job: { event, wake } });
@@ -2739,7 +2758,7 @@ export class Orchestrator {
       signalId: signal.id,
     }).catch((err) => {
       woke('none');
-      this.store.durable.failSignal(signal.id, { reason: 'not started' });
+      this.store.durable.failSignal(signal.id, { reason: 'not started', retryFirstMs: this.eventRetryFirstMs() });
       if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
       this.emitStatus(conv.id);
     });
@@ -2760,10 +2779,12 @@ export class Orchestrator {
   }
 
   /** The `queue_retry` timer fired: the job's wake goes now, or is looked at again later, or given up. */
-  private jobWakeDue(conv: Conversation, tries: number): void {
-    if (!conv.queue?.some((m) => m.eventSource === 'job')) return;
-    if (this.mayStart(conv)) this.startQueued(conv);
-    else if (tries < DURABLE_LIMITS.queueRetries) this.retryJobWake(conv.id, tries + 1);
+  /** A job's wake held in the queue looked at again (`retryJobWake()`); whether a run starts, taking over `claims`. */
+  private jobWakeDue(conv: Conversation, tries: number, claims?: readonly string[]): boolean {
+    if (!conv.queue?.some((m) => m.eventSource === 'job')) return false;
+    if (this.mayStart(conv)) return this.startQueued(conv, claims);
+    if (tries < DURABLE_LIMITS.queueRetries) this.retryJobWake(conv.id, tries + 1);
+    return false;
   }
 
   private clearJobWake(convId: string): void {
@@ -5489,7 +5510,7 @@ export class Orchestrator {
    * team answers. Returns whether it starts; a run that fails to start says why in the chat, and its
    * messages keep waiting.
    */
-  startQueued(conv: Conversation): boolean {
+  startQueued(conv: Conversation, claims?: readonly string[]): boolean {
     if (!conv.queue?.length || !this.mayStart(conv)) return false;
     if (latestDesignSinceReply(conv.messages)?.status === 'failed') return false;
     // An agent asked the user something: what was written before the question waits for the answer.
@@ -5504,7 +5525,13 @@ export class Orchestrator {
     // Only the schedule's message waits: nobody may be watching this run either.
     // So does a job's end that a run nobody watched started (an automation's).
     const unattended = eligible.every((m) => (m.scheduled ? conv.schedule?.approvals !== 'ask' : Boolean(m.job?.unattended)));
-    this.startInBackground(conv, { queue: true, scheduledQueueOnly, keepTeam: true, refuseApprovals: unattended });
+    this.startInBackground(conv, {
+      queue: true,
+      scheduledQueueOnly,
+      keepTeam: true,
+      refuseApprovals: unattended,
+      ...(claims ? { claims } : {}),
+    });
     return true;
   }
 
@@ -5533,11 +5560,35 @@ export class Orchestrator {
   }
 
   /** Start a run nobody waits for; one that fails to start says why in the chat. */
-  private startInBackground(conv: Conversation, opts: StartOptions): void {
-    this.start(conv, '', opts).catch((err) => {
-      if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
-      this.emitStatus(conv.id);
-    });
+  /**
+   * Starts a run without waiting for it, saying so in the chat when it cannot start; what it was to take over (a run
+   * that handed over to it, `DurableCheckpoint.outcome`) ends as it ended then, unless Harness Relay is stopping (the
+   * next start takes the step again). Its start is kept (`starting`) until it is set up or fails, for a timer's handler
+   * to wait for before its claim is let go (`handleDurableTimer()`).
+   */
+  private startInBackground(conv: Conversation, opts: StartOptions, text = ''): void {
+    const going = this.start(conv, text, opts)
+      .catch((err: unknown) => {
+        // Harness Relay stopping: what it was to start is taken again at the next start (a claimed timer, a run that
+        // handed over), so the chat says nothing of a failure.
+        if (this.closing) return;
+        if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
+        if (!this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
+        this.emitStatus(conv.id);
+      })
+      .finally(() => {
+        if (this.starting.get(conv.id) === going) this.starting.delete(conv.id);
+      });
+    this.starting.set(conv.id, going);
+  }
+
+  /** The conversation's run that handed over ends as it ended, nothing having taken over (`endHandOver()`). */
+  private endHandOverOf(convId: string): void {
+    try {
+      this.store.durable.endHandOver(convId);
+    } catch (err) {
+      console.error("[orchestrator] could not save a run's record at its end:", err);
+    }
   }
 
   /**
@@ -6592,11 +6643,20 @@ export class Orchestrator {
           origin: origin!,
           phase: planning ? 'planning' : opts.reviewOnly ? 'lead_review' : 'turns',
           checkpoint: { ...(signalId ? { signalId } : {}), lang: currentLang() },
+          // The run takes the signal that started it with its record: its end settles it (`endRunRecord()`).
+          ...(signalId ? { signalId } : {}),
+          ...(opts.claims ? { claims: opts.claims } : {}),
         }).id;
       run = {
         followUp: opts.followUp?.text.slice(0, 600) ?? ((resume && pausedFollowUp) || restarted?.followUp ? '' : undefined),
         ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) || restarted?.direct ? { direct: true as const } : {}),
-        usageQuestionId: opts.usageQuestionId ?? (resumed || opts.autoFix ? previousQuestion : posted[0]?.id) ?? previousQuestion,
+        usageQuestionId:
+          opts.usageQuestionId ??
+          // A run that posts no message of its own says what it answers (a turn taken again, a run a restart carries
+          // on): never the newest one guessed.
+          (opts.madeUp
+            ? opts.madeUp.question
+            : (restarted?.question ?? (resumed || opts.autoFix ? previousQuestion : posted[0]?.id) ?? previousQuestion)),
         abort: new AbortController(),
         active: new Set(),
         turns: new Set(),
@@ -6642,18 +6702,19 @@ export class Orchestrator {
         ...(origin === 'usage_reset' ? { madeUp: true } : {}),
         done: Promise.resolve(),
       };
+      // What the run's record holds is written before the run is registered: one that cannot be written leaves no run
+      // (the record ends below, its signal given back), never one registered that nothing ends.
+      // A tracking schedule's message goes out now (or one that waited in the queue): its time is in flight.
+      this.markInFlight(tracking, runId);
+      if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
       this.runs.set(convId, run);
       // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
       if (claim.stopped) run.abort.abort();
-      // The run takes the signal that started it: its end settles it (`endRunRecord()`).
-      if (signalId) this.store.durable.deliverSignal(signalId, runId);
-      if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
-      // A tracking schedule's message goes out now (or one that waited in the queue): its time is in flight.
-      this.markInFlight(tracking, runId);
     } catch (err) {
-      // No run after all: its record ends (a carried-on one too), unless the server is stopping (the next start decides).
+      // No run after all: its record ends (a carried-on one too), the signal it took given back to whoever sent it,
+      // unless the server is stopping (the next start decides).
       if (runId && !this.runs.has(convId) && !this.closing) {
-        this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
+        this.store.durable.abortStart(runId, opts.restart ? undefined : opts.signalId);
       }
       if (lockRoots && !this.runs.has(convId)) this.unlockDirs(lockRoots, convId);
       this.designing.delete(convId);
@@ -6720,7 +6781,11 @@ export class Orchestrator {
               ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
               ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
             });
-          if (!next) this.emitStatus(conv.id);
+          if (!next) {
+            // Nothing took over from it: its record ends as it ended.
+            if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
+            this.emitStatus(conv.id);
+          }
           this.trace(conv);
         }
       });
@@ -6741,7 +6806,8 @@ export class Orchestrator {
       ? this.startConfirmed(conv, next.answerNext.refuseApprovals)
       : next.autoFixNext
         ? this.startAutoFix(conv, next.autoFixNext)
-        : this.startQueued(conv) || this.wakeThread(conv.id);
+        : // What the user sent meanwhile first, then a turn put off until a usage limit reset whose reset came.
+          this.startQueued(conv) || this.takeMadeUpTurn(conv) || this.wakeThread(conv.id);
     if (!started) this.taskRunEnded(conv);
     return started;
   }
@@ -6759,15 +6825,18 @@ export class Orchestrator {
     if (this.deleting.has(conv.id)) return;
     const durable = this.store.durable;
     const id = run.durableRunId;
+    const replies = conv.messages.slice(run.from).filter((m) => m.author.kind === 'agent');
+    const failed = Boolean(threw) || (replies.length > 0 && replies.every((m) => m.status === 'error'));
     if (this.closing) {
+      // Its work over (a design to answer, checks to fix), it hands that over as it would have: the next start takes it.
+      const over = Boolean(run.answerNext || run.autoFixNext);
       durable.patchCheckpoint(id, {
         answerNext: run.answerNext ? { refuseApprovals: Boolean(run.refuseApprovals) } : null,
         autoFixNext: run.autoFixNext ?? null,
+        ...(over ? { outcome: failed ? 'failed' : 'completed' } : {}),
       });
       return;
     }
-    const replies = conv.messages.slice(run.from).filter((m) => m.author.kind === 'agent');
-    const failed = Boolean(threw) || (replies.length > 0 && replies.every((m) => m.status === 'error'));
     const stopped = run.abort.signal.aborted;
     const turnPutOff = this.turnsPutOffBy(conv.id, id);
     if (run.signalId && signalFailsWithRun({ failed, stopped, waitingUser: Boolean(conv.pause), turnPutOff })) {
@@ -6775,7 +6844,16 @@ export class Orchestrator {
     }
     if (conv.pause) durable.transition(id, 'waiting_user', { patch: { resume: null } });
     else if (stopped) durable.transition(id, 'aborted', { detail: { reason: 'stopped' } });
-    else durable.transition(id, failed ? 'failed' : 'completed');
+    // Over, and handing what comes next to the run its end starts (`afterRunEnd()`: an answer, a fix, the queue, a
+    // turn taken again): its record ends with that run's (`createRun()`), or as soon as nothing starts after all
+    // (`endHandOver()`); Harness Relay stopping in between leaves the step for the next start (`recoverRun()`).
+    else
+      durable.patchCheckpoint(id, {
+        resume: null,
+        outcome: failed ? 'failed' : 'completed',
+        ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
+        ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
+      });
   }
 
   /**
@@ -6787,15 +6865,29 @@ export class Orchestrator {
     // On this clock, as the scheduler's look for timers that are due goes (`durableTimersTick()`).
     const now = this.clock();
     const { held } = by;
+    const retryFirstMs = this.eventRetryFirstMs();
     const { disposition, timer } = this.store.durable.failSignal(
       signalId,
-      by.runId ? { runId: by.runId, ts: now } : { reason: held ? 'held' : 'not started', ts: now },
+      by.runId ? { runId: by.runId, ts: now, retryFirstMs } : { reason: held ? 'held' : 'not started', ts: now, retryFirstMs },
     );
     const conv = sig && this.store.get(sig.conversationId);
     if (!conv || sig.kind === 'job_ended' || this.deleting.has(conv.id)) return;
     const minutes = timer && Math.max(1, Math.round((timer.wakeAt - now) / 60_000));
     if (disposition === 'retry' && minutes) this.systemNote(conv, held ? t().signalHeldNote(minutes) : t().signalRetryNote(minutes));
     else if (disposition === 'dead_letter') this.systemNote(conv, t().signalGaveUpNote(sig.maxAttempts));
+  }
+
+  /** The wait before an automation's event is sent again the first time, as the runtime limits have it now. */
+  private eventRetryFirstMs(): number {
+    return this.settings.limits().eventRetryMinutes * 60_000;
+  }
+
+  /**
+   * The tries an automation's event or webhook call gets, the first included (`ServerLimits.eventRetries`), kept with
+   * its signal as it arrives (`DurableRunStore.recordSignal()`).
+   */
+  eventSignalAttempts(): number {
+    return eventSignalAttempts(this.settings.limits().eventRetries);
   }
 
   /**
@@ -8930,14 +9022,11 @@ export class Orchestrator {
       this.emitStatus(conv.id);
       return false;
     }
-    void this.start(conv, t().taskWakeMessage(group.name), {
-      keepTeam: true,
-      request: pending.request,
-      taskWake: byUser ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
-    }).catch((err: unknown) => {
-      if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
-      this.emitStatus(conv.id);
-    });
+    this.startInBackground(
+      conv,
+      { keepTeam: true, request: pending.request, taskWake: byUser ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes } },
+      t().taskWakeMessage(group.name),
+    );
     return true;
   }
 
@@ -8969,20 +9058,21 @@ export class Orchestrator {
       !this.mayStart(conv)
     )
       return this.startQueued(conv);
-    void this.start(conv, t().checksAutoFixMessage(agent.name, next.attempt, this.settings.limits().checkAutoFixes), {
-      only: [agent],
-      keepTeam: true,
-      fixChecks: msg.id,
-      autoFix: next.attempt,
-      beforePost: () => {
-        msg.checks = { ...msg.checks!, fixBy: agent.name, fixAuto: true };
-        this.hub.emit(conv.id, { type: 'message', message: msg });
-        this.store.saveMessage(conv.id, msg, true);
+    this.startInBackground(
+      conv,
+      {
+        only: [agent],
+        keepTeam: true,
+        fixChecks: msg.id,
+        autoFix: next.attempt,
+        beforePost: () => {
+          msg.checks = { ...msg.checks!, fixBy: agent.name, fixAuto: true };
+          this.hub.emit(conv.id, { type: 'message', message: msg });
+          this.store.saveMessage(conv.id, msg, true);
+        },
       },
-    }).catch((err: unknown) => {
-      if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
-      this.emitStatus(conv.id);
-    });
+      t().checksAutoFixMessage(agent.name, next.attempt, this.settings.limits().checkAutoFixes),
+    );
     return true;
   }
 
@@ -10012,6 +10102,7 @@ export class Orchestrator {
         ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
         ...(run.autoFix ? { autoFix: run.autoFix } : {}),
+        ...(run.usageQuestionId ? { question: run.usageQuestionId } : {}),
         lang: currentLang(),
         at: Date.now(),
       },
@@ -10114,8 +10205,11 @@ export class Orchestrator {
       return undefined;
     }
     const cp = rec.checkpoint;
+    // A run that was over and handing what came next to the run its end started (`DurableCheckpoint.outcome`): no turn
+    // of it is left, and its tracking schedule already had its end (`trackedRunEnded()`).
+    const handedOver = cp.outcome;
     const limit = this.settings.limits().restartResumes;
-    const restart = cp.resume && cp.resume.mode === conv.settings.mode ? this.restartSchedule(conv, cp.resume) : undefined;
+    const restart = !handedOver && cp.resume && cp.resume.mode === conv.settings.mode ? this.restartSchedule(conv, cp.resume) : undefined;
     const next: PendingStep | undefined = cp.answerNext
       ? 'answer'
       : cp.autoFixNext
@@ -10129,20 +10223,25 @@ export class Orchestrator {
       busy: this.runs.has(conv.id) || this.isBusy(conv.id),
       // A member asked the user meanwhile: the answer goes on from there.
       waitingUser: Boolean(conv.pause),
-      tracked: Boolean(cp.tracking?.retries),
+      tracked: Boolean(cp.tracking?.retries) && !handedOver,
       turnsLeft: Boolean(restart),
       ...(next ? { next } : {}),
       clean: rec.clean,
       resumes: rec.resumes,
       limit,
     });
+    // Over: as it ended, when it was handing over (`replacedRunStatus()`), else cut off.
     const end = (reason: string) => {
-      durable.transition(runId, 'aborted', { detail: { reason, step } });
+      durable.transition(runId, handedOver ?? 'aborted', { detail: { reason, step } });
       this.takeHandBack(conv, false);
     };
     switch (step) {
       case 'settle':
         end('restart');
+        // Cut off in a phase that does not carry on by itself (a team design, the team checks, the lead's review): the
+        // chat says so, and what to press, unless the user moved on meanwhile.
+        if (!handedOver && !this.runs.has(conv.id) && !this.isBusy(conv.id) && cutOffNotes(rec.phase))
+          this.systemNote(conv, t().cutOffAtRestart(rec.phase as 'planning' | 'checks' | 'lead_review'));
         // Its run ended at the stop with nobody left to speak: a project's task is reviewed (or the tasks that wait for
         // it start) now, as at any run's end (`taskRunEnded()`, which a run ending while Relay stops never reached).
         this.taskRunEnded(conv);
@@ -10169,16 +10268,21 @@ export class Orchestrator {
         this.takeHandBack(conv, false);
         return undefined;
       }
-      // The step its end was about to take, as the run's end takes it (`afterRunEnd()`).
+      // The step its end was about to take, as the run's end takes it (`afterRunEnd()`), handed over as there: the record
+      // ends with the record of the run it starts (`createRun()`), or as soon as nothing starts after all; Harness Relay
+      // stopping again meanwhile leaves the step for the start after.
       case 'answer':
       case 'auto_fix':
-      case 'drain_queue':
-        end('restart');
-        this.afterRunEnd(conv, {
+      case 'drain_queue': {
+        this.takeHandBack(conv, false);
+        if (!handedOver) durable.patchCheckpoint(runId, { outcome: 'aborted' });
+        const started = this.afterRunEnd(conv, {
           ...(step === 'answer' ? { answerNext: cp.answerNext! } : {}),
           ...(step === 'auto_fix' ? { autoFixNext: cp.autoFixNext! } : {}),
         });
+        if (!started && !this.closing) durable.endHandOver(conv.id);
         return undefined;
+      }
       case 'resume_session':
       case 'resume_fresh':
         break;
@@ -10265,33 +10369,70 @@ export class Orchestrator {
    * (`model_cooldown` timers wake nothing: a model passed over is read where turns pick one, `cooling()`.)
    */
   async handleDurableTimer(timer: DurableTimerRecord): Promise<void> {
-    if (this.closing || !timer.conversationId) return;
+    // Every timer claimed for this (it, and the turns taken with it): fired with the record of the run it starts
+    // (`createRun()`), or once its handler is done; left claimed when Harness Relay stops meanwhile, pending again at
+    // the next start (`releaseClaims()`).
+    const claims = [timer.id];
+    let started = false;
+    try {
+      started = await this.actOnTimer(timer, claims);
+    } finally {
+      this.fireClaimsOnceStarted(timer.conversationId, claims, started);
+    }
+  }
+
+  /**
+   * A timer handler's claims are fired once it is done: once the run it started in the background is set up (its record
+   * fired them already) or could not start, when it started one; never while Harness Relay stops (`releaseClaims()`).
+   */
+  private fireClaimsOnceStarted(convId: string | undefined, claims: readonly string[], started: boolean): void {
+    const fire = () => {
+      if (this.closing) return;
+      try {
+        this.store.durable.fireClaims(claims);
+      } catch (err) {
+        console.error('[orchestrator] could not save a timer:', err);
+      }
+    };
+    const going = started && convId ? this.starting.get(convId) : undefined;
+    if (going) void going.finally(fire);
+    else fire();
+  }
+
+  /** What a timer that came due does (`handleDurableTimer()`); whether it started a run in the background. */
+  private async actOnTimer(timer: DurableTimerRecord, claims: string[]): Promise<boolean> {
+    if (this.closing || !timer.conversationId) return false;
     const conv = this.store.get(timer.conversationId);
-    if (!conv || this.deleting.has(conv.id)) return;
+    if (!conv || this.deleting.has(conv.id)) return false;
     const run = timer.runId ? this.store.durable.getRun(timer.runId) : undefined;
     const said = timer.payload.lang === 'en' || timer.payload.lang === 'zh-TW' ? timer.payload.lang : undefined;
     const lang = said ?? run?.checkpoint.lang ?? conv.schedule?.lang ?? currentLang();
-    await withLang(lang === 'en' ? 'en' : 'zh-TW', async () => {
+    return withLang(lang === 'en' ? 'en' : 'zh-TW', async (): Promise<boolean> => {
       switch (timer.kind) {
         case 'usage_reset':
-          this.makeUpTurn(conv, timer);
-          return;
+          return this.makeUpTurn(conv, timer, claims);
         case 'signal_retry': {
+          // Sent at once, its run set up before this returns: the run's record took its timer over (`deliverSignal()`).
           const signalId = typeof timer.payload.signalId === 'string' ? timer.payload.signalId : undefined;
           if (signalId) await this.retrySignal(conv, signalId);
-          return;
+          return false;
         }
         case 'queue_retry':
-          this.jobWakeDue(conv, typeof timer.payload.tries === 'number' ? timer.payload.tries : 0);
-          return;
+          return this.jobWakeDue(conv, typeof timer.payload.tries === 'number' ? timer.payload.tries : 0, claims);
         case 'pause_reminder':
-          if (pauseReminderSends({ waitingUser: Boolean(conv.pause), automationOn: Boolean(conv.schedule?.enabled) })) {
+          if (
+            pauseReminderSends({
+              waitingUser: Boolean(conv.pause),
+              automationOn: Boolean(conv.schedule?.enabled),
+              reminderOn: this.settings.limits().pauseReminderHours > 0,
+            })
+          ) {
             this.systemNote(conv, t().pauseReminderNote);
             this.onReminder?.(conv.id);
           }
-          return;
+          return false;
         case 'model_cooldown':
-          return;
+          return false;
       }
     });
   }
@@ -10307,24 +10448,53 @@ export class Orchestrator {
    * with a note; dropped without a word when the reply is gone, or its member left or spoke since. (The user's Cancel,
    * or a turn the member took meanwhile, cancelled the timer: it never fires then.)
    */
-  private makeUpTurn(conv: Conversation, timer: DurableTimerRecord): void {
+  private makeUpTurn(conv: Conversation, timer: DurableTimerRecord, claims: string[]): boolean {
     const durable = this.store.durable;
-    if (this.makeUpStepFor(conv, timer) !== 'take') return;
+    if (this.makeUpStepFor(conv, timer) !== 'take') return false;
+    // What the failed reply answered (a take needs it still there): the run answers it again.
+    const questionOf = (t: DurableTimerRecord) => conv.messages.find((m) => m.id === t.payload.messageId)?.usageQuestionId;
     const now = this.clock();
     const taken = [timer];
     for (const other of durable.pendingTimers(conv.id)) {
-      if (other.kind !== 'usage_reset' || other.wakeAt > now || !takenAlike(other, timer)) continue;
-      const claimed = durable.claimTimer(other.id, now);
+      // Its reset came: due, or looked at again later (its timer set again for its next look).
+      if (other.kind !== 'usage_reset' || limitRetryTime(other) > now || !takenAlike(other, timer, questionOf)) continue;
+      const claimed = durable.claimTimer(other.id, now, other.wakeAt);
+      if (claimed) claims.push(claimed.id);
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
     const { refuseApprovals, unattended } = timer.payload;
     this.startInBackground(conv, {
       only: taken.map((t) => this.agentById(conv, String(t.payload.agentId))!),
-      madeUp: true,
+      madeUp: { question: questionOf(timer) },
+      claims: [...claims],
       ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
       ...(typeof unattended === 'string' ? { unattended } : {}),
     });
+    return true;
+  }
+
+  /**
+   * A member's turn put off until a usage limit reset whose reset came while the chat was held (looked at again every
+   * `queueRetryMs`, for so many tries: `makeUpStepFor()`), taken as soon as the run holding it ends, not at its next
+   * look: one taken apart from another (for another message, or another way) never gives up behind it. Its timer is
+   * claimed as the scheduler claims one (`claimTimer()`, before its next look), its claim taken over by the run it starts
+   * (`createRun()`). Whether a run starts.
+   */
+  private takeMadeUpTurn(conv: Conversation): boolean {
+    const durable = this.store.durable;
+    const now = this.clock();
+    const due = durable.pendingTimers(conv.id).find((t) => t.kind === 'usage_reset' && limitRetryTime(t) <= now);
+    const claimed = due && durable.claimTimer(due.id, now, due.wakeAt);
+    if (!claimed) return false;
+    const claims = [claimed.id];
+    let started = false;
+    try {
+      started = withLang(claimed.payload.lang === 'en' ? 'en' : 'zh-TW', () => this.makeUpTurn(conv, claimed, claims));
+    } finally {
+      this.fireClaimsOnceStarted(conv.id, claims, started);
+    }
+    return started;
   }
 
   /**
@@ -10349,10 +10519,13 @@ export class Orchestrator {
       return step;
     }
     const tries = typeof timer.payload.tries === 'number' ? timer.payload.tries : 0;
+    // Held by a run of the chat (one starting, or under way), it is taken as soon as that run ends (`takeMadeUpTurn()`):
+    // only the looks while something else holds the chat count towards giving up.
+    const runHolds = this.runs.has(conv.id) || this.starting.has(conv.id);
     this.store.durable.scheduleTimer({
       ...timerOf(timer),
       wakeAt: this.clock() + DURABLE_LIMITS.queueRetryMs,
-      payload: { ...timer.payload, tries: tries + 1 },
+      payload: { ...timer.payload, tries: runHolds ? tries : tries + 1 },
     });
     const msg = conv.messages.find((m) => m.id === timer.payload.messageId);
     if (msg) this.showLimitRetry(conv, msg, limitRetryTime(timer));
@@ -10618,14 +10791,15 @@ export class Orchestrator {
     conv.pause = run.tracking ? { ...pause, tracked: runOf(run.tracking) } : pause;
     this.store.saveMeta(conv);
     // The chat's automation skips its times until the answer: said once, a while later, if nobody answered by then (a
-    // `pause_reminder` timer, which the answer calls off: `takePause()`).
-    if (conv.schedule?.enabled) {
+    // `pause_reminder` timer, which the answer calls off: `takePause()`), unless the reminder is off (`pauseReminderHours`).
+    const reminderHours = this.settings.limits().pauseReminderHours;
+    if (conv.schedule?.enabled && reminderHours > 0) {
       this.store.durable.scheduleTimer({
         kind: 'pause_reminder',
         conversationId: conv.id,
         runId: run.durableRunId,
         dedupeKey: `pause-reminder:${conv.id}`,
-        wakeAt: this.clock() + DURABLE_LIMITS.pauseReminderMs,
+        wakeAt: this.clock() + reminderHours * 60 * 60_000,
         payload: { lang: currentLang() },
       });
     }
@@ -11310,6 +11484,8 @@ export class Orchestrator {
       let given = state.seen;
       let prompt: string;
       let files: AttachmentPart[] = [];
+      // A fresh session's summary names attachments (with their paths): the attachments folder is readable then too.
+      let namesAttachments = false;
       if (repair !== undefined) prompt = repair;
       else {
         const seen = new Set(state.seen);
@@ -11388,9 +11564,9 @@ export class Orchestrator {
           },
           recalled,
         );
-        files = fresh.kept.flatMap((m) =>
-          m.author.kind === 'user' ? m.parts.filter((p): p is AttachmentPart => p.type === 'attachment') : [],
-        );
+        // Its attachments, decided apart from how its history was cut down (`compactFreshHistory()`).
+        files = fresh.files;
+        namesAttachments = fresh.namesAttachments;
         given = [
           ...state.seen.filter(
             (k) =>
@@ -11638,7 +11814,7 @@ export class Orchestrator {
               onEvent,
               requestApproval: cliApproval(Boolean(relay)),
               images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
-              attachmentsDir: files.length ? attachmentsDir(conv.id) : undefined,
+              attachmentsDir: files.length || namesAttachments ? attachmentsDir(conv.id) : undefined,
               mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
               readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
               ...(denied.length || inputs

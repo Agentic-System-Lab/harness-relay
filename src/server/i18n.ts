@@ -1173,17 +1173,26 @@ const zhTW = {
   defaultModelLabel: '預設模型',
   defaultAccountLabel: '預設帳號',
   resumedAfterRestart: (names: string[]) => `Harness Relay 停止時團隊正在回覆，現在接著做：${names.join('、')}。`,
+  cutOffAtRestart: (phase: 'planning' | 'checks' | 'lead_review'): string =>
+    phase === 'planning'
+      ? 'Harness Relay 停止時，首席成員正在為訊息設計團隊；設計不會在重新啟動後自動接續。要繼續，請再送一次訊息。'
+      : phase === 'checks'
+        ? 'Harness Relay 停止時團隊檢查正在進行；檢查不會在重新啟動後自動接續，請在檢查卡片上按「重新檢查」。'
+        : 'Harness Relay 停止時首席成員正在審閱；審閱不會在重新啟動後自動接續，請在審閱卡片上按「再審閱一次」。',
   notResumedAfterRestart: (limit: number) =>
     limit
       ? `Harness Relay 停止時團隊正在回覆。已經連續自動接續 ${limit} 次，這次不再自動接續；要接著做，請按「繼續」。`
       : 'Harness Relay 停止時團隊正在回覆。要接著做，請按「繼續」。',
   turnHeartbeatTimeout: (minutes: number) =>
-    `CLI 已經 ${minutes} 分鐘沒有任何動靜，當作卡住停下，再試一次。模型若需要安靜想更久（例如較慢的本機模型），可以在「設定 → 進階 → 執行上限與環境參數 → 回合沒有動靜多久就重試」調長或關閉。`,
+    `CLI 已經 ${minutes} 分鐘沒有任何動靜，當作卡住停下，再試一次。模型若需要安靜想更久（例如較慢的本機模型），可以在「設定 → 進階 → 執行上限與環境參數 → 失敗與重新啟動 → 回合沒有動靜多久就重試」調長或關閉。`,
   limitRetryGaveUp: (name: string) => `方案的額度已經重置，但對話一直在忙，@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
   pauseReminderNote: '這個自動化還在等你的回答；回答之前，它的下一次都會略過。',
   signalRetryNote: (minutes: number) => `這次執行失敗了：${minutes} 分鐘後會再送一次同樣的內容。`,
   signalHeldNote: (minutes: number) => `對話正在忙，這次沒送出：${minutes} 分鐘後會再送一次同樣的內容。`,
-  signalGaveUpNote: (tries: number) => `同樣的內容已經試了 ${tries} 次都失敗，不再自動重試。要再試，請按「立即執行一次」。`,
+  signalGaveUpNote: (tries: number) =>
+    tries <= 1
+      ? '這次執行失敗了；自動重試已關閉，不會再送。要再試，請按「立即執行一次」；可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」打開。'
+      : `同樣的內容已經試了 ${tries} 次都失敗，不再自動重試。要再試，請按「立即執行一次」；重試次數可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」調整。`,
   runNotFound: '找不到這次執行',
 
   // Approvals
@@ -3021,19 +3030,27 @@ const en: ServerMessages = {
   defaultModelLabel: 'the default model',
   defaultAccountLabel: 'default account',
   resumedAfterRestart: (names) => `Harness Relay stopped while the team was replying; carrying on now with ${names.join(', ')}.`,
+  cutOffAtRestart: (phase) =>
+    phase === 'planning'
+      ? 'Harness Relay stopped while the lead member was designing the team for the message, and a design does not carry on by itself after a restart: send the message again to go on.'
+      : phase === 'checks'
+        ? 'Harness Relay stopped during the team checks, which do not carry on by themselves after a restart: press Check again on their card.'
+        : "Harness Relay stopped during the lead member's review, which does not carry on by itself after a restart: press Review again on its card.",
   notResumedAfterRestart: (limit) =>
     limit
       ? `Harness Relay stopped while the team was replying. It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: press Continue to go on.`
       : 'Harness Relay stopped while the team was replying. Press Continue to go on.',
   turnHeartbeatTimeout: (minutes) =>
-    `The CLI showed no sign of activity for ${minutes} minutes: stopped as stuck, and tried again. If the model needs to think quietly for longer (a slow local model, say), raise or turn off Settings → Advanced → Runtime limits → Silence before a turn is tried again.`,
+    `The CLI showed no sign of activity for ${minutes} minutes: stopped as stuck, and tried again. If the model needs to think quietly for longer (a slow local model, say), raise or turn off Settings → Advanced → Runtime limits → Failures & restarts → Silence before a turn is tried again.`,
   limitRetryGaveUp: (name) =>
     `The plan's usage limit has reset, but the chat stayed busy, so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
   pauseReminderNote: 'This automation is still waiting for your answer; its next times are skipped until you reply.',
   signalRetryNote: (minutes) => `This run failed: the same message is sent again in ${minutes} min.`,
   signalHeldNote: (minutes) => `The chat was busy, so this was not sent: the same message is sent again in ${minutes} min.`,
   signalGaveUpNote: (tries) =>
-    `The same message failed ${tries} times and is not tried again by itself. To try it again, click Run once now.`,
+    tries <= 1
+      ? "This run failed, and automatic retries are off, so it is not sent again. To try it again, click Run once now; turn retries on in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event."
+      : `The same message failed ${tries} times and is not tried again by itself. To try it again, click Run once now; change how many times in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event.`,
   runNotFound: 'Run not found',
 
   approvalNotFound: 'This request was already answered or has expired',

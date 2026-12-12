@@ -2185,6 +2185,41 @@ law durable_timer_never_fires_early:
   for extra: Nat
   {Dur.timer_is_due(Dur.TimerPending{}, Nat.add(now, 1n+extra), now) == False{} : Bool}
 
+law durable_claimed_timer_never_fires:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.TimerClaimed{}, wake_at, now) == False{} : Bool}
+
+law durable_claim_left_at_a_stop_fires_again:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.released_timer_status(Dur.TimerClaimed{}), wake_at, now) == Dur.timer_is_due(Dur.TimerPending{}, wake_at, now) : Bool}
+
+law durable_start_never_revives_a_fired_timer:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.released_timer_status(Dur.TimerFired{}), wake_at, now) == False{} : Bool}
+
+law durable_start_never_revives_a_cancelled_timer:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.released_timer_status(Dur.TimerCancelled{}), wake_at, now) == False{} : Bool}
+
+law durable_replaced_run_always_ends:
+  for w: Bool
+  for o: Dur.Outcome
+  {Dur.is_terminal_status(Dur.replaced_run_status(w, o)) == True{} : Bool}
+
+law durable_replaced_waiting_run_is_answered:
+  for o: Dur.Outcome
+  {Dur.replaced_run_status(True{}, o) == Dur.StatusCompleted{} : Dur.RunStatus}
+
+law durable_handed_over_completed_run_never_cut_off:
+  {Dur.replaced_run_status(False{}, Dur.OutcomeCompleted{}) == Dur.StatusCompleted{} : Dur.RunStatus}
+
+law durable_handed_over_failed_run_stays_failed:
+  {Dur.replaced_run_status(False{}, Dur.OutcomeFailed{}) == Dur.StatusFailed{} : Dur.RunStatus}
+
 law durable_usage_wait_only_for_usage_limit:
   for ab: Bool
   for mu: Bool
@@ -2262,11 +2297,22 @@ law durable_make_up_looked_at_again_while_tries_left:
 
 law durable_reminder_never_after_the_answer:
   for on: Bool
-  {Dur.pause_reminder_sends(False{}, on) == False{} : Bool}
+  for r: Bool
+  {Dur.pause_reminder_sends(False{}, on, r) == False{} : Bool}
 
 law durable_reminder_never_once_switched_off:
   for w: Bool
-  {Dur.pause_reminder_sends(w, False{}) == False{} : Bool}
+  for r: Bool
+  {Dur.pause_reminder_sends(w, False{}, r) == False{} : Bool}
+
+# The user turned the reminder off (`pauseReminderHours` 0): one already set holds back too.
+law durable_reminder_never_when_turned_off:
+  for on: Bool
+  for w: Bool
+  {Dur.pause_reminder_sends(w, on, False{}) == False{} : Bool}
+
+law durable_reminder_sends_while_waiting_with_both_on:
+  {Dur.pause_reminder_sends(True{}, True{}, True{}) == True{} : Bool}
 
 law durable_heartbeat_off_never_fires:
   for w: Bool

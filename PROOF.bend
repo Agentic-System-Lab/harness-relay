@@ -2641,6 +2641,40 @@ def Laws.durable_timer_never_fires_early(now, extra):
     case 1n+p:
       Laws.durable_timer_never_fires_early(p, extra)
 
+def Laws.durable_claimed_timer_never_fires(wake_at, now):
+  {==}
+
+def Laws.durable_claim_left_at_a_stop_fires_again(wake_at, now):
+  {==}
+
+def Laws.durable_start_never_revives_a_fired_timer(wake_at, now):
+  {==}
+
+def Laws.durable_start_never_revives_a_cancelled_timer(wake_at, now):
+  {==}
+
+def Laws.durable_replaced_run_always_ends(w, o):
+  match w o:
+    case True{} _:
+      {==}
+    case False{} Dur.OutcomeNone{}:
+      {==}
+    case False{} Dur.OutcomeCompleted{}:
+      {==}
+    case False{} Dur.OutcomeFailed{}:
+      {==}
+    case False{} Dur.OutcomeAborted{}:
+      {==}
+
+def Laws.durable_replaced_waiting_run_is_answered(o):
+  {==}
+
+def Laws.durable_handed_over_completed_run_never_cut_off():
+  {==}
+
+def Laws.durable_handed_over_failed_run_stays_failed():
+  {==}
+
 def Laws.durable_usage_wait_only_for_usage_limit(ab, mu, fut, cap):
   {==}
 
@@ -2719,11 +2753,21 @@ def Laws.durable_make_up_taken_when_free(t):
 def Laws.durable_make_up_looked_at_again_while_tries_left():
   {==}
 
-def Laws.durable_reminder_never_after_the_answer(on):
+def Laws.durable_reminder_never_after_the_answer(on, r):
   {==}
 
-def Laws.durable_reminder_never_once_switched_off(w):
+def Laws.durable_reminder_never_once_switched_off(w, r):
   and_false_r(w)
+
+def Laws.durable_reminder_never_when_turned_off(on, w):
+  match on:
+    case False{}:
+      and_false_r(w)
+    case True{}:
+      and_false_r(w)
+
+def Laws.durable_reminder_sends_while_waiting_with_both_on():
+  {==}
 
 def Laws.durable_heartbeat_off_never_fires(w, t, p):
   {==}

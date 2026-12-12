@@ -420,6 +420,7 @@ export class Scheduler {
         conversationId: convId,
         kind: 'event_trigger',
         payload: { event: found.event, eventSource: trigger.source },
+        maxAttempts: this.orchestrator.eventSignalAttempts(),
       });
       let sent: ScheduledSend;
       try {

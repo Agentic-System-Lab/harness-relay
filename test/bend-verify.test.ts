@@ -110,6 +110,8 @@ import {
   holdReleaseStarts,
   attemptSession,
   signalFailsWithRun,
+  releasedTimerStatus,
+  replacedRunStatus,
   timerIsDue,
   usageResetWakeAt,
   type PendingStep,
@@ -2449,12 +2451,35 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     const timers: [DurableTimerStatus, string][] = [
       ['pending', 'TimerPending'],
+      ['claimed', 'TimerClaimed'],
       ['fired', 'TimerFired'],
       ['cancelled', 'TimerCancelled'],
     ];
-    for (const [ts, b] of timers)
+    const timerTag = Object.fromEntries(timers.map(([ts, b]) => [b, ts]));
+    for (const [ts, b] of timers) {
       for (const wake of [0, 1, 2, 3])
         for (const now of [0, 1, 2, 3]) expect(timerIsDue(ts, wake, now)).toBe(dur.timer_is_due!({ $: b }, wake, now));
+      // A claim left when Harness Relay stopped, at the next start.
+      expect(releasedTimerStatus(ts)).toBe(timerTag[tag(dur.released_timer_status!({ $: b }))]);
+    }
+
+    // A run not over when the next run of its conversation starts: waiting for the user, or handing over (or not).
+    const runTag: Record<string, DurableRunStatus> = {
+      StatusRunning: 'running',
+      StatusWaitingUser: 'waiting_user',
+      StatusCompleted: 'completed',
+      StatusFailed: 'failed',
+      StatusAborted: 'aborted',
+    };
+    const outcomes: [undefined | 'completed' | 'failed' | 'aborted', string][] = [
+      [undefined, 'OutcomeNone'],
+      ['completed', 'OutcomeCompleted'],
+      ['failed', 'OutcomeFailed'],
+      ['aborted', 'OutcomeAborted'],
+    ];
+    for (const status of ['running', 'waiting_user'] as const)
+      for (const [outcome, b] of outcomes)
+        expect(replacedRunStatus(status, outcome)).toBe(runTag[tag(dur.replaced_run_status!(status === 'waiting_user', { $: b }))]);
 
     // A turn put off for a usage limit: the kind, a stop, a turn itself taken again, a reset to come (or none, or
     // past), within the longest wait or not.
@@ -2501,7 +2526,10 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     for (const waitingUser of [false, true])
       for (const automationOn of [false, true])
-        expect(pauseReminderSends({ waitingUser, automationOn })).toBe(dur.pause_reminder_sends!(waitingUser, automationOn));
+        for (const reminderOn of [false, true])
+          expect(pauseReminderSends({ waitingUser, automationOn, reminderOn })).toBe(
+            dur.pause_reminder_sends!(waitingUser, automationOn, reminderOn),
+          );
 
     for (const enabled of [false, true])
       for (const waitingUser of [false, true])

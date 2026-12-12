@@ -227,19 +227,22 @@ type Change = (call: () => Promise<ToolLibraryView>) => Promise<boolean>;
 export function LibraryCategory({
   item,
   id,
+  className,
   title,
   hint,
   children,
 }: {
   item?: LibraryItem;
   id?: string;
+  /** Another class of its own besides `library-category` (Runtime limits' groups). */
+  className?: string;
   title: string;
   hint: string;
   children: ReactNode;
 }) {
   const hintId = useId();
   return (
-    <details id={item ? itemId(item) : id} className="library-category" aria-label={title}>
+    <details id={item ? itemId(item) : id} className={className ? `library-category ${className}` : 'library-category'} aria-label={title}>
       <summary aria-label={title} aria-describedby={hintId}>
         <h4 aria-label={title}>
           {title}

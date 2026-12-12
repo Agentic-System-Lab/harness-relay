@@ -4138,6 +4138,11 @@ export interface RunResume {
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
   autoFix?: number;
+  /**
+   * The message the run answers (`Run.usageQuestionId`): the run a restart carries on answers it still, never the
+   * chat's newest message guessed in its place (a record written before it was kept falls back to that guess).
+   */
+  question?: string;
   /** The language the run was asked in: its notes after a restart, and its own, are in it. */
   lang?: Lang;
   at: number;
@@ -4184,6 +4189,12 @@ export interface DurableCheckpoint {
   answerNext?: { refuseApprovals: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
   autoFixNext?: { messageId: string; agentId: string; attempt: number };
+  /**
+   * The run is over, and hands what comes next (`answerNext`, `autoFixNext`, its queue) to the run its end starts: its
+   * record stays `running` until that run's record exists, which ends it with this (`replacedRunStatus()`), or until
+   * nothing starts after all; Harness Relay stopping in between leaves the step for the next start.
+   */
+  outcome?: 'completed' | 'failed' | 'aborted';
   lang?: Lang;
   at: number;
 }
@@ -4214,7 +4225,13 @@ export interface DurableRunRecord {
  */
 export type DurableTimerKind = 'usage_reset' | 'model_cooldown' | 'pause_reminder' | 'signal_retry' | 'queue_retry';
 
-export type DurableTimerStatus = 'pending' | 'fired' | 'cancelled';
+/**
+ * A timer's life: `pending` until it is due; `claimed` once the scheduler took it to act on, until what it starts holds
+ * its work (the run's record, `createRun()`, which takes over its conversation's claims) or its handler is done with it;
+ * then `fired`. A claim nothing took when Harness Relay stopped is `pending` again at the next start
+ * (`releasedTimerStatus()`): never lost between the two. `cancelled` never fires.
+ */
+export type DurableTimerStatus = 'pending' | 'claimed' | 'fired' | 'cancelled';
 
 /** One durable timer (`durable_timers`). */
 export interface DurableTimerRecord {
@@ -5242,6 +5259,15 @@ export interface ServerLimits {
    * summary (`<carry_over_snapshot>`, `src/server/continueAsNew.ts`) and the newest as they are (`RELAY_FRESH_HISTORY_MAX_CHARS`; 0: all).
    */
   freshHistoryMaxChars: number;
+  /**
+   * How many times an automation's event or webhook call whose run failed by itself is sent again (`signal_retry`),
+   * kept with each one as it arrives (`RELAY_EVENT_RETRIES`; 0: never).
+   */
+  eventRetries: number;
+  /** The wait before an event is sent again the first time; each later time waits five times as long (`RELAY_EVENT_RETRY_MIN`, minutes). */
+  eventRetryMinutes: number;
+  /** How long an automation's run waits for the user's answer before they are reminded, once (`RELAY_PAUSE_REMINDER_HOURS`; 0: never). */
+  pauseReminderHours: number;
 }
 
 export type ServerLimitKey = keyof ServerLimits;
@@ -5262,6 +5288,9 @@ export const DEFAULT_LIMITS: ServerLimits = {
   restartResumes: 2,
   turnHeartbeatMinutes: 15,
   freshHistoryMaxChars: 200_000,
+  eventRetries: 2,
+  eventRetryMinutes: 2,
+  pauseReminderHours: 4,
 };
 
 /** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
@@ -5289,6 +5318,9 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'restartResumes',
   'turnHeartbeatMinutes',
   'freshHistoryMaxChars',
+  'eventRetries',
+  'eventRetryMinutes',
+  'pauseReminderHours',
 ];
 
 /** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
@@ -5390,6 +5422,27 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: 0,
     max: 2_000_000,
     defaultValue: DEFAULT_LIMITS.freshHistoryMaxChars,
+  },
+  eventRetries: {
+    key: 'eventRetries',
+    env: 'RELAY_EVENT_RETRIES',
+    min: 0,
+    max: 5,
+    defaultValue: DEFAULT_LIMITS.eventRetries,
+  },
+  eventRetryMinutes: {
+    key: 'eventRetryMinutes',
+    env: 'RELAY_EVENT_RETRY_MIN',
+    min: 1,
+    max: 24 * 60,
+    defaultValue: DEFAULT_LIMITS.eventRetryMinutes,
+  },
+  pauseReminderHours: {
+    key: 'pauseReminderHours',
+    env: 'RELAY_PAUSE_REMINDER_HOURS',
+    min: 0,
+    max: 7 * 24,
+    defaultValue: DEFAULT_LIMITS.pauseReminderHours,
   },
 };
 

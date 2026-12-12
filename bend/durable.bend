@@ -4,7 +4,8 @@ import Base
 # Mirrors src/shared/durable.ts, one function each:
 #   - a run's record: `is_terminal_status`, `can_transition_status`, `can_advance_phase`
 #   - what a restart does with a run it cut off, whatever started it: `recovery_step`
-#   - durable timers: `timer_is_due`
+#   - a run not over when another of its conversation starts: `replaced_run_status`
+#   - durable timers: `timer_is_due`, a claim left at a stop: `released_timer_status`
 #   - a member's turn put off until its plan's usage limit resets, and taken again: `may_put_off_for_usage_reset`,
 #     `make_up_step`
 #   - an automation waiting for the user, reminded once: `pause_reminder_sends`
@@ -177,8 +178,10 @@ def recovery_step(
 
 # --- Durable timers and a usage limit's sleep ---------------------------------
 
+# `TimerClaimed`: taken to act on, until what it starts holds its work (the run's record) or its handler is done.
 type TimerStatus is Data:
   TimerPending{}
+  TimerClaimed{}
   TimerFired{}
   TimerCancelled{}
 
@@ -186,10 +189,48 @@ def timer_is_due(status: TimerStatus, wake_at: Nat, now: Nat) -> Bool:
   match status:
     case TimerPending{}:
       Bool.not(Nat.is_lt(now, wake_at))
+    case TimerClaimed{}:
+      False{}
     case TimerFired{}:
       False{}
     case TimerCancelled{}:
       False{}
+
+# At Harness Relay's start: a claim nothing took over is pending again; any other timer stays as it is.
+def released_timer_status(status: TimerStatus) -> TimerStatus:
+  match status:
+    case TimerPending{}:
+      TimerPending{}
+    case TimerClaimed{}:
+      TimerPending{}
+    case TimerFired{}:
+      TimerFired{}
+    case TimerCancelled{}:
+      TimerCancelled{}
+
+# --- A run replaced by the next run of its conversation -----------------------
+
+# What a run that was over handed to the run its end starts (`DurableCheckpoint.outcome`), none when it handed nothing.
+type Outcome is Data:
+  OutcomeNone{}
+  OutcomeCompleted{}
+  OutcomeFailed{}
+  OutcomeAborted{}
+
+# A run not over when another run of its conversation starts: one waiting for the user was answered or replaced; one
+# that handed over ends as it ended; any other was cut off.
+def replaced_run_status(waiting_user: Bool, outcome: Outcome) -> RunStatus:
+  match waiting_user outcome:
+    case True{} _:
+      StatusCompleted{}
+    case False{} OutcomeNone{}:
+      StatusAborted{}
+    case False{} OutcomeCompleted{}:
+      StatusCompleted{}
+    case False{} OutcomeFailed{}:
+      StatusFailed{}
+    case False{} OutcomeAborted{}:
+      StatusAborted{}
 
 type ErrorClass is Data:
   ErrUsageLimit{}
@@ -250,8 +291,8 @@ def make_up_takes(s: MakeUpStep) -> Bool:
 
 # --- An automation waiting for the user, reminded ------------------------------
 
-def pause_reminder_sends(waiting_user: Bool, automation_on: Bool) -> Bool:
-  Bool.and(waiting_user, automation_on)
+def pause_reminder_sends(waiting_user: Bool, automation_on: Bool, reminder_on: Bool) -> Bool:
+  Bool.and(waiting_user, Bool.and(automation_on, reminder_on))
 
 # --- The turn's inactivity watchdog -------------------------------------------
 

@@ -12,6 +12,7 @@ import { applyLimits } from '../limits';
 import { sectionId } from '../route';
 import {
   LIMIT_GROUPS,
+  limitGroupAnchor,
   evaluateLimitsDraft,
   hasSavedLimits,
   inheritedLimit,
@@ -20,12 +21,14 @@ import {
   type LimitsDraft,
 } from '../runtimeLimits';
 import { SectionTitle } from './SectionTitle';
+import { LibraryCategory } from './ToolsSettings';
 
 /**
- * Settings → Advanced → Runtime limits: live overrides for the server's Q&A and runtime limits
- * (`RELAY_MAX_TEAM_AGENTS`, `RELAY_MAX_AUTO_TEAM_AGENTS`, `RELAY_TURN_TIMEOUT_MIN`,
- * `RELAY_CHECK_AUTO_FIXES`, `RELAY_MAX_ACCOUNTS` and the four background-job limits).
- * Saved values override startup environment variables immediately without restarting the server.
+ * Settings → Advanced → Runtime limits: live overrides for the server's runtime limits (`SERVER_LIMIT_SPECS`), in
+ * groups (`LIMIT_GROUPS`), each a folded row as the tool library's are, folded at first: its name and a few words,
+ * opened on a click, its edits kept while folded, all saved by the card's one Save. A group holding a value out of its
+ * range says so on its folded row. Saved values override startup environment variables immediately without restarting
+ * the server.
  */
 export function LimitsCard() {
   const t = useT();
@@ -116,10 +119,19 @@ export function LimitsCard() {
       <p className="muted small">{rl.hint}</p>
 
       {view && draft && (
-        <div className="runtime-limits-groups">
+        <div className="library-categories runtime-limits-groups">
           {LIMIT_GROUPS.map((group) => (
-            <div key={group.id} className="runtime-limits-group">
-              <h3 className="runtime-limits-group-title">{rl.groups[group.id]}</h3>
+            <LibraryCategory
+              key={group.id}
+              id={limitGroupAnchor(group.id)}
+              className="runtime-limits-group"
+              title={rl.groups[group.id]}
+              hint={
+                group.keys.some((key) => evaluation?.fieldErrors[key])
+                  ? `${rl.groupHints[group.id]} · ${rl.groupNeedsFix}`
+                  : rl.groupHints[group.id]
+              }
+            >
               <ul className="runtime-limits-list">
                 {group.keys.map((key) => {
                   const spec = SERVER_LIMIT_SPECS[key];
@@ -211,7 +223,7 @@ export function LimitsCard() {
                   );
                 })}
               </ul>
-            </div>
+            </LibraryCategory>
           ))}
         </div>
       )}

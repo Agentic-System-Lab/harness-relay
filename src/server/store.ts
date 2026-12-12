@@ -1486,6 +1486,9 @@ export class Store {
         );
       }
     });
+    // The timers the last server claimed, which nothing took over before it stopped, pending again: before a chat's
+    // replies are read (a turn put off until a usage limit resets says so again) and before anything is due.
+    this.durable.releaseClaims();
     // The run records, timers, signals and log kept no longer than `DURABLE_LIMITS` says.
     this.durable.prune();
   }

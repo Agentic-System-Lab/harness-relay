@@ -27,6 +27,7 @@ test.describe('limits the environment sets', () => {
       RELAY_JOB_MAX_HOURS: '48',
       RELAY_JOB_WAKES_IN_A_ROW: '5',
       RELAY_TURN_RETRIES: '1',
+      RELAY_PAUSE_REMINDER_HOURS: '8',
     },
   });
 
@@ -46,6 +47,9 @@ test.describe('limits the environment sets', () => {
       restartResumes: 2,
       turnHeartbeatMinutes: 15,
       freshHistoryMaxChars: 200_000,
+      eventRetries: 2,
+      eventRetryMinutes: 2,
+      pauseReminderHours: 8,
     });
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Team settings');
@@ -118,8 +122,32 @@ test.describe('limits the environment sets', () => {
     await page.goto(`${relay.base}/#/settings/limits`);
     const card = page.locator('#settings-limits');
     await expect(card).toBeVisible();
+    // Each group a folded row, as the tool library's are: all folded at first, opened with a click on its name.
+    const group = (name: string) => card.locator('.runtime-limits-group', { has: page.locator(`summary[aria-label="${name}"]`) });
+    const open = (name: string) => group(name).locator('summary').click();
+    const groups = card.locator('.runtime-limits-group');
+    await expect(groups).toHaveCount(4);
+    for (const g of await groups.all()) await expect(g).toHaveJSProperty('open', false);
+    await expect(group('Failures & restarts').locator('summary')).toContainText('Retries, model switches');
+    await open('Teams & turns');
+    await open('Background jobs');
     await expect(card.locator('[data-limit-key="maxTeamAgents"]')).toContainText('From env');
     await expect(card.locator('[data-limit-key="checkAutoFixes"]')).toContainText('Default');
+    // An automation's event retries and its reminder, in a group of their own.
+    const automations = group('Automations');
+    await open('Automations');
+    await expect(automations.locator('[data-limit-key="eventRetries"]')).toContainText('Default');
+    await expect(automations.locator('[data-limit-key="pauseReminderHours"]')).toContainText('From env');
+    await expect(automations.locator('#runtime-limit-pauseReminderHours')).toHaveValue('8');
+    // A value out of its range, folded away: its group's row says so; the edit stays.
+    const maxTeam = card.locator('#runtime-limit-maxTeamAgents');
+    await maxTeam.fill('99');
+    await open('Teams & turns');
+    await expect(group('Teams & turns').locator('summary')).toContainText('A value needs fixing');
+    await open('Teams & turns');
+    await expect(maxTeam).toHaveValue('99');
+    await maxTeam.fill('2');
+    await expect(group('Teams & turns').locator('summary')).not.toContainText('A value needs fixing');
 
     // Cross-field validation blocks saving jobsPerChat > jobsRunning.
     const jobsPerChat = card.locator('#runtime-limit-jobsPerChat');
@@ -163,6 +191,9 @@ test.describe('limits the environment sets', () => {
       restartResumes: 2,
       turnHeartbeatMinutes: 15,
       freshHistoryMaxChars: 200_000,
+      eventRetries: 2,
+      eventRetryMinutes: 2,
+      pauseReminderHours: 8,
     });
 
     // Live effect: a 3-member preset is now accepted immediately without restarting the server.
@@ -188,6 +219,7 @@ test.describe('limits the environment sets', () => {
 
     // Return, make an unsaved draft edit on checkAutoFixes, and reset maxAutoTeamAgents alone: unsaved edit stays intact.
     await page.goto(`${relay.base}/#/settings/limits`);
+    await open('Teams & turns');
     await card.locator('#runtime-limit-checkAutoFixes').fill('7');
     await card.locator('[data-limit-key="maxAutoTeamAgents"] button', { hasText: 'Reset' }).click();
     await expect(card.locator('[data-limit-key="maxAutoTeamAgents"]')).toContainText('Default');
@@ -211,6 +243,9 @@ test.describe('limits the environment sets', () => {
       restartResumes: 2,
       turnHeartbeatMinutes: 15,
       freshHistoryMaxChars: 200_000,
+      eventRetries: 2,
+      eventRetryMinutes: 2,
+      pauseReminderHours: 8,
     });
   });
 });

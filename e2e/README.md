@@ -1021,7 +1021,7 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 
 ## Limits the environment sets
 
-[`limits.spec.ts`](specs/limits.spec.ts): a server started with `RELAY_MAX_TEAM_AGENTS=2`, `RELAY_MAX_ACCOUNTS=2`, `RELAY_TURN_TIMEOUT_MIN=90`, and background jobs' `RELAY_JOBS_PER_CHAT=1`, `RELAY_JOBS_RUNNING=3`, `RELAY_JOB_MAX_HOURS=48` and `RELAY_JOB_WAKES_IN_A_ROW=5`, and a failed turn's `RELAY_TURN_RETRIES=1`.
+[`limits.spec.ts`](specs/limits.spec.ts): a server started with `RELAY_MAX_TEAM_AGENTS=2`, `RELAY_MAX_ACCOUNTS=2`, `RELAY_TURN_TIMEOUT_MIN=90`, and background jobs' `RELAY_JOBS_PER_CHAT=1`, `RELAY_JOBS_RUNNING=3`, `RELAY_JOB_MAX_HOURS=48` and `RELAY_JOB_WAKES_IN_A_ROW=5`, a failed turn's `RELAY_TURN_RETRIES=1`, and an automation's reminder's `RELAY_PAUSE_REMINDER_HOURS=8`.
 
 | Scenario | What is checked |
 | --- | --- |
@@ -1029,7 +1029,7 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | A template larger than the limit says why it cannot be used, and the lead agent does not pick one | "Three-way debate" says a team may have at most two members; when the lead agent picks it, the card says why and uses "General-question panel" cut to two (Analyst and Critic). |
 | A schedule's hint gives the turn timeout | With **Ask me**, under the summary's **More settings**, the New automation page says the agent waits up to 90 minutes per turn. |
 | Settings stops adding accounts at the limit, and the tool library gives background jobs' limits | After the second account, **Add an account** is disabled and says so; Settings → Advanced → Tool library → **Background jobs** says one at once per chat and three on the computer, 48 hours each at most, and five wakes in a row. |
-| Settings → Advanced → Runtime limits overrides the environment's limits live, refuses conflicting values, and resets | The card marks a limit the environment set and one at its default; a per-chat job limit above the server's, or an auto-team cap above the team's, shows why and disables **Save**; saved new values take effect without a restart (`GET /api/limits`, a three-member template accepted, the tool library's and New automation's words); resetting one limit keeps another's unsaved edit, and **Reset all** puts back the environment's and default values. |
+| Settings → Advanced → Runtime limits overrides the environment's limits live, refuses conflicting values, and resets | Its four groups are folded rows, all folded at first, opened with a click; a value out of its range in a folded group says so on its row and stays. The card marks a limit the environment set and one at its default (the Automations group's reminder from the environment, its event retries at their default); a per-chat job limit above the server's, or an auto-team cap above the team's, shows why and disables **Save**; saved new values take effect without a restart (`GET /api/limits`, a three-member template accepted, the tool library's and New automation's words); resetting one limit keeps another's unsaved edit, and **Reset all** puts back the environment's and default values. |
 
 ## Languages
 

@@ -22,12 +22,12 @@ export const DURABLE_LIMITS = {
   maxUsageWaitMs: 7 * 24 * 60 * 60_000,
   /** After the reset, so that the provider's window has surely turned. */
   usageResetBufferMs: 60_000,
-  /** An automation's run that waits for the user: reminded once after this long. */
-  pauseReminderMs: 4 * 60 * 60_000,
-  /** The tries of an event trigger's or a webhook's signal whose run failed, the first included. */
-  signalMaxAttempts: 3,
-  /** The waits before a signal's second and third tries. */
-  signalRetryDelaysMs: [2 * 60_000, 10 * 60_000] as readonly number[],
+  /**
+   * A signal's later retries wait this many times as long as its first (`ServerLimits.eventRetryMinutes`). How many
+   * times it is sent again, and when an automation waiting for the user reminds them, are runtime limits too
+   * (`eventRetries`, `pauseReminderHours`), changed in Settings.
+   */
+  signalRetryGrowth: 5,
   /**
    * A wake that finds its conversation held (a job's end waiting in its queue, a member's turn taken again after a
    * usage limit): looked at again this often, so many times.
@@ -119,9 +119,28 @@ export function recoveryStep(i: RecoveryInput): RecoveryStep {
   return 'settle';
 }
 
-/** Whether a timer fires at `now`: once, never before its time, never once cancelled. */
+/** Whether a timer fires at `now`: once, never before its time, never once claimed, fired or cancelled. */
 export function timerIsDue(status: DurableTimerStatus, wakeAt: number, now: number): boolean {
   return status === 'pending' && wakeAt <= now;
+}
+
+/**
+ * A timer at Harness Relay's start (`DurableRunStore.releaseClaims()`): one claimed when it stopped, which nothing
+ * took over (no run's record holds its work, its handler never finished), is pending again, to fire once more; any
+ * other stays as it is.
+ */
+export function releasedTimerStatus(status: DurableTimerStatus): DurableTimerStatus {
+  return status === 'claimed' ? 'pending' : status;
+}
+
+/**
+ * What a run not over becomes when another run of its conversation starts (`createRun()`, `carryOn()`): one waiting
+ * for the user was answered or replaced (`completed`); one that handed over to the run starting ends as it ended
+ * (`DurableCheckpoint.outcome`), never taken for cut off; any other was cut off (`aborted`).
+ */
+export function replacedRunStatus(status: 'running' | 'waiting_user', outcome?: 'completed' | 'failed' | 'aborted'): DurableRunStatus {
+  if (status === 'waiting_user') return 'completed';
+  return outcome ?? 'aborted';
 }
 
 export interface UsageResetWaitInput {
@@ -185,11 +204,17 @@ export function makeUpStep(i: MakeUpTurnInput): MakeUpStep {
 
 /**
  * Whether an automation's run that waits for the user reminds them, once, when its reminder comes due: only while it
- * still waits and the automation is still on (an answer, or switching it off, ends the wait), and then as a
- * notification too, where the user's notification settings want what it needs.
+ * still waits, the automation is still on (an answer, or switching it off, ends the wait) and the reminder is on
+ * (`ServerLimits.pauseReminderHours` above 0, read as it comes due: turning it off holds back one already set), and
+ * then as a notification too, where the user's notification settings want what it needs.
  */
-export function pauseReminderSends(i: { waitingUser: boolean; automationOn: boolean }): boolean {
-  return i.waitingUser && i.automationOn;
+export function pauseReminderSends(i: { waitingUser: boolean; automationOn: boolean; reminderOn: boolean }): boolean {
+  return i.waitingUser && i.automationOn && i.reminderOn;
+}
+
+/** The tries an automation's event or webhook call gets, the first included: one, and `eventRetries` more. */
+export function eventSignalAttempts(eventRetries: number): number {
+  return 1 + Math.max(0, Math.floor(eventRetries));
 }
 
 export interface HeartbeatCheckInput {
@@ -276,10 +301,13 @@ export function holdReleaseStarts(i: HoldReleaseInput): boolean {
   return !i.stopped && !i.running && !i.closing && !i.deleting;
 }
 
-/** The wait before a signal's next try, after its `attempt`th (1-based) failed. */
-export function signalRetryDelayMs(attempt: number): number {
-  const delays = DURABLE_LIMITS.signalRetryDelaysMs;
-  return delays[Math.min(Math.max(attempt, 1), delays.length) - 1]!;
+/**
+ * The wait before a signal's next try, after its `attempt`th (1-based) failed: `firstMs` after the first
+ * (`ServerLimits.eventRetryMinutes`), `signalRetryGrowth` times as long after each later one.
+ */
+export function signalRetryDelayMs(attempt: number, firstMs: number): number {
+  const first = Math.max(60_000, firstMs);
+  return attempt <= 1 ? first : first * DURABLE_LIMITS.signalRetryGrowth;
 }
 
 /** What a member's session record names (`attemptSession()`, `bend/durable.bend`'s `attempt_record_session`). */

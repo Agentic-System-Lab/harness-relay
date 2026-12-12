@@ -4853,12 +4853,20 @@ export const en: Messages = {
 
   runtimeLimits: {
     title: 'Runtime limits',
-    hint: 'Adjust the limits that shape team size, turn timeouts, automatic check fixes, recovery from failures and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.',
+    hint: "Adjust the limits that shape team size, turn timeouts, automatic check fixes, recovery from failures, automations' retries and reminders, and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.",
     groups: {
       team: 'Teams & turns',
       recovery: 'Failures & restarts',
+      automations: 'Automations',
       jobs: 'Background jobs',
     },
+    groupHints: {
+      team: 'Team size, turn time limit, check fixes, accounts',
+      recovery: 'Retries, model switches, carrying on after a restart, silent turns, long chats',
+      automations: 'Failed events sent again, and the reminder while it waits for you',
+      jobs: 'How many at once, how long, wakes in a row',
+    },
+    groupNeedsFix: 'A value needs fixing',
     sources: {
       saved: 'Custom',
       env: 'From env',
@@ -4939,6 +4947,24 @@ export const en: Messages = {
         description:
           'How much of the chat a member starting a new session (a new member, a switched model) reads as it was written; the older messages reach it as a short summary. 0 sends the whole chat.',
         unit: 'chars',
+      },
+      eventRetries: {
+        label: "Automatic retries of an automation's event",
+        description:
+          "How many times an automation's event or webhook call is sent again when its run failed by itself. A run you stopped, or one waiting for your answer, is never sent again. Applies to events that arrive after you save. 0 turns retries off.",
+        unit: 'times',
+      },
+      eventRetryMinutes: {
+        label: 'Wait before an event is sent again',
+        description:
+          'How long after its run failed an event is sent again the first time; each later time waits five times as long (2 minutes, then 10, by default).',
+        unit: 'min',
+      },
+      pauseReminderHours: {
+        label: 'Reminder while an automation waits for you',
+        description:
+          "How long an automation's run may wait for your answer before you are reminded, once: in its chat, by a notification and in the inbox. Its next times are skipped while it waits. 0 turns the reminder off.",
+        unit: 'hours',
       },
     },
     rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,

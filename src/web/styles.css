@@ -12060,18 +12060,7 @@ a.share-action {
 
 /* Settings → Advanced → Runtime limits: editable server limits overriding startup env vars immediately. */
 .runtime-limits-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
   margin: 12px 0;
-}
-
-.runtime-limits-group-title {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: none;
 }
 
 .runtime-limits-list {

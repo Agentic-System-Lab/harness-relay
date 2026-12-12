@@ -148,6 +148,9 @@ const RANGES = {
   RELAY_RESTART_RESUMES: [SERVER_LIMIT_SPECS.restartResumes.min, SERVER_LIMIT_SPECS.restartResumes.max],
   RELAY_TURN_HEARTBEAT_MIN: [SERVER_LIMIT_SPECS.turnHeartbeatMinutes.min, SERVER_LIMIT_SPECS.turnHeartbeatMinutes.max],
   RELAY_FRESH_HISTORY_MAX_CHARS: [SERVER_LIMIT_SPECS.freshHistoryMaxChars.min, SERVER_LIMIT_SPECS.freshHistoryMaxChars.max],
+  RELAY_EVENT_RETRIES: [SERVER_LIMIT_SPECS.eventRetries.min, SERVER_LIMIT_SPECS.eventRetries.max],
+  RELAY_EVENT_RETRY_MIN: [SERVER_LIMIT_SPECS.eventRetryMinutes.min, SERVER_LIMIT_SPECS.eventRetryMinutes.max],
+  RELAY_PAUSE_REMINDER_HOURS: [SERVER_LIMIT_SPECS.pauseReminderHours.min, SERVER_LIMIT_SPECS.pauseReminderHours.max],
 } as const;
 
 /** Parses a whole-number environment variable within `[min, max]`; returns undefined when unset, NaN when invalid. */
@@ -363,6 +366,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     restartResumes: whole('RELAY_RESTART_RESUMES', DEFAULT_LIMITS.restartResumes),
     turnHeartbeatMinutes: whole('RELAY_TURN_HEARTBEAT_MIN', DEFAULT_LIMITS.turnHeartbeatMinutes),
     freshHistoryMaxChars: whole('RELAY_FRESH_HISTORY_MAX_CHARS', DEFAULT_LIMITS.freshHistoryMaxChars),
+    eventRetries: whole('RELAY_EVENT_RETRIES', DEFAULT_LIMITS.eventRetries),
+    eventRetryMinutes: whole('RELAY_EVENT_RETRY_MIN', DEFAULT_LIMITS.eventRetryMinutes),
+    pauseReminderHours: whole('RELAY_PAUSE_REMINDER_HOURS', DEFAULT_LIMITS.pauseReminderHours),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
     voiceDir,
@@ -406,6 +412,9 @@ export function limitsOf(c: ServerLimits): ServerLimits {
     restartResumes: c.restartResumes,
     turnHeartbeatMinutes: c.turnHeartbeatMinutes,
     freshHistoryMaxChars: c.freshHistoryMaxChars,
+    eventRetries: c.eventRetries,
+    eventRetryMinutes: c.eventRetryMinutes,
+    pauseReminderHours: c.pauseReminderHours,
   };
 }
 

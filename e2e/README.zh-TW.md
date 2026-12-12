@@ -1023,7 +1023,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 環境變數設定的上限
 
-[`limits.spec.ts`](specs/limits.spec.ts)：用 `RELAY_MAX_TEAM_AGENTS=2`、`RELAY_MAX_ACCOUNTS=2`、`RELAY_TURN_TIMEOUT_MIN=90`，以及背景工作的 `RELAY_JOBS_PER_CHAT=1`、`RELAY_JOBS_RUNNING=3`、`RELAY_JOB_MAX_HOURS=48` 與 `RELAY_JOB_WAKES_IN_A_ROW=5`，以及失敗回合的 `RELAY_TURN_RETRIES=1` 啟動的伺服器。
+[`limits.spec.ts`](specs/limits.spec.ts)：用 `RELAY_MAX_TEAM_AGENTS=2`、`RELAY_MAX_ACCOUNTS=2`、`RELAY_TURN_TIMEOUT_MIN=90`，以及背景工作的 `RELAY_JOBS_PER_CHAT=1`、`RELAY_JOBS_RUNNING=3`、`RELAY_JOB_MAX_HOURS=48` 與 `RELAY_JOB_WAKES_IN_A_ROW=5`，失敗回合的 `RELAY_TURN_RETRIES=1`，以及自動化提醒的 `RELAY_PAUSE_REMINDER_HOURS=8` 啟動的伺服器。
 
 | 情境 | 檢查的內容 |
 | --- | --- |
@@ -1031,7 +1031,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 人數超過上限的範本說明它為何不能用，首席 agent 也不會選它 | 「三方辯論」說明一個團隊最多兩位成員；首席 agent 選它時，卡片說明原因，改用截成兩位的「一般問題智囊團」（Analyst 與 Critic）。 |
 | 排程的說明顯示回合逾時 | 在摘要的**更多設定**選**詢問我**（Ask me）時，新自動任務頁說明 agent 每回合最多等 90 分鐘。 |
 | 設定到上限就不能再加帳號，工具庫顯示背景工作的上限 | 第二個帳號之後，**新增帳號**（Add an account）停用並說明原因；設定 → 進階 → 工具庫 → **背景工作**說明每個對話同時一個、整台電腦三個、每個最多 48 小時，以及連續叫醒五次。 |
-| 設定 → 進階 → 執行上限即時覆寫環境變數的上限、拒絕互相衝突的值，也能重設 | 卡片標出由環境變數設定的上限與用預設值的上限；每個對話的背景工作上限大於伺服器的、或自動組隊上限大於團隊上限時，說明原因並停用**儲存**；儲存的新值不必重新啟動就生效（`GET /api/limits`、接受三位成員的範本、工具庫與新自動任務頁的說明）；重設一個上限時另一個未儲存的修改保留，**全部重設**恢復環境變數與預設值。 |
+| 設定 → 進階 → 執行上限即時覆寫環境變數的上限、拒絕互相衝突的值，也能重設 | 四組都是收合列，一開始全部收合，點一下展開；收合的組裡有值超出範圍時，收合列會說明，修改也保留。卡片標出由環境變數設定的上限與用預設值的上限（「自動化」一組裡，提醒來自環境變數，事件重試用預設值）；每個對話的背景工作上限大於伺服器的、或自動組隊上限大於團隊上限時，說明原因並停用**儲存**；儲存的新值不必重新啟動就生效（`GET /api/limits`、接受三位成員的範本、工具庫與新自動任務頁的說明）；重設一個上限時另一個未儲存的修改保留，**全部重設**恢復環境變數與預設值。 |
 
 ## 語言
 
