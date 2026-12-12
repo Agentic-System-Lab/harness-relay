@@ -41,6 +41,14 @@ src/
   shared/memory.ts         long-term memory: a reply's <remember> and <forget> blocks, hiding them while it streams, the words notes are matched by, the pinned and recalled notes (server and UI)
   shared/handoffs.ts       secrets and fixed commands: a reply's <secret>, <command> and <command-run> blocks, hiding them while it streams, the checks of names, hosts and folders, masking (server and UI)
   shared/steps.ts          steps for the user: a reply's <steps> block, hiding it while it streams, the user's answer as their message says it (server and UI)
+  shared/ask.ts            [ASK_USER]: a member asking the user and waiting for the answer (server and UI)
+  shared/handBack.ts       a chat Harness Relay handed back at one of its limits: the reason (handBackOf), what Relay sent itself (relayMade), whether it still waits for the user (handBackNote)
+  shared/checks.ts         team checks: the patterns, and where a conversation's latest result stands (server and UI)
+  shared/skills.ts         skills picked with /: a typed /name found and taken out of a message (server and UI)
+  shared/taskDepends.ts    what a project's task depends on: no loop, same project, at most TASK_LIMITS.dependsOn; a rename carried where another chat's words name it (titleMentions)
+  shared/math.ts           LaTeX math in Markdown as the chat typesets it and the @mention rule skips it
+  shared/media.ts          what local media a reply may show through the media endpoint (server and UI)
+  shared/ui.ts uiExpr.ts  interactive replies (Generative UI): relay-ui specs and relay-html canvases split out (splitUi, splitHtmlWidgets), checked (validateUiAnswer), their expressions evaluated without running JS
   shared/review.ts         lead review: where the next review starts, finding the words a review quotes in a reply (server and UI), each reply's marks
   shared/notify.ts         alerts: what changed in a conversation that the user is told of (a reply done, needs you), and its text's detail (server and UI)
   shared/diff.ts           the note that ends a diff the server cut short (written by the server, told apart by the diff dialog)
@@ -59,10 +67,15 @@ src/
     signin.ts              the sign-in link the server and `npm run login` print
     protect.ts             what agents below full access may not reach: the browsers' folders and the database with the secrets' key file (protectedReads), Harness Relay's own folder in edit mode
     orchestrator.ts        team turns: who speaks next, prompt delivery, streaming into messages; auto team, resend
+    turnRecovery.ts        a failed turn and a run a stop cut off: the error's kind (classifyRunError), what the turn does next (recoveryStep: a retry, another model or account), a run carried on after a restart
+    skillMenu.ts doctor.ts the message box's / menu of skills (skillMenu, newChatSkillMenu), a message sent with skills, and the built-in harness-relay-doctor's report (doctorReport, doctorSection)
     planner.ts             auto team: lead-agent prompt (question, history, current team, each CLI's models and tools, the tool library), reply parsing, runnable team, fallback;
                            changing a team at the user's request (revise prompt, `decideRevision`)
     roleGuides.ts          how each model family takes a role best, for the roles the lead agent writes (only the families its CLIs can run)
     taskGroups.ts          projects: what their routes take, what a reply's task blocks do (applyTaskOps), what a member's turn is told of its project (taskNow), whether a move changes a project
+    projectPlan.ts         the lead member's plan for a project's chats: what it reads (goal attachments, the folder, existing chats' excerpts), each planned chat edited by hand (editPlannedThread)
+    adjustmentReviews.ts projectAdjustments.ts  the lead member's suggested adjustments to a project's tasks, versioned, applied only as the user selects them, in one transaction
+    projectSecrets.ts redact.ts  what a project's messages and cards are blanked of: keys in their makers' formats (redactKeyFormats) and the values the thread knows are secret (knownSecrets)
     projectFolders.ts      project folders: a project's folder made a repository's top (projectRoot), its filtered snapshot (projectHead), a moving chat's files imported into its team's worktree
                            with rollback (importChatFiles), the root's files named as secrets kept from runs (secretFile, secretScan), a share's secrets found (secretsInChange), what a turn is told
     treeScan.ts            the walk every protection that lists a folder goes through (secret files, the team checks' protected paths, the .env files blanked): every folder, without holding the event loop,
@@ -72,12 +85,17 @@ src/
     leadDrafts.ts          the lead agent's drafts for the editors that are not a conversation's team (LeadDrafts): a template, team checks, a schedule,
                            the sidebar's group suggestions; one read-only, fresh run each, in the project or an empty folder, a new one stopping the last
     checksDraft.ts         team checks the lead agent writes: its prompt (the project read first), the list checked rule by rule (decideChecks)
+    checks.ts              team checks: the rules Harness Relay checks itself once the team has answered (protected paths, commits, subjects, previews), a run's baseline and result (RunCheck)
+    checkCommands.ts       a team check's command (runCheckCommand): a fixed shell script, below full access in Harness Relay's own sandbox with no network; the sandbox's refusals read (sandboxDenial)
+    writeGuard.ts          the team checks' protected paths for a member's turn, as globs for each CLI's own refusals
+    hooks.ts hookShim.ts   the team checks' hooks run before and after a CLI's own tool calls (HOOK_PROVIDERS); the hook program that reaches the server over the gateway's socket
     scheduleDraft.ts       a schedule the lead agent writes for the schedule form: its prompt (the time in the user's zone, the accounts), decideSchedule
     memory.ts              long-term memory: what replies' blocks do to the notes, the user's changes, what a turn is given, the lead agent tidying the notes (its prompt, its changes applied)
     suggestions.ts         suggestions to explore (the lead member's, on by default): the lead agent's passes over what the user said lately (when, what it reads, its prompt, which suggestions are kept), Explore, Not interested, Forget, the inbox's part (Suggestions)
     outsideHistory.ts      the user's own sessions with the CLIs outside Harness Relay, read for suggestions unless turned off (on by default): the prompts they typed, without the sessions Harness Relay ran (by the ids its runs reported, the CLI's own marks, and their age) or other programs' and subagents', secrets blanked; files read in part, never through a link; a CLI's database opened read-only, leaving nothing beside it
     outsideReaders.ts      one reader per CLI for those sessions (READERS): where each keeps them, which changed since a time, and the prompts the user typed in one
     reviewer.ts            lead review: what the lead agent reads of the team's replies, its prompt, its reply turned into a review
+    approvalReview.ts      Approve for me: the lead agent reviewing each approval request, read-only, before the user is asked (its prompt, its answer, what it never reviews)
     scheduler.ts           schedules: sends each conversation's scheduled message when it comes due, missed times, notes; checks what the automations that start when something happens wait for (watchTick, check)
     idle.ts                IMAP IDLE for the automations that wait for new mail: a connection for each account and folder, checking its automations when the server says mail arrived; renewed, opened again after a drop or a sleep, backing off (IdleWatcher)
     watch.ts               what such an automation waits for, checked by Harness Relay itself (the first check only records): a new mail (checkMail: UIDVALIDITY and the highest UID seen), an event about to begin (checkCalendar), a pull request or a failed CI run through gh (checkGithub), a file in the working directory (checkFiles, patternWalk, patternRegex; only recorded while a run writes there); the <event> blocks' bodies within 20 KB (fitEvent), the next check and its backoff
@@ -86,11 +104,13 @@ src/
     gateway.ts             Harness Relay's own tools: the gateway's socket and loopback HTTP endpoint, each turn's grant (token, MCP server spec), tiers (read, act, send), calls
     gatewayShim.ts         the MCP server the CLIs start for them (a copy for each turn, beside its token in data/tmp): MCP on stdio, calls over the socket
     runCode.ts             run_code (Settings → Advanced → Labs): an agent's JavaScript that calls the turn's other tools, its runner in Harness Relay's own sandbox with no network, its calls over its own stdio, its limits
+    jobs.ts                background jobs: a member's long command run apart from its turn (JobManager), within the live limits, its end waking the member that started it
     llmQuery.ts            RLM mode's sub-model (Settings → Advanced → Labs): one plain completion with no tools on a model connection of Settings, the only inference request the server makes itself
     cliSubModel.ts         RLM mode's sub-model through a CLI (cli:<provider>[:<account>][/<model>]): one toolless, read-only turn of Claude Code, Copilot or Muse Code as one of the user's accounts, in an empty folder of its own (RunOptions.toolless)
     outbox.ts              the outbox for outgoing messages, Google Docs changes and Obsidian note proposals. Each waits for the user to confirm or discard it
     handoffs.ts            secrets and fixed commands by working directory: the secrets' values in the credential store, their names, the commands and their pins in app_settings
     fixedCommands.ts       a fixed command's pin (the code in its folder) and its run in Harness Relay's own sandbox: its hosts only, its secrets in a file, its output masked
+    handoffGaps.ts         the secret and command cards a reply left out, asked of the same session once more, then filled by Harness Relay itself (fillGaps)
     interactive.ts         interactive commands: an <interactive> card's run, started by the user only, with the user's rights in a folder of its own, its output masked, typing as typed, ended by Cancel, its time limit or the server
     askpassShim.ts         the password helper an interactive command's `sudo -A`, ssh or git asks, over the gateway's socket with its session's token
     browser/               the browser tools: their own Chromium per conversation over its debugging pipe (`cdp.ts`), which browser (`find.ts`), what it may open, reading pages, clicks, typing and screenshots (`session.ts`), the proxy every connection goes through (`proxy.ts`), the tools on the gateway (`tools.ts`)
@@ -124,6 +144,8 @@ src/
       index.ts             runner registry, and `openAgents`; every runner keeps each session id its CLI reports for one of Harness Relay's runs (`sessionLog`, set to `Store.recordCliSession`), for suggestions to leave out
     process.ts             spawn/kill helpers (process groups, line streaming, raw-byte capture, timeouts), runSync() for a quick probe the server waits for, converse() and converseFramed() for a short JSON-RPC exchange (JSON lines, or LSP's Content-Length frames: FrameDecoder)
     winLaunch.ts           on Windows, what to start for a CLI that is a .cmd (npm's shims, Cursor's and Muse Code's launchers)
+    executable.ts          looking for a program on the PATH (findOnPath, searchDirs), leaving out WSL's Windows drives
+    cliVersion.ts          a CLI too old to start (MIN_VERSIONS): its version read once (cliVersion, tooOld), every run refused before it starts
     ports.ts               Harness Relay's ports: 8787 (npm start, the desktop app), 8789 and Vite's 5173 (npm run dev, or the next free ones), PORT over either
     config.ts              what the environment sets at startup: accounts per CLI, team size, the turn timeout, voice input's download folders and its own folder, where Microsoft's sign-in and Graph are (checked; the server refuses to start on a value that is not valid)
     share.ts               sharing a conversation: the page as a secret gist through the user's gh (create, delete), its link on the viewer (by the id alone for a gist address without its owner); the files its replies link to (found as the download route finds them, of any kind, named apart) in a second secret gist that git pushes them into, signed in by gh, found again by its token when gh cannot say it made it
@@ -136,6 +158,7 @@ src/
     db.ts                  open SQLite, migrations, transaction(), the data folder's lock (lockDataDir)
     store.ts               conversations, messages, agent sessions, presets, sidebar groups, search, schedules, the notification inbox
     settings.ts            provider settings, each CLI's accounts, default cwd, the CLIs' own homes, child-process env
+    agentEnv.ts            which model keys of the server's environment each CLI is given (withheldEnv): its own, others' only when the user passes them on
     agentsview.ts          AgentsView: each conversation sent as one thread, the agents' sessions linked under it (Cursor's and the open agents' as Harness Relay recorded them)
     secrets.ts             OS credential store for API keys (keyring), availability check; without one, the database encrypted with the key in secrets.key (openSecretStore)
     backends.ts            the open agents' model backends: API keys and custom endpoints (keyring, `model_backends`) and the deleted endpoints' ids (`deleted_endpoints`), `backendRun()` for one run; `endpointRunModel()` for a run of Claude Code, Codex, Grok or Copilot on an endpoint, or refused on a deleted one
@@ -147,6 +170,9 @@ src/
     fsRemove.ts            removing what a run left without following links; the owner's permissions given back only at a start whose sweeps found nothing left
     tools.ts               the tool library: MCP servers (secrets in the keyring; an HTTP server's own sign-in kept with it), skills (SKILL.md front matter), memory; what each agent gets
     previewFiles.ts        bounded app snapshots, public asset filtering and static HTTP responses
+    appPreviews.ts previewTarget.ts  one-click app previews: entry and npm script detection, worktree selection, a credentialed origin per session
+    previewDocker.ts previewRuntime.ts previewDockerPackages.ts previewDockerWire.ts  a local Docker engine found; npm builds and Node.js backends in offline Linux containers
+    previewContainer.ts previewCompose.ts previewTar.ts previewEngine.ts  a project with a Dockerfile or compose file previewed: its plan, its snapshot sent to docker build, the main service's terminal
     files.ts               browsing a conversation's files: roots, listing, preview (and its version), path checks, what a folder's ZIP holds
     fileEdit.ts            changing files from the Files panel: the roots it writes in, a text file saved over its version, a new file, uploading files and folders (with subfolder creation), deleting a file or a folder; written at once without following links
     zip.ts                 a ZIP file written as it is sent (deflate, data descriptors, UTF-8 names)
@@ -172,8 +198,10 @@ src/
     alerts.ts              notifications and sound when agents finish or need the user (Settings → Notifications): the browser's choices, what it can do, what the page does in each situation, one tab per alert, the push subscription kept in step, the sound
     inbox.ts               the notification inbox in the page: the bell's count, which chat's notifications are read as it is on screen, each one's line and mark
     chat.ts                ChatView's pure logic: stream reconnect decision, Apply availability, team-drawer draft and the team it edits, when the messages follow new output and when the button to their end shows
+    commandExplain.ts      an approval card's line in plain words above its command (display only; what is allowed is read by src/server/commands.ts)
     diff.ts                the diff dialog's files: git's diff split into a section per file (its path, however git writes it, status and counts), a file whose type changed as one, where the server cut it short, each line's colour
     review.ts              the words a lead review quotes, marked in their replies (CSS Custom Highlight API), and jumping between a reply and its review
+    results.ts filePlaces.ts  a reply's result cards: the documents its turn added or changed, the lines a card previews, where the Files panel was last in each chat
     focus.ts               focus reading: the setting as this browser last saw it (Settings → Lead member decides), which replies fold and where (the answer's opening), what needs the user, the round's digest (its review summary from a ready lead review only; above the lead review that ends the list, `digestBefore()`), the read positions and what came in since (FocusDigest, focus.css)
     plainText.ts           a reply's plain text for a line or a sentence: graphemes, clipping, plainLine (the shared page's and the digest's)
     sidebar.ts             the sidebar's pure logic: conversations in their groups, each family of branches as a tree, pending moves, the pinned conversations and pending pins, a collapsed group's or family's state
@@ -183,6 +211,9 @@ src/
     templates.ts           the template editor's pure logic: whether a template was changed, what the lead agent changed of its name and description
     groups.ts              the sidebar's "Organize groups" dialog: the lead agent's suggestions ticked or not, and what applying them sends
     taskGroups.ts          projects in the page: what a move into or out of one warns about (taskMove), the board's columns and threads
+    taskMap.ts             the board's map of tasks: its pure layout from the links and dependencies, what fades, which tasks have unshared changes (hasUnshared)
+    planEdit.ts            a planned task's editor: saved on the version its fields came from, a newer one merged in (rebaseDraft)
+    checks.ts skills.ts agentEnv.ts  the team checks' editor and card, the / skill menu, which keys New chat says an installed CLI is not given
     files.ts               the file browser's pure logic: breadcrumb, filter, code language, line count, a folder's ZIP choice
     fileEdit.ts            the Files panel's editing and uploading: when it offers to edit, what a text box holds, the save key, what a pick or drop of files and folders sends
     attachments.ts         attaching folders: what a picked or dropped folder holds (without .git, node_modules and the system's files), and what fits a message's limits
@@ -224,6 +255,9 @@ src/
     tour.ts                the guided tour's topics, which this browser read, and whether to open or ask about it (the tour itself loads when it opens)
     chunks.ts              a part of the page loaded when first needed that could not be (a page open across an update): the page reloads once for it, not again within a minute (loadPart)
     limits.ts              the server's limits (GET /api/limits: accounts per CLI, team size, the turn timeout), the defaults until they arrive, asked again when a component opens, a chat's live updates reconnect, the sidebar reaches the server again or the page is shown again (only while a component shows them: never on the sign-in page)
+    runtimeLimits.ts       Settings → Advanced → Runtime limits: the pure helpers of its card (LimitsSettings)
+    widget.ts              a relay-html canvas in a sandbox="allow-scripts" iframe with a zero-network CSP, and its postMessage bridge
+    katexRender.ts pdf.ts pdfText.ts pdfFix.ts shareCard.ts  KaTeX loaded with the first formula; PDFs drawn by pdf.js; a shared page's card drawn on a canvas
     refresh.ts             the CLIs' status as the server checked it last (newerStatuses), and loads of what it does not date, such as the model catalog, in the order asked for (latestLoader)
     theme.ts               the light or dark theme: the system's, or the one chosen in Settings → Appearance (data-theme, kept in localStorage)
     locales/               zh-TW.ts (source of the message shape), en.ts

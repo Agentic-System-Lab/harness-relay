@@ -41,6 +41,14 @@ src/
   shared/memory.ts         長期記憶：回覆中的 <remember> 與 <forget> 區塊、串流時把它們藏起來、比對記憶用的詞、釘選與提供的記憶（伺服器與介面）
   shared/handoffs.ts       密鑰與固定指令：回覆中的 <secret>、<command> 與 <command-run> 區塊、串流時把它們藏起來、名稱主機與資料夾的檢查、遮蔽（伺服器與介面共用）
   shared/steps.ts          要使用者做的步驟：回覆中的 <steps> 區塊、串流時把它藏起來、使用者的回答在訊息中的寫法（伺服器與介面）
+  shared/ask.ts            [ASK_USER]：成員問使用者並等回答（伺服器與介面共用）
+  shared/handBack.ts       Harness Relay 在它的上限把對話交還給使用者：原因（handBackOf）、Relay 自己送的（relayMade）、是否仍在等使用者（handBackNote）
+  shared/checks.ts         團隊檢查：路徑樣式，以及對話最新結果的狀態（伺服器與介面共用）
+  shared/skills.ts         用 / 選的技能：從訊息裡找出並拿掉打出的 /名稱（伺服器與介面共用）
+  shared/taskDepends.ts    專案任務依賴哪些任務：不成圈、同一專案、最多 TASK_LIMITS.dependsOn 個；改名時帶到其他對話提到它的地方（titleMentions）
+  shared/math.ts           Markdown 裡的 LaTeX 數學式：對話怎麼排版、@mention 規則怎麼略過
+  shared/media.ts          回覆可以透過媒體端點顯示哪些本機媒體（伺服器與介面共用）
+  shared/ui.ts uiExpr.ts  互動回覆（Generative UI）：拆出 relay-ui 規格與 relay-html 畫布（splitUi、splitHtmlWidgets）、檢查（validateUiAnswer），運算式不執行 JS 就求值
   shared/review.ts         首席 agent 審閱：下一次審閱從哪裡讀起、在回覆中找出審閱引用的文字（伺服器與介面共用）、每則回覆的標記
   shared/notify.ts         通知：對話裡哪些變化要告訴使用者（回覆完、需要你），以及通知文字的細節（伺服器與介面共用）
   shared/diff.ts           伺服器截斷 diff 時加在最後的說明（伺服器寫入，diff 對話框辨認）
@@ -59,10 +67,15 @@ src/
     signin.ts              伺服器與 `npm run login` 印出的登入連結
     protect.ts             完全存取以外的 agent 碰不到的地方：瀏覽器的資料夾與資料庫連同機密的金鑰檔（protectedReads）、可編輯模式下 Harness Relay 自己的資料夾
     orchestrator.ts        團隊回合：決定誰發言、交付 prompt、把串流寫進訊息；自動組隊、重新傳送
+    turnRecovery.ts        失敗的回合與被停止打斷的執行：錯誤的種類（classifyRunError）、回合接下來怎麼做（recoveryStep：重試、換模型或帳號）、重新啟動後接續執行
+    skillMenu.ts doctor.ts 輸入框的 / 技能選單（skillMenu、newChatSkillMenu）、帶技能送出的訊息，以及內建 harness-relay-doctor 的報告（doctorReport、doctorSection）
     planner.ts             自動組隊：首席 agent 的 prompt（問題、歷史、目前的團隊、各 CLI 的模型與工具、工具庫）、解析回覆、可執行的團隊、備援方案；
                            依使用者的要求修改團隊（修改用的 prompt、`decideRevision`）
     roleGuides.ts          各模型家族最適合的角色寫法，供首席 agent 寫角色時參考（只給它的 CLI 能跑的家族）
     taskGroups.ts          專案：路由接受什麼、回覆的任務區塊做了什麼（applyTaskOps）、成員的回合會被告知專案的哪些內容（taskNow）、一次移動是否會進出專案
+    projectPlan.ts         首席成員為專案規劃的對話：它讀什麼（目標附件、專案資料夾、現有對話的節錄），每個規劃的對話可以手動編輯（editPlannedThread）
+    adjustmentReviews.ts projectAdjustments.ts  首席成員對專案任務的調整建議：有版本、只套用使用者勾選的、在同一個交易裡完成
+    projectSecrets.ts redact.ts  專案訊息與卡片要遮掉的：各家格式的金鑰（redactKeyFormats），以及對話知道是密鑰的值（knownSecrets）
     projectFolders.ts      專案資料夾：讓專案資料夾成為 repository 的頂層（projectRoot）、過濾機密檔案後的快照（projectHead）、移進來的對話把檔案複製到團隊的 worktree，失敗時復原
                            （importChatFiles）、根目錄裡以檔名看出是密鑰、不給執行讀的檔案（secretFile、secretScan）、找出分享裡的密鑰（secretsInChange）、回合會被告知什麼
     treeScan.ts            每個列出資料夾內容的保護都經過的走訪（密鑰檔案、團隊檢查的受保護路徑、要遮掉的 .env 檔）：讀過每個資料夾而不卡住 event loop，
@@ -72,12 +85,17 @@ src/
     leadDrafts.ts          首席 agent 替對話團隊以外的編輯器起草（LeadDrafts）：範本、團隊檢查、排程、側邊欄的群組建議；
                            每次都是唯讀、不沿用 session 的一次執行，在專案或空資料夾裡，新的會停掉上一個
     checksDraft.ts         首席 agent 撰寫的團隊檢查：它的 prompt（先讀專案），清單逐條檢查（decideChecks）
+    checks.ts              團隊檢查：團隊回答完後 Harness Relay 自己檢查的規則（受保護的路徑、commit、主旨、預覽），一次執行的基準與結果（RunCheck）
+    checkCommands.ts       團隊檢查的指令（runCheckCommand）：固定的 shell 腳本，在完全存取以下時跑在 Harness Relay 自己的沙箱裡、沒有網路；讀出沙箱的拒絕（sandboxDenial）
+    writeGuard.ts          成員回合的團隊檢查受保護路徑，轉成各 CLI 自己拒絕寫入用的 glob
+    hooks.ts hookShim.ts   在 CLI 自己的工具呼叫前後執行的團隊檢查 hook（HOOK_PROVIDERS）；透過 gateway socket 連回伺服器的 hook 程式
     scheduleDraft.ts       首席 agent 替排程表單填寫的排程：它的 prompt（使用者時區的時間、帳號），decideSchedule
     memory.ts              長期記憶：回覆的區塊對記憶做了什麼、使用者的修改、一個回合拿到哪些記憶、首席 agent 整理記憶（它的 prompt、套用它的變更）
     suggestions.ts         主動提議探索（首席成員的，預設開啟）：首席 agent 查看使用者最近說了什麼（何時、讀什麼、它的 prompt、保留哪些提議）、探索、沒興趣、忘掉、收件匣的部分（Suggestions）
     outsideHistory.ts      使用者在 Harness Relay 以外自己用各 CLI 的對話，除非關掉（預設開啟）都會為提議讀取：使用者打的 prompt，不含 Harness Relay 執行的對話（依它的執行回報的 id、CLI 自己的標記與對話的時間），也不含其他程式與 subagent 的，密鑰先遮掉；檔案只讀一部分，不跟著連結走；CLI 的資料庫以唯讀開啟，旁邊不留下任何檔案
     outsideReaders.ts      這些對話每個 CLI 一個讀取器（READERS）：各自放在哪裡、某個時間之後有哪些變動，以及從一段對話取出使用者打的 prompt
     reviewer.ts            首席 agent 審閱：首席 agent 讀到的團隊回覆、它的 prompt、把它的回覆轉成審閱結果
+    approvalReview.ts      替我核准：在問使用者之前，首席 agent 以唯讀方式審閱每個核准請求（它的 prompt、它的回答、它絕不審閱的）
     scheduler.ts           排程：在到期時送出各對話的排程訊息、錯過的時間、對話中的說明；檢查當某件事發生時才啟動的自動任務在等的事（watchTick、check）
     idle.ts                等待新郵件的自動任務的 IMAP IDLE：每個帳號與資料夾一條連線，伺服器說收到郵件時檢查等它的自動任務；會重新開始，斷線或睡眠後重新連線，失敗時放慢（IdleWatcher）
     watch.ts               這種自動任務在等的事，由 Harness Relay 自己檢查（第一次檢查只記錄）：新郵件（checkMail：UIDVALIDITY 與看過的最大 UID）、即將開始的行程（checkCalendar）、透過 gh 的 pull request 或失敗的 CI（checkGithub）、工作目錄中的檔案（checkFiles、patternWalk、patternRegex；有執行在那裡寫時只記錄）；不超過 20 KB 的 <event> 區塊內容（fitEvent）、下次檢查與失敗後的延後
@@ -86,11 +104,13 @@ src/
     gateway.ts             Harness Relay 自己的工具：gateway 的 socket 與本機 HTTP 端點、每一回合的授權（權杖、MCP server 設定）、等級（read、act、send）、呼叫
     gatewayShim.ts         CLI 為它們啟動的 MCP server（每一回合一份，和權杖一起放在 data/tmp）：stdio 上的 MCP，經 socket 轉送呼叫
     runCode.ts             run_code（設定 → 進階 → 實驗室）：agent 寫的、呼叫這一回合其他工具的 JavaScript，它的 runner 跑在 Harness Relay 自己沒有網路的沙箱裡，呼叫走它自己的 stdio，以及它的限制
+    jobs.ts                背景工作：成員的長時間指令和回合分開執行（JobManager），在當時的上限內，結束時叫醒啟動它的成員
     llmQuery.ts            RLM 模式的子模型（設定 → 進階 → 實驗室）：用「設定」裡的模型連線做一次沒有工具的單純補全，是伺服器唯一自己發出的推論請求
     cliSubModel.ts         透過 CLI 問 RLM 模式的子模型（cli:<provider>[:<account>][/<model>]）：以使用者的某個帳號跑一回合沒有工具、唯讀的 Claude Code、Copilot 或 Muse Code，在它自己的空資料夾裡（RunOptions.toolless）
     outbox.ts              待送出匣，保存待寄的訊息、Google 文件變更與 Obsidian 筆記提案，各自等候使用者確認或捨棄
     handoffs.ts            依工作目錄保存的密鑰與固定指令：密鑰的值在憑證儲存區，名稱、指令和它們的鎖定在 app_settings
     fixedCommands.ts       固定指令的鎖定（資料夾裡的程式碼），以及它在 Harness Relay 自己的沙箱裡的執行：只開放它的主機、密鑰放在檔案裡、輸出經過遮蔽
+    handoffGaps.ts         回覆漏掉的密鑰與指令卡片：先在同一個 session 再問一次，再由 Harness Relay 自己補上（fillGaps）
     interactive.ts         互動指令：<interactive> 卡片的執行，只由使用者啟動，以使用者的權限在自己的資料夾裡執行，輸出經過遮蔽，輸入照原樣送出，由取消、時間上限或伺服器結束
     askpassShim.ts         互動指令的 `sudo -A`、ssh 或 git 詢問密碼時用的輔助程式，透過 gateway 的 socket 和它這次的權杖向卡片詢問
     browser/               瀏覽器工具：每個對話自己的 Chromium，透過它的除錯 pipe 操作（`cdp.ts`），用哪個瀏覽器（`find.ts`），能開啟什麼、讀取網頁、點擊、輸入與截圖（`session.ts`），每個連線都經過的 proxy（`proxy.ts`），以及 gateway 上的工具（`tools.ts`）
@@ -124,6 +144,8 @@ src/
       index.ts             runner 註冊表，以及 `openAgents`；每個 runner 都會記下 CLI 為 Harness Relay 每次執行回報的 session id（`sessionLog`，設成 `Store.recordCliSession`），讓提議略過它們
     process.ts             啟動/結束程序（process group、逐行串流、以位元組保存輸出、逾時），伺服器等它結束的簡短檢查用 runSync()，簡短 JSON-RPC 對話用 converse() 與 converseFramed()（JSON lines，或 LSP 的 Content-Length 分框：FrameDecoder）
     winLaunch.ts           在 Windows 上，CLI 是 .cmd 時要啟動什麼（npm 的包裝檔、Cursor 與 Muse Code 的啟動檔）
+    executable.ts          在 PATH 上找程式（findOnPath、searchDirs），略過 WSL 裡 Windows 磁碟機的資料夾
+    cliVersion.ts          太舊、不能啟動的 CLI（MIN_VERSIONS）：讀一次版本（cliVersion、tooOld），每次執行在開始前就拒絕
     ports.ts               Harness Relay 的 port：8787（npm start、桌面 app）、8789 與 Vite 的 5173（npm run dev，或下一個空的），PORT 優先
     config.ts              啟動時由環境變數設定的值：每個 CLI 的帳號數、隊伍人數、回合逾時、語音輸入的下載來源與它自己的資料夾、Microsoft 的登入與 Graph 在哪裡（會檢查；有不合法的值時伺服器拒絕啟動）
     share.ts               分享對話：透過使用者的 gh 把頁面放成 secret gist（建立、刪除），以及它在分享頁的連結（gist 網址沒有擁有者時只用 id）；回覆連結的檔案（照下載路由的方式找、不限種類、檔名不重複）用 git 推進另一個 secret gist（由 gh 幫 git 登入），gh 說不出是否建立了它時用代號再找出來
@@ -136,6 +158,7 @@ src/
     db.ts                  開啟 SQLite、遷移、transaction()、資料夾的鎖（lockDataDir）
     store.ts               對話、訊息、agent session、範本、側邊欄群組、搜尋、排程、通知收件匣
     settings.ts            provider 設定、各 CLI 的帳號、預設工作目錄、各 CLI 自己的家目錄、子程序環境變數
+    agentEnv.ts            伺服器環境裡的哪些模型金鑰交給各 CLI（withheldEnv）：它自己的；其他廠商的只在使用者轉交時才給
     agentsview.ts          AgentsView：每個對話送成一個 thread，成員的 session 連在底下（Cursor 與開源 agent 的是 Harness Relay 記下的）
     secrets.ts             存放 API key 的作業系統金鑰儲存區（keyring）、可用性檢查；沒有時改用以 secrets.key 加密的資料庫（openSecretStore）
     backends.ts            開源 agent 的模型來源：API key 與自訂端點（keyring、`model_backends`）與已刪除端點的 id（`deleted_endpoints`），以及一次執行用的 `backendRun()`；Claude Code、Codex、Grok 或 Copilot 在端點上執行，或因端點已刪除而拒絕時用的 `endpointRunModel()`
@@ -147,6 +170,9 @@ src/
     fsRemove.ts            不跟隨連結移除執行留下的東西；只有在清掃確定沒有殘留的啟動時，才恢復擁有者的權限
     tools.ts               工具庫：MCP 伺服器（機密值放在 keyring；HTTP 伺服器自己的登入跟著它保存）、skill（SKILL.md 的 front matter）、記憶；每位成員拿到哪些
     previewFiles.ts        應用程式預覽的檔案快照、公開資源篩選與 HTTP 回應
+    appPreviews.ts previewTarget.ts  一鍵 App 預覽：偵測入口與 npm 指令、選 worktree、每個 session 一個帶憑證的 origin
+    previewDocker.ts previewRuntime.ts previewDockerPackages.ts previewDockerWire.ts  偵測本機 Docker 引擎；在離線 Linux 容器裡 npm 建置、執行 Node.js 後端
+    previewContainer.ts previewCompose.ts previewTar.ts previewEngine.ts  預覽有 Dockerfile 或 compose 檔的專案：它的計畫、送給 docker build 的快照、主服務的終端機
     files.ts               瀏覽對話的檔案：可瀏覽的資料夾、列表、預覽（以及它的版本）、路徑檢查、資料夾 zip 的內容
     fileEdit.ts            從「檔案」面板修改檔案：可以寫入的根目錄、依版本儲存文字檔、新檔案、上傳檔案與資料夾（含建立子資料夾）、刪除檔案或資料夾；一次寫入且不跟隨連結
     zip.ts                 邊送邊寫的 ZIP 檔（deflate、data descriptor、UTF-8 檔名）
@@ -172,8 +198,10 @@ src/
     alerts.ts              agent 回覆完或需要使用者時的通知與提示音（設定 → 通知）：瀏覽器的選擇、它能做什麼、頁面在各種情況下怎麼做、每則通知只由一個分頁處理、與選擇同步的推播訂閱、提示音
     inbox.ts               頁面上的通知收件匣：鈴鐺上的數字、畫面上的對話何時把它的通知標為已讀、每一則的文字與標記
     chat.ts                ChatView 的純邏輯：串流是否重新連線、能否套用、團隊設定草稿與它編輯的團隊、訊息何時跟著新內容捲動，以及何時顯示回到最後的按鈕
+    commandExplain.ts      核准卡片指令上方的白話說明（只顯示；允許什麼由 src/server/commands.ts 判斷）
     diff.ts                diff 對話框的檔案：把 git 的 diff 拆成每個檔案一個區塊（路徑不論 git 怎麼寫、狀態與行數）、改變類型的檔案視為一個、伺服器在哪裡截斷、每一行的顏色
     review.ts              把首席 agent 審閱引用的文字標在回覆中（CSS Custom Highlight API），以及在回覆與審閱卡片之間跳轉
+    results.ts filePlaces.ts  回覆的成果卡片：這一回合新增或修改的文件、卡片預覽的幾行、每個對話裡檔案面板上次在哪
     focus.ts               重點閱讀：這個瀏覽器上次看到的設定（以設定 → 首席成員為準）、哪些回覆收合與收到哪裡（答案的開頭）、需要使用者處理的事、本輪重點（審閱摘要只取已完成的首席審閱；放在結束對話的首席審閱上面，`digestBefore()`）、閱讀位置與之後新增了什麼（FocusDigest、focus.css）
     plainText.ts           把回覆變成一行或一句純文字：字素、截斷、plainLine（分享頁與本輪重點共用）
     sidebar.ts             側邊欄的純邏輯：各群組的對話、每串分支排成樹狀、還沒確認的移動、釘選的對話與還沒確認的釘選、收合群組或分支的狀態
@@ -183,6 +211,9 @@ src/
     templates.ts           範本編輯器的純邏輯：範本有沒有被修改，首席 agent 改了名稱和說明的哪些地方
     groups.ts              側邊欄「整理群組」對話框：勾選或不勾首席 agent 的建議，以及套用時送出什麼
     taskGroups.ts          頁面上的專案：進出專案的移動要提醒什麼（taskMove）、看板的欄與各線
+    taskMap.ts             看板的任務關聯圖：依往來與依賴算出的純版面配置、哪一邊淡出、哪些任務有未分享的修改（hasUnshared）
+    planEdit.ts            規劃中任務的編輯器：以欄位來源的版本儲存，合併較新的版本（rebaseDraft）
+    checks.ts skills.ts agentEnv.ts  團隊檢查的編輯器與卡片、/ 技能選單、新對話告知已安裝的 CLI 拿不到哪些金鑰
     files.ts               檔案瀏覽的純邏輯：路徑導覽列、篩選、程式語言、行數、資料夾 zip 的選擇
     fileEdit.ts            「檔案」面板編輯與上傳的純邏輯：何時提供編輯、文字框裡的內容、儲存快捷鍵、選取或拖放的檔案與資料夾會送出哪些
     attachments.ts         附加資料夾：選取或拖放的資料夾有哪些檔案（不含 .git、node_modules 與系統的檔案），以及哪些在一則訊息的上限內
@@ -224,6 +255,9 @@ src/
     tour.ts                使用導覽的主題、這個瀏覽器看過哪些，以及要打開導覽還是詢問（導覽本身打開時才載入）
     chunks.ts              需要時才載入、卻載入不了的頁面部分（頁面在更新前就開著）：頁面為它重新載入一次，一分鐘內不再重載（loadPart）
     limits.ts              伺服器的上限（GET /api/limits：每個 CLI 的帳號數、隊伍人數、回合逾時），收到前用預設值；元件打開、對話的即時更新重新連上、側邊欄重新連到伺服器，或頁面再次顯示時會再問一次（只在有元件顯示它們時：登入頁絕不會問）
+    runtimeLimits.ts       設定 → 進階 → 執行上限：卡片（LimitsSettings）的純邏輯
+    widget.ts              relay-html 畫布：放在 sandbox="allow-scripts" 的 iframe、零網路的 CSP，以及它的 postMessage 橋接
+    katexRender.ts pdf.ts pdfText.ts pdfFix.ts shareCard.ts  第一個公式出現時才載入 KaTeX；用 pdf.js 畫 PDF；分享頁的卡片畫在 canvas 上
     refresh.ts             以伺服器最後一次檢查的結果為準的 CLI 狀態（newerStatuses），以及伺服器沒有標時間的資料（例如模型清單）依請求順序的載入（latestLoader）
     theme.ts               淺色或深色主題：跟隨系統，或在「設定 → 外觀」選的（data-theme，記在 localStorage）
     locales/               zh-TW.ts（訊息結構的來源）、en.ts
