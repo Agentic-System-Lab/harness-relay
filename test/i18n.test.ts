@@ -111,4 +111,20 @@ describe('web language', () => {
     expect(en.effortLabel('high')).toBe('High');
     expect(zhTW.effortLabel('high')).toBe('高（high）');
   });
+
+  it('says why a project block was not applied, and what approving a task goes on without, in both languages', () => {
+    const unclosed = { block: 'purpose' as const, reason: 'malformed' as const, why: 'unclosed' as const, max: 20 };
+    expect(en.taskGroup.part.unapplied(unclosed)).toBe(
+      'This task’s purpose not updated: a code fence (```) before it never closes, so all after it reads as code',
+    );
+    expect(zhTW.taskGroup.part.unapplied(unclosed)).toBe(
+      '沒有更新這個任務負責什麼：它前面的程式碼區塊（```）沒有結尾，之後的內容都被當成程式碼',
+    );
+    const failed = { block: 'card' as const, reason: 'failed' as const, title: 'Lost', max: 20 };
+    expect(en.taskGroup.part.unapplied(failed)).toBe('Card "Lost" not added or changed: Harness Relay could not apply it');
+    expect(zhTW.taskGroup.part.unapplied(failed)).toBe('沒有新增或修改卡片「Lost」：Harness Relay 沒能套用');
+    expect(en.taskGroup.reviewUndone(1)).toBe('Something it wrote for the project was not sent or applied: approving goes on without it');
+    expect(en.taskGroup.reviewUndone(3)).toBe('3 things it wrote for the project were not sent or applied: approving goes on without them');
+    expect(zhTW.taskGroup.reviewUndone(3)).toBe('有 3 項專案內容沒有送出或套用，確認後會在沒有它們的情況下往下進行');
+  });
 });

@@ -154,6 +154,7 @@ import {
   TASK_SEEN,
   applyTaskOps,
   openingGoes,
+  outstandingBlocks,
   projectFolderOf,
   runEndStep,
   stoppedLast,
@@ -163,6 +164,7 @@ import {
   stillUndone,
   undoneOf,
   wakesInARow,
+  withdrawnOnPass,
 } from './taskGroups';
 import { handBackNote, handBackOf, handBackReason, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../shared/handBack';
 import { knownSecrets } from './projectSecrets';
@@ -183,7 +185,7 @@ import {
   type PinEntry,
 } from './fixedCommands';
 import type { CommandPin } from './handoffs';
-import { asksAgain, handoffGaps, secretsScripts, wakesAfter, wakesBefore, type HandoffGap } from './handoffGaps';
+import { asksAgain, handoffCardBlock, handoffGaps, secretsScripts, wakesAfter, wakesBefore, type HandoffGap } from './handoffGaps';
 import { defaultInteractiveDeps, InteractiveRun, workdirConfigFiles, workdirDigest, type InteractiveDeps } from './interactive';
 import { splitSchedule } from '../shared/scheduleProposal';
 import type { Hub } from './hub';
@@ -234,7 +236,6 @@ import {
   handoffsNow,
   replyRepairPrompt,
   undoneNote,
-  untoldBlocks,
   scheduleNow,
   notesForAgent,
   outboxNotes,
@@ -1916,14 +1917,10 @@ export class Orchestrator {
    * one); a run of a saved fixed command goes to the outbox, for the user to send. `again`: a second
    * take-out for the same reply (the run that asked for the cards it left out), where what the reply has
    * already counts against each limit, and a secret it asks for or a command it proposes already gets
-   * no second card.
+   * no second card. `automation`: whether an automation's run wrote it, which every take-out of the reply
+   * must say (`handoffCardBlock()`): its cards are never acted on, nor replace one the user may act on.
    */
-  private takeHandoffs(
-    conv: Conversation,
-    msg: ChatMessage,
-    agent: AgentConfig,
-    o: { automation?: boolean; again?: boolean } = {},
-  ): boolean {
+  private takeHandoffs(conv: Conversation, msg: ChatMessage, agent: AgentConfig, o: { automation: boolean; again?: boolean }): boolean {
     const blocks = takeHandoffBlocks(msg);
     if (!blocks.length) return false;
     const folder = this.handoffFolder(conv);
@@ -1978,7 +1975,9 @@ export class Orchestrator {
       }
       const { kind: _kind, input, ...proposal } = b;
       // A saved command of the same name would be replaced (its schedules and outbox runs then run this one).
-      // One an automation's run proposed is never saved from its card: nobody watched that run.
+      // One an automation's run proposed is never saved from its card: nobody watched that run. Nor on native Windows,
+      // where Harness Relay's own sandbox does not run: the card says so at once.
+      const blocked = handoffCardBlock(this.fixedCommandDeps.platform === 'win32', o.automation);
       msg.parts.push({
         type: 'command',
         id: randomUUID(),
@@ -1987,20 +1986,15 @@ export class Orchestrator {
         status: 'proposed',
         ...(store.commandByName(folder, proposal.name) ? { replaces: true } : {}),
         ...(input ? { input } : {}),
-        // Nor on native Windows, where Harness Relay's own sandbox does not run: the card says so at once.
-        ...(this.fixedCommandDeps.platform === 'win32'
-          ? { blocked: 'windows' as const }
-          : o.automation
-            ? { blocked: 'automation' as const }
-            : {}),
+        ...(blocked ? { blocked } : {}),
       });
-      if (this.fixedCommandDeps.platform !== 'win32' && !o.automation) renewed.add(proposal.name);
+      if (!blocked) renewed.add(proposal.name);
       proposed++;
     }
     if (renewed.size) this.supersedeProposals(conv, msg, folder, renewed);
     // Commands for the user to run themselves: never started from an automation's run, nor on native Windows.
     let interactive = 0;
-    const blocked = this.interactiveDeps.platform === 'win32' ? 'windows' : o.automation ? 'automation' : undefined;
+    const blocked = handoffCardBlock(this.interactiveDeps.platform === 'win32', o.automation);
     for (const b of blocks) {
       if (b.kind !== 'interactive') continue;
       if (had.interactive + interactive >= INTERACTIVE_LIMITS.perReply) {
@@ -3245,17 +3239,27 @@ export class Orchestrator {
     return { shares, undone: undoneOf(done?.actions ?? []) };
   }
 
-  /**
-   * The note of a reply's project blocks still not done (`untold`): to the user, and once to its writer at its next turn
-   * (`forAgent`); counted (`undone`) for the note a task's review waits with (`untoldBlocks()`).
-   */
+  /** The note of a reply's project blocks still not done (`untold`): to the user, and once to its writer at its next turn (`forAgent`). */
   private undoneNotice(conv: Conversation, agent: AgentConfig, untold: readonly TaskUndone[]): MessagePart {
     return {
       type: 'notice',
       text: t().taskUndone(agent.name, untold.length),
       forAgent: undoneNote(untold, { shares: sharesWithProject(this.store, conv) }),
-      undone: untold.length,
     };
+  }
+
+  /** Takes lines off a reply's project card (the card too, when it has none left). */
+  private withdrawLines(msg: ChatMessage, lines: readonly TaskPartAction[]): void {
+    const i = msg.parts.findIndex((p) => p.type === 'task');
+    const card = msg.parts[i];
+    if (card?.type !== 'task') return;
+    const kept = card.actions.filter((a) => !lines.includes(a));
+    const before = card.actions.slice(0, card.againFrom ?? card.actions.length).filter((a) => !lines.includes(a)).length;
+    if (!kept.length) msg.parts.splice(i, 1);
+    else {
+      card.actions = kept;
+      if (card.againFrom !== undefined) card.againFrom = before;
+    }
   }
 
   /** Adds what a reply's task blocks did to its project card (made when it has none). */
@@ -8568,8 +8572,10 @@ export class Orchestrator {
       const waiting = this.store
         .taskThreads(group.id)
         .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length;
-      // What its replies did not pass on, which approving goes on without: said too, before the user approves.
-      this.handBack(conv, 'task-review', t().taskReview.note(held, waiting, untoldBlocks(conv)));
+      // What its replies did not pass on since its last approval, which approving goes on without: said too, wherever the
+      // user approves it (its note's `undone`, the board's and For me to handle's rows).
+      const undone = outstandingBlocks(conv.messages);
+      this.handBack(conv, 'task-review', t().taskReview.note(held, waiting, undone), undone ? { undone } : {});
       // While Relay stops, a note only (the review is asked for all the same); nothing starts (`releaseOpenings()`
       // refuses then, and the next start sends what waited).
     } else if (step === 'release') this.releaseOpenings(group.id);
@@ -8597,7 +8603,8 @@ export class Orchestrator {
   private approvedNote(conv: Conversation): boolean {
     const note = handBackNote(conv.messages);
     if (!note || handBackOf(note) !== 'task-review') return false;
-    note.parts = [{ type: 'text', text: t().taskReview.approved }];
+    // Approved: what its replies did not pass on before it was reviewed (`outstandingBlocks()`).
+    note.parts = [{ type: 'text', text: t().taskReview.approved, approved: true }];
     this.hub.emit(conv.id, { type: 'message', message: note });
     this.store.saveMessage(conv.id, note, true);
     this.emitStatus(conv.id);
@@ -11166,8 +11173,10 @@ export class Orchestrator {
       // Owed until it starts, never twice: a wake that throws is not tried again.
       owed.wake = !wakesBefore(asksBlocks);
       if (wakesBefore(asksBlocks)) this.wakeRecipients(conv, msg);
-      // Secrets asked for and fixed commands proposed wait for the user, as a question does.
-      const handedOff = this.takeHandoffs(conv, msg, agent, { automation: Boolean(run.unattended) });
+      // Secrets asked for and fixed commands proposed wait for the user, as a question does: never acted on from a card
+      // an automation's run wrote, whichever of the reply's runs wrote it (`handoffCardBlock()`).
+      const handoffRun = { automation: Boolean(run.unattended) };
+      const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.
       const tracked = this.trackingSource(run);
       let progress = tracked ? takeProgress(msg) : undefined;
@@ -11205,7 +11214,13 @@ export class Orchestrator {
           : undefined;
         textOpen = false;
         if (askingCards) msg.parts.push(askingCards);
-        if (first.length) msg.parts.push({ type: 'notice', text: t().taskUndoneAsked(agent.name, first.length) });
+        const askingBlocks: Extract<MessagePart, { type: 'notice' }> | undefined = first.length
+          ? { type: 'notice', text: t().taskUndoneAsked(agent.name, first.length) }
+          : undefined;
+        if (askingBlocks) msg.parts.push(askingBlocks);
+        // The lines of what that run writes follow the reply's own on its card (`outstandingBlocks()`).
+        const card = msg.parts.find((p) => p.type === 'task');
+        if (card?.type === 'task') card.againFrom = card.actions.length;
         const from = msg.parts.length;
         // What that run writes is not taken yet, until it is (below).
         owed.from = from;
@@ -11238,7 +11253,7 @@ export class Orchestrator {
         undoneAgain = [...repairTask.undone, ...undoneOf(sharedAgain ? [sharedAgain] : [])];
         owed.undone = stillUndone(true, repaired, first, undoneAgain);
         if (!failed) {
-          if (this.takeHandoffs(conv, msg, agent, { again: true })) asks = true;
+          if (this.takeHandoffs(conv, msg, agent, { ...handoffRun, again: true })) asks = true;
           if (takeAsk(msg)) asks = true;
         } else {
           for (let i = msg.parts.length - 1; i >= from; i--) {
@@ -11265,16 +11280,19 @@ export class Orchestrator {
         ({ gaps } = await this.replyGaps(conv, msg, { worktrees, scripts }));
         // Asked for the cards and passing: no script there was meant for a fixed command.
         if (passedOn && askingCards) gaps = gaps.filter((g) => g.kind === 'secret');
-        // No card was missing after all, and the run that asked did nothing else (no text, tool or project block, its
-        // lines on the reply's card counted, wherever the card is): the note that it was asked goes.
-        if (
-          askingCards &&
-          passedOn &&
-          !gaps.length &&
-          taskActionCount(msg) === actionsBefore &&
-          !msg.parts.slice(from).some((p) => p.type === 'text' || p.type === 'tool')
-        ) {
-          msg.parts.splice(msg.parts.indexOf(askingCards), 1);
+        // The run that asked passed and did nothing else (no text, tool or project block, its lines on the reply's card
+        // counted, wherever the card is).
+        const passedAlone =
+          passedOn && taskActionCount(msg) === actionsBefore && !msg.parts.slice(from).some((p) => p.type === 'text' || p.type === 'tool');
+        // No card was missing after all: the note that it was asked goes.
+        if (askingCards && passedAlone && !gaps.length) msg.parts.splice(msg.parts.indexOf(askingCards), 1);
+        // The tags not taken as blocks were only mentioned, its writer says: no block of its, so their lines go, and the
+        // note that it was asked when they were all it was asked about. What else it did not write again stays said.
+        if (askingBlocks) {
+          const mentions = withdrawnOnPass(first, passedAlone);
+          if (mentions.length) this.withdrawLines(msg, mentions);
+          if (mentions.length && mentions.length === first.length) msg.parts.splice(msg.parts.indexOf(askingBlocks), 1);
+          else if (mentions.length) askingBlocks.text = t().taskUndoneAsked(agent.name, first.length - mentions.length);
         }
       }
       // The chats its messages name take them up, once: those it was asked to write again are in by now. A run that
@@ -11471,8 +11489,8 @@ export class Orchestrator {
    * a project's wake by another task's member waits (`wakeThread()`). The user's own messages, and their
    * automation's, go on.
    */
-  private handBack(conv: Conversation, reason: HandBackReason, text: string): ChatMessage {
-    return this.systemNote(conv, text, [], reason);
+  private handBack(conv: Conversation, reason: HandBackReason, text: string, more: { undone?: number } = {}): ChatMessage {
+    return this.systemNote(conv, text, [], reason, more);
   }
 
   /** A job's end refused at the wakes in a row while the team works: its card waits for the run's end (`takeHandBack()`). */
@@ -11537,12 +11555,18 @@ export class Orchestrator {
   }
 
   /** A note of Harness Relay's in the chat (`handBack`: one that hands the chat back to the user, `handBack()`). */
-  systemNote(conv: Conversation, text: string, more: MessagePart[] = [], handBack?: HandBackReason): ChatMessage {
+  systemNote(
+    conv: Conversation,
+    text: string,
+    more: MessagePart[] = [],
+    handBack?: HandBackReason,
+    note: { undone?: number } = {},
+  ): ChatMessage {
     const msg: ChatMessage = {
       id: randomUUID(),
       author: { kind: 'system' },
       createdAt: Date.now(),
-      parts: [{ type: 'text', text, ...(handBack ? { handBack } : {}) }, ...more],
+      parts: [{ type: 'text', text, ...(handBack ? { handBack } : {}), ...(note.undone ? { undone: note.undone } : {}) }, ...more],
       status: 'done',
     };
     conv.messages.push(msg);

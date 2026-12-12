@@ -633,6 +633,16 @@ def still_undone(asked: Bool, repaired: Bool, first: Bool, again: Bool) -> Bool:
         case True{}:
           again
 
+# Mirrors `withdrawnOnPass()`: whether the line of a reply's card saying a block was not done stays once its writer, asked
+# again for it, answered [PASS] alone (`passed_alone`). Only the line of a tag not taken as a block (`not_taken`: a stray,
+# which the answer says was only mentioned) goes; a block refused or not applied for another reason keeps its line.
+def undone_line_kept(not_taken: Bool, passed_alone: Bool) -> Bool:
+  match not_taken:
+    case False{}:
+      True{}
+    case True{}:
+      Bool.not(passed_alone)
+
 # Mirrors `openingGoes()`: a lead-planned chat's first message goes out once no task it depends on is unfinished, or
 # when the user starts it now.
 def opening_starts(waits_for_depends: Bool, by_user: Bool) -> Bool:

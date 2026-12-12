@@ -3060,6 +3060,14 @@ export type MessagePart =
       skills?: SkillUse[];
       /** A note of Harness Relay's (a system message) that hands the chat back to the user at one of its limits: which. */
       handBack?: HandBackReason;
+      /**
+       * A project task's review note (`task-review`): how many project blocks its replies did not send or apply since the
+       * user last approved its work, nor wrote again (`outstandingBlocks()`), which approving goes on without; shown
+       * wherever the user approves it.
+       */
+      undone?: number;
+      /** A project task's review note the user approved: the replies before it were reviewed (`outstandingBlocks()`). */
+      approved?: true;
     }
   /** The agent's reasoning, as far as its CLI shares it. Never forwarded to other agents. */
   | { type: 'thinking'; text: string }
@@ -3151,9 +3159,10 @@ export type MessagePart =
   /**
    * What the reply did in its task group (its `<task-message>`, `<task-card>`, `<task-purpose>` and `<task-share>` blocks,
    * taken out of its text): the group (its id and name then) and each block's outcome. `lang`: the language of the turn
-   * that wrote it, in which a chat its messages wake after a restart runs (`Orchestrator.wakePending()`).
+   * that wrote it, in which a chat its messages wake after a restart runs (`Orchestrator.wakePending()`). `againFrom`: where
+   * the lines of the blocks the run asking the reply again wrote begin, written after the reply's own (`outstandingBlocks()`).
    */
-  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[]; lang?: Lang }
+  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[]; lang?: Lang; againFrom?: number }
   /** A schedule the agent proposed (its `<schedule>` block, taken out of its text), for the user to create or dismiss. */
   | { type: 'schedule'; proposal: ScheduleProposal; status?: ScheduleProposalStatus }
   /**
@@ -3231,11 +3240,7 @@ export type MessagePart =
    * library MCP server left out of it, its sign-in needing renewal, cards left out of the reply.
    * `forAgent`: what the agent is told about it on its next turn, in English (`TurnInfo.notes`).
    */
-  /**
-   * `undone`: how many of its reply's project blocks it says were not sent or applied, which its writer is told of at its
-   * next turn (`TaskUndone`): the note a task's review waits with counts them (`untoldBlocks()`).
-   */
-  | { type: 'notice'; text: string; forAgent?: string; undone?: number }
+  | { type: 'notice'; text: string; forAgent?: string }
   /**
    * The secrets the reply asked the user for (its `<secret>` blocks, taken out of its text): their
    * names and why, never a value. `folder`: the working directory they are kept for.
@@ -4290,6 +4295,8 @@ export interface ConversationSummary {
   handedBack?: boolean;
   /** Why Harness Relay handed the chat back (`handBackReason()`), when `handedBack` is set. */
   handBackReason?: HandBackReason;
+  /** A project task waiting for the user's review: the project blocks it did not pass on, which approving goes on without (its note's `undone`). */
+  reviewUndone?: number;
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**
@@ -4643,17 +4650,19 @@ export type TaskMessageRefusal = 'unknown-thread' | 'self' | 'empty' | 'too-long
 export type TaskBlockKind = 'message' | 'card' | 'purpose' | 'share';
 /**
  * Why a reply's task block was not applied, for where or how it was written (`TaskPartAction` of kind `unapplied`):
- * `malformed`, not taken as a block (an opening task tag outside code that is not a block on lines of its own: in a list,
- * a quote or a sentence, not closed, text after its closing tag on that line, a code fence or another task tag in it);
- * `too-many`, past the `TASK_LIMITS.blocksPerReply` of its run; `unfinished`, its run failed or was stopped.
+ * `malformed`, not taken as a block (an opening task tag not certainly code that is not a block on lines of its own: in a
+ * list, a quote or a sentence, not closed, text after its closing tag on that line, a code fence or another task tag in it,
+ * after a fence that never closes);
+ * `too-many`, past the `TASK_LIMITS.blocksPerReply` of its run; `unfinished`, its run failed or was stopped; `failed`,
+ * Harness Relay could not apply it (an error writing it, which the other blocks of the reply did not share).
  */
-export type TaskBlockMiss = 'malformed' | 'too-many' | 'unfinished';
+export type TaskBlockMiss = 'malformed' | 'too-many' | 'unfinished' | 'failed';
 /**
  * What was wrong with a block not taken (`malformed`), when its tag says it: `no-id`, a `<task-card/>` closing itself with
  * no id (only a card's change does, naming the card); `open`, its opening tag not closed on its line (its attributes, its
- * address too, then unread).
+ * address too, then unread); `unclosed`, after a code fence that never closes (all after it is its code).
  */
-export type TaskStrayWhy = 'no-id' | 'open';
+export type TaskStrayWhy = 'no-id' | 'open' | 'unclosed';
 /** Why a card block applied was not done (`TaskPartAction` of kind `card`). */
 export type TaskCardSkip = 'unknown-card' | 'unknown-thread' | 'empty' | 'full' | 'too-long';
 /** Why a purpose block applied was not done (`TaskPartAction` of kind `purpose`). */

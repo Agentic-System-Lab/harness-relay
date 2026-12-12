@@ -12,9 +12,9 @@ import {
   type TaskUndone,
   type TaskReview,
 } from '../shared/types';
-import { findThread, isUndone, messageTarget, toNobody, type TaskOp } from '../shared/task';
+import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp } from '../shared/task';
 import { HttpError } from './errors';
-import { t } from './i18n';
+import { isApprovedTaskNote, t } from './i18n';
 import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
 import { redactKeyFormats, redactValues } from './redact';
 import { notesKept, type Store } from './store';
@@ -149,6 +149,66 @@ export function stillUndone<T>(asked: boolean, repaired: boolean, first: readonl
   return asked && repaired ? again : [...first, ...again];
 }
 
+/**
+ * The lines of a reply's card that go when its writer, asked again for its blocks not done (`first`), answered [PASS] alone
+ * (`passedAlone`): those of tags not taken as blocks (`malformed`), which it says it only mentioned. A block refused or not
+ * applied for another reason keeps its line, whatever it answered.
+ */
+export function withdrawnOnPass<T extends TaskPartAction>(first: readonly T[], passedAlone: boolean): T[] {
+  return passedAlone ? first.filter((a) => a.kind === 'unapplied' && a.reason === 'malformed') : [];
+}
+
+/**
+ * What a block's line is about, as a later block writes it again: a message by whom it goes to (`?`: a task not known by
+ * that name, or none read), a card by its id (`?`: a new one, or one the board lacks), a purpose, a share.
+ */
+function blockKey(a: TaskPartAction): string {
+  switch (a.kind) {
+    case 'message':
+      if (a.reason === 'unknown-thread' || a.reason === 'self') return 'message:?';
+      return a.toUser ? 'message:user' : a.to !== undefined ? `message:${threadKey(a.to)}` : 'message:all';
+    case 'unapplied':
+      if (a.block !== 'message') return a.block === 'card' ? 'card:?' : a.block;
+      return a.toUser ? 'message:user' : a.to !== undefined ? `message:${threadKey(a.to)}` : a.why === 'open' ? 'message:?' : 'message:all';
+    case 'card':
+      return a.id && a.skipped !== 'unknown-card' && a.op === 'updated' ? `card:${a.id}` : 'card:?';
+    default:
+      return a.kind;
+  }
+}
+
+/**
+ * The project blocks a task's replies did not send or apply (`isUndone()`) since the user last approved its work (its
+ * review note `approved`, or its text, `isApprovedTaskNote()`), and that none of its later blocks wrote again: what approving its work goes on without, which
+ * its review note says, wherever the user approves it. A block is written again by one in a later run of the same kind
+ * and about the same (`blockKey()`; one about a task or card not known, by any done of its kind): the run asking the reply
+ * again (from its card's `againFrom`), or a later reply. Written again and still not done, it counts once.
+ */
+export function outstandingBlocks(messages: readonly ChatMessage[]): number {
+  const from = messages.findLastIndex(
+    (m) => m.author.kind === 'system' && m.parts.some((p) => p.type === 'text' && (p.approved || isApprovedTaskNote(p.text))),
+  );
+  const left: string[] = [];
+  for (const m of messages.slice(from + 1)) {
+    if (m.author.kind !== 'agent') continue;
+    const part = m.parts.find((p) => p.type === 'task');
+    if (part?.type !== 'task') continue;
+    const at = Math.min(part.againFrom ?? part.actions.length, part.actions.length);
+    for (const run of [part.actions.slice(0, at), part.actions.slice(at)]) {
+      // What a run writes again stands for what the runs before wrote about the same, done or not (one not done then
+      // counted in their place); one done also for one of its kind about a task or card not known. A run's own blocks
+      // never stand for one another.
+      for (const a of run) {
+        const key = blockKey(a);
+        const unknown = isUndone(a) ? key : `${key.split(':')[0]}:?`;
+        for (let i = left.length - 1; i >= 0; i--) if (left[i] === key || left[i] === unknown) left.splice(i, 1);
+      }
+      for (const a of run) if (isUndone(a)) left.push(blockKey(a));
+    }
+  }
+  return left.length;
+}
+
 /** The blocks of a reply's card that were not sent or applied (`TaskUndone`, `isUndone()`). */
 export function undoneOf(actions: readonly TaskPartAction[]): TaskUndone[] {
   return actions.filter(isUndone);
@@ -185,6 +245,26 @@ function unapplied(op: TaskOp, reason: TaskBlockMiss, blank: (text: string) => {
   };
 }
 
+/**
+ * A block's line with every value it holds blanked, the task and the card its writer named too (`to`, `thread`, `id`,
+ * kept as written when no such one is found, and a card's title when it has only its id): the line reaches the other
+ * tasks too (`undoneLine()`), and their prompts. A value blanked already has nothing more to blank, so none counts twice.
+ */
+function blankNamed(a: TaskPartAction, blank: (text: string) => { text: string; hidden: number }): TaskPartAction {
+  const named = { ...a } as TaskPartAction &
+    Partial<Record<'to' | 'thread' | 'id' | 'title' | 'notes' | 'text', string>> & { hidden?: number };
+  let hidden = 0;
+  for (const key of ['to', 'thread', 'id', 'title', 'notes', 'text'] as const) {
+    const value = named[key];
+    if (typeof value !== 'string') continue;
+    const blanked = blank(value);
+    if (!blanked.hidden) continue;
+    named[key] = blanked.text;
+    hidden += blanked.hidden;
+  }
+  return hidden ? ({ ...named, hidden: (named.hidden ?? 0) + hidden } as TaskPartAction) : a;
+}
+
 /** Text as one line: its runs of white space one space, trimmed (as a card's title and notes and a purpose are kept). */
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
@@ -193,7 +273,8 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
  * thread's purpose said. Returns what each block did, for the reply's card: every block has its line, done or not and
  * why; undefined when the conversation is not a thread of a task group (the blocks then stay in the text). A block is
  * applied only as `blockApplied()` says: none from a reply that did not finish (`finished`), no stray, none past
- * `TASK_LIMITS.blocksPerReply` (shares, which make one, aside); each such is said not applied (`unapplied`). A share
+ * `TASK_LIMITS.blocksPerReply` (shares, which make one, aside); each such is said not applied (`unapplied`). Each block is
+ * applied on its own: one that fails to be written is said not applied (`failed`), the others as they went. A share
  * applied is the orchestrator's (`Orchestrator.shareWork()`).
  */
 export function applyTaskOps(
@@ -223,17 +304,8 @@ export function applyTaskOps(
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   // In a project whose tasks the user reviews, what a task tells the other tasks waits for the user to approve its work.
   const held = holdsTaskMessage(group.task.review, false) ? { held: true as const } : {};
-  const actions: TaskPartAction[] = [];
-  let counted = 0;
-  for (const op of ops) {
-    // Shares make one share, and a stray is no block: neither counts against the blocks a reply may hold.
-    const withinBlocks = op.kind === 'share' || op.kind === 'stray' || counted++ < TASK_LIMITS.blocksPerReply;
-    if (!blockApplied(finished, op.kind !== 'stray', withinBlocks)) {
-      actions.push(unapplied(op, !finished ? 'unfinished' : op.kind === 'stray' ? 'malformed' : 'too-many', blank));
-      continue;
-    }
-    // A share is the orchestrator's (`Orchestrator.shareWork()`): it records and checks the chat's folder.
-    if (op.kind === 'share' || op.kind === 'stray') continue;
+  // One block applied: what its line says. Each write is whole on its own (`Store`).
+  const apply = (op: Exclude<TaskOp, { kind: 'share' } | { kind: 'stray' }>): TaskPartAction => {
     if (op.kind === 'message') {
       const blanked = blank(op.text);
       // Whole: one longer than a message holds is refused, never cut (`messageSent()`); as long as its writer wrote it
@@ -260,7 +332,7 @@ export function applyTaskOps(
             : !addressed
               ? 'self'
               : 'too-long';
-        actions.push({
+        return {
           kind: 'message',
           ...recipient,
           text,
@@ -269,8 +341,7 @@ export function applyTaskOps(
           // Its length too when over, whatever refused it first: written again, it must fit as well.
           ...(withinChars ? {} : { chars: op.text.length }),
           ...hidden,
-        });
-        continue;
+        };
       }
       // Held until the user approves this task's work, where they review the tasks; never one to the user.
       const hold = target === 'user' ? {} : held;
@@ -285,8 +356,7 @@ export function applyTaskOps(
         },
         now,
       );
-      actions.push({ kind: 'message', ...recipient, text, status: 'sent', ...hidden, ...hold });
-      continue;
+      return { kind: 'message', ...recipient, text, status: 'sent', ...hidden, ...hold };
     }
     if (op.kind === 'purpose') {
       const blanked = blank(op.text);
@@ -294,11 +364,10 @@ export function applyTaskOps(
       // Whole, as a message: one longer than a purpose holds, as written, is not applied, never cut.
       const written = oneLine(op.text).length;
       if (written > TASK_LIMITS.purposeChars)
-        actions.push({ kind: 'purpose', text, skipped: 'too-long', chars: written, ...hiddenOf(blanked.hidden) });
-      else if (!text) actions.push({ kind: 'purpose', text: '', skipped: 'empty' });
-      else if (!store.setTaskPurpose(conv.id, text, 'agent')) actions.push({ kind: 'purpose', text, skipped: 'user' });
-      else actions.push({ kind: 'purpose', text, ...hiddenOf(blanked.hidden) });
-      continue;
+        return { kind: 'purpose', text, skipped: 'too-long', chars: written, ...hiddenOf(blanked.hidden) };
+      else if (!text) return { kind: 'purpose', text: '', skipped: 'empty' };
+      else if (!store.setTaskPurpose(conv.id, text, 'agent')) return { kind: 'purpose', text, skipped: 'user' };
+      else return { kind: 'purpose', text, ...hiddenOf(blanked.hidden) };
     }
     // A card: its thread as the block names it (this one by default for a new card).
     const blankedTitle = blank(op.title);
@@ -316,7 +385,7 @@ export function applyTaskOps(
           ? ('notes' as const)
           : undefined;
     if (long) {
-      actions.push({
+      return {
         kind: 'card',
         ...(op.id ? { id: op.id } : {}),
         title: title || op.id || '',
@@ -327,8 +396,7 @@ export function applyTaskOps(
         chars: long === 'title' ? writtenTitle : writtenNotes,
         ...(long === 'notes' ? { notes } : {}),
         ...hidden(true),
-      });
-      continue;
+      };
     }
     let threadId: string | null | undefined;
     if (op.thread !== undefined) {
@@ -336,7 +404,7 @@ export function applyTaskOps(
       else {
         const th = findThread(threads, op.thread);
         if (!th) {
-          actions.push({
+          return {
             kind: 'card',
             ...(op.id ? { id: op.id } : {}),
             title: title || op.id || '',
@@ -344,8 +412,7 @@ export function applyTaskOps(
             status: op.status ?? 'todo',
             thread: op.thread,
             skipped: 'unknown-thread',
-          });
-          continue;
+          };
         }
         threadId = th.id;
       }
@@ -354,7 +421,7 @@ export function applyTaskOps(
     if (op.id) {
       const card = store.taskCard(group.id, op.id);
       if (!card) {
-        actions.push({
+        return {
           kind: 'card',
           id: op.id,
           title: title || op.id,
@@ -362,8 +429,7 @@ export function applyTaskOps(
           status: op.status ?? 'todo',
           skipped: 'unknown-card',
           ...hidden(Boolean(title)),
-        });
-        continue;
+        };
       }
       // The user's notes stay: only the user changes them.
       const kept = Boolean(notes) && notesKept(card, 'agent');
@@ -381,7 +447,7 @@ export function applyTaskOps(
         'agent',
       )!;
       const on = titleOf(changed.threadId);
-      actions.push({
+      return {
         kind: 'card',
         id: changed.id,
         title: changed.title,
@@ -391,12 +457,10 @@ export function applyTaskOps(
         ...(notes && !kept ? { notes } : {}),
         ...(kept ? { notesKept: true } : {}),
         ...hidden(Boolean(title)),
-      });
-      continue;
+      };
     }
     if (!title) {
-      actions.push({ kind: 'card', title: '', op: 'created', status: op.status ?? 'todo', skipped: 'empty' });
-      continue;
+      return { kind: 'card', title: '', op: 'created', status: op.status ?? 'todo', skipped: 'empty' };
     }
     const made = store.addTaskCard(
       group.id,
@@ -411,11 +475,10 @@ export function applyTaskOps(
       now,
     );
     if (!made) {
-      actions.push({ kind: 'card', title, op: 'created', status: op.status ?? 'todo', skipped: 'full' });
-      continue;
+      return { kind: 'card', title, op: 'created', status: op.status ?? 'todo', skipped: 'full' };
     }
     const on = titleOf(made.threadId);
-    actions.push({
+    return {
       kind: 'card',
       id: made.id,
       title: made.title,
@@ -424,9 +487,30 @@ export function applyTaskOps(
       ...(on ? { thread: on } : {}),
       ...(notes ? { notes } : {}),
       ...hidden(true),
-    });
+    };
+  };
+  const actions: TaskPartAction[] = [];
+  let counted = 0;
+  for (const op of ops) {
+    // Shares make one share, and a stray is no block: neither counts against the blocks a reply may hold.
+    const withinBlocks = op.kind === 'share' || op.kind === 'stray' || counted++ < TASK_LIMITS.blocksPerReply;
+    if (!blockApplied(finished, op.kind !== 'stray', withinBlocks)) {
+      actions.push(unapplied(op, !finished ? 'unfinished' : op.kind === 'stray' ? 'malformed' : 'too-many', blank));
+      continue;
+    }
+    // A share is the orchestrator's (`Orchestrator.shareWork()`): it records and checks the chat's folder.
+    if (op.kind === 'share' || op.kind === 'stray') continue;
+    // A block Harness Relay failed to apply is said so alone: those before it were applied, and say so; those after it
+    // are tried as well.
+    try {
+      actions.push(apply(op));
+    } catch (err) {
+      console.warn('[taskGroups] a project block was not applied:', (err as Error).message);
+      actions.push(unapplied(op, 'failed', blank));
+    }
   }
-  return { groupId: group.id, name: group.name, actions };
+  // Every value on a line is blanked, the task and card its writer named too: a line reaches the other tasks.
+  return { groupId: group.id, name: group.name, actions: actions.map((a) => blankNamed(a, blank)) };
 }
 
 /**

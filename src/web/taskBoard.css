@@ -627,6 +627,22 @@ a.task-new-chat:hover {
   font-weight: 600;
 }
 
+/*
+ * Beside Approve and continue: what the task's replies did not send or apply, which approving goes on without. A line of its
+ * own above the row's actions (on the board) or under its sentence (For me to handle), warn text without a frame, as
+ * Harness Relay's lines in a reply.
+ */
+.task-review-undone {
+  margin: 0;
+  color: var(--warn);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.task-waiting .task-review-undone {
+  flex-basis: 100%;
+}
+
 /* The same once its cards are all done and it is idle: kept for its next turn, nothing to act on. */
 .task-waiting-later {
   color: var(--muted);

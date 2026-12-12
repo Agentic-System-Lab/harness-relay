@@ -524,6 +524,16 @@ def Laws.undone_block_always_heard(asked, repaired, again):
     case True{} True{} False{}:
       {==}
 
+def Laws.refused_block_line_never_withdrawn(p):
+  {==}
+
+def Laws.stray_line_kept_without_pass(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.undone_again_always_told(a, r, f):
   match a r f:
     case False{} _ True{}:
@@ -815,6 +825,24 @@ def Laws.unattended_run_never_asks_for_cards_alone(st, s, c):
 
 def Laws.undone_block_asked_again(u, c):
   {==}
+
+def Laws.automation_card_never_open(g):
+  match g:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.windows_card_never_open(a, g):
+  match a g:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
 
 def Laws.asked_blocks_never_woken_before():
   {==}

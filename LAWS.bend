@@ -389,6 +389,14 @@ law undone_again_always_told:
   for f: Bool
   {Proj.still_undone(a, r, f, True{}) == True{} : Bool}
 
+law refused_block_line_never_withdrawn:
+  for p: Bool
+  {Proj.undone_line_kept(False{}, p) == True{} : Bool}
+
+law stray_line_kept_without_pass:
+  for s: Bool
+  {Proj.undone_line_kept(s, False{}) == True{} : Bool}
+
 law project_chat_never_writes_root:
   {Proj.project_writes_in_root(True{}) == False{} : Bool}
 
@@ -677,6 +685,17 @@ law undone_block_asked_again:
   for u: Bool
   for c: Bool
   {Orch.asks_again(False{}, True{}, u, c, True{}) == True{} : Bool}
+
+# A hand-off card an automation's run wrote is never open to be acted on, whichever of the reply's runs wrote its block,
+# and none is on native Windows.
+law automation_card_never_open:
+  for g: Bool
+  {Orch.handoff_card_block(False{}, True{}, g) == Orch.CardBlockedAutomation{} : Orch.CardBlock}
+
+law windows_card_never_open:
+  for a: Bool
+  for g: Bool
+  {Orch.handoff_card_block(True{}, a, g) == Orch.CardBlockedWindows{} : Orch.CardBlock}
 
 # The chats a reply's project messages name are never woken before the run that asks for some of its blocks again, and
 # are woken after it whatever became of that run; a reply that finished always wakes them, and one asked nothing wakes

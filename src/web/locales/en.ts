@@ -24,9 +24,12 @@ const UNAPPLIED_WHY: Record<TaskBlockMiss, (a: UnappliedBlock) => string> = {
       ? 'a <task-card/> that closes itself changes a card, named by its id (id="c_…"); a new card has its title between <task-card> and </task-card>'
       : a.why === 'open'
         ? 'its opening tag was not closed on its line'
-        : 'not written as a block of its own (in a list, a quote or a sentence, not closed, with text after its closing tag, or with a code fence or another project block inside)',
+        : a.why === 'unclosed'
+          ? 'a code fence (```) before it never closes, so all after it reads as code'
+          : 'not written as a block of its own (in a list, a quote or a sentence, not closed, with text after its closing tag, or with a code fence or another project block inside)',
   'too-many': (a) => `past the ${a.max} project blocks one answer may hold (shares aside)`,
   unfinished: () => 'the reply did not finish',
+  failed: () => 'Harness Relay could not apply it',
 };
 
 /** A message not sent for another reason, also longer than a message holds: said after that reason. */
@@ -878,6 +881,10 @@ export const en: Messages = {
       saveFailed: (reason) => `Couldn’t save: ${reason}`,
     },
     approve: 'Approve and continue',
+    reviewUndone: (n) =>
+      n === 1
+        ? 'Something it wrote for the project was not sent or applied: approving goes on without it'
+        : `${n} things it wrote for the project were not sent or applied: approving goes on without them`,
     heldMessage: 'Goes out once you approve',
     held: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'are' : 'is'} done`,
     heldReview: (titles) => `Starts once you approve ${quoted(titles)}`,

@@ -129,7 +129,7 @@ import { reviewText } from '../shared/review';
 import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
 import { replyBlocksGoal } from '../shared/tracking';
-import { handBackReason } from '../shared/handBack';
+import { handBackNote, handBackReason } from '../shared/handBack';
 import { builtinPresets } from './presets';
 
 /** Fixed SQL identifiers for the two kinds of uploads whose private originals survive a run. */
@@ -560,6 +560,11 @@ function toolDataJson(p: Extract<MessagePart, { type: 'tool' }>): string | null 
   return Object.keys(data).length ? JSON.stringify(data) : null;
 }
 
+/** A whole number not below zero, as a part keeps a count or an index. */
+function isCount(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0;
+}
+
 function toPart(r: PartRow): MessagePart {
   switch (r.type) {
     case 'tool':
@@ -574,10 +579,15 @@ function toPart(r: PartRow): MessagePart {
         ...(r.tool_output ? { output: r.tool_output } : {}),
       };
     case 'text': {
-      const route = parseJson<{ replyId?: unknown; name?: unknown; skill?: unknown; skills?: unknown; handBack?: unknown } | null>(
-        r.data,
-        null,
-      );
+      const route = parseJson<{
+        replyId?: unknown;
+        name?: unknown;
+        skill?: unknown;
+        skills?: unknown;
+        handBack?: unknown;
+        undone?: unknown;
+        approved?: unknown;
+      } | null>(r.data, null);
       const followUp =
         typeof route?.replyId === 'string' && typeof route.name === 'string' ? { replyId: route.replyId, name: route.name } : undefined;
       const skill = skillOf(route?.skill);
@@ -590,6 +600,8 @@ function toPart(r: PartRow): MessagePart {
         ...(skill ? { skill } : {}),
         ...(skills ? { skills } : {}),
         ...(handBack ? { handBack } : {}),
+        ...(isCount(route?.undone) && route.undone > 0 ? { undone: route.undone } : {}),
+        ...(route?.approved === true ? { approved: true as const } : {}),
       };
     }
     case 'thinking':
@@ -607,13 +619,8 @@ function toPart(r: PartRow): MessagePart {
       };
     case 'notice': {
       // What the agent is told of it at its next turn, kept across a restart.
-      const d = parseJson<{ forAgent?: unknown; undone?: unknown }>(r.data, {});
-      return {
-        type: 'notice',
-        text: r.text ?? '',
-        ...(typeof d.forAgent === 'string' ? { forAgent: d.forAgent } : {}),
-        ...(typeof d.undone === 'number' && Number.isInteger(d.undone) && d.undone > 0 ? { undone: d.undone } : {}),
-      };
+      const d = parseJson<{ forAgent?: unknown }>(r.data, {});
+      return { type: 'notice', text: r.text ?? '', ...(typeof d.forAgent === 'string' ? { forAgent: d.forAgent } : {}) };
     }
     case 'secrets': {
       const d = parseJson<{ id?: unknown; folder?: unknown; asks?: unknown; byRelay?: unknown }>(r.data, {});
@@ -673,13 +680,14 @@ function toPart(r: PartRow): MessagePart {
       return { type: 'memory', notes: Array.isArray(notes) ? (notes as MemoryPartNote[]) : [] };
     }
     case 'task': {
-      const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown; lang?: unknown }>(r.data, {});
+      const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown; lang?: unknown; againFrom?: unknown }>(r.data, {});
       return {
         type: 'task',
         groupId: typeof d.groupId === 'string' ? d.groupId : '',
         name: typeof d.name === 'string' ? d.name : '',
         actions: Array.isArray(d.actions) ? (d.actions as TaskPartAction[]) : [],
         ...(d.lang === 'en' || d.lang === 'zh-TW' ? { lang: d.lang } : {}),
+        ...(isCount(d.againFrom) ? { againFrom: d.againFrom } : {}),
       };
     }
     case 'steps': {
@@ -782,30 +790,21 @@ function partColumns(p: MessagePart): (string | null)[] {
         null,
         null,
         null,
-        p.followUp || p.skill || p.skills?.length || p.handBack
+        p.followUp || p.skill || p.skills?.length || p.handBack || p.undone || p.approved
           ? JSON.stringify({
               ...p.followUp,
               ...(p.skill ? { skill: p.skill } : {}),
               ...(p.skills?.length ? { skills: p.skills } : {}),
               ...(p.handBack ? { handBack: p.handBack } : {}),
+              ...(p.undone ? { undone: p.undone } : {}),
+              ...(p.approved ? { approved: true } : {}),
             })
           : null,
       ];
     case 'thinking':
       return [p.text, null, null, null, null, null, null, null];
     case 'notice':
-      return [
-        p.text,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        p.forAgent || p.undone
-          ? JSON.stringify({ ...(p.forAgent ? { forAgent: p.forAgent } : {}), ...(p.undone ? { undone: p.undone } : {}) })
-          : null,
-      ];
+      return [p.text, null, null, null, null, null, null, p.forAgent ? JSON.stringify({ forAgent: p.forAgent }) : null];
     case 'tool':
       return [null, p.id, p.name, nul(p.detail), p.status, nul(p.error), nul(p.output), toolDataJson(p)];
     case 'plan':
@@ -1561,10 +1560,10 @@ export class Store {
     // Chats Harness Relay handed back to the user at one of its limits: a note of its own that says so, with a
     // reason this server knows (as `handBackOf()` reads it), after the latest message or reply (`handBackNote()`).
     // Ordered so the latest hand-back note and its first valid part win, matching `handBackReason()`.
-    const handedBackReasons = new Map<string, HandBackReason>();
+    const handedBackReasons = new Map<string, { reason: HandBackReason; undone: unknown }>();
     for (const r of this.db
       .prepare(
-        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason
+        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason, json_extract(p.data, '$.undone') AS undone
          FROM (SELECT conversation_id, MAX(CASE WHEN author_kind <> 'system' THEN seq END) AS l, MAX(seq) AS s
                FROM messages GROUP BY conversation_id) c
          JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.l, -1)
@@ -1574,8 +1573,8 @@ export class Store {
            AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?))
          ORDER BY m.seq ASC, p.idx DESC`,
       )
-      .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason }[]) {
-      handedBackReasons.set(r.conversation_id, r.reason);
+      .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason; undone: unknown }[]) {
+      handedBackReasons.set(r.conversation_id, { reason: r.reason, undone: r.undone });
     }
     // Team designs waiting for the user's confirmation (JSON.stringify writes the flag this way).
     const confirming = new Set(
@@ -1616,7 +1615,13 @@ export class Store {
       .map((r) => {
         const live = this.cache.get(r.id);
         const branch = live ? live.branch : branchOf(r.branch).branch;
-        const backReason = live ? handBackReason(live.messages) : handedBackReasons.get(r.id);
+        const backReason = live ? handBackReason(live.messages) : handedBackReasons.get(r.id)?.reason;
+        // What a task waiting for review did not pass on, as its note says (`outstandingBlocks()`).
+        const backUndone = live
+          ? handBackNote(live.messages)?.parts.find((p) => p.type === 'text' && p.handBack)
+          : { undone: handedBackReasons.get(r.id)?.undone };
+        const reviewUndone =
+          backReason === 'task-review' && backUndone && 'undone' in backUndone && isCount(backUndone.undone) ? backUndone.undone : 0;
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -1629,6 +1634,7 @@ export class Store {
           ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
           ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
+          ...(reviewUndone ? { reviewUndone } : {}),
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),

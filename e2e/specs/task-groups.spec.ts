@@ -131,7 +131,7 @@ test.describe('projects', () => {
       /^Not sent to "Compare": 5,6\d\d characters, over the 4,000 a message holds \(a message is never sent cut\)/,
     );
     await expect(lines.nth(1)).toContainText('Sent to "Compare"');
-    await expect(lines.nth(1)).toContainText('The full summary is in summary.md.');
+    await expect(lines.nth(1)).toContainText('In short: the summary fits in one message now.');
     // What it wrote, taken out of the reply's text, folded on its line.
     await expect(reply).not.toContainText('<task-message');
     const summary = lines.nth(0).locator('.task-part-fold > summary');

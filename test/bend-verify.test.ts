@@ -29,6 +29,7 @@ import {
   type LeadRunKind,
   type Permission,
   type PermissionLevel,
+  type TaskUndone,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
@@ -72,8 +73,9 @@ import {
   stillUndone,
   undoneOf,
   wakesInARow,
+  withdrawnOnPass,
 } from '../src/server/taskGroups';
-import { asksAgain, wakesAfter, wakesBefore } from '../src/server/handoffGaps';
+import { asksAgain, handoffCardBlock, wakesAfter, wakesBefore } from '../src/server/handoffGaps';
 import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
@@ -1018,6 +1020,35 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+    // A hand-off card's block (`handoffCardBlock()`): the same for each of the reply's runs.
+    for (const windows of bools) {
+      for (const automation of bools) {
+        for (const again of bools) {
+          const model = orch.handoff_card_block!(windows, automation, again) as { $: string };
+          expect(handoffCardBlock(windows, automation) ?? 'open', JSON.stringify({ windows, automation, again })).toBe(
+            { CardOpen: 'open', CardBlockedWindows: 'windows', CardBlockedAutomation: 'automation' }[model.$],
+          );
+        }
+      }
+    }
+    // What a [PASS] to being asked again withdraws (`withdrawnOnPass()`): for each kind of line not done, a stray or not.
+    const notDone: TaskUndone[] = [
+      { kind: 'unapplied', block: 'message', reason: 'malformed', to: 'A', text: '' },
+      { kind: 'unapplied', block: 'card', reason: 'malformed', why: 'unclosed', text: '' },
+      { kind: 'unapplied', block: 'message', reason: 'too-many', text: 'x' },
+      { kind: 'unapplied', block: 'purpose', reason: 'failed', text: 'x' },
+      { kind: 'message', to: 'A', text: 'x', status: 'skipped', reason: 'too-long', chars: 9000 },
+      { kind: 'card', title: 'T', op: 'created', status: 'todo', skipped: 'full' },
+      { kind: 'share', text: 'x', status: 'refused', reason: 'secret' },
+    ];
+    for (const line of notDone) {
+      for (const passed of bools) {
+        const stray = line.kind === 'unapplied' && line.reason === 'malformed';
+        expect(withdrawnOnPass([line], passed).length === 0, JSON.stringify({ line, passed })).toBe(
+          projects.undone_line_kept!(stray, passed),
+        );
+      }
+    }
     for (const asked of bools) {
       for (const repaired of bools) {
         for (const first of bools) {
@@ -1052,6 +1083,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
     expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished)');
     expect(source).toContain('attempt(false, replyRepairPrompt(');
+    // A [PASS] to being asked again withdraws lines through it alone.
+    expect(source.match(/\bwithdrawLines\(/g)).toHaveLength(2);
+    expect(source).toContain('const mentions = withdrawnOnPass(first, passedAlone);');
   });
 
   it('reads a project’s folder only where its run is told what to keep from it, and only the user writes its goal', async () => {

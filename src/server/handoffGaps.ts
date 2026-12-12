@@ -37,6 +37,16 @@ export function asksAgain(o: { stopped: boolean; session: boolean; unattended: b
 }
 
 /**
+ * What keeps a hand-off card from being acted on from its card, a fixed command proposed or a command for the user to run
+ * (`handoff_card_block` in `bend/orchestrator.bend`, `Orchestrator.takeHandoffs()`): native Windows, where Harness Relay's
+ * own sandbox does not run; an automation's run, which nobody watched, whichever run of the reply wrote the block (the
+ * reply's own, or the one asking it again for what it left out).
+ */
+export function handoffCardBlock(nativeWindows: boolean, automation: boolean): 'windows' | 'automation' | undefined {
+  return nativeWindows ? 'windows' : automation ? 'automation' : undefined;
+}
+
+/**
  * Whether the chats a finished reply's project messages name are woken before the run that asks it again
  * (`wakes_before` in `bend/orchestrator.bend`): only when none of its blocks is asked for again (`asksBlocks`, `asksAgain()`
  * on its project blocks alone), so that none starts on part of what it was sent.

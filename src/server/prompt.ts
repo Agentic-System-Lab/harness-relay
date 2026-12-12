@@ -555,9 +555,13 @@ export function undoneLine(a: TaskUndone, whose: 'Your' | 'The' = 'Your'): strin
             return `- ${subject} was not taken as a block: a <task-card/> that closes itself changes a card, named by its id (id="c_…", as the briefing lists them); a new card has its title between <task-card> and </task-card>.`;
           if (a.why === 'open')
             return `- ${subject} was not taken as a block: its opening tag was not closed on its line. A block is ${BLOCK_SHAPE}.`;
-          return `- ${subject} was not taken as a block: a block is ${BLOCK_SHAPE}.`;
+          if (a.why === 'unclosed')
+            return `- ${subject} was not taken as a block: a code fence (\`\`\`) before it never closes, so all after it reads as code. Close the fence before the block.`;
+          return `- ${subject} was not taken as a block: a block is ${BLOCK_SHAPE}. A tag you only mentioned needs none.`;
         case 'too-many':
           return `- ${subject} came after the ${TASK_LIMITS.blocksPerReply} project blocks one answer may hold (its <task-share> blocks aside), so it was not applied.`;
+        case 'failed':
+          return `- ${subject} was not ${a.block === 'message' ? 'sent' : 'applied'}: Harness Relay could not ${a.block === 'message' ? 'send' : 'apply'} it.`;
         default:
           return `- ${subject} was not ${a.block === 'message' ? 'sent' : 'applied'}: the reply did not finish.`;
       }
@@ -1429,19 +1433,6 @@ export function buildTurnPrompt(
   const notes = told.length ? `\n\n${told.map((n) => `Note from Harness Relay: ${n}`).join('\n')}` : '';
   const skill = turn.skill ? `\n\n${turn.skill}` : '';
   return `${header}${chat}${recalledSection(recalled)}${handoffsTurnSection(turn.handoffs)}${scheduleTurnSection(turn.schedule)}${jobsTurnSection(turn.jobs)}${taskTurnSection(turn.task)}${turn.taskMessages ?? ''}${notes}${skill}\n\n${cue}`;
-}
-
-/**
- * How many project blocks the agents' latest replies did not send or apply, which their writers are still to be told of
- * at their next turn (the `undone` of those replies' notes): what a task waiting for the user's review did not pass on,
- * which its review note says.
- */
-export function untoldBlocks(conv: Conversation): number {
-  const latest = new Map<string, ChatMessage>();
-  for (const m of topicMessages(conv)) if (m.author.kind === 'agent') latest.set(m.author.agentId, m);
-  let n = 0;
-  for (const m of latest.values()) for (const p of m.parts) if (p.type === 'notice') n += p.undone ?? 0;
-  return n;
 }
 
 /**

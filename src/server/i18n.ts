@@ -3893,3 +3893,11 @@ export function isDefaultTitle(title: string): boolean {
 export function isBranchTitle(title: string, fromTitle: string): boolean {
   return LANGS.some((l) => MESSAGES[l].branchTitle(fromTitle).slice(0, 200) === title);
 }
+
+/**
+ * The note of a task the user approved, in any language: an older Harness Relay wrote it without its `approved` mark, which
+ * `outstandingBlocks()` reads it by.
+ */
+export function isApprovedTaskNote(text: string): boolean {
+  return LANGS.some((l) => MESSAGES[l].taskReview.approved === text);
+}

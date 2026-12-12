@@ -117,9 +117,12 @@ const UNAPPLIED_WHY: Record<TaskBlockMiss, (a: UnappliedBlock) => string> = {
       ? '自己結尾的 <task-card/> 是用來修改卡片的，要寫上它的 id（id="c_…"）；新卡片的標題寫在 <task-card> 和 </task-card> 之間'
       : a.why === 'open'
         ? '開頭標籤沒有在同一行結束'
-        : '沒有寫成獨立的區塊（在清單、引用或句子裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
+        : a.why === 'unclosed'
+          ? '它前面的程式碼區塊（```）沒有結尾，之後的內容都被當成程式碼'
+          : '沒有寫成獨立的區塊（在清單、引用或句子裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
   'too-many': (a) => `超過一次回答最多 ${a.max} 個專案區塊的上限（分享不算）`,
   unfinished: () => '回覆沒有完成',
+  failed: () => 'Harness Relay 沒能套用',
 };
 
 /** A length of time in minutes, as whole days, else hours, else minutes. */
@@ -957,6 +960,8 @@ export const zhTW = {
     },
     /** A task the user reviews when it finishes (`task-review`), and one that waits for the tasks it depends on. */
     approve: '確認，往下進行',
+    /** Beside Approve: what the task's replies did not send or apply, which approving goes on without (its review note says why). */
+    reviewUndone: (n: number) => `有 ${n} 項專案內容沒有送出或套用，確認後會在沒有它們的情況下往下進行`,
     heldMessage: '等你審核後送出',
     held: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}完成後開始`,
     heldReview: (titles: string[]) => `等你審核${titles.map((x) => `「${x}」`).join('、')}後開始`,

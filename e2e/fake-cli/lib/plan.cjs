@@ -529,7 +529,7 @@ function repairReply(prompt) {
   return [
     ...names.map((n) => `<secret name="${n}" label="E2E token">The fake needs it for the e2e check.</secret>`),
     ...scripts.map((path, i) => `<command name="e2e-fetch${i ? `-${i + 1}` : ''}" secrets="E2E_TOKEN">sh ${path}</command>`),
-    ...long.map((to) => `<task-message to="${to}">The full summary is in summary.md.</task-message>`),
+    ...long.map((to) => `<task-message to="${to}">In short: the summary fits in one message now.</task-message>`),
   ].join('\n');
 }
 
