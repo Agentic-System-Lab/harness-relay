@@ -2460,7 +2460,95 @@ def Laws.context_index_reads_in_the_sandbox_below_full_access(p):
     case Perm.Full{}:
       {==}
 
-# What a project's file is to the turn below full access, and to Context workspace: the same walk's answer.
+def Laws.context_index_server_opens_no_file_below_full_access(p, w, ok):
+  match p:
+    case Perm.ReadOnly{}:
+      match w:
+        case True{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case False{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+    case Perm.Edit{}:
+      match w:
+        case True{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case False{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+    case Perm.Full{}:
+      match w:
+        case True{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case False{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def Laws.context_index_reads_a_file_below_full_access_only_in_the_sandbox(p, w, ok):
+  match p:
+    case Perm.ReadOnly{}:
+      match w:
+        case True{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case False{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+    case Perm.Edit{}:
+      match w:
+        case True{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case False{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+    case Perm.Full{}:
+      match w:
+        case True{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case False{}:
+          match ok:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
 def ctx_project_file_kept(r: Proj.ScanReach, m: Bool, c: Bool) -> {Bool.or(Bool.not(Proj.scan_protects(r, m, c)), Bool.not(CtxWs.place_reads(CtxWs.place_of_walk(Proj.scan_protects(r, m, c)), False{}))) == True{} : Bool}:
   match r:
     case Proj.ReadFolder{}:
@@ -2891,58 +2979,112 @@ def Laws.context_index_refuses_an_oversize_file_unopened(n, i, g, k, r, w, l, b)
 def Laws.context_index_refuses_a_binary_file():
   {==}
 
-def ctx_steer_only_page_dumps(cli: CtxWs.CtxHookCli, c: Bool, call: CtxWs.CtxHookCall) -> {Bool.and(CtxWs.steer_refuses(cli, c, call), Bool.not(CtxWs.page_dump_of(call))) == False{} : Bool}:
-  match cli:
-    case CtxWs.HookClaude{}:
+# Steering's target is a page dump that `context_fetch` could read, whether or not the CLI asks (`x`).
+def ctx_steer_target_is_a_page_dump(x: Bool, call: CtxWs.CtxHookCall) -> {Bool.and(Bool.and(x, CtxWs.steer_target(call)), Bool.not(CtxWs.page_dump_of(call))) == False{} : Bool}:
+  match x:
+    case False{}:
+      {==}
+    case True{}:
       match call:
-        case CtxWs.HookCommand{d}:
+        case CtxWs.HookCommand{d, f}:
           match d:
-            case True{}:
-              {==}
             case False{}:
               {==}
-        case CtxWs.HookOther{}:
-          {==}
-    case CtxWs.HookPi{}:
-      match call:
-        case CtxWs.HookCommand{d}:
-          match d:
             case True{}:
-              {==}
-            case False{}:
-              {==}
-        case CtxWs.HookOther{}:
-          {==}
-    case CtxWs.HookPerProgram{}:
-      match c:
-        case False{}:
-          {==}
-        case True{}:
-          match call:
-            case CtxWs.HookCommand{d}:
-              match d:
-                case True{}:
-                  {==}
+              match f:
                 case False{}:
                   {==}
-            case CtxWs.HookOther{}:
+                case True{}:
+                  {==}
+        case CtxWs.HookOther{}:
+          {==}
+
+def ctx_steer_target_is_fetchable(x: Bool, call: CtxWs.CtxHookCall) -> {Bool.and(Bool.and(x, CtxWs.steer_target(call)), Bool.not(CtxWs.fetchable_of(call))) == False{} : Bool}:
+  match x:
+    case False{}:
+      {==}
+    case True{}:
+      match call:
+        case CtxWs.HookCommand{d, f}:
+          match d:
+            case False{}:
               {==}
+            case True{}:
+              match f:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+        case CtxWs.HookOther{}:
+          {==}
+
+def Laws.context_steer_refuses_only_page_dumps(cli, c, a, call):
+  ctx_steer_target_is_a_page_dump(CtxWs.asked_before(cli, c, a), call)
+
+def Laws.context_steer_never_refuses_what_context_fetch_cannot_read(cli, c, a, call):
+  ctx_steer_target_is_fetchable(CtxWs.asked_before(cli, c, a), call)
+
+def Laws.context_steer_looks_up_only_with_full_access():
+  {==}
+
+def Laws.context_steer_below_full_access_reads_the_url_alone(t, p):
+  match t:
+    case True{}:
+      match p:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case False{}:
+      match p:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.context_steer_with_full_access_lets_a_host_not_found_public_through(t):
+  match t:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.context_before_refuses_only_page_dumps_the_team_let_pass(cli, c, a, call):
+  ctx_steer_target_is_a_page_dump(CtxWs.asked_before(cli, c, a), call)
+
+def Laws.context_before_keeps_the_teams_refusal(cli, c, a, call):
+  {==}
+
+def Laws.context_steer_starts_no_program_more(cli, a, call):
+  match cli:
+    case CtxWs.HookClaude{}:
+      {==}
+    case CtxWs.HookPi{}:
+      {==}
+    case CtxWs.HookProgramAdds{}:
+      {==}
+    case CtxWs.HookProgramReplaces{}:
+      {==}
     case CtxWs.HookNone{}:
       {==}
 
-def Laws.context_steer_refuses_only_page_dumps(cli, c, call):
-  ctx_steer_only_page_dumps(cli, c, call)
-
-def Laws.context_before_refuses_only_page_dumps_the_team_let_pass(cli, c, call):
-  ctx_steer_only_page_dumps(cli, c, call)
-
-def Laws.context_before_keeps_the_teams_refusal(cli, c, call):
+def Laws.context_pis_gate_asks_with_the_teams_before_hooks_of_any_kind(c, a):
   {==}
 
-def Laws.context_steer_starts_no_program_more(call):
+def Laws.context_pi_steers_only_where_its_gate_asks(c, call):
   {==}
 
-def Laws.context_hooks_add_no_kind_to_a_program_per_hook(w, c):
+def Laws.context_pi_steers_with_the_teams_before_hooks_on_edits_only():
+  {==}
+
+def Laws.context_hooks_add_no_kind_to_codex_or_copilot(w, c):
+  match w:
+    case CtxWs.HookBefore{}:
+      {==}
+    case CtxWs.HookAfter{}:
+      {==}
+
+def Laws.context_hooks_add_no_kind_to_muse(w, c):
   match w:
     case CtxWs.HookBefore{}:
       {==}
@@ -2973,7 +3115,9 @@ def Laws.context_capture_never_replaces_a_context_tools_output(cli, c, o):
           {==}
         case True{}:
           {==}
-    case CtxWs.HookPerProgram{}:
+    case CtxWs.HookProgramAdds{}:
+      {==}
+    case CtxWs.HookProgramReplaces{}:
       {==}
     case CtxWs.HookNone{}:
       {==}
@@ -3000,7 +3144,9 @@ def Laws.context_capture_never_replaces_a_short_output(cli, c, t):
               {==}
             case True{}:
               {==}
-    case CtxWs.HookPerProgram{}:
+    case CtxWs.HookProgramAdds{}:
+      {==}
+    case CtxWs.HookProgramReplaces{}:
       {==}
     case CtxWs.HookNone{}:
       {==}
@@ -3011,43 +3157,78 @@ def Laws.context_capture_only_a_commands_output(cli, t, o):
       {==}
     case CtxWs.HookPi{}:
       {==}
-    case CtxWs.HookPerProgram{}:
+    case CtxWs.HookProgramAdds{}:
+      {==}
+    case CtxWs.HookProgramReplaces{}:
       {==}
     case CtxWs.HookNone{}:
       {==}
 
-def Laws.context_capture_never_for_a_program_per_hook(c, t, o):
-  {==}
-
-def Laws.context_nudge_at_most_three_a_turn(c, t, o, f, k):
-  match c:
-    case False{}:
+def Laws.context_capture_never_for_a_program_per_hook(cli, c, t, o):
+  match cli:
+    case CtxWs.HookClaude{}:
       {==}
-    case True{}:
-      match t:
+    case CtxWs.HookPi{}:
+      {==}
+    case CtxWs.HookProgramAdds{}:
+      {==}
+    case CtxWs.HookProgramReplaces{}:
+      {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_nudge_at_most_three_a_turn(cli, c, t, o, f, k):
+  match cli:
+    case CtxWs.HookClaude{}:
+      {==}
+    case CtxWs.HookPi{}:
+      {==}
+    case CtxWs.HookProgramAdds{}:
+      match c:
+        case False{}:
+          {==}
+        case True{}:
+          match t:
+            case True{}:
+              {==}
+            case False{}:
+              match o:
+                case False{}:
+                  {==}
+                case True{}:
+                  match f:
+                    case True{}:
+                      {==}
+                    case False{}:
+                      match k:
+                        case 0n:
+                          {==}
+                        case 1n+kp:
+                          {==}
+    case CtxWs.HookProgramReplaces{}:
+      {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_nudge_never_for_context_tools(cli, sent, f, c, o):
+  match cli:
+    case CtxWs.HookClaude{}:
+      {==}
+    case CtxWs.HookPi{}:
+      {==}
+    case CtxWs.HookProgramAdds{}:
+      match c:
+        case False{}:
+          {==}
         case True{}:
           {==}
-        case False{}:
-          match o:
-            case False{}:
-              {==}
-            case True{}:
-              match f:
-                case True{}:
-                  {==}
-                case False{}:
-                  match k:
-                    case 0n:
-                      {==}
-                    case 1n+kp:
-                      {==}
+    case CtxWs.HookProgramReplaces{}:
+      {==}
+    case CtxWs.HookNone{}:
+      {==}
 
-def Laws.context_nudge_never_for_context_tools(sent, f, c, o):
-  match c:
-    case False{}:
-      {==}
-    case True{}:
-      {==}
+def Laws.context_nudge_never_where_the_answer_replaces_the_result(sent, f, c, t, o):
+  {==}
 
 # --- 12. Lead Member Agent Config Isolation & Safety ------------------------
 

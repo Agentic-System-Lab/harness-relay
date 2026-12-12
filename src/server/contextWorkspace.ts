@@ -11,17 +11,20 @@ import {
   statSync,
   type BigIntStats,
 } from 'node:fs';
+import { isIP } from 'node:net';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { HookTools, Provider } from '../shared/types';
+import type { HookTools, Permission, Provider } from '../shared/types';
 import { checkEnv, sandboxDenial } from './checkCommands';
 import { fileKey, nul, transaction, withheldFileKeys, type Database } from './db';
 import { hiddenNatively, isGit } from './files';
 import { dataAttr, dataBody, dataLine, type GatewayContext, type GatewayResult, type GatewayTool } from './gateway';
 import type { HookCall, HookResult, TurnHooks } from './hooks';
-import { withLang } from './i18n';
+import { t, withLang } from './i18n';
 import { checkedAddresses, pinnedSend, SYSTEM_NET, type McpNet } from './oauth/net';
 import { runProcess, stripAnsi, type SpawnOptions, type SpawnResult } from './process';
 import {
+  isLocalHost,
+  isPrivateAddress,
   isWithin,
   makeRunDirs,
   removeRunDirs,
@@ -47,9 +50,11 @@ import {
  *   and across all of them; the oldest go first.
  * - `context_index` (`path`) reads only what a sandboxed command of the turn could: inside its working
  *   directories, no `.git`, no protected path, project secret file, other chat's worktree or private
- *   root (`ctx.contextPlace`), a regular file of one link, never a file the server holds (checked
- *   before it is opened), the same file after it is opened; below full access read again inside the
- *   sandbox (`readFileInContextSandbox()`).
+ *   root (`ctx.contextPlace`), a regular file of one link, never a file the server holds. Below full
+ *   access the server checks it but never opens it: only the sandbox reads it
+ *   (`readFileInContextSandbox()`), and where that sandbox does not run (native Windows, or where it
+ *   does not start) a file is refused before anything looks at its path. With full access the server
+ *   opens it, checked before and again after.
  * - `context_run` (gateway group `contextRun`, granted as background jobs are) runs ALWAYS inside Harness
  *   Relay's own OS sandbox, whatever the permission: read-only, no network, only its temporary folder
  *   writable, the turn's denials, the command only in `RELAY_CONTEXT_COMMAND` for a fixed script with
@@ -74,8 +79,13 @@ export const CONTEXT_LIMITS = {
   maxConvBytes: 10 * 1024 * 1024,
   /** Max total indexed bytes kept across every conversation (oldest sources anywhere evicted first). */
   maxTotalBytes: 40 * 1024 * 1024,
-  /** Max indexed sources kept per conversation (oldest sources evicted FIFO). */
+  /** Max indexed sources kept per conversation (oldest sources evicted FIFO, outputs set aside by the hooks first). */
   maxConvSources: 100,
+  /**
+   * Max outputs set aside by the hooks (`captureCommandOutput()`) kept per conversation: the oldest go
+   * first, so they never crowd out what a member indexed on purpose.
+   */
+  maxConvCaptures: 20,
   /** Chunks written (or deleted) per transaction: the event loop gets a turn between two batches. */
   indexBatchChunks: 16,
   deleteBatchChunks: 64,
@@ -126,6 +136,10 @@ export const CONTEXT_LIMITS = {
   captureTailChars: 900,
   /** The end of a failed command's output searched for what the sandbox refused (`sandboxDenial()`). */
   denialScanChars: 64 * 1024,
+  /** How long setting an output aside may take before the output stays as it was (the CLI waits for it). */
+  captureDeadlineMs: 20_000,
+  /** How long looking up a page's host may take before a curl or wget runs as it would (`contextSteerBefore()`). */
+  steerLookupMs: 3_000,
 } as const;
 
 export const CONTEXT_TOOL_NAMES = ['context_index', 'context_search', 'context_run', 'context_fetch', 'context_list'] as const;
@@ -152,12 +166,19 @@ export const CONTEXT_CAPTURE_PROVIDERS: readonly Provider[] = ['claude', 'pi'];
 /**
  * Fixed shell script for `context_run`: the command arrives only in `RELAY_CONTEXT_COMMAND`. Files the
  * command writes (in its own temporary folder: the working directories are read-only) are kept under
- * 256 MB each (`ulimit -f`, in 512-byte blocks as POSIX shells count them), and its CPU time under 5
- * minutes; a shell that refuses either runs on with the run's own time and output limits.
+ * 256 MB each where `/bin/sh` counts `ulimit -f` in 512-byte blocks (dash, on Linux and WSL), 512 MB
+ * with macOS's `/bin/sh`, which counts 1024-byte ones, and its CPU time under 5 minutes; a shell that
+ * refuses either runs on with the run's own time and output limits. The command is given to `eval` after
+ * a space, never after `--`: dash reads no options there and would run `--` as a command, while bash
+ * would read a command starting with `-` as one of its options.
  */
-const RUN_SCRIPT = 'ulimit -f 524288 2>/dev/null; ulimit -t 300 2>/dev/null; exec 2>&1; eval -- "$RELAY_CONTEXT_COMMAND"';
+const TOO_MANY_RUNS = () =>
+  `Too many sandboxed runs at once (context_run commands and context_index file reads, limit ${CONTEXT_LIMITS.runConcurrent}); try again shortly.`;
 
-export type ContextSourceKind = 'text' | 'file' | 'command' | 'url';
+export const RUN_SCRIPT = 'ulimit -f 524288 2>/dev/null; ulimit -t 300 2>/dev/null; exec 2>&1; eval " $RELAY_CONTEXT_COMMAND"';
+
+/** `capture`: a shell output the hooks set aside (`captureCommandOutput()`), evicted before the others. */
+export type ContextSourceKind = 'text' | 'file' | 'command' | 'url' | 'capture';
 
 export interface ContextSourceRecord {
   id: string;
@@ -229,20 +250,33 @@ export function truncateUtf8Bytes(text: string, maxBytes: number, fromEnd = fals
   return { text: buf.subarray(start).toString('utf8'), truncated: true };
 }
 
-/** Matches a CommonMark opening/closing fence line (backtick fence info strings cannot contain backticks). */
+/** Whether a character is white space as `\s` reads it, tested one character at a time. */
+const isSpaceChar = (c: string) => /\s/.test(c);
+
+/**
+ * Matches a CommonMark opening/closing fence line (backtick fence info strings cannot contain backticks),
+ * in one pass: a pattern such as `/^\s*(~{3,})(.*)$/` retries every `~` of a long run before a line
+ * separator (U+2028), which `.` does not match.
+ */
 function matchFenceLine(line: string): { char: string; len: number; closingOnly: boolean } | undefined {
-  const bt = /^\s*(`{3,})([^`]*)$/.exec(line);
-  if (bt) return { char: '`', len: bt[1]!.length, closingOnly: bt[2]!.trim() === '' };
-  const tl = /^\s*(~{3,})(.*)$/.exec(line);
-  if (tl) return { char: '~', len: tl[1]!.length, closingOnly: tl[2]!.trim() === '' };
-  return undefined;
+  let i = 0;
+  while (i < line.length && isSpaceChar(line[i]!)) i++;
+  const char = line[i];
+  if (char !== '`' && char !== '~') return undefined;
+  let j = i;
+  while (j < line.length && line[j] === char) j++;
+  if (j - i < 3) return undefined;
+  const rest = line.slice(j);
+  if (char === '`' && rest.includes('`')) return undefined;
+  return { char, len: j - i, closingOnly: rest.trim() === '' };
 }
 
-/** Linear-time ATX heading parser (avoids polynomial regex backtracking). */
+/** ATX heading parser, in one pass (no pattern that would retry each space before a character `.` skips). */
 function parseAtxHeading(line: string): { level: number; label: string } | undefined {
-  const m = /^(#{1,6})[ \t]+(.+)$/.exec(line);
-  if (!m) return undefined;
-  let label = m[2]!.trimEnd();
+  let level = 0;
+  while (level < line.length && line[level] === '#') level++;
+  if (level < 1 || level > 6 || (line[level] !== ' ' && line[level] !== '\t')) return undefined;
+  let label = line.slice(level + 1).trimEnd();
   // Strip optional closing `#` sequence preceded by space/tab (CommonMark ATX rule).
   let end = label.length;
   while (end > 0 && label[end - 1] === '#') end--;
@@ -250,7 +284,7 @@ function parseAtxHeading(line: string): { level: number; label: string } | undef
     label = label.slice(0, end).trimEnd();
   }
   label = label.trim().slice(0, 120);
-  return label ? { level: m[1]!.length, label } : undefined;
+  return label ? { level, label } : undefined;
 }
 
 const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
@@ -273,8 +307,18 @@ function splitOversized(text: string, maxChars: number): string[] {
       break;
     }
     const end = start + maxChars;
-    const nl = text.lastIndexOf('\n', end);
-    let cut = nl > start + Math.floor(maxChars * 0.4) ? nl + 1 : end;
+    // The last line break in the piece's own window, never looked for further back: on one long line
+    // (a minified file, a progress bar) a search back to the start for every piece would take time
+    // that grows with the square of the line's length.
+    const floor = start + Math.floor(maxChars * 0.4);
+    let nl = -1;
+    for (let i = end; i > floor; i--) {
+      if (text.charCodeAt(i) === 10) {
+        nl = i;
+        break;
+      }
+    }
+    let cut = nl > floor ? nl + 1 : end;
     // Never between the two halves of a character outside the BMP (an emoji, a rare CJK ideograph).
     if (isLowSurrogate(text.charCodeAt(cut)) && isHighSurrogate(text.charCodeAt(cut - 1))) cut--;
     out.push(text.slice(start, cut));
@@ -538,7 +582,9 @@ function decodeHtmlEntities(text: string): string {
   });
 }
 
-const SKIP_HTML_TAGS = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head']);
+// `<head>` is read, not skipped: its end tag may be left out (as minifiers do), and all it holds is the
+// title (kept apart), scripts and styles (skipped) and elements with no text.
+const SKIP_HTML_TAGS = new Set(['script', 'style', 'noscript', 'template', 'svg']);
 const BLOCK_HTML_TAGS = new Set([
   'p',
   'div',
@@ -837,7 +883,7 @@ export class ContextWorkspaceStore {
     /** Between two batches of writes; tests pass one that returns at once. */
     private yieldTurn: () => Promise<void> = nextTurn,
     /** The storage caps (`CONTEXT_LIMITS`'s); tests pass smaller ones. */
-    private caps: { maxConvSources: number; maxConvBytes: number; maxTotalBytes: number } = CONTEXT_LIMITS,
+    private caps: { maxConvSources: number; maxConvCaptures: number; maxConvBytes: number; maxTotalBytes: number } = CONTEXT_LIMITS,
   ) {}
 
   /**
@@ -854,6 +900,11 @@ export class ContextWorkspaceStore {
     locator?: string;
     content: string;
     format?: 'markdown' | 'json' | 'text';
+    /**
+     * True once whoever asked no longer waits (a capture past its deadline): given up between batches, its eviction
+     * stopped and what it indexed removed (sources it had evicted before then stay gone).
+     */
+    cancelled?: () => boolean;
   }): Promise<IndexResult> {
     const rawBytes = Buffer.byteLength(input.content, 'utf8');
     if (rawBytes > CONTEXT_LIMITS.maxSourceBytes) {
@@ -896,11 +947,13 @@ export class ContextWorkspaceStore {
         if (start) await this.yieldTurn();
         // Gone meanwhile (its conversation was deleted, or a newer copy of the same file replaced it).
         if (!alive.get(id)) throw new Error('The source was removed while it was being indexed.');
+        if (input.cancelled?.()) throw new Error('Indexing was given up: nobody waits for it any more.');
         transaction(this.db, () => {
           const end = Math.min(chunks.length, start + CONTEXT_LIMITS.indexBatchChunks);
           for (let i = start; i < end; i++) insertChunk.run(id, input.conversationId, i, chunks[i]!.heading, chunks[i]!.body);
         });
       }
+      if (input.cancelled?.()) throw new Error('Indexing was given up: nobody waits for it any more.');
       const done = this.db.prepare('UPDATE context_sources SET chunks = ? WHERE id = ?').run(chunks.length, id);
       if (!Number(done.changes)) throw new Error('The source was removed while it was being indexed.');
     } catch (err) {
@@ -908,7 +961,12 @@ export class ContextWorkspaceStore {
       throw err;
     }
 
-    const evicted = await this.evict(input.conversationId, id);
+    const evicted = await this.evict(input.conversationId, id, input.cancelled);
+    // Given up while it evicted: what it indexed goes too, and nothing is said of it.
+    if (input.cancelled?.()) {
+      await this.deleteSource(id).catch(() => undefined);
+      throw new Error('Indexing was given up: nobody waits for it any more.');
+    }
     const headings = [...new Set(chunks.map((c) => c.heading).filter(Boolean))].slice(0, 20);
     return {
       source: {
@@ -927,22 +985,31 @@ export class ContextWorkspaceStore {
   }
 
   /**
-   * Keeps the caps: the conversation's oldest sources go while it holds more than `maxConvSources` or
-   * `maxConvBytes`, then the oldest anywhere while all of them hold more than `maxTotalBytes`. `keep`,
-   * the source just indexed, stays. Returns how many of this conversation's sources went.
+   * Keeps the caps: the conversation's oldest outputs set aside by the hooks go while it holds more than
+   * `maxConvCaptures`; then its oldest sources, those outputs first, while it holds more than
+   * `maxConvSources` or `maxConvBytes`; then the oldest anywhere, those outputs first, while all of them
+   * hold more than `maxTotalBytes`. `keep`, the source just indexed, stays. It stops once `cancelled` (the
+   * caller then removes `keep`). Returns how many of this conversation's sources went.
    */
-  private async evict(conversationId: string, keep: string): Promise<number> {
+  private async evict(conversationId: string, keep: string, cancelled?: () => boolean): Promise<number> {
     const own = this.db
-      .prepare('SELECT id, bytes FROM context_sources WHERE conversation_id = ? AND chunks > 0 ORDER BY created_at ASC, rowid ASC')
-      .all(conversationId) as { id: string; bytes: number }[];
+      .prepare(
+        `SELECT id, kind, bytes FROM context_sources WHERE conversation_id = ? AND chunks > 0
+         ORDER BY (kind = 'capture') DESC, created_at ASC, rowid ASC`,
+      )
+      .all(conversationId) as { id: string; kind: string; bytes: number }[];
     let count = own.length;
+    let captures = own.filter((r) => r.kind === 'capture').length;
     let bytes = own.reduce((sum, r) => sum + Number(r.bytes), 0);
     let evicted = 0;
     for (const row of own) {
-      if (count <= this.caps.maxConvSources && bytes <= this.caps.maxConvBytes) break;
+      const over = captures > this.caps.maxConvCaptures && row.kind === 'capture';
+      if (!over && count <= this.caps.maxConvSources && bytes <= this.caps.maxConvBytes) break;
       if (row.id === keep) continue;
+      if (cancelled?.()) return evicted;
       await this.deleteSource(row.id);
       count--;
+      if (row.kind === 'capture') captures--;
       bytes -= Number(row.bytes);
       evicted++;
     }
@@ -951,12 +1018,16 @@ export class ContextWorkspaceStore {
     );
     if (total <= this.caps.maxTotalBytes) return evicted;
     const all = this.db
-      .prepare('SELECT id, conversation_id, bytes FROM context_sources WHERE chunks > 0 ORDER BY created_at ASC, rowid ASC')
+      .prepare(
+        `SELECT id, conversation_id, bytes FROM context_sources WHERE chunks > 0
+         ORDER BY (kind = 'capture') DESC, created_at ASC, rowid ASC`,
+      )
       .all() as { id: string; conversation_id: string; bytes: number }[];
     let left = total;
     for (const row of all) {
       if (left <= this.caps.maxTotalBytes) break;
       if (row.id === keep) continue;
+      if (cancelled?.()) return evicted;
       await this.deleteSource(row.id);
       left -= Number(row.bytes);
       if (row.conversation_id === conversationId) evicted++;
@@ -966,6 +1037,9 @@ export class ContextWorkspaceStore {
 
   /** Removes one source, its chunks a batch at a time (each chunk's FTS5 rows go with it, by trigger). */
   async deleteSource(id: string): Promise<void> {
+    // Marked half gone first (no chunks): a server stopped in the middle leaves a source no search shows,
+    // which `purgeIncomplete()` removes at the next start.
+    this.db.prepare('UPDATE context_sources SET chunks = 0 WHERE id = ?').run(id);
     const batch = this.db.prepare(
       `DELETE FROM context_chunks WHERE id IN (SELECT id FROM context_chunks WHERE source_id = ? LIMIT ${CONTEXT_LIMITS.deleteBatchChunks})`,
     );
@@ -1158,6 +1232,16 @@ export class ContextWorkspaceStore {
 // Safe file reading for `context_index`
 // ---------------------------------------------------------------------------
 
+/**
+ * Whether `child` is `parent` or inside it, by the paths' text alone: no file-system call, which on Windows
+ * reaches another computer's share (`\\host\share`) with the user's credentials. Node compares Windows
+ * paths without regard to letter case.
+ */
+export function withinByText(child: string, parent: string): boolean {
+  const rel = relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
 /** Canonical real path with native casing on macOS/Windows. */
 function nativeRealpath(p: string): string {
   return typeof realpathSync.native === 'function' ? realpathSync.native(p) : realpathSync(p);
@@ -1187,6 +1271,12 @@ function inDotGit(rel: string): boolean {
  * server's own locks on it), and not too large. Then, holding the descriptor, the path is resolved
  * again: it must still be the same real path and the same file, or a folder swapped for a link
  * meanwhile could have led the open elsewhere.
+ *
+ * Before any of it, the path as written must be inside a root (as given, or once its links are
+ * followed): no file-system call ever starts at a path elsewhere, which on Windows could be another
+ * computer's share (`\\host\share`), reached with the user's credentials. With `open: false` (where
+ * Harness Relay's own sandbox reads the file instead, `readFileInContextSandbox()`), the server checks
+ * and never opens it, so that no swap between its checks and its open can lead it to a withheld file.
  */
 export function readIndexableFile(
   rawPath: string,
@@ -1197,6 +1287,8 @@ export function readIndexableFile(
     privateRoots?: readonly string[];
     maxBytes?: number;
     withheld?: ReadonlySet<string>;
+    /** False: checked only, never opened (its content is ''), for a file the sandbox reads instead. */
+    open?: boolean;
   } = {},
 ): { path: string; rel: string; content: string } {
   const maxBytes = o.maxBytes ?? CONTEXT_LIMITS.maxSourceBytes;
@@ -1204,13 +1296,6 @@ export function readIndexableFile(
   const base = roots[0];
   if (!base) throw new Error('No working directory is available for this conversation.');
   const candidate = isAbsolute(rawPath) ? resolve(rawPath) : resolve(base, rawPath);
-
-  let realTarget: string;
-  try {
-    realTarget = nativeRealpath(candidate);
-  } catch {
-    throw new Error(`File not found: ${rawPath}`);
-  }
 
   const realRoots = roots
     .map((r) => {
@@ -1221,6 +1306,15 @@ export function readIndexableFile(
       }
     })
     .filter(Boolean);
+  if (![...roots.map((r) => resolve(r)), ...realRoots].some((r) => withinByText(candidate, r)))
+    throw new Error(`Path is outside the conversation's working directories: ${rawPath}`);
+
+  let realTarget: string;
+  try {
+    realTarget = nativeRealpath(candidate);
+  } catch {
+    throw new Error(`File not found: ${rawPath}`);
+  }
 
   const matchedRoot = realRoots.find((r) => isWithin(realTarget, r));
   if (!matchedRoot) throw new Error(`Path is outside the conversation's working directories: ${rawPath}`);
@@ -1257,6 +1351,7 @@ export function readIndexableFile(
   // A second name for a file elsewhere (a hard link) would carry that file's contents past the checks above.
   if (st.nlink > 1n) throw new Error(`File has more than one hard link and cannot be indexed: ${rawPath}`);
   if (st.size > BigInt(maxBytes)) throw new Error(`File is ${st.size} bytes, above the ${maxBytes}-byte limit for context_index.`);
+  if (o.open === false) return { path: realTarget, rel, content: '' };
 
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   let fd: number;
@@ -1444,7 +1539,9 @@ export async function fetchSafeUrl(
     const contentType = (rawCt === null ? 'text/plain' : rawCt).split(';')[0]!.trim().toLowerCase();
     if (!isIndexableContentType(contentType)) {
       void res.body?.cancel().catch(() => undefined);
-      throw new Error(`Unsupported content-type "${contentType || '(empty)'}": only text, HTML, JSON, XML, and Markdown can be indexed.`);
+      throw new Error(
+        `Unsupported content-type "${dataLine(contentType).slice(0, 100) || '(empty)'}": only text, HTML, JSON, XML, and Markdown can be indexed.`,
+      );
     }
 
     const chunks: Uint8Array[] = [];
@@ -1585,7 +1682,7 @@ export async function runSandboxedContextCommand(
   // `exec 2>&1`: stderr is in stdout already; one the shell never redirected is added after it.
   const combined = stripAnsi([res.stdout, res.stderr].filter(Boolean).join(res.stdout && res.stderr ? '\n' : ''));
   const truncated = Boolean(res.stdoutTruncated || res.stderrTruncated);
-  // Only the end is searched for what the sandbox refused: its patterns are not all linear on a long line.
+  // Only the end is searched for what the sandbox refused, where a failed command says why it stopped.
   const denial = res.code !== 0 ? sandboxDenial(combined.slice(-CONTEXT_LIMITS.denialScanChars), deps.platform) : undefined;
   let output = denial ? `${combined}\n[sandbox denied: ${denial}]`.trim() : combined;
   if (truncated) output = `[output longer than ${CONTEXT_LIMITS.runCaptureBytes} bytes: only its end was kept]\n${output}`;
@@ -1593,13 +1690,12 @@ export async function runSandboxedContextCommand(
 }
 
 /** The fixed script that reads one file for `context_index` inside the sandbox: its path and limit come in the environment. */
-const READ_SCRIPT = 'exec head -c "$RELAY_CONTEXT_MAX" -- "$RELAY_CONTEXT_FILE"';
+export const READ_SCRIPT = 'exec head -c "$RELAY_CONTEXT_MAX" -- "$RELAY_CONTEXT_FILE"';
 
 /**
- * Reads a file `readIndexableFile()` has checked, again inside Harness Relay's own sandbox with the
- * conversation's denials: what the server checked by path, the system then enforces, so a folder an
- * agent swaps for a link between the check and the read can only lead where a sandboxed command could
- * read anyway. Used below full access wherever the sandbox runs.
+ * Reads a file `readIndexableFile()` has checked (without opening it) inside Harness Relay's own sandbox,
+ * read-only and with the conversation's denials, which the system enforces: a folder an agent swaps for a
+ * link between the check and the read can only lead where a sandboxed command could read anyway. Used below full access wherever the sandbox runs.
  */
 export async function readFileInContextSandbox(
   realPath: string,
@@ -1616,7 +1712,10 @@ export async function readFileInContextSandbox(
   );
   if (res.code !== 0)
     throw new Error(`Could not read the file inside the sandbox${res.stderr ? `: ${res.stderr.trim().slice(0, 300)}` : ''}.`);
-  const text = res.stdout.replace(/�+$/, ''); // a character `head -c` cut in half at the end
+  // A character `head -c` cut in half at the end, in one pass (`/\uFFFD+$/` retries every one of a long run).
+  let end = res.stdout.length;
+  while (end > 0 && res.stdout.charCodeAt(end - 1) === 0xfffd) end--;
+  const text = res.stdout.slice(0, end);
   if (text.slice(0, 8192).includes('\0')) throw new Error('File appears to be binary and cannot be indexed as text.');
   return text;
 }
@@ -1654,10 +1753,37 @@ function simpleWords(line: string): string[] | undefined {
   return words;
 }
 
+/** Names only this computer or its network answers to: `context_fetch` never reaches them. */
+const LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|lan|home\.arpa|test|invalid)$/;
+
+/**
+ * Whether `context_fetch` could read a URL, as far as its text says: no user or password in it, and a
+ * host that is neither a local name (one without a dot, `localhost`, `*.local`…) nor an address on this
+ * computer or a private network. A name that looks public may still resolve to one (`contextSteerBefore()`
+ * looks it up).
+ */
+function fetchableUrl(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password) return false;
+  const host = url.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
+  if (!host) return false;
+  if (isIP(host)) return !isLocalHost(host) && !isPrivateAddress(host);
+  return host.includes('.') && !LOCAL_NAME.test(host);
+}
+
 /**
  * The URL a command line fetches only to print the page whole into the agent's context: `curl` with
- * quiet flags alone, or `wget` printing to its output, and one http(s) URL, alone on the line. Anything
- * else (`curl … | jq`, `-o file`, `-X POST`, a header, two commands) is undefined: it goes on as it would.
+ * quiet flags alone, or `wget` printing to its output, and one http(s) URL, alone on the line, that
+ * `context_fetch` could read (`fetchableUrl()`). Anything else (`curl … | jq`, `-o file`, `-X POST`, a
+ * header, two commands, `curl localhost:3000`) is undefined: it goes on as it would.
  */
 export function pageDumpUrl(command: string): string | undefined {
   const line = command.trim();
@@ -1666,7 +1792,7 @@ export function pageDumpUrl(command: string): string | undefined {
   if (!words?.length) return undefined;
   const program = words[0]!.split('/').pop();
   const urls = words.slice(1).filter((w) => /^https?:\/\/\S+$/i.test(w));
-  if (urls.length !== 1) return undefined;
+  if (urls.length !== 1 || !fetchableUrl(urls[0]!)) return undefined;
   const flags = words.slice(1).filter((w) => w !== urls[0]);
   if (program === 'curl') return flags.every((f) => CURL_QUIET.test(f)) ? urls[0] : undefined;
   if (program !== 'wget') return undefined;
@@ -1684,14 +1810,36 @@ export function pageDumpUrl(command: string): string | undefined {
 
 /**
  * Before a shell call: a refusal that names `context_fetch` for a command that would print a whole page
- * into the agent's context (`pageDumpUrl()`); undefined for every other call, which goes on as it would.
+ * into the agent's context (`pageDumpUrl()`, a URL `context_fetch` could read by its text); undefined for
+ * every other call, so it goes on as it would. With `lookUp` (full access only), the page's host is first
+ * looked up as `context_fetch` would (`checkedAddresses()`, at most `steerLookupMs`), and a host that is
+ * private, unknown or slow to answer is let through. Below full access nothing is looked up: a name the
+ * agent wrote (one that could carry a secret to a name server) reaches no resolver before someone is
+ * asked, as `context_fetch` asks before its own lookup; the refusal says how to read a private page.
  */
-export function contextSteerBefore(call: HookCall): string | undefined {
+export async function contextSteerBefore(call: HookCall, o: { net?: McpNet; lookUp?: boolean } = {}): Promise<string | undefined> {
   if (call.kind !== 'command' || !call.command) return undefined;
   const url = pageDumpUrl(call.command);
   if (!url) return undefined;
-  return `Not run, to keep a whole web page out of your context: fetch it with Harness Relay's context_fetch tool instead, {"url": ${JSON.stringify(url)}, "query": "<what you need from it>"}. It extracts the page's text, indexes it, and returns only the matching excerpts (search it again later with context_search). If you need the raw bytes or headers, write them to a file (curl -o) or pipe them through a filter.`;
+  if (!o.lookUp) return steerText(url);
+  const net = o.net ?? SYSTEM_NET;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), CONTEXT_LIMITS.steerLookupMs);
+  });
+  const reachable = await Promise.race([
+    checkedAddresses(new URL(url), net).then(
+      () => true,
+      () => false,
+    ),
+    late,
+  ]).finally(() => clearTimeout(timer));
+  if (!reachable) return undefined;
+  return steerText(url);
 }
+
+const steerText = (url: string) =>
+  `Not run, to keep a whole web page out of your context: fetch it with Harness Relay's context_fetch tool instead, {"url": ${JSON.stringify(url)}, "query": "<what you need from it>"}. It extracts the page's text, indexes it, and returns only the matching excerpts (search it again later with context_search). If you need the raw bytes or headers, or the page is on a private network (which context_fetch does not reach), write it to a file (curl -o) or pipe it through a filter.`;
 
 /**
  * After a call of a CLI that runs no program per hook: a note that a long output went into the agent's
@@ -1728,6 +1876,7 @@ export async function captureCommandOutput(
   store: ContextWorkspaceStore,
   conversationId: string,
   call: HookResult,
+  o: { cancelled?: () => boolean } = {},
 ): Promise<string | undefined> {
   if (call.kind !== 'command') return undefined;
   const output = stripAnsi(call.output ?? '');
@@ -1736,11 +1885,16 @@ export async function captureCommandOutput(
   const command = dataLine(call.command ?? '').trim();
   const res = await store.index({
     conversationId,
-    kind: 'command',
+    kind: 'capture',
     title: `${call.tool}: ${command.slice(0, 120) || 'output'}`,
     content: kept.text,
     format: 'text',
+    ...(o.cancelled ? { cancelled: o.cancelled } : {}),
   });
+  if (o.cancelled?.()) {
+    await store.deleteSource(res.source.id).catch(() => undefined);
+    return undefined;
+  }
   const head = sliceChars(output, CONTEXT_LIMITS.captureHeadChars);
   const tail = sliceChars(output, CONTEXT_LIMITS.captureTailChars, true);
   const hidden = output.length - head.length - tail.length;
@@ -1768,26 +1922,56 @@ export function contextCommandHooks(team: TurnHooks | undefined): GatewayContext
 }
 
 /**
+ * The CLIs whose hooks add an after hook's words to a call's result rather than put them in its place
+ * (Codex's `additionalContext`, Copilot's): only they are told about a long output. Muse gives the model
+ * the hook's answer instead of the result, so a note there would cost it the output.
+ */
+const CONTEXT_NUDGE_PROVIDERS: readonly Provider[] = ['codex', 'copilot'];
+
+/** A promise's value, or undefined once `ms` went by (it runs on; its value is dropped). */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
+/**
  * The turn's hooks with Context workspace's own around the team's, while the turn has its tools:
  * - Claude Code and Pi (`CONTEXT_CAPTURE_PROVIDERS`, answered in their own process): a command that
- *   would print a whole page is refused with `context_fetch` named (`contextSteerBefore()`), and a long
- *   shell output is indexed and replaced (`capture`, given as `replaceOutput`). Pi's gate is not turned
- *   on for this alone (its before kinds stay the team's, `piGated()`): Pi gets Harness Relay's tools
- *   with full access only (`GATEWAY_FULL_ACCESS_ONLY`), so it steers only with the team's before hooks.
+ *   would print a whole page `context_fetch` can read is refused with it named (`contextSteerBefore()`),
+ *   and a long shell output is indexed and replaced (`capture`, given as `replaceOutput`, within
+ *   `captureDeadlineMs`). Pi's gate is not turned on for this alone (its before kinds stay the team's,
+ *   `piGated()`): Pi gets Harness Relay's tools with full access only (`GATEWAY_FULL_ACCESS_ONLY`), so it
+ *   steers only when the team has before hooks of any kind, which turn its gate on.
  * - Codex, Copilot and Muse run a program for each hooked call: only calls the team's hooks already
- *   cover are steered, and told about a long output (`contextNudgeAfter()`); no kind is added.
+ *   cover are steered; Codex and Copilot are also told about a long output (`contextNudgeAfter()`,
+ *   `CONTEXT_NUDGE_PROVIDERS`). No kind is added.
  * Never refuses anything else; the team's own refusal and notes come first.
  */
 export function withContextHooks(
   inner: TurnHooks | undefined,
-  o: { enabled: boolean; provider: Provider; gatewayGranted: boolean; capture?: (call: HookResult) => Promise<string | undefined> },
+  o: {
+    enabled: boolean;
+    provider: Provider;
+    gatewayGranted: boolean;
+    /** Indexes a long output and says what replaces it; `cancelled` is true once its deadline passed (nothing then kept). */
+    capture?: (call: HookResult, cancelled: () => boolean) => Promise<string | undefined>;
+    /** The turn's permission: with full access only, a page's host is looked up before a curl or wget is refused. */
+    permission?: Permission;
+    /** Where that lookup goes (tests give their own). */
+    net?: McpNet;
+  },
 ): TurnHooks | undefined {
   if (!o.enabled || !o.gatewayGranted) return inner;
   const covers = (when: 'before' | 'after') => Boolean(inner && (inner.kinds(when).has('command') || inner.kinds(when).has('any')));
   const join = (a?: string, b?: string) => (a && b ? `${a}\n\n${b}` : (a ?? b));
+  const steer = (call: HookCall) => contextSteerBefore(call, { net: o.net, lookUp: o.permission === 'full' });
 
   if (!CONTEXT_CAPTURE_PROVIDERS.includes(o.provider)) {
-    if (!inner || (!covers('before') && !covers('after'))) return inner;
+    const nudges = covers('after') && CONTEXT_NUDGE_PROVIDERS.includes(o.provider);
+    if (!inner || (!covers('before') && !nudges)) return inner;
     const notes = { count: 0 };
     return {
       program: inner.program.bind(inner),
@@ -1795,10 +1979,10 @@ export function withContextHooks(
       kinds: (when) => inner.kinds(when),
       budgetSec: (when) => inner.budgetSec(when),
       async before(call, limitSec) {
-        return (await inner.before(call, limitSec)) ?? (covers('before') ? contextSteerBefore(call) : undefined);
+        return (await inner.before(call, limitSec)) ?? (covers('before') ? steer(call) : undefined);
       },
       async after(call, limitSec) {
-        return join(await inner.after(call, limitSec), covers('after') ? contextNudgeAfter(call, notes) : undefined);
+        return join(await inner.after(call, limitSec), nudges ? contextNudgeAfter(call, notes) : undefined);
       },
     };
   }
@@ -1817,18 +2001,23 @@ export function withContextHooks(
     budgetSec: (when) => Math.max(inner?.budgetSec(when) ?? 0, when === 'after' ? 30 : 5),
     async before(call, limitSec) {
       const team = inner ? await inner.before(call, limitSec) : undefined;
-      return team ?? contextSteerBefore(call);
+      return team ?? steer(call);
     },
     after: async (call, limitSec) => (inner ? inner.after(call, limitSec) : undefined),
     ...(capture
       ? {
           async replaceOutput(call: HookResult) {
             if (call.tool.toLowerCase().includes('context_')) return undefined;
-            try {
-              return await capture(call);
-            } catch {
-              return undefined; // the output stays as it was
-            }
+            // The output stays as it was when setting it aside fails or takes too long; one too slow is then given up,
+            // what it had indexed removed and its eviction stopped, so that no source the agent was never told of stays.
+            let waited = true;
+            const deadline = Date.now() + CONTEXT_LIMITS.captureDeadlineMs;
+            const replaced = await within(
+              capture(call, () => !waited || Date.now() >= deadline).catch(() => undefined),
+              CONTEXT_LIMITS.captureDeadlineMs,
+            );
+            waited = false;
+            return replaced;
           },
         }
       : {}),
@@ -1900,17 +2089,19 @@ function formatIndexSummary(res: IndexResult, tag: 'context_source' | 'context_f
  * only where the chat may edit files and the sandbox runs, as background jobs are).
  */
 export function contextTools(deps: ContextToolsDeps): GatewayTool[] {
+  // Commands and the files `context_index` reads in the sandbox, counted together.
   let activeRuns = 0;
   const cwdsFor = (ctx: GatewayContext): string[] => {
     const list = deps.cwdsOf?.(ctx.convId, ctx.cwd) ?? ctx.cwds ?? [ctx.cwd];
     return list.length ? list : [ctx.cwd];
   };
-  const placeFor = (ctx: GatewayContext): ContextRunPlace => {
+  const placeFor = async (ctx: GatewayContext): Promise<ContextRunPlace> => {
     const cwds = cwdsFor(ctx);
+    const own = ctx.contextPlace ? await ctx.contextPlace() : undefined;
     return {
       cwd: ctx.cwd,
       extraCwds: cwds.filter((c) => c !== ctx.cwd),
-      ...(ctx.contextPlace ? { protectedPaths: ctx.contextPlace.protectedPaths, privateRoots: ctx.contextPlace.privateRoots } : {}),
+      ...(own ? { protectedPaths: own.protectedPaths, privateRoots: own.privateRoots } : {}),
     };
   };
 
@@ -1942,21 +2133,49 @@ export function contextTools(deps: ContextToolsDeps): GatewayTool[] {
       const format = args.format === 'markdown' || args.format === 'json' || args.format === 'text' ? args.format : undefined;
       try {
         if (pathArg) {
-          const place = placeFor(ctx);
+          // Below full access, the server never opens a file an agent names: it checks it (on macOS and
+          // Linux, resolving its path), and only Harness Relay's sandbox reads it, with the conversation's
+          // denials, whatever a link swapped in after those checks (`readFileInContextSandbox()`). Where
+          // that sandbox does not run (native Windows, or a computer where it does not start), a file is
+          // refused before anything looks at its path, and only text is indexed: the server's own open
+          // could be led by a swap to a file it holds open (closing that descriptor would drop its locks)
+          // and, on Windows, a look at the path by a link to another computer's share, reached with the
+          // user's credentials. With full access the agent reaches all of that itself.
+          const below = ctx.permission !== 'full';
+          const sandbox = !below
+            ? undefined
+            : deps.runDeps.platform === 'win32'
+              ? { ok: false, reason: 'native Windows has none' }
+              : await deps.runDeps.available();
+          if (sandbox && !sandbox.ok) {
+            return {
+              text: `Reading a file below full access needs Harness Relay's own sandbox, which does not run here${sandbox.reason ? ` (${dataLine(sandbox.reason)})` : ''}. Index its text with content instead.`,
+              isError: true,
+            };
+          }
+          const place = await placeFor(ctx);
+          const sandboxed = Boolean(sandbox?.ok);
+          if (sandboxed && activeRuns >= CONTEXT_LIMITS.runConcurrent) {
+            return { text: TOO_MANY_RUNS(), isError: true };
+          }
           const file = readIndexableFile(pathArg, cwdsFor(ctx), {
             protectedPaths: place.protectedPaths ?? deps.runDeps.protectedPaths(),
             privateRoots: place.privateRoots ?? deps.runDeps.privateRoots(),
+            open: !sandboxed,
           });
-          // Below full access, the bytes are read again inside the sandbox, which enforces the
-          // conversation's denials whatever a link swapped in meanwhile (`readFileInContextSandbox()`).
           let content = file.content;
-          if (ctx.permission !== 'full' && deps.runDeps.platform !== 'win32' && (await deps.runDeps.available()).ok) {
-            content = await readFileInContextSandbox(
-              file.path,
-              CONTEXT_LIMITS.maxSourceBytes,
-              { ...place, signal: ctx.signal },
-              deps.runDeps,
-            );
+          if (sandboxed) {
+            activeRuns++;
+            try {
+              content = await readFileInContextSandbox(
+                file.path,
+                CONTEXT_LIMITS.maxSourceBytes,
+                { ...place, signal: ctx.signal },
+                deps.runDeps,
+              );
+            } finally {
+              activeRuns--;
+            }
           }
           const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : file.rel || basename(file.path);
           const res = await deps.store.index({
@@ -2083,10 +2302,7 @@ export function contextTools(deps: ContextToolsDeps): GatewayTool[] {
         if (refused) return { text: refused, isError: true };
       }
       if (activeRuns >= CONTEXT_LIMITS.runConcurrent) {
-        return {
-          text: `Too many context_run commands running at once (limit ${CONTEXT_LIMITS.runConcurrent}); try again shortly.`,
-          isError: true,
-        };
+        return { text: TOO_MANY_RUNS(), isError: true };
       }
       const query = typeof args.query === 'string' ? args.query.trim() : '';
       const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : `cmd: ${dataLine(command).slice(0, 120)}`;
@@ -2096,7 +2312,7 @@ export function contextTools(deps: ContextToolsDeps): GatewayTool[] {
       let output: string;
       let failed: boolean;
       try {
-        const res = await runSandboxedContextCommand(command, { ...placeFor(ctx), timeoutSec, signal: ctx.signal }, deps.runDeps);
+        const res = await runSandboxedContextCommand(command, { ...(await placeFor(ctx)), timeoutSec, signal: ctx.signal }, deps.runDeps);
         output = res.output;
         failed = res.timedOut || res.exitCode !== 0;
         const statusAttr = res.timedOut ? 'timed_out' : res.exitCode === 0 ? 'ok' : `exit_${res.exitCode ?? 'null'}`;
@@ -2173,7 +2389,7 @@ export function contextTools(deps: ContextToolsDeps): GatewayTool[] {
           ? undefined
           : async (target: URL): Promise<boolean> => {
               if (!ctx.ask) return false;
-              const ask = () => ctx.ask!({ kind: 'fetch', detail: target.toString(), reason: 'context_fetch', noLock: true });
+              const ask = () => ctx.ask!({ kind: 'fetch', detail: target.toString(), reason: t().gw.fetchReason, noLock: true });
               const answer = await (ctx.lang ? withLang(ctx.lang, ask) : ask()).catch(() => ({ allow: false }));
               return Boolean(answer.allow);
             };
@@ -2206,7 +2422,7 @@ export function contextTools(deps: ContextToolsDeps): GatewayTool[] {
           format,
         });
         const lines = [
-          `Fetched ${dataAttr(fetched.finalUrl)} (${fetched.contentType}, ${fetched.bytes} raw bytes) and indexed into Context Workspace.`,
+          `Fetched ${dataAttr(fetched.finalUrl)} (${dataAttr(fetched.contentType)}, ${fetched.bytes} raw bytes) and indexed into Context Workspace.`,
           formatIndexSummary(indexed, 'context_fetch_result'),
         ];
         if (query) {

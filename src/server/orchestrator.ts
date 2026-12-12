@@ -78,6 +78,7 @@ import {
   withContextHooks,
   type ContextWorkspaceStore,
 } from './contextWorkspace';
+import type { McpNet } from './oauth/net';
 import { sandboxAvailable } from './relaySandbox';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
@@ -1475,6 +1476,8 @@ export class Orchestrator {
   checkCommandDeps: CheckCommandDeps = defaultCheckCommandDeps;
   /** Whether Harness Relay's own sandbox can start, for `context_run` (`contextRunStatus()`): a stand-in in tests. */
   contextSandboxCheck: () => Promise<{ ok: boolean; reason?: string }> = () => sandboxAvailable();
+  /** How the steering hook looks a page's host up, with full access only (`withContextHooks()`): the system's, or a stand-in in tests. */
+  contextNet: McpNet | undefined = undefined;
   /** How fixed commands run (swapped in tests). */
   fixedCommandDeps: FixedCommandDeps = defaultFixedCommandDeps;
   /** Conversations whose team checks' commands run by themselves (Check again, Try it): Stop stops them. */
@@ -10509,7 +10512,9 @@ export class Orchestrator {
       // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
       const jobsOn = this.jobsOn(conv);
       const contextOn = this.settings.contextWorkspaceOn();
-      const contextPlace = contextOn ? await this.contextPlace(conv) : undefined;
+      // Worked out only when a context tool of the turn needs it: it may scan the project's folder.
+      let contextPlaceOnce: Promise<{ protectedPaths: string[]; privateRoots: string[] }> | undefined;
+      const contextPlace = contextOn ? () => (contextPlaceOnce ??= this.contextPlace(conv)) : undefined;
       // `context_run` as a background job: in a chat that may edit files, where the sandbox runs.
       const contextRunOn = contextOn && conv.settings.permission !== 'read-only' && this.contextRunKnown();
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
@@ -10573,7 +10578,11 @@ export class Orchestrator {
         enabled: contextOn,
         provider: agent.provider,
         gatewayGranted: Boolean(relay),
-        ...(contextStore ? { capture: (call: HookResult) => captureCommandOutput(contextStore, conv.id, call) } : {}),
+        permission: conv.settings.permission,
+        ...(this.contextNet ? { net: this.contextNet } : {}),
+        ...(contextStore
+          ? { capture: (call: HookResult, cancelled: () => boolean) => captureCommandOutput(contextStore, conv.id, call, { cancelled }) }
+          : {}),
       });
       let inputs: ReturnType<typeof projectInputs>;
       try {

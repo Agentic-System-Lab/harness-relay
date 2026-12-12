@@ -1129,9 +1129,9 @@ export class SettingsStore {
 
   /**
    * Settings → Advanced → Tool library → Context workspace (`src/server/contextWorkspace.ts`): whether
-   * members get the local FTS5 indexing/search, sandboxed command filtering, and SSRF-safe web fetch
-   * tools. On by default: a saved choice stays; until then the environment's (`RELAY_CONTEXT_WORKSPACE=off`,
-   * `CONFIG.contextWorkspace`).
+   * members get its tools (search what the chat set aside, run commands in Harness Relay's own sandbox,
+   * read web pages from public addresses). On by default: a saved choice stays; until then the
+   * environment's (`RELAY_CONTEXT_WORKSPACE=off`, `CONFIG.contextWorkspace`).
    */
   contextWorkspaceOn(byDefault: boolean = CONFIG.contextWorkspace): boolean {
     return this.contextWorkspace(byDefault).on;

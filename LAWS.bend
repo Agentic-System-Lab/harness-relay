@@ -1971,6 +1971,20 @@ law context_index_reads_in_the_sandbox_below_full_access:
   for p: Perm.Permission
   {CtxWs.context_index_reads_in_sandbox(p, False{}, True{}) == Bool.not(CtxWs.is_full(p)) : Bool}
 
+# Below full access, on every system, the server never opens a file `context_index` was given, sandbox or not.
+law context_index_server_opens_no_file_below_full_access:
+  for p: Perm.Permission
+  for w: Bool
+  for ok: Bool
+  {CtxWs.context_index_server_opens(p, w, ok) == CtxWs.is_full(p) : Bool}
+
+# There, a file is read only inside Harness Relay's sandbox, or not at all.
+law context_index_reads_a_file_below_full_access_only_in_the_sandbox:
+  for p: Perm.Permission
+  for w: Bool
+  for ok: Bool
+  {Bool.or(Bool.not(CtxWs.context_index_reads_file(p, w, ok)), Bool.or(CtxWs.is_full(p), CtxWs.context_index_reads_in_sandbox(p, w, ok))) == True{} : Bool}
+
 # What a member's own run may not read (at any permission), Context workspace may not read either: `context_run`
 # and `context_index` read with the conversation's place, which keeps what the turn keeps below full access.
 law context_keeps_what_a_member_run_keeps:
@@ -2173,36 +2187,83 @@ law context_index_refuses_an_oversize_file_unopened:
 law context_index_refuses_a_binary_file:
   {CtxWs.context_index_outcome(False{}, True{}, False{}, False{}, True{}, False{}, False{}, True{}, True{}) == CtxWs.IndexRefusedOpened{} : CtxWs.CtxIndexOutcome}
 
-# Steering refuses nothing but a command that would print a whole web page; the team's own refusal stays.
+# Steering refuses nothing but a command that would print a whole web page, and only one `context_fetch` could read;
+# the team's own refusal stays.
 law context_steer_refuses_only_page_dumps:
   for cli: CtxWs.CtxHookCli
   for c: Bool
+  for a: Bool
   for call: CtxWs.CtxHookCall
-  {Bool.and(CtxWs.steer_refuses(cli, c, call), Bool.not(CtxWs.page_dump_of(call))) == False{} : Bool}
+  {Bool.and(CtxWs.steer_refuses(cli, c, a, call), Bool.not(CtxWs.page_dump_of(call))) == False{} : Bool}
+
+law context_steer_never_refuses_what_context_fetch_cannot_read:
+  for cli: CtxWs.CtxHookCli
+  for c: Bool
+  for a: Bool
+  for call: CtxWs.CtxHookCall
+  {Bool.and(CtxWs.steer_refuses(cli, c, a, call), Bool.not(CtxWs.fetchable_of(call))) == False{} : Bool}
+
+# The steering hook looks a page's host up with full access only; below it what it refuses rests on the URL's text
+# alone, and with full access a host not found public is let through.
+law context_steer_looks_up_only_with_full_access:
+  {CtxWs.steer_looks_up(False{}) == False{} : Bool}
+
+law context_steer_below_full_access_reads_the_url_alone:
+  for t: Bool
+  for p: Bool
+  {CtxWs.hook_fetchable(False{}, t, p) == t : Bool}
+
+law context_steer_with_full_access_lets_a_host_not_found_public_through:
+  for t: Bool
+  {CtxWs.hook_fetchable(True{}, t, False{}) == False{} : Bool}
 
 law context_before_refuses_only_page_dumps_the_team_let_pass:
   for cli: CtxWs.CtxHookCli
   for c: Bool
+  for a: Bool
   for call: CtxWs.CtxHookCall
-  {Bool.and(CtxWs.context_before_refuses(False{}, cli, c, call), Bool.not(CtxWs.page_dump_of(call))) == False{} : Bool}
+  {Bool.and(CtxWs.context_before_refuses(False{}, cli, c, a, call), Bool.not(CtxWs.page_dump_of(call))) == False{} : Bool}
 
 law context_before_keeps_the_teams_refusal:
   for cli: CtxWs.CtxHookCli
   for c: Bool
+  for a: Bool
   for call: CtxWs.CtxHookCall
-  {CtxWs.context_before_refuses(True{}, cli, c, call) == True{} : Bool}
+  {CtxWs.context_before_refuses(True{}, cli, c, a, call) == True{} : Bool}
 
 # A CLI that starts a program per hook steers only where the team's hooks cover commands already.
 law context_steer_starts_no_program_more:
+  for cli: CtxWs.CtxHookCli
+  for a: Bool
   for call: CtxWs.CtxHookCall
-  {CtxWs.steer_refuses(CtxWs.HookPerProgram{}, False{}, call) == False{} : Bool}
+  {Bool.and(CtxWs.per_program(cli), CtxWs.steer_refuses(cli, False{}, a, call)) == False{} : Bool}
+
+# Pi's gate asks before a call whenever the team has before hooks of any kind, on commands or not, and never for
+# Context workspace alone: Pi steers exactly there.
+law context_pis_gate_asks_with_the_teams_before_hooks_of_any_kind:
+  for c: Bool
+  for a: Bool
+  {CtxWs.asked_before(CtxWs.HookPi{}, c, a) == a : Bool}
+
+law context_pi_steers_only_where_its_gate_asks:
+  for c: Bool
+  for call: CtxWs.CtxHookCall
+  {CtxWs.steer_refuses(CtxWs.HookPi{}, c, False{}, call) == False{} : Bool}
+
+law context_pi_steers_with_the_teams_before_hooks_on_edits_only:
+  {CtxWs.steer_refuses(CtxWs.HookPi{}, False{}, True{}, CtxWs.HookCommand{True{}, True{}}) == True{} : Bool}
 
 # A CLI that starts a program per hook is asked about commands exactly as the team's hooks ask (no program more), and
-# Pi's gate before a call stays as the team has it; Claude Code's hooks are always asked.
-law context_hooks_add_no_kind_to_a_program_per_hook:
+# Pi's hooks before a call list the kinds the team's do; Claude Code's hooks are always asked.
+law context_hooks_add_no_kind_to_codex_or_copilot:
   for w: CtxWs.HookWhen
   for c: Bool
-  {CtxWs.command_kind_asked(CtxWs.HookPerProgram{}, w, c) == c : Bool}
+  {CtxWs.command_kind_asked(CtxWs.HookProgramAdds{}, w, c) == c : Bool}
+
+law context_hooks_add_no_kind_to_muse:
+  for w: CtxWs.HookWhen
+  for c: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookProgramReplaces{}, w, c) == c : Bool}
 
 law context_hooks_leave_pis_gate_as_the_team_has_it:
   for c: Bool
@@ -2233,26 +2294,38 @@ law context_capture_only_a_commands_output:
   {CtxWs.capture_replaces(cli, False{}, t, o) == False{} : Bool}
 
 law context_capture_never_for_a_program_per_hook:
+  for cli: CtxWs.CtxHookCli
   for c: Bool
   for t: Bool
   for o: Bool
-  {CtxWs.capture_replaces(CtxWs.HookPerProgram{}, c, t, o) == False{} : Bool}
+  {Bool.and(CtxWs.per_program(cli), CtxWs.capture_replaces(cli, c, t, o)) == False{} : Bool}
 
-# The note after a long output: at most three a turn, never for Context workspace's own tools.
+# The note after a long output: at most three a turn, never for Context workspace's own tools, and never for a CLI
+# whose hook answer replaces the call's result (Muse Code), which would lose the output to it.
 law context_nudge_at_most_three_a_turn:
+  for cli: CtxWs.CtxHookCli
   for c: Bool
   for t: Bool
   for o: Bool
   for f: Bool
   for k: Nat
-  {CtxWs.nudge_fires(Nat.add(3n, k), f, c, t, o) == False{} : Bool}
+  {CtxWs.nudge_fires(cli, Nat.add(3n, k), f, c, t, o) == False{} : Bool}
 
 law context_nudge_never_for_context_tools:
+  for cli: CtxWs.CtxHookCli
   for sent: Nat
   for f: Bool
   for c: Bool
   for o: Bool
-  {CtxWs.nudge_fires(sent, f, c, True{}, o) == False{} : Bool}
+  {CtxWs.nudge_fires(cli, sent, f, c, True{}, o) == False{} : Bool}
+
+law context_nudge_never_where_the_answer_replaces_the_result:
+  for sent: Nat
+  for f: Bool
+  for c: Bool
+  for t: Bool
+  for o: Bool
+  {CtxWs.nudge_fires(CtxWs.HookProgramReplaces{}, sent, f, c, t, o) == False{} : Bool}
 
 # --- 12. Lead Member Agent Config Isolation & Safety ------------------------
 

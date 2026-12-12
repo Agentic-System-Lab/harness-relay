@@ -7,16 +7,19 @@
  *
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
  */
-import { join } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GatewayGroup } from '../src/shared/types';
+import { TEAM_WORKTREE, type GatewayGroup } from '../src/shared/types';
 import { ContextWorkspaceStore } from '../src/server/contextWorkspace';
 import { DATA_DIR } from '../src/server/settings';
 import type { GatewayContext, GrantOptions, ToolGateway } from '../src/server/gateway';
 import type { TurnHooks } from '../src/server/hooks';
+import type { McpNet } from '../src/server/oauth/net';
 import { Outbox } from '../src/server/outbox';
+import { projectRoot } from '../src/server/projectFolders';
 import { protectedReads } from '../src/server/protect';
-import { agents, calls, conversation, db, fake, finish, orchestrator, settings, store } from './orchestrator-harness';
+import { agents, calls, conversation, db, fake, finish, orchestrator, project, runners, settings, store } from './orchestrator-harness';
 
 /** A stand-in gateway: it records each grant. */
 function fakeGateway() {
@@ -74,7 +77,7 @@ describe('Context workspace in a conversation', () => {
     const conv = solo('edit');
     await turn(conv);
     expect(grants.at(-1)!.groups).toEqual(expect.arrayContaining(['context', 'contextRun']));
-    const place = grants.at(-1)!.ctx.contextPlace!;
+    const place = await grants.at(-1)!.ctx.contextPlace!();
     expect(place.protectedPaths).toEqual(expect.arrayContaining(protectedReads()));
     expect(place.privateRoots).toContain(join(DATA_DIR, 'worktrees'));
     const briefing = calls.at(-1)!.systemPrompt!;
@@ -87,6 +90,51 @@ describe('Context workspace in a conversation', () => {
     expect(grants.at(-1)!.groups).toContain('context');
     expect(grants.at(-1)!.groups).not.toContain('contextRun');
     expect(calls.at(-1)!.systemPrompt).not.toContain('context_run runs');
+  });
+
+  it('keeps a project chat’s tools from the other chats’ worktrees and the project’s secret files, as its jobs are', async () => {
+    const grants = fakeGateway();
+    store.createGroup({ id: 'g', name: 'Launch' });
+    store.setTaskGroup('g', true, 'Ship v2');
+    const folder = join(project, 'game');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'README.md'), 'game\n');
+    writeFileSync(join(folder, '.env'), 'API_TOKEN=x\n');
+    store.setTaskRoot('g', await projectRoot(folder));
+    const other = solo('edit');
+    const conv = solo('edit');
+    for (const c of [other, conv]) {
+      store.moveToGroup(c.id, 'g');
+      expect(await orchestrator.giveProjectFolder(c.id, folder)).toBe(true);
+    }
+    // The other chat's team works first, in a worktree of its own.
+    await turn(other, 'build the page');
+    await turn(conv, 'read the logs');
+    const place = await grants.at(-1)!.ctx.contextPlace!();
+    const worktreeOf = (id: string) => store.get(id)!.worktrees[TEAM_WORKTREE]!.find((w) => w.root === folder)!.path;
+    const own = worktreeOf(conv.id);
+    const theirs = join(own.slice(0, own.indexOf(sep + conv.id + sep)), other.id);
+    expect(worktreeOf(other.id).startsWith(theirs + sep)).toBe(true);
+    expect(place.protectedPaths).toEqual(expect.arrayContaining([...protectedReads(), theirs, join(folder, '.env')]));
+    expect(place.protectedPaths.some((p) => own.startsWith(p))).toBe(false);
+  });
+
+  it('works out what its tools may not read only when one of them needs it, once a turn', async () => {
+    const grants = fakeGateway();
+    const worked = vi.spyOn(orchestrator as unknown as { contextPlace: (c: unknown) => Promise<unknown> }, 'contextPlace');
+    try {
+      const conv = solo('edit');
+      await turn(conv);
+      // A turn that used none of the tools: no scan of the project's folder.
+      expect(worked).not.toHaveBeenCalled();
+      const ctx = grants.at(-1)!.ctx;
+      const [a, b] = await Promise.all([ctx.contextPlace!(), ctx.contextPlace!()]);
+      expect(a).toBe(b);
+      await ctx.contextPlace!();
+      expect(worked).toHaveBeenCalledTimes(1);
+    } finally {
+      worked.mockRestore();
+    }
   });
 
   it('asks the sandbox in the background, never in a turn, and grants no context_run where it said no', async () => {
@@ -108,6 +156,27 @@ describe('Context workspace in a conversation', () => {
     expect(calls.at(-1)!.systemPrompt).not.toContain('context_run runs');
   });
 
+  it("steers a page dump by the chat's permission: the host looked up with full access only", async () => {
+    fakeGateway();
+    const looked: string[] = [];
+    const net: McpNet = { lookup: async (host) => (looked.push(host), ['93.184.215.14']) };
+    orchestrator.contextNet = net;
+    const dump = { kind: 'command' as const, tool: 'Bash', command: 'curl https://wiki.corp.example/page' };
+    try {
+      for (const permission of ['edit', 'full'] as const) {
+        let said: string | undefined;
+        fake.inTurn = async (_name, o) => {
+          said = await o.hooks?.before(dump, 10);
+        };
+        await turn(solo(permission));
+        expect(said, permission).toMatch(/context_fetch/);
+        expect(looked, permission).toEqual(permission === 'full' ? ['wiki.corp.example'] : []);
+      }
+    } finally {
+      orchestrator.contextNet = undefined;
+    }
+  });
+
   it('gives the member’s CLI the capture hooks, which index a long output into this chat', async () => {
     fakeGateway();
     const conv = solo('edit');
@@ -119,7 +188,7 @@ describe('Context workspace in a conversation', () => {
     await turn(conv);
     expect([...seenHooks!.kinds('after')]).toEqual(['command']);
     expect(replaced).toMatch(/kept this output out of your context/);
-    expect(cw.list(conv.id)).toMatchObject([{ kind: 'command', title: 'Bash: make' }]);
+    expect(cw.list(conv.id)).toMatchObject([{ kind: 'capture', title: 'Bash: make' }]);
   });
 
   // The team's hooks run commands, which native Windows runs none of.
@@ -132,6 +201,51 @@ describe('Context workspace in a conversation', () => {
     await turn(none);
     expect(grants.at(-1)!.ctx.commandHooks).toBeUndefined();
   });
+
+  // Grok, Muse, Goose, Cline, OpenHands and Pi get Harness Relay's tools with full access only (`GATEWAY_FULL_ACCESS_ONLY`).
+  it.each(['grok', 'pi'] as const)(
+    'gives %s nothing of it below full access, and its tools and hooks with full access',
+    async (provider) => {
+      const grants = fakeGateway();
+      const before = runners[provider];
+      const seen: { hooks?: TurnHooks; prompt?: string }[] = [];
+      runners[provider] = {
+        provider,
+        async run(o) {
+          seen.push({ hooks: o.hooks, prompt: o.systemPrompt });
+          o.onEvent({ type: 'text', text: 'done' });
+          return { sessionId: `${provider}-session` };
+        },
+      };
+      try {
+        for (const permission of ['edit', 'full'] as const) {
+          const conv = solo(permission);
+          conv.agents = [{ id: 'c', name: 'Member', provider, role: '' }];
+          store.saveMeta(conv);
+          grants.length = 0;
+          seen.length = 0;
+          await turn(conv);
+          const groups = grants.flatMap((g) => g.groups);
+          const hooks = seen.at(-1)?.hooks;
+          if (permission === 'edit') {
+            expect(
+              groups.filter((x) => x === 'context' || x === 'contextRun'),
+              provider,
+            ).toEqual([]);
+            expect(hooks?.replaceOutput, provider).toBeUndefined();
+            expect(seen.at(-1)?.prompt ?? '', provider).not.toContain('Context workspace');
+          } else {
+            expect(groups, provider).toEqual(expect.arrayContaining(['context', 'contextRun']));
+            expect(seen.at(-1)?.prompt, provider).toContain('Context workspace');
+            // Only Pi's hooks may replace a result: Grok has none.
+            expect(Boolean(hooks?.replaceOutput), provider).toBe(provider === 'pi');
+          }
+        }
+      } finally {
+        runners[provider] = before;
+      }
+    },
+  );
 
   it('grants nothing, hooks nothing and briefs nothing of it while the tool library has it off', async () => {
     const grants = fakeGateway();

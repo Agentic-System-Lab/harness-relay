@@ -868,7 +868,8 @@
                 <b>Files and text</b>: a member sets aside a file of the chat’s folders, or text it has, then searches it by
                 words, Chinese too, or reads it in order. What Harness Relay keeps from the members stays out: <code>.git</code>,
                 the protected paths, a project’s secret files, other chats’ worktrees, and files over 2 MB or that are not text.
-                This works in every chat, read-only ones included.
+                This works in every chat, read-only ones included; below <b>Full access</b>, files only where Harness Relay’s
+                sandbox runs (not on native Windows).
               </li>
               <li>
                 <b>Web pages</b>: a member reads a public page as its text, set aside to search. Below <b>Full access</b>, each
@@ -882,18 +883,21 @@
                 the folders but changes nothing and has no network. A short output comes back as it is; a long one is set aside,
                 and the member gets its start and end. Builds, installs and tests stay in the member’s own turn. On Windows this
                 works where the server runs in WSL2, as the desktop app’s does by default; where the sandbox cannot start, the row
-                says so and the rest still works.
+                says so: web pages and text still work, and files with <b>Full access</b>.
               </li>
               <li>
                 <b>Long output with Claude Code and Pi</b>: when a command they run themselves prints more than 8,192 characters,
-                Harness Relay sets it aside and the member gets its start and end, with how to search the rest. A plain
-                <code>curl</code> or <code>wget</code> that would only print a whole page is refused, with a note to read the page
-                this way instead (for Pi, only when the team has hooks before commands).
+                Harness Relay sets it aside and the member gets its start and end, with how to search the rest; output Claude Code
+                already set aside itself stays as Claude Code made it. A plain <code>curl</code> or <code>wget</code> that would
+                only print a whole public page is refused, with a note to read the page this way instead (for Pi, only when the
+                team has before hooks of any kind); a <code>curl</code> of this computer or your local network runs as usual, and
+                with <b>Full access</b> so does one of a page on your company’s network (below it, Harness Relay looks no site up, so
+                such a page is refused too).
               </li>
               <li>
                 <b>What it keeps and costs</b>: what is set aside stays on this computer, for that chat only, and is deleted with
-                the chat (at most 10 MB of text a chat, the oldest going first). The tools take a little of every turn’s context
-                window, used or not.
+                the chat (at most 10 MB of text a chat and 40 MB across all chats, the oldest going first, long output set aside by
+                itself before the rest). The tools take a little of every turn’s context window, used or not.
               </li>
             </ul>
           </section>

@@ -97,6 +97,12 @@ export const PI_RESULT_TITLE = 'harness-relay:tool_result';
 export const piGated = (o: Pick<RunOptions, 'permission' | 'hooks'>): boolean =>
   o.permission !== 'full' || Boolean(o.hooks?.kinds('before').size);
 
+/**
+ * Whether the run needs the gate loaded, so `get_commands` checks it did: where it asks (`piGated()`), and
+ * where it shows results to after hooks, which would otherwise go unheard without a word.
+ */
+export const piGateNeeded = (o: Pick<RunOptions, 'permission' | 'hooks'>): boolean => piGated(o) || Boolean(o.hooks?.kinds('after').size);
+
 /** The most of a result the gate shows when a long one may be captured (`TurnHooks.replaceOutput`): a little over a source's limit. */
 export const PI_CAPTURE_RESULT_MAX = 2_200_000;
 
@@ -1324,7 +1330,7 @@ async function piSession(
     o.onEvent({ type: 'session', sessionId });
     stopped();
 
-    if (piGated(o)) {
+    if (piGateNeeded(o)) {
       const commands = ok(await rpc.request({ type: 'get_commands' }));
       stopped();
       if (!piGateLoaded(commands)) throw new AgentRunError(t().piGateMissing);

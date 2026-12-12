@@ -280,7 +280,6 @@ type BriefingTools = Pick<AgentTools, 'memory' | 'skills' | 'leftOut'> & {
   longTerm?: { pinned: MemoryNote[]; review: boolean };
   /** Interactive replies (Generative UI): enabled when Settings → Advanced → Tool library has it on (default on). */
   generativeUi?: boolean;
-  /** Context workspace tools, granted to this turn when Settings → Advanced → Tool library has them on (default on). */
   /**
    * Context workspace's tools in this turn: `runAvailable`, `context_run` too (a chat that may edit files, where the
    * sandbox runs); `captured`, its CLI's long shell output is indexed and replaced (`CONTEXT_CAPTURE_PROVIDERS`).

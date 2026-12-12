@@ -102,6 +102,7 @@ import type { HookCall, HookResult, TurnHooks } from '../src/server/hooks';
 import type { McpNet } from '../src/server/oauth/net';
 import { Outbox } from '../src/server/outbox';
 import { runners } from '../src/server/agents';
+import { piGated } from '../src/server/agents/pi';
 import { isWithin, type RelaySandboxSpec } from '../src/server/relaySandbox';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
@@ -2430,7 +2431,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 enabled: () => true,
                 runDeps: ctxRunDeps(join(cwd, 'run'), { platform: windows ? 'win32' : 'linux', ok, specs }),
               });
-              const ctx = gatewayCtx(conv.id, cwd, p, { contextPlace: place });
+              const ctx = gatewayCtx(conv.id, cwd, p, { contextPlace: async () => place });
               const label = JSON.stringify({ p, windows, ok });
               const res = await ctxTool(tools, 'context_run').run!({ command: 'git log --oneline' }, ctx);
               const outcome = (model.context_run_outcome!(permOf(p), windows, ok) as { $: string }).$;
@@ -2453,11 +2454,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 expect(spec.protectedPaths, label).toEqual(place.protectedPaths);
                 expect(spec.privateRoots, label).toEqual(place.privateRoots);
               }
-              // `context_index`'s read of a file it checked: again inside the sandbox, as `context_run` runs, below full access.
+              // `context_index`'s read of a file it checked: inside the sandbox below full access, as `context_run` runs;
+              // refused there where the sandbox does not run (native Windows, or where it does not start); by the server
+              // with full access only.
               specs.length = 0;
               const indexed = await ctxTool(tools, 'context_index').run!({ path: 'notes.md' }, ctx);
-              expect(indexed.isError, label).toBeFalsy();
+              expect(!indexed.isError, label).toBe(model.context_index_reads_file!(permOf(p), windows, ok));
               expect(specs.length > 0, label).toBe(model.context_index_reads_in_sandbox!(permOf(p), windows, ok));
+              expect(!indexed.isError && specs.length === 0, label).toBe(model.context_index_server_opens!(permOf(p), windows, ok));
               for (const spec of specs) {
                 expect(spec.permission, label).toBe('read-only');
                 expect(spec.allowedHosts, label).toEqual([]);
@@ -2822,37 +2826,65 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   );
 
   it(
-    'cross-checks steering and capture against Bend: only page dumps refused, the calls each CLI’s hooks are asked about, the outputs replaced, the notes after a long output',
+    'cross-checks steering and capture against Bend: only page dumps context_fetch could read refused, where each CLI asks before a call, the calls each CLI’s hooks are asked about, the outputs replaced, the notes after a long output',
     { timeout: slow(60_000) },
     async () => {
       const model = await load('context_workspace');
-      // `pageDumpUrl()`: a command that only prints a whole web page.
-      const commands: [string, boolean][] = [
-        ['curl https://example.com/docs', true],
-        ['curl -sSL https://example.com/docs', true],
-        ['curl --silent --location https://example.com/docs', true],
-        ['curl -s "https://example.com/search?q=a&page=2"', true],
-        ['/usr/bin/curl https://example.com/docs', true],
-        ['wget -qO- https://example.com/docs', true],
-        ['wget -O - https://example.com/docs', true],
-        ['curl https://example.com/api | jq .', false],
-        ['curl -o page.html https://example.com/docs', false],
-        ['curl https://example.com/docs > page.html', false],
-        ['curl -X POST https://example.com/api', false],
-        ['curl -H "Authorization: Bearer x" https://example.com/api', false],
-        ['curl https://a.example/docs https://b.example/docs', false],
-        ['curl https://example.com/docs && rm -rf build', false],
-        ['curl $URL', false],
-        ['curl ftp://example.com/file', false],
-        ['wget https://example.com/docs', false],
-        ['git log --oneline', false],
-        ['ls -la', false],
+      // Where `contextSteerBefore()` looks a page's host up, offline: the `.corp.example` names are on a private network.
+      const looked = new Set<string>();
+      const net: McpNet = {
+        lookup: async (h) => {
+          looked.add(h);
+          return h.endsWith('.corp.example') ? ['10.0.0.5'] : ['93.184.215.14'];
+        },
+      };
+      // [the command, whether it only prints a whole web page (`pageDumpUrl()`'s shape), whether `context_fetch` could
+      // read that page by the URL's text (`fetchableUrl()`)]; the `.corp.example` ones are found private by a lookup.
+      const commands: [string, boolean, boolean][] = [
+        ['curl https://example.com/docs', true, true],
+        ['curl -sSL https://example.com/docs', true, true],
+        ['curl --silent --location https://example.com/docs', true, true],
+        ['curl -s "https://example.com/search?q=a&page=2"', true, true],
+        ['/usr/bin/curl https://example.com/docs', true, true],
+        ['wget -qO- https://example.com/docs', true, true],
+        ['wget -O - https://example.com/docs', true, true],
+        // Pages `context_fetch` could not read: on this computer, on a private network, behind a user or password.
+        ['curl http://localhost:3000/', true, false],
+        ['curl -s http://127.0.0.1:8080/status', true, false],
+        ['curl http://[::1]:8080/', true, false],
+        ['wget -qO- http://192.168.1.10/', true, false],
+        ['curl http://10.0.0.5/admin', true, false],
+        ['curl http://intranet/wiki', true, false],
+        ['curl https://printer.local/status', true, false],
+        ['curl https://build.internal/logs', true, false],
+        ['curl https://router.lan/', true, false],
+        ['curl https://nas.home.arpa/', true, false],
+        ['curl https://app.test/', true, false],
+        ['curl https://wiki.corp.example/page', true, true],
+        ['wget -qO- https://wiki.corp.example/page', true, true],
+        ['curl https://me:pw@example.com/docs', true, false],
+        ['curl https://me@example.com/docs', true, false],
+        ['curl https://example.com/api | jq .', false, true],
+        ['curl -o page.html https://example.com/docs', false, true],
+        ['curl https://example.com/docs > page.html', false, true],
+        ['curl -X POST https://example.com/api', false, true],
+        ['curl -H "Authorization: Bearer x" https://example.com/api', false, true],
+        ['curl https://a.example/docs https://b.example/docs', false, true],
+        ['curl https://example.com/docs && rm -rf build', false, true],
+        ['curl $URL', false, false],
+        ['curl ftp://example.com/file', false, false],
+        ['wget https://example.com/docs', false, true],
+        ['git log --oneline', false, false],
+        ['ls -la', false, false],
       ];
-      for (const [command, dump] of commands) expect(pageDumpUrl(command) !== undefined, command).toBe(dump);
-      const calls: [HookCall, Record<string, unknown>][] = [
-        ...commands.map(([command, dump]): [HookCall, Record<string, unknown>] => [
+      // `pageDumpUrl()` reads only the URL's text; what a lookup would find is the model's `found_public`.
+      const privateName = (command: string) => command.includes('.corp.example');
+      for (const [command, dump, byText] of commands) expect(pageDumpUrl(command) !== undefined, command).toBe(dump && byText);
+      // The calls, tagged with what the hook can tell at the turn's permission (`hook_fetchable`).
+      const callsAt = (full: boolean): [HookCall, Record<string, unknown>][] => [
+        ...commands.map(([command, dump, byText]): [HookCall, Record<string, unknown>] => [
           { kind: 'command', tool: 'Bash', command },
-          { $: 'HookCommand', page_dump: dump },
+          { $: 'HookCommand', page_dump: dump, fetchable: model.hook_fetchable!(full, byText, !privateName(command)) },
         ]),
         [{ kind: 'edit', tool: 'Edit', files: [join(tmpdir(), 'a.ts')] }, { $: 'HookOther' }],
         [{ kind: 'other', tool: 'WebFetch', input: { url: 'https://example.com/docs' } }, { $: 'HookOther' }],
@@ -2861,9 +2893,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const clis: [Provider, string][] = [
         ['claude', 'HookClaude'],
         ['pi', 'HookPi'],
-        ['codex', 'HookPerProgram'],
-        ['copilot', 'HookPerProgram'],
-        ['muse', 'HookPerProgram'],
+        ['codex', 'HookProgramAdds'],
+        ['copilot', 'HookProgramAdds'],
+        ['muse', 'HookProgramReplaces'],
         ['cursor', 'HookNone'],
         ['grok', 'HookNone'],
         ['opencode', 'HookNone'],
@@ -2878,26 +2910,44 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         after: async () => undefined,
       });
       const teams = [
-        { name: 'none', hooks: undefined, covers: false, refuses: false },
-        { name: 'edits', hooks: team('edit', false), covers: false, refuses: false },
-        { name: 'commands', hooks: team('command', false), covers: true, refuses: false },
-        { name: 'commands, refusing', hooks: team('command', true), covers: true, refuses: true },
+        { name: 'none', hooks: undefined, covers: false, anyBefore: false, refuses: false },
+        { name: 'edits', hooks: team('edit', false), covers: false, anyBefore: true, refuses: false },
+        { name: 'commands', hooks: team('command', false), covers: true, anyBefore: true, refuses: false },
+        { name: 'commands, refusing', hooks: team('command', true), covers: true, anyBefore: true, refuses: true },
       ];
-      for (const [provider, cli] of clis)
-        // A CLI with no hooks is given none of the team's either (`turnHooksOf()`).
-        for (const t of cli === 'HookNone' ? teams.slice(0, 1) : teams) {
-          const hooks = withContextHooks(t.hooks, { enabled: true, provider, gatewayGranted: true });
-          for (const [call, tag] of calls) {
-            const label = JSON.stringify({ provider, team: t.name, call: call.command ?? call.tool });
-            expect(Boolean(await hooks?.before(call)), label).toBe(
-              model.context_before_refuses!(t.refuses && call.kind === 'command', { $: cli }, t.covers, tag),
-            );
+      // Whether the CLI asks its hooks about a command before running it: Pi where its gate asks (`piGated()`, at full
+      // access: Pi has Harness Relay's tools at no other), the others where their before kinds cover commands.
+      const asks = (cli: string, hooks: TurnHooks | undefined) =>
+        cli === 'HookPi'
+          ? piGated({ permission: 'full', ...(hooks ? { hooks } : {}) })
+          : Boolean(hooks && (hooks.kinds('before').has('command') || hooks.kinds('before').has('any')));
+      for (const permission of ['edit', 'full'] as const) {
+        const full = permission === 'full';
+        const calls = callsAt(full);
+        looked.clear();
+        // Pi has Harness Relay's tools, and so these hooks, at full access only.
+        for (const [provider, cli] of clis.filter(([, c]) => full || c !== 'HookPi'))
+          // A CLI with no hooks is given none of the team's either (`turnHooksOf()`).
+          for (const t of cli === 'HookNone' ? teams.slice(0, 1) : teams) {
+            const hooks = withContextHooks(t.hooks, { enabled: true, provider, gatewayGranted: true, permission, net });
+            const asked = asks(cli, hooks);
+            expect(asked, JSON.stringify({ provider, team: t.name })).toBe(model.asked_before!({ $: cli }, t.covers, t.anyBefore));
+            for (const [call, tag] of calls) {
+              const label = JSON.stringify({ provider, team: t.name, call: call.command ?? call.tool });
+              const refused = Boolean(await hooks?.before(call));
+              expect(asked && refused, label).toBe(
+                model.context_before_refuses!(t.refuses && call.kind === 'command', { $: cli }, t.covers, t.anyBefore, tag),
+              );
+            }
+            for (const when of ['before', 'after'] as const)
+              expect(Boolean(hooks?.kinds(when).has('command')), JSON.stringify({ provider, team: t.name, when })).toBe(
+                model.command_kind_asked!({ $: cli }, { $: when === 'before' ? 'HookBefore' : 'HookAfter' }, t.covers),
+              );
           }
-          for (const when of ['before', 'after'] as const)
-            expect(Boolean(hooks?.kinds(when).has('command')), JSON.stringify({ provider, team: t.name, when })).toBe(
-              model.command_kind_asked!({ $: cli }, { $: when === 'before' ? 'HookBefore' : 'HookAfter' }, t.covers),
-            );
-        }
+        // With full access only the page dumps whose URL looked public were looked up, the private names among them;
+        // below it, no name at all (`steer_looks_up`).
+        expect([...looked].sort(), permission).toEqual(model.steer_looks_up!(full) ? ['example.com', 'wiki.corp.example'] : []);
+      }
 
       // Capture: which outputs are indexed and replaced in the agent's context.
       const db = openDatabase(':memory:');
@@ -2912,6 +2962,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               enabled: true,
               provider,
               gatewayGranted: true,
+              net,
               capture: (call) => captureCommandOutput(cw, 'ctx-capture', call),
             });
             for (const isCommand of [false, true])
@@ -2933,7 +2984,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         db.close();
       }
 
-      // The note after a long output, for a CLI that starts a program per hook where the team's hooks cover commands.
+      // The note after a long output, where the team's hooks cover commands: Codex and Copilot add it to the result,
+      // Muse Code would get it in place of the output, so it gets none.
       const long = 'x'.repeat(CONTEXT_LIMITS.nudgeOutputChars + 100);
       const results: [HookResult, boolean, boolean, boolean, boolean][] = [
         [{ kind: 'command', tool: 'Bash', output: long, failed: true }, true, true, false, true],
@@ -2948,17 +3000,22 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           true,
         ]),
       ];
-      for (const provider of ['codex', 'copilot', 'muse'] as const) {
-        const hooks = withContextHooks(team('command', false), { enabled: true, provider, gatewayGranted: true })!;
+      const noted: [Provider, string, number][] = [
+        ['codex', 'HookProgramAdds', 3],
+        ['copilot', 'HookProgramAdds', 3],
+        ['muse', 'HookProgramReplaces', 0],
+      ];
+      for (const [provider, cli, notes] of noted) {
+        const hooks = withContextHooks(team('command', false), { enabled: true, provider, gatewayGranted: true, net })!;
         let sent = 0;
         for (const [call, failed, isCommand, isContext, over] of results) {
           const fired = /Context workspace tip/.test((await hooks.after(call)) ?? '');
           expect(fired, JSON.stringify({ provider, sent, tool: call.tool, failed, over })).toBe(
-            model.nudge_fires!(sent, failed, isCommand, isContext, over),
+            model.nudge_fires!({ $: cli }, sent, failed, isCommand, isContext, over),
           );
           if (fired) sent++;
         }
-        expect(sent).toBe(3);
+        expect(sent, provider).toBe(notes);
       }
     },
   );

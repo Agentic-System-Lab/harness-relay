@@ -245,7 +245,8 @@ gateway.register([
   meetingTranscriptTool(meetings),
   // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
-  // Context workspace (Settings → Advanced → Tool library): local FTS5 indexing/search, sandboxed command filtering, and SSRF-safe web fetch.
+  // Context workspace (Settings → Advanced → Tool library): what a chat set aside, searched; commands run in Harness Relay's
+  // own sandbox; web pages read only from public addresses, each new site asked about first.
   ...contextTools({
     store: contextWorkspace,
     enabled: () => settings.contextWorkspaceOn(),

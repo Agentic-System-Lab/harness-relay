@@ -88,14 +88,41 @@ const PHANTOM_RE = new RegExp(
   'm',
 );
 
+/**
+ * How much of each end of a line of a command's output the patterns that look along a line read
+ * (`denialLines()`): on a long line made to be slow (`connect EPERM ` and a run of `/`, or many `EACCES`)
+ * they would hold the server's only thread for seconds. Such a refusal is said in a short line, or at
+ * the start or the end of a long one (after a prefix, before `(os error 1)`). The patterns of fixed words
+ * read the whole output, in linear time, wherever on a line they are.
+ */
+const DENIAL_LINE_END_CHARS = 256;
+
+/**
+ * Each line (`\r` ends one too, as a progress line's) cut to its start and its end when it is long, the two
+ * still on one line, joined by `…`: neither white space nor a separator, so that no pattern reads the cut as one.
+ * A socket's, a local port's or a phantom file's refusal in the middle of a long line (a reporter's one-line JSON)
+ * is then not seen there, and one across the cut may be told with the wrong hint.
+ */
+function denialLines(text: string): string {
+  return text
+    .split(/\r\n|\r|\n/)
+    .map((line) =>
+      line.length > 2 * DENIAL_LINE_END_CHARS ? `${line.slice(0, DENIAL_LINE_END_CHARS)}\u2026${line.slice(-DENIAL_LINE_END_CHARS)}` : line,
+    )
+    .join('\n');
+}
+
 /** The first thing in a sandboxed command's output that the sandbox refused, if any. */
 export function sandboxDenial(output: string, platform: NodeJS.Platform): SandboxDenial | undefined {
-  if (/\b(?:listen|bind|connect) EPERM:?[^\n]*?(?:\/|\\\\)[^\s'"]*(?:\.sock|socket)\b/i.test(output)) return 'unixSockets';
-  if (platform === 'linux' && /\b(?:listen|bind) EPERM:?[^\n]*?\s\//.test(output)) return 'unixSockets';
-  if (platform === 'darwin' && /\b(?:listen|bind|connect) EPERM:?[^\n]*?(?:127\.0\.0\.1|0\.0\.0\.0|::1|\[::\]|localhost)/.test(output))
+  // What looks along a line reads its ends only (`denialLines()`); fixed words, the whole output.
+  const lines = denialLines(output);
+  // The socket's path from its last separator on, so that each part of a long path is read once.
+  if (/\b(?:listen|bind|connect) EPERM:?[^\n]*?(?:\/|\\\\)[^\s'"\/\\]*(?:\.sock|socket)\b/i.test(lines)) return 'unixSockets';
+  if (platform === 'linux' && /\b(?:listen|bind) EPERM:?[^\n]*?\s\//.test(lines)) return 'unixSockets';
+  if (platform === 'darwin' && /\b(?:listen|bind|connect) EPERM:?[^\n]*?(?:127\.0\.0\.1|0\.0\.0\.0|::1|\[::\]|localhost)/.test(lines))
     return 'localPorts';
   if (/\bEROFS\b|Read-only file system/.test(output)) return 'readOnly';
-  if (platform === 'linux' && PHANTOM_RE.test(output)) return 'phantom';
+  if (platform === 'linux' && PHANTOM_RE.test(lines)) return 'phantom';
   if (
     /Failed to launch the browser process|browserType\.launch|Target page, context or browser has been closed|The browser (?:has been )?closed/.test(
       output,

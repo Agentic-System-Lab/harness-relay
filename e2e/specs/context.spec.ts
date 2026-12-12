@@ -13,6 +13,12 @@ import { relaySandbox } from '../support/clis';
  */
 const nativeWindows = process.platform === 'win32';
 
+/** Required (CI: E2E_REQUIRE_RELAY_SANDBOX=1): a sandbox that does not work fails the test, as e2e/README.md says. */
+function requireSandbox(sandbox: { ok: boolean; reason: string }): void {
+  if (!nativeWindows && !sandbox.ok && process.env.E2E_REQUIRE_RELAY_SANDBOX === '1')
+    throw new Error(`Harness Relay's own sandbox is required (E2E_REQUIRE_RELAY_SANDBOX=1), but it does not work here: ${sandbox.reason}`);
+}
+
 test.describe('context workspace', () => {
   test('the tool library turns it on and members can index and search local files via the gateway', async ({ page, relay }) => {
     await page.goto(`${relay.base}/#/settings/tools/context`);
@@ -27,16 +33,24 @@ test.describe('context workspace', () => {
     await expect(row).not.toContainText('Off for now by the environment variable');
     expect(await relay.api('/api/context/settings')).toMatchObject({ on: true, source: 'saved' });
 
-    writeFileSync(
-      join(relay.workDir, 'handbook.md'),
-      '# Architecture\nThe payment ledger reconciles every midnight.\n\n## 故障排除\n當連線逾時發生時，請檢查代理伺服器設定。\n',
-    );
+    const handbook =
+      '# Architecture\nThe payment ledger reconciles every midnight.\n\n## 故障排除\n當連線逾時發生時，請檢查代理伺服器設定。\n';
+    writeFileSync(join(relay.workDir, 'handbook.md'), handbook);
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'read-only' }, 'Context tools');
 
     await send(page, JSON.stringify({ path: 'handbook.md' }) + ' e2e:mcp=context_index');
     const first = await finishedReply(page, 'Claude');
     await expect(first).toContainText('The context_index tool said:');
-    await expect(first).toContainText('Indexed source ctx_');
+    const sandbox = relaySandbox();
+    requireSandbox(sandbox);
+    if (nativeWindows || !sandbox.ok) {
+      // Below full access a file is read only in Harness Relay's own sandbox; where it does not run, only text is indexed.
+      await expect(first).toContainText("Reading a file below full access needs Harness Relay's own sandbox");
+      await send(page, JSON.stringify({ content: handbook, title: 'handbook.md' }) + ' e2e:mcp=context_index');
+      await expect(await finishedReply(page, 'Claude')).toContainText('Indexed source ctx_');
+    } else {
+      await expect(first).toContainText('Indexed source ctx_');
+    }
 
     await send(page, JSON.stringify({ query: '代理伺服器' }) + ' e2e:mcp=context_search');
     const second = await finishedReply(page, 'Claude');
@@ -47,6 +61,7 @@ test.describe('context workspace', () => {
   test('context_run runs in Harness Relay’s sandbox in a chat that may edit files, and indexes a long output', async ({ page, relay }) => {
     test.skip(nativeWindows, 'context_run requires Harness Relay’s OS sandbox (WSL2 on Windows)');
     const sandbox = relaySandbox();
+    requireSandbox(sandbox);
     test.skip(!sandbox.ok, `Harness Relay's own sandbox does not work here: ${sandbox.reason}`);
 
     await relay.api('/api/context/settings', { method: 'PUT', body: { on: true } });
@@ -62,6 +77,7 @@ test.describe('context workspace', () => {
   test('context_run reads the working directory, but writes nothing there and reaches no network', async ({ page, relay }) => {
     test.skip(nativeWindows, 'context_run requires Harness Relay’s OS sandbox (WSL2 on Windows)');
     const sandbox = relaySandbox();
+    requireSandbox(sandbox);
     test.skip(!sandbox.ok, `Harness Relay's own sandbox does not work here: ${sandbox.reason}`);
 
     await relay.api('/api/context/settings', { method: 'PUT', body: { on: true } });

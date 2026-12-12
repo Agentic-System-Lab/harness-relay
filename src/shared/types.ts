@@ -272,11 +272,6 @@ export const RELAY_TOOL_GROUPS = ['browser', 'computer', 'mail', 'calendar', 'dr
 export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
 /**
- * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background jobs), `meeting`
- * (local meeting transcripts), and `context` (Context Workspace: indexed search, sandboxed read-only
- * execution, and SSRF-safe web fetching, on by default in Settings → Advanced → Tool library).
- */
-/**
  * The gateway's groups: the user's tool groups, and those a turn gets by the conversation (`jobs`, `meeting`) or by
  * the tool library (`context`: Context workspace's tools; `contextRun`: its sandboxed `context_run`, granted only
  * where the chat may edit files, as background jobs are).

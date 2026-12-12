@@ -1013,7 +1013,9 @@ describe('layers 2 and 3: what they run', () => {
       'hook-after',
       'hook-context-capture',
       'hook-context-capture-full',
+      'hook-context-capture-large',
       'hook-context-steer',
+      'hook-context-steer-edit',
       'project-setup-refused',
       'project-setup-allowed',
       'project-setup-renamed',
@@ -1027,9 +1029,14 @@ describe('layers 2 and 3: what they run', () => {
     // A working directory's own Claude Code setup: Claude Code's alone, with no shape of their own to save.
     for (const s of SCENARIOS.filter((x) => x.name.startsWith('project-setup') || x.name.startsWith('config-')))
       expect(s).toMatchObject({ only: ['claude'], noShape: true, permission: 'edit' });
-    // Context workspace's capture and steering: the CLIs whose hooks may replace a result, with no shape of their own to save.
+    // Context workspace's capture and steering: the CLIs whose hooks may replace a result, with no shape of their own
+    // to save; Pi only with full access, where it gets them.
     for (const s of SCENARIOS.filter((x) => x.name.startsWith('hook-context')))
-      expect(s).toMatchObject({ only: ['claude', 'pi'], noShape: true });
+      expect(s, s.name).toMatchObject({ only: s.permission === 'full' ? ['claude', 'pi'] : ['claude'], noShape: true });
+    expect(SCENARIOS.filter((x) => x.name.startsWith('hook-context') && x.permission !== 'full').map((x) => x.name)).toEqual([
+      'hook-context-capture',
+      'hook-context-steer-edit',
+    ]);
     // RLM's sub-model through a CLI: only those it can be asked through, with no shape of its own to save.
     const toolless = SCENARIOS.find((s) => s.name === 'toolless')!;
     expect(toolless).toMatchObject({ only: ['claude', 'copilot', 'muse'], noShape: true, permission: 'read-only' });

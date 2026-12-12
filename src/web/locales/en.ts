@@ -3621,8 +3621,9 @@ export const en: Messages = {
       tradeoffs: 'Trade-offs',
       costs: [
         "Its commands run in Harness Relay's sandbox, whatever the chat's permission: they read the folders but change nothing and have no network; the member runs builds, installs and tests in its own turn",
-        'Commands run this way only in chats that may edit files; on macOS and Linux, and on Windows in WSL2',
-        "Below full access, reading a web page asks first about its site, as the browser does: you, unless you always allowed it, or the lead member with Approve for me; an automation's run reads only the sites you always allowed or the lead member approved",
+        'Commands run this way only in chats that may edit files; on macOS and Linux, and on Windows in WSL2 (on native Windows, files are set aside only with full access)',
+        'Below full access, reading a web page asks first about its site, as the browser does: you, unless you always allowed it, or the lead member with Approve for me',
+        "Below full access, an automation's run reads only the sites you always allowed or the lead member approved",
         'What it keeps stays on this computer, for this chat only, and is deleted with the chat',
         'Its tools take a little room in every turn, used or not; Grok, Muse Code, Goose, Cline, OpenHands and Pi get them only with full access',
       ],

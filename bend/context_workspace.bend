@@ -9,7 +9,8 @@ import ./projects.bend as Proj
 #   every permission (`contextPlace()` against the turn's `projectDenials()`, `Proj.scan_protects`);
 # - `context_fetch`'s network reach: by the chat's permission and the answers about each host it is led to
 #   (`fetchSafeUrl()`'s `approveHost`, the orchestrator's `requestApproval()`, `Perm.approval_review_gate`);
-# - `context_index`'s file reads (`readIndexableFile()`): refused before the file is opened;
+# - `context_index`'s file reads (`readIndexableFile()`): refused before the file is opened; below full access read
+#   only inside Harness Relay's own sandbox, or refused (native Windows, a computer where it does not start);
 # - steering and capture through the CLIs' own hooks (`withContextHooks()`).
 
 def is_full(p: P.Permission) -> Bool:
@@ -100,8 +101,8 @@ def context_sandbox_writes_cwd(perm: P.Permission) -> Bool:
     case P.Full{}:
       False{}
 
-# Whether `context_index` reads a file's bytes again inside that sandbox after `readIndexableFile()` checked it
-# (`readFileInContextSandbox()`): below full access, where the sandbox runs.
+# Whether `context_index` reads a file's bytes inside that sandbox once `readIndexableFile()` checked it without
+# opening it (`readFileInContextSandbox()`): below full access, where the sandbox runs.
 def context_index_reads_in_sandbox(perm: P.Permission, windows: Bool, sandbox_ok: Bool) -> Bool:
   match perm:
     case P.Full{}:
@@ -110,6 +111,29 @@ def context_index_reads_in_sandbox(perm: P.Permission, windows: Bool, sandbox_ok
       Bool.and(Bool.not(windows), sandbox_ok)
     case P.ReadOnly{}:
       Bool.and(Bool.not(windows), sandbox_ok)
+
+# Whether `context_index` indexes a file given by its path at all: with full access, or where the sandbox runs.
+# Below full access where it does not (native Windows, a computer where it does not start), a file is refused and
+# only text is indexed: the server's own open could be led by a swap to a file it holds open, or on Windows by a
+# link to another computer's share.
+def context_index_reads_file(perm: P.Permission, windows: Bool, sandbox_ok: Bool) -> Bool:
+  match perm:
+    case P.Full{}:
+      True{}
+    case P.Edit{}:
+      Bool.and(Bool.not(windows), sandbox_ok)
+    case P.ReadOnly{}:
+      Bool.and(Bool.not(windows), sandbox_ok)
+
+# Whether the server opens that file itself: with full access only (below it, where the sandbox runs, it only checks it).
+def context_index_server_opens(perm: P.Permission, windows: Bool, sandbox_ok: Bool) -> Bool:
+  match perm:
+    case P.Full{}:
+      True{}
+    case P.Edit{}:
+      False{}
+    case P.ReadOnly{}:
+      False{}
 
 # --- What Context workspace may not read, against a member's own run ------------
 
@@ -384,52 +408,85 @@ def is_unopened(o: CtxIndexOutcome) -> Bool:
 type CtxHookCli is Data:
   # Claude Code (`CONTEXT_CAPTURE_PROVIDERS`): hooks answered in its own process, which may replace a call's result.
   HookClaude{}
-  # Pi (`CONTEXT_CAPTURE_PROVIDERS`): its gate extension, which asks about calls only below full access or with the
-  # team's before hooks (`piGated()`), and shows every result.
+  # Pi (`CONTEXT_CAPTURE_PROVIDERS`): its gate extension, which may replace a call's result. The gate asks about calls
+  # (`piGated()`) below full access, or whenever the team has before hooks of any kind (on edits only too); Pi has
+  # Harness Relay's tools, and so Context workspace's hooks, at full access only (`GATEWAY_FULL_ACCESS_ONLY`).
   HookPi{}
-  # Codex, Copilot, Muse Code: a program starts for each hooked call.
-  HookPerProgram{}
+  # Codex and Copilot: a program starts for each hooked call, and the words of an after hook are added to the call's
+  # result (`CONTEXT_NUDGE_PROVIDERS`).
+  HookProgramAdds{}
+  # Muse Code: a program starts for each hooked call, and an after hook's answer is given to the model in place of the
+  # call's result.
+  HookProgramReplaces{}
   # Every other CLI: no hooks.
   HookNone{}
 
-# A call a CLI's hook is asked about: a shell command, and whether it would only print a whole web page into the
-# agent's context (`pageDumpUrl()`: `curl` with quiet flags, or `wget` printing to its output, and one http(s) URL,
-# alone on the line: no pipe, redirect, output file, method, header or second command); or any other call.
+# Whether a CLI starts a program for each hooked call (Codex, Copilot, Muse Code).
+def per_program(cli: CtxHookCli) -> Bool:
+  match cli:
+    case HookClaude{}:
+      False{}
+    case HookPi{}:
+      False{}
+    case HookProgramAdds{}:
+      True{}
+    case HookProgramReplaces{}:
+      True{}
+    case HookNone{}:
+      False{}
+
+# A call a CLI's hook is asked about: a shell command, whether it would only print a whole web page into the agent's
+# context (`pageDumpUrl()`: `curl` with quiet flags, or `wget` printing to its output, and one http(s) URL, alone on
+# the line: no pipe, redirect, output file, method, header or second command), and whether `context_fetch` could read
+# that page as far as the hook can tell at the turn's permission (`hook_fetchable`); or any other call.
 type CtxHookCall is Data:
-  HookCommand{page_dump: Bool}
+  HookCommand{page_dump: Bool, fetchable: Bool}
   HookOther{}
 
 def page_dump_of(call: CtxHookCall) -> Bool:
   match call:
-    case HookCommand{d}:
+    case HookCommand{d, f}:
       d
     case HookOther{}:
       False{}
 
-# Whether Context workspace's own `before` hook refuses a call (`contextSteerBefore()`), naming `context_fetch`: only a
-# page dump; for a CLI that starts a program per hook, only where the team's hooks cover commands already.
-def steer_refuses(cli: CtxHookCli, team_covers: Bool, call: CtxHookCall) -> Bool:
-  match cli:
-    case HookClaude{}:
-      page_dump_of(call)
-    case HookPi{}:
-      page_dump_of(call)
-    case HookPerProgram{}:
-      Bool.and(team_covers, page_dump_of(call))
-    case HookNone{}:
+def fetchable_of(call: CtxHookCall) -> Bool:
+  match call:
+    case HookCommand{d, f}:
+      f
+    case HookOther{}:
       False{}
 
-# The turn's `before` hook: the team's refusal first, then Context workspace's.
-def context_before_refuses(team_refuses: Bool, cli: CtxHookCli, team_covers: Bool, call: CtxHookCall) -> Bool:
-  Bool.or(team_refuses, steer_refuses(cli, team_covers, call))
+# Whether Context workspace's own `before` hook asks a name server about a page's host (`contextSteerBefore()`'s
+# `lookUp`): with full access only. Below it, a host name the agent wrote (one that could carry a secret to a name
+# server) reaches none before someone is asked, as `context_fetch` asks before its own lookup.
+def steer_looks_up(full: Bool) -> Bool:
+  full
+
+# What the hook can tell of whether `context_fetch` could read a page, a command's `fetchable`: by its URL's text
+# (`fetchableUrl()`: no user or password, a host that is no local name and no address on this computer or a private
+# network), and, where it looks the host up, by the lookup finding it public too (`checkedAddresses()`). Below full
+# access an intranet name that looks public is so refused too, and the refusal says how to read a private page.
+def hook_fetchable(full: Bool, by_text: Bool, found_public: Bool) -> Bool:
+  Bool.and(by_text, Bool.or(Bool.not(steer_looks_up(full)), found_public))
+
+# What Context workspace's own `before` hook refuses, naming `context_fetch` (`contextSteerBefore()`): a page dump that
+# `context_fetch` could read. A page it could not read (`curl localhost:3000`, an intranet name, a URL with a password)
+# goes on as it would.
+def steer_target(call: CtxHookCall) -> Bool:
+  match call:
+    case HookCommand{d, f}:
+      Bool.and(d, f)
+    case HookOther{}:
+      False{}
 
 type HookWhen is Data:
   HookBefore{}
   HookAfter{}
 
-# Whether a CLI's hooks are asked about shell commands (`kinds()` of the hooks it is started with), given whether the
-# team's own hooks cover them: Claude Code's always, before and after; Pi's after always, before only as the team's
-# (its gate is not turned on for Context workspace alone, `piGated()`); a CLI that starts a program per hook only as the
+# Whether the hooks a CLI is started with list shell commands (`kinds()`), given whether the team's own hooks cover them:
+# Claude Code's always, before and after; Pi's after always, before only as the team's (Context workspace adds no
+# before kind to Pi's, as one would turn its gate on, `piGated()`); a CLI that starts a program per hook only as the
 # team's, so no program starts more for Context workspace; a CLI with no hooks, never.
 def command_kind_asked(cli: CtxHookCli, when: HookWhen, team_covers: Bool) -> Bool:
   match cli when:
@@ -439,29 +496,76 @@ def command_kind_asked(cli: CtxHookCli, when: HookWhen, team_covers: Bool) -> Bo
       True{}
     case HookPi{} HookBefore{}:
       team_covers
-    case HookPerProgram{} _:
+    case HookProgramAdds{} _:
+      team_covers
+    case HookProgramReplaces{} _:
       team_covers
     case HookNone{} _:
       False{}
 
+# Whether a CLI asks its hook about a shell command before running it, so that a refusal stops it: where its hooks list
+# commands before a call (`command_kind_asked`), but for Pi, whose gate asks about every call when it asks at all
+# (`piGated()`): at full access, the only access Pi has these hooks at, whenever the team has before hooks of any kind
+# (`team_any_before`), on commands or not.
+def asked_before(cli: CtxHookCli, team_covers: Bool, team_any_before: Bool) -> Bool:
+  match cli:
+    case HookClaude{}:
+      command_kind_asked(HookClaude{}, HookBefore{}, team_covers)
+    case HookPi{}:
+      team_any_before
+    case HookProgramAdds{}:
+      command_kind_asked(HookProgramAdds{}, HookBefore{}, team_covers)
+    case HookProgramReplaces{}:
+      command_kind_asked(HookProgramReplaces{}, HookBefore{}, team_covers)
+    case HookNone{}:
+      command_kind_asked(HookNone{}, HookBefore{}, team_covers)
+
+# Whether Context workspace's own `before` hook refuses a call (`contextSteerBefore()`), naming `context_fetch`: only a
+# page dump `context_fetch` could read, and only where the CLI asks about the call (for Pi, where its gate asks; for a
+# CLI that starts a program per hook, where the team's hooks cover commands already).
+def steer_refuses(cli: CtxHookCli, team_covers: Bool, team_any_before: Bool, call: CtxHookCall) -> Bool:
+  Bool.and(asked_before(cli, team_covers, team_any_before), steer_target(call))
+
+# The turn's `before` hook: the team's refusal first (its hook asked about the call and refused it), then Context
+# workspace's.
+def context_before_refuses(team_refuses: Bool, cli: CtxHookCli, team_covers: Bool, team_any_before: Bool, call: CtxHookCall) -> Bool:
+  Bool.or(team_refuses, steer_refuses(cli, team_covers, team_any_before, call))
+
 # Whether a call's output is replaced by its start, its end and the source it was indexed as (`replaceOutput`,
-# `captureCommandOutput()`): only for a CLI whose hooks may replace it, only a shell command's, never a Context
-# workspace tool's (`context_*`), and only past `captureOutputChars`.
+# `captureCommandOutput()`): only for a CLI whose hooks Harness Relay answers in its own process and which may replace
+# it (`CONTEXT_CAPTURE_PROVIDERS`), only a shell command's, never a Context workspace tool's (`context_*`), and only past
+# `captureOutputChars`.
 def capture_replaces(cli: CtxHookCli, is_command: Bool, is_context_tool: Bool, over_threshold: Bool) -> Bool:
   match cli:
     case HookClaude{}:
       Bool.and(is_command, Bool.and(Bool.not(is_context_tool), over_threshold))
     case HookPi{}:
       Bool.and(is_command, Bool.and(Bool.not(is_context_tool), over_threshold))
-    case HookPerProgram{}:
+    case HookProgramAdds{}:
+      False{}
+    case HookProgramReplaces{}:
       False{}
     case HookNone{}:
       False{}
 
-# The note after a long output, for a CLI that starts a program per hook (`contextNudgeAfter()`), where the team's hooks
-# cover commands after a call: a shell command that did not fail, not Context workspace's, past `nudgeOutputChars`,
-# while fewer than `nudgeMaxPerTurn` (3) were sent this turn.
-def nudge_fires(sent: Nat, failed: Bool, is_command: Bool, is_context_tool: Bool, over_threshold: Bool) -> Bool:
+def nudge_of(sent: Nat, failed: Bool, is_command: Bool, is_context_tool: Bool, over_threshold: Bool) -> Bool:
   Bool.and(is_command,
     Bool.and(Bool.not(is_context_tool),
       Bool.and(over_threshold, Bool.and(Bool.not(failed), Nat.is_lt(sent, 3n)))))
+
+# The note after a long output (`contextNudgeAfter()`), where the team's hooks cover commands after a call: only for a
+# CLI that adds an after hook's words to the call's result (`CONTEXT_NUDGE_PROVIDERS`: Codex, Copilot), never for Muse
+# Code, which would get the note in place of the output; a shell command that did not fail, not Context workspace's,
+# past `nudgeOutputChars`, while fewer than `nudgeMaxPerTurn` (3) were sent this turn.
+def nudge_fires(cli: CtxHookCli, sent: Nat, failed: Bool, is_command: Bool, is_context_tool: Bool, over_threshold: Bool) -> Bool:
+  match cli:
+    case HookClaude{}:
+      False{}
+    case HookPi{}:
+      False{}
+    case HookProgramAdds{}:
+      nudge_of(sent, failed, is_command, is_context_tool, over_threshold)
+    case HookProgramReplaces{}:
+      False{}
+    case HookNone{}:
+      False{}

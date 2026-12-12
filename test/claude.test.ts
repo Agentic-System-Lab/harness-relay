@@ -66,6 +66,7 @@ import {
   claudeHookCall,
   claudeHookOutput,
   claudeHooksConfig,
+  claudeKeepsResult,
   claudeReplacedOutput,
   setClaudeStopGrace,
 } from '../src/server/agents/claude';
@@ -1870,6 +1871,47 @@ describe("the team's hooks, through Claude Code's hook callbacks", () => {
       });
       expect(replaced).toEqual([big]);
       expect(told.seen.find((s) => s.when === 'after')?.call).toMatchObject({ output: big });
+    });
+
+    it('with only Context workspace’s hooks, an ordinary call is answered with nothing; an image, or an output Claude Code set aside itself, is never replaced', async () => {
+      const replaced: string[] = [];
+      const hooks = withContextHooks(undefined, {
+        enabled: true,
+        provider: 'claude',
+        gatewayGranted: true,
+        // As `captureCommandOutput()`: nothing for a short output.
+        capture: async (call) => ((call.output ?? '').length > 8192 ? (replaced.push(call.output ?? ''), 'CAPTURED') : undefined),
+        net: { lookup: async () => ['93.184.215.14'] },
+      })!;
+      // As on a new install, where it is on by default: a short output and a plain command go on as they would.
+      const plain = await run(hooks, {
+        tool_name: 'Bash',
+        tool_input: { command: 'npm test' },
+        tool_response: { stdout: 'ok', stderr: '' },
+      });
+      expect(plain.find((l) => l.hook === 'before')?.answer).toEqual({});
+      expect(plain.find((l) => l.hook === 'after')?.answer).toEqual({});
+      // Claude Code shows an output that is a data: URL of an image as an image (`isImage`): left as it is.
+      const image = { stdout: `data:image/png;base64,${'A'.repeat(20_000)}`, stderr: '', isImage: true };
+      expect(claudeKeepsResult({ tool_response: image })).toBe(true);
+      expect(claudeKeepsResult({ tool_response: { stdout: 'x' } })).toBe(false);
+      expect(claudeKeepsResult({ tool_response: 'x' })).toBe(false);
+      const shown = await run(hooks, { tool_name: 'Bash', tool_input: { command: 'cat chart.b64' }, tool_response: image });
+      expect(shown.find((l) => l.hook === 'after')?.answer).toEqual({});
+      // Past 30,000 characters Claude Code gives the hook only the start, and the model a preview and the file
+      // it saved the whole in (as claude 2.1.332 answered): left as it is, not indexed by its start alone.
+      const cut = {
+        stdout: 'line\n'.repeat(6_000),
+        stderr: '',
+        interrupted: false,
+        isImage: false,
+        persistedOutputPath: '/home/.claude/projects/p/s/tool-results/b1.txt',
+        persistedOutputSize: 78_918,
+      };
+      expect(claudeKeepsResult({ tool_response: cut })).toBe(true);
+      const big = await run(hooks, { tool_name: 'Bash', tool_input: { command: 'make' }, tool_response: cut });
+      expect(big.find((l) => l.hook === 'after')?.answer).toEqual({});
+      expect(replaced).toEqual([]);
     });
 
     it('registers no hooks without them, and answers a callback it does not know with nothing', async () => {
