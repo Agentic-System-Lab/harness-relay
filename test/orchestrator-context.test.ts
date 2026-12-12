@@ -52,9 +52,13 @@ describe('Context workspace in a conversation', () => {
   let probes: number;
   let sandboxOk: boolean;
   let seenHooks: TurnHooks | undefined;
+  let deps: typeof orchestrator.checkCommandDeps;
 
   beforeEach(() => {
     settings.setContextWorkspace(true);
+    // A computer where Harness Relay's own sandbox may run, whatever the one running the tests (CI's Windows).
+    deps = orchestrator.checkCommandDeps;
+    orchestrator.checkCommandDeps = { ...deps, platform: 'linux' };
     cw = new ContextWorkspaceStore(db, Date.now, async () => undefined);
     orchestrator.useContextWorkspace(cw);
     probes = 0;
@@ -65,7 +69,10 @@ describe('Context workspace in a conversation', () => {
       seenHooks = o.hooks;
     };
   });
-  afterEach(() => settings.setContextWorkspace(false));
+  afterEach(() => {
+    settings.setContextWorkspace(false);
+    orchestrator.checkCommandDeps = deps;
+  });
 
   async function turn(conv: ReturnType<typeof solo>, text = 'hello') {
     await orchestrator.send(conv.id, text);
@@ -78,7 +85,7 @@ describe('Context workspace in a conversation', () => {
     await turn(conv);
     expect(grants.at(-1)!.groups).toEqual(expect.arrayContaining(['context', 'contextRun']));
     const place = await grants.at(-1)!.ctx.contextPlace!();
-    expect(place.protectedPaths).toEqual(expect.arrayContaining(protectedReads()));
+    expect(place.protectedPaths).toEqual(expect.arrayContaining(protectedReads({ platform: 'linux' })));
     expect(place.privateRoots).toContain(join(DATA_DIR, 'worktrees'));
     const briefing = calls.at(-1)!.systemPrompt!;
     expect(briefing).toContain('context_fetch (instead of curl or wget)');
@@ -115,7 +122,7 @@ describe('Context workspace in a conversation', () => {
     const own = worktreeOf(conv.id);
     const theirs = join(own.slice(0, own.indexOf(sep + conv.id + sep)), other.id);
     expect(worktreeOf(other.id).startsWith(theirs + sep)).toBe(true);
-    expect(place.protectedPaths).toEqual(expect.arrayContaining([...protectedReads(), theirs, join(folder, '.env')]));
+    expect(place.protectedPaths).toEqual(expect.arrayContaining([...protectedReads({ platform: 'linux' }), theirs, join(folder, '.env')]));
     expect(place.protectedPaths.some((p) => own.startsWith(p))).toBe(false);
   });
 
@@ -135,6 +142,16 @@ describe('Context workspace in a conversation', () => {
     } finally {
       worked.mockRestore();
     }
+  });
+
+  it('grants no context_run on native Windows, and never asks the sandbox there', async () => {
+    orchestrator.checkCommandDeps = { ...deps, platform: 'win32' };
+    const grants = fakeGateway();
+    await turn(solo('edit'));
+    expect(grants.at(-1)!.groups).toContain('context');
+    expect(grants.at(-1)!.groups).not.toContain('contextRun');
+    expect(probes).toBe(0);
+    expect(await orchestrator.contextRunStatus()).toMatchObject({ available: false });
   });
 
   it('asks the sandbox in the background, never in a turn, and grants no context_run where it said no', async () => {
