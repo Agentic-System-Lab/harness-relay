@@ -13,10 +13,12 @@ import {
   inheritedEffort,
   isEndpointCli,
   isOpenProvider,
+  sameLeadNative,
   type AccountStatus,
   type CliInstallView,
   type Lang,
   type LeadAgentSettings,
+  type LeadNativeConfig,
   type LoginMethod,
   type LoginSessionView,
   type MemorySettings,
@@ -34,7 +36,16 @@ import {
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
 import { LANG_NAMES, useI18n, useT, type Messages } from '../i18n';
-import { changes, leadCardShown } from '../leadCard';
+import {
+  changes,
+  leadCardShown,
+  leadConfigurable,
+  leadNativeCounts,
+  leadUpdate,
+  switchLeadNative,
+  toggleLeadNative,
+  type KeptLeadNative,
+} from '../leadCard';
 import { useLimits } from '../limits';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
@@ -476,6 +487,7 @@ export function SettingsPage({
                   chatTitles={settings.chatTitles}
                   focusReading={settings.focusReading}
                   providers={providers}
+                  providerSettings={settings.providers}
                   catalog={catalog}
                   onSettings={setSettings}
                 />
@@ -829,6 +841,7 @@ function LeadCard({
   chatTitles,
   focusReading,
   providers,
+  providerSettings,
   catalog,
   onSettings,
 }: {
@@ -838,6 +851,7 @@ function LeadCard({
   /** Whether chats open in focus reading, as saved (its row's draft until the card's Save). */
   focusReading: boolean;
   providers: ProviderStatus[];
+  providerSettings: ProviderSettingsView[];
   catalog: ProviderModels[];
   onSettings: (s: SettingsView) => void;
 }) {
@@ -857,10 +871,15 @@ function LeadCard({
   const [suggestionsSaved, setSuggestionsSaved] = useState<SuggestionsView>();
   /** The model and effort picked for each CLI while switching between them, so switching back restores them. */
   const kept = useRef<Partial<Record<Provider, ModelChoice>>>({});
+  /** The lead-only native config draft picked for each CLI while switching between them. */
+  const keptNative = useRef<KeptLeadNative>({});
   // Saving any other setting returns a new (equal) lead object: keep the user's unsaved edits then.
-  useEffect(() => setLead(saved), [saved.provider, saved.model, saved.effort, saved.account]);
+  const savedNativeKey = JSON.stringify(saved.native ?? null);
+  useEffect(() => setLead(saved), [saved.provider, saved.model, saved.effort, saved.account, savedNativeKey]);
 
   const status = providers.find((p) => p.provider === lead.provider);
+  const ps = providerSettings.find((p) => p.provider === lead.provider);
+  const accountSettings = ps?.accounts.find((a) => a.id === (lead.account ?? '')) ?? ps?.accounts[0];
   // As its account runs it: that account's models and defaults.
   const pm = catalogFor(catalog, lead.provider, lead.account);
   const account = accountOf(status, lead.account);
@@ -868,7 +887,8 @@ function LeadCard({
     lead.provider === saved.provider &&
     (lead.model ?? '') === (saved.model ?? '') &&
     (lead.effort ?? '') === (saved.effort ?? '') &&
-    (lead.account ?? '') === (saved.account ?? '');
+    (lead.account ?? '') === (saved.account ?? '') &&
+    sameLeadNative(lead.native, saved.native);
   const unchanged = leadUnchanged && titles === chatTitles && focus === focusReading && !changes(memoryDraft) && !changes(suggestionsDraft);
 
   const [savedShown, flashSaved] = useSavedNote();
@@ -880,7 +900,7 @@ function LeadCard({
     try {
       if (!leadUnchanged || titles !== chatTitles || focus !== focusReading) {
         const view = await api.updateSettings({
-          ...(leadUnchanged ? {} : { lead }),
+          ...(leadUnchanged ? {} : { lead: leadUpdate(lead) }),
           ...(titles !== chatTitles ? { chatTitles: titles } : {}),
           ...(focus !== focusReading ? { focusReading: focus } : {}),
         });
@@ -915,9 +935,11 @@ function LeadCard({
         value={lead.provider}
         label={t.settings.lead}
         onPick={(p) => {
+          const own = switchLeadNative(keptNative.current, lead.provider, lead.native, p);
+          keptNative.current = own.kept;
           const next = switchProvider(lead, p, kept.current);
           kept.current = next.kept;
-          setLead(next.value);
+          setLead({ ...next.value, native: own.native });
         }}
       />
       <AccountPicker status={status} value={lead.account} onChange={(a) => setLead({ ...lead, account: a })} />
@@ -967,6 +989,15 @@ function LeadCard({
       {/* What the lead member does by itself besides designing teams, each on unless turned off here: a folded row
           each, as the tool library's, opened on a click. */}
       <div className="library-categories lead-rows">
+        <LibraryCategory id={LEAD_ROWS.config} title={t.settings.leadConfig.title} hint={t.settings.leadConfig.summary}>
+          <LeadAgentConfigSection
+            provider={lead.provider}
+            account={accountSettings}
+            value={lead.native}
+            saved={saved.provider === lead.provider ? saved.native : undefined}
+            onChange={(native) => setLead({ ...lead, native })}
+          />
+        </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.chatTitles} title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
           <ChatTitlesSection on={titles} onChange={setTitles} />
         </LibraryCategory>
@@ -1022,6 +1053,98 @@ function FocusReadingSection({ on, onChange }: { on: boolean; onChange: (on: boo
         <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
         <span>{t.focus.on}</span>
       </label>
+    </div>
+  );
+}
+
+/**
+ * Settings → Members → Lead member → Agent config: lead-only overrides for what its CLI loads by
+ * itself (MCP servers, skills, hooks, built-in tools, instructions, memory, plugins, subagents and
+ * workflows), independent of the chosen account's settings for regular team members. Draft of the
+ * Lead member card until Save.
+ */
+function LeadAgentConfigSection({
+  provider,
+  account,
+  value,
+  saved,
+  onChange,
+}: {
+  provider: Provider;
+  account?: ProviderAccountView;
+  value: LeadNativeConfig | undefined;
+  saved: LeadNativeConfig | undefined;
+  onChange: (next: LeadNativeConfig | undefined) => void;
+}) {
+  const t = useT();
+  const c = t.settings.leadConfig;
+  const custom = value !== undefined;
+  const acctCounts = leadNativeCounts(account);
+
+  if (!leadConfigurable(provider))
+    return (
+      <div className="lead-config">
+        <p className="muted small">{c.hint}</p>
+        <p className="muted small">{c.noSwitches(PROVIDER_LABEL[provider])}</p>
+      </div>
+    );
+
+  return (
+    <div className="lead-config">
+      <p className="muted small">{c.hint}</p>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={custom}
+          onChange={(e) => onChange(toggleLeadNative(provider, value, e.target.checked, account, saved))}
+        />
+        <span>{c.enable}</span>
+      </label>
+      {!custom ? (
+        <p className="muted small">
+          {acctCounts.offCount || acctCounts.onCount
+            ? c.inheritSummary(PROVIDER_LABEL[provider], acctCounts.offCount, acctCounts.onCount)
+            : c.inheritDefault(PROVIDER_LABEL[provider])}
+        </p>
+      ) : (
+        <div className="lead-config-panels">
+          {hasSubagents(provider) && (
+            <CliFeatures
+              provider={provider}
+              account={account}
+              onSettings={() => {}}
+              leadDraft={{
+                off: value.nativeOff,
+                on: value.nativeOn,
+                onChange: (patch) =>
+                  onChange({
+                    nativeOff: patch.nativeOff ?? value.nativeOff,
+                    nativeItems: value.nativeItems,
+                    nativeOn: patch.nativeOn ?? value.nativeOn,
+                  }),
+              }}
+            />
+          )}
+          {hasNativePanel(provider) && (
+            <NativeSetupPanel
+              key={`${provider}|${account?.id ?? ''}`}
+              provider={provider}
+              account={account}
+              onSettings={() => {}}
+              leadDraft={{
+                off: value.nativeOff,
+                items: value.nativeItems,
+                onChange: (patch) =>
+                  onChange({
+                    nativeOff: patch.nativeOff ?? value.nativeOff,
+                    nativeItems: patch.nativeItems ?? value.nativeItems,
+                    nativeOn: value.nativeOn,
+                  }),
+              }}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }

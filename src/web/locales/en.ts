@@ -4298,6 +4298,28 @@ export const en: Messages = {
       'The lead member gives each new chat a short title from its first message, in the background; a title you changed yourself stays. With groups, this is the same request as sorting.',
     chatTitlesSummary: 'Title each new chat from its first message',
     chatTitlesOn: 'Let the lead member name new chats',
+    leadConfig: {
+      title: 'Agent config',
+      summary: 'MCP servers, skills, hooks, tools, instructions and memory for the lead member alone',
+      hint: "What the lead member's CLI loads by itself in its own runs: designing and reviewing teams, Approve for me, naming chats, tidying memory, drafts and built-in skills. Team members keep their account's choices. Suggestions to explore, a project board's proposed changes and a project folder's plan always leave all of it out.",
+      enable: 'Customize agent config for the lead member only',
+      noSwitches: (cli: string) =>
+        `Harness Relay cannot leave out or turn on what ${cli} loads by itself: the lead member runs with the CLI's own setup.`,
+      inheritDefault: (cli: string) => `Currently inheriting ${cli}’s account settings (nothing left out).`,
+      inheritSummary: (cli: string, off: number, on: number) =>
+        `Currently inheriting ${cli}’s account settings (${[off && `${off} left out`, on && `${on} turned on`].filter(Boolean).join(', ')}).`,
+      offHint:
+        '“Leave out” applies only to the lead member’s runs: regular team members and the CLI’s own settings files are not affected. Save at the bottom of this card to apply.',
+      featuresHint:
+        'Applies only to the lead member’s runs: regular team members and the CLI’s own settings stay as they are. Save at the bottom of this card to apply.',
+      readOnlySubagents:
+        'Background lead member runs are read-only, so Harness Relay always keeps subagents and workflows off for this CLI on them.',
+      workflowsNote: {
+        claude:
+          "Off by default. Only the built-in doctor's turn in a chat can run one: it asks you with an approval card first (with full access it runs one unasked). The lead member's background runs never turn workflows on. One workflow can run a dozen subagents at once and use many tokens.",
+        grok: "Off by default, and always off in the lead member's background runs, which are read-only. Once on, only the built-in doctor in a chat with full access can run background workflows and deep research, which can use many tokens.",
+      },
+    },
     saveFirst: 'Save your changes first (Save, at the bottom of this card).',
     leadNotReady: (p) => `${p} is not available right now; sign in first or pick another member.`,
     leadNoBackend: (p) => `${p} needs a model. Set one up under Settings → Members → Model connections or pick another member.`,
@@ -4345,6 +4367,8 @@ export const en: Messages = {
         longTerm: 'memory, remember, forget, notes',
         suggestions: 'suggest, explore, ideas, topics, inbox, auto explore',
         focus: 'key points, conclusion, summary, digest, fold, collapse, full reply, reading, TL;DR',
+        config:
+          'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
           'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, install, update, roll back, usage, plan, quota, credits, limits, subagents',
         openAgent: 'open source, open agent, model connection, endpoint, install, update, model, steps',
@@ -4935,7 +4959,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add any member in Settings (install or sign in); open-source ones need an API key or endpoint. The lead member keeps long-term memory and suggests topics. Search settings finds any setting.',
+        body: 'Add any member in Settings; open-source ones need a model connection. The lead member keeps long-term memory, suggests topics and has its own agent config. Search settings finds any setting.',
         action: 'Open Settings',
       },
       {

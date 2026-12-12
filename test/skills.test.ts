@@ -527,8 +527,23 @@ describe('harness-relay-doctor', () => {
     expect(report).toContain('## Cursor');
     expect(report).toContain('Harness Relay cannot leave out anything this CLI loads by itself');
     expect(report).toContain('Could not be asked fully: timed out');
+    expect(report).not.toContain('agent config of its own');
     expect(tokensOf(5)).toBe(2);
     expect(doctorReport([])).toMatch(/nothing to report/);
+  });
+
+  it("says the lead member's own agent config, which its runs use instead of the account's", () => {
+    const report = doctorReport([cli({ leadOwn: { nativeOff: ['mcp', 'skills'], nativeItems: { tools: ['WebSearch'] }, nativeOn: [] } })]);
+    expect(report).toContain('Left out already, as a whole: plugins.');
+    expect(report).toContain(
+      "The lead member has an agent config of its own (Settings → Members → [Lead member](#/settings/lead) → Agent config), which its runs use instead of the account's, this one included: left out as a whole: mcp, skills; left out one by one: tools (1). Only a built-in skill's turn like this one turns anything on: its background runs (team design, review, Approve for me, naming, tidying memory, drafts) turn nothing on, and suggestions to explore, a project board's proposed changes and a project folder's plan leave all of it out. Team members keep the account's.",
+    );
+    expect(doctorReport([cli({ leadOwn: { nativeOff: [], nativeItems: {}, nativeOn: [] } })])).toContain(
+      'this one included: nothing left out or turned on.',
+    );
+    expect(doctorReport([cli({ leadOwn: { nativeOff: [], nativeItems: {}, nativeOn: ['workflows'] } })])).toContain(
+      "this one included: turned on: workflows. Only a built-in skill's turn like this one turns anything on",
+    );
   });
 
   it('gives the member the instructions, and the report as data it cannot close', () => {

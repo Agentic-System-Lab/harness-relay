@@ -10,13 +10,23 @@ import { mayReviewAgain } from '../src/shared/review';
 import {
   CHECK_LIMITS,
   MEETING_LIMITS,
+  LEAD_RUN_KINDS,
+  NATIVE_OFF_SUPPORT,
+  NATIVE_ON_SUPPORT,
+  PROVIDERS,
+  SUBAGENTS_FULL_ACCESS_ONLY,
   TASK_LIMITS,
   approvalsOf,
   levelSettings,
   permissionLevel,
+  leadRunForcedAllOff,
+  leadRunMayTurnOn,
+  nativeOffFor,
   type ChatMessage,
   type Conversation,
   type ConversationSummary,
+  type LeadNativeConfig,
+  type LeadRunKind,
   type Permission,
   type PermissionLevel,
 } from '../src/shared/types';
@@ -2403,5 +2413,104 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const max of [0, 100])
         for (const raw of [50, 100, 101])
           expect(shouldContinueAsNew(fresh, raw, max)).toBe(dur.should_continue_as_new!(fresh, max > 0, raw > max));
+  });
+
+  it('lead member agent config matches Bend: which config each lead run uses, and the subagents, workflows and ultracode it may have', async () => {
+    const featMod = await load('features');
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const tag = (v: unknown) => (v as { $: string }).$;
+    const bendKind: Record<LeadRunKind, string> = {
+      design: 'LeadDesign',
+      review: 'LeadReview',
+      approve: 'LeadApprove',
+      name: 'LeadName',
+      tidy: 'LeadTidy',
+      draft: 'LeadDraft',
+      'data-draft': 'LeadDataDraft',
+      'project-draft': 'LeadProjectDraft',
+      suggest: 'LeadSuggest',
+      doctor: 'LeadDoctor',
+    };
+    expect(Object.keys(bendKind).sort()).toEqual([...LEAD_RUN_KINDS].sort());
+    for (const kind of LEAD_RUN_KINDS) {
+      expect(leadRunForcedAllOff(kind), kind).toBe(featMod.lead_run_forced_all_off!({ $: bendKind[kind] }));
+      expect(leadRunMayTurnOn(kind), kind).toBe(featMod.lead_run_may_turn_on!({ $: bendKind[kind] }));
+    }
+    const perms: { ts: Permission; bend: { $: string } }[] = [
+      { ts: 'read-only', bend: { $: 'ReadOnly' } },
+      { ts: 'edit', bend: { $: 'Edit' } },
+      { ts: 'full', bend: { $: 'Full' } },
+    ];
+    // A config that leaves out skills, then subagents or not, and turns on workflows and ultracode or not.
+    const config = (subagentsOn: boolean, workflows: boolean, ultracode: boolean): LeadNativeConfig => ({
+      nativeOff: ['skills', ...(subagentsOn ? [] : (['subagents'] as const))],
+      nativeItems: {},
+      nativeOn: [...(workflows ? (['workflows'] as const) : []), ...(ultracode ? (['ultracode'] as const) : [])],
+    });
+    const flags = [false, true];
+    for (const p of PROVIDERS) {
+      const fullOnly = SUBAGENTS_FULL_ACCESS_ONLY.includes(p);
+      for (const hasCustom of flags)
+        for (const subagentsOn of flags)
+          for (const workflows of flags)
+            for (const ultracode of flags) {
+              // The account's choices are the other way round from the lead's own, so a run that took the wrong one shows.
+              settings.updateAccount(
+                p,
+                '',
+                hasCustom ? config(!subagentsOn, !workflows, ultracode) : config(subagentsOn, workflows, ultracode),
+              );
+              if (hasCustom) settings.setLead({ provider: p, native: config(subagentsOn, workflows, ultracode) });
+              else settings.setLead({ provider: p });
+              const base = hasCustom
+                ? settings.lead.native!
+                : { nativeOff: settings.nativeOff(p), nativeItems: {}, nativeOn: settings.nativeOn(p) };
+              const askedSubagents = !base.nativeOff.includes('subagents');
+              const askedWorkflows = base.nativeOn.includes('workflows');
+              const askedUltracode = base.nativeOn.includes('ultracode');
+              // A team member on the same CLI and account never takes the lead's own config.
+              expect(tag(featMod.resolve_native_source!({ $: 'RoleMember' }, hasCustom, false))).toBe('SourceAccount');
+              expect(settings.runNative(p, undefined, 'full').nativeOff).toEqual(nativeOffFor(p, settings.nativeOff(p)));
+              for (const kind of LEAD_RUN_KINDS)
+                for (const perm of perms) {
+                  const where = `${p} ${kind} ${perm.ts} custom=${hasCustom} sub=${subagentsOn} wf=${workflows} uc=${ultracode}`;
+                  const run = settings.leadRunNative(settings.lead, kind, perm.ts);
+                  const source = featMod.resolve_native_source!(
+                    { $: 'RoleLead' },
+                    hasCustom,
+                    featMod.lead_run_forced_all_off!({ $: bendKind[kind] }),
+                  );
+                  if (tag(source) === 'SourceForcedAllOff') {
+                    expect(run, where).toEqual({ nativeOff: [...NATIVE_OFF_SUPPORT[p]], nativeItems: {}, nativeOn: [] });
+                  } else {
+                    expect(tag(source), where).toBe(hasCustom ? 'SourceLeadCustom' : 'SourceAccount');
+                    expect(run.nativeOff.includes('skills'), where).toBe(NATIVE_OFF_SUPPORT[p].includes('skills'));
+                  }
+                  if (NATIVE_OFF_SUPPORT[p].includes('subagents'))
+                    expect(!run.nativeOff.includes('subagents'), where).toBe(
+                      featMod.run_allows_native_subagents!(source, perm.bend, fullOnly, askedSubagents),
+                    );
+                  const workflowsOn = run.nativeOn.includes('workflows');
+                  if (NATIVE_ON_SUPPORT[p].includes('workflows'))
+                    expect(workflowsOn, where).toBe(
+                      featMod.run_allows_native_workflows!(
+                        source,
+                        featMod.lead_run_may_turn_on!({ $: bendKind[kind] }),
+                        perm.bend,
+                        fullOnly,
+                        askedWorkflows,
+                      ),
+                    );
+                  else expect(workflowsOn, where).toBe(false);
+                  if (NATIVE_ON_SUPPORT[p].includes('ultracode'))
+                    expect(run.nativeOn.includes('ultracode'), where).toBe(
+                      featMod.run_allows_ultracode!(workflowsOn, askedUltracode && askedWorkflows),
+                    );
+                  else expect(run.nativeOn.includes('ultracode'), where).toBe(false);
+                }
+            }
+    }
+    db.close();
   });
 });

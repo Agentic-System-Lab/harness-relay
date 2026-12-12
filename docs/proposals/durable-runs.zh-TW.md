@@ -2,7 +2,7 @@
 
 # 持久執行
 
-> **狀態：已完成（2026-12-12），schema 70。** Temporal 給 workflow 的東西裡，對 Harness Relay 有用的那些（每次執行一筆紀錄、比程序活得久的計時器、只處理一次的訊號、卡住的 worker 的看門狗、縮短的歷史、發生過什麼的日誌），建在 Harness Relay 自己的 SQLite 資料庫與排程器上，不用 Temporal Server，也不重播。它取代了六個機制，它們各自用自己的方式保存執行的一部分狀態。程式碼：`src/server/durableRuns.ts`、`src/shared/durable.ts`、`src/server/heartbeat.ts`、`src/server/continueAsNew.ts`；證明：`bend/durable.bend`、`LAWS.bend` 與 `PROOF.bend`（第 10 節）。見[提案](README.zh-TW.md)與[跨數天的任務](multi-day-runs.zh-TW.md)：這裡解決了後者的 A1（用量上限的重置）、A4 剩下的缺口、A7、B1（卡住的回合）與 B3（全新 session 的完整歷史），並緩解了 A3（提醒使用者自動任務在等）。
+> **狀態：已完成（2026-12-12），schema 70。** Temporal 給 workflow 的東西裡，對 Harness Relay 有用的那些（每次執行一筆紀錄、比程序活得久的計時器、只處理一次的訊號、卡住的 worker 的看門狗、縮短的歷史、發生過什麼的日誌），建在 Harness Relay 自己的 SQLite 資料庫與排程器上，不用 Temporal Server，也不重播。它取代了六個機制，它們各自用自己的方式保存執行的一部分狀態。程式碼：`src/server/durableRuns.ts`、`src/shared/durable.ts`、`src/server/heartbeat.ts`、`src/server/continueAsNew.ts`；證明：`bend/durable.bend`、`LAWS.bend` 與 `PROOF.bend`（第 13 節）。見[提案](README.zh-TW.md)與[跨數天的任務](multi-day-runs.zh-TW.md)：這裡解決了後者的 A1（用量上限的重置）、A4 剩下的缺口、A7、B1（卡住的回合）與 B3（全新 session 的完整歷史），並緩解了 A3（提醒使用者自動任務在等）。
 
 ## 1. 為什麼
 
@@ -122,7 +122,7 @@ Temporal Server 是一個獨立的服務（一個 Go 伺服器加一個資料庫
 
 ## 6. 證明（Bend 2）
 
-`bend/durable.bend` 為這些決定建模，`LAWS.bend` 寫出它們，`PROOF.bend` 證明它們（第 10 節）；`test/bend-verify.test.ts` 在每個輸入上拿編譯後的模型對照 `src/shared/durable.ts`。證明了：
+`bend/durable.bend` 為這些決定建模，`LAWS.bend` 寫出它們，`PROOF.bend` 證明它們（第 13 節）；`test/bend-verify.test.ts` 在每個輸入上拿編譯後的模型對照 `src/shared/durable.ts`。證明了：
 
 - 結束的執行（`completed`、`failed`、`aborted`）絕不再改變；`done` 是最後的階段，`planning` 絕不再回來。
 - 恢復：這段期間被拿去做別的事的對話會結束它的執行；在等使用者的絕不自己接著做；追蹤目標的排程的執行交給它的排程；到達上限，以及上限為 0 時，回合交還給使用者；等著的步驟絕不在超過上限後執行；沒有剩下要做的執行會結束；當掉之後成員開新的 session，乾淨停止之後接續原本的。

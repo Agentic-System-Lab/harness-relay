@@ -170,11 +170,15 @@ test.describe('long-term memory in a new install', () => {
     // In the lead member's card, a folded row each, with a few words, as the tool library's.
     await page.goto(`${relay.base}/#/settings/lead`);
     const rows = page.locator('#settings-lead .library-category');
-    await expect(rows).toHaveCount(4);
-    await expect(rows.nth(0).locator(':scope > summary')).toContainText('Title each new chat from its first message');
-    await expect(rows.nth(1).locator(':scope > summary')).toContainText('Keep what members learn for later chats');
-    await expect(rows.nth(2).locator(':scope > summary')).toContainText('Find topics in your chats worth exploring');
-    await expect(rows.nth(3).locator(':scope > summary')).toContainText('Fold replies to their conclusions and sum up each round');
+    await expect(rows).toHaveCount(5);
+    // The lead member's own agent config first.
+    await expect(rows.nth(0).locator(':scope > summary')).toContainText(
+      'MCP servers, skills, hooks, tools, instructions and memory for the lead member alone',
+    );
+    await expect(rows.nth(1).locator(':scope > summary')).toContainText('Title each new chat from its first message');
+    await expect(rows.nth(2).locator(':scope > summary')).toContainText('Keep what members learn for later chats');
+    await expect(rows.nth(3).locator(':scope > summary')).toContainText('Find topics in your chats worth exploring');
+    await expect(rows.nth(4).locator(':scope > summary')).toContainText('Fold replies to their conclusions and sum up each round');
     for (const row of await rows.all()) expect(await row.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
     await expect(page.locator('#settings-lead').getByRole('checkbox')).toHaveCount(0);
     const memory = await leadMemory(page);

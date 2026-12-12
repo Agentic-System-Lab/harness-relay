@@ -72,7 +72,7 @@ export async function openLeadPart(
 
 /**
  * Saves the lead member's card in Settings → Members: its one Save, at the card's bottom right, saves the lead
- * agent and its rows' switches (Name new chats, Long-term memory, Suggestions to explore, Focus reading) together.
+ * agent and its rows' switches (Agent config, Name new chats, Long-term memory, Suggestions to explore, Focus reading) together.
  */
 export async function saveLead(page: Page): Promise<void> {
   const card = page.locator('#settings-lead');

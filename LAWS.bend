@@ -1896,7 +1896,123 @@ law focus_reading_end_only_where_the_digest_is:
   for l: Bool
   {Focus.at_reading_end(False{}, l, False{}) == False{} : Bool}
 
-# --- 10. Durable runs (docs/proposals/durable-runs.md, bend/durable.bend) ----
+# --- 12. Lead Member Agent Config Isolation & Safety ------------------------
+
+law member_run_never_uses_lead_custom:
+  for has_lead_custom: Bool
+  for forced_all_off: Bool
+  {Feat.resolve_native_source(Feat.RoleMember{}, has_lead_custom, forced_all_off) == Feat.SourceAccount{} : Feat.NativeSource}
+
+law lead_forced_all_off_overrides_custom:
+  for has_lead_custom: Bool
+  {Feat.resolve_native_source(Feat.RoleLead{}, has_lead_custom, True{}) == Feat.SourceForcedAllOff{} : Feat.NativeSource}
+
+law lead_without_custom_inherits_account:
+  {Feat.resolve_native_source(Feat.RoleLead{}, False{}, False{}) == Feat.SourceAccount{} : Feat.NativeSource}
+
+law lead_with_custom_uses_lead_config:
+  {Feat.resolve_native_source(Feat.RoleLead{}, True{}, False{}) == Feat.SourceLeadCustom{} : Feat.NativeSource}
+
+law forced_all_off_forbids_subagents:
+  for perm: Perm.Permission
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_subagents(Feat.SourceForcedAllOff{}, perm, full_access_only, requested_on) == False{} : Bool}
+
+law lead_readonly_forbids_full_access_only_subagents:
+  for source: Feat.NativeSource
+  for requested_on: Bool
+  {Feat.run_allows_native_subagents(source, Perm.ReadOnly{}, True{}, requested_on) == False{} : Bool}
+
+law lead_edit_forbids_full_access_only_subagents:
+  for source: Feat.NativeSource
+  for requested_on: Bool
+  {Feat.run_allows_native_subagents(source, Perm.Edit{}, True{}, requested_on) == False{} : Bool}
+
+law suggestions_leave_out_all_whatever_the_lead_config:
+  for has_lead_custom: Bool
+  {Feat.resolve_native_source(Feat.RoleLead{}, has_lead_custom, Feat.lead_run_forced_all_off(Feat.LeadSuggest{})) == Feat.SourceForcedAllOff{} : Feat.NativeSource}
+
+law data_drafts_leave_out_all_whatever_the_lead_config:
+  for has_lead_custom: Bool
+  {Feat.resolve_native_source(Feat.RoleLead{}, has_lead_custom, Feat.lead_run_forced_all_off(Feat.LeadDataDraft{})) == Feat.SourceForcedAllOff{} : Feat.NativeSource}
+
+law project_folder_drafts_leave_out_all_whatever_the_lead_config:
+  for has_lead_custom: Bool
+  {Feat.resolve_native_source(Feat.RoleLead{}, has_lead_custom, Feat.lead_run_forced_all_off(Feat.LeadProjectDraft{})) == Feat.SourceForcedAllOff{} : Feat.NativeSource}
+
+law forced_all_off_forbids_workflows:
+  for may_turn_on: Bool
+  for perm: Perm.Permission
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(Feat.SourceForcedAllOff{}, may_turn_on, perm, full_access_only, requested_on) == False{} : Bool}
+
+law background_design_never_turns_workflows_on:
+  for source: Feat.NativeSource
+  for perm: Perm.Permission
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(source, Feat.lead_run_may_turn_on(Feat.LeadDesign{}), perm, full_access_only, requested_on) == False{} : Bool}
+
+law background_review_never_turns_workflows_on:
+  for source: Feat.NativeSource
+  for perm: Perm.Permission
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(source, Feat.lead_run_may_turn_on(Feat.LeadReview{}), perm, full_access_only, requested_on) == False{} : Bool}
+
+law background_approve_never_turns_workflows_on:
+  for source: Feat.NativeSource
+  for perm: Perm.Permission
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(source, Feat.lead_run_may_turn_on(Feat.LeadApprove{}), perm, full_access_only, requested_on) == False{} : Bool}
+
+law background_name_never_turns_workflows_on:
+  for source: Feat.NativeSource
+  for perm: Perm.Permission
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(source, Feat.lead_run_may_turn_on(Feat.LeadName{}), perm, full_access_only, requested_on) == False{} : Bool}
+
+law background_tidy_never_turns_workflows_on:
+  for source: Feat.NativeSource
+  for perm: Perm.Permission
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(source, Feat.lead_run_may_turn_on(Feat.LeadTidy{}), perm, full_access_only, requested_on) == False{} : Bool}
+
+law background_draft_never_turns_workflows_on:
+  for source: Feat.NativeSource
+  for perm: Perm.Permission
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(source, Feat.lead_run_may_turn_on(Feat.LeadDraft{}), perm, full_access_only, requested_on) == False{} : Bool}
+
+law the_doctor_turns_workflows_on_as_asked_with_full_access:
+  for source_custom: Bool
+  for full_access_only: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(Feat.resolve_native_source(Feat.RoleLead{}, source_custom, Feat.lead_run_forced_all_off(Feat.LeadDoctor{})), Feat.lead_run_may_turn_on(Feat.LeadDoctor{}), Perm.Full{}, full_access_only, requested_on) == requested_on : Bool}
+
+law readonly_forbids_full_access_only_workflows:
+  for source: Feat.NativeSource
+  for may_turn_on: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(source, may_turn_on, Perm.ReadOnly{}, True{}, requested_on) == False{} : Bool}
+
+law edit_forbids_full_access_only_workflows:
+  for source: Feat.NativeSource
+  for may_turn_on: Bool
+  for requested_on: Bool
+  {Feat.run_allows_native_workflows(source, may_turn_on, Perm.Edit{}, True{}, requested_on) == False{} : Bool}
+
+law ultracode_needs_workflows:
+  for requested_on: Bool
+  {Feat.run_allows_ultracode(False{}, requested_on) == False{} : Bool}
+
+# --- 13. Durable runs (docs/proposals/durable-runs.md, bend/durable.bend) ----
 
 law durable_completed_is_absorbing:
   for to: Dur.RunStatus

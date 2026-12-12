@@ -47,6 +47,7 @@ export interface SettingsEntry {
 
 /** The lead member's folded rows, which have no link of their own: their element ids in its card. */
 export const LEAD_ROWS = {
+  config: 'settings-lead-config',
   chatTitles: 'settings-lead-titles',
   longTerm: 'settings-lead-memory',
   suggestions: 'settings-lead-suggestions',
@@ -101,6 +102,7 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       keywords: words(row),
       shared: [],
     });
+  leadRow('config', s.leadConfig.title, s.leadConfig.summary);
   leadRow('chatTitles', s.chatTitles, s.chatTitlesSummary);
   leadRow('longTerm', t.longTerm.title, t.longTerm.summary);
   leadRow('suggestions', t.suggestions.title, t.suggestions.summary);

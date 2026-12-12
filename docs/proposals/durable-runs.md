@@ -2,7 +2,7 @@
 
 # Durable runs
 
-> **Status: built (2026-12-12), schema 70.** What Temporal gives a workflow that matters to Harness Relay (one record of each run, timers that outlive the process, signals acted on once, a watchdog for a hung worker, a history cut down, a log of what happened), built on Harness Relay's own SQLite database and scheduler, without Temporal Server and without replay. It takes the place of six mechanisms that each kept part of a run's state their own way. The code: `src/server/durableRuns.ts`, `src/shared/durable.ts`, `src/server/heartbeat.ts`, `src/server/continueAsNew.ts`; the proofs: `bend/durable.bend`, `LAWS.bend` and `PROOF.bend` (section 10). See [Proposals](README.md) and [Tasks that run for days](multi-day-runs.md), whose A1 (a usage limit's reset), A4's remaining gaps, A7, B1 (a hung turn) and B3 (a fresh session's whole history) this closes, and whose A3 it eases (a reminder that the automation waits).
+> **Status: built (2026-12-12), schema 70.** What Temporal gives a workflow that matters to Harness Relay (one record of each run, timers that outlive the process, signals acted on once, a watchdog for a hung worker, a history cut down, a log of what happened), built on Harness Relay's own SQLite database and scheduler, without Temporal Server and without replay. It takes the place of six mechanisms that each kept part of a run's state their own way. The code: `src/server/durableRuns.ts`, `src/shared/durable.ts`, `src/server/heartbeat.ts`, `src/server/continueAsNew.ts`; the proofs: `bend/durable.bend`, `LAWS.bend` and `PROOF.bend` (section 13). See [Proposals](README.md) and [Tasks that run for days](multi-day-runs.md), whose A1 (a usage limit's reset), A4's remaining gaps, A7, B1 (a hung turn) and B3 (a fresh session's whole history) this closes, and whose A3 it eases (a reminder that the automation waits).
 
 ## 1. Why
 
@@ -122,7 +122,7 @@ There is no route to start, cancel or wake anything: the orchestrator alone chan
 
 ## 6. Proofs (Bend 2)
 
-`bend/durable.bend` models the decisions, `LAWS.bend` states them and `PROOF.bend` proves them (section 10); `test/bend-verify.test.ts` runs the compiled model against `src/shared/durable.ts` on every input. What is proved:
+`bend/durable.bend` models the decisions, `LAWS.bend` states them and `PROOF.bend` proves them (section 13); `test/bend-verify.test.ts` runs the compiled model against `src/shared/durable.ts` on every input. What is proved:
 
 - An ended run (`completed`, `failed`, `aborted`) never changes again; `done` is the last phase and `planning` never comes back.
 - Recovery: a conversation taken meanwhile settles; one waiting for the user never carries on; a tracking schedule's run goes to its schedule; turns are handed back at the limit and when it is 0; a pending step never runs past the limit; a run with nothing left settles; after a crash the members start fresh, after a clean stop they resume.
