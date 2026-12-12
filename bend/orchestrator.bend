@@ -210,6 +210,32 @@ def wakes_before(asks_blocks: Bool) -> Bool:
 def wakes_after(asks_blocks: Bool, asked: Bool, repaired: Bool) -> Bool:
   Bool.or(asks_blocks, Bool.and(asked, repaired))
 
+# Where a reply's turn stands with its project blocks (`Orchestrator.turn()`): its blocks just taken (`ReplyTaken`), the
+# run that asks it again (`ReplyAsking`), or its wake settled (`ReplySettled`: woken, or owed no more however its turn ended).
+type ReplyStage is Data:
+  ReplyTaken{}
+  ReplyAsking{}
+  ReplySettled{}
+
+# Mirrors `Orchestrator.sending` (`doneSending()`): a reply sends from when its blocks are taken until its wake is settled,
+# so through the run that asks it again only when its blocks are asked for again (`asks_blocks`): its wake owed then
+# (`wakes_before` false) and its messages still to come. Asked for cards alone, its wake went before that run.
+def reply_sending(asks_blocks: Bool, stage: ReplyStage) -> Bool:
+  match stage:
+    case ReplyTaken{}:
+      True{}
+    case ReplyAsking{}:
+      asks_blocks
+    case ReplySettled{}:
+      False{}
+
+# Mirrors the hold in `Orchestrator.wakeThread()`: a project chat's wake that all else allows (`allowed`: `can_wake_thread`
+# in bend/projects.bend) starts only when no message the chat would take comes from a reply still sending (`from_sending`),
+# whatever woke it (its own run's end, another reply's, the user's approval, the start); held, it is tried again once
+# that reply is done (`doneSending()`). So no chat starts on part of what a reply sends it.
+def project_wake_starts(allowed: Bool, from_sending: Bool) -> Bool:
+  Bool.and(allowed, Bool.not(from_sending))
+
 # Reviewing a lead review's replies again from its card (`mayReviewAgain()` in src/shared/review.ts,
 # `Orchestrator.reviewAgain()`): the user's click, never Relay's own. Only for a review that failed or was
 # skipped (`unfinished`) and ends the chat (`last`), while the team does not work, waits for no answer of the

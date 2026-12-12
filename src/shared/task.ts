@@ -233,13 +233,23 @@ const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 /** What a heading's line holds after its containers' markers (`CONTAINER`): one in a list or a quote may be a heading. */
 const HEADING_CONTENT = /^#{1,6}(?:[ \t]|$)/;
 const THEMATIC = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+/**
+ * Whether a paragraph's line may be indented code (a list item's, a quote's, or at the top level): four columns or a tab
+ * before its content or after one of its containers' markers.
+ */
+function maybeIndentedCode(line: string): boolean {
+  return /\t| {4}/.test(CONTAINER.exec(line)![0]);
+}
 /** A line that may start a block of its own (after any indent): an inline construct running over it is not certain. */
 const MAY_START = /[ \t]*(?:[#>*+=_~`<|$:[-]|\d|\\[[(])/y;
 
-/** What closes an HTML block of CommonMark's kinds 1 to 5, which only that ends (a blank line does not). */
+/**
+ * What closes an HTML block of CommonMark's kinds 1 to 5, which only that ends (a blank line does not). `--!>` ends a
+ * comment for a browser but not for CommonMark (the chat's parser): found first, where the block ends is not certain.
+ */
 type HtmlCloser = { re: RegExp; skip: number };
 const RAW_CLOSE: HtmlCloser = { re: /<\/(?:script|pre|style|textarea)>/gi, skip: 1 };
-const COMMENT_CLOSE: HtmlCloser = { re: /-->/g, skip: 2 };
+const COMMENT_CLOSE: HtmlCloser = { re: /--!?>/g, skip: 2 };
 const PI_CLOSE: HtmlCloser = { re: /\?>/g, skip: 1 };
 const CDATA_CLOSE: HtmlCloser = { re: /\]\]>/g, skip: 9 };
 const DECL_CLOSE: HtmlCloser = { re: />/g, skip: 2 };
@@ -281,9 +291,11 @@ function quoteFence(line: string): { prefix: string; indent: number; mark: strin
  * order: what no tag in them is shown as one. Only what every reading agrees on: a part it is not sure of is left out,
  * so that a tag there is a stray (said so) rather than lost unsaid. Line by line:
  *
- * - a fence (indented at most three spaces) to its closing line, or, indented where a list item or a footnote may hold
- *   it, to the first line less indented than it (where that item may end); one that never closes ends all that is certain;
- * - a fence in a block quote, while its lines are in the same quote (the same markers), and as above in it;
+ * - a fence (indented at most three spaces) to its closing line; where a list item or a footnote may hold it (where
+ *   their content begins is not known), only to a closing line as indented as it, and a line less indented or a closing
+ *   one indented otherwise ends all that is certain, as a fence that never closes does;
+ * - a fence in a block quote no list item may hold, while its lines carry the same markers (a line spelling them
+ *   otherwise ends all that is certain);
  * - indented code at the top level: four columns in, after a blank line, a heading, a thematic break or code, and before
  *   it nothing that a list item or a footnote may still hold;
  * - in a paragraph (lines between those and blank lines, a heading at the top level a paragraph of its own line), its
@@ -292,7 +304,12 @@ function quoteFence(line: string): { prefix: string; indent: number; mark: strin
  * Raw HTML and math are not read as Markdown, and the chat shows raw HTML as text, comments too: from a line whose
  * content starts with a tag (`<` and a letter, `/`, `!` or `?`), `$$` or `\[`, to a blank line, and for an HTML block that
  * only its closer ends (CommonMark's kinds 1 to 5: `<pre>`, `<!--`…), to that closer too, nothing is certain, nor is
- * anything after one never closed. Linear in the text: each kind of closer is searched once for each part of it.
+ * anything after one never closed; a fence's line there (which opens or closes a fence where the HTML or math is a
+ * paragraph's) ends all that is certain. Linear in the text: each kind of closer is searched once for each part of it.
+ *
+ * What it does not follow (where a list item's content begins, how a quote's markers are spelled, whether a line is
+ * HTML) never makes anything certain: where it could, all after it is left out, so that a fence it reads as opened is
+ * never one the chat reads as closed.
  */
 function certainCode(text: string): Array<[number, number]> {
   const code: Array<[number, number]> = [];
@@ -306,7 +323,8 @@ function certainCode(text: string): Array<[number, number]> {
     if (last && from >= last.from && (last.at < 0 || from <= last.at)) return last;
     c.re.lastIndex = from;
     const m = c.re.exec(text);
-    const hit = m ? { from, at: m.index, end: m.index + m[0].length } : { from, at: -1, end: -1 };
+    // A closer not CommonMark's (`--!>`): as none found, so nothing after it is certain.
+    const hit = m && m[0] !== '--!>' ? { from, at: m.index, end: m.index + m[0].length } : { from, at: -1, end: -1 };
     found.set(c, hit);
     return hit;
   };
@@ -347,6 +365,8 @@ function certainCode(text: string): Array<[number, number]> {
         if (!blank) {
           if (ITEM.test(line)) nested = true;
           const inner = CONTAINER.exec(line)![0].length;
+          // A fence's line: where the HTML or math is a paragraph, it opens or closes a fence, so which is not certain.
+          if (/^(?:`{3,}|~{3,})/.test(line.slice(inner))) break;
           const closer = line[inner] === '<' ? htmlCloser(line.slice(inner)) : undefined;
           if (closer) {
             const hit = closerAt(closer, pos + inner + closer.skip);
@@ -397,45 +417,74 @@ function certainCode(text: string): Array<[number, number]> {
       continue;
     }
     const mark = width <= 3 ? fenceOf(line) : undefined;
-    const quoted = mark ? undefined : quoteFence(line);
+    // A fence in a quote that a list item may hold: where its lines begin is not followed (they are read as a paragraph's).
+    const quoted = mark || nested ? undefined : quoteFence(line);
     if (mark || quoted) {
       endSeg();
       const indent = mark ? width : quoted!.indent;
+      const fence = mark ?? quoted!.mark;
+      // Where a list item or a footnote may hold it, where their content begins is not known: a closing line as indented as
+      // the fence closes it whatever that is; a closing line indented otherwise, or a line less indented than the fence, may
+      // close or end it or not.
+      const inItem = Boolean(mark) && nested;
       let p = next;
       let stop: number | undefined;
       let closed = false;
+      let lost = false;
       while (p < text.length) {
         const e = lineEnd(text, p);
         let l = text.slice(p, e);
         if (quoted) {
-          // A line not in the same quote ends it, and its fence (a tab after the marker: not certain how far it reaches).
           if (!l.startsWith(quoted.prefix) || l[quoted.prefix.length] === '\t') {
-            stop = p;
+            // Another quote's markers, the same spelled otherwise, or a tab after them: how far it reaches is not certain.
+            lost = /^ {0,3}>/.test(l);
+            // A line not in the quote ends it, and its fence.
+            if (!lost) stop = p;
             break;
           }
           l = l.slice(quoted.prefix.length + (l[quoted.prefix.length] === ' ' ? 1 : 0));
         }
-        if (closesFence(l, mark ?? quoted!.mark)) {
-          stop = e < text.length ? e + 1 : text.length;
-          closed = true;
-          break;
-        }
-        if (indent > 0 && nested && l.trim() && indentOf(l) < indent) {
-          stop = p;
+        if (closesFence(l.trimStart(), fence)) {
+          // A tab before it in a quote: how far in it is depends on the markers' columns, so whether it closes is not certain.
+          if (quoted && /^ *\t/.test(l)) {
+            lost = true;
+            break;
+          }
+          // Indented in columns, a tab to the next multiple of four (one indented four or more is the fence's own line).
+          if (inItem ? indentOf(l) === indent : indentOf(l) <= 3) {
+            stop = e < text.length ? e + 1 : text.length;
+            closed = true;
+            break;
+          }
+          if (inItem) {
+            lost = true;
+            break;
+          }
+        } else if (inItem && l.trim() && indentOf(l) < indent) {
+          lost = true;
           break;
         }
         p = e < text.length ? e + 1 : text.length;
       }
-      // A quote's fence ends with the text; a fence at the top level that never closes, nothing after it is certain.
-      if (stop === undefined && quoted) stop = text.length;
+      // A quote's fence ends with the text; one that never closes or whose end is not certain, nothing after it is certain.
+      if (stop === undefined && quoted && !lost) stop = text.length;
       if (stop === undefined) break;
-      add(pos, stop);
+      // A ```math fence is shown as a formula (`Markdown.tsx`), not as code: a tag in it is shown too.
+      const lang = line
+        .slice(line.indexOf(fence) + fence.length)
+        .trim()
+        .split(/\s/)[0];
+      if (lang !== 'math') add(pos, stop);
       prevBlank = false;
       indented = false;
       endsBlock = closed && Boolean(mark);
       pos = stop;
       continue;
     }
+    // A fence's line not followed as one (after a list item's marker, in a quote spelled otherwise or after a tab, indented
+    // where a list item may hold it): the chat may open or close a fence there, so nothing after it is certain. Only one
+    // at the top level indented four columns or more is certainly none.
+    if (fenceOf(content) && !(width >= 4 && !nested && !/[^ \t]/.test(line.slice(0, inner)))) break;
     prevBlank = false;
     // A heading or a thematic break at the top level ends the paragraph before it, and a heading's spans are its own.
     if (HEADING.test(line) || THEMATIC.test(line)) {
@@ -456,11 +505,14 @@ function certainCode(text: string): Array<[number, number]> {
 
 /**
  * A paragraph's code spans that are certainly so (`certainCode()`), read from its start: a run of backticks to the next
- * as long. Reading stops (nothing after is certain) where something could read otherwise: a tag, a comment or an autolink
- * (`<` and a letter, `/`, `!` or `?`), math (`$`, `\(`, `\[`), a link's destination or a definition (`](`, `]:`), a URL
- * (`www.`, `://`), an escaped backtick, a span holding a `|` (a table's cell ends there), or one running over a line break
- * where a block or a table's row may start, or after a line that may be a heading in a list or a quote. Linear in the
- * paragraph: its line breaks are walked once, as its spans are.
+ * as long (a span goes before a link, so a link's text or destination changes nothing). Reading stops (nothing after is
+ * certain) where something could read otherwise: a tag, a comment or an autolink (`<` and a letter, `/`, `!` or `?`), an
+ * image (its text is shown as a link's, plain), math (`\(`, `\[`, `$$`, and a `$` where `src/shared/math.ts` may open it:
+ * before a non-space, after no digit, a closing `$` after it), a definition (`]:`), a URL holding a backtick (`www.`,
+ * `://`, which may take it), an escaped backtick, a span holding a `|` (a table's cell ends there), or one running over a
+ * line break where a block or a table's row may start, after a line that may be a heading in a list or a quote, or next
+ * to a line that may be indented code (`maybeIndentedCode()`). Linear in the paragraph: its line breaks are walked once,
+ * as its spans are, and each URL and the search for a closing `$` too.
  */
 function spansIn(text: string, from: number, to: number, add: (a: number, b: number) => void): void {
   const seg = text.slice(from, to);
@@ -476,7 +528,10 @@ function spansIn(text: string, from: number, to: number, add: (a: number, b: num
   // Its line breaks, walked once: the spans read come one after another.
   const breaks = [...seg.matchAll(/\n/g)].map((m) => m.index);
   let nb = 0;
-  /** Whether [a, b) runs over a line break where a block or a table's row may start, or after a heading's line. */
+  /**
+   * Whether [a, b) runs over a line break where a block or a table's row may start, after a heading's line, or next to a
+   * line that may be indented code.
+   */
   const crosses = (a: number, b: number) => {
     while (nb < breaks.length && breaks[nb]! < a) nb++;
     if (nb >= breaks.length || breaks[nb]! >= b) return false;
@@ -484,10 +539,23 @@ function spansIn(text: string, from: number, to: number, add: (a: number, b: num
     for (let j = nb; j < breaks.length && breaks[j]! < b; j++) {
       MAY_START.lastIndex = breaks[j]! + 1;
       if (MAY_START.test(seg)) return true;
-      const line = seg.slice(j ? breaks[j - 1]! + 1 : 0, breaks[j]);
-      if (HEADING_CONTENT.test(line.slice(CONTAINER.exec(line)![0].length))) return true;
+      const before = seg.slice(j ? breaks[j - 1]! + 1 : 0, breaks[j]);
+      const after = seg.slice(breaks[j]! + 1, j + 1 < breaks.length ? breaks[j + 1] : seg.length);
+      if (HEADING_CONTENT.test(before.slice(CONTAINER.exec(before)![0].length))) return true;
+      if (maybeIndentedCode(before) || maybeIndentedCode(after)) return true;
     }
     return false;
+  };
+  // Where the last URL checked ends (none of it a backtick), and the closing `$` last found (-1: none after).
+  let urlEnd = 0;
+  let dollar: { from: number; at: number } | undefined;
+  /** Whether a `$` after `from` may close inline math: after a non-space, before no digit (as `src/shared/math.ts`). */
+  const closingDollar = (from: number) => {
+    if (dollar && from >= dollar.from && (dollar.at < 0 || from <= dollar.at)) return dollar.at >= 0;
+    let at = seg.indexOf('$', from);
+    while (at >= 0 && (/\s/.test(seg[at - 1] ?? ' ') || /\p{Nd}/u.test(seg[at + 1] ?? ''))) at = seg.indexOf('$', at + 1);
+    dollar = { from, at };
+    return at >= 0;
   };
   let r = 0;
   let i = 0;
@@ -514,11 +582,22 @@ function spansIn(text: string, from: number, to: number, add: (a: number, b: num
       continue;
     }
     if (c === '<' && /[A-Za-z/!?]/.test(seg[i + 1] ?? '')) return;
-    if (c === '$') return;
+    if (c === '!' && seg[i + 1] === '[') return;
+    if (c === '$') {
+      if (seg[i + 1] === '$') return;
+      const opens = seg[i + 1] !== undefined && !/\s/.test(seg[i + 1]!) && !/\p{Nd}/u.test(seg[i - 1] ?? '');
+      if (opens && closingDollar(i + 2)) return;
+    }
     if (c === '\\' && /[[(`]/.test(seg[i + 1] ?? '')) return;
-    if (c === ']' && (seg[i + 1] === '(' || seg[i + 1] === ':')) return;
-    if (c === ':' && seg.startsWith('//', i + 1)) return;
-    if ((c === 'w' || c === 'W') && /^www\./i.test(seg.slice(i, i + 4))) return;
+    if (c === ']' && seg[i + 1] === ':') return;
+    if (i >= urlEnd && ((c === ':' && seg.startsWith('//', i + 1)) || ((c === 'w' || c === 'W') && /^www\./i.test(seg.slice(i, i + 4))))) {
+      let e = i;
+      while (e < seg.length && !/[\s<]/.test(seg[e]!)) {
+        if (seg[e] === '`') return;
+        e++;
+      }
+      urlEnd = e;
+    }
     i++;
   }
 }
@@ -559,11 +638,21 @@ export function isUndone(a: TaskPartAction): a is TaskUndone {
  * A reply's task blocks as they are taken (see the top of this file), each with where it was in the text without them
  * (`at`); that text; and where a code fence that never closes begins in it (`unclosed`), everything after its line being
  * its code, a block's lines too. Code is as it always was for this: a fence (its info string holding no backtick).
+ * Exported for `test/task-chat-reading.test.ts`, which checks it and `straysIn()` against the chat's own reading.
  */
-function takeBlocks(src: string): { text: string; ops: Array<{ op: TaskOp; at: number }>; unclosed?: number } {
+export function takeBlocks(src: string): { text: string; ops: Array<{ op: TaskOp; at: number }>; unclosed?: number } {
   const ops: Array<{ op: TaskOp; at: number }> = [];
   const closes: Closes = new Map();
-  let out = '';
+  // The text kept, in parts (one string grown and read again would be read whole each time), its length and its end.
+  const parts: string[] = [];
+  let length = 0;
+  let tail = '';
+  const keep = (part: string) => {
+    if (!part) return;
+    parts.push(part);
+    length += part.length;
+    tail = (tail + part).slice(-2);
+  };
   let pos = 0;
   while (pos < src.length) {
     const end = lineEnd(src, pos);
@@ -572,33 +661,34 @@ function takeBlocks(src: string): { text: string; ops: Array<{ op: TaskOp; at: n
     const mark = fenceOf(line);
     if (mark) {
       const after = fenceEnd(src, end, mark);
-      if (after === undefined) return { text: out + src.slice(pos), ops, unclosed: out.length };
-      out += src.slice(pos, after);
+      if (after === undefined) return { text: parts.join('') + src.slice(pos), ops, unclosed: length };
+      keep(src.slice(pos, after));
       pos = after;
       continue;
     }
     const run = line.trim() ? blocksAt(src, pos, closes) : undefined;
     if (!run) {
-      out += src.slice(pos, next);
+      keep(src.slice(pos, next));
       pos = next;
       continue;
     }
-    for (const op of run.ops) ops.push({ op, at: out.length });
+    for (const op of run.ops) ops.push({ op, at: length });
     pos = run.end < src.length ? run.end + 1 : src.length;
     // A block on lines of its own was taken out: the blank line after it goes too when one is before it.
-    if (!out || out.endsWith('\n\n')) {
+    if (!length || tail === '\n\n') {
       const e = lineEnd(src, pos);
       if (e < src.length && !src.slice(pos, e).trim()) pos = e + 1;
     }
   }
-  return { text: out, ops };
+  return { text: parts.join(''), ops };
 }
 
 /**
  * The strays in a reply's text without its blocks, each with where it is: every opening task tag there that is not
- * certainly code (`certainCode()`). After the line of a fence that never closes (`unclosed`), that is why.
+ * certainly code (`certainCode()`). After the line of a fence that never closes (`unclosed`), that is why. Exported
+ * for `test/task-chat-reading.test.ts`, which needs where each stray is.
  */
-function straysIn(text: string, unclosed: number | undefined): Array<{ op: TaskOp; at: number }> {
+export function straysIn(text: string, unclosed: number | undefined): Array<{ op: TaskOp; at: number }> {
   if (!/<task-/i.test(text)) return [];
   const code = certainCode(text);
   const strays: Array<{ op: TaskOp; at: number }> = [];

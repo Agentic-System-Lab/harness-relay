@@ -605,7 +605,8 @@ function TaskPartCard({ part }: { part: TaskPart }) {
                   {p.notSent[a.reason ?? 'empty']({
                     ...(a.to !== undefined ? { to: a.to } : {}),
                     ...(a.toUser ? { toUser: true } : {}),
-                    chars: a.chars ?? a.text.length,
+                    // As the server counted it (set only when over the limit): what is shown is blanked, so it may differ.
+                    chars: a.chars ?? 0,
                     max: TASK_LIMITS.messageChars,
                   })}
                   <WrittenQuote text={a.text} />

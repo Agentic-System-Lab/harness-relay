@@ -182,34 +182,71 @@ function blockKey(a: TaskPartAction): string {
 
 /**
  * The project blocks a task's replies for its project (`groupId`) did not send or apply (`isUndone()`) since the user last
- * approved its work (its review note `approved`, or its text, `isApprovedTaskNote()`), and that none of its later blocks
- * wrote again: what approving its work goes on without, which its review note says, wherever the user approves it. Each
- * block of a later run (the run asking the reply again, from its card's `againFrom`, or a later reply) writes again at most
- * one before it, of the same kind and about the same (`blockKey()`), or, done, one of its kind about what was not known
- * (`?`). Written again and still not done, it counts once. Where it cannot tell, it counts one more rather than one less.
+ * approved its work (its review note `approved`, or its text, `isApprovedTaskNote()`), and that were not written again:
+ * what approving its work goes on without, which its review note says, wherever the user approves it.
+ *
+ * A block not done stays counted until it is written again, and only a run told of it writes it again: the run asking
+ * its reply for it again (from its card's `againFrom`), and its writer's next reply in the chat (told of it then, its
+ * session holding the reply). A later reply, another member's, or a reply for another project never does; once its
+ * writer's next reply is over, a block not written again stays counted. In a run told of it, a block writes again at most
+ * one, of the same kind and about the same (`blockKey()`): a message to the same task (or to every task, or to the user),
+ * a card by its id, a new card, the purpose, a share. One about what was not known (`?`: a task or a card the project
+ * lacks, an address or an id not read) is written again by a done block of its kind about something named: never a
+ * message to every task or to the user, which cannot tell it was the one meant. A run's own blocks never stand for one
+ * another; written again and still not done, a block counts once. Where it cannot tell, it counts one more rather than
+ * one less.
  */
 export function outstandingBlocks(messages: readonly ChatMessage[], groupId: string): number {
   const from = messages.findLastIndex(
     (m) => m.author.kind === 'system' && m.parts.some((p) => p.type === 'text' && (p.approved || isApprovedTaskNote(p.text))),
   );
-  const left: string[] = [];
+  // Those no run told of them is left to write again, and, for each member, those its next reply may.
+  let kept = 0;
+  const told = new Map<string, string[]>();
   for (const m of messages.slice(from + 1)) {
     if (m.author.kind !== 'agent') continue;
+    const writer = m.author.agentId;
+    // Its writer's last reply's blocks not done: this reply is the one told of them.
+    const earlier = told.get(writer) ?? [];
     const part = m.parts.find((p) => p.type === 'task');
-    if (part?.type !== 'task' || part.groupId !== groupId) continue;
-    const at = Math.min(part.againFrom ?? part.actions.length, part.actions.length);
-    for (const run of [part.actions.slice(0, at), part.actions.slice(at)]) {
-      // A run's own blocks never stand for one another: what it wrote again goes before what it left counts.
-      for (const a of run) {
-        const key = blockKey(a);
-        let i = left.lastIndexOf(key);
-        if (i < 0 && !isUndone(a)) i = left.lastIndexOf(`${key.split(':')[0]}:?`);
-        if (i >= 0) left.splice(i, 1);
-      }
-      for (const a of run) if (isUndone(a)) left.push(blockKey(a));
-    }
+    const actions = part?.type === 'task' && part.groupId === groupId ? part.actions : [];
+    const at = part?.type === 'task' ? Math.min(part.againFrom ?? actions.length, actions.length) : actions.length;
+    const first = actions.slice(0, at);
+    const again = actions.slice(at);
+    writtenAgain(first, [earlier]);
+    const own = first.filter(isUndone).map(blockKey);
+    // The run asking it again: its reply's first blocks first, then what its writer's last reply left.
+    writtenAgain(again, [own, earlier]);
+    kept += earlier.length;
+    told.set(writer, [...own, ...again.filter(isUndone).map(blockKey)]);
   }
-  return left.length;
+  for (const left of told.values()) kept += left.length;
+  return kept;
+}
+
+/**
+ * Takes off `left` (lists searched in order, the last of each first) the blocks a run told of them writes again
+ * (`outstandingBlocks()`): one for each block of `run`, about the same, or, done and about something named, one of its
+ * kind about what was not known.
+ */
+function writtenAgain(run: readonly TaskPartAction[], left: readonly string[][]): void {
+  const take = (key: string) => {
+    for (const keys of left) {
+      const i = keys.lastIndexOf(key);
+      if (i >= 0) {
+        keys.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const a of run) {
+    const key = blockKey(a);
+    if (take(key) || isUndone(a)) continue;
+    // A task's name may hold a colon: the kind is what goes before the first.
+    const colon = key.indexOf(':');
+    if (colon > 0 && key.slice(colon + 1) !== '?' && key !== 'message:all' && key !== 'message:user') take(`${key.slice(0, colon)}:?`);
+  }
 }
 
 /** The blocks of a reply's card that were not sent or applied (`TaskUndone`, `isUndone()`). */

@@ -716,6 +716,27 @@ law unasked_reply_woken_once:
   for r: Bool
   {Orch.wakes_after(False{}, False{}, r) == False{} : Bool}
 
+# No project chat starts on part of what a reply sends it: from when the reply's blocks are taken, and through the run
+# that asks for some of them again, a chat with a message from it does not start, whatever woke it; once the reply's wake
+# is settled, the hold keeps nothing back; and it lasts through the run that asks exactly while the reply's wake is owed.
+law taken_reply_holds_wakes:
+  for a: Bool
+  for b: Bool
+  {Orch.project_wake_starts(a, Orch.reply_sending(b, Orch.ReplyTaken{})) == False{} : Bool}
+
+law asked_reply_holds_wakes:
+  for a: Bool
+  {Orch.project_wake_starts(a, Orch.reply_sending(True{}, Orch.ReplyAsking{})) == False{} : Bool}
+
+law settled_reply_holds_nothing:
+  for a: Bool
+  for b: Bool
+  {Orch.project_wake_starts(a, Orch.reply_sending(b, Orch.ReplySettled{})) == a : Bool}
+
+law reply_sends_while_wake_owed:
+  for b: Bool
+  {Orch.reply_sending(b, Orch.ReplyAsking{}) == Bool.not(Orch.wakes_before(b)) : Bool}
+
 law busy_refuses_review_again:
   for p: Bool
   for q: Bool

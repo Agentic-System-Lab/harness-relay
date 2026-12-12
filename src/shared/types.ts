@@ -4801,7 +4801,11 @@ export const TASK_LIMITS = {
   cardNotesChars: 2000,
   /** The most cards a board holds. */
   cards: 200,
-  /** The longest a project message is (UTF-16 units): one an agent writes longer is not sent, never sent cut (`applyTaskOps()`). */
+  /**
+   * The longest project message an agent or the user writes (UTF-16 units): one written longer is not sent, never sent
+   * cut (`applyTaskOps()`). A share's summary is held to it too (`shareWork()`); the message saying what was shared
+   * adds the files to it, so may be longer.
+   */
   messageChars: 4000,
   /** The most ordinary and handled messages kept. Pending messages for the user are retained separately. */
   messagesKept: 500,

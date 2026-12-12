@@ -1060,6 +1060,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const at = JSON.stringify({ asksBlocks, asked, repaired });
           expect(wakesBefore(asksBlocks), at).toBe(orch.wakes_before!(asksBlocks));
           expect(wakesAfter(asksBlocks, asked, repaired), at).toBe(orch.wakes_after!(asksBlocks, asked, repaired));
+          // Still sending through the run that asks it again exactly while its wake is owed (`doneSending()` before it otherwise).
+          expect(orch.reply_sending!(asksBlocks, { $: 'ReplyAsking' }), at).toBe(!wakesBefore(asksBlocks));
         }
       }
     }
@@ -1071,13 +1073,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(source).toContain('const taken = await this.takeTask(conv, msg, agent, false, left?.from ?? 0);');
     expect(source.match(/\bstillUndone\(false, false, taken\.undone, \[\]\)/g)).toHaveLength(1);
     expect(source.match(/\bstillUndone\(true, repaired, first, (?:repairTask\.undone|undoneAgain)\)/g)).toHaveLength(2);
-    // Woken through them alone: before the run that asks, once the asking is done, and what is owed should the turn fail.
-    expect(source.match(/\bwakeRecipients\(conv, msg\)/g)).toHaveLength(3);
-    expect(source).toContain('if (wakesBefore(asksBlocks)) this.wakeRecipients(conv, msg);');
+    // Woken through them alone, as the reply stops sending (`doneSending()`, `reply_sending`): before the run that asks,
+    // once the asking is done, what is owed should the turn fail, and, whatever else, as its turn ends. Sending from
+    // before its blocks are taken (`ReplyTaken`); a wake held while a reply sends (`project_wake_starts`).
+    expect(source.match(/\bwakeRecipients\(conv, msg\)/g)).toHaveLength(1);
+    expect(source.match(/\bthis\.doneSending\(/g)).toHaveLength(4);
+    expect(source).toContain('this.sending.add(conv.id);\n      const task = await this.takeTask(conv, msg, agent, true);');
+    expect(source).toContain('if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, true);');
     expect(source).toContain('const wake = wakesAfter(asksBlocks, askedAgain, repaired);');
-    expect(source).toContain('if (wake) this.wakeRecipients(conv, msg);');
+    expect(source).toContain('if (this.sending.has(conv.id) || wake) this.doneSending(conv, msg, wake);');
     expect(source).toContain('wake: wakesAfter(asksBlocks, true, repaired),');
-    expect(source).toContain('if (left?.wake) this.wakeRecipients(conv, msg);');
+    expect(source).toContain('if (this.sending.has(conv.id) || left?.wake) this.doneSending(conv, msg, Boolean(left?.wake));');
+    expect(source).toContain('if (this.sending.has(conv.id)) this.doneSending(conv, msg, false);');
+    expect(source.match(/\bthis\.sending\.add\(/g)).toHaveLength(1);
+    expect(source).toContain('if (this.waitsForSending(convId, group.id)) {');
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
     expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished)');
     expect(source).toContain('attempt(false, replyRepairPrompt(');
@@ -1937,6 +1946,58 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
+      // A wake all else allows (or not: no team) while a message the chat would take, to it or to every chat, comes from
+      // a reply still sending (`project_wake_starts`, `reply_sending`): held, then tried again once that reply is done.
+      const sending = (orchestrator as unknown as { sending: Set<string> }).sending;
+      const done = (convId: string) =>
+        (orchestrator as unknown as { doneSending: (c: { id: string }, m: { parts: [] }, w: boolean) => void }).doneSending(
+          { id: convId },
+          { parts: [] },
+          false,
+        );
+      for (const team of bools)
+        for (const toAll of bools)
+          for (const stage of ['ReplyTaken', 'ReplyAsking', 'ReplySettled'] as const)
+            for (const asksBlocks of bools) {
+              const id = `held-${team}-${toAll}-${stage}-${asksBlocks}`;
+              store.create({
+                id,
+                title: id,
+                createdAt: 1,
+                updatedAt: 1,
+                agents: team ? [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }] : [],
+                messages: [mkUser({ id: `${id}-user` }), { ...reply, id: `${id}-reply` }],
+                agentState: {},
+                worktrees: {},
+                settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmpdir() },
+              });
+              store.moveToGroup(id, 'project');
+              const writer = `${id}-writer`;
+              // Named by another chat's reply, which is done; and the reply at `stage`, to it or to every chat.
+              store.addTaskMessage('project', {
+                from: { threadId: `${id}-other`, title: 'Other', name: 'Bob' },
+                to: { threadId: id, title: id },
+                text: 'Ready',
+              });
+              store.addTaskMessage('project', {
+                from: { threadId: writer, title: 'Writer', name: 'Alice' },
+                ...(toAll ? {} : { to: { threadId: id, title: id } }),
+                text: 'Part A.',
+              });
+              const fromSending = orchMod.reply_sending!(asksBlocks, { $: stage }) as boolean;
+              if (fromSending) sending.add(writer);
+              const allowed = projMod.can_wake_thread!({ $: 'ToThread' }, false, 0, false, false, false, false, false, team) as boolean;
+              start.mockClear();
+              const at = JSON.stringify({ team, toAll, stage, asksBlocks });
+              expect(orchestrator.wakeThread(id), at).toBe(orchMod.project_wake_starts!(allowed, fromSending));
+              expect(start, at).toHaveBeenCalledTimes(orchMod.project_wake_starts!(allowed, fromSending) ? 1 : 0);
+              // The reply done: what it held starts, as all else allows.
+              if (fromSending) {
+                done(writer);
+                expect(sending.has(writer), at).toBe(false);
+                expect(start, at).toHaveBeenCalledTimes(allowed ? 1 : 0);
+              }
+            }
     } finally {
       db.close();
     }
