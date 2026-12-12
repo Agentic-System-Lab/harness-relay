@@ -21,6 +21,7 @@ import { currentLang, t, withLang } from './i18n';
 import type { ApprovalRequest, McpServerSpec } from './agents/types';
 import { GATEWAY_PROTOCOLS, GATEWAY_SHIM_SOURCE, socketPathMax } from './gatewayShim';
 import { HOOK_INLINE_TOKEN_ENV, HOOK_SHIM_SOURCE } from './hookShim';
+import type { HookCall, HookResult } from './hooks';
 import { realPath, RUN_TMP_PREFIXES } from './protect';
 
 /*
@@ -51,6 +52,21 @@ export interface GatewayContext {
   messageId: string;
   /** The conversation's working directory, where a tool may write what the chat shows (a screenshot). */
   cwd: string;
+  /** All working directories of the turn (`[cwd, ...addDirs]`), when more than one is attached. */
+  cwds?: string[];
+  /**
+   * What Context workspace's file reads and `context_run` may not reach in this conversation
+   * (`Orchestrator.contextPlace()`): Harness Relay's protected paths, the project's secret files and the
+   * other chats' worktrees (`projectDenials()`), and the open agents' private folders. Worked out the
+   * first time a tool of the turn needs it (it may scan the project's folder), then kept for the turn.
+   */
+  contextPlace?: () => Promise<{ protectedPaths: string[]; privateRoots: string[] }>;
+  /**
+   * The team's hooks on commands, for `context_run`, which runs one the CLI's own hooks see as another
+   * tool: its `before` refusal stands, and what its `after` says is added to the result. Undefined when
+   * the team has none on commands.
+   */
+  commandHooks?: { before(call: HookCall): Promise<string | undefined>; after(call: HookResult): Promise<string | undefined> };
   permission: Permission;
   /** The turn's language: what a call shows the user (approval and outbox cards) is written in it. */
   lang?: Lang;

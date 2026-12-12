@@ -97,6 +97,7 @@ test('each row of Apps and tools has an address of its own, which opens it in it
     memory: 'Memory',
     jobs: 'Background jobs',
     ui: 'Interactive replies',
+    context: 'Context workspace',
     hooks: 'Hooks',
     checks: 'Default team checks',
   };

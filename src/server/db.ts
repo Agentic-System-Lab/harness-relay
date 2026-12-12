@@ -895,6 +895,55 @@ const MIGRATIONS: string[] = [
     created_at      INTEGER NOT NULL
   );
   CREATE INDEX task_openings_group ON task_openings(group_id);`,
+  // 71: per-conversation Context Workspace sources and SQLite FTS5 indexes (porter + trigram) (`src/server/contextWorkspace.ts`).
+  `CREATE TABLE IF NOT EXISTS context_sources (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    locator         TEXT NOT NULL DEFAULT '',
+    bytes           INTEGER NOT NULL,
+    chunks          INTEGER NOT NULL,
+    created_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS context_sources_by_conv ON context_sources(conversation_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS context_chunks (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id       TEXT NOT NULL REFERENCES context_sources(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    seq             INTEGER NOT NULL,
+    heading         TEXT NOT NULL DEFAULT '',
+    body            TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS context_chunks_by_source ON context_chunks(source_id, seq);
+  CREATE INDEX IF NOT EXISTS context_chunks_by_conv ON context_chunks(conversation_id);
+
+  CREATE VIRTUAL TABLE IF NOT EXISTS context_chunks_fts USING fts5(
+    heading,
+    body,
+    content='context_chunks',
+    content_rowid='id',
+    tokenize='porter unicode61'
+  );
+
+  CREATE VIRTUAL TABLE IF NOT EXISTS context_chunks_trigram USING fts5(
+    heading,
+    body,
+    content='context_chunks',
+    content_rowid='id',
+    tokenize='trigram'
+  );
+
+  CREATE TRIGGER IF NOT EXISTS context_chunks_ai AFTER INSERT ON context_chunks BEGIN
+    INSERT INTO context_chunks_fts(rowid, heading, body) VALUES (new.id, new.heading, new.body);
+    INSERT INTO context_chunks_trigram(rowid, heading, body) VALUES (new.id, new.heading, new.body);
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS context_chunks_ad AFTER DELETE ON context_chunks BEGIN
+    INSERT INTO context_chunks_fts(context_chunks_fts, rowid, heading, body) VALUES ('delete', old.id, old.heading, old.body);
+    INSERT INTO context_chunks_trigram(context_chunks_trigram, rowid, heading, body) VALUES ('delete', old.id, old.heading, old.body);
+  END;`,
 ];
 
 /**
