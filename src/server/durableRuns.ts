@@ -870,7 +870,7 @@ export class DurableRunStore {
 export interface StartClaim {
   /** The user stopped the chat while it was held. */
   stopped: boolean;
-  /** The record of the run it holds the chat for, when there is one already (a run a restart carries on). */
+  /** The record of the run it holds the chat for, when there is one already: a carry-on's hold (`holdForCarryOn()`). */
   readonly runId?: string;
 }
 

@@ -282,6 +282,19 @@ export function signalRetryDelayMs(attempt: number): number {
   return delays[Math.min(Math.max(attempt, 1), delays.length) - 1]!;
 }
 
+/**
+ * What becomes of a member's session when an attempt of its turn fails or is stopped (`bend/durable.bend`'s
+ * `failed_attempt_session`). One from before the attempt is `kept` with what it held then: the attempt's messages are
+ * offered again. One the attempt began (`began`: it had none, and its CLI told one) holds what the attempt gave it and
+ * nothing before. So once the member said or did something there (`said`: its CLI has it), it is kept with exactly what
+ * it was `given`; else it is let go (`let_go`), and the next attempt or turn begins another, given what this one was
+ * (its summary, its reader). Never kept with less than it was given: resumed with the whole chat its summary stood for,
+ * and told of no reader, its session would not resume.
+ */
+export function failedAttemptSession(i: { began: boolean; said: boolean }): 'kept' | 'given' | 'let_go' {
+  return !i.began ? 'kept' : i.said ? 'given' : 'let_go';
+}
+
 /** Whether a fresh session's history is cut down: only a fresh one, only past the limit, never with the limit off. */
 export function shouldContinueAsNew(fresh: boolean, rawChars: number, maxChars: number): boolean {
   return fresh && maxChars > 0 && rawChars > maxChars;

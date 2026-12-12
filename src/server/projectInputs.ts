@@ -115,13 +115,20 @@ function readersOf(store: Store, root: string): ProjectInputReaders {
 }
 
 /**
- * Whether a member's turns read a folder of their own (`turnInputs()`), and so have its reader (`memberReader()`):
- * when its session has a summary (the messages it stands for: `isEarlierKey()` in its `seen`), or its chat's project
- * has files. From what is saved alone: the same at each attempt of a turn (a repair's too, which reads nothing) and
- * after a restart. Every other member's turns are told no reader, as before there were any.
+ * Whether a member's turn is told of its reader (`memberReader()`), for a folder of its own to read (`turnInputs()`):
+ * once it was (`Store.hasMemberReader()`), at every later turn; else when its session has a summary (the messages it
+ * stands for: `isEarlierKey()` in its `seen`), or its chat is in a project (whose goal's files may come and go), or its
+ * group has files. So what its sandbox is told changes only as its session begins with a summary or its chat joins a
+ * project, never as files come and go, a failed attempt is undone or the chat leaves the project: the same at each
+ * attempt of a session (a repair's too, which reads nothing) and after a restart. Any other member is told of no
+ * reader, as before there were any (`bend/projects.bend`'s `told_of_reader`).
  */
-export function readsOwnInputs(store: Store, group: string | null, seen: readonly string[]): boolean {
-  return seen.some(isEarlierKey) || Boolean(group && store.hasProjectFiles(group));
+export function readsOwnInputs(store: Store, convId: string, agentId: string, group: string | null, seen: readonly string[]): boolean {
+  return (
+    store.hasMemberReader(convId, agentId) ||
+    seen.some(isEarlierKey) ||
+    Boolean(group && (store.isProject(group) || store.hasProjectFiles(group)))
+  );
 }
 
 /**
@@ -157,11 +164,18 @@ export function projectInputs(store: Store, group: string | null, root = project
  * A turn's own folder of files to read, which only the server writes: the copies of its project's files, when its
  * group has any, and `earlier`, the messages its session's summary stands for (`earlierMessages()`), as the chat has
  * them now, in a file of their own (`earlierPath`). None when there is neither. A new folder at each turn, made in its
- * `reader`'s (a member's own: `memberReader()`; a reader of its own when not given), which no other reader can read,
- * and removed whole when the turn ends (`remove()`, which never throws). Only the earlier messages: a folder or file
- * that cannot be made leaves them out (the summary still stands for them); the project's files cannot be left out.
+ * `reader`'s (a member's own: `memberReader()`, `null` when it could not be made, and then none; a reader of its own
+ * when not given, for a planning run), which no other reader can read, and removed whole when the turn ends
+ * (`remove()`, which never throws). A member's turn never takes a reader of its own: it is told the same paths as the
+ * repair of it, which reads nothing. Only the earlier messages: a folder or file that cannot be made leaves them out
+ * (the summary still stands for them); the project's files cannot be left out.
  */
-export function turnInputs(store: Store, group: string | null, o: { earlier?: string; reader?: InputReader }, root = projectInputsRoot()) {
+export function turnInputs(
+  store: Store,
+  group: string | null,
+  o: { earlier?: string; reader?: InputReader | null },
+  root = projectInputsRoot(),
+) {
   const project = Boolean(group && store.hasProjectFiles(group));
   if (!project && o.earlier === undefined) return;
   const leaveOut = (err: unknown) => {
@@ -171,6 +185,7 @@ export function turnInputs(store: Store, group: string | null, o: { earlier?: st
   };
   let folder: { cwd: string; remove: () => void; denied: string[] };
   try {
+    if (o.reader === null) throw new Error("its member's reader could not be made");
     const reader = o.reader ?? readersOf(store, root).next();
     // Its reader's folder as the server made it, never a link put in its place.
     privateDirectory(reader.files);

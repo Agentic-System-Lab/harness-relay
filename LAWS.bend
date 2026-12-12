@@ -473,6 +473,29 @@ law member_reader_never_takes_a_slot_given_before:
   for slot: Nat
   {Nat.is_eq(given, Proj.member_reader_slot(False{}, slot, Nat.add(given, since))) == False{} : Bool}
 
+# A member told of its reader at one turn is told of it at the next, whatever that turn's summary and project are: the
+# paths its sandbox is told never fall back as files come and go, an attempt is undone or the chat leaves its project.
+law member_reader_told_stays_told:
+  for had: Bool
+  for s: Bool
+  for p: Bool
+  for s2: Bool
+  for p2: Bool
+  {Bool.or(Bool.not(Proj.told_of_reader(had, s, p)), Proj.told_of_reader(Proj.told_of_reader(had, s, p), s2, p2)) == True{} : Bool}
+
+law member_reader_told_for_a_summary:
+  for had: Bool
+  for p: Bool
+  {Proj.told_of_reader(had, True{}, p) == True{} : Bool}
+
+law member_reader_told_in_a_project:
+  for had: Bool
+  for s: Bool
+  {Proj.told_of_reader(had, s, True{}) == True{} : Bool}
+
+law member_reader_untold_with_nothing_of_its_own:
+  {Proj.told_of_reader(False{}, False{}, False{}) == False{} : Bool}
+
 law scan_never_leaves_a_match_out:
   for within: Bool
   for ok: Bool
@@ -2389,6 +2412,44 @@ law durable_stop_marks_a_claim_it_finds:
   for k: Nat
   for d: Nat
   {Dur.claim_stopped_by(made, Nat.add(k, d), Nat.add(made, k)) == True{} : Bool}
+
+# Harness Relay stopping while a claim holds a chat marks clean the run that claim names: never a claim naming none,
+# never one let go before; always a carry-on's hold held then.
+law durable_clean_stop_never_for_a_claim_naming_no_run:
+  for made: Nat
+  for live: Nat
+  for at: Nat
+  {Dur.claim_marked_clean(False{}, made, live, at) == False{} : Bool}
+
+law durable_clean_stop_never_reaches_a_claim_let_go:
+  for n: Bool
+  for made: Nat
+  for live: Nat
+  for d: Nat
+  {Dur.claim_marked_clean(n, made, live, Nat.add(made, Nat.add(live, 1n+d))) == False{} : Bool}
+
+law durable_clean_stop_marks_a_hold_it_finds:
+  for made: Nat
+  for k: Nat
+  for d: Nat
+  {Dur.claim_marked_clean(True{}, made, Nat.add(k, d), Nat.add(made, k)) == True{} : Bool}
+
+# A failed attempt leaves its member's session told what it was: the next attempt is told of a summary (and so of its
+# reader) exactly as the failed one was, whether the session was kept, given or let go, so that it resumes, or begins
+# again as it began. A session from before the attempt is kept as it was.
+law durable_failed_attempt_keeps_what_its_session_was_told:
+  for began: Bool
+  for said: Bool
+  for c: Bool
+  for h: Bool
+  {Dur.next_attempt_summarized(began, said, c, h) == Dur.attempt_summarized(began, c, h) : Bool}
+
+law durable_failed_attempt_keeps_a_session_from_before:
+  for said: Bool
+  {Dur.failed_attempt_session(False{}, said) == Dur.SessKept{} : Dur.FailedSession}
+
+law durable_failed_attempt_lets_go_a_silent_session_it_began:
+  {Dur.failed_attempt_session(True{}, False{}) == Dur.SessLetGo{} : Dur.FailedSession}
 
 law durable_continue_as_new_never_for_a_resumed_session:
   for en: Bool

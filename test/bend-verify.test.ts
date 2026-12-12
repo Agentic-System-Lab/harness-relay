@@ -2,7 +2,8 @@ import { existsSync, readFileSync, readdirSync, chmodSync, mkdirSync, mkdtempSyn
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { memberReader, prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { memberReader, prepareProjectInputs, ProjectInputReaders, readsOwnInputs } from '../src/server/projectInputs';
+import { earlierKey } from '../src/server/continueAsNew';
 import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
@@ -108,6 +109,7 @@ import {
   shouldContinueAsNew,
   signalDisposition,
   holdReleaseStarts,
+  failedAttemptSession,
   signalFailsWithRun,
   timerIsDue,
   usageResetWakeAt,
@@ -696,6 +698,37 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(deleted).not.toContain(slot);
         }
       }
+      // Whether a member's turn is told of its reader (`readsOwnInputs()`), through a real store, as the model says
+      // (`told_of_reader`): told at one turn, it is given its reader (`memberReader()`), and is told at the next whatever
+      // that turn's summary and project.
+      store.createGroup({ id: 'p', name: 'Project' });
+      store.setTaskGroup('p', true, 'A goal');
+      store.createGroup({ id: 'plain', name: 'Plain' });
+      let n = 0;
+      for (const summary of [false, true])
+        for (const project of [false, true])
+          for (const summary2 of [false, true])
+            for (const project2 of [false, true]) {
+              const chat = `told-${n++}`;
+              store.create({
+                id: chat,
+                title: chat,
+                createdAt: 1,
+                updatedAt: 1,
+                agents: [],
+                messages: [],
+                agentState: {},
+                worktrees: {},
+                settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: dataDir },
+              });
+              const seen = (s: boolean, id: string) => (s ? [id, earlierKey(id)] : [id]);
+              const told = readsOwnInputs(store, chat, 'm', project ? 'p' : 'plain', seen(summary, 'x'));
+              expect(told).toBe(model.told_of_reader!(false, summary, project));
+              if (told) expect(memberReader(store, chat, 'm', root)).toBeDefined();
+              expect(readsOwnInputs(store, chat, 'm', project2 ? 'p' : null, seen(summary2, 'y'))).toBe(
+                model.told_of_reader!(told, summary2, project2),
+              );
+            }
       db.close();
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
@@ -2612,6 +2645,37 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(held.runIds()).toEqual(['run-1']);
     held.unclaim('chat', restart);
     expect(held.runIds()).toEqual([]);
+    // Harness Relay stopping at a step marks clean the runs the claims held then name (`runIds()`), on every timeline of
+    // two claims, each naming a run or none, as the model says (`claim_marked_clean`).
+    for (const [made1, live1, made2, live2] of [0, 1, 2].flatMap((m1) =>
+      [0, 1, 2].flatMap((l1) => [0, 1, 2].flatMap((m2) => [0, 1, 2].map((l2) => [m1, l1, m2, l2] as const))),
+    ))
+      for (const at of [0, 1, 2, 3, 4, 5])
+        for (const names of [
+          [false, false],
+          [true, false],
+          [false, true],
+          [true, true],
+        ] as const) {
+          const claims = new StartClaims();
+          const life = [
+            { made: made1, live: live1, names: names[0], run: 'run-1' },
+            { made: made2, live: live2, names: names[1], run: 'run-2' },
+          ].map((c) => ({ ...c, claim: undefined as ReturnType<StartClaims['claim']> | undefined }));
+          let marked: string[] = [];
+          for (let step = 0; step <= 6; step++) {
+            for (const c of life) if (c.made === step) c.claim = claims.claim('chat', c.names ? c.run : undefined);
+            if (at === step) marked = claims.runIds();
+            for (const c of life) if (c.made + c.live === step) claims.unclaim('chat', c.claim!);
+          }
+          for (const c of life) expect(marked.includes(c.run)).toBe(dur.claim_marked_clean!(c.names, c.made, c.live, at));
+        }
+
+    // What a failed attempt leaves of its member's session (`failedAttemptSession()`): every input.
+    const sessions: Record<string, string> = { SessKept: 'kept', SessGiven: 'given', SessLetGo: 'let_go' };
+    for (const began of [false, true])
+      for (const said of [false, true])
+        expect(failedAttemptSession({ began, said })).toBe(sessions[(dur.failed_attempt_session!(began, said) as { $: string }).$]);
 
     // A carry-on's hold letting go of its chat: every input.
     for (const stopped of [false, true])

@@ -252,6 +252,7 @@ import {
   pauseReminderSends,
   recoveryStep as durableRecoveryStep,
   holdReleaseStarts,
+  failedAttemptSession,
   signalFailsWithRun,
   usageResetWakeAt,
   type MakeUpStep,
@@ -6426,7 +6427,8 @@ export class Orchestrator {
     // workspace (or the optional keep-team gate) is prepared, and a delete waits for it; a message sent
     // meanwhile waits in the queue.
     const release = this.reserve(convId);
-    const claim = this.claims.claim(convId, opts.restart?.runId);
+    // A carried-on run's record is named by the hold around its start (`holdForCarryOn()`), held all through it.
+    const claim = this.claims.claim(convId);
     if (opts.reviewOnly) this.reviewOnly.add(convId);
     // Messages queued from now on were sent after this one: they wait for the first turn. When the
     // user answers an agent's question, scheduled messages stay queued too: the run picks up where
@@ -6711,22 +6713,37 @@ export class Orchestrator {
           if (!this.closing) this.memory.maybeTidy();
           // And looks through the chats for topics to suggest, once a day at most, when enough is new.
           if (!this.closing) this.suggestions.maybeLook();
-          // The team the lead agent just designed answers at once, when it needs no confirmation.
-          // Otherwise, messages sent while the team replied that no turn took: the team answers them
-          // now. After Stop they keep waiting.
+          // What its end starts (`afterRunEnd()`). After Stop, messages sent meanwhile keep waiting.
           const next =
             !run.abort.signal.aborted &&
-            (run.answerNext
-              ? this.startConfirmed(conv, run.refuseApprovals)
-              : run.autoFixNext
-                ? this.startAutoFix(conv, run.autoFixNext)
-                : this.startQueued(conv) || this.wakeThread(conv.id));
-          // A project's task done for now: the user's review, or the tasks waiting for it go on.
-          if (!next && !run.abort.signal.aborted) this.taskRunEnded(conv);
+            this.afterRunEnd(conv, {
+              ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
+              ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
+            });
           if (!next) this.emitStatus(conv.id);
           this.trace(conv);
         }
       });
+  }
+
+  /**
+   * What a run's end starts, the live run's or the one a restart takes in its place (`recoverRun()`), in one place: the
+   * team the lead agent just designed answers at once, when it needs no confirmation (`answerNext`); a fix of the team
+   * checks the run failed (`autoFixNext`); else the messages sent while the team replied that no turn took, or a project
+   * chat's messages from the board. When none of these starts, a project's task is done for now: the user's review, or
+   * the tasks waiting for it go on (`taskRunEnded()`). Whether something started.
+   */
+  private afterRunEnd(
+    conv: Conversation,
+    next: { answerNext?: { refuseApprovals: boolean }; autoFixNext?: NonNullable<Run['autoFixNext']> },
+  ): boolean {
+    const started = next.answerNext
+      ? this.startConfirmed(conv, next.answerNext.refuseApprovals)
+      : next.autoFixNext
+        ? this.startAutoFix(conv, next.autoFixNext)
+        : this.startQueued(conv) || this.wakeThread(conv.id);
+    if (!started) this.taskRunEnded(conv);
+    return started;
   }
 
   /**
@@ -10148,17 +10165,15 @@ export class Orchestrator {
         this.takeHandBack(conv, false);
         return undefined;
       }
+      // The step its end was about to take, as the run's end takes it (`afterRunEnd()`).
       case 'answer':
-        end('restart');
-        this.startConfirmed(conv, cp.answerNext!.refuseApprovals);
-        return undefined;
       case 'auto_fix':
-        end('restart');
-        this.startAutoFix(conv, cp.autoFixNext!);
-        return undefined;
       case 'drain_queue':
         end('restart');
-        this.startQueued(conv);
+        this.afterRunEnd(conv, {
+          ...(step === 'answer' ? { answerNext: cp.answerNext! } : {}),
+          ...(step === 'auto_fix' ? { autoFixNext: cp.autoFixNext! } : {}),
+        });
         return undefined;
       case 'resume_session':
       case 'resume_fresh':
@@ -11218,6 +11233,8 @@ export class Orchestrator {
       }
       const seenBefore = state.seen;
       committedSeen = seenBefore;
+      /** The session it resumes, none when it begins one. */
+      const sessionBefore = state.sessionId;
       let prompt: string;
       let files: AttachmentPart[] = [];
       /** The messages its session's summary stands for (`compactFreshHistory()`), as the chat has them now: for a file. */
@@ -11505,10 +11522,10 @@ export class Orchestrator {
         // too, which gets no folder) and after a restart: what its sandbox is told of the other readers stays the same,
         // and its session resumes. A member whose session reads nothing of its own is told of no reader.
         const group = this.store.groupOf(conv.id);
-        reader = readsOwnInputs(this.store, group, state.seen) ? memberReader(this.store, conv.id, agent.id) : undefined;
+        reader = readsOwnInputs(this.store, conv.id, agent.id, group, state.seen) ? memberReader(this.store, conv.id, agent.id) : undefined;
         if (repair === undefined)
           inputs = turnInputs(this.store, group, {
-            ...(reader ? { reader } : {}),
+            reader: reader ?? null,
             ...(earlierText === undefined ? {} : { earlier: earlierText }),
           });
         const turnProtected = turnProtectedPaths(isOpenProvider(agent.provider), inputs?.denied ?? reader?.denied, denied);
@@ -11585,7 +11602,15 @@ export class Orchestrator {
       } catch (err) {
         if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
         deliveredSeen = state.seen;
-        state.seen = seenBefore; // not delivered; offer it again next turn
+        // What its session is now (`failedAttemptSession()`): one it resumed, as it was, the attempt's messages offered
+        // again; one it began, kept with what the attempt gave it once the member said something there, else let go,
+        // so that the next attempt or turn begins another, given what this one was (its summary, its reader).
+        const session = failedAttemptSession({ began: !sessionBefore && Boolean(state.sessionId), said: agentSaid(msg) });
+        // (Saved as the turn ends; a crash before it begins the cut-off members' sessions afresh.)
+        if (session === 'let_go') {
+          state.sessionId = undefined;
+          state.seen = seenBefore;
+        } else if (session === 'kept') state.seen = seenBefore; // not delivered; offer it again next turn
         // What its CLI asked and no longer waits for (the CLI is gone): expired now, not when the turn ends.
         for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });
         if (activeHeartbeat?.timedOut && !run.abort.signal.aborted) {

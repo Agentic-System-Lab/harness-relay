@@ -376,6 +376,59 @@ def claim_held_at(made: Nat, at: Nat, live: Nat) -> Bool:
 def claim_stopped_by(made: Nat, live: Nat, stop: Nat) -> Bool:
   claim_held_at(made, stop, live)
 
+# Harness Relay stopping (`stopAll()`) at step `at` marks clean the run a claim held then names (`StartClaims.runIds()`:
+# a carry-on's hold names the run it holds the chat for, so that run's members resume their sessions at the next
+# start): never a claim that names none, nor one let go before or made after.
+def claim_marked_clean(names_run: Bool, made: Nat, live: Nat, at: Nat) -> Bool:
+  Bool.and(names_run, claim_held_at(made, at, live))
+
+# --- A session an attempt began, when the attempt fails --------------------------
+
+# What a member's session is once an attempt of its turn failed or was stopped (`failedAttemptSession()`): `began`, the
+# attempt began it (it had none, and its CLI told one); `said`, the member said or did something in the reply. One from
+# before is kept with what it held then (its messages offered again); one the attempt began holds what the attempt gave
+# it and nothing before: kept with exactly that once the member said something there (its CLI has it), else let go,
+# the next attempt or turn beginning another.
+type FailedSession is Data:
+  SessKept{}
+  SessGiven{}
+  SessLetGo{}
+
+def failed_attempt_session(began: Bool, said: Bool) -> FailedSession:
+  match began:
+    case False{}:
+      SessKept{}
+    case True{}:
+      match said:
+        case True{}:
+          SessGiven{}
+        case False{}:
+          SessLetGo{}
+
+# Whether an attempt is told of its session's summary (and so of its member's reader): a session it begins has one when
+# its history is cut down (`compacted`); one it resumes keeps its own (`had`), never cut down.
+def attempt_summarized(began: Bool, compacted: Bool, had: Bool) -> Bool:
+  match began:
+    case True{}:
+      compacted
+    case False{}:
+      had
+
+def summarized_after(session: FailedSession, began: Bool, compacted: Bool, had: Bool) -> Bool:
+  match session:
+    case SessKept{}:
+      had
+    case SessGiven{}:
+      attempt_summarized(began, compacted, had)
+    case SessLetGo{}:
+      compacted
+
+# Whether the next attempt, after one failed, is told of its session's summary: kept, as before the failed attempt;
+# given, as the failed attempt was; let go, the next attempt begins another, cut down as the failed one was (the same
+# chat, the same limit).
+def next_attempt_summarized(+began: Bool, said: Bool, compacted: Bool, had: Bool) -> Bool:
+  summarized_after(failed_attempt_session(began, said), began, compacted, had)
+
 # --- A fresh session's history cut down ---------------------------------------
 
 def should_continue_as_new(fresh: Bool, budget_enabled: Bool, exceeds_budget: Bool) -> Bool:

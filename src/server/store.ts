@@ -2006,6 +2006,16 @@ export class Store {
     return slot;
   }
 
+  /** Whether a member of a conversation has had its reader (`memberReaderSlot()`): it keeps being told of it. */
+  hasMemberReader(convId: string, agentId: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM member_readers WHERE conversation_id = ? AND agent_id = ?').get(convId, agentId));
+  }
+
+  /** Whether a group is a project (a task group), whose goal may have files. */
+  isProject(id: string): boolean {
+    return Boolean(this.getGroup(id)?.task);
+  }
+
   hasProjectFiles(id: string): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM project_attachments WHERE group_id = ? LIMIT 1').get(id));
   }

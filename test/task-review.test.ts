@@ -306,6 +306,34 @@ describe('a project whose tasks the user reviews', () => {
     });
   });
 
+  it("asks at startup for the review of a task whose run's end was to start a fix that starts nothing now, as a run's end does", async () => {
+    await withLang('en', async () => {
+      const g = project_('manual');
+      const [schema, api] = twoTasks(g);
+      const reply: ChatMessage = {
+        id: 'r1',
+        author: { kind: 'agent', agentId: 'a' },
+        agentName: 'Alice',
+        createdAt: Date.now() + 1,
+        status: 'done',
+        parts: [{ type: 'text', text: 'Schema done.' }],
+      };
+      schema.messages.push(reply);
+      store.saveMessage(schema.id, reply, true);
+      // Its turns over, its end about to start a fix of the team checks whose result is gone since.
+      store.durable.createRun({
+        conversationId: schema.id,
+        origin: 'user',
+        checkpoint: { autoFixNext: { messageId: 'gone', agentId: 'a', attempt: 1 }, lang: 'en' },
+      });
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
+      await orchestrator.resumeInterrupted();
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
+      expect(userMessages(api.id)).toEqual([]);
+    });
+  });
+
   it('asks for the review of a task whose run ends while Harness Relay stops, starting nothing then', async () => {
     const g = project_('manual');
     const [schema, api] = twoTasks(g);

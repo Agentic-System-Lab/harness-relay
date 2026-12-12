@@ -24,7 +24,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
-import { compactFreshHistory, earlierKey, earlierMessages } from '../src/server/continueAsNew';
+import { compactFreshHistory, earlierKey, earlierMessages, isEarlierKey } from '../src/server/continueAsNew';
 import { memberReader, prepareProjectInputs, readsOwnInputs, turnInputs } from '../src/server/projectInputs';
 import { projectInputsRoot } from '../src/server/protect';
 import { DurableRunStore } from '../src/server/durableRuns';
@@ -1788,16 +1788,39 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       expect(turnInputs(store, null, { earlier: 'x' }, blocked)).toBeUndefined();
       // No reader can be made there either: none, and the run is kept from every reader's folder (`protectedReads()`).
       expect(memberReader(store, chat2.id, 'c', blocked)).toBeUndefined();
-      // Which members' turns have a reader: a session with a summary, or a chat whose project has files; no other.
-      expect(readsOwnInputs(store, null, ['m1', 'm2'])).toBe(false);
-      expect(readsOwnInputs(store, null, ['m1', earlierKey('m1')])).toBe(true);
-      expect(readsOwnInputs({ hasProjectFiles: (g: string) => g === 'g1' } as unknown as typeof store, 'g1', [])).toBe(true);
-      expect(readsOwnInputs({ hasProjectFiles: () => false } as unknown as typeof store, 'g2', ['m1'])).toBe(false);
+      // Which members' turns have a reader: one that had it, a session with a summary, a chat in a project or whose
+      // group has files; no other.
+      const newcomer = solo();
+      expect(readsOwnInputs(store, newcomer.id, 'a', null, ['m1', 'm2'])).toBe(false);
+      expect(readsOwnInputs(store, newcomer.id, 'a', null, ['m1', earlierKey('m1')])).toBe(true);
+      const stub = (o: { project?: boolean; files?: boolean }) =>
+        ({
+          hasMemberReader: () => false,
+          isProject: () => Boolean(o.project),
+          hasProjectFiles: () => Boolean(o.files),
+        }) as unknown as typeof store;
+      expect(readsOwnInputs(stub({ files: true }), 'c', 'a', 'g1', [])).toBe(true);
+      expect(readsOwnInputs(stub({ project: true }), 'c', 'a', 'g1', [])).toBe(true);
+      expect(readsOwnInputs(stub({}), 'c', 'a', 'g2', ['m1'])).toBe(false);
+      // Told once, told at every later turn: its files gone, the chat out of its project, a failed attempt undone.
+      memberReader(store, newcomer.id, 'a', root);
+      expect(readsOwnInputs(store, newcomer.id, 'a', null, [])).toBe(true);
+      expect(readsOwnInputs(store, newcomer.id, 'b', null, [])).toBe(false);
+      // A member's turn whose reader could not be made takes no reader of its own: its earlier messages are left out,
+      // and its project's files stop it, as when they cannot be copied, so its paths are the same as its repair's.
+      const generations = join(root, 'runs');
+      const before = existsSync(generations) ? readdirSync(generations, { recursive: true }).length : 0;
+      expect(turnInputs(store, null, { earlier: 'x', reader: null }, root)).toBeUndefined();
+      expect(existsSync(generations) ? readdirSync(generations, { recursive: true }).length : 0).toBe(before);
+      expect(() => turnInputs({ hasProjectFiles: () => true } as unknown as typeof store, 'g', { reader: null }, root)).toThrow(
+        "its member's reader could not be made",
+      );
       // A project's chat: its goal's files, and its earlier messages left out when their file cannot be written (its
       // name taken here); the project's files cannot be left out, and a turn that cannot have them does not start.
       let failCopy = false;
       const project = {
         hasProjectFiles: () => true,
+        hasMemberReader: () => true,
         nextProjectInputGeneration: () => 1,
         memberReaderSlot: () => 99,
         *storedFileData() {
@@ -1856,9 +1879,12 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(calls[0]!.prompt).toContain(first.path);
     expect(calls[0]!.readDirs).toContain(dirname(first.path));
     expect(first.path.startsWith(projectInputsRoot() + sep)).toBe(true);
-    expect(calls[0]!.protectedPaths).not.toContain(projectInputsRoot());
     // (On Windows no sandbox reads protected paths: none.)
-    if (process.platform !== 'win32') expect(calls[0]!.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep))).toBe(true);
+    if (process.platform === 'win32') expect(calls[0]!.protectedPaths).toBeUndefined();
+    else {
+      expect(calls[0]!.protectedPaths).not.toContain(projectInputsRoot());
+      expect(calls[0]!.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep))).toBe(true);
+    }
     expect(calls[0]!.attachmentsDir).toBeUndefined();
     // Removed when the turn ends.
     expect(existsSync(dirname(first.path))).toBe(false);
@@ -1899,6 +1925,167 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     await o.deleteConversation(conv.id);
     expect(memberReader(store, conv.id, 'a')).toBeUndefined();
     expect(memberReader(store, short.id, 'a')!.files).not.toBe(dirname(dirname(first.path)));
+  });
+
+  /** A chat long enough to be cut down for a fresh session, whose member's next turn begins one. */
+  async function longChat(o: InstanceType<typeof Orchestrator>): Promise<Conversation> {
+    settings.setLimits({ freshHistoryMaxChars: 2_000 });
+    const conv = solo();
+    for (let i = 0; i < 12; i++) {
+      await withLang('en', () => o.send(conv.id, `question ${i}: ${'z'.repeat(300)}`));
+      await finish(conv.id);
+    }
+    conv.agentState.a = { seen: [] };
+    store.saveAgentState(conv.id, 'a', conv.agentState.a);
+    calls.length = 0;
+    return conv;
+  }
+  const readerTold = (paths: readonly string[] | undefined) =>
+    process.platform === 'win32' || Boolean(paths?.some((p) => p.startsWith(projectInputsRoot() + sep)));
+
+  it('lets go of a session an attempt began and failed in before saying anything: the retry begins another, cut down and told its reader as the first was', async () => {
+    const o = orchestratorWith();
+    const conv = await longChat(o);
+    settings.setLimits({ turnRetries: 1 });
+    let failures = 1;
+    // Its CLI tells the session it began, then the connection drops.
+    fake.inTurn = async (_name, run) => {
+      if (failures > 0) run.onEvent({ type: 'session', sessionId: 'begun-and-lost' });
+    };
+    fake.fail = () => (failures-- > 0 ? new AgentRunError('read ECONNRESET') : undefined);
+    await withLang('en', () => o.send(conv.id, 'and now?'));
+    await finish(conv.id);
+    expect(calls).toHaveLength(2);
+    const [first, retry] = calls;
+    expect(first!.sessionId).toBeUndefined();
+    expect(first!.prompt).toContain('<carry_over_snapshot messages=');
+    expect(readerTold(first!.protectedPaths)).toBe(true);
+    // Not resumed with the whole chat and no reader: another session, given what the first attempt was.
+    expect(retry!.sessionId).toBeUndefined();
+    expect(retry!.prompt).toContain('<carry_over_snapshot messages=');
+    expect(retry!.prompt.slice(retry!.prompt.indexOf('<chat>'))).not.toContain('question 0:');
+    expect(retry!.protectedPaths).toEqual(first!.protectedPaths);
+    const state = store.get(conv.id)!.agentState.a!;
+    expect(state.sessionId).toBe('session-Alice');
+    expect(state.seen.some(isEarlierKey)).toBe(true);
+  });
+
+  it('keeps a session a stopped attempt began, told what it was given, once its member said something there; else lets it go: the next turn resumes it, or begins another, with the same reader', async () => {
+    const o = orchestratorWith();
+    for (const said of [false, true]) {
+      const conv = await longChat(o);
+      let entered!: () => void;
+      const inTurn = new Promise<void>((r) => (entered = r));
+      fake.inTurn = async (_name, run) => {
+        run.onEvent({ type: 'session', sessionId: 'begun-then-stopped' });
+        if (said) run.onEvent({ type: 'text', text: 'Looking into it' });
+        entered();
+      };
+      fake.gate = new Promise<void>(() => undefined);
+      const sent = withLang('en', () => o.send(conv.id, 'and now?'));
+      await inTurn;
+      o.stop(conv.id);
+      await sent;
+      await finish(conv.id);
+      fake.inTurn = undefined;
+      fake.gate = Promise.resolve();
+      const stopped = calls[0]!;
+      expect(stopped.prompt).toContain('<carry_over_snapshot messages=');
+      calls.length = 0;
+      await withLang('en', () => o.send(conv.id, 'again?'));
+      await finish(conv.id);
+      const next = calls[0]!;
+      // The same paths either way: its sandbox is told the same reader, so a session resumes.
+      expect(next.protectedPaths).toEqual(stopped.protectedPaths);
+      expect(readerTold(next.protectedPaths)).toBe(true);
+      const chat = next.prompt.slice(next.prompt.indexOf('<chat>'));
+      if (said) {
+        // Resumed, told of its summary still (the earlier messages' file), never given the whole chat again.
+        expect(next.sessionId).toBe('begun-then-stopped');
+        expect(next.prompt).not.toContain('<carry_over_snapshot messages=');
+        expect(next.prompt).toContain('earlier-messages.txt');
+        expect(chat).not.toContain('question 0:');
+        expect(chat).toContain('again?');
+      } else {
+        // Nothing of it in that session: another begins, cut down as the stopped one was.
+        expect(next.sessionId).toBeUndefined();
+        expect(next.prompt).toContain('<carry_over_snapshot messages=');
+        expect(chat).not.toContain('question 0:');
+      }
+    }
+  });
+
+  it('keeps a session it resumed as it was when the attempt fails before saying anything, also under another id its CLI told for it', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    const before = store.get(conv.id)!.agentState.a!;
+    expect(before.sessionId).toBe('session-Alice');
+    // Resumed, its CLI tells another id for the session (as one that forks it on resume would), then the turn fails.
+    fake.inTurn = async (_name, run) => run.onEvent({ type: 'session', sessionId: 'session-Alice-forked' });
+    fake.fail = () => new AgentRunError('read ECONNRESET');
+    await withLang('en', () => o.send(conv.id, 'second'));
+    await finish(conv.id);
+    const after = store.get(conv.id)!.agentState.a!;
+    expect(calls.at(-1)!.sessionId).toBe('session-Alice');
+    expect(after.sessionId).toBe('session-Alice-forked');
+    // Its messages offered again at the next turn: what it held before, kept.
+    expect(after.seen).toEqual(before.seen);
+  });
+
+  it("gives a member whose reader cannot be made no folder of a turn's own: the summary goes alone, and its sandbox is told no reader's", async () => {
+    const o = orchestratorWith();
+    const conv = await longChat(o);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const slot = vi.spyOn(store, 'memberReaderSlot').mockImplementation(() => {
+      throw new Error('the database is busy');
+    });
+    try {
+      await withLang('en', () => o.send(conv.id, 'and now?'));
+      await finish(conv.id);
+    } finally {
+      slot.mockRestore();
+      warn.mockRestore();
+    }
+    const turn = calls[0]!;
+    expect(turn.prompt).toContain('<carry_over_snapshot messages=');
+    expect(turn.prompt).not.toContain('earlier-messages.txt');
+    expect(turn.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep)) ?? false).toBe(false);
+  });
+
+  it('begins another session, cut down and told its reader, after Harness Relay stopped cleanly in the attempt that began one and said nothing', async () => {
+    const o = orchestratorWith();
+    const conv = await longChat(o);
+    let entered!: () => void;
+    const inTurn = new Promise<void>((r) => (entered = r));
+    fake.inTurn = async (_name, run) => {
+      run.onEvent({ type: 'session', sessionId: 'begun-before-the-stop' });
+      entered();
+    };
+    let release!: () => void;
+    fake.gate = new Promise<void>((r) => (release = r));
+    void withLang('en', () => o.send(conv.id, 'and now?'));
+    await inTurn;
+    fake.inTurn = undefined;
+    o.stopAll();
+    release();
+    await o.settled(10_000);
+    o.stoppedCleanly();
+    fake.gate = Promise.resolve();
+    const stopped = calls[0]!;
+    // The session it began is let go, in what the next start reads.
+    const s2 = new Store(db);
+    expect(s2.get(conv.id)!.agentState.a?.sessionId).toBeUndefined();
+    expect(s2.durable.listRuns(conv.id)[0]).toMatchObject({ status: 'running', clean: true });
+    calls.length = 0;
+    const o2 = orchestratorWith({}, undefined, s2);
+    await o2.resumeInterrupted();
+    await vi.waitFor(() => expect(o2.isRunning(conv.id)).toBe(false), { timeout: 20_000, interval: 50 });
+    const carried = calls[0]!;
+    expect(carried.sessionId).toBeUndefined();
+    expect(carried.prompt).toContain('<carry_over_snapshot messages=');
+    expect(carried.protectedPaths).toEqual(stopped.protectedPaths);
   });
 });
 

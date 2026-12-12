@@ -614,6 +614,36 @@ def Laws.other_slot_never_reads_goal_copy(reader):
 def Laws.member_reader_keeps_its_slot(slot, counter):
   {==}
 
+def Laws.member_reader_told_stays_told(had, s, p, s2, p2):
+  match had s p:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.member_reader_told_for_a_summary(had, p):
+  match had:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.member_reader_told_in_a_project(had, s):
+  match had s:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.member_reader_untold_with_nothing_of_its_own():
+  {==}
+
 def Laws.member_reader_never_takes_a_slot_given_before(given, since, slot):
   match given:
     case 0n:
@@ -2859,6 +2889,34 @@ def Laws.durable_stop_marks_a_claim_it_finds(made, k, d):
       Laws.durable_claim_held_within_its_life(k, d)
     case 1n+m:
       Laws.durable_stop_marks_a_claim_it_finds(m, k, d)
+
+def Laws.durable_clean_stop_never_for_a_claim_naming_no_run(made, live, at):
+  {==}
+
+def Laws.durable_clean_stop_never_reaches_a_claim_let_go(n, made, live, d):
+  match n:
+    case False{}:
+      {==}
+    case True{}:
+      Laws.durable_stop_never_reaches_a_claim_let_go(made, live, d)
+
+def Laws.durable_clean_stop_marks_a_hold_it_finds(made, k, d):
+  Laws.durable_stop_marks_a_claim_it_finds(made, k, d)
+
+def Laws.durable_failed_attempt_keeps_what_its_session_was_told(began, said, c, h):
+  match began said:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.durable_failed_attempt_keeps_a_session_from_before(said):
+  {==}
+
+def Laws.durable_failed_attempt_lets_go_a_silent_session_it_began():
+  {==}
 
 def Laws.durable_continue_as_new_never_for_a_resumed_session(en, ex):
   {==}

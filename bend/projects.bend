@@ -471,6 +471,17 @@ def member_reader_slot(kept: Bool, slot: Nat, counter: Nat) -> Nat:
     case False{}:
       1n+counter
 
+# Whether a member's turn is told of its reader (`readsOwnInputs()`): once it was (`had`, `Store.hasMemberReader()`),
+# at every later turn; else when its session has a summary, or its chat is in a project (whose goal's files come and
+# go). Told, it is given its reader (`memberReader()`), whose number is kept: `had` holds from then on, so what its
+# sandbox is told changes only as a session begins with a summary or its chat joins a project.
+def told_of_reader(had: Bool, summary: Bool, project: Bool) -> Bool:
+  match had:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.or(summary, project)
+
 # What a project's tasks depend on (`task_dependencies`, `TaskThread.dependsOn`, src/shared/taskDepends.ts).
 type DependsWriter is Data:
   DependsByUser{}
