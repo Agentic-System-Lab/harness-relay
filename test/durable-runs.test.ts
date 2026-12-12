@@ -9,11 +9,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { compactFreshHistory, earlierKey, earlierMessages } from '../src/server/continueAsNew';
-import { turnInputs } from '../src/server/projectInputs';
+import { forgetTurnInputs, turnInputs } from '../src/server/projectInputs';
 import { projectInputsRoot } from '../src/server/protect';
 import { DurableRunStore } from '../src/server/durableRuns';
 import { TurnHeartbeat } from '../src/server/heartbeat';
@@ -457,8 +457,8 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
   }
 
   it('sets up every chat it carries on at once, each held until its run starts: a message sent meanwhile waits for it, and Stop then stops its run as it starts', async () => {
-    const { convs, s2 } = await cutOff(2);
-    const [held, stopped] = convs.map((c) => s2.get(c.id)!);
+    const { convs, s2 } = await cutOff(3);
+    const [held, stopped, broken] = convs.map((c) => s2.get(c.id)!);
     const runOf = (c: Conversation) => s2.durable.listRuns(c.id)[0]!.id;
     const [heldRun, stoppedRun] = [held!, stopped!].map(runOf);
     const o2 = orchestratorWith({}, undefined, s2);
@@ -469,10 +469,22 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     let both!: () => void;
     const bothIn = new Promise<void>((r) => (both = r));
     const prepare = o2.prepareWorkspace.bind(o2);
+    let brokenOnce = true;
     vi.spyOn(o2, 'prepareWorkspace').mockImplementation(async (c) => {
-      if (++setting === 2) both();
+      if (++setting === 3) both();
       await gate;
+      if (c.id === broken!.id && brokenOnce) {
+        brokenOnce = false;
+        throw new Error('the folder is gone');
+      }
       return prepare(c);
+    });
+    // The stopped one's run is over before its hold lets go of the chat (however soon a run stopped ends).
+    const own = o2 as unknown as { start: (...args: unknown[]) => Promise<void>; runs: Map<string, unknown> };
+    const realStart = own.start.bind(o2);
+    vi.spyOn(own, 'start').mockImplementation(async (...args) => {
+      await realStart(...args);
+      if ((args[0] as Conversation).id === stopped!.id) await vi.waitFor(() => expect(own.runs.has(stopped!.id)).toBe(false));
     });
     const carrying = o2.resumeInterrupted();
     await bothIn;
@@ -481,11 +493,21 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     await withLang('en', () => o2.send(held!.id, 'and also this'));
     expect(s2.get(held!.id)!.queue).toHaveLength(1);
     // Stopped before there was a run to stop: its run stops as it starts, and ends as any run stopped does.
+    await withLang('en', () => o2.send(stopped!.id, 'hold on'));
     o2.stop(stopped!.id);
     const replies = agentMessages(stopped!).length;
+    // Stopped too, with a message waiting, and its setup then fails: no run to stop, and what waits keeps waiting.
+    await withLang('en', () => o2.send(broken!.id, 'wait for me'));
+    o2.stop(broken!.id);
+    const brokenReplies = agentMessages(broken!).length;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     open();
     await carrying;
-    for (const c of [held!, stopped!]) await finish(c.id);
+    for (const c of [held!, stopped!, broken!]) await finish(c.id);
+    warn.mockRestore();
+    expect(s2.get(broken!.id)!.queue).toHaveLength(1);
+    expect(agentMessages(s2.get(broken!.id)!)).toHaveLength(brokenReplies);
+    expect(o2.isRunning(broken!.id)).toBe(false);
     expect(s2.durable.getRun(heldRun!)).toMatchObject({ status: 'completed', resumes: 1 });
     expect(s2.get(held!.id)!.queue ?? []).toHaveLength(0);
     expect(textOf(s2.get(held!.id)!.messages.findLast((m) => m.author.kind === 'user')!)).toBe('and also this');
@@ -493,6 +515,8 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     expect(agentMessages(s2.get(stopped!.id)!)).toHaveLength(replies);
     expect(notes(s2.get(stopped!.id)!).at(-1)).toBe('Stopped.');
     expect(o2.isRunning(stopped!.id)).toBe(false);
+    // What was sent there waits, as after any Stop.
+    expect(s2.get(stopped!.id)!.queue).toHaveLength(1);
   });
 
   it('lets every other chat it holds carry on when one carry-on throws, and answers there then what was sent meanwhile', async () => {
@@ -514,11 +538,14 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
       if (e.type === 'status') statuses.push(e.running);
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const wake = vi.spyOn(o2, 'wakeThread');
     const carrying = o2.resumeInterrupted();
     await vi.waitFor(() => expect(s2.durable.listRuns(other!.id)[0]).toMatchObject({ status: 'completed', resumes: 1 }));
-    // Let go at once, with nothing to answer: no longer busy, and the chat is told so.
+    // Let go at once, with nothing to answer: no longer busy, and the chat is told so; a project's chat would take up
+    // the messages sent to it meanwhile, as at a run's end.
     expect(o2.isRunning(quiet!.id)).toBe(false);
     expect(statuses.at(-1)).toBe(false);
+    expect(wake).toHaveBeenCalledWith(quiet!.id);
     // Sent while the other still waits for its carry-on: queued, then answered once that one let go of it.
     await withLang('en', () => o2.send(failing!.id, 'are you there?'));
     expect(s2.get(failing!.id)!.queue).toHaveLength(1);
@@ -1523,6 +1550,17 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     conv.messages[0]!.parts = [{ type: 'text', text: 'one, edited' }];
     expect(earlierMessages(conv, [earlierKey('m2')])?.map(textOf)).toEqual(['one, edited', 'two']);
     expect(earlierMessages(conv, ['m1', 'm2'])).toBeUndefined();
+    // Only what the chat would send a member: never a reply still being written, nor Harness Relay's own notes.
+    conv.messages.splice(
+      1,
+      0,
+      { ...msg(9, 'half a reply', { kind: 'agent', agentId: 'a' }), status: 'streaming' },
+      {
+        ...msg(10, 'a note'),
+        author: { kind: 'system' },
+      },
+    );
+    expect(earlierMessages(conv, [earlierKey('m2')])?.map(textOf)).toEqual(['one, edited', 'two']);
     conv.messages = conv.messages.filter((m) => m.id !== 'm2');
     expect(earlierMessages(conv, [earlierKey('m2')])).toBeUndefined();
   });
@@ -1548,6 +1586,26 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       two.remove();
       // Nothing to give: no folder.
       expect(turnInputs(store, null, {}, root)).toBeUndefined();
+      // Kept for a member across its turns: the same folder, and so the same denials, emptied after each.
+      const kept = turnInputs(store, null, { earlier: 'turn one', keep: 'chat-1:a' }, root)!;
+      kept.remove();
+      expect(readdirSync(kept.cwd)).toEqual(['.git']);
+      const again = turnInputs(store, null, { earlier: 'turn two', keep: 'chat-1:a' }, root)!;
+      expect(again.cwd).toBe(kept.cwd);
+      expect(again.denied).toEqual(kept.denied);
+      expect(readFileSync(again.earlierPath!, 'utf8')).toBe('turn two');
+      const theirs = turnInputs(store, null, { earlier: 'theirs', keep: 'chat-2:a' }, root)!;
+      expect(under(theirs.earlierPath!, again.denied)).toBe(true);
+      // Gone with its conversation, another's kept.
+      forgetTurnInputs(store, 'chat-1');
+      expect(existsSync(kept.cwd)).toBe(false);
+      expect(existsSync(theirs.cwd)).toBe(true);
+      // Only the earlier messages, and no folder can be made for them: left out, the turn goes on.
+      const blocked = join(root, 'a-file');
+      writeFileSync(blocked, '');
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      expect(turnInputs(store, null, { earlier: 'x' }, blocked)).toBeUndefined();
+      warn.mockRestore();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1588,15 +1646,18 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(calls[0]!.readDirs).toContain(dirname(first.path));
     expect(first.path.startsWith(projectInputsRoot() + sep)).toBe(true);
     expect(calls[0]!.protectedPaths).not.toContain(projectInputsRoot());
-    expect(calls[0]!.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep))).toBe(true);
+    // (On Windows no sandbox reads protected paths: none.)
+    if (process.platform !== 'win32') expect(calls[0]!.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep))).toBe(true);
     expect(calls[0]!.attachmentsDir).toBeUndefined();
-    // Removed with the turn.
+    // Emptied when the turn ends.
     expect(existsSync(first.path)).toBe(false);
+    const sandbox = { readDirs: calls[0]!.readDirs, protectedPaths: calls[0]!.protectedPaths };
     const logged = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'history_compacted');
     expect(logged).toHaveLength(1);
     expect(logged[0]!.detail).toMatchObject({ agent: 'Alice' });
-    // Its next turn, in its session, gets only what is new, and those messages again in a file of its own, as the
-    // chat has them now.
+    // Its next turn, in its session, gets only what is new, and those messages again, as the chat has them now, in the
+    // same folder: what its sandbox is told is the same at each turn, so a CLI that keeps a session only under the
+    // sandbox it began in (Grok, Muse) resumes it.
     const opening = conv.messages.find((m) => m.author.kind === 'user')!;
     opening.parts = [{ type: 'text', text: 'question 0, edited' }];
     calls.length = 0;
@@ -1605,7 +1666,8 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(calls[0]!.prompt).not.toContain('question 0');
     expect(calls[0]!.prompt).not.toContain('<carry_over_snapshot messages=');
     const second = given[1]!;
-    expect(second.path).not.toBe(first.path);
+    expect(second.path).toBe(first.path);
+    expect({ readDirs: calls[0]!.readDirs, protectedPaths: calls[0]!.protectedPaths }).toEqual(sandbox);
     expect(calls[0]!.prompt).toContain(second.path);
     expect(second.text).toContain('question 0, edited');
     expect(existsSync(second.path)).toBe(false);
@@ -1614,6 +1676,9 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     await withLang('en', () => o.send(short.id, 'hello'));
     await finish(short.id);
     expect(given).toHaveLength(2);
+    // The folder goes with the chat.
+    await o.deleteConversation(conv.id);
+    expect(existsSync(dirname(first.path))).toBe(false);
   });
 });
 

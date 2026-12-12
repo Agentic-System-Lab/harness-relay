@@ -138,7 +138,7 @@ import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
-import { turnInputs } from './projectInputs';
+import { forgetTurnInputs, turnInputs } from './projectInputs';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { editPlannedThread, needsPlanOpening, planEditable, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
@@ -6604,8 +6604,12 @@ export class Orchestrator {
         done: Promise.resolve(),
       };
       this.runs.set(convId, run);
-      // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
-      if (this.stopBeforeStart.delete(convId)) run.abort.abort();
+      // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it. (The hold of a
+      // carry-on keeps the mark until it lets go: so it knows, however soon the run ended.)
+      if (this.stopBeforeStart.has(convId)) {
+        run.abort.abort();
+        if (!this.carryingOn.has(convId)) this.stopBeforeStart.delete(convId);
+      }
       // The run takes the signal that started it: its end settles it (`endRunRecord()`).
       if (signalId) this.store.durable.deliverSignal(signalId, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
@@ -9305,6 +9309,7 @@ export class Orchestrator {
     }
     rmSync(join(DATA_DIR, 'worktrees', conv.id), { recursive: true, force: true });
     removeAttachments(conv.id);
+    forgetTurnInputs(this.store, conv.id);
     const cwdRoots = await Promise.all(cwdsOf(conv.settings).map((cwd) => repoRoot(cwd).catch(() => null)));
     const roots = new Set([
       ...worktrees.map((w) => w.root),
@@ -9766,8 +9771,9 @@ export class Orchestrator {
    * in fresh ones, with the whole history, after a crash (one may be), then those still to speak; the step a run's end
    * was about to take is taken; anything else is over. Each is decided before anything is awaited, so that what goes
    * back to its schedule is there before the scheduler's first look (`index.ts` starts it right after calling this);
-   * the runs that carry on then start one after another, each conversation held for its run from the start (`reserve()`)
-   * so that nothing the scheduler finds due (a timer, an automation's time) takes it first.
+   * the runs that carry on are then set up all at once, none waiting for another, each conversation held for its run
+   * from the start (`holdForCarryOn()`) so that nothing the scheduler finds due (a timer, an automation's time) takes it
+   * first.
    */
   async resumeInterrupted(): Promise<void> {
     const carry: (() => Promise<void>)[] = [];
@@ -9907,11 +9913,17 @@ export class Orchestrator {
     return () => {
       release();
       this.carryingOn.delete(convId);
-      const stopped = !this.runs.has(convId) && this.stopBeforeStart.delete(convId);
+      const stopped = this.stopBeforeStart.delete(convId);
       // Unless a start holds it now (its own reservation): that one lets go of it.
       if (!this.reserved.has(convId)) this.starting.delete(convId);
       const conv = this.store.get(convId);
-      const next = conv && !this.isRunning(convId) && !stopped && !this.closing && !this.deleting.has(convId) && this.startQueued(conv);
+      const next =
+        conv &&
+        !this.isRunning(convId) &&
+        !stopped &&
+        !this.closing &&
+        !this.deleting.has(convId) &&
+        (this.startQueued(conv) || this.wakeThread(convId));
       if (!next) this.emitStatus(convId);
     };
   }
@@ -11206,9 +11218,13 @@ export class Orchestrator {
         fresh: !state.sessionId,
       });
       try {
-        // The project's files, and the messages its session's summary stands for: in a folder of this turn's own.
+        // The project's files, and the messages its session's summary stands for: in a folder of this member's own in the
+        // conversation, the same at each of its turns (what its sandbox is told stays the same: its session resumes).
         if (repair === undefined)
-          inputs = turnInputs(this.store, this.store.groupOf(conv.id), earlierText === undefined ? {} : { earlier: earlierText });
+          inputs = turnInputs(this.store, this.store.groupOf(conv.id), {
+            keep: `${conv.id}:${agent.id}`,
+            ...(earlierText === undefined ? {} : { earlier: earlierText }),
+          });
         const heartbeat = activeHeartbeat;
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(

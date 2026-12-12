@@ -808,6 +808,23 @@ describe('team checks: commands', () => {
     expect(conv.queue ?? []).toEqual([]);
   });
 
+  it('a Stop while Try it runs stops it alone: the next run is not stopped', async () => {
+    const conv = commanded('true');
+    let open!: () => void;
+    let started!: () => void;
+    const entered = new Promise<void>((r) => (started = r));
+    orchestrator.checkCommandDeps = gated(new Promise((r) => (open = r)), started);
+    const trying = orchestrator.tryCheckCommand(conv.id, { id: 'x', run: 'npm test' });
+    await entered;
+    orchestrator.stop(conv.id);
+    open();
+    await trying.catch(() => undefined);
+    // No run was being set up: nothing is kept for the next one.
+    await orchestrator.send(conv.id, 'go on');
+    await finish(conv.id);
+    expect(conv.messages.filter((m) => m.author.kind === 'agent').at(-1)).toMatchObject({ status: 'done' });
+  });
+
   it('refuses Try it with read-only permission, as the drawer shows it or as saved', async () => {
     const conv = commanded('true', { permission: 'read-only' });
     await expect(orchestrator.tryCheckCommand(conv.id, { id: 'x', run: 'true' })).rejects.toMatchObject({ status: 409 });
