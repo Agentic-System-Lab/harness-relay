@@ -509,7 +509,8 @@ export class DurableRunStore {
         TimerRow | undefined;
       if (!row) return;
       this.db.prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE id = ?`).run(ts, row.id);
-      if (row.conversation_id) this.log(row.conversation_id, row.run_id ?? undefined, 'timer_cancelled', { timerId: row.id, kind: row.kind }, ts);
+      if (row.conversation_id)
+        this.log(row.conversation_id, row.run_id ?? undefined, 'timer_cancelled', { timerId: row.id, kind: row.kind }, ts);
       done = true;
     });
     return done;
@@ -692,7 +693,9 @@ export class DurableRunStore {
       const dead = disposition === 'dead_letter';
       const status: DurableSignalStatus = dead ? 'dead_letter' : 'pending';
       this.db
-        .prepare(`UPDATE durable_signals SET status = ?, attempts = ?, payload = CASE WHEN ? THEN '{}' ELSE payload END, updated_at = ? WHERE id = ?`)
+        .prepare(
+          `UPDATE durable_signals SET status = ?, attempts = ?, payload = CASE WHEN ? THEN '{}' ELSE payload END, updated_at = ? WHERE id = ?`,
+        )
         .run(status, attempts, dead ? 1 : 0, ts, signalId);
       this.log(cur.conversationId, runId, 'signal_failed', { signalId, kind: cur.kind, attempts, disposition }, ts);
       if (disposition === 'retry') {

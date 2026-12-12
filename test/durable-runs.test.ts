@@ -434,7 +434,10 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
 describe("a member's turn that ran out of models on its plan's usage limit", () => {
   const usageLimited = (resetsAt: number, clock: () => number, s: InstanceType<typeof Store> = store) =>
     orchestratorWith({ models: async () => CATALOG, accounts: async () => [''], usageResetAt: async () => resetsAt }, clock, s);
-  const outOfUsage = (who = 'Alice') => (name: string) => (name === who ? new AgentRunError("You've hit your usage limit") : undefined);
+  const outOfUsage =
+    (who = 'Alice') =>
+    (name: string) =>
+      name === who ? new AgentRunError("You've hit your usage limit") : undefined;
   const duo = (): Conversation => {
     const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
     conv.agents = [agents[0]!, agents[1]!];
@@ -459,7 +462,11 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(bob).toMatchObject({ status: 'done' });
     expect(store.durable.listRuns(conv.id)).toEqual([expect.objectContaining({ status: 'completed', origin: 'user' })]);
     const [timer] = store.durable.pendingTimers(conv.id);
-    expect(timer).toMatchObject({ kind: 'usage_reset', wakeAt: wake(resetsAt), payload: { agentId: 'a', messageId: alice!.id, lang: 'en' } });
+    expect(timer).toMatchObject({
+      kind: 'usage_reset',
+      wakeAt: wake(resetsAt),
+      payload: { agentId: 'a', messageId: alice!.id, lang: 'en' },
+    });
     expect(timer!.runId).toBeUndefined();
 
     // A restart meanwhile keeps it, and the reply still says when.
@@ -567,7 +574,7 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     await s.durableTimersTick(now);
     expect(calls).toEqual([]);
     expect(notes(conv).at(-1)).toBe(
-      'The plan\'s usage limit has reset, but the chat stayed busy, so @Alice did not take its turn again by itself. Ask it directly if you still need its answer.',
+      "The plan's usage limit has reset, but the chat stayed busy, so @Alice did not take its turn again by itself. Ask it directly if you still need its answer.",
     );
     expect(agentMessages(conv).at(-1)!.limitRetryAt).toBeUndefined();
     expect(store.durable.pendingTimers(conv.id)).toEqual([]);

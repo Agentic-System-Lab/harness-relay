@@ -9686,13 +9686,7 @@ export class Orchestrator {
     if (!resumeReadable(r)) return undefined;
     const byId = (id: string) => this.agentById(conv, id);
     const answered = (id: string) =>
-      conv.messages.some(
-        (m) =>
-          m.author.kind === 'agent' &&
-          m.author.agentId === id &&
-          m.createdAt >= r.at &&
-          m.status !== 'aborted',
-      );
+      conv.messages.some((m) => m.author.kind === 'agent' && m.author.agentId === id && m.createdAt >= r.at && m.status !== 'aborted');
     const cutOff = r.active.filter((id) => !answered(id) && byId(id));
     const first = [...cutOff.map((agentId) => ({ agentId, handedBy: r.handedBy?.[agentId] })), ...r.rest].flatMap((f) => {
       const agent = byId(f.agentId);
@@ -9932,7 +9926,11 @@ export class Orchestrator {
     });
     durable.appendEvent(conv.id, undefined, 'turn_made_up', { agent: agent?.name ?? agentId ?? '', step, tries });
     if (step === 'later') {
-      durable.scheduleTimer({ ...timerOf(timer), wakeAt: this.clock() + DURABLE_LIMITS.queueRetryMs, payload: { ...timer.payload, tries: tries + 1 } });
+      durable.scheduleTimer({
+        ...timerOf(timer),
+        wakeAt: this.clock() + DURABLE_LIMITS.queueRetryMs,
+        payload: { ...timer.payload, tries: tries + 1 },
+      });
       return;
     }
     if (msg) this.clearLimitRetry(conv, msg);
@@ -11022,63 +11020,67 @@ export class Orchestrator {
         if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id));
         const heartbeat = activeHeartbeat;
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
-        const result = await withOutputActivity(() => heartbeat.alive(), () => runners[agent.provider].run({
-          bin: this.settings.bin(agent.provider),
-          env: this.settings.env(agent.provider, account),
-          backends: this.settings.backendsFor(agent.provider),
-          nativeOff,
-          nativeItems,
-          nativeOn,
-          sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-          prompt: prompt + (inputs?.prompt ?? '') + (meetingDelta?.block ?? ''),
-          systemPrompt: buildBriefing(
-            conv,
-            agent,
-            workspace,
-            {
-              ...tools,
-              grantedGroups: relay ? tools.relayGroups : undefined,
-              ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
-              ...(hasMeeting ? { meeting: true } : {}),
-              longTerm: this.memory.forBriefing(conv),
-              generativeUi: this.settings.generativeUiOn(),
-            },
-            nativeOff,
-            nativeItems,
-            Boolean(run.refuseApprovals),
-            this.trackingSource(run)?.schedule,
-            this.settings.limits().checkAutoFixes,
-          ),
-          sessionId: state.sessionId,
-          cwd,
-          ...(addDirs.length ? { addDirs } : {}),
-          ...guarded,
-          ...(hooks ? { hooks } : {}),
-          permission: conv.settings.permission,
-          timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-          stateKey: stateKeys.member(conv.id, agent.id),
-          freshState,
-          model,
-          effort: effortChoice?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined,
-          ...(limits ? { limits } : {}),
-          signal: attemptSignal,
-          onEvent,
-          requestApproval: cliApproval(Boolean(relay)),
-          images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
-          // The user's files, and the earlier messages a fresh session's summary names (`writeEarlierMessages()`).
-          attachmentsDir: files.length || historyFile ? attachmentsDir(conv.id) : undefined,
-          mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
-          readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
-          ...(denied.length || inputs
-            ? {
-                protectedPaths: [
-                  ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)({ projectInputDenials: inputs?.denied }),
-                  ...denied,
-                ],
-              }
-            : {}),
-          ...(onSteer ? { onSteer } : {}),
-        }));
+        const result = await withOutputActivity(
+          () => heartbeat.alive(),
+          () =>
+            runners[agent.provider].run({
+              bin: this.settings.bin(agent.provider),
+              env: this.settings.env(agent.provider, account),
+              backends: this.settings.backendsFor(agent.provider),
+              nativeOff,
+              nativeItems,
+              nativeOn,
+              sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
+              prompt: prompt + (inputs?.prompt ?? '') + (meetingDelta?.block ?? ''),
+              systemPrompt: buildBriefing(
+                conv,
+                agent,
+                workspace,
+                {
+                  ...tools,
+                  grantedGroups: relay ? tools.relayGroups : undefined,
+                  ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
+                  ...(hasMeeting ? { meeting: true } : {}),
+                  longTerm: this.memory.forBriefing(conv),
+                  generativeUi: this.settings.generativeUiOn(),
+                },
+                nativeOff,
+                nativeItems,
+                Boolean(run.refuseApprovals),
+                this.trackingSource(run)?.schedule,
+                this.settings.limits().checkAutoFixes,
+              ),
+              sessionId: state.sessionId,
+              cwd,
+              ...(addDirs.length ? { addDirs } : {}),
+              ...guarded,
+              ...(hooks ? { hooks } : {}),
+              permission: conv.settings.permission,
+              timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+              stateKey: stateKeys.member(conv.id, agent.id),
+              freshState,
+              model,
+              effort: effortChoice?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined,
+              ...(limits ? { limits } : {}),
+              signal: attemptSignal,
+              onEvent,
+              requestApproval: cliApproval(Boolean(relay)),
+              images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
+              // The user's files, and the earlier messages a fresh session's summary names (`writeEarlierMessages()`).
+              attachmentsDir: files.length || historyFile ? attachmentsDir(conv.id) : undefined,
+              mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
+              readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
+              ...(denied.length || inputs
+                ? {
+                    protectedPaths: [
+                      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)({ projectInputDenials: inputs?.denied }),
+                      ...denied,
+                    ],
+                  }
+                : {}),
+              ...(onSteer ? { onSteer } : {}),
+            }),
+        );
         spent = addUsage(spent, result);
         if (meetingDelta) {
           (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
