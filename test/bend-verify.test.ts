@@ -931,9 +931,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         (b: string) => `- ${b}`,
         (b: string) => `> ${b}`,
         (b: string) => `${b} (sent)`,
-        (b: string) => b.replace('>', '>Code:\n```\nx\n```\n'),
+        (b: string) => b.replace(/^<task-message\b[^>]*>/, (open) => `${open}Code:\n\`\`\`\nx\n\`\`\`\n`),
         (b: string) => b.replace(/<\/task-message>$/, ''),
-        (b: string) => b.replace('>', '>See <task-share>.\n'),
+        (b: string) => b.replace(/^<task-message\b[^>]*>/, (open) => `${open}See <task-share>.\n`),
       ];
       let n = 0;
       for (const finished of bools) {
