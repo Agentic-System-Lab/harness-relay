@@ -13,6 +13,12 @@ const EFFORT: Record<string, string> = {
 };
 
 /** A length of time in minutes, as whole days, else hours, else minutes. */
+/** Titles in quotes, the last joined with "and": “A”, “B” and “C”. */
+const quoted = (titles: string[]) => {
+  const q = titles.map((x) => `“${x}”`);
+  return q.length > 1 ? `${q.slice(0, -1).join(', ')} and ${q.at(-1)}` : (q[0] ?? '');
+};
+
 const duration = (m: number) =>
   m % 1440 === 0
     ? `${m / 1440} ${m === 1440 ? 'day' : 'days'}`
@@ -165,6 +171,7 @@ export const en: Messages = {
       error: 'Error',
       unread: 'New reply',
     },
+    reviewStatus: 'Waiting for your review',
     confirmDelete: (title) => `Delete the conversation "${title}"?`,
     confirmDeleteBranched: (title, n) =>
       `Delete the conversation "${title}"? ${n === 1 ? 'The conversation branched from it is' : `The ${n} conversations branched from it are`} kept.`,
@@ -761,8 +768,6 @@ export const en: Messages = {
       'Members can add and move cards on the board and send messages to the other chats. One sent to a chat by name starts it when it isn’t at work (three times in a row at most without you); one sent to all chats waits for each one’s next turn.',
       'You see every message and card, and can change them yourself.',
     ],
-    makeRisk:
-      'Members may copy what their own chat holds (what you pasted, files or mail they read) into project messages or cards, which the members of every other chat in the project read. Keep out any chat holding what the others should not know (personal data, another client’s information, a password pasted into the chat).',
     goalLabel: 'Goal of the project',
     goalTooLong: (max) => `Shorten the project goal to ${max} characters, including the requested apps.`,
     goalHelp:
@@ -806,6 +811,39 @@ export const en: Messages = {
       skills:
         'With skills picked, the project starts with one task that sends the goal with them (one skill straight to its member, several to the team the lead member designs). The goal is kept without the skills’ names; start more tasks with New task on the project page.',
     },
+    review: {
+      legend: 'Task review',
+      manual: {
+        label: 'Notify me to review each task when it’s done; go on once I approve',
+        hint: 'You’re notified when a task is done. Only after you look at the result and press “Approve and continue” do its messages to other tasks go out and the tasks that depend on it start; to change something, say so in that task.',
+      },
+      auto: {
+        label: 'Go on automatically when each task is done',
+        hint: 'No review: its messages go out at once, and the tasks that depend on it start once it’s done. You can step into any task at any time.',
+      },
+    },
+    settings: {
+      open: 'Adjust project',
+      title: (name) => `Adjust “${name}”`,
+      nameHelp: 'Renaming interrupts no task: each task’s members see the new name from their next turn.',
+      goalHelp:
+        'Saving a new goal asks the lead member to review the current division of work once and suggest changes for you to decide on; tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
+      goalHelpNoTasks: 'No tasks yet: the lead member plans them for the new goal.',
+      permissionHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
+      startHelp:
+        'Change how it starts and save, and the lead member plans tasks for the current goal; when the project already has tasks, it suggests changes for you to decide on instead.',
+      reviewToAuto: 'Switching to going on automatically approves every task waiting for your review, and the project goes on at once.',
+      reviewToManual: 'Switching to reviewing applies from the next task that’s done; tasks already done aren’t affected.',
+      saveFailed: (reason) => `Couldn’t save: ${reason}`,
+    },
+    approve: 'Approve and continue',
+    approved: 'Approved',
+    heldMessage: 'Goes out once you approve',
+    held: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'are' : 'is'} done`,
+    heldReview: (titles) => `Starts once you approve ${quoted(titles)}`,
+    startNow: 'Start now',
+    heldShort: 'Not started',
+    heldShortTitle: 'Starts once the tasks it depends on are done',
     plan: {
       title: 'The lead member’s plan',
       planning: 'The lead member is planning which tasks this project needs…',
@@ -891,9 +929,6 @@ export const en: Messages = {
     moveAcross: 'Move to the other project',
     goal: 'Goal',
     noGoal: 'No goal yet. Describe the outcome, deliverables, or schedule so members can plan and split the work.',
-    projectActions: 'Project actions',
-    goalChangeReview: 'Saving a new goal asks the lead member to review the division of work.',
-    editGoal: 'Edit project goal',
     progress: (done, total) => `${done} of ${total} done`,
     sectionNav: 'Project sections',
     overview: 'Overview',
@@ -965,11 +1000,13 @@ export const en: Messages = {
       blocked: 'Open blocked task',
       handback: 'Pick it up',
     },
+    reviewTask: 'Review it',
     handBackReason: {
       'task-wakes': 'Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.',
       relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
+      'task-review': 'Done, waiting for your review: if the result looks right, approve it and the project goes on.',
     },
     decideIn: (action: string, task: string) => `${action}: ${task}`,
     wakeTag: (attempt, of) => `Relay, for project messages ${attempt}/${of}`,
@@ -2974,7 +3011,8 @@ export const en: Messages = {
       confirm: () => "The lead member's team is ready for you to confirm",
       answer: (agent) => (agent ? `${agent} asked you something` : 'A member asked you something'),
       blocked: (agent) => (agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you"),
-      handback: () => 'The team reached a limit and handed the chat back to you',
+      handback: (_agent, reason) =>
+        reason === 'task-review' ? 'A task is done and waits for your review' : 'The team reached a limit and handed the chat back to you',
       adjustments: () => 'The lead member suggested task adjustments',
     },
     testTitle: 'Harness Relay',

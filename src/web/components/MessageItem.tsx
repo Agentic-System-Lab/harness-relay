@@ -590,6 +590,7 @@ function TaskPartCard({ part }: { part: TaskPart }) {
             return (
               <li key={i}>
                 {a.toUser ? p.sentToUser : a.to ? p.sentTo(a.to) : p.sentAll}
+                {a.held && <span className="task-tag task-message-held">{k.heldMessage}</span>}
                 <span className="task-part-quote">{a.text}</span>
                 {hidden}
               </li>
@@ -1032,6 +1033,8 @@ interface Props {
   onReviewAgain?: (messageId: string) => void;
   /** Process waiting project messages directly from an active `task-wakes` hand-back note. */
   onReadTaskMessages?: () => Promise<void>;
+  /** Approve the task's finished work from its active `task-review` hand-back note: the project goes on. */
+  onApproveTask?: () => Promise<void>;
   /** This reply's question waits for the user's answer (the team stopped for it). */
   waitingAnswer?: boolean;
   /** The other agents that wait for the user's answer too, as `@name`s (its steps card says an answer there is this reply's alone). */
@@ -1853,7 +1856,7 @@ function UserMessage({
   );
 }
 
-function SystemReadNowButton({ onRead, label }: { onRead: () => Promise<void>; label: string }) {
+function SystemReadNowButton({ onRead, label, primary }: { onRead: () => Promise<void>; label: string; primary?: boolean }) {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const click = async () => {
@@ -1868,7 +1871,12 @@ function SystemReadNowButton({ onRead, label }: { onRead: () => Promise<void>; l
     }
   };
   return (
-    <button type="button" className="ghost small-button msg-system-action" disabled={busy} onClick={() => void click()}>
+    <button
+      type="button"
+      className={`${primary ? 'primary' : 'ghost'} small-button msg-system-action`}
+      disabled={busy}
+      onClick={() => void click()}
+    >
       {label}
     </button>
   );
@@ -1926,6 +1934,7 @@ export const MessageItem = memo(function MessageItem({
   commandsKey,
   onReviewAgain,
   onReadTaskMessages,
+  onApproveTask,
 }: Props) {
   const t = useT();
 
@@ -1976,7 +1985,11 @@ export const MessageItem = memo(function MessageItem({
     const pieces = notePieces(msg.parts.map((p) => (p.type === 'text' ? p.text : '')).join(''));
     const block = pieces.some((p) => p.kind === 'code');
     return (
-      <div className={changed.length || block ? 'msg-system with-card' : onReadTaskMessages ? 'msg-system with-action' : 'msg-system'}>
+      <div
+        className={
+          changed.length || block ? 'msg-system with-card' : onReadTaskMessages || onApproveTask ? 'msg-system with-action' : 'msg-system'
+        }
+      >
         {block ? (
           pieces.map((p, i) =>
             p.kind === 'code' ? (
@@ -1991,6 +2004,7 @@ export const MessageItem = memo(function MessageItem({
           <span>{msg.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')}</span>
         )}
         {onReadTaskMessages && <SystemReadNowButton onRead={onReadTaskMessages} label={t.taskGroup.readNow} />}
+        {onApproveTask && <SystemReadNowButton onRead={onApproveTask} label={t.taskGroup.approve} primary />}
         {changed.map((p, i) => (
           <CommandChangedCard key={`${p.commandId}-${i}`} part={p} convId={convId} />
         ))}

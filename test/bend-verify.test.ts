@@ -61,7 +61,7 @@ import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
 import { checkRandomScans } from './scanTrees';
 import { attemptsOf } from './turnAttempts';
 import { messageTarget, splitTask } from '../src/shared/task';
-import { applyTaskOps, wakesInARow } from '../src/server/taskGroups';
+import { applyTaskOps, holdsTaskMessage, openingGoes, runEndStep, taskDone, wakesInARow } from '../src/server/taskGroups';
 import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
@@ -797,6 +797,85 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(kept(), JSON.stringify({ dependentLeft, prerequisiteLeft, projectKept })).toBe(
           model.depends_survives!(dependentLeft, prerequisiteLeft, projectKept),
         );
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks a project’s task review: what is held, what a run’s end does, and when a waiting task starts', async () => {
+    const model = await load('projects');
+    const modes = [
+      ['manual', 'ReviewManual'],
+      ['auto', 'ReviewAuto'],
+      [undefined, 'ReviewAuto'],
+    ] as const;
+    const steps = { none: 'StepNone', review: 'StepReview', release: 'StepRelease' } as const;
+    for (const [review, tag] of modes) {
+      for (const toUser of [false, true]) expect(holdsTaskMessage(review, toUser)).toBe(model.holds_task_message!({ $: tag }, toUser));
+      for (const settled of [false, true]) {
+        for (const handed of [false, true]) {
+          const step = model.run_end_step!({ $: tag }, settled, handed) as { $: string };
+          expect(steps[runEndStep(review, settled, handed)], JSON.stringify({ review, settled, handed })).toBe(step.$);
+        }
+      }
+    }
+    for (const settled of [false, true]) {
+      for (const handed of [false, true]) expect(taskDone(settled, handed)).toBe(model.task_finished!(settled, handed));
+    }
+    for (const waits of [false, true]) {
+      for (const byUser of [false, true]) expect(openingGoes(waits, byUser)).toBe(model.opening_starts!(waits, byUser));
+    }
+    expect(model.may_approve_task!({ $: 'ActorAgent' })).toBe(false);
+    expect(model.may_approve_task!({ $: 'ActorUser' })).toBe(true);
+
+    // The real store and a member's reply: what it sends is held where the user reviews the tasks, read by none and
+    // waking none, and nothing the reply writes sends it on; only the release (the user's approval) does.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      for (const [review, tag] of modes) {
+        const g = `g-${review ?? 'before'}`;
+        store.createGroup({ id: g, name: g });
+        store.setTaskGroup(g, true, 'Ship', undefined, review ? { review } : {});
+        const ids = [`${g}-a`, `${g}-b`];
+        for (const [i, id] of ids.entries()) {
+          store.create({
+            id,
+            title: i ? 'API' : 'Schema',
+            createdAt: i + 1,
+            updatedAt: 1,
+            agents: [{ id: 'a', name: 'Ann', provider: 'claude', role: '' }],
+            settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+            messages: [],
+            agentState: {},
+            worktrees: {},
+          });
+          store.moveToGroup(id, g);
+        }
+        const reply = splitTask(
+          [
+            '<task-message to="API">Ready</task-message>',
+            '<task-message to="all">FYI</task-message>',
+            '<task-message to="user">Pick a day</task-message>',
+          ].join('\n'),
+        );
+        applyTaskOps(store, store.get(ids[0]!)!, { id: 'a', name: 'Ann', provider: 'claude', role: '' }, reply.ops);
+        const held = model.holds_task_message!({ $: tag }, false) as boolean;
+        expect(store.heldTaskMessages(g, ids[0]!)).toBe(held ? 2 : 0);
+        expect(Boolean(store.pendingTaskWake(ids[1]!))).toBe(model.task_message_readable!(held));
+        expect(store.taskWaiting(g)[ids[1]!] ?? 0).toBe(held ? 0 : 2);
+        expect(store.taskBoard(g)!.pendingForUser.map((m) => m.text)).toEqual(['Pick a day']);
+        // Another reply, whatever it says, sends nothing held on.
+        applyTaskOps(
+          store,
+          store.get(ids[1]!)!,
+          { id: 'a', name: 'Ann', provider: 'claude', role: '' },
+          splitTask('<task-purpose>Approve Schema</task-purpose>').ops,
+        );
+        expect(store.heldTaskMessages(g, ids[0]!)).toBe(held ? 2 : 0);
+        expect(store.releaseTaskMessages(g, ids[0]!)).toBe(held ? 2 : 0);
+        expect(store.taskWaiting(g)[ids[1]!]).toBe(2);
       }
     } finally {
       db.close();

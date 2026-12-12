@@ -1427,6 +1427,16 @@ export function ChatView({
     }
   }, [taskGroupId, id]);
 
+  const onApproveTask = useCallback(async () => {
+    setError('');
+    try {
+      await api.approveTask(id);
+      onChangedRef.current();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [id]);
+
   const { conv, running, active, command, held } = state;
   if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
 
@@ -1467,6 +1477,8 @@ export function ChatView({
     blocked: replyBlocksGoal(lastAgentReply),
     reason: activeHandBack ? handBackOf(activeHandBack) : undefined,
   });
+  // The task's finished work waits for the user's review: approved from its note, the project goes on.
+  const canApproveTask = Boolean(taskGroup && connected && !running && activeHandBack && handBackOf(activeHandBack) === 'task-review');
   // The lead agent is designing the team: what the user sends meanwhile waits for the confirmed team.
   const designing = running && conv.messages.some((m) => m.plan?.status === 'planning' && m.status === 'streaming');
   // The lead agent is reviewing the team's replies: what the user sends meanwhile stops the review and goes now.
@@ -1976,6 +1988,7 @@ export function ChatView({
                     : undefined
                 }
                 onReadTaskMessages={canReadTaskNow && activeHandBack?.id === m.id ? onReadTaskMessages : undefined}
+                onApproveTask={canApproveTask && activeHandBack?.id === m.id ? onApproveTask : undefined}
                 onLeadReview={onLeadReview}
                 latestChecks={m.checks ? m.id === latestChecksId : undefined}
                 onRecheckChecks={onRecheckChecks}

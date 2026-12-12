@@ -31,7 +31,7 @@ import {
   type PendingPins,
 } from '../sidebar';
 import type { ConvStatus } from '../locales/zh-TW';
-import { convStatus, relativeTime } from '../util';
+import { convStatus, relativeTime, statusLabel } from '../util';
 import {
   BoardIcon,
   BranchIcon,
@@ -493,7 +493,7 @@ export function SidebarGroups({
           </span>
           <span className="conv-meta">
             <MemberDots agents={c.agents} className="conv-dots" />
-            {s && <span className={`conv-status ${s}`}>{t.sidebar.status[s]}</span>}
+            {s && <span className={`conv-status ${s}`}>{statusLabel(s, c, t.sidebar)}</span>}
             {c.sorting && <span className="conv-sorting">{t.sidebar.sorting}</span>}
             {c.schedule && (c.schedule.enabled || scheduleTrouble(c.schedule)) && (
               <span

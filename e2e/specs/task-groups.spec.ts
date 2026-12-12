@@ -22,6 +22,7 @@ import {
   sidebarRow,
   submitFirstQuestion,
   TURN_MS,
+  newProjectPage,
 } from '../support/app';
 import type { RelayServer } from '../support/relay';
 
@@ -548,6 +549,10 @@ test.describe('projects', () => {
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeDisabled();
     await make.getByRole('textbox').fill('Ship the v2 API');
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeEnabled();
+    // Each task reviewed by default: this one goes on by itself, its messages going out at once.
+    const review = make.getByRole('group', { name: 'Task review' });
+    await expect(review.getByRole('radio', { name: /^Notify me to review each task/ })).toBeChecked();
+    await review.getByRole('radio', { name: /^Go on automatically/ }).check();
     await make.getByRole('button', { name: 'Make it a project' }).click();
     await expect(make).toHaveCount(0);
     // Under Projects now, its name a link to its board.
@@ -757,7 +762,7 @@ test.describe('projects', () => {
     await openMenu(page)
       .getByRole('menuitem', { name: /^New project/ })
       .click();
-    const dialog = page.getByRole('dialog', { name: 'New project' });
+    const dialog = newProjectPage(page);
     const name = dialog.getByRole('textbox', { name: 'Project name' });
     const goal = dialog.getByRole('textbox', { name: 'Goal of the project' });
     const create = dialog.getByRole('button', { name: 'Create project' });
@@ -770,7 +775,7 @@ test.describe('projects', () => {
     await expect(create).toBeEnabled();
     await create.click();
     await expect(dialog).toHaveCount(0);
-    // Made a project at once, its board opened.
+    // Made a project at once, its board opened; New project starts afresh after it.
     const id = await groupId(relay, 'Launch');
     expect((await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)?.task?.goal).toBe('Ship the v2 API');
     await expect(page).toHaveURL(new RegExp(`#/task/${id}$`));
@@ -839,11 +844,12 @@ test.describe('projects', () => {
     await expect(row(page, page.getByRole('region', { name: 'Chats', exact: true }), 'Schema')).toBeVisible();
     expect((await relay.api<ConversationGroup[]>('/api/groups')).some((g) => g.id === id)).toBe(false);
 
-    // The sidebar's ▾ opens the same dialog.
+    // The sidebar's ▾ opens the same page, empty again.
     await chooseToCreate(page, 'New project');
+    await expect(page).toHaveURL(/#\/new-project$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'New project' })).toBeVisible();
     await expect(dialog.getByRole('textbox', { name: 'Project name' })).toBeFocused();
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(dialog).toHaveCount(0);
+    await expect(dialog.getByRole('textbox', { name: 'Project name' })).toHaveValue('');
   });
 
   test("the board's New task starts a chat in the project: the heading names the project, and the chat's first turn already knows it", async ({
@@ -880,7 +886,7 @@ test.describe('projects', () => {
     test.setTimeout(90_000);
     const newProject = async (name: string, goal: string, start: RegExp) => {
       await chooseToCreate(page, 'New project');
-      const dialog = page.getByRole('dialog', { name: 'New project' });
+      const dialog = newProjectPage(page);
       await dialog.getByRole('textbox', { name: 'Project name' }).fill(name);
       await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill(goal);
       await dialog.getByRole('radio', { name: start }).check();
@@ -1004,7 +1010,6 @@ test.describe('projects', () => {
     await expect(plan).toHaveCount(0);
     await chooseToCreate(page, 'New project');
     await expect(page.getByRole('radio', { name: /I look first/ })).toBeChecked();
-    await page.getByRole('dialog', { name: 'New project' }).getByRole('button', { name: 'Cancel' }).click();
 
     // No plan: why, Plan again and Not now.
     await newProject('Tetris', 'Build a tetris game e2e:planfail', /I look first/);
@@ -1147,7 +1152,7 @@ test.describe('projects', () => {
   }) => {
     test.setTimeout(60_000);
     await chooseToCreate(page, 'New project');
-    const dialog = page.getByRole('dialog', { name: 'New project' });
+    const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: 'Project name' }).fill('Minesweeper');
     await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Build a minesweeper game');
     // Suggested from its name, made when the project is.
@@ -1277,7 +1282,7 @@ test.describe('projects', () => {
 
     // Made from the ▾ while the list is scrolled down: first under Projects, the list back at its top.
     await chooseToCreate(page, 'New project');
-    const dialog = page.getByRole('dialog', { name: 'New project' });
+    const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: 'Project name' }).fill('Newest');
     await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Show it first');
     await dialog.getByRole('button', { name: 'Create project' }).click();
@@ -1894,7 +1899,7 @@ test.describe('projects', () => {
         page.getByRole('textbox', { name: '卡片標題' }),
         page.getByRole('combobox', { name: '由哪個任務負責', exact: true }),
         taskMenu,
-        page.getByRole('button', { name: '專案選單' }),
+        page.getByRole('button', { name: '調整專案' }),
       ]) {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
       }
@@ -1905,14 +1910,17 @@ test.describe('projects', () => {
       await page.getByRole('heading', { name: '任務', exact: true }).tap();
       await expect(purpose).toHaveCount(0);
       await expect(page.locator('.task-thread').filter({ hasText: '未儲存的修改' })).toHaveCount(0);
-      const projectMenu = page.getByRole('button', { name: '專案選單' });
-      await projectMenu.tap();
-      await page.getByRole('menuitem', { name: '編輯專案目標' }).tap();
-      const goal = page.locator('.task-goal-form textarea');
-      await expect(goal).toBeFocused();
+      // Adjust project: a dialog, its name first; a goal changed and closed asks before it is thrown away.
+      const adjust = page.getByRole('button', { name: '調整專案' });
+      await adjust.tap();
+      const dialog = page.getByRole('dialog', { name: /^調整專案「/ });
+      await expect(dialog.getByRole('textbox', { name: '專案名稱' })).toBeFocused();
+      const goal = dialog.getByRole('textbox', { name: '專案目標' });
       await goal.fill('草稿');
       await goal.press('Escape');
-      await expect(projectMenu).toBeFocused();
+      await page.getByRole('alertdialog').getByRole('button', { name: '放棄' }).tap();
+      await expect(dialog).toHaveCount(0);
+      await expect(adjust).toBeFocused();
       await expect(page.locator('.task-goal')).not.toContainText('草稿');
       // A card's Edit and Delete: icons at its top right, 44 each by touch, Delete last at the card's edge,
       // in the middle of the title's first line without making its row taller; Delete asks first.

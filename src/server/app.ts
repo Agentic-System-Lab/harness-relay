@@ -88,6 +88,8 @@ import {
   type WorkingDirectories,
   type ZipCheck,
   PERMISSION_LEVELS,
+  PROJECT_STARTS,
+  TASK_REVIEWS,
   PERMISSION_ORDER,
   CWD_MISSING,
   type Permission,
@@ -1916,10 +1918,18 @@ export function createApp({
       root?: unknown;
       createRoot?: unknown;
       permission?: unknown;
+      review?: unknown;
+      start?: unknown;
       attachments?: unknown;
     }>(c);
     const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
+    if (!b.task && (b.review !== undefined || b.start !== undefined))
+      throw new HttpError(400, t().invalidField(b.review !== undefined ? 'review' : 'start'));
+    const review = b.review === undefined ? undefined : TASK_REVIEWS.find((r) => r === b.review);
+    if (b.review !== undefined && !review) throw new HttpError(400, t().invalidField('review'));
+    const start = b.start === undefined ? undefined : PROJECT_STARTS.find((s) => s === b.start);
+    if (b.start !== undefined && !start) throw new HttpError(400, t().invalidField('start'));
     // Validate goal BEFORE any folder creation / git init side effects.
     const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
     // A task group needs a goal: given now, or the one it has (never cleared).
@@ -1969,9 +1979,12 @@ export function createApp({
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
-    if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, permission, attachments }))
+    const reviewBefore = group.task?.review ?? 'auto';
+    if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, permission, review, start, attachments }))
       throw new HttpError(404, t().groupNotFound);
     if (b.task && goal !== undefined) orchestrator.adjustments.changedGoal(group.id);
+    // Its tasks no longer wait for the user's review: what waited goes on.
+    if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
     return c.json(store.getGroup(group.id));
   });
 
@@ -2663,7 +2676,10 @@ export function createApp({
     // Into a project with a folder: prepare every moving chat's worktree first so any failure leaves
     // the group, prior project metadata, and every chat's settings untouched.
     const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
+    const left = store.taskGroupOf(conv.id)?.id;
     await orchestrator.moveFamilyToProject(conv.id, groupId, root);
+    // The tasks that waited for one that left start, when nothing else holds them.
+    if (left && left !== groupId) orchestrator.releaseOpenings(left);
     return c.json({ ok: true });
   });
 
@@ -2714,6 +2730,24 @@ export function createApp({
     const group = store.taskGroupOf(conv.id);
     if (!group) throw new HttpError(409, t().notTaskThread);
     store.setTaskDepends(conv.id, group.id, taskDependsOn(b.dependsOn, group.id, conv.id));
+    // A task that waited to start may wait no longer (or for others: then it keeps waiting).
+    orchestrator.releaseOpenings(group.id);
+    return c.json({ ok: true });
+  });
+
+  // The user approves a finished task's work (its review hand-back, `TaskReview` `manual`): the project goes on.
+  app.post('/api/conversations/:id/task-review', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    await body<unknown>(c);
+    orchestrator.approveTask(conv.id);
+    return c.json({ ok: true });
+  });
+
+  // The user starts a task that waits for the tasks it depends on (`TaskThread.held`) now: its first message goes out.
+  app.post('/api/conversations/:id/task-opening', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    await body<unknown>(c);
+    await orchestrator.openTaskNow(conv.id);
     return c.json({ ok: true });
   });
 
@@ -2987,8 +3021,10 @@ export function createApp({
   app.delete('/api/conversations/:id', async (c) => {
     // Stops a run first and waits for it to wind down, so nothing writes to the deleted conversation.
     const id = c.req.param('id');
+    const project = store.taskGroupOf(id)?.id;
     await orchestrator.deleteConversation(id);
     await previews.stop(id);
+    if (project) orchestrator.releaseOpenings(project);
     return c.json({ ok: true });
   });
 

@@ -1,20 +1,19 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   GROUP_LIMITS,
   PERMISSION_LEVELS,
   TASK_LIMITS,
+  TASK_REVIEWS,
   levelSettings,
   type ConversationGroup,
   type ConversationSummary,
   type PermissionLevel,
   type ProjectStart,
+  type TaskBoard,
+  type TaskReview,
 } from '../../shared/types';
 import type { DraftApp } from '../../shared/apps';
 import { api, orCreateCwd } from '../api';
-import { autoTeam } from '../autoTeam';
-import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
-import { skillRequests, typedPicks, withoutPicks, type SkillPick } from '../skills';
-import { newChatSkills } from './SkillMenu';
 import type { DraftAppStatus } from '../draftAppStatus';
 import { taskWithApps } from '../draftApps';
 import { useDraftApps } from '../useDraftApps';
@@ -28,22 +27,11 @@ import { normalizeProjectStart, projectStartOptions, type TaskMove } from '../ta
 import { DialogShell } from './DialogShell';
 import '../taskBoard.css';
 
-interface ProjectDialogProps {
-  appStatus: DraftAppStatus;
-  onClose: () => void;
-  onDone: () => void;
-}
-
-/** New project (the ▾ beside New chat, here or on the home page): a group made a project at once, named here. */
-export function NewProjectDialog(props: ProjectDialogProps) {
-  return <TaskGroupDialog {...props} />;
-}
-
 /**
- * Making a sidebar group a task group, a project (design §10.1), or a new project (no `group`: its name
- * first): what changes for the agents of its chats, what to keep out of it, and the goal, which it needs
- * (the one a group had before is offered again). Nothing changes until the user confirms; a new project's
- * board opens once it is made.
+ * Making a sidebar group a task group, a project (design §10.1): what changes for the agents of its chats, and the
+ * goal, which it needs (the one it had before is offered again), its folder, the file permission of its tasks, how it
+ * starts and how its tasks go on once done. Nothing changes until the user confirms. New project is a page of its own
+ * (`NewProject.tsx`), with the same fields.
  */
 export function TaskGroupDialog({
   group,
@@ -51,16 +39,20 @@ export function TaskGroupDialog({
   appStatus,
   onClose,
   onDone,
-}: ProjectDialogProps & { group?: ConversationGroup; existingChats?: number }) {
+}: {
+  group: ConversationGroup;
+  existingChats?: number;
+  appStatus: DraftAppStatus;
+  onClose: () => void;
+  onDone: () => void;
+}) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
-  const initial = group?.task?.goal ?? group?.keptGoal ?? '';
-  const initialPermission: PermissionLevel = group?.task?.permission ?? group?.keptPermission ?? 'auto';
-  const [name, setName] = useState('');
+  const initial = group.task?.goal ?? group.keptGoal ?? '';
+  const initialPermission: PermissionLevel = group.task?.permission ?? group.keptPermission ?? 'auto';
   const [goal, setGoal] = useState(initial);
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
   const goalId = useId();
-  const permId = useId();
   const effectivePermission = levelSettings(permission, {}).permission;
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [apps, setApps] = useState<DraftApp[]>([]);
@@ -76,21 +68,15 @@ export function TaskGroupDialog({
   );
   const fullGoal = taskWithApps(goal, apps, t);
   const overLimit = fullGoal.length > TASK_LIMITS.goalChars;
-  /**
-   * A new project's skills, picked with `/` in its goal: it then starts with one task sending the goal with them (one
-   * skill straight to its member; several to the team the lead member designs), instead of a plan; the goal is kept
-   * without them.
-   */
-  const [picks, setPicks] = useState<SkillPick[]>([]);
-  const skilled = !group && typedPicks(goal, picks).length > 0;
-  const keptGoal = skilled ? withoutPicks(fullGoal, typedPicks(goal, picks)).trim() : fullGoal;
   const [busy, setBusy] = useState(false);
   /**
-   * How a new or converted project starts: the lead member plans its chats (or reviews and adjusts existing
-   * chats when converting a non-empty group), or the user manages tasks manually. Always review first.
+   * How it starts: the lead member plans its chats (or reviews and adjusts the chats it has), or the user manages
+   * its tasks. Always review first.
    */
   const [start, setStart] = useState<ProjectStart>('review');
-  const hasExistingChats = Boolean(group && existingChats > 0);
+  /** How its tasks go on once one finishes: the user reviews each one first, by default. */
+  const [review, setReview] = useState<TaskReview>('manual');
+  const hasExistingChats = existingChats > 0;
   const startOptions = projectStartOptions(hasExistingChats);
   const effectiveStart = normalizeProjectStart(start, hasExistingChats);
   /**
@@ -98,12 +84,12 @@ export function TaskGroupDialog({
    * for its name (`GET /api/project-folder`), until the user chooses another (`chosen`); a suggested one is
    * made without asking.
    */
-  const kept = group?.task?.root ?? group?.keptRoot;
+  const kept = group.task?.root ?? group.keptRoot;
   const [root, setRoot] = useState<string[]>(kept ? [kept] : []);
   const [chosen, setChosen] = useState(Boolean(kept));
-  /** The server's suggestion for the name as typed, a moment after it stops changing. */
+  /** The server's suggestion for its name. */
   const [suggestion, setSuggestion] = useState('');
-  const named = name.trim() || group?.name || '';
+  const named = group.name;
   useEffect(() => {
     if (chosen || !named) return;
     let live = true;
@@ -119,70 +105,39 @@ export function TaskGroupDialog({
     };
   }, [named, chosen]);
   const folder = chosen ? root[0] : (root[0] ?? suggestion);
-  /** A new project's group, once made: a second try (the goal refused) does not make another. */
-  const made = useRef<string | undefined>(undefined);
-  const ready = Boolean(keptGoal && !overLimit && !appChoices.checkingSelection && (group || name.trim()) && folder);
+  const ready = Boolean(fullGoal && !overLimit && !appChoices.checkingSelection && folder);
 
   const make = async () => {
     if (busy || !ready) return;
     setBusy(true);
     setError('');
-    let id = group?.id ?? made.current;
+    const id = group.id;
     try {
       const attachments = await readUploads(files, t.composer.readFailed);
-      const project = await orCreateCwd(
+      await orCreateCwd(
         async (create) => {
           await appChoices.verify();
-          if (!id) {
-            id = (await api.createGroup(name.trim())).id;
-            made.current = id;
-          }
-          return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments, permission);
+          return api.setTaskGroup(id, true, fullGoal, folder, create || !chosen, attachments, permission, {
+            review,
+            start: normalizeProjectStart(effectiveStart, hasExistingChats),
+          });
         },
         (missing) => confirm(k.confirmCreateRoot(missing)),
       );
-      id = project.id;
     } catch (e) {
       setError(k.makeFailed((e as Error).message));
       setBusy(false);
-      if (made.current) onDone();
       return;
     }
-    if (!group && skilled && folder) {
-      // Its first task, in its folder as New task starts one there, the goal sent with the skills picked.
-      try {
-        const settings = await api.getSettings();
-        const team = autoTeam([folder], lastAutoConfirm(), settings.checksDefault, false, permission);
-        const skills = skillRequests(fullGoal, picks);
-        const chat = await api.createConversation({
-          firstMessage: fullGoal,
-          agents: [],
-          settings: team.settings,
-          groupId: id,
-          ...(skills ? { skills } : {}),
-        });
-        rememberAutoConfirm(team.settings.autoConfirm);
-        onDone();
-        onClose();
-        navigate({ page: 'chat', id: chat.id });
-      } catch (e) {
-        setError(k.startFailed((e as Error).message));
-        setBusy(false);
-        onDone();
-      }
-      return;
-    }
-    // Re-check authoritative server-side thread count when converting a group, so concurrent moves
-    // between opening the dialog and confirming cannot misroute planning vs initial adjustment review.
+    // Re-check authoritative server-side thread count, so concurrent moves between opening the dialog and
+    // confirming cannot misroute planning vs initial adjustment review.
     let actualHasExisting = hasExistingChats;
-    if (group) {
-      const board = await api.taskBoard(id).catch(() => undefined);
-      if (board) actualHasExisting = board.threads.length > 0;
-    }
+    const board = await api.taskBoard(id).catch(() => undefined);
+    if (board) actualHasExisting = board.threads.length > 0;
     const finalStart = normalizeProjectStart(effectiveStart, actualHasExisting);
     if (actualHasExisting) {
-      // Converting a group with existing chats: the lead reviews the goal, current files and existing chats
-      // to propose adjustments and new tasks for the user to select and apply.
+      // A group with chats: the lead reviews the goal, current files and existing chats to propose adjustments and
+      // new tasks for the user to select and apply.
       if (finalStart !== 'manual') await api.reviewProject(id, null, '', true).catch(() => undefined);
     } else if (finalStart !== 'manual') {
       // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
@@ -195,14 +150,15 @@ export function TaskGroupDialog({
 
   return (
     <DialogShell
-      title={group ? k.makeTitle(group.name) : t.sidebar.newProject}
+      title={k.makeTitle(group.name)}
       onClose={onClose}
       dirty={
         goal.trim() !== initial ||
-        Boolean(name.trim() || files.length || apps.length) ||
+        Boolean(files.length || apps.length) ||
         root[0] !== kept ||
         permission !== initialPermission ||
-        effectiveStart !== 'review'
+        effectiveStart !== 'review' ||
+        review !== 'manual'
       }
       closeDisabled={busy}
       portal
@@ -213,7 +169,7 @@ export function TaskGroupDialog({
             {t.common.cancel}
           </button>
           <button type="button" className="primary relay-dialog-primary" disabled={busy || !ready} onClick={() => void make()}>
-            {group ? k.make : k.create}
+            {k.make}
           </button>
         </>
       )}
@@ -224,24 +180,6 @@ export function TaskGroupDialog({
           <li key={line}>{line}</li>
         ))}
       </ul>
-      <p className="task-dialog-risk" role="note">
-        {k.makeRisk}
-      </p>
-      {!group && (
-        <label className="task-dialog-field">
-          <span className="task-dialog-label">{k.nameLabel}</span>
-          <input
-            data-autofocus
-            required
-            value={name}
-            maxLength={GROUP_LIMITS.maxName}
-            onChange={(e) => {
-              setName(e.target.value);
-              setError('');
-            }}
-          />
-        </label>
-      )}
       <div className="task-dialog-field">
         <div className="task-dialog-label-row">
           <label className="task-dialog-label" htmlFor={goalId}>
@@ -256,7 +194,7 @@ export function TaskGroupDialog({
         </span>
         <TaskInput
           id={goalId}
-          data-autofocus={group ? true : undefined}
+          data-autofocus
           aria-describedby={overLimit ? goalId + '-limit' : goalId + '-help'}
           aria-invalid={overLimit || undefined}
           creation
@@ -276,9 +214,6 @@ export function TaskGroupDialog({
             setError('');
           }}
           apps={appChoices.selection}
-          skills={
-            group ? undefined : newChatSkills({ cwd: folder || undefined, extraCwds: [], permission: effectivePermission }, picks, setPicks)
-          }
         />
         {overLimit && (
           <p className="group-error" role="alert" id={goalId + '-limit'}>
@@ -295,53 +230,291 @@ export function TaskGroupDialog({
           setError('');
         }}
       />
-      <div className="task-dialog-field">
-        <span className="task-dialog-label" id={permId}>
-          {t.team.permission}
-        </span>
-        <div className="segmented wide levels" role="group" aria-labelledby={permId}>
-          {PERMISSION_LEVELS.map((p) => (
-            <button
-              key={p}
-              type="button"
-              disabled={busy}
-              className={`${permission === p ? 'on' : ''} ${p === 'full' ? 'danger' : ''}`}
-              aria-pressed={permission === p}
-              onClick={() => {
-                if (p === 'full' && permission !== 'full' && !confirm(t.team.fullInProject)) return;
-                setPermission(p);
-                setError('');
-              }}
-            >
-              {t.permissions[p].label}
-            </button>
-          ))}
-        </div>
-        <span className={`small ${permission === 'full' ? 'danger-text' : 'muted'}`}>{t.permissions[permission].hint}</span>
-        {permission !== 'read-only' && <span className="small muted">{t.team.gitInitNote}</span>}
-      </div>
-      {!group && skilled && (
-        <p className="muted small task-start-skills" role="note">
-          {k.start.skills}
+      <PermissionField
+        value={permission}
+        disabled={busy}
+        onChange={(p) => {
+          setPermission(p);
+          setError('');
+        }}
+      />
+      <StartField value={effectiveStart} options={startOptions} existing={hasExistingChats} onChange={setStart} />
+      <ReviewField value={review} disabled={busy} onChange={setReview} />
+      {error && (
+        <p className="group-error" role="alert">
+          {error}
         </p>
       )}
-      {!skilled && (
-        <fieldset className="task-start-choice">
-          <legend className="task-dialog-label">{k.start.legend}</legend>
-          {startOptions.map((s) => {
-            const copy = hasExistingChats ? (s === 'review' ? k.start.convertReview : k.start.convertManual) : k.start[s];
-            return (
-              <label key={s}>
-                <input type="radio" name="project-start" checked={effectiveStart === s} onChange={() => setStart(s)} />
-                <span>
-                  <span className="task-start-label">{copy.label}</span>
-                  <span className="muted small">{copy.hint}</span>
-                </span>
-              </label>
-            );
-          })}
-        </fieldset>
+    </DialogShell>
+  );
+}
+
+/** A project's default file permission for its new tasks (`TaskGroupInfo.permission`), full access confirmed first. */
+export function PermissionField({
+  value,
+  disabled,
+  help,
+  onChange,
+}: {
+  value: PermissionLevel;
+  disabled?: boolean;
+  /** What a change does, said below the level's own hint (Adjust project). */
+  help?: string;
+  onChange: (value: PermissionLevel) => void;
+}) {
+  const t = useT();
+  const id = useId();
+  return (
+    <div className="task-dialog-field">
+      <span className="task-dialog-label" id={id}>
+        {t.team.permission}
+      </span>
+      <div className="segmented wide levels" role="group" aria-labelledby={id}>
+        {PERMISSION_LEVELS.map((p) => (
+          <button
+            key={p}
+            type="button"
+            disabled={disabled}
+            className={`${value === p ? 'on' : ''} ${p === 'full' ? 'danger' : ''}`}
+            aria-pressed={value === p}
+            onClick={() => {
+              if (p === 'full' && value !== 'full' && !confirm(t.team.fullInProject)) return;
+              onChange(p);
+            }}
+          >
+            {t.permissions[p].label}
+          </button>
+        ))}
+      </div>
+      <span className={`small ${value === 'full' ? 'danger-text' : 'muted'}`}>{t.permissions[value].hint}</span>
+      {value !== 'read-only' && <span className="small muted">{t.team.gitInitNote}</span>}
+      {help && <span className="small muted">{help}</span>}
+    </div>
+  );
+}
+
+/** How a project starts (`ProjectStart`): a new or empty one's three ways, or one with tasks' two (`existing`). */
+export function StartField({
+  value,
+  options,
+  existing,
+  help,
+  onChange,
+}: {
+  value: ProjectStart;
+  options: readonly ProjectStart[];
+  existing: boolean;
+  help?: string;
+  onChange: (value: ProjectStart) => void;
+}) {
+  const k = useT().taskGroup;
+  const name = useId();
+  return (
+    <fieldset className="task-start-choice">
+      <legend className="task-dialog-label">{k.start.legend}</legend>
+      {help && <span className="muted small task-choice-help">{help}</span>}
+      {options.map((s) => {
+        const copy = existing ? (s === 'review' ? k.start.convertReview : k.start.convertManual) : k.start[s];
+        return (
+          <label key={s}>
+            <input type="radio" name={name} value={s} checked={value === s} onChange={() => onChange(s)} />
+            <span>
+              <span className="task-start-label">{copy.label}</span>
+              <span className="muted small">{copy.hint}</span>
+            </span>
+          </label>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/** How a project's tasks go on once one finishes (`TaskReview`): the user reviews each one first (the default), or not. */
+export function ReviewField({
+  value,
+  disabled,
+  help,
+  onChange,
+}: {
+  value: TaskReview;
+  disabled?: boolean;
+  help?: string;
+  onChange: (value: TaskReview) => void;
+}) {
+  const k = useT().taskGroup;
+  const name = useId();
+  return (
+    <fieldset className="task-start-choice task-review-choice">
+      <legend className="task-dialog-label">{k.review.legend}</legend>
+      {TASK_REVIEWS.map((r) => (
+        <label key={r}>
+          <input type="radio" name={name} value={r} checked={value === r} disabled={disabled} onChange={() => onChange(r)} />
+          <span>
+            <span className="task-start-label">{k.review[r].label}</span>
+            <span className="muted small">{k.review[r].hint}</span>
+          </span>
+        </label>
+      ))}
+      {help && (
+        <span className="small task-choice-help" role="status">
+          {help}
+        </span>
       )}
+    </fieldset>
+  );
+}
+
+/**
+ * Adjust project (the button beside Files at the top of a project's page): its name, goal, default file permission
+ * for new tasks, how it starts and its task review, each with what changing it does to the tasks that follow. Saved
+ * together; a changed way to start then asks the lead member to plan (or, with tasks, to suggest changes).
+ */
+export function ProjectSettingsDialog({ board, onClose, onDone }: { board: TaskBoard; onClose: () => void; onDone: () => void }) {
+  const { t, lang } = useI18n();
+  const k = t.taskGroup;
+  const s = k.settings;
+  const nameId = useId();
+  const goalId = useId();
+  const hasTasks = board.threads.length > 0;
+  const startOptions = projectStartOptions(hasTasks);
+  const initialStart = normalizeProjectStart(board.start ?? 'manual', hasTasks);
+  const initialPermission: PermissionLevel = board.permission ?? 'auto';
+  const initialReview: TaskReview = board.review ?? 'auto';
+  const [name, setName] = useState(board.name);
+  const [goal, setGoal] = useState(board.goal);
+  const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
+  const [start, setStart] = useState<ProjectStart>(initialStart);
+  const [review, setReview] = useState<TaskReview>(initialReview);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const trimmedName = name.trim();
+  const trimmedGoal = goal.trim();
+  const changed = {
+    name: trimmedName !== board.name,
+    goal: trimmedGoal !== board.goal.trim(),
+    permission: permission !== initialPermission,
+    start: start !== initialStart,
+    review: review !== initialReview,
+  };
+  const dirty = Object.values(changed).some(Boolean);
+  const ready = Boolean(trimmedName && trimmedGoal) && dirty;
+
+  const save = async () => {
+    if (busy || !ready) return;
+    setBusy(true);
+    setError('');
+    try {
+      if (changed.name) await api.renameGroup(board.groupId, trimmedName);
+      if (changed.goal || changed.permission || changed.start || changed.review) {
+        await api.setTaskGroup(
+          board.groupId,
+          true,
+          changed.goal ? trimmedGoal : undefined,
+          undefined,
+          false,
+          undefined,
+          changed.permission ? permission : undefined,
+          { ...(changed.review ? { review } : {}), ...(changed.start ? { start } : {}) },
+        );
+      }
+      // A new way to start: the lead member plans now (with tasks, it suggests changes for the user to decide on).
+      if (changed.start && start !== 'manual') {
+        if (hasTasks) await api.reviewProject(board.groupId, board.adjustmentPlan?.version ?? null, '');
+        else await api.planProject(board.groupId, start === 'auto' ? 'auto' : 'review');
+      }
+    } catch (e) {
+      setError(s.saveFailed((e as Error).message));
+      setBusy(false);
+      onDone();
+      return;
+    }
+    onDone();
+    onClose();
+  };
+
+  return (
+    <DialogShell
+      title={s.title(board.name)}
+      onClose={onClose}
+      dirty={dirty}
+      closeDisabled={busy}
+      portal
+      className="task-dialog project-settings-dialog"
+      footer={(close) => (
+        <>
+          <button type="button" className="ghost" onClick={close} disabled={busy}>
+            {t.common.cancel}
+          </button>
+          <button type="button" className="primary relay-dialog-primary" disabled={busy || !ready} onClick={() => void save()}>
+            {t.common.save}
+          </button>
+        </>
+      )}
+    >
+      <div className="task-dialog-field">
+        <label className="task-dialog-label" htmlFor={nameId}>
+          {k.nameLabel}
+        </label>
+        <span className="muted small" id={nameId + '-help'}>
+          {s.nameHelp}
+        </span>
+        <input
+          id={nameId}
+          data-autofocus
+          required
+          value={name}
+          maxLength={GROUP_LIMITS.maxName}
+          aria-describedby={nameId + '-help'}
+          disabled={busy}
+          onChange={(e) => {
+            setName(e.target.value);
+            setError('');
+          }}
+        />
+      </div>
+      <div className="task-dialog-field">
+        <div className="task-dialog-label-row">
+          <label className="task-dialog-label" htmlFor={goalId}>
+            {k.goalLabel}
+          </label>
+          <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
+            {k.goalExamplesLink}
+          </a>
+        </div>
+        <span className="muted small" id={goalId + '-help'}>
+          {hasTasks ? s.goalHelp : s.goalHelpNoTasks}
+        </span>
+        <textarea
+          id={goalId}
+          required
+          rows={4}
+          value={goal}
+          maxLength={TASK_LIMITS.goalChars}
+          placeholder={k.goalPlaceholder}
+          aria-describedby={goalId + '-help'}
+          disabled={busy}
+          onChange={(e) => {
+            setGoal(e.target.value);
+            setError('');
+          }}
+        />
+      </div>
+      <PermissionField
+        value={permission}
+        disabled={busy}
+        help={s.permissionHelp}
+        onChange={(p) => {
+          setPermission(p);
+          setError('');
+        }}
+      />
+      <StartField value={start} options={startOptions} existing={hasTasks} help={s.startHelp} onChange={setStart} />
+      <ReviewField
+        value={review}
+        disabled={busy}
+        help={changed.review ? (review === 'auto' ? s.reviewToAuto : s.reviewToManual) : undefined}
+        onChange={setReview}
+      />
       {error && (
         <p className="group-error" role="alert">
           {error}
@@ -507,7 +680,7 @@ export function DeleteGroupDialog({
   );
 }
 
-function ProjectFolderField({ id, value, onChange }: { id: string; value: string[]; onChange: (value: string[]) => void }) {
+export function ProjectFolderField({ id, value, onChange }: { id: string; value: string[]; onChange: (value: string[]) => void }) {
   const k = useT().taskGroup;
   const helpId = id + '-help';
   return (

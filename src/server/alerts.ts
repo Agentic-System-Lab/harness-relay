@@ -98,7 +98,7 @@ export function alertPayload(
 ): AlertPayload {
   return withLang(sub.lang, () => {
     const detail = full ? alertDetail(full, kind) : {};
-    const line = t().alert[kind](detail.agent);
+    const line = kind === 'handback' ? t().alert.handback(detail.agent, detail.handBack) : t().alert[kind](detail.agent);
     return {
       title: conv.title.slice(0, 120) || 'Harness Relay',
       body: detail.text ? `${line}\n${detail.text}` : line,

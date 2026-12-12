@@ -7,6 +7,7 @@ import {
   type Conversation,
   type TaskCardStatus,
   type TaskPartAction,
+  type TaskReview,
 } from '../shared/types';
 import { findThread, messageTarget, toNobody, type TaskOp } from '../shared/task';
 import { HttpError } from './errors';
@@ -74,6 +75,42 @@ export function stoppedLast(messages: readonly ChatMessage[]): boolean {
 }
 
 /** Whether moving a conversation to `to` (`null`: "Other") takes it into or out of a task group. */
+/**
+ * Whether a task's project message is held until the user approves its sender's work (`TaskMessage.held`): in a
+ * project whose tasks the user reviews (`TaskReview` `manual`), every message to another task or to every task;
+ * never one to the user, which is theirs already (`holds_task_message` in `bend/projects.bend`).
+ */
+export function holdsTaskMessage(review: TaskReview | undefined, toUser: boolean): boolean {
+  return review === 'manual' && !toUser;
+}
+
+/**
+ * What a project task's run ending does (`Orchestrator.taskRunEnded()`), once nothing else started after it and the run
+ * was not stopped: nothing while it is not settled or is handed back already; else, where the user reviews the tasks,
+ * a hand-back for their review (`task-review`); otherwise the tasks that wait for it may start (`run_end_step` in
+ * `bend/projects.bend`).
+ */
+export function runEndStep(review: TaskReview | undefined, settled: boolean, handedBack: boolean): 'none' | 'review' | 'release' {
+  if (!settled || handedBack) return 'none';
+  return review === 'manual' ? 'review' : 'release';
+}
+
+/**
+ * Whether a project's task counts as finished for the tasks that depend on it: settled, and not handed back to the user
+ * (in a project they review, until they approve it) (`task_finished` in `bend/projects.bend`).
+ */
+export function taskDone(settled: boolean, handedBack: boolean): boolean {
+  return settled && !handedBack;
+}
+
+/**
+ * Whether a lead-planned chat's first message goes out (`Orchestrator.openPlannedChat()`, `releaseOpenings()`): when no
+ * task it depends on is unfinished, or the user starts it now (`opening_starts` in `bend/projects.bend`).
+ */
+export function openingGoes(waitsForDepends: boolean, byUser: boolean): boolean {
+  return byUser || !waitsForDepends;
+}
+
 export function changesTask(store: Store, convId: string, to: string | null): boolean {
   const from = store.familyGroupOf(convId);
   if (from === to) return false;
@@ -109,6 +146,8 @@ export function applyTaskOps(
   const hiddenOf = (n: number) => (n ? { hidden: n } : {});
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
+  // In a project whose tasks the user reviews, what a task tells the other tasks waits for the user to approve its work.
+  const held = holdsTaskMessage(group.task.review, false) ? { held: true as const } : {};
   const actions: TaskPartAction[] = [];
   for (const op of ops) {
     // A share is the orchestrator's (`Orchestrator.shareWork()`): it records and checks the chat's folder.
@@ -123,7 +162,7 @@ export function applyTaskOps(
       }
       const target = messageTarget(op.to);
       if (target !== 'thread') {
-        const recipient = target === 'user' ? { toUser: true as const } : {};
+        const recipient = target === 'user' ? { toUser: true as const } : held;
         store.addTaskMessage(group.id, { from: { threadId: conv.id, title: self.title, name: agent.name }, text, ...recipient }, now);
         actions.push({ kind: 'message', text, status: 'sent', ...recipient, ...hidden });
         continue;
@@ -134,10 +173,10 @@ export function applyTaskOps(
       else {
         store.addTaskMessage(
           group.id,
-          { from: { threadId: conv.id, title: self.title, name: agent.name }, to: { threadId: to.id, title: to.title }, text },
+          { from: { threadId: conv.id, title: self.title, name: agent.name }, to: { threadId: to.id, title: to.title }, text, ...held },
           now,
         );
-        actions.push({ kind: 'message', to: to.title, text, status: 'sent', ...hidden });
+        actions.push({ kind: 'message', to: to.title, text, status: 'sent', ...hidden, ...held });
       }
       continue;
     }
@@ -295,6 +334,7 @@ export function taskNow(store: Store, conv: Conversation, seen: ReadonlySet<stri
     threads,
     cards: store.taskCards(group.id),
     ...(folders ? { folders } : {}),
+    review: group.task.review,
   });
   const key = `${TASK_SEEN}${group.id}:${createHash('sha256').update(context).digest('hex').slice(0, 16)}`;
   const readPrefix = `${TASK_READ_SEEN}${group.id}:`;

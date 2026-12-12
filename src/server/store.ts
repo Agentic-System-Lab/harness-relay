@@ -99,6 +99,9 @@ import {
   MEMORY_STATES,
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
+  PROJECT_STARTS,
+  type ProjectStart,
+  type TaskReview,
   SUGGESTION_LIMITS,
   PROGRESS_STATUSES,
   DECISION_OUTCOMES,
@@ -360,12 +363,14 @@ interface GroupRow {
   task_goal: string | null;
   task_root: string | null;
   task_permission: string | null;
+  task_review: string | null;
+  task_start: string | null;
   cards_total: number;
   cards_done: number;
 }
 
 /** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission,
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_review, g.task_start,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
 
@@ -373,15 +378,33 @@ function parsePermissionLevel(value: string | null): PermissionLevel | undefined
   return PERMISSION_LEVELS.find((p) => p === value);
 }
 
+/** How a project's tasks go on (`TaskReview`): a project made before the choice (NULL) goes on at once. */
+export function parseTaskReview(value: string | null | undefined): TaskReview {
+  return value === 'manual' ? 'manual' : 'auto';
+}
+
+function parseProjectStart(value: string | null): ProjectStart | undefined {
+  return PROJECT_STARTS.find((s) => s === value);
+}
+
 function groupOfRow(r: GroupRow): ConversationGroup {
   const permission = parsePermissionLevel(r.task_permission);
   if (r.task_since !== null) {
     const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
     const root = r.task_root ? { root: r.task_root } : {};
+    const start = parseProjectStart(r.task_start);
     return {
       id: r.id,
       name: r.name,
-      task: { goal: r.task_goal ?? '', since: r.task_since, ...progress, ...root, ...(permission ? { permission } : {}) },
+      task: {
+        goal: r.task_goal ?? '',
+        since: r.task_since,
+        ...progress,
+        ...root,
+        ...(permission ? { permission } : {}),
+        ...(parseTaskReview(r.task_review) === 'manual' ? { review: 'manual' as const } : {}),
+        ...(start ? { start } : {}),
+      },
     };
   }
   return {
@@ -436,6 +459,7 @@ function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
 
 interface TaskMessageRow {
   seq: number;
+  held: number | null;
   id: string;
   from_conversation_id: string | null;
   from_title: string | null;
@@ -458,6 +482,7 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
     createdAt: r.created_at,
+    ...(r.held === 1 ? { held: true as const } : {}),
   };
 }
 
@@ -1883,8 +1908,10 @@ export class Store {
       this.db.prepare('UPDATE schedules SET last_chat_id = NULL WHERE last_chat_id = ?').run(id);
       // Long-term memory outlives the conversation: its notes only lose where they came from.
       this.db.prepare('UPDATE memories SET conversation_id = NULL, message_id = NULL WHERE conversation_id = ?').run(id);
-      // Its task's cards are left to nobody; the messages it sent keep its title as it was.
+      // Its task's cards are left to nobody; the messages it sent keep its title as it was, but those it held for the
+      // user's review, which never went out.
       this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE conversation_id = ?').run(id);
+      this.db.prepare('DELETE FROM task_messages WHERE from_conversation_id = ? AND held = 1').run(id);
       this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
       for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
@@ -2561,6 +2588,9 @@ export class Store {
       'UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE group_id = ? AND source_thread_id = ?',
     );
     const dropDepends = this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ? AND (conversation_id = ? OR depends_on = ?)');
+    // What it held for the user's review never goes out, and a first message it waited with is not sent.
+    const dropHeld = this.db.prepare('DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = 1');
+    const dropOpening = this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
     const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
@@ -2576,6 +2606,8 @@ export class Store {
         clearSource.run(was.group_id, id);
         // Neither depends on the other any longer: one of them left the project.
         dropDepends.run(was.group_id, id, id);
+        dropHeld.run(was.group_id, id);
+        dropOpening.run(id);
         left.run(id);
       }
       update.run(groupId, id);
@@ -2700,14 +2732,21 @@ export class Store {
    * its goal and default permission are kept (`keptGoal`, `keptPermission`). Its conversations, as threads
    * of the task, get only the messages sent from now on. `goal`: a new goal; none given keeps the one it
    * had (the route refuses a task group without one). `options.permission`: default file permission for new
-   * tasks; omitted keeps the one it had. Returns whether there was such a group.
+   * tasks; `options.review`: how its tasks go on once one finishes; `options.start`: how it was set to start; each
+   * omitted keeps the one it had. Returns whether there was such a group.
    */
   setTaskGroup(
     id: string,
     on: boolean,
     goal?: string,
     now = Date.now(),
-    options: { root?: string; permission?: PermissionLevel; attachments?: AttachmentData[] } = {},
+    options: {
+      root?: string;
+      permission?: PermissionLevel;
+      review?: TaskReview;
+      start?: ProjectStart;
+      attachments?: AttachmentData[];
+    } = {},
   ): boolean {
     return transaction(this.db, () => {
       const was = this.getGroup(id);
@@ -2722,6 +2761,7 @@ export class Store {
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM task_openings WHERE group_id = ?').run(id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
         this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_updated_at = NULL, task_plan = NULL WHERE id = ?').run(id);
         return true;
@@ -2744,6 +2784,12 @@ export class Store {
       if (options.root) this.setTaskRoot(id, options.root);
       if (options.permission !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run(options.permission, id);
+      }
+      if (options.review !== undefined) {
+        this.db.prepare('UPDATE conversation_groups SET task_review = ? WHERE id = ?').run(options.review, id);
+      }
+      if (options.start !== undefined) {
+        this.db.prepare('UPDATE conversation_groups SET task_start = ? WHERE id = ?').run(options.start, id);
       }
       if (!was.task) {
         const newest = this.newestTaskSeq(id);
@@ -2988,7 +3034,9 @@ export class Store {
   taskThreads(groupId: string): TaskThread[] {
     const rows = this.db
       .prepare(
-        'SELECT id, title, cwd, task_purpose, task_purpose_by, task_unshared FROM conversations WHERE group_id = ? ORDER BY created_at, id',
+        `SELECT c.id, c.title, c.cwd, c.task_purpose, c.task_purpose_by, c.task_unshared,
+                EXISTS (SELECT 1 FROM task_openings o WHERE o.conversation_id = c.id) AS held
+         FROM conversations c WHERE c.group_id = ? ORDER BY c.created_at, c.id`,
       )
       .all(groupId) as {
       id: string;
@@ -2997,6 +3045,7 @@ export class Store {
       task_purpose: string | null;
       task_purpose_by: string | null;
       task_unshared: number | null;
+      held: number;
     }[];
     // Those working in the project's folder (docs/architecture.md, "Project folders"), which can share it.
     const root = (
@@ -3017,6 +3066,7 @@ export class Store {
         ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
         : {}),
       ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
+      ...(r.held ? { held: true as const } : {}),
     }));
   }
 
@@ -3225,13 +3275,18 @@ export class Store {
       .run(groupId, TASK_LIMITS.messagesKept);
   }
 
-  addTaskMessage(groupId: string, m: Pick<TaskMessage, 'from' | 'to' | 'toUser' | 'text'>, now = Date.now()): TaskMessage {
+  /**
+   * A project message. `held`: one of a task's for the other tasks, which waits for the user to approve its sender's work
+   * (`TaskMessage.held`, `releaseTaskMessages()`): no task reads it nor is woken by it until then.
+   */
+  addTaskMessage(groupId: string, m: Pick<TaskMessage, 'from' | 'to' | 'toUser' | 'text' | 'held'>, now = Date.now()): TaskMessage {
     const id = randomUUID();
+    const held = Boolean(m.held && m.from && !m.toUser);
     return transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -3245,11 +3300,83 @@ export class Store {
           m.text,
           now,
           m.toUser ? null : this.nextTaskHistoryOrder(groupId),
+          held ? 1 : null,
         );
       const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
       if (!m.toUser) this.trimTaskHistory(groupId);
       return sent;
     });
+  }
+
+  /**
+   * The messages a task held for the user's review go out (`from`: that task's; none: every task's of the project, as
+   * when it stops reviewing them): each now the newest of the project's, after any the other tasks read meanwhile, so
+   * that every one it is for reads it at its next turn. Returns how many went out.
+   */
+  releaseTaskMessages(groupId: string, from?: string, now = Date.now()): number {
+    return transaction(this.db, () => {
+      const rows = this.db
+        .prepare(`SELECT * FROM task_messages WHERE group_id = ? AND held = 1 ${from ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`)
+        .all(...(from ? [groupId, from] : [groupId])) as unknown as (TaskMessageRow & { created_at: number })[];
+      const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
+      const insert = this.db.prepare(
+        `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+      );
+      for (const r of rows) {
+        remove.run(r.seq);
+        insert.run(
+          r.id,
+          groupId,
+          r.from_conversation_id,
+          r.from_title,
+          r.from_name,
+          r.to_conversation_id,
+          r.to_title,
+          r.text,
+          now,
+          this.nextTaskHistoryOrder(groupId),
+        );
+      }
+      if (rows.length) this.trimTaskHistory(groupId);
+      return rows.length;
+    });
+  }
+
+  /** How many messages a task holds for the user's review (`TaskMessage.held`). */
+  heldTaskMessages(groupId: string, from: string): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = 1')
+      .get(groupId, from) as { n: number };
+    return row.n;
+  }
+
+  /**
+   * The first message of a lead-planned chat that waits for the tasks it depends on (`TaskThread.held`), kept until it
+   * is sent (`dropTaskOpening()`).
+   */
+  holdTaskOpening(groupId: string, convId: string, message: string, suggested: boolean, now = Date.now()): void {
+    this.db
+      .prepare(
+        `INSERT INTO task_openings (conversation_id, group_id, message, suggested, created_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(conversation_id) DO UPDATE SET message = excluded.message, suggested = excluded.suggested`,
+      )
+      .run(convId, groupId, message, suggested ? 1 : 0, now);
+  }
+
+  /** The first messages a project's chats wait with, the oldest first (`holdTaskOpening()`). */
+  taskOpenings(groupId: string): { convId: string; message: string; suggested: boolean }[] {
+    const rows = this.db
+      .prepare('SELECT conversation_id, message, suggested FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id')
+      .all(groupId) as { conversation_id: string; message: string; suggested: number }[];
+    return rows
+      .filter((r) => !this.deleted.has(r.conversation_id))
+      .map((r) => ({ convId: r.conversation_id, message: r.message, suggested: r.suggested === 1 }));
+  }
+
+  /** The first message a chat waited with is sent (or the chat is gone): it waits no more. Whether it waited. */
+  dropTaskOpening(convId: string): boolean {
+    return this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?').run(convId).changes > 0;
   }
 
   /** Only messages addressed to the user can be handled. Repeated requests preserve the first timestamp. */
@@ -3280,7 +3407,7 @@ export class Store {
    * newest `limit` of them, oldest first; and how many there were in all.
    */
   taskMessagesFor(groupId: string, convId: string, after: number, limit: number): { messages: TaskMessage[]; total: number } {
-    const where = `group_id = ? AND to_user = 0 AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
+    const where = `group_id = ? AND to_user = 0 AND held IS NULL AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
                    AND (from_conversation_id IS NULL OR from_conversation_id != ?)`;
     const { n } = this.db.prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE ${where}`).get(groupId, after, convId, convId) as {
       n: number;
@@ -3325,7 +3452,8 @@ export class Store {
   taskWaiting(groupId: string): Record<string, number> {
     const rows = this.db
       .prepare(
-        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.to_user = 0 AND m.seq > COALESCE(c.task_read_seq, 0)
+        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.to_user = 0 AND m.held IS NULL
+                  AND m.seq > COALESCE(c.task_read_seq, 0)
                   AND (m.to_conversation_id IS NULL OR m.to_conversation_id = c.id)
                   AND (m.from_conversation_id IS NULL OR m.from_conversation_id != c.id)) AS n
          FROM conversations c WHERE c.group_id = ?`,
@@ -3345,7 +3473,7 @@ export class Store {
       .prepare(
         `SELECT m.id, m.from_conversation_id IS NULL AS byUser
        FROM task_messages m JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
-       WHERE m.to_conversation_id = c.id AND m.seq > COALESCE(c.task_read_seq, 0)
+       WHERE m.to_conversation_id = c.id AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
        ORDER BY byUser DESC, m.seq DESC LIMIT 1`,
       )
       .get(convId) as { id: string; byUser: number } | undefined;
@@ -3385,6 +3513,8 @@ export class Store {
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
       ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
+      ...(parseTaskReview(group.task_review) === 'manual' ? { review: 'manual' as const } : {}),
+      ...(parseProjectStart(group.task_start) ? { start: parseProjectStart(group.task_start) } : {}),
     };
   }
 

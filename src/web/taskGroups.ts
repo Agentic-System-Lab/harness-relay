@@ -9,6 +9,7 @@ import {
   type TaskAutomation,
   type TaskCard,
   type TaskCardStatus,
+  type TaskThread,
 } from '../shared/types';
 import type { Messages } from './i18n';
 import type { ConvStatus } from './locales/zh-TW';
@@ -97,6 +98,27 @@ export function taskDecision(status: ConvStatus | undefined): TaskDecision | und
   return status === 'waiting' || status === 'confirm' || status === 'answer' || status === 'blocked' || status === 'handback'
     ? status
     : undefined;
+}
+
+/** Whether a project's task waits for the user's review of its finished work (`HandBackReason` `task-review`). */
+export function awaitsReview(conv: Pick<ConversationSummary, 'handedBack' | 'handBackReason' | 'running'>): boolean {
+  return Boolean(conv.handedBack && !conv.running && conv.handBackReason === 'task-review');
+}
+
+/**
+ * What a task that waits to start (`TaskThread.held`) waits for, as its row says it: the tasks it depends on that wait
+ * for the user's review (`review`), when any do, else those not finished yet; their titles, in the project's order.
+ * Undefined when it does not wait.
+ */
+export function heldBy(
+  thread: Pick<TaskThread, 'held' | 'dependsOn'> | undefined,
+  tasks: readonly Pick<ConversationSummary, 'id' | 'title' | 'handedBack' | 'handBackReason' | 'running'>[],
+): { review: boolean; titles: string[] } | undefined {
+  if (!thread?.held) return undefined;
+  const deps = (thread.dependsOn ?? []).flatMap((id) => tasks.find((task) => task.id === id) ?? []);
+  const reviewing = deps.filter(awaitsReview);
+  if (reviewing.length) return { review: true, titles: reviewing.map((task) => task.title) };
+  return { review: false, titles: deps.map((task) => task.title) };
 }
 
 /**

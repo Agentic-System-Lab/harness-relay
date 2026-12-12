@@ -27,6 +27,7 @@ import { taskGroupName, taskThreads } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
 import { GitInstallDialog } from './components/GitInstallDialog';
 import { NewChat, emptyChatDraft } from './components/NewChat';
+import { NewProject, emptyProjectDraft } from './components/NewProject';
 import { NewSchedule, type NewAutomationDraft } from './components/NewSchedule';
 import { SignIn } from './components/SignIn';
 import { TourNudge } from './components/TourNudge';
@@ -254,6 +255,8 @@ function RelayApp() {
   }, []);
   const [appStatus] = useState(() => new DraftAppStatus());
   const [chatDraft, setChatDraft] = useState(emptyChatDraft);
+  /** New project's form, kept while the user looks elsewhere (it is reset once the project is made). */
+  const [projectDraft, setProjectDraft] = useState(emptyProjectDraft);
   const [startingChat, setStartingChat] = useState(false);
   const [chatError, setChatError] = useState('');
   const [scheduleDraft, setScheduleDraft] = useState<NewAutomationDraft | null>(null);
@@ -809,7 +812,6 @@ function RelayApp() {
             <>
               {phoneLink && <div className="home-phone-corner">{phoneLink}</div>}
               <Home
-                appStatus={appStatus}
                 mobile={mobile}
                 waiting={conversations.find((c) => c.confirmTeam)}
                 welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
@@ -821,7 +823,6 @@ function RelayApp() {
                   setSidebarOpen(true);
                   setNewGroupToken((n) => n + 1);
                 }}
-                onChanged={refreshConversations}
               />
             </>
           )}
@@ -843,6 +844,9 @@ function RelayApp() {
                 showCreated('new', conv.id);
               }}
             />
+          )}
+          {route.page === 'newProject' && (
+            <NewProject appStatus={appStatus} draft={projectDraft} onDraft={setProjectDraft} onChanged={refreshConversations} />
           )}
           {route.page === 'schedule' && (
             <NewSchedule

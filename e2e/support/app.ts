@@ -125,6 +125,9 @@ export async function chooseToCreate(page: Page, item: CreateItem): Promise<void
   await menu.getByRole('menuitem', { name: new RegExp(`^${escape(item)}`) }).click();
 }
 
+/** New project's page (#/new-project): its fields and, at its foot, Create project. */
+export const newProjectPage = (page: Page): Locator => page.locator('.new-chat-page');
+
 /** Opens the New automation page from the ▾ beside New chat. */
 export async function openNewAutomation(page: Page): Promise<void> {
   await chooseToCreate(page, 'New automation');

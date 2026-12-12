@@ -373,6 +373,7 @@ describe('alertDetail', () => {
     const messages = [reply('a1', 'Over to @Codex'), limit, note('The lead member reviewed the replies.')];
     expect(alertDetail({ agents, messages }, 'handback')).toEqual({
       text: 'Reached the relay limit (10 hand-offs); back to you. Press "Let the team continue" to keep going.',
+      handBack: 'relay',
     });
     // A reply after it: the chat went on, nothing to tell.
     expect(alertDetail({ agents, messages: [...messages, reply('a2', 'Done')] }, 'handback')).toEqual({});

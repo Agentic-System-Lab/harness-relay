@@ -16,7 +16,10 @@ import {
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import { hashFor, routeFromHash } from '../src/web/route';
+import { statusLabel } from '../src/web/util';
 import {
+  awaitsReview,
+  heldBy,
   boardCardsHeight,
   boardColumns,
   boardProgress,
@@ -215,6 +218,12 @@ describe('moves that warn', () => {
 
   it('explains every hand-back reason in both locales', () => {
     for (const reason of HAND_BACK_REASONS) {
+      // A task done and waiting for the user's review was not stopped at a limit: it says so instead.
+      if (reason === 'task-review') {
+        expect(en.taskGroup.handBackReason[reason]).toContain('waiting for your review');
+        expect(zhTW.taskGroup.handBackReason[reason]).toContain('等你審核');
+        continue;
+      }
       expect(en.taskGroup.handBackReason[reason]).toContain('Back to you');
       expect(zhTW.taskGroup.handBackReason[reason]).toContain('交還給你');
     }
@@ -327,6 +336,38 @@ describe('the board', () => {
     expect(hashFor({ page: 'new' })).toBe('#/new');
     expect(routeFromHash('#/new/')).toEqual({ page: 'home' });
     expect(routeFromHash('#/new/%E0%A4%A')).toEqual({ page: 'new' });
+  });
+});
+
+describe('a project’s task review', () => {
+  const reviewing = (id: string, over: Partial<ConversationSummary> = {}) =>
+    conv(id, { handedBack: true, handBackReason: 'task-review', ...over });
+
+  it('says a task handed back for review waits for the user’s review, not that it was handed back at a limit', () => {
+    expect(awaitsReview(reviewing('c1'))).toBe(true);
+    expect(awaitsReview(reviewing('c1', { running: true }))).toBe(false);
+    expect(awaitsReview(conv('c1', { handedBack: true, handBackReason: 'relay' }))).toBe(false);
+    for (const [m, words] of [
+      [en.sidebar, 'Waiting for your review'],
+      [zhTW.sidebar, '等你審核'],
+    ] as const) {
+      expect(statusLabel('handback', reviewing('c1'), m)).toBe(words);
+      expect(statusLabel('handback', conv('c1', { handBackReason: 'relay' }), m)).toBe(m.status.handback);
+      expect(statusLabel('running', reviewing('c1'), m)).toBe(m.status.running);
+    }
+  });
+
+  it('says what a waiting task waits for: the user’s review of the tasks that wait for it, else every task it depends on', () => {
+    const tasks = [conv('c1', { title: 'Rules' }), reviewing('c2', { title: 'Data' }), conv('c3', { title: 'Copy' })];
+    expect(heldBy(undefined, tasks)).toBeUndefined();
+    expect(heldBy({ dependsOn: ['c1'] }, tasks)).toBeUndefined();
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c2', 'gone'] }, tasks)).toEqual({ review: true, titles: ['Data'] });
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'] }, tasks)).toEqual({ review: false, titles: ['Rules', 'Copy'] });
+    expect(en.taskGroup.held(['Rules'])).toBe('Starts once “Rules” is done');
+    expect(en.taskGroup.held(['Rules', 'Copy', 'Data'])).toBe('Starts once “Rules”, “Copy” and “Data” are done');
+    expect(en.taskGroup.heldReview(['Data'])).toBe('Starts once you approve “Data”');
+    expect(zhTW.taskGroup.held(['Rules', 'Copy'])).toBe('等「Rules」、「Copy」完成後開始');
+    expect(zhTW.taskGroup.heldReview(['Data'])).toBe('等你審核「Data」後開始');
   });
 });
 

@@ -1077,6 +1077,88 @@ describe('task groups API', () => {
     expect(store.get(ro.ids[0]!)!.settings.permission).toBe('read-only');
   });
 
+  it('keeps a project’s task review and how it started, refused on a plain group or when unknown, and sends what waited on when it stops asking', async () => {
+    const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Reviewed' }));
+    const path = `/api/groups/${group.id}/task`;
+    expect((await send('PUT', path, { task: true, goal: 'Ship', review: 'sometimes' })).status).toBe(400);
+    expect((await send('PUT', path, { task: true, goal: 'Ship', start: 'later' })).status).toBe(400);
+    expect((await send('PUT', path, { task: false, review: 'manual' })).status).toBe(400);
+    expect((await send('PUT', path, { task: false, start: 'auto' })).status).toBe(400);
+    // Left out: a project goes on by itself, as one made before the choice.
+    expect((await json<ConversationGroup>(await send('PUT', path, { task: true, goal: 'Ship' }))).task).not.toHaveProperty('review');
+    const saved = await json<ConversationGroup>(await send('PUT', path, { task: true, review: 'manual', start: 'review' }));
+    expect(saved.task).toMatchObject({ review: 'manual', start: 'review' });
+    expect(await json<TaskBoard>(await get(path))).toMatchObject({ review: 'manual', start: 'review' });
+    // A goal saved alone keeps both.
+    await json(await send('PUT', path, { task: true, goal: 'Ship it' }));
+    expect(store.getGroup(group.id)!.task).toMatchObject({ review: 'manual', start: 'review' });
+
+    // Back to going on by itself: what waited for the user's review goes on.
+    const changed = vi.spyOn(orchestrator, 'taskReviewChanged');
+    await json(await send('PUT', path, { task: true, review: 'manual' }));
+    expect(changed).not.toHaveBeenCalled();
+    const auto = await json<ConversationGroup>(await send('PUT', path, { task: true, review: 'auto' }));
+    expect(auto.task).not.toHaveProperty('review');
+    expect(changed).toHaveBeenCalledExactlyOnceWith(group.id);
+    await json(await send('PUT', path, { task: true, review: 'auto' }));
+    expect(changed).toHaveBeenCalledTimes(1);
+    changed.mockRestore();
+  });
+
+  it('approves a task’s finished work only while it waits for the user’s review, and starts a waiting task only once', async () => {
+    const group = await taskGroup();
+    await json(await send('PUT', `/api/groups/${group.id}/task`, { task: true, review: 'manual' }));
+    const a = conv('rev-a', 'A');
+    const b = conv('rev-b', 'B');
+    for (const c of [a, b]) store.moveToGroup(c.id, group.id);
+    // Not waiting for a review: nothing to approve.
+    expect((await send('POST', `/api/conversations/${a.id}/task-review`)).status).toBe(409);
+    expect((await send('POST', '/api/conversations/missing/task-review')).status).toBe(404);
+    // Waiting for one (Relay's note handing it back): approved, the note says so and its held message goes out.
+    const note: ChatMessage = {
+      id: 'review-note',
+      author: { kind: 'system' },
+      parts: [{ type: 'text', text: 'Done, waits for your review.', handBack: 'task-review' }],
+      createdAt: 2,
+      status: 'done',
+    };
+    const reply: ChatMessage = {
+      id: 'reply',
+      author: { kind: 'agent', agentId: 'a' },
+      parts: [{ type: 'text', text: 'Done.' }],
+      createdAt: 1,
+      status: 'done',
+    };
+    for (const m of [reply, note]) {
+      a.messages.push(m);
+      store.saveMessage(a.id, m, true);
+    }
+    store.addTaskMessage(group.id, { from: { threadId: a.id, title: 'A', name: 'Alice' }, text: 'For everyone', held: true });
+    expect(store.taskWaiting(group.id)).toEqual({});
+    await json(await send('POST', `/api/conversations/${a.id}/task-review`));
+    expect(store.get(a.id)!.messages.at(-1)!.parts).toEqual([
+      { type: 'text', text: 'You approved this task’s result, and the project goes on.' },
+    ]);
+    expect(store.taskWaiting(group.id)).toEqual({ [b.id]: 1 });
+    expect((await send('POST', `/api/conversations/${a.id}/task-review`)).status).toBe(409);
+
+    // A task waiting with its first message: started once, then nothing waits.
+    store.holdTaskOpening(group.id, b.id, 'Go', false);
+    const opened = vi.spyOn(orchestrator, 'send').mockResolvedValue(undefined as never);
+    await json(await send('POST', `/api/conversations/${b.id}/task-opening`));
+    expect(opened).toHaveBeenCalledWith(
+      b.id,
+      'Go',
+      undefined,
+      false,
+      expect.objectContaining({ scope: 'project-plan', id: b.id }),
+      expect.anything(),
+    );
+    expect(store.taskOpenings(group.id)).toEqual([]);
+    expect((await send('POST', `/api/conversations/${b.id}/task-opening`)).status).toBe(409);
+    opened.mockRestore();
+  });
+
   it('validates and forwards initial flag on project adjustment reviews', async () => {
     const draft = vi.spyOn(orchestrator.drafts, 'adjustments').mockResolvedValue([]);
     const group = await taskGroup();

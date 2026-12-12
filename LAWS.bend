@@ -275,6 +275,59 @@ law plain_group_drops_depends:
   for b: Bool
   {Proj.depends_survives(a, b, False{}) == False{} : Bool}
 
+# A project's task review: in a project the user reviews, what a task tells the other tasks is held, never read
+# nor waking a task, until the user (never an agent) approves its work; a message to the user is never held, and a
+# project that goes on by itself holds nothing.
+law reviewed_task_message_held:
+  {Proj.holds_task_message(Proj.ReviewManual{}, False{}) == True{} : Bool}
+
+law message_to_user_never_held:
+  for m: Proj.TaskReviewMode
+  {Proj.holds_task_message(m, True{}) == False{} : Bool}
+
+law auto_review_never_holds:
+  for u: Bool
+  {Proj.holds_task_message(Proj.ReviewAuto{}, u) == False{} : Bool}
+
+law held_message_never_read:
+  {Proj.task_message_readable(True{}) == False{} : Bool}
+
+law agent_never_approves_task:
+  {Proj.may_approve_task(Proj.ActorAgent{}) == False{} : Bool}
+
+# A run's end never hands back nor starts anything for a task not settled, never asks twice, and in a project the
+# user reviews never starts the tasks waiting for it: only the user's approval does.
+law unsettled_run_end_does_nothing:
+  for m: Proj.TaskReviewMode
+  for h: Bool
+  {Proj.run_end_step(m, False{}, h) == Proj.StepNone{} : Proj.RunEndStep}
+
+law handed_back_run_end_does_nothing:
+  for m: Proj.TaskReviewMode
+  for s: Bool
+  {Proj.run_end_step(m, s, True{}) == Proj.StepNone{} : Proj.RunEndStep}
+
+law reviewed_run_end_never_releases:
+  for s: Bool
+  for h: Bool
+  {Proj.releases_dependents(Proj.run_end_step(Proj.ReviewManual{}, s, h)) == False{} : Bool}
+
+law settled_reviewed_task_asks_for_review:
+  {Proj.run_end_step(Proj.ReviewManual{}, True{}, False{}) == Proj.StepReview{} : Proj.RunEndStep}
+
+# A task handed back (waiting for the user's review among others) is never finished, so a task that depends on it
+# never starts by itself: only the user's Start now does.
+law handed_back_task_never_finished:
+  for s: Bool
+  {Proj.task_finished(s, True{}) == False{} : Bool}
+
+law opening_never_starts_before_its_dependencies:
+  {Proj.opening_starts(True{}, False{}) == False{} : Bool}
+
+law opening_waits_for_handed_back_dependency:
+  for s: Bool
+  {Proj.opening_starts(Bool.not(Proj.task_finished(s, True{})), False{}) == False{} : Bool}
+
 law project_chat_never_writes_root:
   {Proj.project_writes_in_root(True{}) == False{} : Bool}
 

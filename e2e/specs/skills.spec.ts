@@ -20,6 +20,7 @@ import {
   proposedTeam,
   replies,
   settled,
+  newProjectPage,
 } from '../support/app';
 import type { RelayServer } from '../support/relay';
 
@@ -423,7 +424,7 @@ test.describe('skills picked with /', () => {
     expect(automation.messages.some((m) => m.plan)).toBe(false);
 
     await chooseToCreate(page, 'New project');
-    const dialog = page.getByRole('dialog', { name: en.sidebar.newProject });
+    const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Skilled');
     const goal = dialog.getByRole('textbox', { name: en.taskGroup.goalLabel });
     await expect(dialog.getByRole('group', { name: en.taskGroup.start.legend })).toBeVisible();

@@ -299,6 +299,7 @@ function MessageHeading({
         <Highlight text={row.recipient} terms={terms} />
       </span>
       {row.message.toUser && <span className="muted">{row.message.handledAt != null ? k.handled : k.forMe}</span>}
+      {row.message.held && <span className="task-tag task-message-held">{k.heldMessage}</span>}
       <time className="muted" dateTime={new Date(createdAt).toISOString()} title={fullTime} aria-label={fullTime}>
         {clock ? clock.format(createdAt) : fullTime}
       </time>

@@ -202,7 +202,7 @@ export function alertText(
   m: Messages['notifications'],
 ): { title: string; body: string } {
   const detail = full ? alertDetail(full, kind) : {};
-  const line = m.alert[kind](detail.agent);
+  const line = kind === 'handback' ? m.alert.handback(detail.agent, detail.handBack) : m.alert[kind](detail.agent);
   return { title: conv.title || 'Harness Relay', body: detail.text ? `${line}\n${detail.text}` : line };
 }
 

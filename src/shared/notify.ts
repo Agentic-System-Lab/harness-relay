@@ -3,7 +3,7 @@
 // (`src/server/push.ts`). Both decide what happened the same way, here, from the sidebar's summaries.
 
 import { splitAsk } from './ask';
-import { handBackNote } from './handBack';
+import { handBackNote, handBackOf } from './handBack';
 import { stepsOfMessage } from './steps';
 import type {
   AlertKind,
@@ -11,6 +11,7 @@ import type {
   ChatMessage,
   Conversation,
   ConversationSummary,
+  HandBackReason,
   ProjectAdjustment,
   ProjectAdjustmentPlan,
 } from './types';
@@ -188,6 +189,8 @@ export interface AlertDetail {
   agent?: string;
   /** What it said (a reply, a question) or asks to do (a command, a file), as one short line. */
   text?: string;
+  /** Why Harness Relay handed the chat back (`handback`): a task waiting for the user's review is told apart. */
+  handBack?: HandBackReason;
 }
 
 const textOf = (m: ChatMessage) =>
@@ -212,7 +215,8 @@ export function alertDetail(conv: Pick<Conversation, 'agents' | 'messages'>, kin
   if (kind === 'handback') {
     const note = handBackNote(conv.messages);
     const text = note ? snippet(textOf(note)) : '';
-    return text ? { text } : {};
+    const reason = note ? handBackOf(note) : undefined;
+    return { ...(text ? { text } : {}), ...(reason ? { handBack: reason } : {}) };
   }
   for (let i = conv.messages.length - 1; i >= 0; i--) {
     const m = conv.messages[i]!;

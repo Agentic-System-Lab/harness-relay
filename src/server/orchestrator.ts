@@ -146,8 +146,19 @@ import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
 import { mayReviewAgain, reviewStart, unfinishedReview } from '../shared/review';
 import { splitTask, type TaskOp } from '../shared/task';
-import { TASK_READ_SEEN, TASK_SEEN, applyTaskOps, projectFolderOf, stoppedLast, taskNow, wakesInARow } from './taskGroups';
-import { handBackNote, handBackOf, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../shared/handBack';
+import {
+  TASK_READ_SEEN,
+  TASK_SEEN,
+  applyTaskOps,
+  openingGoes,
+  projectFolderOf,
+  runEndStep,
+  stoppedLast,
+  taskDone,
+  taskNow,
+  wakesInARow,
+} from './taskGroups';
+import { handBackNote, handBackOf, handBackReason, handedBack, pendingJobHandBack, relayMade, withoutHandBack } from '../shared/handBack';
 import { knownSecrets } from './projectSecrets';
 import {
   defaultFixedCommandDeps,
@@ -4737,6 +4748,8 @@ export class Orchestrator {
   private planning = new Map<string, AbortController>();
   private startingPlans = new Map<string, Promise<string[]>>();
   private deletingProjects = new Set<string>();
+  /** The chats whose first message, kept while the tasks they depend on were unfinished, is being sent (`sendOpening()`). */
+  private opening = new Set<string>();
 
   /** Called synchronously before demotion or deletion can clear project state. */
   prepareProjectRemoval(id: string): void {
@@ -4904,11 +4917,19 @@ export class Orchestrator {
     return work;
   }
 
-  private async openPlannedChat(groupId: string, id: string, message: string, suggested: boolean): Promise<void> {
+  /**
+   * Sends a lead-planned chat's first message, or (unless `now`) keeps it while a task it depends on is not finished
+   * (`waitsForDepends()`): it is sent once they are (`releaseOpenings()`), or when the user starts it (`openTaskNow()`).
+   */
+  private async openPlannedChat(groupId: string, id: string, message: string, suggested: boolean, now = false): Promise<void> {
     const receipt = { scope: 'project-plan', id, digest: id };
     // Deleting or moving a reserved chat is the user's decision. Never recreate it or send outside the project.
     if (!needsPlanOpening(this.store.groupOf(id) === groupId, Boolean(this.store.taskReceipt(receipt)))) return;
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (!openingGoes(this.waitsForDepends(groupId, id), now)) {
+      this.store.holdTaskOpening(groupId, id, message, suggested);
+      return;
+    }
     const root = this.store.getGroup(groupId)?.task?.root;
     if (root) await this.giveProjectFolder(id, root);
     if (this.store.groupOf(id) !== groupId) return;
@@ -6522,6 +6543,8 @@ export class Orchestrator {
               : run.autoFixNext
                 ? this.startAutoFix(conv, run.autoFixNext)
                 : this.startQueued(conv) || this.wakeThread(conv.id));
+          // A project's task done for now: the user's review, or the tasks waiting for it go on.
+          if (!next && !run.abort.signal.aborted) this.taskRunEnded(conv);
           if (!next) this.emitStatus(conv.id);
           this.trace(conv);
         }
@@ -8388,6 +8411,143 @@ export class Orchestrator {
     if (this.isRunning(convId) || conv.queue?.length) throw new HttpError(409, t().busy);
     if (!this.store.taskWaiting(groupId)[convId]) throw new HttpError(409, t().taskReadEmpty);
     await this.start(conv, t().taskReadMessage, { keepTeam: true, request, question: 'new' });
+  }
+
+  /**
+   * A project's task is settled (docs/architecture.md, "Projects"): its team is not at work, nothing waits in its
+   * queue, its latest message is a reply that ended well (not one that failed or the user stopped), and it waits for
+   * no decision of the user's (an approval, a question, a team, a pause) nor for a background job's end.
+   */
+  private taskSettled(conv: Conversation): boolean {
+    if (this.isRunning(conv.id) || this.deleting.has(conv.id) || conv.queue?.length) return false;
+    const last = conv.messages.findLast((m) => m.author.kind !== 'system');
+    if (last?.author.kind !== 'agent' || last.status !== 'done') return false;
+    if (stoppedLast(conv.messages) || this.projectNeedsUser(conv)) return false;
+    return !this.jobs?.running(conv.id).length;
+  }
+
+  /**
+   * A project's task is finished: settled, and not handed back to the user (in a project whose tasks the user
+   * reviews, `task-review` until they approve it). The tasks that depend on it may start (`releaseOpenings()`).
+   */
+  private taskFinished(conv: Conversation): boolean {
+    return taskDone(this.taskSettled(conv), handedBack(conv.messages));
+  }
+
+  /** Whether a task of the project depends on one that is not finished (`taskFinished()`): it waits to start. */
+  private waitsForDepends(groupId: string, id: string): boolean {
+    const depends = this.store.taskThreads(groupId).find((thread) => thread.id === id)?.dependsOn ?? [];
+    return depends.some((on) => {
+      const dep = this.store.get(on);
+      return dep !== undefined && !this.taskFinished(dep);
+    });
+  }
+
+  /**
+   * A project's task whose run ended with nothing else started after it (`start()`), settled (`taskSettled()`): in a
+   * project whose tasks the user reviews (`TaskReview` `manual`), Harness Relay hands it back to the user for their
+   * review (`task-review`, which the alerts and the board's For me to handle show), its messages to the other tasks
+   * held and the tasks that depend on it waiting until they approve it (`approveTask()`); otherwise, the tasks that
+   * depend on it and waited for it start (`releaseOpenings()`).
+   */
+  private taskRunEnded(conv: Conversation): void {
+    if (this.closing || this.store.get(conv.id) !== conv) return;
+    const group = this.store.taskGroupOf(conv.id);
+    if (!group) return;
+    const step = runEndStep(group.task.review, this.taskSettled(conv), handedBack(conv.messages));
+    if (step === 'review') {
+      const held = this.store.heldTaskMessages(group.id, conv.id);
+      const waiting = this.store.taskThreads(group.id).filter((thread) => thread.held && thread.dependsOn?.includes(conv.id)).length;
+      this.handBack(conv, 'task-review', t().taskReview.note(held, waiting));
+    } else if (step === 'release') this.releaseOpenings(group.id);
+  }
+
+  /**
+   * The user approves a project task's finished work (its `task-review` hand-back, `POST /api/conversations/:id/task-review`):
+   * its note says so, the messages it held for the other tasks go out (those sent to a task by name starting it, as any
+   * would, `wakeThread()`), and the tasks that depend on it start once nothing else holds them (`releaseOpenings()`).
+   */
+  approveTask(convId: string): void {
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    const group = this.store.taskGroupOf(convId);
+    if (!group || handBackReason(conv.messages) !== 'task-review' || this.isRunning(convId)) {
+      throw new HttpError(409, t().taskReview.gone);
+    }
+    this.approvedNote(conv);
+    this.goOn(group.id, convId);
+  }
+
+  /** The review note of a task the user approved (or whose project stopped asking): it reads so, and waits no more. */
+  private approvedNote(conv: Conversation): void {
+    const note = handBackNote(conv.messages);
+    if (!note || handBackOf(note) !== 'task-review') return;
+    note.parts = [{ type: 'text', text: t().taskReview.approved }];
+    this.hub.emit(conv.id, { type: 'message', message: note });
+    this.store.saveMessage(conv.id, note, true);
+    this.emitStatus(conv.id);
+  }
+
+  /** What waited for the user's review goes on: the messages held (by `from`, else every task's), then their tasks. */
+  private goOn(groupId: string, from?: string): void {
+    if (this.store.releaseTaskMessages(groupId, from)) {
+      for (const thread of this.store.taskThreads(groupId)) if (thread.id !== from) this.wakeThread(thread.id);
+    }
+    this.releaseOpenings(groupId);
+  }
+
+  /**
+   * A project's review choice changed (`PUT /api/groups/:id/task` with `review`): when its tasks no longer wait for the
+   * user's review (`auto`), every review hand-back is settled as approved and everything held goes on (`goOn()`).
+   */
+  taskReviewChanged(groupId: string): void {
+    const group = this.store.getGroup(groupId);
+    if (!group?.task || group.task.review === 'manual') return;
+    for (const thread of this.store.taskThreads(groupId)) {
+      const conv = this.store.get(thread.id);
+      if (conv && !this.isRunning(conv.id)) this.approvedNote(conv);
+    }
+    this.goOn(groupId);
+  }
+
+  /**
+   * The lead-planned chats of a project whose first message waits for the tasks they depend on (`TaskThread.held`) start
+   * once none of those is unfinished (`waitsForDepends()`): finished, approved where the user reviews them, or no longer
+   * one they depend on (moved out, deleted, taken off the list). A chat no longer in the project forgets its message.
+   */
+  releaseOpenings(groupId: string): void {
+    if (this.closing || this.deletingProjects.has(groupId)) return;
+    const openings = this.store.taskOpenings(groupId);
+    if (!openings.length) return;
+    const ids = new Set(this.store.taskThreads(groupId).map((thread) => thread.id));
+    for (const opening of openings) {
+      if (!ids.has(opening.convId)) this.store.dropTaskOpening(opening.convId);
+      else if (openingGoes(this.waitsForDepends(groupId, opening.convId), false)) {
+        void this.sendOpening(groupId, opening).catch((err: unknown) =>
+          console.warn('[orchestrator] could not start a task that waited:', (err as Error).message),
+        );
+      }
+    }
+  }
+
+  /** The user starts a task that waits for the tasks it depends on, now (`POST /api/conversations/:id/task-opening`). */
+  async openTaskNow(convId: string): Promise<void> {
+    const groupId = this.store.taskGroupOf(convId)?.id;
+    const opening = groupId ? this.store.taskOpenings(groupId).find((o) => o.convId === convId) : undefined;
+    if (!groupId || !opening) throw new HttpError(409, t().taskReview.started);
+    await this.sendOpening(groupId, opening);
+  }
+
+  /** Sends the first message a chat waited with, once (its receipt keeps it from going twice), and forgets it. */
+  private async sendOpening(groupId: string, opening: { convId: string; message: string; suggested: boolean }): Promise<void> {
+    if (this.opening.has(opening.convId)) return;
+    this.opening.add(opening.convId);
+    try {
+      await this.openPlannedChat(groupId, opening.convId, opening.message, opening.suggested, true);
+      this.store.dropTaskOpening(opening.convId);
+    } finally {
+      this.opening.delete(opening.convId);
+    }
   }
 
   /**

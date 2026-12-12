@@ -397,6 +397,72 @@ def Laws.plain_group_drops_depends(a, b):
     case False{} False{}:
       {==}
 
+def Laws.reviewed_task_message_held():
+  {==}
+
+def Laws.message_to_user_never_held(m):
+  match m:
+    case Proj.ReviewManual{}:
+      {==}
+    case Proj.ReviewAuto{}:
+      {==}
+
+def Laws.auto_review_never_holds(u):
+  {==}
+
+def Laws.held_message_never_read():
+  {==}
+
+def Laws.agent_never_approves_task():
+  {==}
+
+def Laws.unsettled_run_end_does_nothing(m, h):
+  match m:
+    case Proj.ReviewManual{}:
+      {==}
+    case Proj.ReviewAuto{}:
+      {==}
+
+def Laws.handed_back_run_end_does_nothing(m, s):
+  match m s:
+    case Proj.ReviewManual{} True{}:
+      {==}
+    case Proj.ReviewManual{} False{}:
+      {==}
+    case Proj.ReviewAuto{} True{}:
+      {==}
+    case Proj.ReviewAuto{} False{}:
+      {==}
+
+def Laws.reviewed_run_end_never_releases(s, h):
+  match s h:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.settled_reviewed_task_asks_for_review():
+  {==}
+
+def Laws.handed_back_task_never_finished(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.opening_never_starts_before_its_dependencies():
+  {==}
+
+def Laws.opening_waits_for_handed_back_dependency(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.project_chat_never_writes_root():
   {==}
 
