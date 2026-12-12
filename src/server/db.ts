@@ -878,18 +878,33 @@ const MIGRATIONS: string[] = [
   CREATE INDEX notifications_by_group ON notifications(group_id);`,
   // 69: default file permission level for a project's new tasks (`TaskGroupInfo.permission`: 'read-only' | 'edit' | 'auto' | 'full').
   `ALTER TABLE conversation_groups ADD COLUMN task_permission TEXT;`,
-  // 70: durable runs (docs/proposals/durable-runs.md): one record for each run (`durable_runs`: its status, phase,
+  // 70: how a project's tasks go on once one finishes (`TaskGroupInfo.review`: 'manual' | 'auto', NULL: 'auto', a project
+  // made before the choice) and how it was set to start (`TaskGroupInfo.start`); a task's message to the other tasks held
+  // until the user approves its sender (`task_messages.held`); and the first message of a lead-planned chat that waits
+  // for the tasks it depends on (`task_openings`), deleted with the chat or the project, or once it is sent.
+  `ALTER TABLE conversation_groups ADD COLUMN task_review TEXT;
+  ALTER TABLE conversation_groups ADD COLUMN task_start TEXT;
+  ALTER TABLE task_messages ADD COLUMN held INTEGER;
+  CREATE INDEX task_messages_held ON task_messages(group_id, from_conversation_id) WHERE held = 1;
+  CREATE TABLE task_openings (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    message         TEXT NOT NULL,
+    suggested       INTEGER NOT NULL DEFAULT 0,
+    lang            TEXT,
+    created_at      INTEGER NOT NULL
+  );
+  CREATE INDEX task_openings_group ON task_openings(group_id);`,
+  // 71: durable runs (docs/proposals/durable-runs.md): one record for each run (`durable_runs`: its status, phase,
   // checkpoint and restarts), the timers that wake something later (`durable_timers`: a member's turn put off until a
   // usage limit resets, a model passed over, a pause reminder, a signal or a queued job's wake tried again), what
   // starts a run from outside (`durable_signals`, at most once for each key, with the run it was delivered to) and the
   // run log (`run_events`). Where a run's turns stood (`conversations.resume`) and a tracking schedule's run in flight
   // (`tracking.inFlight`) move into run records, and are no longer kept there; a conversation that had both keeps the
-  // turns (one run at a time), and the schedule's goal goes on at its next time. A member's reader in a chat
-  // (`agent_sessions.reader_slot`, `memberReader()`): the number of its folder among the readers', kept with its session
-  // so that what its runs are kept from is the same after a restart.
-  `ALTER TABLE agent_sessions ADD COLUMN reader_slot INTEGER;
-
-  CREATE TABLE IF NOT EXISTS durable_runs (
+  // turns (one run at a time), and the schedule's goal goes on at its next time. Each member's reader in a chat
+  // (`member_readers`, `memberReader()`): the number of its folder among the readers', never another's, kept with the
+  // chat so that what its runs are kept from is the same after a restart.
+  `CREATE TABLE IF NOT EXISTS durable_runs (
     id              TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     status          TEXT NOT NULL,
@@ -945,6 +960,13 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS run_events_run ON run_events(run_id, seq);
   CREATE INDEX IF NOT EXISTS run_events_conv ON run_events(conversation_id, seq);
+
+  CREATE TABLE IF NOT EXISTS member_readers (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    agent_id        TEXT NOT NULL,
+    slot            INTEGER NOT NULL UNIQUE,
+    PRIMARY KEY (conversation_id, agent_id)
+  );
 
   INSERT INTO durable_runs (id, conversation_id, status, phase, origin, checkpoint, resumes, clean, started_at, updated_at, ended_at)
     SELECT lower(hex(randomblob(16))), id, 'running', 'turns', 'user',

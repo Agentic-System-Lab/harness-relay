@@ -32,6 +32,8 @@ describe('client routes', () => {
     expect(routeFromHash('#/c/abc/')).toEqual({ page: 'chat', id: 'abc' });
     expect(routeFromHash('#/c/')).toEqual({ page: 'home' });
     expect(routeFromHash('#/schedule')).toEqual({ page: 'schedule' });
+    // New project: a page of its own, as New chat and New automation are.
+    expect(routeFromHash('#/new-project')).toEqual({ page: 'newProject' });
     // A project's page, or the page at one of its sections (a reply's Board link); an unknown one, or its
     // overview, opens the page at its top.
     expect(routeFromHash('#/task/g1')).toEqual({ page: 'task', id: 'g1' });
@@ -62,6 +64,7 @@ describe('client routes', () => {
       '#/',
       '#/new',
       '#/schedule',
+      '#/new-project',
       '#/c/abc',
       '#/c/abc/msg-1',
       '#/task/g1',

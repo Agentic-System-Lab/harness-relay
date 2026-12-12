@@ -38,7 +38,12 @@ function reopen(): Database {
 }
 
 /** Restore the project tables from schema 54 before replaying migrations against older databases. */
+/** Undoes schema 70 (a project's task review, held messages and first messages); 71's tables are made only when missing. */
+const UNDO_SCHEMA_70 =
+  'DROP TABLE task_openings; DROP INDEX task_messages_held; ALTER TABLE task_messages DROP COLUMN held; ALTER TABLE conversation_groups DROP COLUMN task_review; ALTER TABLE conversation_groups DROP COLUMN task_start;';
+
 function restoreProjectSchema54(): void {
+  db.exec(UNDO_SCHEMA_70);
   const triggers = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'task_updated_*'").all();
   for (const { name } of triggers) db.exec(`DROP TRIGGER "${String(name).replace(/"/g, '""')}"`);
   db.exec(`DROP TRIGGER project_goal_review;
@@ -236,7 +241,7 @@ describe('Store (SQLite)', () => {
     db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
       ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested;
       ALTER TABLE task_cards DROP COLUMN source_message_id; ALTER TABLE task_cards DROP COLUMN source_thread_id;
-      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = 57;`);
+      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; ${UNDO_SCHEMA_70} PRAGMA user_version = 57;`);
     const read = new Store(reopen());
     for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
       expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
@@ -986,7 +991,7 @@ describe('Store (SQLite)', () => {
     expect(new Store(reopen()).get(conv.id)!.messages[0]!.status).toBe('aborted');
   });
 
-  it('marks the replies a stop of the server cut off (schema 67), and moves where turns stood and a run in flight into run records (schema 70)', () => {
+  it('marks the replies a stop of the server cut off (schema 67), and moves where turns stood and a run in flight into run records (schema 71)', () => {
     const store = new Store(db);
     const conv = sampleConversation();
     store.create(conv);
@@ -1023,9 +1028,9 @@ describe('Store (SQLite)', () => {
       lang: 'en',
       at: 5,
     };
-    // As a server before schema 70 left them: where the turns stood on the conversation, the run in flight on its schedule.
-    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
-             PRAGMA user_version = 69;`);
+    // As a server before schema 71 left them: where the turns stood on the conversation, the run in flight on its schedule.
+    db.exec(`DROP TABLE member_readers; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+             PRAGMA user_version = 70;`);
     db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(JSON.stringify({ ...resume, resumes: 1, clean: true }), conv.id);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
       JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),
@@ -1058,8 +1063,8 @@ describe('Store (SQLite)', () => {
     ).not.toContain('inFlight');
 
     // A run in flight in a chat with no record of where its turns stood: a record of its own, tracked.
-    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
-             PRAGMA user_version = 69;`);
+    db.exec(`DROP TABLE member_readers; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+             PRAGMA user_version = 70;`);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
       JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),
       chat.id,
@@ -1114,6 +1119,7 @@ describe('Store (SQLite)', () => {
       ALTER TABLE notifications_v67 RENAME TO notifications;
       CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
       ALTER TABLE conversation_groups DROP COLUMN task_permission;
+      ${UNDO_SCHEMA_70}
       PRAGMA user_version = 67;
     `);
     const migrated = new Store(reopen());
@@ -1583,7 +1589,7 @@ describe('Store (SQLite)', () => {
     const hasUiReply = () => Boolean(db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'").get());
 
     db.exec(
-      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = ${version};`,
+      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; ${UNDO_SCHEMA_70} PRAGMA user_version = ${version};`,
     );
     expect(hasUiReply()).toBe(false);
 

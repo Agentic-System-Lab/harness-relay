@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { FOLDER_MIME_TYPE, TASK_LIMITS, type VoiceStatus } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
-import { chooseToCreate } from '../support/app';
+import { chooseToCreate, newProjectPage } from '../support/app';
 import { availableDraftApps } from '../support/draft-apps';
 import { syntheticMicrophone } from '../support/voice';
 
@@ -12,7 +12,7 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   await syntheticMicrophone(page, await relay.api<VoiceStatus>('/api/voice'));
   await page.route('**/api/voice/transcribe', (route) => route.fulfill({ json: { text: 'Review the brief' } }));
   await chooseToCreate(page, 'New project');
-  const dialog = page.getByRole('dialog', { name: en.sidebar.newProject });
+  const dialog = newProjectPage(page);
   const goal = dialog.getByRole('textbox', { name: en.taskGroup.goalLabel });
   const guide = dialog.getByRole('link', { name: en.taskGroup.goalExamplesLink });
   await expect(guide).toHaveAttribute('href', /\/docs\/projects\/#goal-examples$/);
@@ -63,9 +63,11 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   await (await pickFile).setFiles({ name: 'brief.txt', mimeType: 'text/plain', buffer: Buffer.from('The brief') });
   const brief = dialog.getByRole('button', { name: en.composer.removeFile('brief.txt') });
   await expect(brief).toBeVisible();
-  // A file is the only change so far; Escape needs the same confirmation as typed text.
-  await page.keyboard.press('Escape');
-  await page.getByRole('alertdialog').getByRole('button', { name: en.dialogs.keepEditing }).click();
+  // A page as New chat is: what is on it stays while the user looks elsewhere, and is there on coming back.
+  await page.evaluate(() => (location.hash = '#/'));
+  await expect(dialog).toHaveCount(0);
+  await chooseToCreate(page, 'New project');
+  await expect(page).toHaveURL(/#\/new-project$/);
   await expect(brief).toBeVisible();
 
   const folder = info.outputPath('references');
@@ -118,12 +120,13 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   await page.getByRole('link', { name: en.taskGroup.newTaskIn('Planning') }).click();
   await expect(page.locator('.chat-options > summary')).toContainText(en.permissions['read-only'].label);
   await page.goBack();
-  // GoalEditor on the project overview also links directly to the goal examples docs section.
-  await page.getByRole('button', { name: en.taskGroup.projectActions }).click();
-  await page.getByRole('menuitem', { name: en.taskGroup.editGoal }).click();
-  const editGuide = page.locator('.task-goal-form').getByRole('link', { name: en.taskGroup.goalExamplesLink });
+  // Project settings on the project overview also links directly to the goal examples docs section.
+  await page.getByRole('button', { name: en.taskGroup.settings.open }).click();
+  const adjust = page.getByRole('dialog', { name: en.taskGroup.settings.open });
+  const editGuide = adjust.getByRole('link', { name: en.taskGroup.goalExamplesLink });
   await expect(editGuide).toHaveAttribute('href', /\/docs\/projects\/#goal-examples$/);
-  await page.locator('.task-goal-form').getByRole('button', { name: en.common.cancel }).click();
+  await adjust.getByRole('button', { name: en.common.cancel }).click();
+  await expect(adjust).toHaveCount(0);
   await page.reload();
   const [fileDownload] = await Promise.all([
     page.waitForEvent('download'),

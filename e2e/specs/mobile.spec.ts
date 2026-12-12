@@ -1231,15 +1231,22 @@ test.describe('on a phone', () => {
     await expect(panel.getByRole('button', { name: doc, exact: true })).toBeFocused();
     await expect(panel.getByRole('heading', { name: 'Files' })).toBeVisible();
     await expect(back).toHaveCount(0);
-    // A code file opens at its top: sideways in its own box, under its line numbers, down with the pane.
+    // A code file opens at its top, down with the pane; nothing scrolls sideways: its long lines wrap under their
+    // numbers.
     await panel.getByTitle('route.ts', { exact: true }).tap();
     const code = panel.locator('.code-view');
     await expect(code).toBeVisible();
     expect(await pane.evaluate((el) => el.scrollTop)).toBe(0);
     await expect(panel).not.toHaveClass(/\bscrolled\b/);
     const codeOverflow = await overflow(code);
-    expect(codeOverflow.sideways).toBeGreaterThan(1);
+    expect(codeOverflow.sideways).toBeLessThanOrEqual(1);
     expect(codeOverflow.down).toBeLessThanOrEqual(1);
+    expect(
+      await code
+        .locator('.code-line')
+        .first()
+        .evaluate((el) => el.getClientRects().length),
+    ).toBeGreaterThan(1);
     expect((await overflow(pane)).down).toBeGreaterThan(1);
     expect((await overflow(pane)).sideways).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);

@@ -1,0 +1,210 @@
+import type { Conversation, ConversationGroup, TaskBoard } from '../../src/shared/types';
+import { en } from '../../src/web/locales/en';
+import { expect, test } from '../fixtures';
+import { chooseToCreate, finishedReply, send, showTaskList, TURN_MS, newProjectPage } from '../support/app';
+import type { RelayServer } from '../support/relay';
+
+/*
+ * A project's task review (docs/architecture.md, "Projects"): New project asks for it (reviewing each task by
+ * default), a task done for now waits for the user's review with its messages to the other tasks held, and
+ * Approve and continue (in the chat or in For me to handle) sends them on; Project settings changes the project's
+ * name, goal, default permission, how it starts and its review, each saying what the change does.
+ */
+
+/** A project made through the API, its review choice given, with chats of one member each in it (their ids by title). */
+async function project(relay: RelayServer, name: string, review: 'manual' | 'auto', titles: string[]) {
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name } });
+  await relay.api(`/api/groups/${group.id}/task`, { method: 'PUT', body: { task: true, goal: 'Ship v2', review } });
+  const chats: Record<string, string> = {};
+  for (const title of titles) {
+    const conv = await relay.api<Conversation>('/api/conversations', {
+      body: {
+        title,
+        groupId: group.id,
+        agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 8, permission: 'read-only', cwd: relay.workDir },
+      },
+    });
+    chats[title] = conv.id;
+  }
+  return { id: group.id, chats };
+}
+
+test('New project is a page as New chat is, and asks how its tasks go on once done, reviewing each by default', async ({ page, relay }) => {
+  await chooseToCreate(page, 'New project');
+  // A page of its own, as New chat and New automation are, not a dialog.
+  await expect(page).toHaveURL(/#\/new-project$/);
+  await expect(page.getByRole('heading', { level: 1, name: en.sidebar.newProject })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const dialog = newProjectPage(page);
+  // What a project is, then Change the lead member → as on New chat; no list of what changes for a group's chats.
+  await expect(dialog).not.toContainText(en.taskGroup.makeEffects[0]!);
+  await dialog.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Draft kept');
+  await dialog.getByRole('link', { name: en.newChat.changeLead }).click();
+  await expect(page).toHaveURL(/#\/settings\/lead$/);
+  // Settings offers the way back, and the draft is as it was.
+  await page.getByRole('link', { name: en.taskGroup.returnToDraft }).click();
+  await expect(page).toHaveURL(/#\/new-project$/);
+  await expect(dialog.getByRole('textbox', { name: en.taskGroup.nameLabel })).toHaveValue('Draft kept');
+  const review = dialog.getByRole('group', { name: en.taskGroup.review.legend });
+  // Below How to start.
+  const [start, below] = await Promise.all([
+    dialog.getByRole('group', { name: en.taskGroup.start.legend }).boundingBox(),
+    review.boundingBox(),
+  ]);
+  expect(start!.y + start!.height).toBeLessThanOrEqual(below!.y + 1);
+  await expect(review.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) })).toBeChecked();
+  await expect(review).toContainText(en.taskGroup.review.manual.hint);
+  // A long form: the round ↓ at the start of the buttons' row says more is below, scrolls the fields there, and goes
+  // once they end, as on New chat.
+  await page.setViewportSize({ width: 390, height: 700 });
+  const hint = dialog.getByRole('button', { name: en.newChat.scrollDown });
+  await expect(hint).toBeVisible();
+  const [arrow, create] = await Promise.all([hint.boundingBox(), dialog.getByRole('button', { name: en.taskGroup.create }).boundingBox()]);
+  expect(arrow!.x + arrow!.width).toBeLessThanOrEqual(create!.x);
+  const fields = page.getByRole('region', { name: en.sidebar.newProject });
+  await hint.click();
+  await expect.poll(() => fields.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await fields.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(hint).toHaveCount(0);
+  await expect(review).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // No warning that members may copy their chat into the project.
+  await expect(dialog).not.toContainText('Members may copy what their own chat holds');
+  await dialog.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Reviewed');
+  await dialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Ship the v2 API');
+  await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
+  const request = page.waitForRequest((req) => req.method() === 'PUT' && /\/api\/groups\/[^/]+\/task$/.test(req.url()));
+  await dialog.getByRole('button', { name: en.taskGroup.create }).click();
+  expect((await request).postDataJSON()).toMatchObject({ review: 'manual', start: 'manual' });
+  await expect(dialog).toHaveCount(0);
+  const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Reviewed')!;
+  expect(group.task).toMatchObject({ review: 'manual', start: 'manual' });
+});
+
+test('a task done waits for my review, its message held, and goes on once I approve it', async ({ page, relay }) => {
+  test.setTimeout(TURN_MS * 3);
+  const { id, chats } = await project(relay, 'Launch', 'manual', ['Schema', 'API']);
+  await page.goto(`${relay.base}/#/c/${chats.Schema}`);
+  await send(page, 'The endpoints can start e2e:taskmsg=API');
+  const part = (await finishedReply(page, 'Claude')).locator('.task-part');
+  await expect(part).toContainText('Sent to "API"');
+  await expect(part).toContainText(en.taskGroup.heldMessage);
+  // Relay's note: done, waiting for the user's review; Approve and continue beside it.
+  const note = page.locator('.msg-system').last();
+  await expect(note).toContainText('This task is done and waits for your review.', { timeout: TURN_MS });
+  await expect(note.getByRole('button', { name: en.taskGroup.approve })).toBeVisible();
+
+  // The board: in For me to handle, its row saying so, the message held and API not woken.
+  await page.goto(`${relay.base}/#/task/${id}`);
+  const pending = page.getByRole('region', { name: 'For me to handle' });
+  const decision = pending.locator('.project-pending-decision');
+  await expect(decision).toContainText('Schema');
+  await expect(decision).toContainText(en.taskGroup.handBackReason['task-review']);
+  await expect(pending.getByRole('link', { name: en.taskGroup.decideIn(en.taskGroup.reviewTask, 'Schema') })).toBeVisible();
+  await showTaskList(page);
+  await expect(page.locator('.task-thread').filter({ hasText: 'Schema' }).locator('.conv-status')).toHaveText(en.sidebar.reviewStatus);
+  await expect(page.locator('.task-message').filter({ hasText: 'The endpoints can start' })).toContainText(en.taskGroup.heldMessage);
+  expect((await relay.api<TaskBoard>(`/api/groups/${id}/task`)).waiting).toEqual({});
+
+  // Approved from For me to handle: the message goes out and starts API's turn.
+  await pending.getByRole('button', { name: en.taskGroup.decideIn(en.taskGroup.approve, 'Schema') }).click();
+  await expect(pending).toContainText('Nothing to handle');
+  await page.goto(`${relay.base}/#/c/${chats.API}`);
+  await expect(page.getByText('Relay, for project messages 1/3')).toBeVisible({ timeout: TURN_MS });
+  await finishedReply(page, 'Claude');
+  // API's own turn, done, waits for the review in turn: approved from its chat this time.
+  const apiNote = page.locator('.msg-system').last();
+  await expect(apiNote).toContainText('This task is done and waits for your review.', { timeout: TURN_MS });
+  await apiNote.getByRole('button', { name: en.taskGroup.approve }).click();
+  await expect(page.locator('.msg-system').last()).toHaveText('You approved this task’s result, and the project goes on.');
+});
+
+test('a planned task that waits for another says so on the map and in the list, and Start now starts it at once', async ({
+  page,
+  relay,
+}) => {
+  test.setTimeout(TURN_MS * 3);
+  await chooseToCreate(page, 'New project');
+  const form = newProjectPage(page);
+  await form.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Minesweeper');
+  await form.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Build a minesweeper web game');
+  await form.getByRole('radio', { name: /starts them/ }).check();
+  await form.getByRole('button', { name: en.taskGroup.create }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Minesweeper' })).toBeVisible();
+  // The rules, done, wait for my review (the default); the page, planned to depend on them, waits too.
+  await expect(page.locator('.project-pending-decision')).toContainText('Write the rules', { timeout: TURN_MS * 2 });
+  await expect(page.locator('.task-map-node').filter({ hasText: 'Build the page' }).locator('.task-map-held')).toContainText(
+    en.taskGroup.heldShort,
+  );
+  await showTaskList(page);
+  const row = page.locator('.task-thread').filter({ has: page.locator('.task-thread-title', { hasText: 'Build the page' }) });
+  await expect(row).toContainText(en.taskGroup.heldReview(['Write the rules']));
+  const build = (await relay.api<Conversation[]>('/api/conversations')).find((c) => c.title === 'Build the page')!;
+  expect((await relay.api<Conversation>(`/api/conversations/${build.id}`)).messages).toEqual([]);
+  // Start now: the plan's first message goes, before the review, and the task waits no longer.
+  await row.getByRole('button', { name: en.taskGroup.decideIn(en.taskGroup.startNow, 'Build the page') }).click();
+  await expect(row).not.toContainText(en.taskGroup.heldReview(['Write the rules']));
+  await expect(page.locator('.task-map-held')).toHaveCount(0);
+  await page.goto(`${relay.base}/#/c/${build.id}`);
+  await expect(page.locator('.msg-user').first()).toContainText('Build the game page from the rules');
+  await finishedReply(page, 'Claude');
+  // The rules still wait for my review.
+  const rules = (await relay.api<Conversation[]>('/api/conversations')).find((c) => c.title === 'Write the rules')!;
+  await page.goto(`${relay.base}/#/c/${rules.id}`);
+  await expect(page.locator('.msg-system').last()).toContainText('This task is done and waits for your review.');
+});
+
+test('Project settings, a drawer as a chat’s team settings, change the name, goal, permission, start and review together, saying what each change does', async ({
+  page,
+  relay,
+}) => {
+  const { id } = await project(relay, 'Launch', 'manual', []);
+  await page.goto(`${relay.base}/#/task/${id}`);
+  // The page says how the project runs, beside its dates.
+  const dates = page.locator('.project-dates');
+  await expect(dates).toContainText(`${en.taskGroup.settings.permissionTerm}${en.permissions.auto.label}`);
+  await expect(dates).toContainText(`${en.taskGroup.settings.reviewTerm}${en.taskGroup.settings.reviewValue.manual}`);
+  const open = page.getByRole('button', { name: en.taskGroup.settings.open });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: en.taskGroup.settings.open });
+  await expect(dialog).toHaveClass(/\bdrawer\b/);
+  await expect(dialog).toContainText(en.taskGroup.settings.intro('Launch'));
+  const name = dialog.getByRole('textbox', { name: en.taskGroup.nameLabel });
+  const goal = dialog.getByRole('textbox', { name: en.taskGroup.goalLabel });
+  await expect(name).toBeFocused();
+  // Closing on what was typed asks first; kept, the drawer stays as it was.
+  await name.fill('Launch draft');
+  await page.keyboard.press('Escape');
+  const discard = page.getByRole('alertdialog', { name: en.dialogs.discardTitle });
+  await discard.getByRole('button', { name: en.dialogs.keepEditing }).click();
+  await expect(discard).toHaveCount(0);
+  await expect(name).toHaveValue('Launch draft');
+  await name.fill('Launch');
+  await expect(name).toHaveAccessibleDescription(en.taskGroup.settings.nameHelp);
+  await expect(goal).toHaveAccessibleDescription(en.taskGroup.settings.goalHelpNoTasks);
+  await expect(dialog).toContainText(en.taskGroup.settings.permissionHelp);
+  await expect(dialog).toContainText(en.taskGroup.settings.startHelp);
+  const save = dialog.getByRole('button', { name: en.common.save });
+  await expect(save).toBeDisabled();
+  const review = dialog.getByRole('group', { name: en.taskGroup.review.legend });
+  await expect(review.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) })).toBeChecked();
+  await expect(review.getByRole('status')).toHaveText(en.taskGroup.settings.reviewHelp);
+  await review.getByRole('radio', { name: new RegExp(en.taskGroup.review.auto.label) }).check();
+  await expect(review.getByRole('status')).toHaveText(en.taskGroup.settings.reviewToAuto);
+  await name.fill('Launch v2');
+  await goal.fill('Ship the v2 API and its docs');
+  const permissions = dialog.getByRole('group', { name: en.team.permission });
+  await permissions.getByRole('button', { name: en.permissions['read-only'].label, exact: true }).click();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await expect(page.getByRole('heading', { level: 1, name: 'Launch v2' })).toBeVisible();
+  await expect(page.locator('.task-goal')).toContainText('Ship the v2 API and its docs');
+  await expect(dates).toContainText(`${en.taskGroup.settings.permissionTerm}${en.permissions['read-only'].label}`);
+  await expect(dates).toContainText(`${en.taskGroup.settings.reviewTerm}${en.taskGroup.settings.reviewValue.auto}`);
+  const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)!;
+  expect(group.name).toBe('Launch v2');
+  expect(group.task).toMatchObject({ goal: 'Ship the v2 API and its docs', permission: 'read-only' });
+  expect(group.task).not.toHaveProperty('review');
+});

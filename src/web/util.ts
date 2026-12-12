@@ -31,6 +31,15 @@ export function convStatus(c: ConversationSummary, seenAt: number | undefined): 
   return c.lastStatus === 'done' ? 'unread' : undefined;
 }
 
+/** The sidebar's word for a status (`convStatus()`): a project task handed back for the user's review says so. */
+export function statusLabel(
+  status: ConvStatus,
+  c: Pick<ConversationSummary, 'handBackReason'>,
+  m: { status: Record<ConvStatus, string>; reviewStatus: string },
+): string {
+  return status === 'handback' && c.handBackReason === 'task-review' ? m.reviewStatus : m.status[status];
+}
+
 export const PROVIDER_COLOR: Record<Provider, string> = {
   claude: 'var(--claude)',
   codex: 'var(--codex)',

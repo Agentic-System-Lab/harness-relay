@@ -2,7 +2,7 @@
 
 # Durable runs
 
-> **Status: built (2026-12-12), schema 70.** What Temporal gives a workflow that matters to Harness Relay (one record of each run, timers that outlive the process, signals acted on once, a watchdog for a hung worker, a history cut down, a log of what happened), built on Harness Relay's own SQLite database and scheduler, without Temporal Server and without replay. It takes the place of six mechanisms that each kept part of a run's state their own way. The code: `src/server/durableRuns.ts`, `src/shared/durable.ts`, `src/server/heartbeat.ts`, `src/server/continueAsNew.ts`; the proofs: `bend/durable.bend`, `LAWS.bend` and `PROOF.bend` (section 13). See [Proposals](README.md) and [Tasks that run for days](multi-day-runs.md), whose A1 (a usage limit's reset), A4's remaining gaps, A7, B1 (a hung turn) and B3 (a fresh session's whole history) this closes, and whose A3 it eases (a reminder that the automation waits).
+> **Status: built (2026-12-12), schema 71.** What Temporal gives a workflow that matters to Harness Relay (one record of each run, timers that outlive the process, signals acted on once, a watchdog for a hung worker, a history cut down, a log of what happened), built on Harness Relay's own SQLite database and scheduler, without Temporal Server and without replay. It takes the place of six mechanisms that each kept part of a run's state their own way. The code: `src/server/durableRuns.ts`, `src/shared/durable.ts`, `src/server/heartbeat.ts`, `src/server/continueAsNew.ts`; the proofs: `bend/durable.bend`, `LAWS.bend` and `PROOF.bend` (section 13). See [Proposals](README.md) and [Tasks that run for days](multi-day-runs.md), whose A1 (a usage limit's reset), A4's remaining gaps, A7, B1 (a hung turn) and B3 (a fresh session's whole history) this closes, and whose A3 it eases (a reminder that the automation waits).
 
 ## 1. Why
 
@@ -109,9 +109,9 @@ Each run's life, appended as it goes: started, phases, paused, carried on, ended
 | 5 | the turn's 24 h limit alone | `TurnHeartbeat` within it, fed by the CLI's events and its process's output |
 | 6 | `jobWakeRetries` in memory | `queue_retry` timers; a job's end is a signal, acted on once |
 
-## 4. The database (schema 70)
+## 4. The database (schema 71)
 
-Migration 70 adds `durable_runs`, `durable_timers`, `durable_signals` and `run_events`, each deleted with its conversation. It moves what was in flight when the older version stopped: each valid `conversations.resume` becomes a `running` record (its `resumes` and `clean` moved onto the record), and each `tracking.inFlight` a `running` record of the chat it ran in, with its `tracking`; then both are cleared. A run an older version stopped so carries on as it would have. A conversation that had both keeps the turns (one run at a time): the schedule's goal goes on at its next time. A member's turn put off until a usage limit resets is its `usage_reset` timer alone: no column of `messages` keeps it.
+Migration 71 adds `durable_runs`, `durable_timers`, `durable_signals` and `run_events`, each deleted with its conversation. It moves what was in flight when the older version stopped: each valid `conversations.resume` becomes a `running` record (its `resumes` and `clean` moved onto the record), and each `tracking.inFlight` a `running` record of the chat it ran in, with its `tracking`; then both are cleared. A run an older version stopped so carries on as it would have. A conversation that had both keeps the turns (one run at a time): the schedule's goal goes on at its next time. A member's turn put off until a usage limit resets is its `usage_reset` timer alone: no column of `messages` keeps it.
 
 ## 5. The HTTP API
 

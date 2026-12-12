@@ -1650,12 +1650,14 @@ export interface AuthSessionView {
  * handoffs ran out (`relay`, `ConversationSettings.maxHops`), a background job ended after jobs had woken the
  * team too many times in a row (`job-wakes`, the runtime limit `jobWakesInARow`), the team checks still failed
  * after their automatic fixes (`checks`, the runtime limit `checkAutoFixes`), or a project's other tasks woke
- * this one too many times in a row (`task-wakes`, `TASK_LIMITS.wakes`). The team goes on only when the user
+ * this one too many times in a row (`task-wakes`, `TASK_LIMITS.wakes`), or a task of a project whose tasks the user
+ * reviews (`TaskReview` `manual`) finished and waits for the user's review (`task-review`: approved, its held messages
+ * go out and the tasks that depend on it may start, `Orchestrator.approveTask()`). The team goes on only when the user
  * says so (a message, Let the team continue, a project's Read now, or a check result they skip or that passes
  * for `checks`): the chat needs the user until then (`ConversationSummary.handedBack`, the alert `handback`),
  * and nothing Harness Relay sends by itself starts it meanwhile (`relayMade()` in `src/shared/handBack.ts`).
  */
-export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes'] as const;
+export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-review'] as const;
 export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
 
 /**
@@ -4530,6 +4532,10 @@ export interface TaskGroupInfo {
    * Absent on older projects: defaults to `auto` (Approve for me).
    */
   permission?: PermissionLevel;
+  /** How its tasks go on once one finishes (`TaskReview`): `manual`, else absent (`auto`, as a project made before the choice). */
+  review?: 'manual';
+  /** How it was set to start (`ProjectStart`), as New project or Project settings last chose it; absent: not said. */
+  start?: ProjectStart;
 }
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
@@ -4552,6 +4558,13 @@ export interface TaskThread {
    * member's plan for the project's chats; cleared with the task, or either one, leaving the project.
    */
   dependsOn?: string[];
+  /**
+   * A chat of the lead member's (its plan's, or one a review added) whose first message waits for the tasks it depends
+   * on to finish (and, in a project whose tasks the user reviews, to be approved): it has not started yet.
+   */
+  held?: true;
+  /** While `held`: the tasks it depends on that are not finished yet (`Orchestrator.taskBoard()`), the project's order. */
+  waitsFor?: string[];
 }
 
 /** A task board card's column, in the board's order. */
@@ -4596,6 +4609,11 @@ export interface TaskMessage {
   to?: { threadId: string; title: string };
   text: string;
   createdAt: number;
+  /**
+   * Sent by a task of a project whose tasks the user reviews (`TaskReview` `manual`): it goes out to the other tasks once
+   * the user approves its sender's work (`Orchestrator.approveTask()`); until then no task reads it nor is woken by it.
+   */
+  held?: true;
 }
 
 /**
@@ -4692,6 +4710,10 @@ export interface TaskBoard {
   root?: string;
   /** The project's default file permission level for new tasks (`TaskGroupInfo.permission`). */
   permission?: PermissionLevel;
+  /** How its tasks go on once one finishes (`TaskGroupInfo.review`, `auto` when absent). */
+  review?: TaskReview;
+  /** How it was set to start (`TaskGroupInfo.start`), when said. */
+  start?: ProjectStart;
 }
 
 /**
@@ -4701,6 +4723,15 @@ export interface TaskBoard {
  */
 export const PROJECT_STARTS = ['review', 'auto', 'manual'] as const;
 export type ProjectStart = (typeof PROJECT_STARTS)[number];
+
+/**
+ * How a project's tasks go on once one finishes (New project, Project settings): `manual`, the default, notifies the user
+ * and hands the task back for their review (`HandBackReason` `task-review`); its messages to the other tasks are held
+ * and the tasks that depend on it wait until the user approves it. `auto`: they go on at once, the tasks that depend on
+ * it starting once it finishes. A project made before the choice is `auto`.
+ */
+export const TASK_REVIEWS = ['manual', 'auto'] as const;
+export type TaskReview = (typeof TASK_REVIEWS)[number];
 
 /** A chat the lead member plans for a project: its title, what it handles, and its first message. */
 export interface PlannedThread {
@@ -4770,6 +4801,8 @@ export type TaskPartAction =
       reason?: 'unknown-thread' | 'self' | 'empty';
       /** How many secrets were blanked in it before the other threads saw it (`taskGroups.ts`). */
       hidden?: number;
+      /** Sent, but held until the user approves this task's work (`TaskMessage.held`). */
+      held?: true;
     }
   | {
       kind: 'card';

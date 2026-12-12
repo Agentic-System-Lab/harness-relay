@@ -27,6 +27,7 @@ import { taskGroupName, taskThreads } from './taskGroups';
 import { InboxButton } from './components/InboxButton';
 import { GitInstallDialog } from './components/GitInstallDialog';
 import { NewChat, emptyChatDraft } from './components/NewChat';
+import { NewProject, emptyProjectDraft } from './components/NewProject';
 import { NewSchedule, type NewAutomationDraft } from './components/NewSchedule';
 import { SignIn } from './components/SignIn';
 import { TourNudge } from './components/TourNudge';
@@ -254,6 +255,8 @@ function RelayApp() {
   }, []);
   const [appStatus] = useState(() => new DraftAppStatus());
   const [chatDraft, setChatDraft] = useState(emptyChatDraft);
+  /** New project's form, kept while the user looks elsewhere (it is reset once the project is made). */
+  const [projectDraft, setProjectDraft] = useState(emptyProjectDraft);
   const [startingChat, setStartingChat] = useState(false);
   const [chatError, setChatError] = useState('');
   const [scheduleDraft, setScheduleDraft] = useState<NewAutomationDraft | null>(null);
@@ -300,6 +303,7 @@ function RelayApp() {
       if (next.page !== 'settings') setSettingsReturn(undefined);
       else if (previous.page === 'new') setSettingsReturn({ page: 'new', ...(previous.group ? { group: previous.group } : {}) });
       else if (previous.page === 'schedule') setSettingsReturn({ page: 'schedule' });
+      else if (previous.page === 'newProject') setSettingsReturn({ page: 'newProject' });
       previous = next;
       setSidebarOpen(false);
     };
@@ -397,10 +401,10 @@ function RelayApp() {
     refreshConversations();
   };
 
-  const showCreated = (page: SettingsReturn['page'], id: string) => {
+  const showCreated = (page: SettingsReturn['page'], id: string, project = false) => {
     refreshConversations();
-    if (parseHash().page === page) navigate({ page: 'chat', id });
-    else setSettingsReturn((from) => (from?.page === page ? { page, createdId: id } : from));
+    if (parseHash().page === page) navigate(project ? { page: 'task', id } : { page: 'chat', id });
+    else setSettingsReturn((from) => (from?.page === page ? { page, createdId: id, ...(project ? { createdProject: true } : {}) } : from));
   };
 
   // Each CLI's status as the server checked it last (`newerStatuses`): an answer that comes in after a
@@ -809,7 +813,6 @@ function RelayApp() {
             <>
               {phoneLink && <div className="home-phone-corner">{phoneLink}</div>}
               <Home
-                appStatus={appStatus}
                 mobile={mobile}
                 waiting={conversations.find((c) => c.confirmTeam)}
                 welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
@@ -821,7 +824,6 @@ function RelayApp() {
                   setSidebarOpen(true);
                   setNewGroupToken((n) => n + 1);
                 }}
-                onChanged={refreshConversations}
               />
             </>
           )}
@@ -842,6 +844,15 @@ function RelayApp() {
                 setChatDraft(emptyChatDraft);
                 showCreated('new', conv.id);
               }}
+            />
+          )}
+          {route.page === 'newProject' && (
+            <NewProject
+              appStatus={appStatus}
+              draft={projectDraft}
+              onDraft={setProjectDraft}
+              onChanged={refreshConversations}
+              onCreated={(id, project) => showCreated('newProject', id, project)}
             />
           )}
           {route.page === 'schedule' && (

@@ -9980,10 +9980,70 @@ summary + .checks-editor-body {
 .notebook-preview {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden auto;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 16px 20px;
+}
+
+/* In Files nothing scrolls sideways (design language 10.3), where a reply's code block or table would in its own
+   box: a document's code blocks wrap; a table keeps to the panel's width, its cells wrapping between words, and
+   one that does not fit even so goes a row under another, each cell under its column's name
+   (useStackedTables). */
+:is(.preview-markdown, .notebook-preview) .markdown pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: visible;
+}
+
+:is(.preview-markdown, .notebook-preview) .markdown table {
+  display: table;
+  overflow: visible;
+}
+
+:is(.preview-markdown, .notebook-preview) .markdown :is(th, td) {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+:is(.preview-markdown, .notebook-preview) .markdown table.stacked,
+:is(.preview-markdown, .notebook-preview) .markdown table.stacked :is(tbody, tr, th, td) {
+  display: block;
+}
+
+:is(.preview-markdown, .notebook-preview) .markdown table.stacked thead {
+  display: block;
+}
+
+/* Its header row shows as each cell's name instead, but in a table of a header alone, which it is all of. */
+:is(.preview-markdown, .notebook-preview) .markdown table.stacked:has(tbody) thead {
+  display: none;
+}
+
+:is(.preview-markdown, .notebook-preview) .markdown table.stacked tr {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 0;
+}
+
+:is(.preview-markdown, .notebook-preview) .markdown table.stacked tr + tr {
+  margin-top: 8px;
+}
+
+:is(.preview-markdown, .notebook-preview) .markdown table.stacked :is(th, td) {
+  border: none;
+  padding: 6px 12px;
+  background: none;
+  overflow-wrap: anywhere;
+}
+
+:is(.preview-markdown, .notebook-preview) .markdown table.stacked [data-label]::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .notebook-cell {
@@ -10034,10 +10094,8 @@ summary + .checks-editor-body {
 .code-view {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  overflow: auto;
+  /* Never sideways: a long line wraps under its number (design language 10.3). */
+  overflow: hidden auto;
   background: var(--code-bg);
   color: #e6edf3;
   border-radius: 10px;
@@ -10046,27 +10104,32 @@ summary + .checks-editor-body {
   line-height: 1.55;
 }
 
-.code-view pre {
+/* The text after a column of line numbers as wide as the last one (`--digits`, CodeView), a line between them;
+   a line that wraps goes on under its text, its number on its first row only. */
+.code-text {
+  --code-numbers: calc(var(--digits, 1) * 1ch + 24px);
+  position: relative;
   margin: 0;
-  padding: 12px 0;
+  padding: 12px 16px 12px calc(var(--code-numbers) + 17px);
   font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: linear-gradient(rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.08)) no-repeat var(--code-numbers) 0 / 1px 100% !important;
 }
 
-.code-lines {
-  position: sticky;
-  left: 0;
-  padding: 12px 10px 12px 14px !important;
+/* A line's number, where the line starts (its static place), moved back into the numbers' column: drawn by the
+   page, never selected, copied or read out with the text. */
+.code-line::before {
+  content: attr(data-n);
+  content: attr(data-n) / '';
+  position: absolute;
+  box-sizing: border-box;
+  width: var(--code-numbers);
+  margin-left: calc(-1 * (var(--code-numbers) + 17px));
+  padding: 0 10px 0 14px;
   text-align: right;
   color: rgb(230 237 243 / 0.35);
-  background: var(--code-bg);
-  border-right: 1px solid rgb(255 255 255 / 0.08);
   user-select: none;
-}
-
-.code-text {
-  padding: 12px 16px !important;
-  white-space: pre;
-  background: none !important;
 }
 
 @media (max-width: 820px) {
@@ -10116,7 +10179,7 @@ summary + .checks-editor-body {
 
   /* A file read as a page (previewReadsAsPage in files.ts): the pane scrolls, its name, actions and notes
      going up with what it holds, which then has the whole panel under the head. What it holds does not
-     scroll on its own, but a code file still does sideways, under its line numbers. */
+     scroll on its own, either way. */
   .file-browser .preview-pane {
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -10152,22 +10215,6 @@ summary + .checks-editor-body {
   .preview.reads-as-page > .code-view {
     flex: none;
     overflow-y: hidden;
-  }
-}
-
-/* With a mouse (a narrow window: the desktop app's, a browser's), a code file keeps a box of its own that
-   scrolls both ways, its name and actions above it, as on a wide screen: read as a page, its sideways
-   scrollbar would be under its last line, out of a mouse's reach. */
-@media (max-width: 820px) and (hover: hover) and (pointer: fine) {
-  .preview.reads-as-page:has(> .code-view) {
-    flex: 1 1 0;
-    min-height: 0;
-  }
-
-  .preview.reads-as-page > .code-view {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
   }
 }
 

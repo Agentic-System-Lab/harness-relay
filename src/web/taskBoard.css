@@ -462,14 +462,12 @@ a.group-board {
   color: var(--text);
 }
 
-.task-goal-form,
 .task-composer {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.task-goal-form textarea,
 .task-composer textarea {
   resize: vertical;
   width: 100%;
@@ -1221,8 +1219,7 @@ a.task-badge span {
     min-height: 44px;
   }
 
-  .task-board .task-thread-more,
-  .task-board .task-project-more {
+  .task-board .task-thread-more {
     width: 44px;
     height: 44px;
   }
@@ -1264,6 +1261,15 @@ a.task-badge span {
   }
 }
 
+/* New project's page (NewProject.tsx): its fields, 20 apart. */
+.new-project-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  padding-bottom: 8px;
+}
+
 /* New project's choice of how it starts: a radio, its label and a line under it, each. */
 .task-start-choice {
   border: 0;
@@ -1296,6 +1302,25 @@ a.task-badge span {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* What changing the choice does (Project settings): under the legend, or under the choices. */
+.task-choice-help {
+  display: block;
+}
+
+.task-review-choice .task-choice-help.changed {
+  color: var(--info);
+}
+
+/* Project settings: a drawer from the side, as a chat's team settings and an automation's are. */
+.project-settings-drawer {
+  width: min(680px, 100%);
+}
+
+/* A failure to save wraps above the buttons on a phone, as an automation's drawer does. */
+.project-settings-drawer .drawer-foot {
+  flex-wrap: wrap;
 }
 
 .task-start-label {
@@ -1524,7 +1549,8 @@ a.task-badge span {
   gap: 6px;
 }
 
-.task-files {
+.task-files,
+.task-adjust {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1540,9 +1566,31 @@ a.task-badge span {
 }
 
 @media (hover: none) {
-  .task-files {
+  .task-files,
+  .task-adjust {
     min-height: 44px;
   }
+}
+
+/* A task that waits for the tasks it depends on before it starts, and its Start now. */
+.task-held-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+@media (hover: none) {
+  .task-held-row .small-button,
+  .task-waiting .small-button {
+    min-height: 44px;
+  }
+}
+
+/* A message held until the user approves its sender's work: on the board's messages and on the reply's card. */
+.task-message-held {
+  margin-inline-start: 6px;
+  white-space: nowrap;
 }
 
 /* A chat's Share with the project, and what became of the last one. */
@@ -2281,7 +2329,8 @@ a.task-badge span {
   font-weight: 500;
 }
 
-/* Its team's changes not shared with the project yet, on its box: the list row's note, short. */
+/* Its team's changes not shared with the project yet, on its box: the list row's note, short. Not started yet, too. */
+.task-map-held,
 .task-map-unshared {
   display: inline-flex;
   align-items: center;

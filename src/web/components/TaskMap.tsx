@@ -19,8 +19,8 @@ import {
   type MoreToSee,
   type TaskRelation,
 } from '../taskMap';
-import { convStatus, relativeTime } from '../util';
-import { MailIcon, ShareIcon } from './icons';
+import { convStatus, relativeTime, statusLabel } from '../util';
+import { ClockIcon, MailIcon, ShareIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 
@@ -71,6 +71,8 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const byId = new Map(threads.map((c) => [c.id, c]));
   /** The tasks whose team holds changes not shared with the project yet, as their row in the list says. */
   const unshared = useMemo(() => new Set(board.threads.filter(hasUnshared).map((th) => th.id)), [board.threads]);
+  /** The tasks that wait for the tasks they depend on before they start (`TaskThread.held`). */
+  const held = useMemo(() => new Set(board.threads.filter((th) => th.held).map((th) => th.id)), [board.threads]);
   /** Cards assigned to each task, prioritized so blocked and in-progress cards surface first. */
   const assignedCards = useMemo(() => cardsByThread(board.cards), [board.cards]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -228,7 +230,13 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
         </span>
         <span className="task-map-node-foot">
           <MemberDots agents={conv.agents} className="conv-dots" />
-          {status && <span className={`conv-status ${status}`}>{t.sidebar.status[status]}</span>}
+          {status && <span className={`conv-status ${status}`}>{statusLabel(status, conv, t.sidebar)}</span>}
+          {held.has(id) && (
+            <span className="task-map-held" title={t.taskGroup.heldShortTitle}>
+              <ClockIcon size={12} />
+              <span>{t.taskGroup.heldShort}</span>
+            </span>
+          )}
           {waiting > 0 && (
             <span className={`task-map-waiting${later ? ' later' : ''}`} title={waitingText}>
               <MailIcon size={12} />

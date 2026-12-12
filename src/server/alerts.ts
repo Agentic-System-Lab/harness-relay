@@ -99,7 +99,7 @@ export function alertPayload(
 ): AlertPayload {
   return withLang(sub.lang, () => {
     const detail = full ? alertDetail(full, kind) : {};
-    const said = t().alert[kind](detail.agent);
+    const said = kind === 'handback' ? t().alert.handback(detail.agent, detail.handBack) : t().alert[kind](detail.agent);
     const line = reminder ? `${t().alert.reminder}\n${said}` : said;
     return {
       title: conv.title.slice(0, 120) || 'Harness Relay',

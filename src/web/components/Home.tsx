@@ -1,5 +1,4 @@
-import type { DraftAppStatus } from '../draftAppStatus';
-import { Fragment, useState } from 'react';
+import { Fragment } from 'react';
 import type { ConversationSummary } from '../../shared/types';
 import { fromHomeScreen } from '../alerts';
 import { hashFor, settingsHref } from '../route';
@@ -8,7 +7,6 @@ import { AnimatedLogo } from './Logo';
 import { MenuButton } from './MenuButton';
 import { ChevronIcon } from './icons';
 import { createItems } from './createMenu';
-import { NewProjectDialog } from './TaskDialogs';
 
 /**
  * The home page (#/): the mark in the middle and the tagline under it (in English on two lines). A new chat and a waiting team are reachable even with the sidebar closed.
@@ -17,16 +15,13 @@ import { NewProjectDialog } from './TaskDialogs';
  * load: the dots spiral in and meet while the mark turns once (`AnimatedLogo`, styles.css `.logo-motion`).
  */
 export function Home({
-  appStatus,
   waiting,
   mobile,
   welcome,
   members,
   onNewMeeting,
   onNewGroup,
-  onChanged,
 }: {
-  appStatus: DraftAppStatus;
   waiting?: ConversationSummary;
   mobile: boolean;
   /** A first visit: a first question (or a first member, with none ready), and the tour beside it. */
@@ -37,11 +32,8 @@ export function Home({
   onNewMeeting?: () => void;
   /** New group, from the ▾: its name field opens in the sidebar. */
   onNewGroup: () => void;
-  /** New project made: the groups changed. */
-  onChanged: () => void;
 }) {
   const t = useT();
-  const [newProject, setNewProject] = useState(false);
   // No member can answer yet: adding one is the first step, not a question.
   const noMember = members === 0;
   return (
@@ -66,7 +58,7 @@ export function Home({
               <MenuButton
                 className="primary home-more"
                 label={t.sidebar.moreToCreate}
-                items={createItems(t, { newMeeting: onNewMeeting, newProject: () => setNewProject(true), newGroup: onNewGroup })}
+                items={createItems(t, { newMeeting: onNewMeeting, newGroup: onNewGroup })}
               >
                 <ChevronIcon size={15} />
               </MenuButton>
@@ -89,7 +81,6 @@ export function Home({
           </a>
         )}
       </div>
-      {newProject && <NewProjectDialog appStatus={appStatus} onClose={() => setNewProject(false)} onDone={onChanged} />}
     </div>
   );
 }

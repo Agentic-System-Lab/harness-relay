@@ -46,6 +46,8 @@ import type {
   CheckOutcome,
   Permission,
   PermissionLevel,
+  ProjectStart,
+  TaskReview,
   Conversation,
   ConversationGroup,
   PlannedThread,
@@ -499,6 +501,10 @@ export const api = {
     request<{ ok: true }>('PUT', `/api/conversations/${encodeURIComponent(id)}/task-purpose`, { purpose }),
   setTaskDepends: (id: string, dependsOn: string[]) =>
     request<{ ok: true }>('PUT', `/api/conversations/${encodeURIComponent(id)}/task-depends`, { dependsOn }),
+  /** Approve a finished task's work (its review hand-back): its held messages go out and its dependents may start. */
+  approveTask: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/task-review`, {}),
+  /** Start a task that waits for the tasks it depends on, now. */
+  openTaskNow: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/task-opening`, {}),
   /** Pin it to the top of the sidebar, or unpin it. */
   pinConversation: (id: string, pinned: boolean) => request<{ ok: true }>('PUT', `/api/conversations/${id}/pin`, { pinned }),
   /** Set the conversation's schedule (it replaces the one there was). */
@@ -559,6 +565,7 @@ export const api = {
     createRoot = false,
     attachments?: AttachmentUpload[],
     permission?: PermissionLevel,
+    more: { review?: TaskReview; start?: ProjectStart } = {},
   ) =>
     request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
       task,
@@ -566,6 +573,8 @@ export const api = {
       ...(attachments?.length ? { attachments } : {}),
       ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
       ...(permission !== undefined ? { permission } : {}),
+      ...(more.review !== undefined ? { review: more.review } : {}),
+      ...(more.start !== undefined ? { start: more.start } : {}),
     }),
   taskBoard: (id: string) => request<TaskBoard>('GET', `/api/groups/${encodeURIComponent(id)}/task`),
   goalAttachment: async (id: string, fileId: string): Promise<Blob> => {

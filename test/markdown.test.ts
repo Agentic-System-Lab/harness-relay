@@ -15,6 +15,7 @@ import {
   textWidthEm,
 } from '../src/web/components/Markdown';
 import { loadMath } from '../src/web/components/MathTex';
+import { stacksTable } from '../src/web/components/useStackedTables';
 import { CHECK_DELAY_MS, checkDownload, checkLater, fileClicks } from '../src/web/download';
 import { I18nProvider, currentLang, currentMessages, loadMessages } from '../src/web/i18n';
 
@@ -298,9 +299,26 @@ describe('tables', () => {
       ['| 模式 | 排程 | OK |', '| --- | --- | :-: |', '| Roundtable | 依隊伍順序一個接一個發言，後面的人看得到前面的發言 | ✓ |'].join('\n'),
     );
     expect(out).toContain('<th class="one-line">模式</th>');
-    expect(out).toContain('<td class="one-line">Roundtable</td>');
-    expect(out).toContain('<td class="wrap">依隊伍順序');
+    expect(out).toContain('<td data-label="模式" class="one-line">Roundtable</td>');
+    expect(out).toContain('<td data-label="排程" class="wrap">依隊伍順序');
     expect(out).toContain('<th style="text-align:center" class="one-line">OK</th>');
+  });
+
+  it('go a row under another in the file browser only when their narrowest layout is wider than their place', () => {
+    expect(stacksTable(400, 366)).toBe(true);
+    expect(stacksTable(366, 366)).toBe(false);
+    expect(stacksTable(366.4, 366)).toBe(false);
+    expect(stacksTable(120, 816)).toBe(false);
+  });
+
+  it("name each body cell by its column's header, for the file browser's rows one under another", () => {
+    const out = html(['| **Name** | | Note |', '| --- | --- | --- |', '| a | b | c |', '| d | e |'].join('\n'));
+    // Its header's text (without its markup), none where the header is empty; the header cells themselves unnamed.
+    expect(out).toContain(
+      '<td data-label="Name" class="one-line">a</td><td class="one-line">b</td><td data-label="Note" class="one-line">c</td>',
+    );
+    expect(out).toContain('<td data-label="Name" class="one-line">d</td><td class="one-line">e</td>');
+    expect(out).not.toMatch(/<th[^>]*data-label/);
   });
 });
 

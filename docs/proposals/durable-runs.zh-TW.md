@@ -2,7 +2,7 @@
 
 # 持久執行
 
-> **狀態：已完成（2026-12-12），schema 70。** Temporal 給 workflow 的東西裡，對 Harness Relay 有用的那些（每次執行一筆紀錄、比程序活得久的計時器、只處理一次的訊號、卡住的 worker 的看門狗、縮短的歷史、發生過什麼的日誌），建在 Harness Relay 自己的 SQLite 資料庫與排程器上，不用 Temporal Server，也不重播。它取代了六個機制，它們各自用自己的方式保存執行的一部分狀態。程式碼：`src/server/durableRuns.ts`、`src/shared/durable.ts`、`src/server/heartbeat.ts`、`src/server/continueAsNew.ts`；證明：`bend/durable.bend`、`LAWS.bend` 與 `PROOF.bend`（第 13 節）。見[提案](README.zh-TW.md)與[跨數天的任務](multi-day-runs.zh-TW.md)：這裡解決了後者的 A1（用量上限的重置）、A4 剩下的缺口、A7、B1（卡住的回合）與 B3（全新 session 的完整歷史），並緩解了 A3（提醒使用者自動任務在等）。
+> **狀態：已完成（2026-12-12），schema 71。** Temporal 給 workflow 的東西裡，對 Harness Relay 有用的那些（每次執行一筆紀錄、比程序活得久的計時器、只處理一次的訊號、卡住的 worker 的看門狗、縮短的歷史、發生過什麼的日誌），建在 Harness Relay 自己的 SQLite 資料庫與排程器上，不用 Temporal Server，也不重播。它取代了六個機制，它們各自用自己的方式保存執行的一部分狀態。程式碼：`src/server/durableRuns.ts`、`src/shared/durable.ts`、`src/server/heartbeat.ts`、`src/server/continueAsNew.ts`；證明：`bend/durable.bend`、`LAWS.bend` 與 `PROOF.bend`（第 13 節）。見[提案](README.zh-TW.md)與[跨數天的任務](multi-day-runs.zh-TW.md)：這裡解決了後者的 A1（用量上限的重置）、A4 剩下的缺口、A7、B1（卡住的回合）與 B3（全新 session 的完整歷史），並緩解了 A3（提醒使用者自動任務在等）。
 
 ## 1. 為什麼
 
@@ -109,9 +109,9 @@ Temporal Server 是一個獨立的服務（一個 Go 伺服器加一個資料庫
 | 5 | 只有回合的 24 小時上限 | 上限之內再加上 `TurnHeartbeat`，CLI 的事件與它的程序的輸出都算它還活著 |
 | 6 | 記憶體中的 `jobWakeRetries` | `queue_retry` 計時器；背景工作的結束是一個訊號，只處理一次 |
 
-## 4. 資料庫（schema 70）
+## 4. 資料庫（schema 71）
 
-第 70 版的遷移新增 `durable_runs`、`durable_timers`、`durable_signals` 與 `run_events`，每一張都隨對話刪除。它搬移舊版本停止時還在進行的東西：每個有效的 `conversations.resume` 變成一筆 `running` 紀錄（它的 `resumes` 與 `clean` 搬到紀錄上），每個 `tracking.inFlight` 變成它所在對話的一筆 `running` 紀錄，帶著它的 `tracking`；然後兩者都清掉。這樣，被舊版本停下的執行會和原本一樣接著做。兩者都有的對話保留回合（一次只有一個執行）：排程的目標在它的下一次時間繼續。延到用量上限重置之後的成員一輪，只有它的 `usage_reset` 計時器：`messages` 沒有任何欄位記下它。
+第 71 版的遷移新增 `durable_runs`、`durable_timers`、`durable_signals` 與 `run_events`，每一張都隨對話刪除。它搬移舊版本停止時還在進行的東西：每個有效的 `conversations.resume` 變成一筆 `running` 紀錄（它的 `resumes` 與 `clean` 搬到紀錄上），每個 `tracking.inFlight` 變成它所在對話的一筆 `running` 紀錄，帶著它的 `tracking`；然後兩者都清掉。這樣，被舊版本停下的執行會和原本一樣接著做。兩者都有的對話保留回合（一次只有一個執行）：排程的目標在它的下一次時間繼續。延到用量上限重置之後的成員一輪，只有它的 `usage_reset` 計時器：`messages` 沒有任何欄位記下它。
 
 ## 5. HTTP API
 
