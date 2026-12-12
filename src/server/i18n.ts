@@ -1199,15 +1199,20 @@ const zhTW = {
   },
   turnHeartbeatTimeout: (minutes: number) =>
     `CLI 已經 ${minutes} 分鐘沒有任何動靜，當作卡住停下，再試一次。模型若需要安靜想更久（例如較慢的本機模型），可以在「設定 → 進階 → 執行上限與環境參數 → 失敗與重新啟動 → 回合沒有動靜多久就重試」調長或關閉。`,
-  limitRetryGaveUp: (name: string) => `方案的額度已經重置，但對話一直在忙，@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
+  limitRetryGaveUp: (name: string, why: 'busy' | 'user' | 'queue') =>
+    ({
+      busy: `方案的額度已經重置，但對話一直在忙，@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
+      user: `方案的額度已經重置，但對話一直在等你處理（回答、核准、確認團隊或沒通過的檢查），@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
+      queue: `方案的額度已經重置，但輸入框上方還有等你送出的訊息，@${name} 沒有自己再回覆一次；請送出它們，或直接問它。`,
+    })[why],
   pauseReminderNote: '這個自動化還在等你的回答；回答之前，它的下一次都會略過。',
   signalRetryNote: (minutes: number) => `這次執行失敗了：${minutes} 分鐘後會再送一次同樣的內容。`,
   signalHeldNote: (minutes: number) => `對話正在忙，這次沒送出：${minutes} 分鐘後會再送一次同樣的內容。`,
   signalRestartNote: (minutes: number) => `這次執行還沒開始，Harness Relay 就停止了：${minutes} 分鐘後會再送一次同樣的內容。`,
-  signalGaveUpNote: (tries: number, held: boolean) =>
+  signalGaveUpNote: (tries: number, why: 'failed' | 'held' | 'restart') =>
     tries <= 1
-      ? `${held ? '對話正在忙，這次沒送出' : '這次執行失敗了'}；自動重試已關閉，不會再送。要再試，請按「立即執行一次」；可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」打開。`
-      : `同樣的內容已經試了 ${tries} 次都沒能完成${held ? '（最後一次是對話正在忙）' : ''}，不再自動重試。要再試，請按「立即執行一次」；重試次數可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」調整。`,
+      ? `${{ failed: '這次執行失敗了', held: '對話正在忙，這次沒送出', restart: '這次執行還沒開始，Harness Relay 就停止了' }[why]}；自動重試已關閉，不會再送。要再試，請按「立即執行一次」；可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」打開。`
+      : `同樣的內容已經試了 ${tries} 次都沒能完成${{ failed: '', held: '（最後一次是對話正在忙）', restart: '（最後一次是 Harness Relay 在它開始前停止了）' }[why]}，不再自動重試。要再試，請按「立即執行一次」；重試次數可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」調整。`,
   runNotFound: '找不到這次執行',
 
   // Approvals
@@ -3075,16 +3080,20 @@ const en: ServerMessages = {
   },
   turnHeartbeatTimeout: (minutes) =>
     `The CLI showed no sign of activity for ${minutes} minutes: stopped as stuck, and tried again. If the model needs to think quietly for longer (a slow local model, say), raise or turn off Settings → Advanced → Runtime limits → Failures & restarts → Silence before a turn is tried again.`,
-  limitRetryGaveUp: (name) =>
-    `The plan's usage limit has reset, but the chat stayed busy, so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
+  limitRetryGaveUp: (name, why) =>
+    ({
+      busy: `The plan's usage limit has reset, but the chat stayed busy, so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
+      user: `The plan's usage limit has reset, but the chat kept waiting for you (an answer, an approval, a team to confirm or checks that did not pass), so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
+      queue: `The plan's usage limit has reset, but messages kept waiting above the message box for you to send, so @${name} did not take its turn again by itself. Send them, or ask it directly.`,
+    })[why],
   pauseReminderNote: 'This automation is still waiting for your answer; its next times are skipped until you reply.',
   signalRetryNote: (minutes) => `This run failed: the same message is sent again in ${minutes} min.`,
   signalHeldNote: (minutes) => `The chat was busy, so this was not sent: the same message is sent again in ${minutes} min.`,
   signalRestartNote: (minutes) => `Harness Relay stopped before this run began: the same message is sent again in ${minutes} min.`,
-  signalGaveUpNote: (tries, held) =>
+  signalGaveUpNote: (tries, why) =>
     tries <= 1
-      ? `${held ? 'The chat was busy, so this was not sent' : 'This run failed'}, and automatic retries are off, so it is not sent again. To try it again, click Run once now; turn retries on in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event.`
-      : `The same message was tried ${tries} times without getting through${held ? ' (the last time the chat was busy)' : ''}, and is not tried again by itself. To try it again, click Run once now; change how many times in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event.`,
+      ? `${{ failed: 'This run failed', held: 'The chat was busy, so this was not sent', restart: 'Harness Relay stopped before this run began' }[why]}, and automatic retries are off, so it is not sent again. To try it again, click Run once now; turn retries on in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event.`
+      : `The same message was tried ${tries} times without getting through${{ failed: '', held: ' (the last time the chat was busy)', restart: ' (the last time Harness Relay stopped before it began)' }[why]}, and is not tried again by itself. To try it again, click Run once now; change how many times in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event.`,
   runNotFound: 'Run not found',
 
   approvalNotFound: 'This request was already answered or has expired',

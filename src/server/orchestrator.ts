@@ -76,7 +76,7 @@ import {
   levelSettings,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
-import type { GatewayGroup, HandBackReason, JobPart, JobWake } from '../shared/types';
+import type { DurableRunPhase, GatewayGroup, HandBackReason, JobPart, JobWake, Mode } from '../shared/types';
 import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
@@ -257,6 +257,7 @@ import {
   holdReleaseStarts,
   attemptSession,
   signalAtRestart,
+  takesWaitingMessages,
   signalFailsWithRun,
   usageResetWakeAt,
   type MakeUpStep,
@@ -1507,6 +1508,31 @@ interface Schedule {
   waiting?: RunPause;
 }
 
+/** What `takesWaitingMessages()` reads of a run: whether it answers a message of its own. */
+function ownMessage(run: Pick<Run, 'fixChecks' | 'madeUp'>): { fixChecks: boolean; madeUp: boolean } {
+  return { fixChecks: Boolean(run.fixChecks), madeUp: Boolean(run.madeUp) };
+}
+
+/**
+ * Where a run's turns start (`Schedule`), as its record keeps where they stand (`RunResume`): nobody's turn under way
+ * yet, every one of the first round (or relay queue) still to speak. A restart that finds it carries the run on from
+ * its start, telling no member it was cut off (`restartSchedule()`).
+ */
+function startPlace(
+  mode: Mode,
+  s: Schedule,
+): Pick<RunResume, 'mode' | 'active' | 'rest' | 'participants' | 'round' | 'rounds' | 'hopsLeft'> {
+  return {
+    mode,
+    active: [],
+    rest: s.first.map((f) => ({ agentId: f.agent.id, ...(f.handedBy ? { handedBy: f.handedBy } : {}) })),
+    participants: mode === 'relay' ? [] : s.participants.map((a) => a.id),
+    round: s.round,
+    rounds: s.rounds,
+    ...(mode === 'relay' ? { hopsLeft: s.hopsLeft } : {}),
+  };
+}
+
 /**
  * Drives a conversation: decides which agent speaks next, builds each agent's prompt from the
  * messages it hasn't seen yet, runs the CLI, and streams the result to connected browsers.
@@ -1618,8 +1644,14 @@ export class Orchestrator {
    */
   private commandRuns = new Map<string, { abort: AbortController; convId?: string }>();
   private commandWork = new Set<Promise<unknown>>();
-  // What a schedule's fixed command found while the team could not take its message, sent at the time's retry, is a
-  // durable signal (`DurableRunStore.holdCommandEvent()`): kept across a restart.
+  /**
+   * The conversations whose automation's send that runs its fixed command first is under way (`trySendScheduled()`),
+   * from the command's run, or the finding held for this try, until its message went or what it found is held again:
+   * one at a time, another meanwhile busy (tried again later, or told so), so that what it found goes once. What it
+   * found while the team could not take its message is kept with the automation for the next try
+   * (`Store.holdScheduleEvent()`), across a restart.
+   */
+  private sendingFound = new Set<string>();
   /**
    * The fixed commands, and the interactive commands in the working directory, running for each
    * conversation: its folder is held meanwhile (`lockDirs()`), and the conversation is busy (`isBusy()`:
@@ -2416,15 +2448,17 @@ export class Orchestrator {
     return { ...manifest.view, digest: manifestDigest(manifest.now) };
   }
 
-  /** Starts what waits in the queue once a schedule's own command run let go of the folder, if nothing else started. */
+  /** Starts what waits for the chat (`startNext()`) once a schedule's own command run let go of the folder, if nothing else started. */
   private queueAfterHold(convId: string): void {
     const conv = this.store.get(convId);
-    if (conv && !this.closing && !this.deleting.has(convId) && !this.isBusy(convId)) this.startQueued(conv);
+    if (conv && !this.closing && !this.deleting.has(convId) && !this.isBusy(convId)) this.startNext(conv);
   }
 
-  /** Forgets what a schedule held of a removed fixed command's finding (its id may come back with its name). */
+  /**
+   * A fixed command the user removed: a run of it under way stops. (What an automation held of its finding goes as the
+   * automation is saved without it, `Store.saveSchedule()`.)
+   */
   forgetCommand(commandId: string): void {
-    this.store.durable.dropCommandEvents({ command: commandId });
     // A run of it under way stops: the user removed what it runs.
     this.commandRuns.get(commandId)?.abort.abort();
   }
@@ -3086,7 +3120,7 @@ export class Orchestrator {
       const left = count(this.folderHolds, -1);
       this.emitStatus(conv.id);
       const now = this.store.get(conv.id);
-      if (left <= 0 && o.startQueue !== false && now && !this.closing && !this.deleting.has(conv.id)) this.startQueued(now);
+      if (left <= 0 && o.startQueue !== false && now && !this.closing && !this.deleting.has(conv.id)) this.startNext(now);
     };
   }
 
@@ -3975,7 +4009,7 @@ export class Orchestrator {
    */
   private steerTargets(conv: Conversation, run: Run, msg: ChatMessage): [string, TurnSteer][] {
     if (!conv.settings.steer || run.abort.signal.aborted || this.closing || this.deleting.has(conv.id)) return [];
-    if (run.designs || run.reviewing || run.fixChecks || run.madeUp || run.scheduledQueueOnly) return [];
+    if (run.designs || run.reviewing || run.scheduledQueueOnly || !takesWaitingMessages(ownMessage(run))) return [];
     if (this.claims.has(conv.id) || this.checking.has(conv.id) || pendingPlan(conv.messages) || conv.pause) return [];
     if (conv.queue?.length || !run.steers?.size) return [];
     const parallel = conv.settings.mode === 'parallel';
@@ -4136,37 +4170,56 @@ export class Orchestrator {
     const tracking = s.goal
       ? { sourceId: convId, due: at, attempt: opts.attempt ?? 0, retries: Boolean(opts.retries) && opts.event === undefined }
       : undefined;
-    // A schedule with a fixed command runs it first: the team hears of it only when it found something
-    // new or failed, with its output as the message's event; when it found nothing, no model runs. It
-    // runs only once its message could go now, and what a run found while the team could not take it
-    // (busy) is kept for the time's retry, never run again for it.
-    let found: { event: string; eventSource: EventSource } | undefined;
-    if (s.command && opts.event === undefined) {
-      // Held for this command only (the schedule may have another now), across a restart too (`command_event`).
-      const held = this.store.durable.heldCommandEvent(convId, s.command);
-      if (held) found = { event: held.event, eventSource: held.eventSource as EventSource };
-      if (!found) {
-        const blocked = s.newChat ? this.newChatHeld(conv) : this.scheduleBlocked(conv);
-        if (blocked) return blocked;
-        const ran = await this.runScheduledCommand(conv, s.command);
-        if ('result' in ran) {
-          // No message of the schedule follows: what waited in the queue while it ran goes now.
-          this.queueAfterHold(convId);
-          return ran;
-        }
-        found = { event: ran.event, eventSource: 'command' };
-        // Recorded before it is sent, as every event is: Harness Relay stopping meanwhile loses nothing the command
-        // may have recorded as seen.
-        this.store.durable.holdCommandEvent(convId, s.command, found.event, found.eventSource);
+    // A schedule with a fixed command runs it first (`sendWithCommand()`), but for an event that came with the send.
+    if (!s.command || opts.event !== undefined) return this.deliverScheduled(conv, s, at, opts, tracking, undefined);
+    // One send that runs the command at a time (`sendingFound`).
+    if (this.sendingFound.has(convId)) return { result: 'busy', reason: t().scheduleConvBusy };
+    this.sendingFound.add(convId);
+    try {
+      return await this.sendWithCommand(conv, s, s.command, at, opts, tracking);
+    } finally {
+      this.sendingFound.delete(convId);
+    }
+  }
+
+  /**
+   * An automation's send whose fixed command runs first (`trySendScheduled()`, one at a time): the team hears of it only
+   * when it found something new or failed, with its output as the message's event; when it found nothing, no model runs.
+   * It runs only once its message could go now, and what a run found while the team could not take it (busy, or skipped)
+   * is kept with the automation for the next try, never run again for it.
+   */
+  private async sendWithCommand(
+    conv: Conversation,
+    s: ConversationSchedule,
+    command: string,
+    at: number,
+    opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean; signalId?: string },
+    tracking: TrackedRun | undefined,
+  ): Promise<ScheduledSend> {
+    const convId = conv.id;
+    // Held for this command only (the automation may run another now), across a restart too.
+    const held = this.store.heldScheduleEvent(convId, command);
+    let found = held ? { event: held.event, eventSource: held.eventSource as EventSource } : undefined;
+    if (!found) {
+      const blocked = s.newChat ? this.newChatHeld(conv) : this.scheduleBlocked(conv);
+      if (blocked) return blocked;
+      const ran = await this.runScheduledCommand(conv, command);
+      if ('result' in ran) {
+        // No message of the schedule follows: what waited in the queue while it ran goes now.
+        this.queueAfterHold(convId);
+        return ran;
       }
+      found = { event: ran.event, eventSource: 'command' };
+      // Kept before it is sent, as every event is recorded: Harness Relay stopping meanwhile loses nothing the command
+      // may have recorded as seen.
+      this.store.holdScheduleEvent(convId, command, found);
     }
     const sent = await this.deliverScheduled(conv, s, at, opts, tracking, found);
     // Not sent (busy, or skipped by a pause or a full queue that came while it ran): what it found waits for the next
     // try, the command having perhaps recorded it as seen; else it went (or could not start, which a note says).
-    if (found && s.command && sent.result !== 'busy' && sent.result !== 'skipped')
-      this.store.durable.dropCommandEvents({ conversationId: convId });
+    if (sent.result !== 'busy' && sent.result !== 'skipped') this.store.dropScheduleEvent(convId);
     // Its command ran here, and its message went elsewhere (a new chat) or not at all: the queue goes now.
-    if (s.command && (s.newChat || sent.result !== 'sent')) this.queueAfterHold(convId);
+    if (s.newChat || sent.result !== 'sent') this.queueAfterHold(convId);
     return sent;
   }
 
@@ -4411,8 +4464,6 @@ export class Orchestrator {
     if (!cmd || cmd.folder !== this.handoffFolder(conv)) return { result: 'failed', reason: t().handoffs.commandNotFound };
     if (this.commandRuns.has(cmd.id)) return { result: 'busy', reason: t().handoffs.commandRunning };
     if (this.writingIn(conv.id, cmd.folder)) return { result: 'busy', reason: t().handoffs.folderBusy };
-    // A finding held for the team while it ran its command first is not the team's any more.
-    this.store.durable.dropCommandEvents({ conversationId: conv.id });
     const run = await this.trackCommand(this.executeCommand(conv, cmd, 'schedule', {}));
     // Its folder let go: what waits in the queue goes now, when nothing else holds the chat.
     this.queueAfterHold(conv.id);
@@ -5553,7 +5604,7 @@ export class Orchestrator {
    */
   startConfirmed(conv: Conversation, refuseApprovals = false): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
-    if (design?.plan?.forSchedule) return this.startQueued(conv);
+    if (design?.plan?.forSchedule) return this.startNext(conv);
     if (!this.mayStart(conv)) return false;
     // A plan saved before schema 45 still belongs to the question before it, even if other
     // messages queued while it waited for confirmation.
@@ -6860,7 +6911,8 @@ export class Orchestrator {
 
   /**
    * What starts by itself once the chat is free, in one order wherever it comes free (a run's end, a carried-on run's
-   * hold let go): the messages that waited first, then a turn put off until a usage limit reset whose reset came, then a
+   * hold let go, a schedule's command or a folder's hold let go, the team checks over or skipped, a schedule's team
+   * confirmed): the messages that waited first, then a turn put off until a usage limit reset whose reset came, then a
    * project's messages. Whether something started.
    */
   private startNext(conv: Conversation): boolean {
@@ -6871,10 +6923,8 @@ export class Orchestrator {
    * The run's record once the run ends (`durable_runs`), and the signal that started it (`durable_signals`). The
    * server stopping leaves it `running`, with the step its end was about to take, for the next start to carry on
    * (`resumeInterrupted()`); one that asked the user is `waiting_user`; else it is over: `aborted` when stopped,
-   * `failed` when it threw or every reply failed, else `completed`. Its signal is tried again when the run failed by
-   * itself and nothing else carries its work on (`signalFailsWithRun()`: a turn of it put off until a usage limit resets
-   * does, `turnsPutOffBy()`, also one put off before a restart carried the run on), taken back before the record ends,
-   * which settles a signal still delivered to it (`transition()`).
+   * `failed` when it threw or every reply failed, else `completed`. Its signal is tried again or settled as
+   * `settleRunSignal()` says.
    */
   private endRunRecord(conv: Conversation, run: Run, threw: string | undefined): void {
     if (this.deleting.has(conv.id)) return;
@@ -6893,10 +6943,7 @@ export class Orchestrator {
       return;
     }
     const stopped = run.abort.signal.aborted;
-    const turnPutOff = this.turnsPutOffBy(conv.id, id);
-    if (run.signalId && signalFailsWithRun({ failed, stopped, waitingUser: Boolean(conv.pause), turnPutOff })) {
-      this.signalFailed(run.signalId, { runId: id });
-    }
+    if (run.signalId) this.settleRunSignal(conv, run.signalId, id, { failed, stopped });
     if (conv.pause) durable.transition(id, 'waiting_user', { patch: { resume: null } });
     else if (stopped) durable.transition(id, 'aborted', { detail: { reason: 'stopped' } });
     // Over, and handing what comes next to the run its end starts (`afterRunEnd()`: an answer, a fix, the queue, a
@@ -6909,6 +6956,19 @@ export class Orchestrator {
         ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
         ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
       });
+  }
+
+  /**
+   * The signal that started a run, once the run is over (its end, or a start that failed after its record, a carried-on
+   * one's included): tried again when the run failed by itself and nothing else carries its work on
+   * (`signalFailsWithRun()`: a turn of it put off until a usage limit resets does, `turnsPutOffBy()`, also one put off
+   * before a restart carried the run on; a run waiting for the user, or stopped, did not fail), else settled now. One
+   * decision wherever a run is over, so that no signal is left with no run, no retry and what it carried.
+   */
+  private settleRunSignal(conv: Conversation, signalId: string, runId: string, o: { failed: boolean; stopped: boolean }): void {
+    const turnPutOff = this.turnsPutOffBy(conv.id, runId);
+    if (signalFailsWithRun({ ...o, waitingUser: Boolean(conv.pause), turnPutOff })) this.signalFailed(signalId, { runId });
+    else this.store.durable.completeSignal(signalId, runId);
   }
 
   /**
@@ -6927,26 +6987,24 @@ export class Orchestrator {
     const conv = sig && this.store.get(sig.conversationId);
     if (!conv || sig.kind === 'job_ended' || this.deleting.has(conv.id)) return;
     const minutes = timer && Math.max(1, Math.round((timer.wakeAt - now) / 60_000));
-    const held = by.reason === 'held';
+    // The try's own reason: a chat still busy, or a run Harness Relay stopped before it began, is not said to have failed.
+    const why = by.reason === 'held' ? 'held' : by.reason === 'restart' ? 'restart' : 'failed';
     if (disposition === 'retry' && minutes)
-      this.systemNote(
-        conv,
-        held ? t().signalHeldNote(minutes) : by.reason === 'restart' ? t().signalRestartNote(minutes) : t().signalRetryNote(minutes),
-      );
-    // The last try's own reason: a chat still busy is not said to have failed.
-    else if (disposition === 'dead_letter') this.systemNote(conv, t().signalGaveUpNote(sig.maxAttempts, held));
+      this.systemNote(conv, { held: t().signalHeldNote, restart: t().signalRestartNote, failed: t().signalRetryNote }[why](minutes));
+    else if (disposition === 'dead_letter') this.systemNote(conv, t().signalGaveUpNote(sig.maxAttempts, why));
   }
 
   /**
-   * A run a restart ends without carrying it on (`recoverRun()`): the signal still delivered to it, when no turn of it
-   * began and it handed nothing over, is tried again as a send that failed is (`signalAtRestart()`, `restart`), never
-   * settled with it: nothing acted on it yet. Whether it was.
+   * A run a restart ends (`recoverRun()`, `settle`): the signal still delivered to it, when no turn of it began, it
+   * handed nothing over and it is in the signal's own chat, is tried again as a send that failed is
+   * (`signalAtRestart()`, `restart`), never settled with it: nothing acted on it yet. Whether it was.
    */
   private signalAtRestart(rec: DurableRunRecord, handedOver: boolean): boolean {
     const id = rec.checkpoint.signalId;
     const sig = id ? this.store.durable.getSignal(id) : undefined;
     if (!sig || sig.status !== 'delivered' || sig.runId !== rec.id) return false;
-    if (signalAtRestart({ began: Boolean(rec.checkpoint.began), handedOver }) !== 'retry') return false;
+    const ownChat = sig.conversationId === rec.conversationId;
+    if (signalAtRestart({ began: Boolean(rec.checkpoint.began), handedOver, ownChat }) !== 'retry') return false;
     this.signalFailed(sig.id, { reason: 'restart' });
     return true;
   }
@@ -7598,7 +7656,7 @@ export class Orchestrator {
     } finally {
       this.checkWork.delete(work);
       // Only after checks, during which what was sent waited: an apply alone holds nothing back.
-      if (checkedFirst && !abort.signal.aborted) this.startQueued(conv);
+      if (checkedFirst && !abort.signal.aborted) this.startNext(conv);
     }
   }
 
@@ -9131,7 +9189,7 @@ export class Orchestrator {
       handedBack(conv.messages) ||
       !this.mayStart(conv)
     )
-      return this.startQueued(conv);
+      return this.startNext(conv);
     this.startInBackground(
       conv,
       {
@@ -9313,7 +9371,7 @@ export class Orchestrator {
           // Passing now (or no longer holding anything): a hand-back for their auto-fixes running out is settled.
           this.settleChecksHandBack(conv);
           this.emitStatus(convId);
-          if (!abort.signal.aborted) this.startQueued(conv);
+          if (!abort.signal.aborted) this.startNext(conv);
         }
       })();
       this.checkWork.add(work);
@@ -9362,7 +9420,7 @@ export class Orchestrator {
       return await work;
     } finally {
       this.checkWork.delete(work);
-      if (!abort.signal.aborted) this.startQueued(conv);
+      if (!abort.signal.aborted) this.startNext(conv);
     }
   }
 
@@ -9382,7 +9440,7 @@ export class Orchestrator {
     }
     // Going on without them settles their hand-back, if the auto-fixes had run out.
     this.settleChecksHandBack(conv);
-    this.startQueued(conv);
+    this.startNext(conv);
     return msg;
   }
 
@@ -9814,6 +9872,13 @@ export class Orchestrator {
       await this.reviewReplies(conv, run, card);
       return;
     }
+    // A message with several skills: who uses each, now that the team that answers it is known.
+    this.assignSkillsFor(conv, run);
+    const s = this.turnSchedule(conv, posted, run, only, resume);
+    // Where its turns start, in its record before anything of the run is awaited (its worktrees, its checks): Harness
+    // Relay stopping while it is set up carries it on from there, as between two turns, so that no run is left with
+    // nothing to carry on. A run a restart carries on keeps the place its record holds, and whom the stop cut off.
+    if (!run.cutOff) this.checkpoint(conv, run, startPlace(conv.settings.mode, s), { starting: true });
     // Before the checks, which look in the team's own worktrees when it works there.
     if (run.ws.team) await this.prepareTeamWorktrees(conv, rootsOf(run.ws));
     else if (run.dropTeamWorktrees) {
@@ -9821,21 +9886,19 @@ export class Orchestrator {
         console.warn("[orchestrator] could not remove the team's worktrees:", (err as Error).message),
       );
     }
-    // A message with several skills: who uses each, now that the team that answers it is known.
-    this.assignSkillsFor(conv, run);
     await this.startChecks(conv, run);
-    this.store.durable.setPhase(run.durableRunId, 'turns');
-    await this.teamTurns(conv, posted, run, only, resume);
+    this.enterPhase(run, 'turns');
+    await this.teamTurns(conv, posted, run, s);
     // The turns are over (or stopped, or waiting for the user's answer): nothing to carry on after a restart, unless
     // the server stopping cut them off.
     if (!this.closing) this.clearCheckpoint(run);
     // Before the review, and while the folders are still locked: the review reads the result too.
-    this.store.durable.setPhase(run.durableRunId, 'checks');
+    this.enterPhase(run, 'checks');
     await this.finishChecks(conv, run);
     // The team checks did not pass and fix themselves: the run's end starts the fix (`startAutoFix()`).
-    if (run.autoFixNext) this.store.durable.setPhase(run.durableRunId, 'auto_fix');
+    if (run.autoFixNext) this.enterPhase(run, 'auto_fix');
     if (!this.reviewsNow(conv, run)) return;
-    this.store.durable.setPhase(run.durableRunId, 'lead_review');
+    this.enterPhase(run, 'lead_review');
     const reviewMat = reviewMaterial(conv.messages);
     const reviewTarget = reviewMat.replies.findLast((m) => m.usageQuestionId === run.usageQuestionId) ?? reviewMat.replies.at(-1);
     const reviewSkip = await decideLeadReviewNeeded(
@@ -9937,23 +10000,38 @@ export class Orchestrator {
    * it runs are delivered before the next turn of an agent they are for (`deliverQueued`). A reply that
    * asks the user something stops the run there (`pauseFor`); `resume` picks it up once they replied.
    */
-  private async teamTurns(conv: Conversation, posted: ChatMessage[], run: Run, only?: AgentConfig[], resume?: Schedule): Promise<void> {
-    const { mode, maxHops } = conv.settings;
+  /**
+   * Who speaks in the run's turns, and how (`execute()`): from where the run stood (`resume`: after the user's answer, or
+   * a restart) or, for a new one, from what it answers (`schedule()`).
+   */
+  private turnSchedule(conv: Conversation, posted: ChatMessage[], run: Run, only?: AgentConfig[], resume?: Schedule): Schedule {
     const skilled = this.skilledToStart(conv, run);
+    if (!resume) return this.schedule(conv, posted, only, skilled);
     // Resumed after the user's answer: in relay mode the handoffs count afresh, and still reach each member given a
     // skill whose turn is to come (`relayHops()`), as at the run's start.
-    const s = resume
-      ? resume.first.length && conv.settings.mode === 'relay' && !run.direct
-        ? {
-            ...resume,
-            hopsLeft: relayHops(
-              resume.hopsLeft,
-              resume.first.map((f) => f.agent),
-              skilled,
-            ),
-          }
-        : resume
-      : this.schedule(conv, posted, only, skilled);
+    if (!resume.first.length || conv.settings.mode !== 'relay' || run.direct) return resume;
+    return {
+      ...resume,
+      hopsLeft: relayHops(
+        resume.hopsLeft,
+        resume.first.map((f) => f.agent),
+        skilled,
+      ),
+    };
+  }
+
+  /**
+   * The run's phase in its record (`DurableRunStore.setPhase()`) while it goes on: never once it was stopped or Harness
+   * Relay is stopping, so that a restart reads what the stop cut off (`cutOffKind()`), not a phase the run went through
+   * after it.
+   */
+  private enterPhase(run: Run, phase: DurableRunPhase): void {
+    if (run.abort.signal.aborted || this.closing) return;
+    this.store.durable.setPhase(run.durableRunId, phase);
+  }
+
+  private async teamTurns(conv: Conversation, posted: ChatMessage[], run: Run, s: Schedule): Promise<void> {
+    const { mode, maxHops } = conv.settings;
     const aborted = () => run.abort.signal.aborted;
     const spoke = (m: ChatMessage) => m.status === 'done' && !m.passed;
     const ids = (agents: AgentConfig[]) => agents.map((a) => a.id);
@@ -10108,7 +10186,7 @@ export class Orchestrator {
    * answers what its failed reply answered, `StartOptions.madeUp`); what waits goes once it ends (`afterRunEnd()`).
    */
   private deliverBefore(conv: Conversation, run: Run, recipients: AgentConfig[]): void {
-    if (run.fixChecks || run.madeUp) return;
+    if (!takesWaitingMessages(ownMessage(run))) return;
     const delivered = this.deliverQueued(conv, { recipients, scheduledOnly: run.scheduledQueueOnly });
     if (delivered.some(byUser)) {
       run.refuseApprovals = false;
@@ -10166,11 +10244,13 @@ export class Orchestrator {
     conv: Conversation,
     run: Run,
     at: Pick<RunResume, 'mode' | 'active' | 'rest' | 'handedBy' | 'participants' | 'round' | 'rounds' | 'hopsLeft'>,
+    opts: { starting?: true } = {},
   ): void {
     if (run.tracking?.retries || run.designs || this.closing || this.deleting.has(conv.id)) return;
     this.store.durable.patchCheckpoint(run.durableRunId, {
-      // A turn of it begins: a restart now carries it on, or settles what started it with it (`signalAtRestart()`).
-      began: true,
+      // A turn of it begins (not where its turns start, written before it is set up: `startPlace()`): a restart that
+      // ends the run settles what started it with it (`signalAtRestart()`).
+      ...(opts.starting ? {} : { began: true }),
       resume: {
         ...at,
         ...(run.followUp !== undefined ? { followUp: true } : {}),
@@ -10308,9 +10388,10 @@ export class Orchestrator {
       resumes: rec.resumes,
       limit,
     });
-    // Not carried on, and no turn of it began (Harness Relay stopped while it was set up): what started it is tried
-    // again, never settled with it (`signalAtRestart()`), which the chat says.
-    const resent = step !== 'resume_session' && step !== 'resume_fresh' && this.signalAtRestart(rec, Boolean(handedOver));
+    // Ended, no turn of it having begun (Harness Relay stopped while its team was designed): what started it is tried
+    // again, never settled with it (`signalAtRestart()`), which the chat says. Handed back to the user at the restart
+    // limit, it is settled with the run, as the user decides what comes next.
+    const resent = step === 'settle' && this.signalAtRestart(rec, Boolean(handedOver));
     // Over: as it ended, when it was handing over (`replacedRunStatus()`), else cut off.
     const end = (reason: string) => {
       durable.transition(runId, handedOver ?? 'aborted', { detail: { reason, step } });
@@ -10321,8 +10402,12 @@ export class Orchestrator {
         end('restart');
         // Cut off in a phase that does not carry on by itself (a team design, the team checks, the lead's review): the
         // chat says so, and what to press, unless the user moved on meanwhile, or what started it is sent again.
-        if (!handedOver && !resent && !this.runs.has(conv.id) && !this.isBusy(conv.id) && cutOffNotes(rec.phase))
-          this.systemNote(conv, t().cutOffAtRestart(cutOffKind(rec.phase as 'planning' | 'checks' | 'lead_review', rec.checkpoint.design)));
+        if (!handedOver && !resent && !this.runs.has(conv.id) && !this.isBusy(conv.id) && cutOffNotes(rec.phase)) {
+          // The button its note names is the one the automation's settings show now (`ScheduleDrawer`).
+          const hasTeam = conv.agents.length > 0 || leadOnlySkills(conv.schedule?.skills);
+          const kind = cutOffKind(rec.phase as 'planning' | 'checks' | 'lead_review', rec.checkpoint.design, hasTeam);
+          this.systemNote(conv, t().cutOffAtRestart(kind));
+        }
         // Its run ended at the stop with nobody left to speak: a project's task is reviewed (or the tasks that wait for
         // it start) now, as at any run's end (`taskRunEnded()`, which a run ending while Relay stops never reached).
         this.taskRunEnded(conv);
@@ -10435,10 +10520,8 @@ export class Orchestrator {
     } catch (err) {
       // Harness Relay stopping again: the record stays (counted), for the next start.
       if (this.closing) return;
-      const put = this.turnsPutOffBy(conv.id, runId);
-      if (cp.signalId && signalFailsWithRun({ failed: true, stopped: false, waitingUser: Boolean(conv.pause), turnPutOff: put })) {
-        this.signalFailed(cp.signalId, { runId });
-      }
+      // A run that failed, which its start gave back its signal for (`abortStart()`), as at any run's end.
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
       this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
       console.warn('[orchestrator] could not carry on a run:', (err as Error).message);
       if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
@@ -10562,12 +10645,14 @@ export class Orchestrator {
 
   /**
    * A member's turn put off until a usage limit reset whose reset came while the chat was held (looked at again every
-   * `queueRetryMs`, for so many tries: `makeUpStepFor()`), taken as soon as the run holding it ends, not at its next
-   * look: one taken apart from another (for another message, or another way) never gives up behind it. Its timer is
+   * `queueRetryMs`, for so many tries: `makeUpStepFor()`), taken as soon as what held it lets go (`startNext()`), not at
+   * its next look: one taken apart from another (for another message, or another way) never gives up behind it. Only
+   * when it could go now: a chat still held is the timer's own look, which alone counts towards giving up. Its timer is
    * claimed as the scheduler claims one (`claimTimer()`, before its next look), its claim taken over by the run it starts
    * (`createRun()`). Whether a run starts.
    */
   private takeMadeUpTurn(conv: Conversation): boolean {
+    if (!this.mayStart(conv) || this.heldForUser(conv) || conv.queue?.length) return false;
     const durable = this.store.durable;
     const now = this.clock();
     let claimed: DurableTimerRecord | undefined;
@@ -10645,7 +10730,18 @@ export class Orchestrator {
     this.store.durable.appendEvent(conv.id, undefined, 'turn_made_up', { agent: agent?.name ?? agentId, step, tries });
     const msg = conv.messages.find((m) => m.id === timer.payload.messageId);
     if (msg) this.clearLimitRetry(conv, msg);
-    if (step === 'give_up') this.systemNote(conv, t().limitRetryGaveUp(agent!.name));
+    if (step === 'give_up') this.systemNote(conv, t().limitRetryGaveUp(agent!.name, this.madeUpHeldBy(conv)));
+  }
+
+  /**
+   * What held a turn put off until a usage limit reset at its last look (`makeUpStepOf()`), for the note that it gave up:
+   * the user's word (`heldForUser()`), a run or a request, or messages left waiting with nothing under way to send them
+   * (a Stop left them, or their start failed), which are the user's to send: a turn taken again would send them after it
+   * by itself (`startNext()`).
+   */
+  private madeUpHeldBy(conv: Conversation): 'busy' | 'user' | 'queue' {
+    if (this.heldForUser(conv)) return 'user';
+    return this.mayStart(conv) && conv.queue?.length ? 'queue' : 'busy';
   }
 
   /**

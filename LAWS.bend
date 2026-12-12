@@ -2399,17 +2399,46 @@ law durable_signal_fails_with_a_run_that_failed_alone:
   {Dur.signal_fails_with_run(True{}, False{}, False{}, False{}) == True{} : Bool}
 
 # A restart that ends a run: the signal it acted on (a turn of it began, or it handed over) is settled with it, never
-# sent again for a second run; one nothing acted on yet is tried again, never lost.
+# sent again for a second run, and so is one whose run is in a chat its automation opened for that time (sent again, it
+# would open another); one nothing acted on yet in its own chat is tried again, never lost.
 law durable_signal_of_a_begun_run_settled_at_restart:
   for h: Bool
-  {Dur.signal_retried_at_restart(True{}, h) == False{} : Bool}
+  for o: Bool
+  {Dur.signal_retried_at_restart(True{}, h, o) == False{} : Bool}
 
 law durable_signal_handed_over_settled_at_restart:
   for b: Bool
-  {Dur.signal_retried_at_restart(b, True{}) == False{} : Bool}
+  for o: Bool
+  {Dur.signal_retried_at_restart(b, True{}, o) == False{} : Bool}
+
+law durable_signal_of_a_new_chat_settled_at_restart:
+  for b: Bool
+  for h: Bool
+  {Dur.signal_retried_at_restart(b, h, False{}) == False{} : Bool}
 
 law durable_signal_never_acted_on_retried_at_restart:
-  {Dur.signal_retried_at_restart(False{}, False{}) == True{} : Bool}
+  {Dur.signal_retried_at_restart(False{}, False{}, True{}) == True{} : Bool}
+
+# A restart limit of L: a run whose end keeps its step (each start of it cut off again) takes it L times, each counted,
+# then hands it back with a note, never more however many restarts follow (`d`), and never at 0.
+law durable_step_taken_as_many_times_as_the_limit:
+  for p: Dur.Pending
+  for l: Nat
+  for d: Nat
+  {Dur.restarts_taking_step(1n+Nat.add(l, d), Dur.next_of(p), 0n, l) == l : Nat}
+
+# A run that answers a message of its own takes neither the queue nor what the user sends while it runs: a fix of the
+# team checks, or a member's turn taken again after a usage limit reset; any other run does.
+law durable_check_fix_takes_no_waiting_message:
+  for m: Bool
+  {Dur.takes_waiting_messages(True{}, m) == False{} : Bool}
+
+law durable_made_up_turn_takes_no_waiting_message:
+  for f: Bool
+  {Dur.takes_waiting_messages(f, True{}) == False{} : Bool}
+
+law durable_other_runs_take_waiting_messages:
+  {Dur.takes_waiting_messages(False{}, False{}) == True{} : Bool}
 
 # An automation's event is tried at least once, whatever its retries (0 turns them off, never the first try); with
 # retries off, its first failure gives it up; with one or more, it is tried again.

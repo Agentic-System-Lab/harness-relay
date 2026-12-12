@@ -185,14 +185,76 @@ def recovery_step(
             case False{}:
               recovery_after(turns_left, next, clean, Nat.is_lt(resumes, limit))
 
+# The step the run's end was about to take, that a restart takes below the limit (`PendingStep`).
+type Pending is Data:
+  PendingAnswer{}
+  PendingAutoFix{}
+  PendingDrainQueue{}
+
+def next_of(p: Pending) -> PendingNext:
+  match p:
+    case PendingAnswer{}:
+      NextAnswer{}
+    case PendingAutoFix{}:
+      NextAutoFix{}
+    case PendingDrainQueue{}:
+      NextDrainQueue{}
+
+# Whether a restart takes a step the run's end was about to take (`answer`, `auto_fix`, `drain_queue`).
+def takes_step(step: RecoveryStep) -> Bool:
+  match step:
+    case StepAnswer{}:
+      True{}
+    case StepAutoFix{}:
+      True{}
+    case StepDrainQueue{}:
+      True{}
+    case _:
+      False{}
+
+# Mirrors resumesAfterStep(): a restart that takes the step counts as one more the run carried on (`takeRecoveryStep()`).
+def resumes_after_step(resumes: Nat) -> Nat:
+  1n+resumes
+
+# One more restart that took the step, and those after it; none once one does not (it hands the step back).
+def count_if_taken(taken: Bool, after: Nat) -> Nat:
+  match taken:
+    case True{}:
+      1n+after
+    case False{}:
+      0n
+
+# Restarts in a row on a run whose end keeps its step (each start of it cut off again, a crash each time), from `resumes`:
+# how many take the step before one does not (handed back), within `fuel` restarts.
+def restarts_taking_step(fuel: Nat, +next: PendingNext, +resumes: Nat, +limit: Nat) -> Nat:
+  match fuel:
+    case 0n:
+      0n
+    case 1n+f:
+      count_if_taken(
+        takes_step(recovery_step(False{}, False{}, False{}, False{}, next, False{}, resumes, limit)),
+        restarts_taking_step(f, next, resumes_after_step(resumes), limit)
+      )
+
 # What a restart that ends a run does with the signal still delivered to it (`signalAtRestart()`): tried again when no
-# turn of the run began and it handed nothing over (nothing acted on it yet); else settled with the run, which did.
-def signal_retried_at_restart(began: Bool, handed_over: Bool) -> Bool:
+# turn of the run began, it handed nothing over (nothing acted on it yet) and the run is in the signal's own chat (where
+# it goes again); else settled with the run: one that acted on it, or one in a chat its automation opened for that time,
+# where sending it again would open another.
+def signal_retried_at_restart(began: Bool, handed_over: Bool, own_chat: Bool) -> Bool:
   match began:
     case True{}:
       False{}
     case False{}:
-      Bool.not(handed_over)
+      Bool.and(Bool.not(handed_over), own_chat)
+
+# Mirrors takesWaitingMessages(): a run that answers a message of its own (a fix of the team checks, a member's turn
+# taken again after a usage limit reset) takes neither the queue nor what the user sends while it runs.
+def takes_waiting_messages(fix_checks: Bool, made_up: Bool) -> Bool:
+  match fix_checks:
+    case True{}:
+      False{}
+    case False{}:
+      Bool.not(made_up)
 
 # --- Durable timers and a usage limit's sleep ---------------------------------
 

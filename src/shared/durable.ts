@@ -119,6 +119,15 @@ export function resumesAfterRestart(resumes: number, limit: number): boolean {
   return resumes < limit;
 }
 
+/**
+ * The restarts a run carried on, once one more did (`DurableRunStore.carryOn()` for its turns, `takeRecoveryStep()` for
+ * the step its end was about to take): `recoveryStep()` bounds them by the limit, so a start that never gets past it (a
+ * crash each time) ends there, handed back.
+ */
+export function resumesAfterStep(resumes: number): number {
+  return resumes + 1;
+}
+
 export function recoveryStep(i: RecoveryInput): RecoveryStep {
   if (i.busy) return 'settle';
   if (i.waitingUser) return 'wait_user';
@@ -131,11 +140,24 @@ export function recoveryStep(i: RecoveryInput): RecoveryStep {
 
 /**
  * What a restart that ends a run (`settle`) does with the signal that started it, still delivered to it: tried again
- * (`retry`) when no turn of the run began (`DurableCheckpoint.began`) and it handed nothing over, since nothing acted on
- * it yet (a stop while it was set up); else settled with the run (`settle`), which acted on it.
+ * (`retry`) when no turn of the run began (`DurableCheckpoint.began`), it handed nothing over, and the run is in the
+ * signal's own chat, since nothing acted on it yet (a stop while its team was designed) and it would go there again;
+ * else settled with the run (`settle`): one that acted on it, or one in a chat its automation opened for that time (a
+ * new chat each time), where sending it again would open another and leave this one unanswered (its note says what to
+ * press).
  */
-export function signalAtRestart(i: { began: boolean; handedOver: boolean }): 'retry' | 'settle' {
-  return !i.began && !i.handedOver ? 'retry' : 'settle';
+export function signalAtRestart(i: { began: boolean; handedOver: boolean; ownChat: boolean }): 'retry' | 'settle' {
+  return !i.began && !i.handedOver && i.ownChat ? 'retry' : 'settle';
+}
+
+/**
+ * Whether a run takes the messages that wait for the team (the queue, before each turn: `deliverBefore()`) and those the
+ * user sends while it runs (steered into its turns: `steerTargets()`): never one that answers a message of its own, a
+ * fix of the team checks (`fixChecks`) or a member's turn taken again after a usage limit reset (`madeUp`), whose
+ * reply would otherwise answer what was meant for the whole team; what waits goes to the team once it ends.
+ */
+export function takesWaitingMessages(run: { fixChecks: boolean; madeUp: boolean }): boolean {
+  return !run.fixChecks && !run.madeUp;
 }
 
 /** What a run that designs (phase `planning`) designs (`DurableCheckpoint.design`), from what started it. */
@@ -148,13 +170,17 @@ export function designOf(i: { checkPlan: boolean; designSchedule: boolean; skill
 /**
  * What a run a restart cut off was doing in a phase that does not carry on by itself, for its note to say what to press
  * (`cutOffAtRestart()`): in `planning`, what it designed (`DurableCheckpoint.design`; a record from before it was kept
- * designed the team for a message); else the team checks, or the lead's review.
+ * designed the team for a message); else the team checks, or the lead's review. A design for an automation's skills in a
+ * chat with no team (`hasTeam`: members, or skills its lead member runs alone, as the automation's settings count them)
+ * is the automation's design: its settings offer the same button for it.
  */
 export function cutOffKind(
   phase: 'planning' | 'checks' | 'lead_review',
   design: DurableDesign | undefined,
+  hasTeam: boolean,
 ): DurableDesign | 'checks' | 'lead_review' {
-  return phase === 'planning' ? (design ?? 'message') : phase;
+  if (phase !== 'planning') return phase;
+  return design === 'skills' && !hasTeam ? 'automation' : (design ?? 'message');
 }
 
 /** Whether a timer fires at `now`: once, never before its time, never once claimed, fired or cancelled. */

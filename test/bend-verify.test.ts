@@ -110,9 +110,11 @@ import {
   signalDisposition,
   holdReleaseStarts,
   attemptSession,
+  resumesAfterStep,
   signalAtRestart,
   signalFailsWithRun,
   signalRetryDelayMs,
+  takesWaitingMessages,
   releasedTimerStatus,
   replacedRunStatus,
   timerIsDue,
@@ -2452,6 +2454,33 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   }
     expect([...seen].sort()).toEqual(Object.values(steps).sort());
 
+    // Restarts in a row on a run whose end keeps its step, each counted as the store counts it: how many take it before
+    // one hands it back, for every step and limit, with restarts to spare and too few.
+    const pending = new Set<string>(['answer', 'auto_fix', 'drain_queue']);
+    for (const [next, bNext] of nexts)
+      for (const limit of [0, 1, 2, 3])
+        for (const fuel of [0, 1, 2, 3, 4, 6]) {
+          let [taken, resumes] = [0, 0];
+          for (let restart = 0; restart < fuel; restart++) {
+            const step = durableRecoveryStep({
+              busy: false,
+              waitingUser: false,
+              tracked: false,
+              turnsLeft: false,
+              ...(next ? { next } : {}),
+              clean: false,
+              resumes,
+              limit,
+            });
+            if (!pending.has(step)) break;
+            taken++;
+            resumes = resumesAfterStep(resumes);
+          }
+          expect(taken).toBe(Number(dur.restarts_taking_step!(fuel, { $: bNext }, 0, limit)));
+          // As the law says: the limit's number of times, given restarts enough; none with no step to take.
+          if (fuel > limit) expect(taken).toBe(next ? limit : 0);
+        }
+
     const timers: [DurableTimerStatus, string][] = [
       ['pending', 'TimerPending'],
       ['claimed', 'TimerClaimed'],
@@ -2575,7 +2604,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     // The signal still delivered to a run a restart ends: every input.
     for (const began of [false, true])
       for (const handedOver of [false, true])
-        expect(signalAtRestart({ began, handedOver }) === 'retry').toBe(dur.signal_retried_at_restart!(began, handedOver));
+        for (const ownChat of [false, true])
+          expect(signalAtRestart({ began, handedOver, ownChat }) === 'retry').toBe(
+            dur.signal_retried_at_restart!(began, handedOver, ownChat),
+          );
+
+    // Who takes the messages that wait, and those sent while it runs: every kind of run.
+    for (const fixChecks of [false, true])
+      for (const madeUp of [false, true])
+        expect(takesWaitingMessages({ fixChecks, madeUp })).toBe(dur.takes_waiting_messages!(fixChecks, madeUp));
 
     // The tries an automation's event gets, and the waits between them, in minutes on the model's side: every setting the
     // limits allow at their ends and around the default, every try.

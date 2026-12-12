@@ -308,30 +308,6 @@ describe('the run records (DurableRunStore)', () => {
     expect(JSON.stringify(d.conversationView(conv.id).signals)).not.toContain('"y"');
   });
 
-  it("holds one finding of an automation's fixed command for each chat, until it goes or its command is removed, never given up", () => {
-    const d = store.durable;
-    const [a, b] = [solo(), solo()];
-    d.holdCommandEvent(a.id, 'check', 'first', 'command');
-    d.holdCommandEvent(b.id, 'check', 'of b', 'command');
-    // A later finding of the chat takes the place of the one before: the command found both since its last send.
-    d.holdCommandEvent(a.id, 'check', 'second', 'command');
-    expect(d.heldCommandEvent(a.id, 'check')).toEqual({ event: 'second', eventSource: 'command' });
-    // Held for that command alone: the schedule may run another now.
-    expect(d.heldCommandEvent(a.id, 'other')).toBeUndefined();
-    expect(d.listSignals(a.id).filter((s) => s.status === 'pending')).toHaveLength(1);
-    // Kept as long as it waits: no timer tries it again, yet it is not a signal nothing will settle.
-    d.prune(Date.now() + 365 * 24 * HOUR);
-    expect(d.heldCommandEvent(a.id, 'check')).toBeDefined();
-    // Sent (or run by itself): gone for that chat only; its command removed: gone everywhere, what it held cleared.
-    d.dropCommandEvents({ conversationId: a.id });
-    expect(d.heldCommandEvent(a.id, 'check')).toBeUndefined();
-    expect(d.heldCommandEvent(b.id, 'check')).toBeDefined();
-    d.holdCommandEvent(a.id, 'check', 'third', 'command');
-    d.dropCommandEvents({ command: 'check' });
-    expect([d.heldCommandEvent(a.id, 'check'), d.heldCommandEvent(b.id, 'check')]).toEqual([undefined, undefined]);
-    expect(d.listSignals(b.id).every((s) => s.status === 'completed' && Object.keys(s.payload).length === 0)).toBe(true);
-  });
-
   it('keeps one run in flight for each tracking schedule, until the schedule lets it go', () => {
     const a = solo();
     const b = solo();
@@ -829,6 +805,11 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
       store.durable.createRun({ conversationId: conv.id, origin: 'user', phase: phase as never, checkpoint: { lang: 'en' } });
     // What each design was for: what to press is not the same.
     const designs = { automation: solo(), skills: solo(), team_check: solo() };
+    // A design for an automation's skills in a chat with no team: the settings show the first design's button.
+    const noTeam = solo();
+    noTeam.agents = [];
+    store.saveMeta(noTeam);
+    store.durable.createRun({ conversationId: noTeam.id, origin: 'user', phase: 'planning', checkpoint: { lang: 'en', design: 'skills' } });
     for (const [design, conv] of Object.entries(designs))
       store.durable.createRun({
         conversationId: conv.id,
@@ -845,6 +826,7 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     expect(notes(cut.planning)).toEqual([expect.stringContaining('send the message again')]);
     expect(notes(designs.automation)).toEqual([expect.stringContaining('press Have the lead member design the team')]);
     expect(notes(designs.skills)).toEqual([expect.stringContaining('press Design the team again')]);
+    expect(notes(noTeam)).toEqual([expect.stringContaining('press Have the lead member design the team')]);
     expect(notes(designs.team_check)).toEqual([expect.stringContaining('press Confirm team on the design card again')]);
     expect(notes(cut.checks)).toEqual([expect.stringContaining('press Check again')]);
     expect(notes(cut.lead_review)).toEqual([expect.stringContaining('press Review again')]);
@@ -862,10 +844,13 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     expect(designOf({ ...none, designSchedule: true, skillsDesign: true })).toBe('skills');
     // The team checked as it is confirmed, whatever else it was for.
     expect(designOf({ checkPlan: true, designSchedule: true, skillsDesign: true })).toBe('team_check');
-    expect(cutOffKind('planning', undefined)).toBe('message');
-    expect(cutOffKind('planning', 'skills')).toBe('skills');
-    expect(cutOffKind('checks', 'skills')).toBe('checks');
-    expect(cutOffKind('lead_review', undefined)).toBe('lead_review');
+    expect(cutOffKind('planning', undefined, true)).toBe('message');
+    expect(cutOffKind('planning', 'skills', true)).toBe('skills');
+    // With no team, the automation's settings offer the first design's button for its skills too.
+    expect(cutOffKind('planning', 'skills', false)).toBe('automation');
+    expect(cutOffKind('planning', 'automation', false)).toBe('automation');
+    expect(cutOffKind('checks', 'skills', false)).toBe('checks');
+    expect(cutOffKind('lead_review', undefined, true)).toBe('lead_review');
   });
 
   it("records what a design run designs: a message's team, an automation's", async () => {
@@ -987,6 +972,46 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     });
     await orchestratorWith({}, () => now).resumeInterrupted();
     expect(notes(designing)).toEqual([expect.stringContaining('Harness Relay stopped before this run began')]);
+    expect(calls).toEqual([]);
+
+    // Its run in a chat its automation opened for that time (a new chat each time): never sent again, which would open
+    // another and leave this one unanswered; settled with the run, the chat it opened saying what to press.
+    const opener = solo();
+    opener.schedule = automation({ updatedAt: now, newChat: true });
+    store.saveSchedule(opener);
+    const opened = solo();
+    const third = store.durable.recordSignal({ conversationId: opener.id, kind: 'event_trigger', payload: { event: 'z' }, maxAttempts: 3 });
+    store.durable.createRun({
+      conversationId: opened.id,
+      origin: 'schedule',
+      phase: 'planning',
+      signalId: third.signal.id,
+      checkpoint: { signalId: third.signal.id, lang: 'en' },
+    });
+    await orchestratorWith({}, () => now).resumeInterrupted();
+    expect(store.durable.liveTimers(opener.id)).toEqual([]);
+    expect(notes(opener)).toEqual([]);
+    expect(notes(opened)).toEqual([expect.stringContaining('send the message again')]);
+    store.durable.prune(now + DURABLE_LIMITS.orphanSignalMs + 1);
+    expect(store.durable.getSignal(third.signal.id)!.status).toBe('completed');
+
+    // Retries off: given up at once, the note saying why (Harness Relay stopped), not that the run failed.
+    const once = solo();
+    once.schedule = automation({ updatedAt: now });
+    store.saveSchedule(once);
+    const fourth = store.durable.recordSignal({ conversationId: once.id, kind: 'event_trigger', payload: { event: 'w' }, maxAttempts: 1 });
+    store.durable.createRun({
+      conversationId: once.id,
+      origin: 'schedule',
+      phase: 'planning',
+      signalId: fourth.signal.id,
+      checkpoint: { signalId: fourth.signal.id, lang: 'en' },
+    });
+    await orchestratorWith({}, () => now).resumeInterrupted();
+    expect(store.durable.getSignal(fourth.signal.id)!.status).toBe('dead_letter');
+    expect(notes(once)).toEqual([
+      expect.stringMatching(/^Harness Relay stopped before this run began, and automatic retries are off, so it is not sent again\./),
+    ]);
     expect(calls).toEqual([]);
   });
 
@@ -1302,8 +1327,9 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     now = last.wakeAt;
     await s.durableTimersTick(now);
     expect(calls).toEqual([]);
+    // What held it is what the note says: the user's word, not a busy chat.
     expect(notes(conv).at(-1)).toBe(
-      "The plan's usage limit has reset, but the chat stayed busy, so @Alice did not take its turn again by itself. Ask it directly if you still need its answer.",
+      "The plan's usage limit has reset, but the chat kept waiting for you (an answer, an approval, a team to confirm or checks that did not pass), so @Alice did not take its turn again by itself. Ask it directly if you still need its answer.",
     );
     expect(agentMessages(conv).at(-1)!.limitRetryAt).toBeUndefined();
     expect(store.durable.liveTimers(conv.id)).toEqual([]);
@@ -1340,8 +1366,23 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(store.durable.liveTimers(conv.id)).toEqual([
       expect.objectContaining({ kind: 'usage_reset', payload: expect.objectContaining({ tries: 1 }) }),
     ]);
-    // The user lets the team go on: the message goes to the whole team, and Alice, who answers it, has no turn left to
-    // take again.
+    // Still waiting behind them at its last look: given up, the note saying they are the user's to send (no run is under
+    // way to send them).
+    const last = store.durable.liveTimers(conv.id)[0]!;
+    store.durable.scheduleTimer({
+      kind: 'usage_reset',
+      conversationId: conv.id,
+      dedupeKey: last.dedupeKey!,
+      wakeAt: last.wakeAt,
+      payload: { ...last.payload, tries: DURABLE_LIMITS.queueRetries },
+    });
+    now = last.wakeAt;
+    await withLang('en', () => new Scheduler(store, o, () => now).durableTimersTick(now));
+    expect(calls).toEqual([]);
+    expect(notes(conv).at(-1)).toBe(
+      "The plan's usage limit has reset, but messages kept waiting above the message box for you to send, so @Alice did not take its turn again by itself. Send them, or ask it directly.",
+    );
+    // The user lets the team go on: the message goes to the whole team.
     await withLang('en', () => o.send(conv.id, ''));
     await finish(conv.id);
     expect(calls.map((c) => c.name)).toEqual(['Alice', 'Bob']);
@@ -1385,7 +1426,15 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
       await new Scheduler(store, o, () => now).durableTimersTick(now);
       await finish(conv.id);
       expect(calls).toEqual([]);
-      expect(store.durable.liveTimers(conv.id)[0]).toMatchObject({ kind: 'usage_reset', payload: expect.objectContaining({ tries: 1 }) });
+      const looked = store.durable.liveTimers(conv.id)[0]!;
+      expect(looked).toMatchObject({ kind: 'usage_reset', payload: expect.objectContaining({ tries: 1 }) });
+      // Something else that held the chat lets go meanwhile (a command's hold, say): still held for the user, the turn is
+      // neither taken nor looked at there, its timer's own looks alone counting towards giving up.
+      expect((o as unknown as { startNext(c: Conversation): boolean }).startNext(conv)).toBe(false);
+      expect(calls).toEqual([]);
+      expect(store.durable.liveTimers(conv.id)).toEqual([
+        expect.objectContaining({ id: looked.id, status: 'pending', wakeAt: looked.wakeAt, payload: looked.payload }),
+      ]);
     }
   });
 
@@ -1430,6 +1479,17 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
       expect(calls).toEqual([]);
       expect(conv.queue?.map(textOf) ?? []).toEqual(waiting);
       expect(store.durable.liveTimers(conv.id)[0]).toMatchObject({ kind: 'usage_reset', payload: expect.objectContaining({ tries: 1 }) });
+      // The user goes on without them (Skip): what they held goes at once, not at the timer's next look, in the order a
+      // run's end keeps: what waited first, to the whole team (Alice, answering it, has no turn left to take again);
+      // else Alice's turn taken again.
+      calls.length = 0;
+      withLang('en', () => o.skipChecks(conv.id, checksHold(conv.messages)!.id));
+      await finish(conv.id);
+      if (meanwhile) {
+        expect(calls.map((c) => c.name)).toEqual(['Alice', 'Bob']);
+        expect(calls.every((c) => c.prompt.includes('and then this'))).toBe(true);
+      } else expect(calls.map((c) => [c.name, c.prompt.includes('long task')])).toEqual([['Alice', true]]);
+      expect(store.durable.liveTimers(conv.id).filter((t) => t.kind === 'usage_reset')).toEqual([]);
     }
   });
 
@@ -2029,7 +2089,12 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
   });
 
   it("leaves an automation's event to the turn its run put off when the run a restart carries on cannot start, and sends it again when none was", async () => {
-    for (const putOff of [true, false]) {
+    for (const [putOff, failAt] of [
+      [true, 'setup'],
+      [true, 'write'],
+      [false, 'setup'],
+      [false, 'write'],
+    ] as const) {
       const now = 1_700_000_000_000;
       const resetsAt = now + 2 * HOUR;
       settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
@@ -2061,14 +2126,20 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
       o.stoppedCleanly();
       fake.gates = {};
       fake.fail = undefined;
-      // At the next start, the run that carries on cannot start (its working folder gone, say).
+      // At the next start, the run that carries on cannot start: as it is set up (its working folder gone, say), or once
+      // it holds its record (what it holds cannot be written), when its start gives its signal back (`abortStart()`)
+      // for the run's end to settle as any run's.
       const s2 = new Store(db);
       const o2 = usageLimited(resetsAt, () => now, s2);
-      vi.spyOn(o2 as unknown as { start: () => Promise<void> }, 'start').mockRejectedValue(new Error('the folder is gone'));
+      if (failAt === 'setup') vi.spyOn(o2, 'prepareWorkspace').mockRejectedValue(new Error('the folder is gone'));
+      else
+        vi.spyOn(o2 as unknown as { markInFlight: (...args: unknown[]) => void }, 'markInFlight').mockImplementationOnce(() => {
+          throw new Error('database is locked');
+        });
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       await o2.resumeInterrupted();
       warn.mockRestore();
-      const label = JSON.stringify({ putOff });
+      const label = JSON.stringify({ putOff, failAt });
       expect(s2.durable.listRuns(conv.id)[0]!.status, label).toBe('aborted');
       expect(s2.durable.listSignals(conv.id)[0]!.status, label).toBe(putOff ? 'completed' : 'pending');
       expect(
@@ -3291,6 +3362,59 @@ describe('what a timer, or a run that ended, hands to the run it starts', () => 
     // The first run is over as it ended: completed, never taken for cut off.
     expect(s3.durable.getRun(first!.id)).toMatchObject({ status: 'completed', phase: 'done' });
     expect(s3.durable.listRuns(conv.id)).toHaveLength(2);
+  });
+
+  it('carries a run on from its start when Harness Relay stopped while it was set up, its record kept where it stood', async () => {
+    for (const mode of ['roundtable', 'relay'] as const) {
+      calls.length = 0;
+      const o = orchestratorWith();
+      const conv = solo({ mode });
+      if (mode === 'relay') {
+        conv.agents = [agents[0]!, agents[1]!];
+        store.saveMeta(conv);
+      }
+      // Its setup (its team checks' baseline) held once its record exists, before any turn of it.
+      const inner = o as unknown as { startChecks: (...args: unknown[]) => Promise<void> };
+      const real = inner.startChecks.bind(o);
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      let entered!: () => void;
+      const inSetup = new Promise<void>((r) => (entered = r));
+      vi.spyOn(inner, 'startChecks').mockImplementationOnce(async (...args) => {
+        entered();
+        await gate;
+        return real(...args);
+      });
+      await withLang('en', () => o.send(conv.id, 'do it'));
+      await inSetup;
+      const [rec] = store.durable.listRuns(conv.id);
+      // Where its turns start, in its record already: nobody active, everyone still to speak; no turn of it began.
+      expect(rec!.checkpoint.resume).toMatchObject({
+        mode,
+        active: [],
+        rest: conv.agents.slice(0, mode === 'relay' ? 1 : conv.agents.length).map((a) => ({ agentId: a.id })),
+      });
+      expect(rec!.checkpoint.began).toBeUndefined();
+      o.stopAll();
+      open();
+      await o.settled(10_000);
+      o.stoppedCleanly();
+      // Stopped as it was set up: its phase never moved on, nor its place cleared, and no CLI ran.
+      expect(store.durable.getRun(rec!.id)).toMatchObject({ status: 'running', phase: 'turns' });
+      expect(store.durable.getRun(rec!.id)!.checkpoint.resume).toBeDefined();
+      expect(calls).toEqual([]);
+      // The next start carries it on from its start: its message answered, as if it had never stopped.
+      const s2 = new Store(db);
+      const next = orchestratorWith({}, undefined, s2);
+      await withLang('en', () => next.resumeInterrupted());
+      await finish(conv.id);
+      // The first to speak (in relay mode, the one the queue started with; nobody handed over to Bob).
+      expect(calls.map((c) => c.name)).toEqual(['Alice']);
+      expect(calls[0]!.prompt).toContain('do it');
+      expect(s2.durable.getRun(rec!.id)).toMatchObject({ status: 'completed', resumes: 1, phase: 'done' });
+      // Said only that it stopped, and that it carries on: no note of a run cut off that waits for the user.
+      expect(notes(s2.get(conv.id)!)).toEqual(['Stopped.', expect.stringContaining('carrying on now with @Alice')]);
+    }
   });
 
   it('ends a run that handed over as it ended when the run it handed to cannot start, and says why', async () => {

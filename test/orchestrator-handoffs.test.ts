@@ -1769,13 +1769,13 @@ describe('a schedule that runs a fixed command first', () => {
     expect((await orchestrator.sendScheduled(conv.id)).result).toBe('busy');
     reserved.delete(conv.id);
     expect(ran).toHaveLength(1);
-    // Kept as a durable signal of the chat, for this command alone: a restart finds it and does not run the command
-    // again, which may have recorded the item as seen.
-    expect(store.durable.heldCommandEvent(conv.id, id)).toMatchObject({
+    // Kept with the automation, for this command alone: a restart finds it and does not run the command again, which may
+    // have recorded the item as seen.
+    expect(store.heldScheduleEvent(conv.id, id)).toMatchObject({
       event: expect.stringContaining('1 new item'),
       eventSource: 'command',
     });
-    expect(store.durable.heldCommandEvent(conv.id, 'another')).toBeUndefined();
+    expect(store.heldScheduleEvent(conv.id, 'another')).toBeUndefined();
     const s2 = new Store(db);
     const after = new Orchestrator(s2, new Hub(), settings, {
       context: async () => ({ available: ['claude'], catalog: [], presets: s2.listPresets() }),
@@ -1788,8 +1788,9 @@ describe('a schedule that runs a fixed command first', () => {
     expect(ran).toHaveLength(1);
     expect(s2.get(conv.id)!.messages.find((m) => m.author.kind === 'user')!.event).toContain('1 new item');
     // Sent: nothing held any more.
-    expect(s2.durable.heldCommandEvent(conv.id, id)).toBeUndefined();
-    // Held again, then its command removed: forgotten (its id may come back with its name).
+    expect(s2.heldScheduleEvent(conv.id, id)).toBeUndefined();
+    // Held again, then its command removed from the automation, as removing the command does: forgotten (its id may
+    // come back with its name).
     const busy = after as unknown as { reserved: Map<string, Promise<void>> };
     play = () => {
       busy.reserved.set(conv.id, Promise.resolve());
@@ -1797,18 +1798,46 @@ describe('a schedule that runs a fixed command first', () => {
     };
     expect((await after.sendScheduled(conv.id)).result).toBe('busy');
     busy.reserved.delete(conv.id);
-    expect(s2.durable.heldCommandEvent(conv.id, id)).toBeDefined();
-    after.forgetCommand(id);
-    expect(s2.durable.heldCommandEvent(conv.id, id)).toBeUndefined();
+    expect(s2.heldScheduleEvent(conv.id, id)).toBeDefined();
+    const c = s2.get(conv.id)!;
+    const { command: _gone, ...without } = c.schedule!;
+    c.schedule = without;
+    s2.saveSchedule(c);
+    c.schedule = { ...without, command: id };
+    s2.saveSchedule(c);
+    expect(s2.heldScheduleEvent(conv.id, id)).toBeUndefined();
     // Held again, then the automation set to run its command alone: that run is the team's no more, and drops it.
     expect((await after.sendScheduled(conv.id)).result).toBe('busy');
     busy.reserved.delete(conv.id);
-    const c = s2.get(conv.id)!;
-    c.schedule = { ...c.schedule!, commandOnly: true };
+    c.schedule = { ...c.schedule, commandOnly: true };
     s2.saveSchedule(c);
     play = () => ({ code: 0, stdout: 'nothing new' });
     expect((await after.sendScheduled(conv.id)).result).toBe('ran');
-    expect(s2.durable.heldCommandEvent(conv.id, id)).toBeUndefined();
+    expect(s2.heldScheduleEvent(conv.id, id)).toBeUndefined();
+  });
+
+  it('sends what it found once: another send of the automation while one is under way is busy, and runs nothing', async () => {
+    const { conv, id } = await scheduled();
+    play = () => ({ code: 10, stdout: '1 new item' });
+    // The first send's run is set up slowly, what its command found held meanwhile.
+    const real = orchestrator.prepareWorkspace.bind(orchestrator);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    vi.spyOn(orchestrator, 'prepareWorkspace').mockImplementationOnce(async (c) => {
+      await gate;
+      return real(c);
+    });
+    const first = orchestrator.sendScheduled(conv.id);
+    await vi.waitFor(() => expect(store.heldScheduleEvent(conv.id, id)).toBeDefined());
+    // Run once now meanwhile: busy, the command not run again, what it found not sent a second time.
+    expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toMatchObject({ result: 'busy' });
+    open();
+    expect((await first).result).toBe('sent');
+    await finish(conv.id);
+    expect(ran).toHaveLength(1);
+    const sent = store.get(conv.id)!.messages.filter((m) => m.event?.includes('1 new item'));
+    expect(sent).toHaveLength(1);
+    expect(store.heldScheduleEvent(conv.id, id)).toBeUndefined();
   });
 
   it('waits, as busy, while a run writes in its folder, and never runs a held finding for another command', async () => {

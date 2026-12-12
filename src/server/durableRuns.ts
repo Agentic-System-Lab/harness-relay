@@ -42,6 +42,7 @@ import {
   canTransitionRunStatus,
   isTerminalRunStatus,
   replacedRunStatus,
+  resumesAfterStep,
   signalDisposition,
   signalRetryDelayMs,
   type SignalDisposition,
@@ -308,7 +309,7 @@ export class DurableRunStore {
     const cur = this.getRun(runId);
     if (!cur || cur.status !== 'running') return false;
     const ts = this.now();
-    const resumes = cur.resumes + 1;
+    const resumes = resumesAfterStep(cur.resumes);
     const checkpoint = patched(cur.checkpoint, { outcome: cur.checkpoint.outcome ?? 'aborted' }, ts);
     transaction(this.db, () => {
       this.db
@@ -467,7 +468,7 @@ export class DurableRunStore {
     const cur = this.getRun(runId);
     if (!cur || !canTransitionRunStatus(cur.status, 'running')) return undefined;
     const ts = this.now();
-    const resumes = cur.resumes + (opts.restart ? 1 : 0);
+    const resumes = opts.restart ? resumesAfterStep(cur.resumes) : cur.resumes;
     transaction(this.db, () => {
       this.settleOthers(cur.conversationId, ts, runId);
       this.db
@@ -798,58 +799,6 @@ export class DurableRunStore {
 
   // An automation's fixed command's finding, held ------------------------------------------------------
 
-  /**
-   * What an automation's fixed command (`command`) found while its chat could not take it (busy, or skipped), held for
-   * the automation's next try (`command_event`), across a restart too: the conversation's one, an earlier one settled
-   * in the same write. Never delivered to a run nor tried again by itself (the automation's next try reads it,
-   * `heldCommandEvent()`), and never given up by the prune: settled once its message goes, or its command changed or
-   * was removed (`dropCommandEvents()`).
-   */
-  holdCommandEvent(conversationId: string, command: string, event: string, eventSource: string): void {
-    const ts = this.now();
-    transaction(this.db, () => {
-      this.settleCommandEvents(`conversation_id = ?`, [conversationId], ts);
-      this.insertSignal({ conversationId, kind: 'command_event', payload: { command, event, eventSource }, maxAttempts: 1 }, ts);
-    });
-  }
-
-  /** The finding of this command the conversation holds for its automation's next try (`holdCommandEvent()`), if any. */
-  heldCommandEvent(conversationId: string, command: string): { event: string; eventSource: string } | undefined {
-    const rows = this.db
-      .prepare(`SELECT * FROM durable_signals WHERE conversation_id = ? AND kind = 'command_event' AND status = 'pending'`)
-      .all(conversationId) as unknown as SignalRow[];
-    for (const r of rows) {
-      const p = parseJson<{ command?: unknown; event?: unknown; eventSource?: unknown }>(r.payload, {});
-      if (p.command === command && typeof p.event === 'string' && typeof p.eventSource === 'string') {
-        return { event: p.event, eventSource: p.eventSource };
-      }
-    }
-    return undefined;
-  }
-
-  /**
-   * The findings held for an automation's next try (`holdCommandEvent()`) are not to go any more: its message went, or
-   * its team ran the command alone; one conversation's, or every conversation's of a removed command. Settled, their
-   * text cleared.
-   */
-  dropCommandEvents(of: { conversationId: string } | { command: string }): void {
-    const ts = this.now();
-    transaction(this.db, () => {
-      if ('conversationId' in of) this.settleCommandEvents(`conversation_id = ?`, [of.conversationId], ts);
-      else this.settleCommandEvents(`json_extract(payload, '$.command') = ?`, [of.command], ts);
-    });
-  }
-
-  private settleCommandEvents(where: string, args: string[], ts: number): void {
-    const rows = this.db
-      .prepare(`SELECT id, conversation_id FROM durable_signals WHERE kind = 'command_event' AND status = 'pending' AND ${where}`)
-      .all(...args) as unknown as Pick<SignalRow, 'id' | 'conversation_id'>[];
-    for (const r of rows) {
-      this.db.prepare(`UPDATE durable_signals SET status = 'completed', payload = '{}', updated_at = ? WHERE id = ?`).run(ts, r.id);
-      this.log(r.conversation_id, undefined, 'signal_completed', { signalId: r.id, kind: 'command_event' }, ts);
-    }
-  }
-
   getSignal(signalId: string): DurableSignalRecord | undefined {
     const row = this.db.prepare('SELECT * FROM durable_signals WHERE id = ?').get(signalId) as unknown as SignalRow | undefined;
     return row ? toSignal(row) : undefined;
@@ -1049,7 +998,6 @@ export class DurableRunStore {
         .prepare(
           `UPDATE durable_signals SET status = 'dead_letter', payload = '{}', updated_at = ?
             WHERE status = 'pending' AND updated_at < ?
-              AND kind != 'command_event'
               AND NOT EXISTS (SELECT 1 FROM durable_timers t WHERE t.dedupe_key = 'signal-retry:' || durable_signals.id AND t.${LIVE})`,
         )
         .run(now, now - DURABLE_LIMITS.orphanSignalMs);

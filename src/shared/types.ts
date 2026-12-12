@@ -4265,12 +4265,7 @@ export interface DurableTimerRecord {
  * Something from outside a run that starts one, recorded before it is acted on (`durable_signals`): what an event
  * trigger found, a webhook's call, a background job's end.
  */
-/**
- * `command_event`: what an automation's fixed command found while its chat could not take it (busy, or skipped), held
- * for the automation's next try (`DurableRunStore.holdCommandEvent()`): never delivered to a run nor tried again by
- * itself, settled once its message goes.
- */
-export type DurableSignalKind = 'event_trigger' | 'webhook' | 'job_ended' | 'command_event';
+export type DurableSignalKind = 'event_trigger' | 'webhook' | 'job_ended';
 
 /** `pending`: not acted on yet, or waiting for its retry; `delivered`: its run is under way; then `completed` or `dead_letter`. */
 export type DurableSignalStatus = 'pending' | 'delivered' | 'completed' | 'dead_letter';

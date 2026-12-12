@@ -443,6 +443,42 @@ describe('background jobs in a conversation', () => {
       expect(handedBack(conv.messages)).toBe(false);
     }));
 
+  it("holds a job's end in the queue while a team design that failed waits for the user's word, never looked at again by itself", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      // The lead member's design of a team for a later message failed: the user decides what comes next.
+      const design: ChatMessage = {
+        id: 'design',
+        author: { kind: 'system' },
+        createdAt: Date.now(),
+        parts: [],
+        status: 'done',
+        plan: { status: 'failed', lead: { provider: 'claude' } },
+      };
+      conv.messages.push(design);
+      store.saveMessage(conv.id, design, true);
+      runs[0]!.end({ code: 0 });
+      const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+      await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
+      // Waiting for the user, not for something that lets go by itself: no timer looks at it again.
+      expect(conv.queue?.map((m) => m.eventSource)).toEqual(['job']);
+      expect(store.durable.liveTimers(conv.id)).toEqual([]);
+      expect(orchestrator.startQueued(conv)).toBe(false);
+      expect(calls).toHaveLength(1);
+      // The user goes on: the job's end goes along.
+      await orchestrator.send(conv.id, 'go on');
+      await finish(conv.id);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]!.prompt).toContain('<event source="job">');
+      expect(conv.queue ?? []).toEqual([]);
+    }));
+
   it('hands the chat back past the wakes in a row only once the run at work ends, so a later turn of it does not end that unseen', () =>
     withLang('en', async () => {
       const grants = fakeGateway();

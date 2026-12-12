@@ -991,6 +991,10 @@ const MIGRATIONS: string[] = [
        AND NOT EXISTS (SELECT 1 FROM durable_runs r WHERE r.conversation_id = json_extract(s.tracking, '$.inFlight.chatId'));
   UPDATE schedules SET tracking = json_remove(tracking, '$.inFlight')
    WHERE json_valid(tracking) AND json_extract(tracking, '$.inFlight') IS NOT NULL;`,
+  // 72: what an automation's fixed command found while its chat could not take it, kept with the automation for its
+  // next try (`schedules.held_event`: the event and its source, as JSON, for the command the row names), across a
+  // restart too, and gone with the automation, or once its command changes (`Store.saveSchedule()`).
+  `ALTER TABLE schedules ADD COLUMN held_event TEXT;`,
 ];
 
 /**

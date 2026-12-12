@@ -2090,7 +2090,9 @@ export class Store {
            next_run_at = excluded.next_run_at, last_run_at = excluded.last_run_at, last_result = excluded.last_result,
            last_error = excluded.last_error, last_chat_id = excluded.last_chat_id, goal = excluded.goal,
            tracking = excluded.tracking, hook = excluded.hook, watch = excluded.watch, command = excluded.command,
-           command_only = excluded.command_only, skills = excluded.skills`,
+           command_only = excluded.command_only, skills = excluded.skills,
+           held_event = CASE WHEN schedules.command IS excluded.command AND excluded.command_only = 0
+                             THEN schedules.held_event END`,
       )
       .run(
         conv.id,
@@ -2118,6 +2120,36 @@ export class Store {
       );
     // A schedule without a webhook has no token either.
     if (!s.hook) this.db.prepare('UPDATE schedules SET hook_hash = NULL WHERE conversation_id = ?').run(conv.id);
+  }
+
+  /**
+   * What the automation's fixed command (`command`) found while its chat could not take it, kept with the automation
+   * for its next try (`schedules.held_event`, never sent to the client), the one before replaced: across a restart, and
+   * gone with the automation, once its command changes or it runs that command alone (`saveSchedule()`), or once its
+   * message went (`dropScheduleEvent()`). None kept for an automation that runs another command now.
+   */
+  holdScheduleEvent(convId: string, command: string, found: { event: string; eventSource: string }): void {
+    this.db
+      .prepare('UPDATE schedules SET held_event = ? WHERE conversation_id = ? AND command = ?')
+      .run(JSON.stringify({ event: found.event, eventSource: found.eventSource }), convId, command);
+  }
+
+  /**
+   * What the automation's fixed command `command` found and its chat holds for its next try (`holdScheduleEvent()`): the
+   * row's own command names whose it is, since any save that changes the command clears it.
+   */
+  heldScheduleEvent(convId: string, command: string): { event: string; eventSource: string } | undefined {
+    const row = this.db.prepare('SELECT held_event FROM schedules WHERE conversation_id = ? AND command = ?').get(convId, command) as
+      { held_event: string | null } | undefined;
+    const held = parseJson<{ event?: unknown; eventSource?: unknown }>(row?.held_event ?? null, {});
+    return typeof held.event === 'string' && typeof held.eventSource === 'string'
+      ? { event: held.event, eventSource: held.eventSource }
+      : undefined;
+  }
+
+  /** What the automation held for its next try is not to go any more: its message went (`holdScheduleEvent()`). */
+  dropScheduleEvent(convId: string): void {
+    this.db.prepare('UPDATE schedules SET held_event = NULL WHERE conversation_id = ?').run(convId);
   }
 
   /** The SHA-256 (hex) of the token of the conversation's schedule's webhook, if it has one. */
