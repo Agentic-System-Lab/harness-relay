@@ -387,7 +387,8 @@ test.describe("a member that ran out of its plan's usage", () => {
     const failed = replies(page, 'Claude').last();
     await expect(failed.locator('.msg-error')).toContainText('usage limit');
     const line = failed.locator('.limit-retry');
-    await expect(line).toContainText("@Claude answers again by itself once the plan's limit resets, at");
+    await expect(line).toContainText('@Claude answers again by itself at ');
+    await expect(line).toContainText(", once the plan's limit has reset.");
     const cancel = line.getByRole('button', { name: "Cancel @Claude's answer once the limit resets" });
     await expect(cancel).toHaveText('Cancel');
 

@@ -11,7 +11,9 @@ import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
 import { compactFreshHistory } from '../src/server/continueAsNew';
 import { DurableRunStore } from '../src/server/durableRuns';
+import type { GatewayContext, ToolGateway } from '../src/server/gateway';
 import { TurnHeartbeat } from '../src/server/heartbeat';
+import { Outbox } from '../src/server/outbox';
 import { runProcess } from '../src/server/process';
 import { ProviderService } from '../src/server/providers';
 import { Scheduler } from '../src/server/scheduler';
@@ -194,14 +196,14 @@ describe('the run records (DurableRunStore)', () => {
     // Delivered again (a run carried on after a restart): not counted twice.
     expect(d.deliverSignal(signal.id, run.id)).toMatchObject({ attempts: 1 });
     // Its run failed: taken back for a retry before the record ends, which then leaves it alone.
-    const failed = d.failSignal(signal.id, run.id);
+    const failed = d.failSignal(signal.id, { runId: run.id });
     expect(failed.disposition).toBe('retry');
     expect(failed.timer).toMatchObject({ kind: 'signal_retry', dedupeKey: `signal-retry:${signal.id}`, payload: { signalId: signal.id } });
     d.transition(run.id, 'failed');
     expect(d.getSignal(signal.id)).toMatchObject({ status: 'pending', attempts: 1 });
     const again = d.createRun({ conversationId: conv.id, origin: 'job' });
     d.deliverSignal(signal.id, again.id);
-    expect(d.failSignal(signal.id, again.id).disposition).toBe('dead_letter');
+    expect(d.failSignal(signal.id, { runId: again.id }).disposition).toBe('dead_letter');
     // Given up, what it carried goes.
     expect(d.getSignal(signal.id)).toMatchObject({ status: 'dead_letter', attempts: 2, payload: {} });
     expect(d.deliverSignal(signal.id, again.id)).toBeUndefined();
@@ -209,12 +211,23 @@ describe('the run records (DurableRunStore)', () => {
 
     // A send that failed before any run took it counts as a try too: never tried forever.
     const { signal: other } = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', maxAttempts: 2 });
-    expect(d.failSignal(other.id).disposition).toBe('retry');
-    expect(d.failSignal(other.id).disposition).toBe('dead_letter');
+    expect(d.failSignal(other.id, { reason: 'not started' }).disposition).toBe('retry');
+    expect(d.failSignal(other.id, { reason: 'held' }).disposition).toBe('dead_letter');
+    // Each failure logged with its run, or, with none, why.
+    const failures = d
+      .conversationEvents(conv.id)
+      .filter((e) => e.kind === 'signal_failed')
+      .map((e) => [e.runId, e.detail?.reason]);
+    expect(failures).toEqual([
+      [run.id, undefined],
+      [again.id, undefined],
+      [undefined, 'not started'],
+      [undefined, 'held'],
+    ]);
 
     // Settled, its retry is called off, and what it carried cleared.
     const { signal: third } = d.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'secret words' } });
-    d.failSignal(third.id);
+    d.failSignal(third.id, { reason: 'queue full' });
     expect(d.pendingTimers(conv.id).some((t) => t.dedupeKey === `signal-retry:${third.id}`)).toBe(true);
     expect(d.completeSignal(third.id)).toBe(true);
     expect(d.pendingTimers(conv.id).some((t) => t.dedupeKey === `signal-retry:${third.id}`)).toBe(false);
@@ -251,7 +264,7 @@ describe('the run records (DurableRunStore)', () => {
     // Recorded, then what sends it failed before it could: given up an hour later, unless a retry waits for it.
     const { signal: lost } = d.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'x' } });
     const { signal: retried } = d.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'y' } });
-    d.failSignal(retried.id);
+    d.failSignal(retried.id, { reason: 'not started' });
     now += DURABLE_LIMITS.orphanSignalMs + 1;
     d.prune(now);
     expect(d.getSignal(kept)!.status).toBe('delivered');
@@ -332,14 +345,20 @@ describe("a turn's inactivity watchdog (TurnHeartbeat)", () => {
     now = 20_000;
     expect(hb.check()).toBe(false);
     hb.beat({ end: 'sub' });
-    hb.waitStarted();
+    const endWait = hb.waitStarted();
+    const endOther = hb.waitStarted();
     now = 30_000;
     expect(hb.check()).toBe(false);
-    hb.waitEnded();
-    now = 30_999;
+    // A wait ends once, however often it is told: another still waiting holds the watchdog.
+    endWait();
+    endWait();
+    now = 40_000;
+    expect(hb.check()).toBe(false);
+    endOther();
+    now = 40_999;
     expect(hb.check()).toBe(false);
     expect(hb.signal.aborted).toBe(false);
-    now = 31_000;
+    now = 41_000;
     expect(hb.check()).toBe(true);
     expect(hb.timedOut).toBe(true);
     expect(hb.signal.aborted).toBe(true);
@@ -399,6 +418,82 @@ describe("a turn's inactivity watchdog (TurnHeartbeat)", () => {
 });
 
 describe("a turn's watchdog and its CLI's own output", () => {
+  it("ends a hand-over's wait on the watchdog of the attempt that handed the browser over: a later attempt's approval still holds its own", async () => {
+    settings.setLimits({ turnHeartbeatMinutes: 1, turnRetries: 1, modelSwitches: 0 });
+    settings.tools.update({ relayTools: { browser: ['claude'] } });
+    let now = 1_700_000_000_000;
+    const o = orchestratorWith({}, () => now);
+    // A stand-in gateway: each attempt's grant, with its hand-over card and its approvals.
+    const grants: GatewayContext[] = [];
+    o.gateway = {
+      grant(ctx: GatewayContext) {
+        grants.push(ctx);
+        return {
+          spec: { name: 'relay', transport: 'stdio' as const, command: 'node', args: ['relay-mcp.mjs'], url: '', env: {}, headers: {} },
+          revoke: () => undefined,
+        };
+      },
+      toolNames: () => ['browser_click'],
+      tool: () => undefined,
+    } as unknown as ToolGateway;
+    o.outbox = new Outbox(db);
+    const conv = solo({ permission: 'edit' });
+    let attempts = 0;
+    let handover!: { update(change: { status: 'done' }): void };
+    let asked!: () => void;
+    const asking = new Promise<void>((resolve) => (asked = resolve));
+    let answered!: () => void;
+    const silent = new Promise<void>((resolve) => (answered = resolve));
+    let second: AbortSignal | undefined;
+    fake.inTurn = async (_name, run) => {
+      const ctx = grants.at(-1)!;
+      if (++attempts === 1) {
+        // The first attempt hands the browser over in its session, then its CLI dies: the hand-over stays with the
+        // user, and the turn carries on in that session.
+        run.onEvent({ type: 'session', sessionId: 'sess-1' });
+        handover = ctx.handoverCard!({ type: 'handover', id: 'h1', reason: 'sign in', modes: ['window'], status: 'active' });
+        return;
+      }
+      // The next one asks for an approval, and waits for the user's answer; then says nothing until it is stopped.
+      second = run.signal;
+      const answer = ctx.ask!({ kind: 'other', tool: 'deploy', detail: 'deploy the site' });
+      asked();
+      await answer;
+      answered();
+      if (!run.signal?.aborted) await new Promise((resolve) => run.signal?.addEventListener('abort', resolve, { once: true }));
+      throw new AgentRunError('stopped', true);
+    };
+    fake.fail = () => (attempts === 1 ? new AgentRunError('read ECONNRESET') : undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      await withLang('en', () => o.send(conv.id, 'sign in and deploy'));
+      await asking;
+      // The user hands the browser back: the first attempt's wait ends, not the approval's.
+      handover.update({ status: 'done' });
+      now += 5 * MIN;
+      await vi.advanceTimersByTimeAsync(5 * MIN);
+      expect(second!.aborted).toBe(false);
+      expect(store.durable.conversationEvents(conv.id).map((e) => e.kind)).not.toContain('turn_heartbeat_timeout');
+      // Answered, the approval's wait ends: a CLI silent from then on is taken for hung.
+      const approval = agentMessages(conv)
+        .flatMap((m) => m.parts)
+        .find((p) => p.type === 'approval')!;
+      o.answerApproval(conv.id, approval.id, { allow: true });
+      await silent;
+      now += 61_000;
+      await vi.advanceTimersByTimeAsync(61_000);
+      await vi.waitFor(() => expect(second!.aborted).toBe(true));
+    } finally {
+      vi.useRealTimers();
+      o.stop(conv.id);
+      await finish(conv.id);
+      warn.mockRestore();
+    }
+    expect(attempts).toBe(2);
+    expect(store.durable.conversationEvents(conv.id).map((e) => e.kind)).toContain('turn_heartbeat_timeout');
+  });
+
   it('takes any output of the CLI for a sign of life, though its adapter makes no event of it', async () => {
     settings.setLimits({ turnHeartbeatMinutes: 1, turnRetries: 1, modelSwitches: 0 });
     let now = 1_700_000_000_000;
@@ -1481,7 +1576,7 @@ describe("an automation's event, or a webhook's call, whose run failed", () => {
     const { signal: again } = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', maxAttempts: 3 });
     const failing = d.createRun({ conversationId: conv.id, origin: 'event' });
     d.deliverSignal(again.id, failing.id);
-    d.failSignal(again.id, failing.id);
+    d.failSignal(again.id, { runId: failing.id });
     o.settleSent(again, { result: 'failed', reason: 'x' }, { held: 'retry', failed: 'retry' });
     expect(d.getSignal(again.id)).toMatchObject({ status: 'pending', attempts: 1 });
     // No run took it: what the send said settles it.
@@ -1489,6 +1584,17 @@ describe("an automation's event, or a webhook's call, whose run failed", () => {
     withLang('en', () => o.settleSent(alone, { result: 'busy', reason: 'busy' }, { held: 'retry', failed: 'retry' }));
     expect(d.getSignal(alone.id)).toMatchObject({ status: 'pending', attempts: 1 });
     expect(notes(conv).at(-1)).toBe('The chat was busy, so this was not sent: the same message is sent again in 2 min.');
+    const { signal: lost } = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', maxAttempts: 3 });
+    withLang('en', () => o.settleSent(lost, { result: 'failed', reason: 'x' }, { held: 'retry', failed: 'retry' }));
+    // Logged with the run that took it, or with why no run did: held, or not started.
+    const why = (id: string) =>
+      d
+        .conversationEvents(conv.id)
+        .filter((e) => e.kind === 'signal_failed' && e.detail?.signalId === id)
+        .map((e) => [e.runId, e.detail?.reason]);
+    expect(why(again.id)).toEqual([[failing.id, undefined]]);
+    expect(why(alone.id)).toEqual([[undefined, 'held']]);
+    expect(why(lost.id)).toEqual([[undefined, 'not started']]);
   });
 });
 
@@ -1610,16 +1716,54 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       msg(2, question),
       ...Array.from({ length: 8 }, (_, i) => msg(i + 3, 'r'.repeat(100), { kind: 'agent', agentId: 'a' })),
     ];
-    const cut = compactFreshHistory(conv, delta, { fresh: true, maxChars: 500, renderLength: size });
-    // Only replies kept as they are: the user's latest words, the ones the turn answers, go whole in the summary.
+    const cut = compactFreshHistory(conv, delta, { fresh: true, maxChars: 500, renderLength: size, answering: 'm2' });
+    // Only replies kept as they are: the message the turn answers goes whole in the summary.
     expect(cut.kept.every((m) => m.author.kind === 'agent')).toBe(true);
-    expect(cut.snapshot).toContain('the one being answered, as written');
+    expect(cut.snapshot).toContain('The message being answered, from the user, as written');
     expect(cut.snapshot).toContain('END OF THE QUESTION');
     expect(cut.snapshot).toContain('Opening request: the opening request');
     expect(cut.snapshot).not.toContain('file');
-    // The user's words kept as they are: the summarized ones are cut short as before.
-    const asked = compactFreshHistory(conv, [...delta, msg(20, 'and now?')], { fresh: true, maxChars: 500, renderLength: size });
+    // The message answered kept as it is: the summarized ones are cut short as before.
+    const asked = compactFreshHistory(conv, [...delta, msg(20, 'and now?')], {
+      fresh: true,
+      maxChars: 500,
+      renderLength: size,
+      answering: 'm20',
+    });
     expect(asked.snapshot).not.toContain('END OF THE QUESTION');
+    expect(asked.snapshot).not.toContain('being answered');
+  });
+
+  it("never calls another message the one being answered: an automation's, a job's or a fix's message answered, the user's older words are cut short", () => {
+    const conv = solo();
+    const size = (m: ChatMessage) => textOf(m).length;
+    const old = `OLD QUESTION ALREADY ANSWERED: which format? ${'detail '.repeat(120)}END OF THE OLD QUESTION`;
+    const replies = (from: number) => Array.from({ length: 8 }, (_, i) => msg(from + i, 'r'.repeat(100), { kind: 'agent', agentId: 'a' }));
+    const delta = [msg(1, 'the opening request'), msg(2, old), ...replies(3)];
+    for (const flag of [{ scheduled: true }, { eventSource: 'job' as const }, { autoFix: { attempt: 1, of: 2 } }]) {
+      // The run's message comes last, kept as it is: no summarized message is the one being answered.
+      const answered = { ...msg(20, 'the latest event'), ...flag };
+      const kept = compactFreshHistory(conv, [...delta, answered], { fresh: true, maxChars: 500, renderLength: size, answering: 'm20' });
+      expect(kept.kept.at(-1)!.id).toBe('m20');
+      expect(kept.snapshot).not.toContain('being answered');
+      expect(kept.snapshot).toContain('Latest user message in this part: OLD QUESTION ALREADY ANSWERED');
+      expect(kept.snapshot).not.toContain('END OF THE OLD QUESTION');
+      // The run's message summarized: it goes whole, named by who sent it.
+      const long = { ...msg(20, `the latest event ${'e '.repeat(200)}END OF THE EVENT`), ...flag };
+      const cut = compactFreshHistory(conv, [msg(1, 'the opening request'), long, ...replies(21)], {
+        fresh: true,
+        maxChars: 500,
+        renderLength: size,
+        answering: 'm20',
+      });
+      expect(cut.snapshot).toMatch(
+        /The message being answered, from (an automation|a background job|Harness Relay, to fix the team checks), as written: the latest event/,
+      );
+      expect(cut.snapshot).toContain('END OF THE EVENT');
+    }
+    // A turn that answers no message of its own names none.
+    const none = compactFreshHistory(conv, delta, { fresh: true, maxChars: 500, renderLength: size });
+    expect(none.snapshot).not.toContain('being answered');
   });
 
   it('sends a fresh session the summary in place of the oldest messages, logs it, and counts them all as seen', async () => {
@@ -1657,6 +1801,28 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(calls[0]!.prompt).not.toContain('question 0');
     expect(calls[0]!.prompt).not.toContain('<carry_over_snapshot messages=');
     expect(calls[0]!.prompt).toContain('thanks');
+  });
+
+  it("names the run's own message whole in a fresh session's summary when later replies push it out", async () => {
+    settings.setLimits({ freshHistoryMaxChars: 2_000 });
+    const o = orchestratorWith();
+    // Bob speaks first, at length; Alice, new to the chat, reads the question only in the summary.
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [agents[1]!, agents[0]!];
+    store.saveMeta(conv);
+    fake.reply = (name) => (name === 'Bob' ? `Bob's long answer: ${'b'.repeat(1_800)}` : undefined);
+    try {
+      await withLang('en', () => o.send(conv.id, `QUESTION START ${'q '.repeat(400)}QUESTION END`));
+      await finish(conv.id);
+    } finally {
+      fake.reply = undefined;
+    }
+    const alice = calls.find((c) => c.name === 'Alice')!;
+    expect(alice.sessionId).toBeUndefined();
+    expect(alice.prompt).toContain('<carry_over_snapshot messages=');
+    expect(alice.prompt).toContain('The message being answered, from the user, as written: QUESTION START');
+    expect(alice.prompt).toContain('QUESTION END');
+    expect(alice.prompt).not.toContain('Opening request: QUESTION START');
   });
 
   /** A chat long enough to be cut down for a fresh session, whose member's next turn begins one. */
@@ -1754,7 +1920,9 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       warn.mockRestore();
     }
     expect(calls).toHaveLength(0);
-    expect([...new Store(db).get(conv.id)!.agentState.a!.seen].sort()).toEqual(before);
+    // What it had, and the turn's own failed reply (no news to it), never the question it was not given.
+    const failed = agentMessages(conv).at(-1)!;
+    expect([...new Store(db).get(conv.id)!.agentState.a!.seen].sort()).toEqual([...before, failed.id].sort());
     calls.length = 0;
     await withLang('en', () => o.send(conv.id, 'third'));
     await finish(conv.id);
@@ -1857,6 +2025,45 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(during[0]!.seen).toContain(asked.id);
   });
 
+  it("leaves after a crash what a failure would: the member's session holds its own reply, written with it, so a later turn there is not sent it", async () => {
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0, restartResumes: 0 });
+    const first = orchestratorWith();
+    const conv = solo();
+    let spoke!: () => void;
+    const spoken = new Promise<void>((resolve) => (spoke = resolve));
+    fake.inTurn = async (_name, run) => {
+      run.onEvent({ type: 'session', sessionId: 'sess-A' });
+      run.onEvent({ type: 'text', text: 'PARTIAL WORDS OF ALICE' });
+      spoke();
+    };
+    // The CLI never ends: the server dies under it.
+    fake.gate = new Promise<void>(() => undefined);
+    await withLang('en', () => first.send(conv.id, 'first question'));
+    await spoken;
+    // The crash: the database as it is now, read by the next start, with no flush of the store's in between.
+    const next = new Store(db);
+    const cut = next.get(conv.id)!;
+    const reply = agentMessages(cut).at(-1)!;
+    expect(textOf(reply)).toContain('PARTIAL WORDS OF ALICE');
+    expect(cut.agentState.a).toMatchObject({ sessionId: 'sess-A' });
+    expect(cut.agentState.a!.seen).toContain(reply.id);
+    // The next start hands the chat back (no carry-on allowed); the member's next turn resumes its session, which is
+    // not sent its own cut-off reply.
+    fake.inTurn = undefined;
+    fake.gate = Promise.resolve();
+    calls.length = 0;
+    const second = orchestratorWith({}, undefined, next);
+    await second.resumeInterrupted();
+    await finish(conv.id);
+    await withLang('en', () => second.send(conv.id, 'next question'));
+    await finish(conv.id);
+    const call = calls.find((c) => c.name === 'Alice')!;
+    expect(call.sessionId).toBe('sess-A');
+    expect(call.prompt).toContain('next question');
+    expect(call.prompt).not.toContain('PARTIAL WORDS OF ALICE');
+    first.stopAll();
+  });
+
   it("gives a carry-on's session nothing when it fails before its CLI starts: what came meanwhile goes to the attempt after", async () => {
     const o = orchestratorWith();
     const conv = solo();
@@ -1943,12 +2150,14 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       fake.fail = undefined;
     }
     expect(calls.map((c) => c.sessionId)).toEqual(['session-Alice', undefined]);
-    // While the fresh attempt ran, and once it was stopped: the session set aside, as it was (its reply not seen).
+    // While the fresh attempt ran, and once it was stopped: the session set aside, as it was, and the turn's own reply,
+    // no news to it.
+    const reply = agentMessages(conv).at(-1)!;
     expect(during[0]).toMatchObject({ sessionId: 'session-Alice' });
-    expect([...during[0]!.seen].sort()).toEqual([...before.seen].sort());
+    expect([...during[0]!.seen].sort()).toEqual([...before.seen, reply.id].sort());
     const after = saved();
     expect(after.sessionId).toBe('session-Alice');
-    expect([...after.seen].sort()).toEqual([...before.seen].sort());
+    expect([...after.seen].sort()).toEqual([...before.seen, reply.id].sort());
     calls.length = 0;
     await withLang('en', () => o.send(conv.id, 'third'));
     await finish(conv.id);

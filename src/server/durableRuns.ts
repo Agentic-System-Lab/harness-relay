@@ -726,9 +726,15 @@ export class DurableRunStore {
    * The signal's run failed, or could not start (a try too, counted now when no run took it): tried again after
    * `signalRetryDelayMs()` while tries are left (a `signal_retry` timer), else given up (`dead_letter`, what it carried
    * cleared). What `signalDisposition()` decided, and the timer. Called before the run's record ends, which would
-   * settle it otherwise.
+   * settle it otherwise. Either the run that took it failed (`runId`), or no run did, for a `reason` logged with it: the
+   * queue was full, the chat held it (busy, or the send skipped it), or its run could not start.
    */
-  failSignal(signalId: string, runId?: string, ts = this.now()): { disposition: SignalDisposition; timer?: DurableTimerRecord } {
+  failSignal(
+    signalId: string,
+    opts: ({ runId: string; reason?: never } | { runId?: never; reason: 'queue full' | 'held' | 'not started' }) & { ts?: number },
+  ): { disposition: SignalDisposition; timer?: DurableTimerRecord } {
+    const { runId, reason } = opts;
+    const ts = opts.ts ?? this.now();
     const cur = this.getSignal(signalId);
     if (!cur) return { disposition: 'ignore' };
     const attempts = cur.status === 'delivered' ? cur.attempts : cur.attempts + 1;
@@ -743,7 +749,13 @@ export class DurableRunStore {
           `UPDATE durable_signals SET status = ?, attempts = ?, payload = CASE WHEN ? THEN '{}' ELSE payload END, updated_at = ? WHERE id = ?`,
         )
         .run(status, attempts, dead ? 1 : 0, ts, signalId);
-      this.log(cur.conversationId, runId, 'signal_failed', { signalId, kind: cur.kind, attempts, disposition }, ts);
+      this.log(
+        cur.conversationId,
+        runId,
+        'signal_failed',
+        { signalId, kind: cur.kind, attempts, disposition, ...(reason ? { reason } : {}) },
+        ts,
+      );
       if (disposition === 'retry') {
         timer = this.setTimer(
           {

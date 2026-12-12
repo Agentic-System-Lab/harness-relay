@@ -2601,7 +2601,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
     // What a member's session record holds (`attemptSession()`), while an attempt runs and between attempts, as the
     // model says (`attempt_record_session`, `attempt_record_seen`): every input, a session from before told again under
-    // its id or another, messages steered in or none, a session a fresh retry set aside or none.
+    // its id or another, messages steered in or none, a session a fresh retry set aside or none; the turn's own reply
+    // held by the member's own session alone (`holds_own_reply`), once, also when the record holds it already.
     const before = ['m1', 'm2'];
     const given = ['m1', 'm2', 'm3', 'summary'];
     const setAside = { sessionId: 'aside', seen: ['m0'] };
@@ -2611,7 +2612,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const forked of [false, true])
           for (const said of [false, true])
             for (const aside of [false, true])
-              for (const steered of [[], ['m4'], ['m3']]) {
+              for (const [steered, own] of [[], ['m4'], ['m3']].flatMap((st) => [undefined, 'reply', 'm2'].map((o) => [st, o] as const))) {
                 const sessionId = told ? (had && !forked ? 'old' : 'new') : had ? 'old' : undefined;
                 const left = attemptSession({
                   before: { ...(had ? { sessionId: 'old' } : {}), seen: before },
@@ -2619,22 +2620,25 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   given,
                   steered,
                   said,
+                  ...(own ? { own } : {}),
                   ...(aside ? { aside: setAside } : {}),
                 });
-                const label = JSON.stringify({ had, told, forked, said, aside, steered });
+                const label = JSON.stringify({ had, told, forked, said, aside, steered, own });
                 const kind = kinds[tag(dur.attempt_record_session!(had, told, said, aside))];
                 expect(left.kind, label).toBe(kind);
                 expect(left.sessionId, label).toBe(
                   kind === 'before' ? sessionId : kind === 'begun' ? 'new' : kind === 'aside' ? 'aside' : undefined,
                 );
                 const seen = tag(dur.attempt_record_seen!(had, told, said, aside));
-                expect(left.seen, label).toEqual(
+                const held =
                   seen === 'SeenBefore'
                     ? before
                     : seen === 'SeenAside'
                       ? setAside.seen
-                      : [...given, ...steered.filter((id) => !given.includes(id))],
-                );
+                      : [...given, ...steered.filter((id) => !given.includes(id))];
+                const holdsReply = dur.holds_own_reply!(dur.attempt_record_session!(had, told, said, aside)) as boolean;
+                expect(left.seen, label).toEqual(own && holdsReply && !held.includes(own) ? [...held, own] : held);
+                if (own) expect(left.seen.includes(own), label).toBe(holdsReply || held.includes(own));
                 expect(
                   dur.record_holds_its_own!(
                     dur.attempt_record_session!(had, told, said, aside),

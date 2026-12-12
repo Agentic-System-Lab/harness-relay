@@ -3,7 +3,7 @@
  * fresh is sent the whole chat at once, which in a conversation that went on for days can outgrow the model's
  * context. Past `ServerLimits.freshHistoryMaxChars`, the older messages go as one summary (`<carry_over_snapshot>`),
  * made here from the messages themselves (no model is asked), and the newest as they are. The summary keeps the
- * user's opening request and latest word (the question the turn answers whole, when it is among them), the tracked
+ * user's opening request and latest word (the message the turn answers whole, when it is among them), the tracked
  * goal and its notes, the files changed, each reply's first line, and the questions and steps still open. As Temporal's
  * Continue-As-New carries a workflow's state into a new run and leaves its history behind, the session carries the
  * summary on: the older messages themselves stay in the chat for the user, not in the session. Every piece of it is
@@ -53,22 +53,33 @@ function userWords(m: ChatMessage): boolean {
   return m.author.kind === 'user' && !m.scheduled && !m.autoFix && !m.taskWake && m.eventSource !== 'job';
 }
 
+/** Who sent a message that starts a run, in the summary's words. */
+function sentBy(m: ChatMessage): string {
+  if (m.author.kind !== 'user') return 'Harness Relay';
+  if (m.scheduled) return 'an automation';
+  if (m.autoFix) return 'Harness Relay, to fix the team checks';
+  if (m.taskWake) return 'Harness Relay, for a project message';
+  if (m.eventSource === 'job') return 'a background job';
+  return 'the user';
+}
+
 /**
- * The summary of `messages` (oldest first), made from them alone. `latestWhole`: the latest message the user wrote
- * among them is the one the turn answers (none came after them): it is kept as written, not cut short.
+ * The summary of `messages` (oldest first), made from them alone. `answering`: the message the turn answers (the run's
+ * own, `Run.usageQuestionId`), kept as written when it is among them; no other is ever called the one being answered.
  */
 function buildCarryOverSnapshot(
   conv: Conversation,
   messages: readonly ChatMessage[],
-  opts: { latestWhole?: boolean } = {},
+  opts: { answering?: string } = {},
 ): CarryOverSnapshot {
   const byUser = messages.filter(userWords);
   const first = byUser[0];
   const last = byUser.at(-1);
+  const answered = opts.answering === undefined ? undefined : messages.find((m) => m.id === opts.answering);
   const summary: string[] = [];
-  if (first && !(opts.latestWhole && last === first)) summary.push(`Opening request: ${short(textOf(first), 300)}`);
-  if (last && opts.latestWhole) summary.push(`Latest user message, the one being answered, as written: ${textOf(last)}`);
-  else if (last && last !== first) summary.push(`Latest user message in this part: ${short(textOf(last), 300)}`);
+  if (first && first !== answered) summary.push(`Opening request: ${short(textOf(first), 300)}`);
+  if (last && last !== first && last !== answered) summary.push(`Latest user message in this part: ${short(textOf(last), 300)}`);
+  if (answered) summary.push(`The message being answered, from ${sentBy(answered)}, as written: ${textOf(answered)}`);
   const s = conv.schedule;
   if (s?.goal) {
     summary.push(`Tracked goal (${s.tracking?.status ?? 'working'}): ${short(s.goal, 260)}`);
@@ -133,6 +144,8 @@ export function compactFreshHistory(
     fresh: boolean;
     maxChars: number;
     renderLength: (m: ChatMessage) => number;
+    /** The message the turn answers (`Run.usageQuestionId`): summarized, it goes whole. */
+    answering?: string;
   },
 ): FreshHistory {
   const sizes = delta.map(opts.renderLength);
@@ -154,6 +167,6 @@ export function compactFreshHistory(
   if (cut === 0) return { kept: [...delta], omitted: 0 };
   const kept = delta.slice(cut);
   const earlier = delta.slice(0, cut);
-  const snap = buildCarryOverSnapshot(conv, earlier, { latestWhole: !kept.some(userWords) });
+  const snap = buildCarryOverSnapshot(conv, earlier, opts.answering === undefined ? {} : { answering: opts.answering });
   return { kept, snapshot: renderCarryOverSnapshot(snap), omitted: cut };
 }

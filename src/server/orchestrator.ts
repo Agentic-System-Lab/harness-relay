@@ -2718,7 +2718,7 @@ export class Orchestrator {
     if (duplicate) return;
     if (replying || conv.pause || checksHold(conv.messages) || back || !this.mayStart(conv)) {
       if ((conv.queue?.length ?? 0) >= MAX_QUEUE) {
-        this.store.durable.failSignal(signal.id, 'queue full');
+        this.store.durable.failSignal(signal.id, { reason: 'queue full' });
         return woke('none');
       }
       this.enqueue(conv, text, undefined, { job: { event, wake } });
@@ -2739,7 +2739,7 @@ export class Orchestrator {
       signalId: signal.id,
     }).catch((err) => {
       woke('none');
-      this.store.durable.failSignal(signal.id);
+      this.store.durable.failSignal(signal.id, { reason: 'not started' });
       if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
       this.emitStatus(conv.id);
     });
@@ -6771,7 +6771,7 @@ export class Orchestrator {
     const stopped = run.abort.signal.aborted;
     const turnPutOff = this.turnsPutOffBy(conv.id, id);
     if (run.signalId && signalFailsWithRun({ failed, stopped, waitingUser: Boolean(conv.pause), turnPutOff })) {
-      this.signalFailed(run.signalId, id);
+      this.signalFailed(run.signalId, { runId: id });
     }
     if (conv.pause) durable.transition(id, 'waiting_user', { patch: { resume: null } });
     else if (stopped) durable.transition(id, 'aborted', { detail: { reason: 'stopped' } });
@@ -6782,11 +6782,15 @@ export class Orchestrator {
    * A signal's run failed by itself, or could not start: tried again later while tries are left
    * (`DurableRunStore.failSignal()`, `signal_retry`), else given up; the chat says which, for an automation's signal.
    */
-  private signalFailed(signalId: string, runId?: string, held = false): void {
+  private signalFailed(signalId: string, by: { runId: string; held?: never } | { runId?: never; held: boolean }): void {
     const sig = this.store.durable.getSignal(signalId);
     // On this clock, as the scheduler's look for timers that are due goes (`durableTimersTick()`).
     const now = this.clock();
-    const { disposition, timer } = this.store.durable.failSignal(signalId, runId, now);
+    const { held } = by;
+    const { disposition, timer } = this.store.durable.failSignal(
+      signalId,
+      by.runId ? { runId: by.runId, ts: now } : { reason: held ? 'held' : 'not started', ts: now },
+    );
     const conv = sig && this.store.get(sig.conversationId);
     if (!conv || sig.kind === 'job_ended' || this.deleting.has(conv.id)) return;
     const minutes = timer && Math.max(1, Math.round((timer.wakeAt - now) / 60_000));
@@ -10243,7 +10247,7 @@ export class Orchestrator {
       if (this.closing) return;
       const put = this.turnsPutOffBy(conv.id, runId);
       if (cp.signalId && signalFailsWithRun({ failed: true, stopped: false, waitingUser: Boolean(conv.pause), turnPutOff: put })) {
-        this.signalFailed(cp.signalId, runId);
+        this.signalFailed(cp.signalId, { runId });
       }
       this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
       console.warn('[orchestrator] could not carry on a run:', (err as Error).message);
@@ -10530,7 +10534,7 @@ export class Orchestrator {
     if (cur?.status !== 'pending' || cur.attempts !== before.attempts) return;
     const held = sent.result === 'busy' || sent.result === 'skipped';
     const retry = held ? on.held === 'retry' : sent.result === 'failed' && on.failed === 'retry';
-    if (retry) this.signalFailed(cur.id, undefined, held);
+    if (retry) this.signalFailed(cur.id, { held });
     else durable.completeSignal(cur.id);
   }
 
@@ -10953,6 +10957,7 @@ export class Orchestrator {
         given: running?.given ?? state.seen,
         steered: running ? steered : [],
         said: saidInAttempt(),
+        own: msg.id,
         ...(aside && kept && kept.account === account ? { aside: kept } : {}),
       });
     /** The session record the database holds, as `saveSession()` saved it last (the turn saved it whole as it began). */
@@ -10973,10 +10978,18 @@ export class Orchestrator {
         console.warn("[orchestrator] could not save a member's session:", (err as Error).message);
       }
     };
-    /** The member said or did something in the running attempt: what that leaves of its session is saved, once. */
+    /**
+     * The member said or did something in the running attempt: what that leaves of its session is saved, once, after the
+     * reply that says it (written at once, not at the store's next flush), so a crash never leaves the one without the other.
+     */
     const saidNow = () => {
       if (!running || running.saidSaved || !saidInAttempt()) return;
       running.saidSaved = true;
+      try {
+        this.store.flush(conv.id);
+      } catch (err) {
+        console.warn('[orchestrator] could not save a reply:', (err as Error).message);
+      }
       saveSession();
     };
     /** Every change to the reply in the turn is saved through here, so that what the member says is in its session record too. */
@@ -11126,7 +11139,8 @@ export class Orchestrator {
             saveReply(true);
 
             waiting.add(part.id);
-            activeHeartbeat?.waitStarted();
+            // On the watchdog of the attempt that asks: an answer never ends a wait on another attempt's.
+            const endWait = activeHeartbeat?.waitStarted();
             type Answer = ApprovalAnswer & { expired?: boolean; unattended?: boolean; withdrawn?: boolean };
             let answer: Answer;
             try {
@@ -11170,7 +11184,7 @@ export class Orchestrator {
                   });
               });
             } finally {
-              activeHeartbeat?.waitEnded();
+              endWait?.();
             }
             review?.stop();
             // The user answered before the lead agent did.
@@ -11250,11 +11264,11 @@ export class Orchestrator {
             msg.parts.push(part);
             this.handovers.set(part.id, conv.id);
             turnHandovers.set(part.id, part);
-            activeHeartbeat?.waitStarted();
+            // On the watchdog of the attempt that handed the browser over: its end never ends a wait of a later one.
+            const endWait = activeHeartbeat?.waitStarted();
             this.hub.emit(conv.id, { type: 'message', message: msg });
             saveReply(true);
             this.emitStatus(conv.id);
-            let handoverEnded = false;
             return {
               update: (change: Partial<HandoverPart>) => {
                 Object.assign(part, change);
@@ -11262,10 +11276,7 @@ export class Orchestrator {
                 if (part.status !== 'pending' && part.status !== 'active') {
                   this.handovers.delete(part.id);
                   turnHandovers.delete(part.id);
-                  if (!handoverEnded) {
-                    handoverEnded = true;
-                    activeHeartbeat?.waitEnded();
-                  }
+                  endWait?.();
                 }
                 this.hub.emit(conv.id, { type: 'message', message: msg });
                 saveReply(true);
@@ -11349,6 +11360,7 @@ export class Orchestrator {
           fresh: !state.sessionId,
           maxChars: this.settings.limits().freshHistoryMaxChars,
           renderLength: (m) => renderMessage(conv, m).length,
+          ...(run.usageQuestionId ? { answering: run.usageQuestionId } : {}),
         });
         if (fresh.omitted) {
           this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', {
@@ -12007,20 +12019,19 @@ export class Orchestrator {
           ));
       msg.status = 'done';
       outcome = 'done';
-      state.seen.push(msg.id);
+      if (!state.seen.includes(msg.id)) state.seen.push(msg.id);
       // The task's messages this turn was given were taken: they no longer wait for this thread.
       if (taskReadSeq) this.store.markTaskRead(conv.id, taskReadSeq);
     } catch (err) {
       outcome = 'failed';
       const aborted = err instanceof AgentRunError && err.aborted;
-      // What the turn leaves of its member's session (`sessionRecord()`, as saved while it ran; a Stop's and Harness
-      // Relay stopping's too): the session a fresh retry set aside comes back while the turn has none the member spoke
-      // in. The session it resumes next holds its own reply, even a failed one, so the reply is not news to it; one set
-      // aside, or none (it starts fresh), is shown the reply.
+      // What the turn leaves of its member's session (`sessionRecord()`, as saved while it ran, so what a crash leaves
+      // too; a Stop's and Harness Relay stopping's as well): the session a fresh retry set aside comes back while the turn
+      // has none the member spoke in. Whichever session it names holds the turn's own reply, even a failed one, so the
+      // reply is not news to it; with none (the next turn starts fresh), the fresh session reads it.
       const left = sessionRecord(true);
       state.sessionId = left.sessionId;
       state.seen = left.seen;
-      if (left.sessionId && left.kind !== 'aside') state.seen.push(msg.id);
       msg.status = aborted ? 'aborted' : 'error';
       msg.error = aborted ? undefined : (err as Error).message;
       // Harness Relay stopping cut it off, not the user's Stop: the team carries on once it starts again.

@@ -2951,6 +2951,29 @@ def Laws.durable_attempt_record_names_no_session_before_the_member_speaks_withou
 def Laws.durable_attempt_record_names_no_session_when_none_was_told_without_one_set_aside(said):
   {==}
 
+def Laws.durable_attempt_record_holds_the_reply_in_a_session_from_before(told, said, aside):
+  {==}
+
+def Laws.durable_attempt_record_holds_the_reply_in_a_begun_session_the_member_spoke_in(aside):
+  {==}
+
+def Laws.durable_attempt_record_holds_the_reply_in_a_set_aside_session_it_brings_back(told):
+  match told:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_attempt_record_never_holds_the_reply_without_a_session(told):
+  match told:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_attempt_record_never_holds_the_reply_when_none_was_told_without_one_set_aside(said):
+  {==}
+
 def Laws.durable_continue_as_new_never_for_a_resumed_session(en, ex):
   {==}
 

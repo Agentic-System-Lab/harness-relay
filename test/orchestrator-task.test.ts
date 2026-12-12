@@ -488,17 +488,23 @@ describe('the lead agent plans a new project’s chats', () => {
     // A member's runs keep one slot of copies while the server runs: what they are denied stays the same from turn to
     // turn, so a CLI that keeps the sandbox its session was made with (Grok, Muse Code) resumes it.
     expect(denied.Alice).toHaveLength(2);
-    expect(denied.Alice![0]!.length).toBeGreaterThan(0);
     expect(denied.Alice![1]).toEqual(denied.Alice![0]);
     const aliceSlot = resolve(opened[0]!, '../../..');
-    expect(coveredBy(denied.Alice![0]!, aliceSlot)).toBe(false);
+    expect(resolve(opened[1]!, '../../..')).toBe(aliceSlot);
     // Another member's runs have their own: never Alice's copies.
     await orchestrator.send(chat.id, '@Bob read the brief too');
     await finish(chat.id);
     expect(denied.Bob).toHaveLength(1);
-    expect(denied.Bob![0]).not.toEqual(denied.Alice![0]);
-    expect(coveredBy(denied.Bob![0]!, aliceSlot)).toBe(true);
-    expect(coveredBy(denied.Alice![0]!, resolve(opened.at(-1)!, '../../..'))).toBe(true);
+    const bobSlot = resolve(opened.at(-1)!, '../../..');
+    expect(bobSlot).not.toBe(aliceSlot);
+    // Each kept from the other's, where a sandbox takes read rules (`agentProtectedReads()` gives none on Windows).
+    if (process.platform !== 'win32') {
+      expect(denied.Alice![0]!.length).toBeGreaterThan(0);
+      expect(coveredBy(denied.Alice![0]!, aliceSlot)).toBe(false);
+      expect(denied.Bob![0]).not.toEqual(denied.Alice![0]);
+      expect(coveredBy(denied.Bob![0]!, aliceSlot)).toBe(true);
+      expect(coveredBy(denied.Alice![0]!, bobSlot)).toBe(true);
+    }
     store.moveToGroup(chat.id, null);
     fake.inTurn = undefined;
     calls.length = 0;

@@ -2486,6 +2486,30 @@ law durable_attempt_record_names_no_session_when_none_was_told_without_one_set_a
   for said: Bool
   {Dur.attempt_record_session(False{}, False{}, said, False{}) == Dur.RecNone{} : Dur.RecordSession}
 
+# Every session the record names holds the turn's own reply, a failed one too, in the record a crash leaves as in a
+# failure's: never sent to it as news. With no session, the next fresh session reads the reply.
+law durable_attempt_record_holds_the_reply_in_a_session_from_before:
+  for told: Bool
+  for said: Bool
+  for aside: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(True{}, told, said, aside)) == True{} : Bool}
+
+law durable_attempt_record_holds_the_reply_in_a_begun_session_the_member_spoke_in:
+  for aside: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(False{}, True{}, True{}, aside)) == True{} : Bool}
+
+law durable_attempt_record_holds_the_reply_in_a_set_aside_session_it_brings_back:
+  for told: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(False{}, told, False{}, True{})) == True{} : Bool}
+
+law durable_attempt_record_never_holds_the_reply_without_a_session:
+  for told: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(False{}, told, False{}, False{})) == False{} : Bool}
+
+law durable_attempt_record_never_holds_the_reply_when_none_was_told_without_one_set_aside:
+  for said: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(False{}, False{}, said, False{})) == False{} : Bool}
+
 law durable_continue_as_new_never_for_a_resumed_session:
   for en: Bool
   for ex: Bool

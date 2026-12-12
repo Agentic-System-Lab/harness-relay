@@ -64,18 +64,23 @@ export class TurnHeartbeat {
     this.lastEventAt = this.now();
   }
 
-  /** An approval or a hand-over waits for the user: the silence does not count until it is answered. */
-  waitStarted(): void {
-    if (this.disposed || this.expired) return;
+  /**
+   * An approval or a hand-over waits for the user: the silence does not count until it is answered. Returns the one way
+   * to end that wait, on this watchdog alone (never another attempt's) and once however often it is called.
+   */
+  waitStarted(): () => void {
+    if (this.disposed || this.expired) return () => undefined;
     this.waiting++;
     this.arm();
-  }
-
-  waitEnded(): void {
-    if (this.disposed || this.expired) return;
-    this.waiting = Math.max(0, this.waiting - 1);
-    this.lastEventAt = this.now();
-    this.arm();
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      if (this.disposed || this.expired) return;
+      this.waiting = Math.max(0, this.waiting - 1);
+      this.lastEventAt = this.now();
+      this.arm();
+    };
   }
 
   /** Looks now: true when the CLI is taken for hung (the signal aborted). */

@@ -277,6 +277,34 @@ describe('background jobs in a conversation', () => {
       expect(calls[2]!.prompt).not.toContain("This chat's background jobs still running");
     }));
 
+  it("gives up a job's end that finds the queue full, logged with why, and wakes nobody", () =>
+    withLang('en', async () => {
+      const grants = fakeGateway();
+      const { runs } = standInJobs();
+      settings.setJobs(true);
+      const conv = solo();
+      startsJob(grants);
+      await orchestrator.send(conv.id, 'train it');
+      await finish(conv.id);
+      let release!: () => void;
+      fake.gate = new Promise((r) => (release = r));
+      await orchestrator.send(conv.id, 'meanwhile, tidy the README');
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      for (let i = 0; i < 20; i++) await orchestrator.send(conv.id, `later ${i}`);
+      expect(conv.queue).toHaveLength(20);
+      runs[0]!.end({ code: 1 });
+      const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+      await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('none'));
+      expect(conv.queue!.some((m) => m.eventSource === 'job')).toBe(false);
+      const failed = store.durable.conversationEvents(conv.id, 500).filter((e) => e.kind === 'signal_failed');
+      expect(failed).toHaveLength(1);
+      expect(failed[0]!.runId).toBeUndefined();
+      expect(failed[0]!.detail).toMatchObject({ kind: 'job_ended', disposition: 'dead_letter', reason: 'queue full' });
+      release();
+      orchestrator.stop(conv.id);
+      await finish(conv.id);
+    }));
+
   it('wakes nobody when the member asked not to be woken, when someone stopped it, or past the wakes in a row', () =>
     withLang('en', async () => {
       const grants = fakeGateway();
@@ -930,6 +958,10 @@ describe('background jobs in a conversation', () => {
       runs.at(-1)!.end({ code: 0 });
       await vi.waitFor(() => expect(job.part.woke).toBe('none'));
       expect(textOf(conv.messages.at(-1)!)).toContain('could not start');
+      // Given up (a job's end is tried once), logged with why: no run took it.
+      const failed = store.durable.conversationEvents(conv.id, 500).filter((e) => e.kind === 'signal_failed');
+      expect(failed.at(-1)!.runId).toBeUndefined();
+      expect(failed.at(-1)!.detail).toMatchObject({ kind: 'job_ended', disposition: 'dead_letter', reason: 'not started' });
       failing.mockRestore();
     }));
 

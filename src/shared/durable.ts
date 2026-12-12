@@ -291,7 +291,7 @@ export type SessionRecordKind = 'none' | 'before' | 'begun' | 'aside';
  * changes) and between its attempts. `before`, the session as the attempt found it (between attempts, the record as it
  * is); `sessionId`, the one its CLI tells now; `given`, what the attempt gave it; `steered`, the messages the user sent
  * into it that its CLI took; `said`, the member said or did something in this attempt; `aside`, the session a fresh
- * retry of the turn set aside, in the account the turn is in now.
+ * retry of the turn set aside, in the account the turn is in now; `own`, the reply the turn writes.
  *
  * - `before`: a session from before the attempt, under the id its CLI tells now, with what it held then (the attempt's
  *   messages offered again), or, once the member spoke in this attempt, with what it was given and steered into.
@@ -299,6 +299,8 @@ export type SessionRecordKind = 'none' | 'before' | 'begun' | 'aside';
  *   with what came before, which it does not hold (resumed, it would be sent the whole chat again).
  * - `aside`: no session the member spoke in otherwise: the one a fresh retry set aside comes back, as it was.
  * - `none`: no session; the record holds what it held as the attempt began, and the next attempt or turn begins another.
+ * - Every session the record names (all but `none`) holds the turn's own reply (`own`), a failed one too: the member's
+ *   session is never sent it as news, while a fresh one reads it.
  *
  * So until the member says something, the record is what it was as the attempt began: a crash leaves it as it was.
  */
@@ -308,13 +310,15 @@ export function attemptSession(i: {
   given: readonly string[];
   steered: readonly string[];
   said: boolean;
+  own?: string;
   aside?: Pick<AgentSessionState, 'sessionId' | 'seen'>;
 }): Pick<AgentSessionState, 'sessionId' | 'seen'> & { kind: SessionRecordKind } {
   const spoke = () => [...i.given, ...i.steered.filter((id) => !i.given.includes(id))];
+  const withOwn = (seen: readonly string[]) => (i.own && !seen.includes(i.own) ? [...seen, i.own] : [...seen]);
   if (i.before.sessionId)
-    return { kind: 'before', sessionId: i.sessionId ?? i.before.sessionId, seen: i.said ? spoke() : [...i.before.seen] };
-  if (i.sessionId && i.said) return { kind: 'begun', sessionId: i.sessionId, seen: spoke() };
-  if (i.aside?.sessionId) return { kind: 'aside', sessionId: i.aside.sessionId, seen: [...i.aside.seen] };
+    return { kind: 'before', sessionId: i.sessionId ?? i.before.sessionId, seen: withOwn(i.said ? spoke() : i.before.seen) };
+  if (i.sessionId && i.said) return { kind: 'begun', sessionId: i.sessionId, seen: withOwn(spoke()) };
+  if (i.aside?.sessionId) return { kind: 'aside', sessionId: i.aside.sessionId, seen: withOwn(i.aside.seen) };
   return { kind: 'none', seen: [...i.before.seen] };
 }
 

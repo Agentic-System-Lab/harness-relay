@@ -4112,9 +4112,9 @@ export interface RunPause {
  * Where the team's turns stood while a run was under way (`Orchestrator.teamTurns()`), kept in the run's checkpoint
  * (`DurableCheckpoint.resume`) so that a run Harness Relay stopping cut off (a shutdown, a restart, a crash) carries
  * on once it starts again: the members speaking then speak again first, then those still to speak. Written before
- * each turn, and cleared once the turns end, the run stops, or a member asks the user (`RunPause` takes over). A run
- * asleep until a usage limit resets keeps it, to carry on from there. A run that tracks a goal is tried again by its
- * schedule instead (`DurableCheckpoint.tracking`).
+ * each turn, and cleared once the turns end, the run stops, or a member asks the user (`RunPause` takes over). A
+ * member's turn put off until a usage limit resets is not kept here: its `usage_reset` timer takes it again, in a run
+ * of its own. A run that tracks a goal is tried again by its schedule instead (`DurableCheckpoint.tracking`).
  */
 export interface RunResume {
   mode: Mode;

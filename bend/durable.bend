@@ -499,6 +499,19 @@ def record_holds_its_own(session: RecordSession, seen: RecordSeen) -> Bool:
         case SeenAside{}:
           False{}
 
+# Every session the record names (one from before, one begun the member spoke in, the one set aside) holds the turn's
+# own reply, a failed one too, so that it is never sent it as news; with none, the next fresh session reads it.
+def holds_own_reply(session: RecordSession) -> Bool:
+  match session:
+    case RecBefore{}:
+      True{}
+    case RecBegun{}:
+      True{}
+    case RecAside{}:
+      True{}
+    case RecNone{}:
+      False{}
+
 # --- A fresh session's history cut down ---------------------------------------
 
 def should_continue_as_new(fresh: Bool, budget_enabled: Bool, exceeds_budget: Bool) -> Bool:
