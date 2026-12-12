@@ -1659,6 +1659,14 @@ export const copilotRunner: AgentRunner = {
     // On the user's own endpoint: its BYOK variables, the model as the endpoint names it, and an effort it takes.
     const endpoint = endpointRunModel(given.backends, given.model, PROVIDER_LABEL.copilot);
     const o = endpoint ? { ...given, model: endpoint.model } : given;
+    const maxAiCredits = endpoint ? undefined : agentLimitsFor('copilot', o.limits)?.aiCredits;
+    // An older `copilot --acp` takes the limit and runs past it without a word: the turn does not start,
+    // before anything is asked or granted (its project's hooks). A version it cannot read is let through, as `tooOld()` does.
+    if (maxAiCredits) {
+      const version = await cliVersion(o.bin, o.env).catch(() => undefined);
+      if (version && versionBefore(version, COPILOT_CREDIT_LIMIT_FROM) === true)
+        throw new AgentRunError(t().copilotCreditLimitTooOld(version, COPILOT_CREDIT_LIMIT_FROM));
+    }
     const protectedPaths =
       o.permission === 'full'
         ? []
@@ -1699,13 +1707,6 @@ export const copilotRunner: AgentRunner = {
       ...(o.toolless ? { toolless: true } : {}),
     });
     const effort = endpoint ? endpointEffort('copilot', o.effort) : o.effort?.trim() || undefined;
-    const maxAiCredits = endpoint ? undefined : agentLimitsFor('copilot', o.limits)?.aiCredits;
-    // An older `copilot --acp` takes the limit and runs past it without a word: the turn does not start.
-    if (maxAiCredits) {
-      const version = await cliVersion(o.bin, o.env).catch(() => undefined);
-      if (version && versionBefore(version, COPILOT_CREDIT_LIMIT_FROM) === true)
-        throw new AgentRunError(t().copilotCreditLimitTooOld(version, COPILOT_CREDIT_LIMIT_FROM));
-    }
     const args = (withEffort: boolean) =>
       copilotArgs({
         permission: o.permission,

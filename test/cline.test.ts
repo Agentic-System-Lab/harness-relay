@@ -573,8 +573,11 @@ describe('its tool calls', () => {
       kind: 'read',
       title: 'skills: relay-skill',
     });
-    expect(clineCallInfo(call('spawn_agent: x', 'think', {}))).toEqual({ tool: 'spawn_agent', title: 'spawn_agent', kind: 'think' });
-    expect(clineCallInfo(call('ux_verifier: x', 'other', {}))).toEqual({ tool: 'ux_verifier', title: 'ux_verifier', kind: 'think' });
+    // Its subagents run every tool without asking: no thinking, which read-only would let through.
+    expect(clineCallInfo(call('spawn_agent: x', 'think', {}))).toEqual({ tool: 'spawn_agent', title: 'spawn_agent', kind: 'other' });
+    expect(clineCallInfo(call('ux_verifier: x', 'other', {}))).toEqual({ tool: 'ux_verifier', title: 'ux_verifier', kind: 'other' });
+    for (const tool of ['spawn_agent', 'ux_verifier'])
+      expect(acpPermissionDecision('read-only', acpCallInfo(call(`${tool}: x`, 'think', {}), clineCallInfo), 'Cline').allow).toBe(false);
     expect(clineCallInfo(call('relayecho__relay_echo: {"text":"ping"}', 'other', { text: 'ping' }))).toEqual({
       tool: 'relayecho__relay_echo',
       title: 'relayecho__relay_echo',
@@ -725,6 +728,20 @@ describe('its errors and usage', () => {
       const xhigh = "Invalid value for 'reasoning_effort': 'xhigh' is not supported with this model.";
       expect(clineError(rpc(xhigh), run, 'xhigh').message).toBe(t().clineBadEffort('gpt-5.4-mini', 'xhigh', xhigh));
       expect(clineError(rpc('thinking.type.enabled is not supported for this model'), run, 'high').kind).toBe('model');
+      // The same in other providers' words: Anthropic's (whose error type would pass for a bad key), Gemini's, an
+      // OpenAI model that has no reasoning setting at all.
+      for (const refused of [
+        '400 {"type":"error","error":{"type":"invalid_request_error","message":"`max_tokens` must be greater than `thinking.budget_tokens`."}}',
+        '400 {"type":"error","error":{"type":"invalid_request_error","message":"thinking.budget_tokens: Input should be greater than or equal to 1024"}}',
+        'Budget 0 is invalid. This model only works in thinking mode.',
+        'Unrecognized request argument supplied: reasoning_effort',
+        "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+      ]) {
+        const e = clineError(rpc(refused), run, 'high');
+        expect([e.kind, e.message]).toEqual(['model', t().clineBadEffort('gpt-5.4-mini', 'high', refused)]);
+      }
+      // A key error stays one, its words about tokens included.
+      expect(clineError(rpc('Invalid authentication token: thinking budget unchanged'), run, 'high').kind).toBe('auth');
       // A word about reasoning that is no refusal is Cline's own reason, as before.
       expect(clineError(rpc('reasoning effort high used 3 seconds'), run, 'high').message).toBe(
         t().clineFailed('reasoning effort high used 3 seconds'),
@@ -1041,6 +1058,24 @@ describe('a whole turn, replayed from the real CLI', () => {
       /Authentication required: Call authenticate before starting a session/,
     );
   });
+
+  it.skipIf(process.platform === 'win32')(
+    "names the member's reasoning effort when the model refuses it, or thinking off without one",
+    async () => {
+      // The recorded refused key, with OpenAI's words for a reasoning setting its model does not take instead.
+      const refused = "Unsupported value: 'reasoning.effort' does not support 'xhigh' with this model.";
+      const recorded = readFileSync(fixture('bad-key-openai'), 'utf8');
+      const key = /Incorrect API key provided: [^"]*?(?=")/.exec(recorded)![0];
+      const file = join(root, 'effort-refused-openai.jsonl');
+      writeFileSync(file, recorded.split(key).join(refused));
+      const high = run({ FAKE_CLINE_FIXTURE: file }, { effort: 'xhigh' });
+      const e1 = (await withLang('en', () => acpTurn(high.o, clineAcp, deps())).catch((e: unknown) => e)) as AgentRunError;
+      expect([e1.kind, e1.message]).toEqual(['model', withLang('en', () => t().clineBadEffort('gpt-5.4-mini', 'xhigh', refused))]);
+      const off = run({ FAKE_CLINE_FIXTURE: file });
+      const e2 = (await withLang('en', () => acpTurn(off.o, clineAcp, deps())).catch((e: unknown) => e)) as AgentRunError;
+      expect(e2.message).toBe(withLang('en', () => t().clineBadEffort('gpt-5.4-mini', undefined, refused)));
+    },
+  );
 
   it.skipIf(process.platform === 'win32')('fails with the end of what it said when it exits in the middle of the prompt', async () => {
     const r = run({ FAKE_CLINE_FIXTURE: fixture('text-openai'), FAKE_CLINE_EXIT_ON: 'session/prompt' });

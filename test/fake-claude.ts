@@ -318,6 +318,7 @@ input.on('line', async (line) => {
     const schema = flag('--json-schema');
     if (schema) record({ jsonSchema: JSON.parse(schema) });
     const shaped = schema && process.env.FAKE_CLAUDE_STRUCTURED ? { result: '', structured_output: JSON.parse(process.env.FAKE_CLAUDE_STRUCTURED) } : {};
+    if (process.env.FAKE_CLAUDE_RESULT_STDERR) process.stderr.write(process.env.FAKE_CLAUDE_RESULT_STDERR + '\\n');
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 'fake-session', total_cost_usd: 0.25, usage: { input_tokens: 1, output_tokens: 1 }, ...shaped, ...JSON.parse(process.env.FAKE_CLAUDE_RESULT || '{}') });
   }
 });

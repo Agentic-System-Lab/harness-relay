@@ -1813,6 +1813,7 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
 
   it("gives Copilot the member's AI credit limit, but not on the user's own endpoint", async () => {
     forgetVersions();
+    onTestFinished(forgetVersions); // the version read stays cached for the bin otherwise
     const r = run(undefined, { permission: 'full', limits: { aiCredits: 50 } }, undefined, {
       FAKE_COPILOT_VERSION: COPILOT_CREDIT_LIMIT_FROM,
     });
@@ -1833,12 +1834,13 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
 
   it('starts no turn with an AI credit limit on a Copilot older than 1.0.119, whose --acp would run past it', async () => {
     forgetVersions();
+    onTestFinished(forgetVersions);
     const old = { FAKE_COPILOT_VERSION: '1.0.118' };
     const capped = run(undefined, { permission: 'full', limits: { aiCredits: 50 } }, undefined, old);
     const err = (await withLang('en', () => copilotRunner.run(capped.o)).catch((e: unknown) => e)) as AgentRunError;
     expect(err).toBeInstanceOf(AgentRunError);
     expect(err.message).toBe(
-      "Copilot 1.0.118 would not keep this member's AI credit limit (it does from 1.0.119), so this turn did not start. Update Copilot in Settings, or remove the limit in the team editor.",
+      "Copilot 1.0.118 would not keep this member's AI credit limit (it does from 1.0.119), so this turn did not start. Update it, or install a current one in Settings → Copilot; or remove the limit in the team editor.",
     );
     expect(acp(capped.log())).toBeUndefined();
     // Without a limit, or on the user's own endpoint (no AI credits), it runs as before.
@@ -1852,7 +1854,14 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
     const own = run(undefined, { permission: 'full', limits: { aiCredits: 50 }, model: 'homelab/gemma4', backends }, undefined, old);
     await copilotRunner.run(own.o);
     expect(acp(own.log())).toBeDefined();
-    forgetVersions();
+    // Refused before anything is asked: a project's hooks, which the user would approve for nothing.
+    const hooked = run(undefined, { limits: { aiCredits: 50 } }, () => ({ allow: true }), old);
+    mkdirSync(join(hooked.o.cwd, '.git'));
+    mkdirSync(join(hooked.o.cwd, '.github', 'hooks'), { recursive: true });
+    writeFileSync(join(hooked.o.cwd, '.github', 'hooks', 'h.json'), '{"version":1,"hooks":{}}');
+    await expect(withLang('en', () => copilotRunner.run(hooked.o))).rejects.toThrow(/would not keep this member's AI credit limit/);
+    expect(hooked.approvals).toEqual([]);
+    expect(acp(hooked.log())).toBeUndefined();
   });
 
   it("resumes a session with session/load, and what it replays is not this turn's", async () => {

@@ -1976,6 +1976,8 @@ describe("the answer's shape, a budget and a stop", () => {
         await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_TEXT: words }),
         await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_STDOUT: words, FAKE_CLAUDE_EARLY_EXIT_TEXT: 'a warning' }),
         await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_TEXT: `${words}\n${'more output '.repeat(100)}` }),
+        // A result that says only that it failed, the words on stderr.
+        await fails({ FAKE_CLAUDE_RESULT: result('error'), FAKE_CLAUDE_RESULT_STDERR: words }),
       ]) {
         expect(err).toBeInstanceOf(AgentRunError);
         expect(err.kind).toBe('other');
@@ -1989,6 +1991,16 @@ describe("the answer's shape, a budget and a stop", () => {
         expect(err.kind).toBeUndefined();
         expect(classifyRunError(err.message, err.kind)).toBe('auth');
       }
+      // The model's or a tool's text quoting the flag (stream-json on stdout: a grep of this repository, `claude --help`)
+      // is not Claude Code's own: a connection lost after it stays one.
+      const quoted = `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: words }] } })}\n`;
+      const lost = await fails({
+        FAKE_CLAUDE_EARLY_EXIT: '1',
+        FAKE_CLAUDE_EARLY_EXIT_STDOUT: quoted,
+        FAKE_CLAUDE_EARLY_EXIT_TEXT: 'Connection error.',
+      });
+      expect(lost.kind).toBeUndefined();
+      expect(classifyRunError(lost.message, lost.kind)).toBe('connection');
       // A sign-in that failed stays one, as before.
       const signedOut = await fails({ FAKE_CLAUDE_RESULT: result('Invalid API key · Please run /login') });
       expect(signedOut.kind).toBeUndefined();

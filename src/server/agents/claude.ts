@@ -1103,6 +1103,15 @@ export function claudeOtherAccountSession(text: string): boolean {
 }
 
 /**
+ * What Claude Code itself wrote of a run, in full: its stderr, and the lines of its stdout that are not stream-json
+ * (the model's text and the tools' results are all in those, and may quote anything, its own words included).
+ */
+export function claudeOwnText(res: { stdout?: string; stderr?: string }): string {
+  const own = (res.stdout ?? '').split('\n').filter((line) => !line.trimStart().startsWith('{'));
+  return `${res.stderr ?? ''}\n${own.join('\n')}`;
+}
+
+/**
  * Whether a run that ran out of time failed: not once the turn had answered (it was waiting for its
  * background work, or its own wait was longer than the time left), whose answer stands, what was still
  * at work showing as cut off (`parser.finish()`).
@@ -2475,8 +2484,8 @@ async function runClaudeTurn(
     const why = tail(res.stderr || res.stdout);
     // `failIfUnavailable`: Claude Code stops at start when its sandbox cannot run here.
     if (sandboxed && why && /sandbox/i.test(why)) throw new AgentRunError(t().claudeSandbox(why));
-    // Read in full, both streams: the refusal may come on either, and with more after it than `tail()` keeps.
-    const otherAccount = o.sessionId && claudeOtherAccountSession(`${res.stderr ?? ''}\n${res.stdout ?? ''}`) ? 'other' : undefined;
+    // Read in full, Claude Code's own words on both streams: the refusal may come on either, with more after it than `tail()` keeps.
+    const otherAccount = o.sessionId && claudeOtherAccountSession(claudeOwnText(res)) ? 'other' : undefined;
     throw new AgentRunError(why || t().exitedWithoutReply('claude', res.code), false, undefined, otherAccount);
   }
   const usage = claudeTurnUsage(r, before);
@@ -2486,7 +2495,7 @@ async function runClaudeTurn(
     if (r.subtype === 'error_max_budget_usd' && run.maxBudgetUsd)
       throw new AgentRunError(t().claudeBudgetReached(run.maxBudgetUsd), false, usage);
     const detail = typeof r.result === 'string' && r.result ? r.result : (r.errors ?? []).join('\n') || r.subtype;
-    const otherAccount = o.sessionId && claudeOtherAccountSession(String(detail ?? '')) ? 'other' : undefined;
+    const otherAccount = o.sessionId && claudeOtherAccountSession(`${detail ?? ''}\n${claudeOwnText(res)}`) ? 'other' : undefined;
     throw new AgentRunError(String(detail || t().claudeError), false, usage, otherAccount);
   }
   return {

@@ -550,7 +550,7 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 | CLI | 上限 | 做法 | 查證 |
 | --- | --- | --- | --- |
 | Claude Code | 一輪最多花多少美元（0.01–10,000），以 Claude Code 自己的估算為準 | `--max-budget-usd`，計算這個程序的花費，而這個程序只跑這一輪；到了 Claude Code 就停下（`error_max_budget_usd`），回覆會說用到了這位成員的上限，並保留這一輪的費用。用使用者自己的端點時不設，因為 Claude Code 會把它的模型當成自家模型計價。 | claude 2.1.330：說明、bundle 中這個選項的檢查（須大於 0）與結果的 subtype |
-| Copilot | 它的 session 最多用多少 AI 點數（30–1,000,000，整數） | `--max-ai-credits`：寬鬆的上限（一次回應可能超過，之後的模型呼叫才被擋下），涵蓋整個 session，包含之前各輪，1.0.112 起也包含 subagent（`copilot help limits`、它附帶的 changelog）。Harness Relay 啟動的 `copilot --acp` 到 1.0.119 才遵守它（它的 release notes：之前接受這個旗標，但超過上限仍繼續送出模型請求），所以設了上限時，更舊的版本不會開始這一輪，並說明原因（`COPILOT_CREDIT_LIMIT_FROM`）。用使用者自己的端點時不設，因為不用點數。 | copilot 1.0.112：說明、`help limits`；1.0.119 的 release notes |
+| Copilot | 它的 session 最多用多少 AI 點數（30–1,000,000，整數） | `--max-ai-credits`：寬鬆的上限（一次回應可能超過，之後的模型呼叫才被擋下），涵蓋整個 session，包含之前各輪，1.0.112 起也包含 subagent（`copilot help limits`、它附帶的 changelog）。Harness Relay 啟動的 `copilot --acp` 到 1.0.119 才遵守它（它的 release notes：之前接受這個旗標，但超過上限仍繼續送出模型請求），所以設了上限時，更舊的版本不會開始這一輪，在詢問任何事之前就說明原因（`COPILOT_CREDIT_LIMIT_FROM`，版本由 `cliVersion()` 讀出；讀不出版本時照樣執行，和最低版本的做法一樣）。用使用者自己的端點時不設，因為不用點數。 | copilot 1.0.112：說明、`help limits`；1.0.119 的 release notes |
 | Goose | 一輪最多呼叫模型幾次（1–10,000；Goose 預設 1,000） | 環境中的 `GOOSE_MAX_TURNS`（繼承來的會被拿掉）；到了它就停下來，問要不要繼續。 | goose 1.58.1：binary 中的這個變數與訊息 |
 | OpenCode | 一輪最多走幾步（1–10,000），每步一次模型呼叫 | 這次執行的設定中，它的 `build` agent 的 `steps`；到了它只能用文字回答。 | opencode 1.19.5：binary 中的設定 schema |
 

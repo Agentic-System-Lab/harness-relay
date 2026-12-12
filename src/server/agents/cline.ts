@@ -370,7 +370,11 @@ function inputFacts(
   }
 }
 
-/** Cline's tools whose ACP kind is wrong or missing for the permission: `apply_patch` edits, `skills` only reads its instructions. */
+/**
+ * Cline's tools whose ACP kind is wrong or missing for the permission: `apply_patch` edits, `skills` only reads its
+ * instructions, and its subagents are no thinking (Cline sends `think` for `spawn_agent`): theirs run every tool
+ * without asking, so read-only refuses them, should one be offered despite `CLINE_SUBAGENT_TOOLS`.
+ */
 const KIND: Record<string, string> = {
   run_commands: 'execute',
   read_files: 'read',
@@ -379,8 +383,8 @@ const KIND: Record<string, string> = {
   editor: 'edit',
   apply_patch: 'edit',
   skills: 'read',
-  spawn_agent: 'think',
-  ux_verifier: 'think',
+  spawn_agent: 'other',
+  ux_verifier: 'other',
 };
 
 /**
@@ -503,19 +507,20 @@ export function clineError(err: unknown, run: Pick<BackendRun, 'kind' | 'backend
   const detail = rpcText(err);
   const where = run.endpoint?.name || run.backend;
   const code = err instanceof RpcError ? err.code : undefined;
-  if (
-    code === -32000 ||
-    /api[ _-]?key|unauthori[sz]ed|authenticat|\b401\b|\b403\b|forbidden|permission denied|invalid.*token/i.test(detail)
-  ) {
-    return new AgentRunError(t().clineBadKey(where, detail), false, undefined, 'auth');
-  }
+  const keyRefused =
+    code === -32000 || /api[ _-]?key|unauthori[sz]ed|authenticat|\b401\b|\b403\b|forbidden|permission denied/i.test(detail);
   // The model refused the reasoning setting Cline sent: `--thinking`, or without one thinking off, which Cline sends
-  // as effort "none" for a model it does not list (OpenAI's before gpt-5.1 take no "none").
+  // as effort "none" for a reasoning model it does not list (OpenAI's before gpt-5.1 take no "none"). Read before the
+  // looser sign of a key below, which a provider's own words for it ("invalid_request_error", "budget_tokens") pass for.
   if (
-    /reasoning[._ ]?effort|thinking[._ ]?(type|budget|config|level)/i.test(detail) &&
-    /unsupported|not supported|does not support|invalid|not allowed|supported values/i.test(detail)
+    !keyRefused &&
+    /reasoning[._ ]?effort|thinking[._ ]?(type|budget|config|level|mode)|budget[._ ]?tokens/i.test(detail) &&
+    /unsupported|not supported|does not support|invalid|not allowed|supported values|unrecognized|must be|should be/i.test(detail)
   ) {
     return new AgentRunError(t().clineBadEffort(run.model, effort, detail), false, undefined, 'model');
+  }
+  if (keyRefused || /invalid.*token/i.test(detail)) {
+    return new AgentRunError(t().clineBadKey(where, detail), false, undefined, 'auth');
   }
   if (
     /model\b.*(does not exist|not found|not_found|unknown|invalid|not supported|no access)|no such model|unknown model|\b404\b/i.test(

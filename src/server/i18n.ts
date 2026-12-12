@@ -634,7 +634,7 @@ const zhTW = {
   copilotSignIn: (err: string) => `Copilot 尚未登入（${err}）。請到「設定」的 Copilot 登入 GitHub，或設定 GitHub token。`,
   copilotConfigFailed: (err: string) => `無法替這一輪準備 Copilot 的設定：${err}`,
   copilotCreditLimitTooOld: (version: string, from: string) =>
-    `Copilot ${version} 不會遵守這位成員的 AI 點數上限（要 ${from} 起才會），所以這一輪沒有開始。請在「設定」更新 Copilot，或在團隊設定移除這個上限。`,
+    `Copilot ${version} 不會遵守這位成員的 AI 點數上限（要 ${from} 起才會），所以這一輪沒有開始。請更新它，或到「設定 → Copilot」安裝新版，也可以在團隊設定移除這個上限。`,
   copilotSandbox: (problem: string) =>
     `這一輪沒有開始：Copilot 的沙箱不是 Harness Relay 設定的樣子（${problem}），所以低於完整權限時它的指令不能執行。請更新 Copilot CLI，確認這台電腦能執行它的沙箱（Linux 需要 bubblewrap 等工具），或改用完全存取。`,
   copilotKeptWritable: (dir: string) =>
@@ -2454,7 +2454,7 @@ const en: ServerMessages = {
   copilotSignIn: (err) => `Copilot is not signed in (${err}). Sign in to GitHub under Copilot in Settings, or set a GitHub token.`,
   copilotConfigFailed: (err) => `Could not prepare Copilot's settings for this turn: ${err}`,
   copilotCreditLimitTooOld: (version, from) =>
-    `Copilot ${version} would not keep this member's AI credit limit (it does from ${from}), so this turn did not start. Update Copilot in Settings, or remove the limit in the team editor.`,
+    `Copilot ${version} would not keep this member's AI credit limit (it does from ${from}), so this turn did not start. Update it, or install a current one in Settings → Copilot; or remove the limit in the team editor.`,
   copilotSandbox: (problem) =>
     `The turn did not start: Copilot's sandbox is not as Harness Relay set it up (${problem}), so its commands may not run below full access. Update Copilot CLI, check that this computer can run its sandbox (on Linux it needs bubblewrap and a few other tools), or use full access.`,
   copilotKeptWritable: (dir) =>
