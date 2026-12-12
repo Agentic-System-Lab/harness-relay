@@ -8,10 +8,14 @@
  * names a file holding those messages as the chat has them (`writeEarlierMessages()`), which the member can read
  * when a detail matters. Every piece of it is data from the chat: escaped as the chat is.
  */
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DURABLE_LIMITS, shouldContinueAsNew } from '../shared/durable';
 import type { ChatMessage, Conversation } from '../shared/types';
-import { replaceOwnFile, safeFileName } from './attachments';
+import { safeFileName } from './attachments';
 import { dataBody, dataLine } from './gateway';
+import { DATA_DIR } from './settings';
 
 /** The blocks of a turn's prompt the summary's text can neither end nor open. */
 const SNAPSHOT_BLOCKS = ['carry_over_snapshot', 'event', 'message', 'chat', 'copied_history'];
@@ -131,14 +135,38 @@ export interface FreshHistory {
 }
 
 /**
- * Writes the messages a fresh session's summary stands for, as the turn's prompt renders the chat, into a file of the
- * conversation's attachments folder (which the turn's CLI is given to read, as the user's files are), one for each
- * member, made anew at each such turn in a folder of its own (`replaceOwnFile()`: a member at edit permission may
- * write there, so never at a name it could have prepared), the member's earlier one removed: what the member reads is
- * what the chat holds now. Its path.
+ * Where a conversation's fresh sessions find the earlier messages their summary names (`<data>/history/<conversation>`):
+ * a folder only Harness Relay writes. A turn is given it to read (`RunOptions.readDirs`), never to write, unlike the
+ * attachments folder, which a member at edit permission may write: so nothing a member made is ever on the way of
+ * what is written here (a link, a file of its). Deleted with the conversation (`removeEarlierMessages()`).
  */
-export function writeEarlierMessages(convId: string, agentId: string, text: string): string {
-  return replaceOwnFile(convId, `earlier-messages-${safeFileName(agentId)}`, 'earlier-messages.txt', text);
+export function historyDir(convId: string, dataDir = DATA_DIR): string {
+  return join(dataDir, 'history', convId);
+}
+
+/**
+ * Writes the messages a fresh session's summary stands for, as the turn's prompt renders the chat, into the member's
+ * file of the conversation's history folder (`historyDir()`), replaced whole at each such turn (written apart, then
+ * renamed over it): what the member reads is what the chat holds now. Its path.
+ */
+export function writeEarlierMessages(convId: string, agentId: string, text: string, dataDir = DATA_DIR): string {
+  const dir = historyDir(convId, dataDir);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `${safeFileName(agentId)}.txt`);
+  const part = join(dir, `.${randomUUID()}.part`);
+  writeFileSync(part, text, { mode: 0o600, flag: 'wx' });
+  try {
+    renameSync(part, path);
+  } catch (err) {
+    rmSync(part, { force: true });
+    throw err;
+  }
+  return path;
+}
+
+/** The conversation is deleted: so are the earlier messages its members' fresh sessions were given. */
+export function removeEarlierMessages(convId: string, dataDir = DATA_DIR): void {
+  rmSync(historyDir(convId, dataDir), { recursive: true, force: true });
 }
 
 /**

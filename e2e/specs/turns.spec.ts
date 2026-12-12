@@ -372,7 +372,7 @@ test.describe("a member that ran out of its plan's usage", () => {
   // Its usage says the plan is used up, and when it resets (in five hours).
   test.use({ serverEnv: { E2E_EXHAUSTED_CLIS: 'claude' } });
 
-  test('answers again by itself once the limit resets while the team goes on, says when, and Cancel calls it off; on a phone too', async ({
+  test('says it answers again once the limit resets while the team goes on, and Cancel calls it off; on a phone too', async ({
     page,
     relay,
   }) => {

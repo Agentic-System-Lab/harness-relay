@@ -297,7 +297,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 用滑鼠時，輸入框上方的每一行一直延伸到輸入框，從一行的上緣到輸入框，字在正中間 | Claude Code | 長回覆（`e2e:long`）排滿列表：先是 *@Claude answers next*，再是團隊進度列與「還在處理」（頁面的時鐘往前撥十秒）：最後一行的下緣就是輸入框的上緣，每一行上下都沒有外距，字在行的正中間，以畫面看到的為準（從截圖的像素量），相差不超過 2px（WebKit 畫字較低，4px；Windows 的 Segoe UI 在行裡較低，3px），離輸入框不超過 12px（`linesOverBoxRoom()`）。 |
 | 選的回覆或「改問全隊」不會留到以其他方式開始的執行 | Claude Code | 按**改問全隊**（Ask the whole team），再按回覆的**重試**（Retry）（回覆要三秒，`e2e:slow=3`，看得到那次執行在進行）：那次執行進行中，輸入框上方沒有回答對象那一行；結束後又寫著 *@Claude answers next*。 |
 | 失敗的成員在回合結束後仍留在團隊進度列，附重試，按了會再問它一次 | Claude Code | `e2e:error`：回合結束後，進度列仍顯示 Claude 與「Couldn't finish.」和**重試**（Retry），按了會再送一次它的回合（Claude Code 收到第二個 prompt）。頭像的字母在圓的正中間（以前列本身的行高讓它偏下）。 |
-| 用完方案額度的成員，在額度重置後自己再回覆一次，團隊照常進行；回覆寫出時間，按取消就不再回覆；320px 也一樣 | Claude Code、Codex | Claude 的用量說方案已用完（`E2E_EXHAUSTED_CLIS`），它的回合因額度失敗（`e2e:usagelimit@claude`）：Codex 照樣回答，回合結束；Claude 的回覆寫著 *@Claude answers again by itself once the plan's limit resets, at …* 和**取消**（Cancel），按鈕名稱是 *Cancel @Claude's answer once the limit resets*。在 320px，按鈕在句子下方、從句子的左緣開始，畫面不會左右捲動；在 1280px，按鈕在句子旁邊。按**取消**後這一行消失，重新載入頁面也不會再出現。 |
+| 用完方案額度的成員，回覆說額度重置後會自己再回覆一次，團隊照常進行；按取消就不再回覆；320px 也一樣 | Claude Code、Codex | Claude 的用量說方案已用完（`E2E_EXHAUSTED_CLIS`），它的回合因額度失敗（`e2e:usagelimit@claude`）：Codex 照樣回答，回合結束；Claude 的回覆寫著 *@Claude answers again by itself once the plan's limit resets, at …* 和**取消**（Cancel），按鈕名稱是 *Cancel @Claude's answer once the limit resets*。在 320px，按鈕在句子下方、從句子的左緣開始，畫面不會左右捲動；在 1280px，按鈕在句子旁邊。按**取消**後這一行消失，重新載入頁面也不會再出現。幾小時後額度重置時再接著做的那一輪，由 `test/durable-runs.test.ts` 涵蓋。 |
 | 工作超過十秒後，一行字告訴使用者可以先去做別的；輸入框仍可用 | Claude Code | 頁面的時鐘由測試控制，慢的回覆（`e2e:slow=30`）一開始沒有這行字；過了十秒，輸入框上方出現「Still working on it. You can do something else meanwhile.」，輸入框仍能打草稿；按**停止**後這行字消失。 |
 
 ## 直接送進進行中的回合

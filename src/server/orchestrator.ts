@@ -243,7 +243,7 @@ import {
   type MakeUpStep,
   type PendingStep,
 } from '../shared/durable';
-import { compactFreshHistory, writeEarlierMessages } from './continueAsNew';
+import { compactFreshHistory, historyDir, removeEarlierMessages, writeEarlierMessages } from './continueAsNew';
 import { withOutputActivity } from './process';
 import { limitRetryTime, type TimerOptions } from './durableRuns';
 import { TurnHeartbeat } from './heartbeat';
@@ -730,6 +730,15 @@ interface StartOptions {
 /** The one timer of a member's turn put off until its plan's usage limit resets, in a conversation (`usage_reset`). */
 function limitRetryKey(convId: string, agentId: string): string {
   return `usage-reset:${convId}:${agentId}`;
+}
+
+/**
+ * Whether two turns put off until a usage limit resets are taken again in one run (`makeUpTurn()`): put off in the same
+ * run, and to be taken the same way (its approvals, its automation), so the run that takes them is each one's own.
+ */
+function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord): boolean {
+  const way = (t: DurableTimerRecord) => [t.payload.runId, t.payload.refuseApprovals === true, t.payload.unattended ?? null];
+  return JSON.stringify(way(a)) === JSON.stringify(way(b));
 }
 
 /** A timer set again as it was: its kind, conversation, run and key. */
@@ -1481,6 +1490,12 @@ export class Orchestrator {
   private reserved = new Map<string, Promise<void>>();
   /** Conversations whose run is being set up: a message sent meanwhile waits in the queue. */
   private starting = new Set<string>();
+  /**
+   * Conversations held for a run a restart carries on, until it starts (`holdForCarryOn()`), and those of them the user
+   * stopped meanwhile: their run does not carry on (`carryOnRun()`).
+   */
+  private carryingOn = new Set<string>();
+  private carryOnStopped = new Set<string>();
   /** Conversations whose run (running or being set up) only designs the team: nobody is replying yet. */
   private designing = new Set<string>();
   /** Conversations whose run has the lead agent review the team's replies: the team has answered. */
@@ -6675,8 +6690,9 @@ export class Orchestrator {
    * server stopping leaves it `running`, with the step its end was about to take, for the next start to carry on
    * (`resumeInterrupted()`); one that asked the user is `waiting_user`; else it is over: `aborted` when stopped,
    * `failed` when it threw or every reply failed, else `completed`. Its signal is tried again when the run failed by
-   * itself and nothing else carries its work on (`signalFailsWithRun()`: a turn put off until a usage limit resets
-   * does), taken back before the record ends, which settles a signal still delivered to it (`transition()`).
+   * itself and nothing else carries its work on (`signalFailsWithRun()`: a turn of it put off until a usage limit resets
+   * does, `turnsPutOffBy()`, also one put off before a restart carried the run on), taken back before the record ends,
+   * which settles a signal still delivered to it (`transition()`).
    */
   private endRunRecord(conv: Conversation, run: Run, threw: string | undefined): void {
     if (this.deleting.has(conv.id)) return;
@@ -6692,7 +6708,7 @@ export class Orchestrator {
     const replies = conv.messages.slice(run.from).filter((m) => m.author.kind === 'agent');
     const failed = Boolean(threw) || (replies.length > 0 && replies.every((m) => m.status === 'error'));
     const stopped = run.abort.signal.aborted;
-    const turnPutOff = replies.some((m) => m.limitRetryAt !== undefined);
+    const turnPutOff = this.turnsPutOffBy(conv.id, id);
     if (run.signalId && signalFailsWithRun({ failed, stopped, waitingUser: Boolean(conv.pause), turnPutOff })) {
       this.signalFailed(run.signalId, id);
     }
@@ -6840,6 +6856,8 @@ export class Orchestrator {
     if (this.isRunning(convId)) {
       this.runs.get(convId)?.abort.abort();
       this.checking.get(convId)?.abort();
+      // Held for a run a restart carries on, which has not started yet: it will not.
+      if (!this.runs.has(convId) && this.carryingOn.has(convId)) this.carryOnStopped.add(convId);
       return;
     }
     // Else a fixed command's run its cards follow (`commandRunning()`): the chat's Stop is there even where
@@ -9281,6 +9299,7 @@ export class Orchestrator {
     }
     rmSync(join(DATA_DIR, 'worktrees', conv.id), { recursive: true, force: true });
     removeAttachments(conv.id);
+    removeEarlierMessages(conv.id);
     const cwdRoots = await Promise.all(cwdsOf(conv.settings).map((cwd) => repoRoot(cwd).catch(() => null)));
     const roots = new Set([
       ...worktrees.map((w) => w.root),
@@ -9646,9 +9665,10 @@ export class Orchestrator {
    * Who speaks in a run the user's `posted` messages (or Continue, or a retry of `only`) start. Each member the
    * question's several skills are for that has not answered it yet (`skilled`, `skilledToStart()`) takes part as an
    * @mentioned one does: with the members a message @mentions (an automation's text may), never left out
-   * (`relayStarters()`). In relay mode those start, else the leader; of `only`, the first (a retry). A relay run whose
-   * starters include such members has handoffs enough for each of them to get its turn however few the team's
-   * `maxHops` are (`relayHops()`).
+   * (`relayStarters()`). In relay mode those start, else the leader; `only` start, every one of them (a retry's one
+   * member, the members whose turns put off until a usage limit reset are taken again together). A relay run whose
+   * starters include such members, or are `only`, has handoffs enough for each of them to get its turn however few the
+   * team's `maxHops` are (`relayHops()`).
    */
   private schedule(conv: Conversation, posted: ChatMessage[], only?: AgentConfig[], skilled: AgentConfig[] = []): Schedule {
     const mentioned = only ?? mentionsOf(posted, conv.agents);
@@ -9657,13 +9677,13 @@ export class Orchestrator {
     const named = only ?? (mentioned.length ? relayStarters(pool, mentioned, skilled) : []);
     const participants = named.length ? named : pool;
     const relay = conv.settings.mode === 'relay';
-    const first = !relay ? participants : only ? mentioned.slice(0, 1) : relayStarters(pool, mentioned, skilled);
+    const first = !relay ? participants : (only ?? relayStarters(pool, mentioned, skilled));
     return {
       participants,
       round: 1,
       rounds: only ? 1 : conv.settings.rounds,
       first: first.map((agent) => ({ agent })),
-      hopsLeft: relay && !only ? relayHops(conv.settings.maxHops, first, skilled) : conv.settings.maxHops,
+      hopsLeft: relay ? relayHops(conv.settings.maxHops, first, only ?? skilled) : conv.settings.maxHops,
       answering: new Set(),
     };
   }
@@ -9761,10 +9781,14 @@ export class Orchestrator {
         }
       }
     }
+    // Each lets go of its conversation however it ends: when Harness Relay is stopping (the next start carries it on),
+    // or when its start throws, which leaves the others to start.
     for (const go of carry) {
-      // Stopping: each still held lets go (the next start carries it on).
-      if (this.closing) continue;
-      await go();
+      try {
+        await go();
+      } catch (err) {
+        console.warn('[orchestrator] could not carry on a run Harness Relay stopping cut off:', (err as Error).message);
+      }
     }
   }
 
@@ -9872,10 +9896,14 @@ export class Orchestrator {
   private holdForCarryOn(convId: string): () => void {
     const release = this.reserve(convId);
     this.starting.add(convId);
+    this.carryingOn.add(convId);
     return () => {
       release();
+      this.carryingOn.delete(convId);
+      this.carryOnStopped.delete(convId);
       // Unless a start holds it now (its own reservation): that one lets go of it.
       if (!this.reserved.has(convId)) this.starting.delete(convId);
+      this.emitStatus(convId);
     };
   }
 
@@ -9888,6 +9916,11 @@ export class Orchestrator {
   ): Promise<void> {
     // Replaced meanwhile by a run the user's message started (`createRun()` ended this one).
     if (this.closing || this.runs.has(conv.id) || this.store.durable.getRun(runId)?.status !== 'running') return;
+    // The user pressed Stop while it waited to start: it ends as a run stopped does (its signal settled with it).
+    if (this.carryOnStopped.has(conv.id)) {
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
+      return;
+    }
     try {
       await this.start(conv, '', {
         restart: { runId, record: cp.resume!, ...restart },
@@ -9899,7 +9932,10 @@ export class Orchestrator {
     } catch (err) {
       // Harness Relay stopping again: the record stays (counted), for the next start.
       if (this.closing) return;
-      if (cp.signalId) this.signalFailed(cp.signalId, runId);
+      const put = this.turnsPutOffBy(conv.id, runId);
+      if (cp.signalId && signalFailsWithRun({ failed: true, stopped: false, waitingUser: Boolean(conv.pause), turnPutOff: put })) {
+        this.signalFailed(cp.signalId, runId);
+      }
       this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
       console.warn('[orchestrator] could not carry on a run:', (err as Error).message);
       if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
@@ -9963,18 +9999,23 @@ export class Orchestrator {
     const now = this.clock();
     const taken = [timer];
     for (const other of durable.pendingTimers(conv.id)) {
-      if (other.kind !== 'usage_reset' || other.wakeAt > now) continue;
+      if (other.kind !== 'usage_reset' || other.wakeAt > now || !takenAlike(other, timer)) continue;
       const claimed = durable.claimTimer(other.id, now);
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
-    const unattended = taken.map((t) => t.payload.unattended).find((u): u is string => typeof u === 'string');
+    const { refuseApprovals, unattended } = timer.payload;
     this.startInBackground(conv, {
       only: taken.map((t) => this.agentById(conv, String(t.payload.agentId))!),
       madeUp: true,
-      ...(taken.some((t) => t.payload.refuseApprovals === true) ? { refuseApprovals: true } : {}),
-      ...(unattended ? { unattended } : {}),
+      ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
+      ...(typeof unattended === 'string' ? { unattended } : {}),
     });
+  }
+
+  /** Whether a turn of this run (`runId`) waits for a usage limit to reset (`usage_reset`, its timer pending). */
+  private turnsPutOffBy(convId: string, runId: string): boolean {
+    return this.store.durable.pendingTimers(convId).some((t) => t.kind === 'usage_reset' && t.payload.runId === runId);
   }
 
   /**
@@ -10077,6 +10118,9 @@ export class Orchestrator {
       payload: {
         agentId: agent.id,
         messageId: msg.id,
+        // The run it was put off in, which ends with it to carry on (`turnsPutOffBy()`): in the payload, as no run's
+        // end or replacement may cancel it (the timer's own run, `TimerOptions.runId`, would be, `settleOthers()`).
+        runId: run.durableRunId,
         at: wakeAt,
         lang: currentLang(),
         provider: agent.provider,
@@ -11198,10 +11242,15 @@ export class Orchestrator {
               onEvent,
               requestApproval: cliApproval(Boolean(relay)),
               images: [...imageInputs(conv.id, files), ...(inputs?.images ?? [])],
-              // The user's files, and the earlier messages a fresh session's summary names (`writeEarlierMessages()`).
-              attachmentsDir: files.length || historyFile ? attachmentsDir(conv.id) : undefined,
+              attachmentsDir: files.length ? attachmentsDir(conv.id) : undefined,
               mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
-              readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
+              // The earlier messages a fresh session's summary names (`writeEarlierMessages()`), to read only.
+              readDirs: [
+                ...tools.skills.map((s) => s.dir),
+                ...(inputs ? [inputs.cwd] : []),
+                ...projectRead,
+                ...(historyFile ? [historyDir(conv.id)] : []),
+              ],
               ...(denied.length || inputs
                 ? {
                     protectedPaths: [
