@@ -65,9 +65,10 @@ describe('task blocks in a reply', () => {
   });
 
   it('leaves a tag in code as text, and finds every opening task tag outside code not taken as a block (a stray), left in the text', () => {
-    // Certainly code as the chat's Markdown reads it: a fence (in a list, a quote), indented code at the top level (after a
-    // blank line, a heading, a fence, a comment), a code span of one backtick or more (on a line of its own too, over a
-    // paragraph's lines), an HTML comment (in a line, or from a line it starts), a paragraph after an HTML block.
+    // Certainly code as the chat's Markdown reads it: a fence (in a list, a quote, at the top level indented, over a line
+    // less indented), indented code at the top level (after a blank line, a heading, a fence, a comment block), a code
+    // span of one backtick or more (on a line of its own too, over a paragraph's lines, on a heading's line, after one), a
+    // paragraph after an HTML block.
     for (const coded of [
       '```\n<task-message to="all">not sent</task-message>\n```',
       '- item\n\n  ```\n  <task-card>x</task-card>\n  ```',
@@ -77,19 +78,24 @@ describe('task blocks in a reply', () => {
       '# Title\n    <task-message to="API">code</task-message>',
       '```\nx\n```\n    <task-card>x</task-card>',
       '<!-- note -->\n    <task-card>x</task-card>',
+      '<!-->\n\n    <task-card>x</task-card>',
+      '<!--->\n\n    <task-card>x</task-card>',
+      'Example:\n\n  ```\n<task-card status="todo">x</task-card>\n  ```',
+      '# Heading `x\nWrite `<task-message to="A">` blocks.',
+      '# Use `<task-card>` here\nand `b` too.',
       'Write a `<task-message to="API">` block.',
       'Use `` <task-card>x</task-card> `` there.',
       'A `x` and `<task-purpose>y</task-purpose>`.',
       '```<task-card>x</task-card>```',
       'Use `a\nthe <task-card>x</task-card> b` here.',
-      'a <!-- <task-card>x</task-card> --> b',
-      '<!--\n<task-message to="A">x</task-message>\n-->',
       '<details>\n<summary>S</summary>\n\n`<task-card>` is how\n\n</details>',
     ])
       expect(splitTask(coded), coded).toEqual({ text: coded, ops: [] });
     // Not certainly code: a stray, which its writer hears of (and answers with [PASS] when it only mentioned it). Unclosed;
-    // indented in a list; a span over a line that may start a block, holding a `|`, after `$` or a link; a fence in math,
-    // or one in a list whose lines go on less indented than it; in an HTML block that a blank line does not end.
+    // indented in a list; a span over a line that may start a block, holding a `|`, after `$` or a link, over the line
+    // after a heading's (where pairing would run on); a fence in math, or one in a list whose lines go on less indented
+    // than it; in an HTML block that a blank line does not end; in an HTML comment, which the chat shows as text, and
+    // after one in a line.
     for (const unsure of [
       'a ` <task-card>x</task-card>',
       '- item\n\n        <task-card>code in the list</task-card>',
@@ -100,25 +106,36 @@ describe('task blocks in a reply', () => {
       'a\n$$\n```\n<task-card>x</task-card>\n```\n$$',
       '- item\n  ```\n<task-card>x</task-card>\n  ```',
       '<pre>\n\n`<task-card>`\n</pre>',
+      '# Heading `x\na `b\n`code <task-card>` here',
+      '- # Heading `x\n  a `b\n  `code <task-card>` here',
+      'a <!-- <task-card>x</task-card> --> b',
+      'a <!-- x --> `<task-card>`',
+      '<!-- note\n`<task-card>`\n-->',
     ])
       expect(splitTask(unsure).ops, unsure).toEqual([{ kind: 'stray', block: 'card' }]);
     // A block in a fence that never closes (or closes with fewer backticks) is its code: not taken, and said so.
     expect(splitTask('Done.\n````\ncode\n```\n<task-message to="A">x</task-message>').ops).toEqual([
       { kind: 'stray', block: 'message', to: 'A', why: 'unclosed' },
     ]);
-    // Taken as ever: after a fence indented past three spaces (no fence) or a comment that never closes, after
-    // `<!-->` and `<!--->` (comments closing themselves), and after a line of code spans.
-    for (const before of ['- item\n\n    ```', '<!--', '<!-->', '<!--->', '```npm test```']) {
+    // Taken as ever: after a fence indented past three spaces (no fence), after a comment, which hides nothing in the
+    // chat, open or closed, and after a line of code spans.
+    for (const before of ['- item\n\n    ```', '<!--', '<!-->', '<!--->', '<!-- note -->', '```npm test```']) {
       const split = splitTask(`${before}\n<task-message to="A">x</task-message>`);
       expect(split.ops, before).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
       expect(split.text, before).toBe(before);
     }
-    // Closing themselves: a later comment's `-->` does not close them.
-    for (const before of ['<!-->', '<!--->']) {
-      const split = splitTask(`${before}\n<task-message to="A">x</task-message>\n<!-- end -->`);
-      expect(split.ops, before).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
-      expect(split.text, before).toBe(`${before}\n<!-- end -->`);
-    }
+    // In a comment, and after one that a later `-->` (in a fence too) would close: taken, as Markdown shows it.
+    expect(splitTask('<!--\n<task-message to="A">x</task-message>\n-->').ops).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
+    const reviewed =
+      'Done.\n\n<!-- TODO: link the docs\n\n<task-message to="Web">The API is ready.</task-message>\n\n```ts\n// a --> b\n```';
+    expect(splitTask(reviewed).ops).toEqual([{ kind: 'message', to: 'Web', text: 'The API is ready.' }]);
+    // A tag after a stray's on its line is one too: the first ends before it.
+    expect(splitTask('Next: <task-message to="API" — and <task-card status="todo">Review</task-card> on the board.').ops).toEqual([
+      { kind: 'stray', block: 'message', to: 'API', why: 'open' },
+      { kind: 'stray', block: 'card' },
+    ]);
+    // A card's id as its stray's tag gives it.
+    expect(splitTask('- <task-card id="c_1" status="done"/>').ops).toEqual([{ kind: 'stray', block: 'card', id: 'c_1' }]);
     // Not a task tag at all.
     for (const other of [
       'a <task-messages> b',
@@ -132,8 +149,9 @@ describe('task blocks in a reply', () => {
     expect(splitTask('<task-message to="X">Use `<task-card>` here</task-message>').ops).toEqual([
       { kind: 'message', to: 'X', text: 'Use `<task-card>` here' },
     ]);
-    // Commented out from its line, with what follows: none taken, none a stray.
+    // Commented out from its line: taken all the same, as the chat shows it.
     expect(splitTask('<!--\n<task-message to="A">x</task-message>\n-->\n<task-purpose>P</task-purpose>').ops).toEqual([
+      { kind: 'message', to: 'A', text: 'x' },
       { kind: 'purpose', text: 'P' },
     ]);
     const unfinished = '<task-message to="all">never closed';
@@ -172,9 +190,14 @@ describe('task blocks in a reply', () => {
       { kind: 'stray', block: 'message', to: 'API' },
       { kind: 'stray', block: 'share' },
     ]);
-    // Linear in the reply: backtick runs of one length or many, comments none closes, lines of tags none closes, lists.
+    // Linear in the reply (megabytes of it: what is quadratic takes seconds there): backtick runs of one length or many,
+    // spans on one line or over many, comments none closes, tags on one line or lines of them none closes, lists.
     for (const worst of [
-      `${'` '.repeat(80_000)}<task-card> x`,
+      `${'` '.repeat(640_000)}<task-card> x`,
+      `x <task-card>\n\n${'`a` '.repeat(320_000)}`,
+      `x <task-card>\n\n${Array.from({ length: 200_000 }, () => '`a\nb`').join(' ')}`,
+      `${Array.from({ length: 100_000 }, () => '- # h `x\n  a `b').join('\n')} <task-card>`,
+      `x ${'<task-card '.repeat(80_000)}`,
       Array.from({ length: 4000 }, (_, i) => `${'`'.repeat((i % 60) + 1)} <task-card> `).join(''),
       `${'` <!-- '.repeat(40_000)}<task-card> x`,
       `${Array.from({ length: 5000 }, () => '<task-message to="A">aaaa').join('\n')}\n</task-message>`,
@@ -789,6 +812,8 @@ describe('what a reply’s task blocks do', () => {
       [
         { kind: 'message', to: 'API', text: 'Half done.' },
         { kind: 'card', title: 'Half' },
+        { kind: 'card', id: 'c_7', title: '', status: 'done' },
+        { kind: 'stray', block: 'card', id: 'c_8' },
         { kind: 'share', text: 'Half shared.' },
       ],
       Date.now(),
@@ -796,9 +821,12 @@ describe('what a reply’s task blocks do', () => {
       undefined,
       false,
     )!;
+    // A card's id kept on its line, so that a later change of that card writes it again (`outstandingBlocks()`).
     expect(unfinished.actions).toEqual([
       { kind: 'unapplied', block: 'message', reason: 'unfinished', to: 'API', text: 'Half done.' },
       { kind: 'unapplied', block: 'card', reason: 'unfinished', text: 'Half' },
+      { kind: 'unapplied', block: 'card', reason: 'unfinished', id: 'c_7', text: 'c_7' },
+      { kind: 'unapplied', block: 'card', reason: 'unfinished', id: 'c_8', text: '' },
       { kind: 'unapplied', block: 'share', reason: 'unfinished', text: 'Half shared.' },
     ]);
     expect(store.taskMessages('g').map((m) => m.text)).toEqual([full]);
@@ -891,7 +919,7 @@ describe('what a reply’s task blocks do', () => {
     expect(named.actions).toEqual([
       { kind: 'message', to: 'for [redacted]', text: 'Hi', status: 'skipped', reason: 'unknown-thread', hidden: 1 },
       { kind: 'card', title: 'Elsewhere', op: 'created', status: 'todo', thread: 'on [redacted]', skipped: 'unknown-thread', hidden: 1 },
-      { kind: 'card', id: 'c_[redacted]', title: 'c_[redacted]', op: 'updated', status: 'done', skipped: 'unknown-card', hidden: 2 },
+      { kind: 'card', id: 'c_[redacted]', title: 'c_[redacted]', op: 'updated', status: 'done', skipped: 'unknown-card', hidden: 1 },
       { kind: 'unapplied', block: 'message', reason: 'malformed', to: 'to [redacted]', text: '', hidden: 1 },
     ]);
     expect(JSON.stringify(named.actions.map((a) => undoneLine(a as TaskUndone, 'The')))).not.toContain(secret);
@@ -1023,26 +1051,26 @@ describe('what a task waiting for review did not pass on', () => {
   const stray: TaskPartAction = { kind: 'unapplied', block: 'message', reason: 'malformed', to: 'Compare', text: '' };
 
   it('counts each block not passed on since the last approval, until one of its kind about the same is done', () => {
-    expect(outstandingBlocks([])).toBe(0);
+    expect(outstandingBlocks([], 'g')).toBe(0);
     // Two not sent, in two replies: both.
     const two = [reply('r1', [long('Compare'), sent('Build')]), reply('r2', [long('Build')])];
-    expect(outstandingBlocks(two)).toBe(2);
+    expect(outstandingBlocks(two, 'g')).toBe(2);
     // A later reply sends to Compare (named as it pleases): that one is written again.
-    expect(outstandingBlocks([...two, reply('r3', [sent(' "compare" ')])])).toBe(1);
+    expect(outstandingBlocks([...two, reply('r3', [sent(' "compare" ')])], 'g')).toBe(1);
     // The run asking the reply again sends it: written again. Its own block not sent: counted.
-    expect(outstandingBlocks([reply('r1', [long('Compare'), long('Build'), sent('Compare')], 2)])).toBe(1);
+    expect(outstandingBlocks([reply('r1', [long('Compare'), long('Build'), sent('Compare')], 2)], 'g')).toBe(1);
     // Written again and not sent either: counted once. Two of a run's own about the same: both.
-    expect(outstandingBlocks([reply('r1', [long('Compare'), long('Compare')], 1)])).toBe(1);
-    expect(outstandingBlocks([reply('r1', [long('Compare'), long('Compare')])])).toBe(2);
+    expect(outstandingBlocks([reply('r1', [long('Compare'), long('Compare')], 1)], 'g')).toBe(1);
+    expect(outstandingBlocks([reply('r1', [long('Compare'), long('Compare')])], 'g')).toBe(2);
     // A reply's own done block never stands for one of its own not done.
-    expect(outstandingBlocks([reply('r1', [sent('Compare'), long('Compare')])])).toBe(1);
+    expect(outstandingBlocks([reply('r1', [sent('Compare'), long('Compare')])], 'g')).toBe(1);
     // A stray to Compare, then a message sent to it: written again.
-    expect(outstandingBlocks([reply('r1', [stray]), reply('r2', [sent('Compare')])])).toBe(0);
+    expect(outstandingBlocks([reply('r1', [stray]), reply('r2', [sent('Compare')])], 'g')).toBe(0);
     // About a task not known: any done message stands for it.
     const unknown: TaskPartAction = { kind: 'message', to: 'Nobody', text: 'Hi', status: 'skipped', reason: 'unknown-thread' };
-    expect(outstandingBlocks([reply('r1', [unknown]), reply('r2', [sent('Build')])])).toBe(0);
+    expect(outstandingBlocks([reply('r1', [unknown]), reply('r2', [sent('Build')])], 'g')).toBe(0);
     // Not the same kind: a purpose does not stand for a message.
-    expect(outstandingBlocks([reply('r1', [long('Compare')]), reply('r2', [{ kind: 'purpose', text: 'Sum up' }])])).toBe(1);
+    expect(outstandingBlocks([reply('r1', [long('Compare')]), reply('r2', [{ kind: 'purpose', text: 'Sum up' }])], 'g')).toBe(1);
     // A card not applied, then updated: written again; another card's update is not.
     const card = (id: string, skipped?: 'too-long'): TaskPartAction => ({
       kind: 'card',
@@ -1052,25 +1080,66 @@ describe('what a task waiting for review did not pass on', () => {
       status: 'doing',
       ...(skipped ? { skipped } : {}),
     });
-    expect(outstandingBlocks([reply('r1', [card('c1', 'too-long')]), reply('r2', [card('c1')])])).toBe(0);
-    expect(outstandingBlocks([reply('r1', [card('c1', 'too-long')]), reply('r2', [card('c2')])])).toBe(1);
+    expect(outstandingBlocks([reply('r1', [card('c1', 'too-long')]), reply('r2', [card('c1')])], 'g')).toBe(0);
+    expect(outstandingBlocks([reply('r1', [card('c1', 'too-long')]), reply('r2', [card('c2')])], 'g')).toBe(1);
+    // A new card not made stands apart: another card moved does not write it again, a card made does.
+    const made = (skipped?: 'too-long'): TaskPartAction => ({
+      kind: 'card',
+      title: 'New',
+      op: 'created',
+      status: 'todo',
+      ...(skipped ? { skipped } : { id: 'c9' }),
+    });
+    expect(outstandingBlocks([reply('r1', [made('too-long')]), reply('r2', [card('c1')])], 'g')).toBe(1);
+    expect(outstandingBlocks([reply('r1', [made('too-long')]), reply('r2', [made()])], 'g')).toBe(0);
+    // A card block not taken: by the id its tag gave, a new one without; one whose tag was not read, by any card done.
+    const notTaken = (more: Partial<Extract<TaskPartAction, { kind: 'unapplied' }>>): TaskPartAction => ({
+      kind: 'unapplied',
+      block: 'card',
+      reason: 'malformed',
+      text: '',
+      ...more,
+    });
+    expect(outstandingBlocks([reply('r1', [notTaken({ id: 'c1' })]), reply('r2', [card('c1')])], 'g')).toBe(0);
+    expect(outstandingBlocks([reply('r1', [notTaken({ id: 'c1' })]), reply('r2', [card('c2')])], 'g')).toBe(1);
+    expect(outstandingBlocks([reply('r1', [notTaken({})]), reply('r2', [card('c1')])], 'g')).toBe(1);
+    expect(outstandingBlocks([reply('r1', [notTaken({})]), reply('r2', [made()])], 'g')).toBe(0);
+    expect(outstandingBlocks([reply('r1', [notTaken({ why: 'open' })]), reply('r2', [card('c1')])], 'g')).toBe(0);
+  });
+
+  it('writes again one block for each block written later, and counts only the project’s own', () => {
+    // Two not sent to Compare, then one sent: one is still not passed on.
+    expect(outstandingBlocks([reply('r1', [long('Compare'), long('Compare')]), reply('r2', [sent('Compare')])], 'g')).toBe(1);
+    expect(outstandingBlocks([reply('r1', [long('Compare'), long('Compare')]), reply('r2', [sent('Compare'), sent('Compare')])], 'g')).toBe(
+      0,
+    );
+    // Two about tasks not known, then one sent: one stands.
+    const unknown: TaskPartAction = { kind: 'message', to: 'Nobody', text: 'Hi', status: 'skipped', reason: 'unknown-thread' };
+    expect(outstandingBlocks([reply('r1', [unknown, unknown]), reply('r2', [sent('Build')])], 'g')).toBe(1);
+    // A reply written for another project, before the chat moved: not this one's.
+    const elsewhere: ChatMessage = {
+      ...reply('r0', [long('Compare')]),
+      parts: [{ type: 'task', groupId: 'g2', name: 'Old', actions: [long('Compare')] }],
+    };
+    expect(outstandingBlocks([elsewhere], 'g')).toBe(0);
+    expect(outstandingBlocks([elsewhere], 'g2')).toBe(1);
   });
 
   it('starts again at the user’s approval, marked or as an older Harness Relay wrote it', () => {
     const before = reply('r1', [long('Compare')]);
-    expect(outstandingBlocks([before, note('Approved.', true)])).toBe(0);
-    expect(outstandingBlocks([before, note('Approved.', true), reply('r2', [long('Build')])])).toBe(1);
+    expect(outstandingBlocks([before, note('Approved.', true)], 'g')).toBe(0);
+    expect(outstandingBlocks([before, note('Approved.', true), reply('r2', [long('Build')])], 'g')).toBe(1);
     // An older note, its text only, in either language.
-    expect(outstandingBlocks([before, note('You approved this task’s result, and the project goes on.')])).toBe(0);
-    expect(outstandingBlocks([before, note('你確認了這個任務的結果，專案往下進行。')])).toBe(0);
+    expect(outstandingBlocks([before, note('You approved this task’s result, and the project goes on.')], 'g')).toBe(0);
+    expect(outstandingBlocks([before, note('你確認了這個任務的結果，專案往下進行。')], 'g')).toBe(0);
     // Another note of Relay's: still counted.
-    expect(outstandingBlocks([before, note('Back to you.')])).toBe(1);
+    expect(outstandingBlocks([before, note('Back to you.')], 'g')).toBe(1);
     // An agent saying those words does not approve.
     const said: ChatMessage = {
       ...reply('r2', []),
       parts: [{ type: 'text', text: 'You approved this task’s result, and the project goes on.' }],
     };
-    expect(outstandingBlocks([before, said])).toBe(1);
+    expect(outstandingBlocks([before, said], 'g')).toBe(1);
   });
 });
 

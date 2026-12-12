@@ -1223,7 +1223,9 @@ export const zhTW = {
       cardOn: (thread: string) => `由「${thread}」負責`,
       notesKept: '說明沒有改：你寫的說明只有你能改',
       cardSkipped: {
-        'unknown-card': (c: SkippedCard) => `沒有改：看板上沒有 id 為「${c.id ?? c.title}」的卡片`,
+        // A line saved before it kept the id has only the title it was given.
+        'unknown-card': (c: SkippedCard) =>
+          c.id ? `沒有改：看板上沒有 id 為「${c.id}」的卡片` : `沒有改：看板上沒有「${c.title}」這張卡片`,
         'unknown-thread': (c: SkippedCard) => `沒有改「${c.title}」：專案裡沒有它指定的任務`,
         empty: () => '沒有新增：卡片沒有標題',
         full: (c: SkippedCard) => `沒有新增「${c.title}」：看板已滿`,

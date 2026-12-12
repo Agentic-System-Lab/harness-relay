@@ -689,13 +689,11 @@ law undone_block_asked_again:
 # A hand-off card an automation's run wrote is never open to be acted on, whichever of the reply's runs wrote its block,
 # and none is on native Windows.
 law automation_card_never_open:
-  for g: Bool
-  {Orch.handoff_card_block(False{}, True{}, g) == Orch.CardBlockedAutomation{} : Orch.CardBlock}
+  {Orch.handoff_card_block(False{}, True{}) == Orch.CardBlockedAutomation{} : Orch.CardBlock}
 
 law windows_card_never_open:
   for a: Bool
-  for g: Bool
-  {Orch.handoff_card_block(True{}, a, g) == Orch.CardBlockedWindows{} : Orch.CardBlock}
+  {Orch.handoff_card_block(True{}, a) == Orch.CardBlockedWindows{} : Orch.CardBlock}
 
 # The chats a reply's project messages name are never woken before the run that asks for some of its blocks again, and
 # are woken after it whatever became of that run; a reply that finished always wakes them, and one asked nothing wakes

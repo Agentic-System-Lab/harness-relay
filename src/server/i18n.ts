@@ -1066,7 +1066,8 @@ const zhTW = {
     `@${agent} 的這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上。@${agent} 下一回合會知道；要現在重寫，直接在這裡說。`,
   // A project's task review (`TaskReview` `manual`, `Orchestrator.taskRunEnded()`)
   taskReview: {
-    // `untold`: the project blocks its replies did not send or apply (`untoldBlocks()`), which approving goes on without.
+    // `untold`: the project blocks its replies did not send or apply since its last approval (`outstandingBlocks()`), which
+    // approving goes on without.
     note: (held: number, waiting: number, untold = 0) => {
       const next = [held ? `它給其他任務的 ${held} 則訊息才會送出` : '', waiting ? `依賴它的 ${waiting} 個任務才會開始` : '']
         .filter(Boolean)

@@ -8574,7 +8574,7 @@ export class Orchestrator {
         .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length;
       // What its replies did not pass on since its last approval, which approving goes on without: said too, wherever the
       // user approves it (its note's `undone`, the board's and For me to handle's rows).
-      const undone = outstandingBlocks(conv.messages);
+      const undone = outstandingBlocks(conv.messages, group.id);
       this.handBack(conv, 'task-review', t().taskReview.note(held, waiting, undone), undone ? { undone } : {});
       // While Relay stops, a note only (the review is asked for all the same); nothing starts (`releaseOpenings()`
       // refuses then, and the next start sends what waited).

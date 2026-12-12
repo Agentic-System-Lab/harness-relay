@@ -181,20 +181,21 @@ def asks_again(stopped: Bool, has_session: Bool, unattended: Bool, card_gaps: Bo
 
 # What keeps a hand-off card (a fixed command proposed, a command for the user to run) from being acted on from its card
 # (`handoffCardBlock()` in src/server/handoffGaps.ts, `Orchestrator.takeHandoffs()`): native Windows, where Harness
-# Relay's own sandbox does not run; an automation's run, which nobody watched. The same whichever run of the reply wrote
-# its block (`again`: the run asking the reply again for what it left out), so that no run of an automation's opens one.
+# Relay's own sandbox does not run; an automation's run, which nobody watched. Each run of the reply (its own, and the one
+# asking it again for what it left out) takes its cards with the reply's run's `from_automation`, so that no run of an
+# automation's opens one (checked in test/bend-verify.test.ts against the orchestrator's calls).
 type CardBlock is Data:
   CardOpen{}
   CardBlockedWindows{}
   CardBlockedAutomation{}
 
-def handoff_card_block(native_windows: Bool, from_automation: Bool, again: Bool) -> CardBlock:
-  match native_windows from_automation again:
-    case True{} _ _:
+def handoff_card_block(native_windows: Bool, from_automation: Bool) -> CardBlock:
+  match native_windows from_automation:
+    case True{} _:
       CardBlockedWindows{}
-    case False{} True{} _:
+    case False{} True{}:
       CardBlockedAutomation{}
-    case False{} False{} _:
+    case False{} False{}:
       CardOpen{}
 
 # Mirrors `wakesBefore()` in src/server/handoffGaps.ts: the chats a finished reply's project messages name are woken before

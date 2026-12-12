@@ -126,5 +126,18 @@ describe('web language', () => {
     expect(en.taskGroup.reviewUndone(1)).toBe('Something it wrote for the project was not sent or applied: approving goes on without it');
     expect(en.taskGroup.reviewUndone(3)).toBe('3 things it wrote for the project were not sent or applied: approving goes on without them');
     expect(zhTW.taskGroup.reviewUndone(3)).toBe('有 3 項專案內容沒有送出或套用，確認後會在沒有它們的情況下往下進行');
+    // A card the board lacks, by the id it named; one saved before the id was kept, by its title.
+    expect(en.taskGroup.part.cardSkipped['unknown-card']({ id: 'c_9', title: 'c_9', chars: 0, max: 200 })).toBe(
+      'Not changed: the board has no card with the id "c_9"',
+    );
+    expect(en.taskGroup.part.cardSkipped['unknown-card']({ title: 'Old card', chars: 0, max: 200 })).toBe(
+      'Not changed: the board has no card "Old card"',
+    );
+    expect(zhTW.taskGroup.part.cardSkipped['unknown-card']({ id: 'c_9', title: 'c_9', chars: 0, max: 200 })).toBe(
+      '沒有改：看板上沒有 id 為「c_9」的卡片',
+    );
+    expect(zhTW.taskGroup.part.cardSkipped['unknown-card']({ title: 'Old card', chars: 0, max: 200 })).toBe(
+      '沒有改：看板上沒有「Old card」這張卡片',
+    );
   });
 });

@@ -4744,6 +4744,8 @@ export type TaskPartAction =
       /** A message's address as written; for the user, `toUser`. */
       to?: string;
       toUser?: true;
+      /** A card's id as written (none: a new card, or not read), secrets blanked. */
+      id?: string;
       /** What it said, secrets blanked (a message's text, a card's title, a purpose, a share's summary); empty for a block not taken. */
       text: string;
       /** How many secrets were blanked in it. */

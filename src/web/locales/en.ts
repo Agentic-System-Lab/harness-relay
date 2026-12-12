@@ -1152,7 +1152,8 @@ export const en: Messages = {
       cardOn: (thread) => `handled by "${thread}"`,
       notesKept: 'Notes not changed: only you change notes you wrote',
       cardSkipped: {
-        'unknown-card': (c) => `Not changed: the board has no card with the id "${c.id ?? c.title}"`,
+        'unknown-card': (c) =>
+          c.id ? `Not changed: the board has no card with the id "${c.id}"` : `Not changed: the board has no card "${c.title}"`,
         'unknown-thread': (c) => `"${c.title}" not changed: the project has no task by the name given`,
         empty: () => 'Not added: the card had no title',
         full: (c) => `"${c.title}" not added: the board is full`,

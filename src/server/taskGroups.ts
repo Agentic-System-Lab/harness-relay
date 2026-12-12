@@ -159,8 +159,9 @@ export function withdrawnOnPass<T extends TaskPartAction>(first: readonly T[], p
 }
 
 /**
- * What a block's line is about, as a later block writes it again: a message by whom it goes to (`?`: a task not known by
- * that name, or none read), a card by its id (`?`: a new one, or one the board lacks), a purpose, a share.
+ * What a block's line is about, as a later block writes it again: a message by whom it goes to, a card by its id (`new`:
+ * one with none), a purpose, a share; `?` where that is not known (a task or a card the project lacks, an address or an id
+ * not read).
  */
 function blockKey(a: TaskPartAction): string {
   switch (a.kind) {
@@ -168,23 +169,26 @@ function blockKey(a: TaskPartAction): string {
       if (a.reason === 'unknown-thread' || a.reason === 'self') return 'message:?';
       return a.toUser ? 'message:user' : a.to !== undefined ? `message:${threadKey(a.to)}` : 'message:all';
     case 'unapplied':
-      if (a.block !== 'message') return a.block === 'card' ? 'card:?' : a.block;
+      if (a.block === 'card') return a.id ? `card:${a.id}` : a.why === 'open' || a.why === 'no-id' ? 'card:?' : 'card:new';
+      if (a.block !== 'message') return a.block;
       return a.toUser ? 'message:user' : a.to !== undefined ? `message:${threadKey(a.to)}` : a.why === 'open' ? 'message:?' : 'message:all';
     case 'card':
-      return a.id && a.skipped !== 'unknown-card' && a.op === 'updated' ? `card:${a.id}` : 'card:?';
+      if (a.skipped === 'unknown-card') return 'card:?';
+      return a.op === 'updated' && a.id ? `card:${a.id}` : 'card:new';
     default:
       return a.kind;
   }
 }
 
 /**
- * The project blocks a task's replies did not send or apply (`isUndone()`) since the user last approved its work (its
- * review note `approved`, or its text, `isApprovedTaskNote()`), and that none of its later blocks wrote again: what approving its work goes on without, which
- * its review note says, wherever the user approves it. A block is written again by one in a later run of the same kind
- * and about the same (`blockKey()`; one about a task or card not known, by any done of its kind): the run asking the reply
- * again (from its card's `againFrom`), or a later reply. Written again and still not done, it counts once.
+ * The project blocks a task's replies for its project (`groupId`) did not send or apply (`isUndone()`) since the user last
+ * approved its work (its review note `approved`, or its text, `isApprovedTaskNote()`), and that none of its later blocks
+ * wrote again: what approving its work goes on without, which its review note says, wherever the user approves it. Each
+ * block of a later run (the run asking the reply again, from its card's `againFrom`, or a later reply) writes again at most
+ * one before it, of the same kind and about the same (`blockKey()`), or, done, one of its kind about what was not known
+ * (`?`). Written again and still not done, it counts once. Where it cannot tell, it counts one more rather than one less.
  */
-export function outstandingBlocks(messages: readonly ChatMessage[]): number {
+export function outstandingBlocks(messages: readonly ChatMessage[], groupId: string): number {
   const from = messages.findLastIndex(
     (m) => m.author.kind === 'system' && m.parts.some((p) => p.type === 'text' && (p.approved || isApprovedTaskNote(p.text))),
   );
@@ -192,16 +196,15 @@ export function outstandingBlocks(messages: readonly ChatMessage[]): number {
   for (const m of messages.slice(from + 1)) {
     if (m.author.kind !== 'agent') continue;
     const part = m.parts.find((p) => p.type === 'task');
-    if (part?.type !== 'task') continue;
+    if (part?.type !== 'task' || part.groupId !== groupId) continue;
     const at = Math.min(part.againFrom ?? part.actions.length, part.actions.length);
     for (const run of [part.actions.slice(0, at), part.actions.slice(at)]) {
-      // What a run writes again stands for what the runs before wrote about the same, done or not (one not done then
-      // counted in their place); one done also for one of its kind about a task or card not known. A run's own blocks
-      // never stand for one another.
+      // A run's own blocks never stand for one another: what it wrote again goes before what it left counts.
       for (const a of run) {
         const key = blockKey(a);
-        const unknown = isUndone(a) ? key : `${key.split(':')[0]}:?`;
-        for (let i = left.length - 1; i >= 0; i--) if (left[i] === key || left[i] === unknown) left.splice(i, 1);
+        let i = left.lastIndexOf(key);
+        if (i < 0 && !isUndone(a)) i = left.lastIndexOf(`${key.split(':')[0]}:?`);
+        if (i >= 0) left.splice(i, 1);
       }
       for (const a of run) if (isUndone(a)) left.push(blockKey(a));
     }
@@ -233,13 +236,22 @@ function addressOf(to: string | undefined): { to?: string; toUser?: true } {
 /** A block not applied (`blockApplied()`): its line on the reply's card, with what it said, secrets blanked. */
 function unapplied(op: TaskOp, reason: TaskBlockMiss, blank: (text: string) => { text: string; hidden: number }): TaskPartAction {
   if (op.kind === 'stray')
-    return { kind: 'unapplied', block: op.block, reason, ...(op.why ? { why: op.why } : {}), ...addressOf(op.to), text: '' };
+    return {
+      kind: 'unapplied',
+      block: op.block,
+      reason,
+      ...(op.why ? { why: op.why } : {}),
+      ...addressOf(op.to),
+      ...(op.id ? { id: op.id } : {}),
+      text: '',
+    };
   const blanked = blank(op.kind === 'card' ? op.title || op.id || '' : op.text);
   return {
     kind: 'unapplied',
     block: op.kind,
     reason,
     ...(op.kind === 'message' ? addressOf(op.to) : {}),
+    ...(op.kind === 'card' && op.id ? { id: op.id } : {}),
     text: blanked.text,
     ...(blanked.hidden ? { hidden: blanked.hidden } : {}),
   };
@@ -248,19 +260,22 @@ function unapplied(op: TaskOp, reason: TaskBlockMiss, blank: (text: string) => {
 /**
  * A block's line with every value it holds blanked, the task and the card its writer named too (`to`, `thread`, `id`,
  * kept as written when no such one is found, and a card's title when it has only its id): the line reaches the other
- * tasks too (`undoneLine()`), and their prompts. A value blanked already has nothing more to blank, so none counts twice.
+ * tasks too (`undoneLine()`), and their prompts. A value blanked already has nothing more to blank, and one the line holds
+ * twice (a card's id as its title) counts once.
  */
 function blankNamed(a: TaskPartAction, blank: (text: string) => { text: string; hidden: number }): TaskPartAction {
   const named = { ...a } as TaskPartAction &
     Partial<Record<'to' | 'thread' | 'id' | 'title' | 'notes' | 'text', string>> & { hidden?: number };
   let hidden = 0;
+  const counted = new Set<string>();
   for (const key of ['to', 'thread', 'id', 'title', 'notes', 'text'] as const) {
     const value = named[key];
     if (typeof value !== 'string') continue;
     const blanked = blank(value);
     if (!blanked.hidden) continue;
     named[key] = blanked.text;
-    hidden += blanked.hidden;
+    if (!counted.has(value)) hidden += blanked.hidden;
+    counted.add(value);
   }
   return hidden ? ({ ...named, hidden: (named.hidden ?? 0) + hidden } as TaskPartAction) : a;
 }

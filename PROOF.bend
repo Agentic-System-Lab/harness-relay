@@ -826,22 +826,14 @@ def Laws.unattended_run_never_asks_for_cards_alone(st, s, c):
 def Laws.undone_block_asked_again(u, c):
   {==}
 
-def Laws.automation_card_never_open(g):
-  match g:
+def Laws.automation_card_never_open():
+  {==}
+
+def Laws.windows_card_never_open(a):
+  match a:
     case True{}:
       {==}
     case False{}:
-      {==}
-
-def Laws.windows_card_never_open(a, g):
-  match a g:
-    case True{} True{}:
-      {==}
-    case True{} False{}:
-      {==}
-    case False{} True{}:
-      {==}
-    case False{} False{}:
       {==}
 
 def Laws.asked_blocks_never_woken_before():

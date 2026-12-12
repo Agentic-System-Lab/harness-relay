@@ -1020,15 +1020,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
-    // A hand-off card's block (`handoffCardBlock()`): the same for each of the reply's runs.
+    // A hand-off card's block (`handoffCardBlock()`).
     for (const windows of bools) {
       for (const automation of bools) {
-        for (const again of bools) {
-          const model = orch.handoff_card_block!(windows, automation, again) as { $: string };
-          expect(handoffCardBlock(windows, automation) ?? 'open', JSON.stringify({ windows, automation, again })).toBe(
-            { CardOpen: 'open', CardBlockedWindows: 'windows', CardBlockedAutomation: 'automation' }[model.$],
-          );
-        }
+        const model = orch.handoff_card_block!(windows, automation) as { $: string };
+        expect(handoffCardBlock(windows, automation) ?? 'open', JSON.stringify({ windows, automation })).toBe(
+          { CardOpen: 'open', CardBlockedWindows: 'windows', CardBlockedAutomation: 'automation' }[model.$],
+        );
       }
     }
     // What a [PASS] to being asked again withdraws (`withdrawnOnPass()`): for each kind of line not done, a stray or not.
@@ -1083,6 +1081,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
     expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished)');
     expect(source).toContain('attempt(false, replyRepairPrompt(');
+    // Each run of a reply takes its hand-off cards with the reply's run's automation, and blocks them through it alone.
+    expect(source).toContain('const handoffRun = { automation: Boolean(run.unattended) };');
+    expect(source.match(/\bthis\.takeHandoffs\(/g)).toHaveLength(2);
+    expect(source).toContain('const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);');
+    expect(source).toContain('this.takeHandoffs(conv, msg, agent, { ...handoffRun, again: true })');
+    expect(source.match(/= handoffCardBlock\(/g)).toHaveLength(2);
+    expect(
+      source.match(/\bhandoffCardBlock\(this\.(?:fixedCommandDeps|interactiveDeps)\.platform === 'win32', o\.automation\)/g),
+    ).toHaveLength(2);
     // A [PASS] to being asked again withdraws lines through it alone.
     expect(source.match(/\bwithdrawLines\(/g)).toHaveLength(2);
     expect(source).toContain('const mentions = withdrawnOnPass(first, passedAlone);');
