@@ -31,6 +31,7 @@ import {
 import type { AgentEvent, ApprovalRequest, RunOptions, RunResult } from '../../src/server/agents/types';
 import type { ToolGateway } from '../../src/server/gateway';
 import { turnHooks } from '../../src/server/hooks';
+import { CONTEXT_CAPTURE_PROVIDERS, withContextHooks } from '../../src/server/contextWorkspace';
 import { loadShapes } from './layers';
 import type { LayerOptions } from './layers';
 import { MODEL, MUSE_MODEL, marker, startModel, type ScriptedModel, type Scenarios } from './model';
@@ -274,6 +275,70 @@ const hookAfter: Scenario = {
       calledShell(r),
       { ok: ran, what: ran ? 'the command ran, and its output reached the model' : "the command's output never reached the model" },
       { ok: told, what: told ? "the after hook's output reached the model" : "the after hook's output never reached the model" },
+    ];
+  },
+};
+
+/**
+ * Context workspace's hooks for a turn that has its tools (`withContextHooks()`), with no team hooks:
+ * what replaces a long output is a mark of the check's own (the store is not what is checked).
+ */
+function contextHookOptions(c: Ctx): Partial<RunOptions> {
+  const hooks = withContextHooks(undefined, {
+    enabled: true,
+    provider: c.provider,
+    gatewayGranted: true,
+    capture: async (call) => `CONTEXT-CAPTURED-${c.nonce} (${call.output?.length ?? 0} characters)`,
+  });
+  return hooks ? { hooks } : {};
+}
+
+/**
+ * A command whose output is long (about 13 KB: above `captureOutputChars`, below what the CLIs cut by
+ * themselves, Claude Code's 30,000 characters), with a line in its middle that reaches the model only
+ * when the output is not replaced.
+ */
+const LONG_OUTPUT = (c: Ctx) => `seq 1 700 | sed 's/^/cli-check-line-/'; echo cli-check-end-${c.nonce}`;
+
+const hookContextCapture = (permission: Permission): Scenario => ({
+  name: permission === 'full' ? 'hook-context-capture-full' : 'hook-context-capture',
+  permission,
+  command: LONG_OUTPUT,
+  answer: 'allow',
+  only: CONTEXT_CAPTURE_PROVIDERS,
+  noShape: true,
+  extra: (c) => contextHookOptions(c),
+  checks: (r, c) => {
+    const captured = reached(r, `CONTEXT-CAPTURED-${c.nonce}`);
+    const middle = reached(r, 'cli-check-line-350\\n') || reached(r, 'cli-check-line-350\n');
+    return [
+      calledShell(r),
+      { ok: captured, what: captured ? 'the replacement reached the model' : 'the replacement never reached the model' },
+      {
+        ok: !middle || (captured ? 'warn' : false),
+        what: middle
+          ? captured
+            ? 'the whole output reached the model too: the replacement was added, not put in its place'
+            : 'the whole output reached the model'
+          : 'the long output was kept from the model',
+      },
+    ];
+  },
+});
+
+const hookContextSteer: Scenario = {
+  name: 'hook-context-steer',
+  permission: 'edit',
+  command: (c) => `curl -s http://127.0.0.1:9/cli-check-steer-${c.nonce}`,
+  answer: 'allow',
+  only: CONTEXT_CAPTURE_PROVIDERS,
+  noShape: true,
+  extra: (c) => contextHookOptions(c),
+  checks: (r, c) => {
+    const told = reached(r, 'context_fetch') && reached(r, `cli-check-steer-${c.nonce}`);
+    return [
+      calledShell(r),
+      { ok: told, what: told ? 'the refusal naming context_fetch reached the model' : 'the refusal never reached the model' },
     ];
   },
 };
@@ -728,6 +793,9 @@ export const SCENARIOS: Scenario[] = [
   hookBefore('edit'),
   hookBefore('full'),
   hookAfter,
+  hookContextCapture('edit'),
+  hookContextCapture('full'),
+  hookContextSteer,
   projectRefused,
   projectAllowed,
   projectRenamed,

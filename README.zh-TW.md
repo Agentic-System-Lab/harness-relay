@@ -79,7 +79,7 @@
 - **agent 自己的功能**：每個帳號開關各 CLI 自己的 subagent 與 Claude Code 的 workflow；subagent 的步驟收在啟動它的那一步底下；訊息直接送進正在發言的成員進行中的回合；你自己模型的上下文長度；成員自己的上限。（[Subagent 與 workflow](docs/user-guide.zh-TW.md#subagent-與-workflow)）
 - **背景工作**：成員把要跑很久的指令（訓練、很長的測試）交給 Harness Relay，在成員的回合結束後繼續執行，低於完全存取時在 Harness Relay 自己的沙箱裡，跑完叫醒成員；預設開啟，設定在工具庫。（[背景工作](docs/user-guide.zh-TW.md#背景工作)）
 - **互動式回覆**：十二個 CLI 的成員（含唯讀對話）都能回傳互動卡片（指標卡、原生圖表、可排序表格、方案比較、時間軸、即時試算器與決策卡）與無網路沙盒互動畫布，也能展開到對話旁的面板；預設開啟，設定在工具庫。（[互動式回覆](docs/user-guide.zh-TW.md#互動式回覆)）
-- **脈絡工作區**：各對話隔離的本機 SQLite FTS5 全文索引（Porter BM25 + trigram／中文檢索）、一律在 OS 沙箱內執行的唯讀指令篩選（`context_run`）、防 SSRF 網頁擷取索引（`context_fetch`）與非阻斷式 hook 提醒，避免大輸出塞爆脈絡視窗；預設開啟，設定在工具庫。（[脈絡工作區](docs/user-guide.zh-TW.md#脈絡工作區)）
+- **脈絡工作區**：成員把很長的輸出、檔案和網頁先存在對話裡，再搜尋需要的部分，不必整份讀進上下文；預設開啟，設定在工具庫。（[脈絡工作區](docs/user-guide.zh-TW.md#脈絡工作區)）
 - **實驗室**：還在試驗中的功能，每一項都要你開啟才會使用，也都寫了代價。Harness Relay 工具的用法，一次只能開一種：在 Harness Relay 自己的沙箱裡寫程式來用工具（CodeAct），或用你選的模型分段閱讀長文字（RLM）。還有決策模型：在首席成員之前加一個開源的 System 1 模型（Laya、Winnow 或 Von，一鍵安裝，或用你自己的端點），幾十毫秒內完成分流與預判，省下 token 與等待；沒把握時就交回首席成員決定。（[實驗室](docs/user-guide.zh-TW.md#實驗室)）
 - **設定一次，每個 CLI 都適用**：找不到的 CLI 在它的卡片上一鍵安裝（也能再移除），MCP 伺服器（用 OAuth 登入的也在這裡登入）、skill 與記憶的工具庫，每個 CLI 多個帳號、每個帳號的方案用量、各 CLI 自己載入的內容，以及在 [AgentsView](https://www.agentsview.io) 中檢視 agent 的 session。（[安裝 CLI](docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[工具庫](docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[多個帳號](docs/user-guide.zh-TW.md#多個帳號)、[方案用量](docs/user-guide.zh-TW.md#方案用量)、[AgentsView](docs/user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)）
 - **完全在本機，你的裝置都能用**：所有資料存在單一 SQLite 檔案，伺服器只監聽 `127.0.0.1`；透過 Tailscale 用手機連線；選用的桌面 app；English 與繁體中文。（[用手機連線](docs/remote-access.zh-TW.md#1-把伺服器分享到-tailnet)、[桌面 app](#桌面-app)）

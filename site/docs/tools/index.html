@@ -745,7 +745,7 @@
             <h2 id="library-title">Tool library</h2>
             <p>At its top, choose <b>Open member settings</b> to select a member and manage <a href="#own-setup">the tools it loads itself</a>.</p>
             <p>
-              <b>Settings → Advanced → Tool library</b> opens with eight collapsed rows. Use <b>MCP servers</b>, <b>Skills</b> or <b>Memory</b> to add something to the members’ own setup, <a href="#background-jobs"><b>Background jobs</b></a> to let members hand long commands to run in the background, <a href="#interactive-replies"><b>Interactive replies</b></a> to let members answer with interactive cards and visual canvases, and <a href="#context-workspace"><b>Context workspace</b></a> to keep large logs, files and web pages out of members’ context windows (all three on by default). Use <b>Hooks</b> and <b>Default team checks</b> for rules that new chats and automations start with. Changes reach a member at its next turn.
+              <b>Settings → Advanced → Tool library</b> opens with eight collapsed rows. Use <b>MCP servers</b>, <b>Skills</b> or <b>Memory</b> to add something to the members’ own setup, <a href="#background-jobs"><b>Background jobs</b></a> to let members hand long commands to run in the background, <a href="#interactive-replies"><b>Interactive replies</b></a> to let members answer with interactive cards and visual canvases, and <a href="#context-workspace"><b>Context workspace</b></a> to let members set long output, files and web pages aside and search them (all three on by default). Use <b>Hooks</b> and <b>Default team checks</b> for rules that new chats and automations start with. Changes reach a member at its next turn.
             </p>
             <p><a href="../../assets/media/docs/tools-library-desktop-en.webp">Tool library on desktop</a> · <a href="../../assets/media/docs/tools-library-phone-en.webp">Tool library on a phone</a></p>
           </section>
@@ -856,36 +856,44 @@
           <section id="context-workspace" aria-labelledby="context-workspace-title">
             <h2 id="context-workspace-title">Context workspace</h2>
             <p>
-              With <b>Let members use Context workspace tools</b> on in
+              With <b>Let members set long output aside and search it</b> on in
               <b>Settings → Advanced → Tool library → Context workspace</b> (on by default until you untick it and click the
-              row’s <b>Save</b>, or start with <code>RELAY_CONTEXT_WORKSPACE=off</code>), members get a per-conversation local
-              SQLite FTS5 index and sandboxed filtering tools through Harness Relay’s gateway so large test logs, files, JSON
-              payloads and web pages do not flood their context windows.
+              row’s <b>Save</b>, or start with <code>RELAY_CONTEXT_WORKSPACE=off</code>), members no longer read a long log, file or
+              web page whole into their context window: they set it aside in the chat and search it for the part they need. Grok,
+              Muse Code, Goose, Cline, OpenHands and Pi get these tools only with <b>Full access</b>, as they get Harness Relay’s
+              other tools.
             </p>
             <ul>
               <li>
-                <b>Local indexing &amp; ranked search</b>: <code>context_index</code> chunks local UTF-8 files (Markdown
-                heading-aware with fenced code blocks preserved, JSON by keys/slices, or line ranges) or raw text into SQLite
-                FTS5, returning only a compact summary and outline. <code>context_search</code> ranks matches with Porter BM25
-                and falls back automatically to trigram and substring matching for symbols and CJK queries; <code>context_list</code>
-                lists indexed sources or reads specific chunk ranges.
+                <b>Files and text</b>: a member sets aside a file of the chat’s folders, or text it has, then searches it by
+                words, Chinese too, or reads it in order. What Harness Relay keeps from the members stays out: <code>.git</code>,
+                the protected paths, a project’s secret files, other chats’ worktrees, and files over 2 MB or that are not text.
+                This works in every chat, read-only ones included.
               </li>
               <li>
-                <b>Always-sandboxed command filtering</b>: <code>context_run</code> runs read-only inspection commands inside
-                Harness Relay’s own OS sandbox regardless of chat permission (read-only working directories, zero workspace
-                writes, no network, failing closed when the sandbox is unavailable such as on native Windows). Small output
-                returns directly; large output is auto-indexed so only relevant excerpts enter context.
+                <b>Web pages</b>: a member reads a public page as its text, set aside to search. Below <b>Full access</b>, each
+                read asks you first about its site, as the chat’s browser asks about a new one (<b>Always allow</b> holds for that
+                site); <b>Approve for me</b> has the lead member review it; an automation’s run reads only sites you always allowed or the lead member approved. It never reaches this computer or your local
+                network, and sends no cookies or sign-in.
               </li>
               <li>
-                <b>SSRF-safe web fetching</b>: <code>context_fetch</code> fetches public HTTP(S) pages or JSON endpoints with
-                DNS/IP pinning on every hop (blocking loopback, private LAN and metadata addresses), extracts readable text,
-                and indexes it locally without dumping raw HTML into the conversation.
+                <b>Commands</b>: in a chat that may change files, a member runs a command that only reads, such as
+                <code>git log</code> or <code>grep</code>, in Harness Relay’s own sandbox, whatever the chat’s permission: it reads
+                the folders but changes nothing and has no network. A short output comes back as it is; a long one is set aside,
+                and the member gets its start and end. Builds, installs and tests stay in the member’s own turn. On Windows this
+                works where the server runs in WSL2, as the desktop app’s does by default; where the sandbox cannot start, the row
+                says so and the rest still works.
               </li>
               <li>
-                <b>Soft guidance &amp; strict isolation</b>: members are guided via their briefing—and on supported hook CLIs
-                via a non-blocking post-tool tip when a raw command returns very large output—without ever refusing tool calls.
-                All indexed data is strictly isolated per conversation, bounded per chat, and deleted when the conversation is
-                deleted.
+                <b>Long output with Claude Code and Pi</b>: when a command they run themselves prints more than 8,192 characters,
+                Harness Relay sets it aside and the member gets its start and end, with how to search the rest. A plain
+                <code>curl</code> or <code>wget</code> that would only print a whole page is refused, with a note to read the page
+                this way instead (for Pi, only when the team has hooks before commands).
+              </li>
+              <li>
+                <b>What it keeps and costs</b>: what is set aside stays on this computer, for that chat only, and is deleted with
+                the chat (at most 10 MB of text a chat, the oldest going first). The tools take a little of every turn’s context
+                window, used or not.
               </li>
             </ul>
           </section>

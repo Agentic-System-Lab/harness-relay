@@ -6,8 +6,10 @@ import { LibraryCategory } from './ToolsSettings';
 
 /**
  * Settings → Advanced → Tool library → Context workspace (`src/server/contextWorkspace.ts`), a row of
- * its own with its own link (#/settings/tools/context): whether members get the local SQLite FTS5
- * indexing/search, sandboxed command filtering, and SSRF-safe web fetch tools. On by default.
+ * its own with its own link (#/settings/tools/context): whether members get the tools that keep long
+ * output, files and web pages out of their context windows (`context_index`, `context_search`,
+ * `context_fetch`, `context_list`, and `context_run` in Harness Relay's own sandbox). On by default.
+ * Where that sandbox cannot start, a line says commands cannot run here; the rest still works.
  */
 export function ContextWorkspaceSection() {
   const t = useT();
@@ -67,9 +69,9 @@ export function ContextWorkspaceSection() {
           </ul>
         </div>
         <div>
-          <strong className="small">{c.safetyTitle}</strong>
+          <strong className="small">{c.tradeoffs}</strong>
           <ul className="small">
-            {c.safety.map((item) => (
+            {c.costs.map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>

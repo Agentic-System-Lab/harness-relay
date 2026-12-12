@@ -236,6 +236,10 @@ const computer = new ComputerService({
   protectedPaths: () => [...agentProtectedReads(), cuaHomeDir()],
 });
 orchestrator.useMeetings(meetings);
+orchestrator.useContextWorkspace(contextWorkspace);
+// What a stopped server left half indexed goes; whether `context_run` can run is asked now, so that no turn waits for it.
+void contextWorkspace.purgeIncomplete(Date.now()).catch((err) => console.warn('[context] could not remove half-indexed sources:', err));
+if (settings.contextWorkspaceOn()) void orchestrator.contextRunStatus().catch(() => undefined);
 gateway.register([
   outboxTool((id) => outbox.list(id)),
   meetingTranscriptTool(meetings),

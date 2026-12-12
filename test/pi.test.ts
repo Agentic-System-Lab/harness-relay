@@ -40,6 +40,7 @@ import {
   piGateLoaded,
   piGateRequest,
   piGated,
+  PI_CAPTURE_RESULT_MAX,
   piHookCall,
   piHookDecide,
   piHookResult,
@@ -72,6 +73,7 @@ import {
 } from '../src/server/agents/pi';
 import type { OpenRunContext } from '../src/server/agents/open';
 import type { TurnHooks } from '../src/server/hooks';
+import { withContextHooks } from '../src/server/contextWorkspace';
 import { AgentRunError, type AgentEvent, type ApprovalRequest, type McpServerSpec, type RunOptions } from '../src/server/agents/types';
 import { writeFakePi } from './fake-pi';
 
@@ -1529,10 +1531,13 @@ describe("Pi: the team's hooks", () => {
     dispose: async () => undefined,
   });
 
-  it('loads the gate below full access, and with full access only when the turn has hooks', () => {
+  it('gates calls below full access, and with full access only when the turn has before hooks', () => {
     expect(piGated({ permission: 'full' })).toBe(false);
     expect(piGated({ permission: 'full', hooks: fake() })).toBe(true);
     expect(piGated({ permission: 'edit' })).toBe(true);
+    // After hooks alone (Context workspace's capture, say) see results without the gate asking about calls.
+    const afterOnly: TurnHooks = { ...fake(undefined, true), kinds: (when) => new Set(when === 'after' ? (['command'] as never) : []) };
+    expect(piGated({ permission: 'full', hooks: afterOnly })).toBe(false);
   });
 
   // POSIX paths: tried on macOS and Linux.
@@ -1556,9 +1561,24 @@ describe("Pi: the team's hooks", () => {
     // What the server's own environment holds never reaches the gate: a Harness Relay started from a
     // full-access Pi member's command has HARNESS_RELAY_PI_UNGATED=1 (and _AFTER=1) in its environment.
     const inherited = context({ permission: 'edit' });
-    Object.assign(inherited.env, { HARNESS_RELAY_PI_UNGATED: '1', HARNESS_RELAY_PI_AFTER: '1' });
+    Object.assign(inherited.env, { HARNESS_RELAY_PI_UNGATED: '1', HARNESS_RELAY_PI_AFTER: '1', HARNESS_RELAY_PI_RESULT_MAX: '9' });
     await preparePi(inherited);
-    expect(inherited.env).toMatchObject({ HARNESS_RELAY_PI_UNGATED: '0', HARNESS_RELAY_PI_AFTER: '0' });
+    expect(inherited.env).toMatchObject({
+      HARNESS_RELAY_PI_UNGATED: '0',
+      HARNESS_RELAY_PI_AFTER: '0',
+      HARNESS_RELAY_PI_RESULT_MAX: '16000',
+    });
+    // A long output Context workspace may capture is shown whole.
+    const capturing = context({
+      permission: 'full',
+      hooks: withContextHooks(undefined, { enabled: true, provider: 'pi', gatewayGranted: true, capture: async () => 'x' }),
+    });
+    await preparePi(capturing);
+    expect(capturing.env).toMatchObject({
+      HARNESS_RELAY_PI_UNGATED: '1',
+      HARNESS_RELAY_PI_AFTER: '1',
+      HARNESS_RELAY_PI_RESULT_MAX: String(PI_CAPTURE_RESULT_MAX),
+    });
   });
 
   it('reads a call as the hooks see it: a command, a file its own tools change (a full path), or another tool', () => {
@@ -1653,6 +1673,43 @@ describe("Pi: a turn with the team's hooks", () => {
         { type: 'tool_end', id: 'h2', ok: true, output: 'ran bash\nlint: 1 problem' },
       ]);
       expect(seen).toEqual(['npm test: ran bash']);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'Context workspace: with full access a long output is replaced without the gate asking about calls; below it, a page dump is refused',
+    async () => {
+      const captured: string[] = [];
+      const hooks = withContextHooks(undefined, {
+        enabled: true,
+        provider: 'pi',
+        gatewayGranted: true,
+        capture: async (call) => (captured.push(call.output ?? ''), call.output && call.output.length > 8192 ? 'CAPTURED' : undefined),
+      })!;
+      const long = `start ${'y'.repeat(40_000)} end`;
+      const calls = [
+        { toolCallId: 'c1', toolName: 'bash', input: { command: 'make' }, output: long },
+        { toolCallId: 'c2', toolName: 'bash', input: { command: 'ls' }, output: 'short' },
+      ];
+      const r = run({ FAKE_PI_CALLS: JSON.stringify(calls) }, { permission: 'full', hooks });
+      await en(() => piTurn(r.o, deps()));
+      expect(sent(r, 'get_commands')).toHaveLength(0);
+      expect(r.events.filter((e) => e.type === 'tool_end')).toEqual([
+        { type: 'tool_end', id: 'c1', ok: true, output: 'CAPTURED' },
+        { type: 'tool_end', id: 'c2', ok: true, output: 'short' },
+      ]);
+      // The whole output reached the capture, not only its end.
+      expect(captured[0]).toBe(long);
+
+      const curl = [{ toolCallId: 'c3', toolName: 'bash', input: { command: 'curl -s https://example.com/docs' } }];
+      const below = run({ FAKE_PI_CALLS: JSON.stringify(curl) }, { permission: 'edit', hooks }, () => ({ allow: true }) as ApprovalAnswer);
+      await en(() => piTurn(below.o, sandboxed()));
+      expect(below.approvals).toEqual([]);
+      expect(below.events.find((e) => e.type === 'tool_end')).toMatchObject({ id: 'c3', ok: false });
+      const refusal = uiAnswers(below)
+        .map((a) => String(a.value))
+        .find((v) => v.includes('context_fetch'));
+      expect(refusal).toContain('https://example.com/docs');
     },
   );
 });

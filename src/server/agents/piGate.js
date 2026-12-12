@@ -13,19 +13,24 @@
 //   before it sends a prompt: a run where the gate did not load does not start.
 // - It registers the tool `update_plan`, the agent's plan as a checklist, which Harness Relay shows as
 //   the reply's plan (Pi has no to-do tool of its own): it does nothing but answer, so it is never asked
-//   about. The gate is loaded in every run for it; with full access and no hooks
+//   about. The gate is loaded in every run for it; with full access and no before hooks
 //   (`HARNESS_RELAY_PI_UNGATED=1` in Pi's environment) it asks about no call.
-// - With the team's after hooks in the turn (`HARNESS_RELAY_PI_AFTER=1` in Pi's environment), each
-//   call's result is shown too, as an `input` dialog titled `harness-relay:tool_result` with
-//   `{toolCallId,toolName,input,isError,output}`; an answer `{"text":"…"}` is added to the result the
-//   model gets. Anything else, a cancelled dialog or an error, leaves the result as it was.
+// - With after hooks in the turn (`HARNESS_RELAY_PI_AFTER=1` in Pi's environment: the team's, or
+//   Context workspace's capture of long output), each call's result is shown too, gated or not, as an
+//   `input` dialog titled `harness-relay:tool_result` with `{toolCallId,toolName,input,isError,output}`
+//   (the output's last `HARNESS_RELAY_PI_RESULT_MAX` characters, 16000 when unset). An answer
+//   `{"replace":"…"}` takes the place of the result's text, and `{"text":"…"}` is added after it.
+//   Anything else, a cancelled dialog or an error, leaves the result as it was.
 
 const TITLE = 'harness-relay:tool_call';
 /** The plan tool's name (`PI_PLAN_TOOL` in pi.ts). */
 const PLAN_TOOL = 'update_plan';
 const RESULT_TITLE = 'harness-relay:tool_result';
-/** The most of a result's text shown to Harness Relay. */
-const RESULT_MAX = 16000;
+/** The most of a result's text shown to Harness Relay: its end. */
+const RESULT_MAX = (() => {
+  const n = Number(process.env.HARNESS_RELAY_PI_RESULT_MAX);
+  return Number.isInteger(n) && n > 0 ? n : 16000;
+})();
 
 export default function harnessRelayGate(pi) {
   pi.registerCommand('harness-relay-gate', {
@@ -63,9 +68,10 @@ export default function harnessRelayGate(pi) {
     },
   });
 
-  if (process.env.HARNESS_RELAY_PI_UNGATED === '1') return;
+  if (process.env.HARNESS_RELAY_PI_UNGATED !== '1') pi.on('tool_call', gate);
+  if (process.env.HARNESS_RELAY_PI_AFTER === '1') pi.on('tool_result', shown);
 
-  pi.on('tool_call', async (event, ctx) => {
+  async function gate(event, ctx) {
     // The plan tool only answers: nothing to ask about.
     if (event.toolName === PLAN_TOOL) return undefined;
     if (!ctx.hasUI) return { block: true, reason: 'Not run: Harness Relay could not be asked about this tool call.' };
@@ -89,10 +95,9 @@ export default function harnessRelayGate(pi) {
         ? answer.reason.trim()
         : 'Not run: Harness Relay refused this tool call.';
     return { block: true, reason };
-  });
+  }
 
-  if (process.env.HARNESS_RELAY_PI_AFTER !== '1') return;
-  pi.on('tool_result', async (event, ctx) => {
+  async function shown(event, ctx) {
     if (!ctx.hasUI) return undefined;
     const content = Array.isArray(event.content) ? event.content : [];
     const output = content
@@ -107,7 +112,12 @@ export default function harnessRelayGate(pi) {
     } catch {
       return undefined;
     }
-    if (!answer || typeof answer.text !== 'string' || !answer.text.trim()) return undefined;
-    return { content: [...content, { type: 'text', text: answer.text }] };
-  });
+    if (!answer || typeof answer !== 'object') return undefined;
+    const replace = typeof answer.replace === 'string' && answer.replace ? answer.replace : undefined;
+    const added = typeof answer.text === 'string' && answer.text.trim() ? answer.text : undefined;
+    if (!replace && !added) return undefined;
+    // Replaced: its text goes, what else it held (an image) stays.
+    const kept = replace ? [...content.filter((c) => !(c && c.type === 'text')), { type: 'text', text: replace }] : content;
+    return { content: added ? [...kept, { type: 'text', text: added }] : kept };
+  }
 }

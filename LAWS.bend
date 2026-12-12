@@ -1896,131 +1896,360 @@ law focus_reading_end_only_where_the_digest_is:
   for l: Bool
   {Focus.at_reading_end(False{}, l, False{}) == False{} : Bool}
 
-# --- Context Workspace (`bend/context_workspace.bend`) ----------------------
+# --- Context workspace (`bend/context_workspace.bend`) ----------------------
 
+# `context_run` is granted only with the tool library's row on, in a chat that may edit files, where Harness Relay's
+# sandbox runs or was not asked yet.
+law context_run_granted_only_while_on:
+  for p: Perm.Permission
+  for w: Bool
+  for k: Bool
+  {CtxWs.context_run_granted(False{}, p, w, k) == False{} : Bool}
+
+law context_run_never_granted_in_read_only:
+  for on: Bool
+  for w: Bool
+  for k: Bool
+  {CtxWs.context_run_granted(on, Perm.ReadOnly{}, w, k) == False{} : Bool}
+
+law context_run_never_granted_on_native_windows:
+  for on: Bool
+  for p: Perm.Permission
+  for k: Bool
+  {CtxWs.context_run_granted(on, p, True{}, k) == False{} : Bool}
+
+law context_run_never_granted_where_the_sandbox_said_no:
+  for on: Bool
+  for p: Perm.Permission
+  for w: Bool
+  {CtxWs.context_run_granted(on, p, w, True{}) == False{} : Bool}
+
+# Called in a read-only chat anyway, it refuses.
+law context_run_refused_in_read_only:
+  for w: Bool
+  for s: Bool
+  {CtxWs.context_run_outcome(Perm.ReadOnly{}, w, s) == CtxWs.CtxRunRefused{} : CtxWs.CtxRunOutcome}
+
+# It never runs outside the sandbox: refused on native Windows and where the sandbox cannot start, at every permission.
 law context_run_refused_on_native_windows:
-  for sandbox_ok: Bool
-  for perm: Perm.Permission
-  {CtxWs.context_run_outcome(True{}, sandbox_ok, perm) == CtxWs.CtxRunRefused{} : CtxWs.CtxRunOutcome}
+  for p: Perm.Permission
+  for s: Bool
+  {CtxWs.context_run_outcome(p, True{}, s) == CtxWs.CtxRunRefused{} : CtxWs.CtxRunOutcome}
 
-law context_run_refused_without_sandbox:
-  for win: Bool
-  for perm: Perm.Permission
-  {CtxWs.context_run_outcome(win, False{}, perm) == CtxWs.CtxRunRefused{} : CtxWs.CtxRunOutcome}
-
-law context_run_sandboxed_even_in_full_access:
-  {CtxWs.context_run_outcome(False{}, True{}, Perm.Full{}) == CtxWs.CtxRunSandboxed{} : CtxWs.CtxRunOutcome}
-
-law context_fetch_blocks_non_http:
-  for creds: Bool
-  for nearby: Bool
-  {CtxWs.context_fetch_allowed(False{}, creds, nearby) == False{} : Bool}
-
-law context_fetch_blocks_url_creds:
-  for http: Bool
-  for nearby: Bool
-  {CtxWs.context_fetch_allowed(http, True{}, nearby) == False{} : Bool}
-
-law context_fetch_blocks_nearby_addresses:
-  for http: Bool
-  for creds: Bool
-  {CtxWs.context_fetch_allowed(http, creds, True{}) == False{} : Bool}
-
-law context_index_blocks_outside_root:
-  for n: Bool
-  for g: Bool
-  for p: Bool
+law context_run_refused_without_the_sandbox:
+  for p: Perm.Permission
   for w: Bool
-  for r: Bool
-  for b: Bool
-  for s: Bool
-  {CtxWs.context_index_file_allowed(n, False{}, g, p, w, r, b, s) == False{} : Bool}
+  {CtxWs.context_run_outcome(p, w, False{}) == CtxWs.CtxRunRefused{} : CtxWs.CtxRunOutcome}
 
-law context_index_blocks_dot_git:
-  for n: Bool
-  for i: Bool
-  for p: Bool
-  for w: Bool
-  for r: Bool
-  for b: Bool
-  for s: Bool
-  {CtxWs.context_index_file_allowed(n, i, True{}, p, w, r, b, s) == False{} : Bool}
+# What a turn is granted runs, where the sandbox does: the grant and the call agree on the permission.
+law context_run_granted_runs_where_the_sandbox_does:
+  for on: Bool
+  for p: Perm.Permission
+  for k: Bool
+  {Bool.and(CtxWs.context_run_granted(on, p, False{}, k), CtxWs.run_is_refused(CtxWs.context_run_outcome(p, False{}, True{}))) == False{} : Bool}
 
-law context_index_blocks_protected_paths:
-  for n: Bool
-  for i: Bool
-  for g: Bool
-  for w: Bool
-  for r: Bool
-  for b: Bool
-  for s: Bool
-  {CtxWs.context_index_file_allowed(n, i, g, True{}, w, r, b, s) == False{} : Bool}
+# The sandbox is read-only, needed (where an ordinary run at full access has none), reaches no host and writes nothing
+# of the working directories, whatever the chat's permission.
+law context_sandbox_read_only_at_every_permission:
+  for p: Perm.Permission
+  {CtxWs.context_sandbox_perm(p) == Perm.ReadOnly{} : Perm.Permission}
 
-law context_index_blocks_withheld_files:
-  for n: Bool
-  for i: Bool
-  for g: Bool
-  for p: Bool
-  for r: Bool
-  for b: Bool
-  for s: Bool
-  {CtxWs.context_index_file_allowed(n, i, g, p, True{}, r, b, s) == False{} : Bool}
+law context_sandbox_required_at_every_permission:
+  for p: Perm.Permission
+  {Perm.sandbox_required(CtxWs.context_sandbox_perm(p), False{}) == True{} : Bool}
 
-law context_index_blocks_binary_files:
-  for n: Bool
-  for i: Bool
-  for g: Bool
-  for p: Bool
-  for w: Bool
-  for r: Bool
-  for s: Bool
-  {CtxWs.context_index_file_allowed(n, i, g, p, w, r, True{}, s) == False{} : Bool}
+law context_sandbox_reaches_no_host:
+  for p: Perm.Permission
+  {CtxWs.context_sandbox_hosts(p) == False{} : Bool}
 
-law context_search_isolates_conversations:
-  {CtxWs.context_search_visible(False{}) == False{} : Bool}
+law context_sandbox_writes_no_working_directory:
+  for p: Perm.Permission
+  {CtxWs.context_sandbox_writes_cwd(p) == False{} : Bool}
 
-law context_nudge_never_refuses_without_team_hook:
-  for enabled: Bool
-  for team_refused: Bool
-  {CtxWs.context_nudge_refuses_before(enabled, False{}, team_refused) == False{} : Bool}
+# Below full access, where the sandbox runs, `context_index` reads a file's bytes inside it.
+law context_index_reads_in_the_sandbox_below_full_access:
+  for p: Perm.Permission
+  {CtxWs.context_index_reads_in_sandbox(p, False{}, True{}) == Bool.not(CtxWs.is_full(p)) : Bool}
 
-law context_nudge_never_refuses_when_team_allows:
-  for enabled: Bool
-  for has_team: Bool
-  {CtxWs.context_nudge_refuses_before(enabled, has_team, False{}) == False{} : Bool}
+# What a member's own run may not read (at any permission), Context workspace may not read either: `context_run`
+# and `context_index` read with the conversation's place, which keeps what the turn keeps below full access.
+law context_keeps_what_a_member_run_keeps:
+  for q: Perm.Permission
+  for x: CtxWs.CtxPath
+  {Bool.or(Bool.not(CtxWs.turn_keeps(q, x)), CtxWs.context_keeps(x)) == True{} : Bool}
 
-law context_nudge_silent_when_disabled:
-  for g: Bool
+# A project's secret file the walk found, or one in a folder it could not read, is kept.
+law context_keeps_a_secret_file_found:
+  for within: Bool
+  for ok: Bool
   for c: Bool
-  for f: Bool
+  {CtxWs.context_keeps(CtxWs.ProjectFilePath{Proj.folder_reach(within, ok, False{}), True{}, c}) == True{} : Bool}
+
+law context_keeps_an_unread_folder_whole:
+  for m: Bool
+  for c: Bool
+  {CtxWs.context_keeps(CtxWs.ProjectFilePath{Proj.UnreadFolder{}, m, c}) == True{} : Bool}
+
+# It reads the turn's own folders, in a private root (a parallel-mode worktree) too.
+law context_reads_its_own_folders:
+  {CtxWs.context_keeps(CtxWs.OwnPath{}) == False{} : Bool}
+
+# `context_index` never opens a file the member's own run may not read.
+law context_index_never_opens_what_a_member_run_keeps:
+  for q: Perm.Permission
+  for x: CtxWs.CtxPath
+  for n: Bool
+  for i: Bool
+  for g: Bool
+  for r: Bool
+  for w: Bool
+  for l: Bool
+  for s: Bool
+  for b: Bool
+  {Bool.or(Bool.not(CtxWs.turn_keeps(q, x)), CtxWs.is_unopened(CtxWs.context_index_outcome(n, i, g, CtxWs.context_keeps(x), r, w, l, s, b))) == True{} : Bool}
+
+# `context_fetch` reaches a host only at full access, or once it was allowed: always, by the lead member's review, or
+# by the user.
+law context_fetch_reaches_a_host_only_at_full_access_or_allowed:
+  for p: Perm.Permission
+  for a: CtxWs.HostAsk
+  for al: Bool
+  for l: Bool
+  for u: Bool
+  {Bool.or(Bool.not(CtxWs.host_allowed(p, a, CtxWs.HostVerdict{al, l, u})), Bool.or(CtxWs.is_full(p), Bool.or(al, Bool.or(l, u)))) == True{} : Bool}
+
+# Below full access, a conversation that asks nobody reaches no host.
+law context_fetch_asking_nobody_reaches_nothing_below_full_access:
+  for p: Perm.Permission
+  for v: CtxWs.HostVerdict
+  {Bool.and(Bool.not(CtxWs.is_full(p)), CtxWs.host_allowed(p, CtxWs.AskNobody{}, v)) == False{} : Bool}
+
+# An automation's run reaches, below full access, only a host always allowed or approved by the lead member's review:
+# what the user would answer is never asked.
+law context_fetch_unattended_reaches_only_what_is_always_allowed:
+  for p: Perm.Permission
+  for u: Bool
+  {CtxWs.host_allowed(p, CtxWs.AskUnattended{}, CtxWs.HostVerdict{False{}, False{}, u}) == CtxWs.is_full(p) : Bool}
+
+# At full access, no question.
+law context_fetch_asks_nothing_at_full_access:
+  for a: CtxWs.HostAsk
+  for v: CtxWs.HostVerdict
+  {CtxWs.host_allowed(Perm.Full{}, a, v) == True{} : Bool}
+
+# Nothing is reached when the first host is not allowed, and a redirect's host is reached only when it is the same
+# host, or itself allowed (else it is not reached).
+law context_fetch_reaches_nothing_past_a_refused_first_host:
+  for p: Perm.Permission
+  for a: CtxWs.HostAsk
+  for v: CtxWs.HostVerdict
+  for same: Bool
+  {Bool.and(Bool.not(CtxWs.is_full(p)), CtxWs.reaches_any(CtxWs.context_fetch_reach(p, a, CtxWs.HostVerdict{False{}, False{}, False{}}, v, same))) == False{} : Bool}
+
+law context_fetch_redirect_needs_its_own_approval:
+  for same: Bool
+  for p: Perm.Permission
+  for a: CtxWs.HostAsk
+  for f: CtxWs.HostVerdict
+  for v: CtxWs.HostVerdict
+  {Bool.or(same, Bool.or(CtxWs.host_allowed(p, a, v), Bool.not(CtxWs.reaches_second(CtxWs.context_fetch_reach(p, a, f, v, same))))) == True{} : Bool}
+
+# Whatever the permission and the answers: no address nearby, no scheme but http(s), no credentials in the URL.
+law context_fetch_never_reaches_a_nearby_address:
+  for p: Perm.Permission
+  for a: CtxWs.HostAsk
+  for v: CtxWs.HostVerdict
+  for h: Bool
+  for c: Bool
+  {CtxWs.context_fetch_hop_sent(p, a, v, h, c, True{}) == False{} : Bool}
+
+law context_fetch_only_http:
+  for p: Perm.Permission
+  for a: CtxWs.HostAsk
+  for v: CtxWs.HostVerdict
+  for c: Bool
+  for n: Bool
+  {CtxWs.context_fetch_hop_sent(p, a, v, False{}, c, n) == False{} : Bool}
+
+law context_fetch_never_sends_url_credentials:
+  for p: Perm.Permission
+  for a: CtxWs.HostAsk
+  for v: CtxWs.HostVerdict
+  for h: Bool
+  for n: Bool
+  {CtxWs.context_fetch_hop_sent(p, a, v, h, True{}, n) == False{} : Bool}
+
+# `context_index` refuses before it opens the file: a withheld file (closing it would drop the server's locks), a NUL in
+# the path, a path outside the working directories, in a `.git` folder or kept by the place, anything but a regular
+# file, a file of several links, a file over the size limit.
+law context_index_never_opens_a_withheld_file:
+  for n: Bool
+  for i: Bool
+  for g: Bool
+  for k: Bool
+  for r: Bool
+  for l: Bool
+  for s: Bool
+  for b: Bool
+  {CtxWs.context_index_outcome(n, i, g, k, r, True{}, l, s, b) == CtxWs.IndexRefusedUnopened{} : CtxWs.CtxIndexOutcome}
+
+law context_index_refuses_a_nul_unopened:
+  for i: Bool
+  for g: Bool
+  for k: Bool
+  for r: Bool
+  for w: Bool
+  for l: Bool
+  for s: Bool
+  for b: Bool
+  {CtxWs.context_index_outcome(True{}, i, g, k, r, w, l, s, b) == CtxWs.IndexRefusedUnopened{} : CtxWs.CtxIndexOutcome}
+
+law context_index_refuses_outside_the_roots_unopened:
+  for n: Bool
+  for g: Bool
+  for k: Bool
+  for r: Bool
+  for w: Bool
+  for l: Bool
+  for s: Bool
+  for b: Bool
+  {CtxWs.context_index_outcome(n, False{}, g, k, r, w, l, s, b) == CtxWs.IndexRefusedUnopened{} : CtxWs.CtxIndexOutcome}
+
+law context_index_refuses_dot_git_unopened:
+  for n: Bool
+  for i: Bool
+  for k: Bool
+  for r: Bool
+  for w: Bool
+  for l: Bool
+  for s: Bool
+  for b: Bool
+  {CtxWs.context_index_outcome(n, i, True{}, k, r, w, l, s, b) == CtxWs.IndexRefusedUnopened{} : CtxWs.CtxIndexOutcome}
+
+law context_index_refuses_a_kept_path_unopened:
+  for n: Bool
+  for i: Bool
+  for g: Bool
+  for r: Bool
+  for w: Bool
+  for l: Bool
+  for s: Bool
+  for b: Bool
+  {CtxWs.context_index_outcome(n, i, g, True{}, r, w, l, s, b) == CtxWs.IndexRefusedUnopened{} : CtxWs.CtxIndexOutcome}
+
+law context_index_refuses_a_non_regular_file_unopened:
+  for n: Bool
+  for i: Bool
+  for g: Bool
+  for k: Bool
+  for w: Bool
+  for l: Bool
+  for s: Bool
+  for b: Bool
+  {CtxWs.context_index_outcome(n, i, g, k, False{}, w, l, s, b) == CtxWs.IndexRefusedUnopened{} : CtxWs.CtxIndexOutcome}
+
+law context_index_refuses_several_links_unopened:
+  for n: Bool
+  for i: Bool
+  for g: Bool
+  for k: Bool
+  for r: Bool
+  for w: Bool
+  for s: Bool
+  for b: Bool
+  {CtxWs.context_index_outcome(n, i, g, k, r, w, True{}, s, b) == CtxWs.IndexRefusedUnopened{} : CtxWs.CtxIndexOutcome}
+
+law context_index_refuses_an_oversize_file_unopened:
+  for n: Bool
+  for i: Bool
+  for g: Bool
+  for k: Bool
+  for r: Bool
+  for w: Bool
+  for l: Bool
+  for b: Bool
+  {CtxWs.context_index_outcome(n, i, g, k, r, w, l, False{}, b) == CtxWs.IndexRefusedUnopened{} : CtxWs.CtxIndexOutcome}
+
+law context_index_refuses_a_binary_file:
+  {CtxWs.context_index_outcome(False{}, True{}, False{}, False{}, True{}, False{}, False{}, True{}, True{}) == CtxWs.IndexRefusedOpened{} : CtxWs.CtxIndexOutcome}
+
+# Steering refuses nothing but a command that would print a whole web page; the team's own refusal stays.
+law context_steer_refuses_only_page_dumps:
+  for cli: CtxWs.CtxHookCli
+  for c: Bool
+  for call: CtxWs.CtxHookCall
+  {Bool.and(CtxWs.steer_refuses(cli, c, call), Bool.not(CtxWs.page_dump_of(call))) == False{} : Bool}
+
+law context_before_refuses_only_page_dumps_the_team_let_pass:
+  for cli: CtxWs.CtxHookCli
+  for c: Bool
+  for call: CtxWs.CtxHookCall
+  {Bool.and(CtxWs.context_before_refuses(False{}, cli, c, call), Bool.not(CtxWs.page_dump_of(call))) == False{} : Bool}
+
+law context_before_keeps_the_teams_refusal:
+  for cli: CtxWs.CtxHookCli
+  for c: Bool
+  for call: CtxWs.CtxHookCall
+  {CtxWs.context_before_refuses(True{}, cli, c, call) == True{} : Bool}
+
+# A CLI that starts a program per hook steers only where the team's hooks cover commands already.
+law context_steer_starts_no_program_more:
+  for call: CtxWs.CtxHookCall
+  {CtxWs.steer_refuses(CtxWs.HookPerProgram{}, False{}, call) == False{} : Bool}
+
+# A CLI that starts a program per hook is asked about commands exactly as the team's hooks ask (no program more), and
+# Pi's gate before a call stays as the team has it; Claude Code's hooks are always asked.
+law context_hooks_add_no_kind_to_a_program_per_hook:
+  for w: CtxWs.HookWhen
+  for c: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookPerProgram{}, w, c) == c : Bool}
+
+law context_hooks_leave_pis_gate_as_the_team_has_it:
+  for c: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookPi{}, CtxWs.HookBefore{}, c) == c : Bool}
+
+law context_hooks_never_for_a_cli_without_hooks:
+  for w: CtxWs.HookWhen
+  for c: Bool
+  {CtxWs.command_kind_asked(CtxWs.HookNone{}, w, c) == False{} : Bool}
+
+# Capture replaces only a long shell command's output, of a CLI whose hooks may, never a Context workspace tool's.
+law context_capture_never_replaces_a_context_tools_output:
+  for cli: CtxWs.CtxHookCli
+  for c: Bool
+  for o: Bool
+  {CtxWs.capture_replaces(cli, c, True{}, o) == False{} : Bool}
+
+law context_capture_never_replaces_a_short_output:
+  for cli: CtxWs.CtxHookCli
+  for c: Bool
+  for t: Bool
+  {CtxWs.capture_replaces(cli, c, t, False{}) == False{} : Bool}
+
+law context_capture_only_a_commands_output:
+  for cli: CtxWs.CtxHookCli
   for t: Bool
   for o: Bool
-  for n: Bool
-  {CtxWs.context_nudge_fires(False{}, g, c, f, t, o, n) == False{} : Bool}
+  {CtxWs.capture_replaces(cli, False{}, t, o) == False{} : Bool}
 
-law context_nudge_silent_without_gateway:
-  for e: Bool
+law context_capture_never_for_a_program_per_hook:
   for c: Bool
-  for f: Bool
   for t: Bool
   for o: Bool
-  for n: Bool
-  {CtxWs.context_nudge_fires(e, False{}, c, f, t, o, n) == False{} : Bool}
+  {CtxWs.capture_replaces(CtxWs.HookPerProgram{}, c, t, o) == False{} : Bool}
 
-law context_nudge_silent_for_context_tools:
-  for e: Bool
-  for g: Bool
+# The note after a long output: at most three a turn, never for Context workspace's own tools.
+law context_nudge_at_most_three_a_turn:
   for c: Bool
-  for f: Bool
-  for o: Bool
-  for n: Bool
-  {CtxWs.context_nudge_fires(e, g, c, f, True{}, o, n) == False{} : Bool}
-
-law context_nudge_respects_turn_cap:
-  for e: Bool
-  for g: Bool
-  for f: Bool
   for t: Bool
   for o: Bool
-  for n: Bool
-  {CtxWs.context_nudge_fires(e, g, False{}, f, t, o, n) == False{} : Bool}
+  for f: Bool
+  for k: Nat
+  {CtxWs.nudge_fires(Nat.add(3n, k), f, c, t, o) == False{} : Bool}
+
+law context_nudge_never_for_context_tools:
+  for sent: Nat
+  for f: Bool
+  for c: Bool
+  for o: Bool
+  {CtxWs.nudge_fires(sent, f, c, True{}, o) == False{} : Bool}

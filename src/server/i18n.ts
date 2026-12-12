@@ -975,9 +975,8 @@ const zhTW = {
   },
   contextWorkspace: {
     windows:
-      '原生 Windows 沒有 Harness Relay 的 OS 沙箱，因此會停用 context_run；索引、搜尋與網頁抓取仍可正常使用（若要啟用沙箱指令執行，請在 WSL2 執行 Harness Relay）。',
-    noSandbox: (why: string) =>
-      `這台電腦目前無法啟動 Harness Relay 的 OS 沙箱（${why}），因此會停用 context_run；索引、搜尋與網頁抓取仍可正常使用。`,
+      '原生 Windows 上沒有 Harness Relay 自己的沙箱。搜尋檔案與網頁仍然可以用；要執行指令，請在 WSL2 裡執行 Harness Relay（桌面 App 預設就把伺服器放在 WSL2 裡）。',
+    noSandbox: (why: string) => `Harness Relay 自己的沙箱無法啟動（${why}）。搜尋檔案與網頁仍然可以用。`,
   },
   branchTitle: (title: string) => `分支 · ${title}`,
   badBranchKind: '請選擇子分支或新議題',
@@ -2795,9 +2794,8 @@ const en: ServerMessages = {
   },
   contextWorkspace: {
     windows:
-      "Native Windows does not have Harness Relay's OS sandbox, so context_run is disabled there; indexing, search, and web fetch still work (run Harness Relay in WSL2 for sandboxed command execution).",
-    noSandbox: (why: string) =>
-      `Harness Relay's OS sandbox is unavailable on this computer (${why}), so context_run is disabled; indexing, search, and web fetch still work.`,
+      "Harness Relay's own sandbox does not run on native Windows. Searching files and web pages still works; to run commands too, run Harness Relay in WSL2 (the desktop app runs its server there by default).",
+    noSandbox: (why: string) => `Harness Relay's own sandbox does not start (${why}). Searching files and web pages still works.`,
   },
   branchTitle: (title) => `Branch · ${title}`,
   badBranchKind: 'Choose a child branch or a new topic',

@@ -1750,11 +1750,24 @@ export function claudeHookOutput(input: Record<string, any>): string {
  * which would skip the approval the permission asks for); after it, what the hooks said, which Claude
  * Code gives the model (`decision: block`, its `reason`), or nothing.
  */
-export function claudeHookAnswer(when: 'before' | 'after', said: string | undefined): Record<string, unknown> {
-  if (!said) return {};
-  return when === 'before'
-    ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: said } }
-    : { decision: 'block', reason: said };
+export function claudeHookAnswer(when: 'before' | 'after', said: string | undefined, replaced?: unknown): Record<string, unknown> {
+  if (when === 'before')
+    return said ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: said } } : {};
+  return {
+    ...(said ? { decision: 'block', reason: said } : {}),
+    ...(replaced !== undefined ? { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: replaced } } : {}),
+  };
+}
+
+/**
+ * A call's result with its output replaced by `text` (`TurnHooks.replaceOutput`), in the shape the tool
+ * gave it (`updatedToolOutput`): a shell's `stdout` (its `stderr` emptied, as it was in the output read),
+ * or the text itself.
+ */
+export function claudeReplacedOutput(input: Record<string, any>, text: string): unknown {
+  const r = input.tool_response;
+  if (r && typeof r === 'object' && !Array.isArray(r) && ('stdout' in r || 'stderr' in r)) return { ...r, stdout: text, stderr: '' };
+  return text;
 }
 
 /** The tools that start a subagent: `Agent`, and `Task`, the name it had before (Claude Code 2.1.330 keeps it as an alias). */
@@ -2300,10 +2313,17 @@ async function runClaudeTurn(
       }
       const input = (req.request.input ?? {}) as Record<string, any>;
       const call = claudeHookCall(input);
-      const asked = when === 'before' ? hooks.before(call) : hooks.after({ ...call, output: claudeHookOutput(input) });
+      const result = { ...call, output: claudeHookOutput(input) };
+      // After it, the team's hooks and what replaces a long output (`replaceOutput`) both read it as it came.
+      const asked =
+        when === 'before'
+          ? hooks.before(call).then((said) => claudeHookAnswer('before', said))
+          : Promise.all([hooks.after(result), hooks.replaceOutput?.(result).catch(() => undefined)]).then(([said, text]) =>
+              claudeHookAnswer('after', said, text === undefined ? undefined : claudeReplacedOutput(input, text)),
+            );
       // A hook that cannot be asked refuses the call before it (it fails closed), and says nothing after it.
       void asked.then(
-        (said) => respond(req.requestId, claudeHookAnswer(when, said)),
+        (answer) => respond(req.requestId, answer),
         (err) =>
           respond(
             req.requestId,

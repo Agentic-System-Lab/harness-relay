@@ -2311,138 +2311,740 @@ def Laws.focus_reading_end_only_where_the_digest_is(l):
     case True{}:
       {==}
 
-# --- Context Workspace proofs -----------------------------------------------
+# --- Context workspace proofs -----------------------------------------------
 
-def Laws.context_run_refused_on_native_windows(sandbox_ok, perm):
+def Laws.context_run_granted_only_while_on(p, w, k):
   {==}
 
-def Laws.context_run_refused_without_sandbox(win, perm):
-  match win:
+def Laws.context_run_never_granted_in_read_only(on, w, k):
+  match on:
     case False{}:
       {==}
     case True{}:
       {==}
 
-def Laws.context_run_sandboxed_even_in_full_access():
-  {==}
-
-def Laws.context_fetch_blocks_non_http(creds, nearby):
-  {==}
-
-def Laws.context_fetch_blocks_url_creds(http, nearby):
-  match http:
+def Laws.context_run_never_granted_on_native_windows(on, p, k):
+  match on:
     case False{}:
       {==}
     case True{}:
+      match p:
+        case Perm.ReadOnly{}:
+          {==}
+        case Perm.Edit{}:
+          {==}
+        case Perm.Full{}:
+          {==}
+
+def Laws.context_run_never_granted_where_the_sandbox_said_no(on, p, w):
+  match on:
+    case False{}:
+      {==}
+    case True{}:
+      match p:
+        case Perm.ReadOnly{}:
+          {==}
+        case Perm.Edit{}:
+          match w:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+        case Perm.Full{}:
+          match w:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.context_run_refused_in_read_only(w, s):
+  {==}
+
+def Laws.context_run_refused_on_native_windows(p, s):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      match s:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+    case Perm.Full{}:
+      match s:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.context_run_refused_without_the_sandbox(p, w):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      match w:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+    case Perm.Full{}:
+      match w:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.context_run_granted_runs_where_the_sandbox_does(on, p, k):
+  match on:
+    case False{}:
+      {==}
+    case True{}:
+      match p:
+        case Perm.ReadOnly{}:
+          {==}
+        case Perm.Edit{}:
+          match k:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+        case Perm.Full{}:
+          match k:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.context_sandbox_read_only_at_every_permission(p):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
       {==}
 
-def Laws.context_fetch_blocks_nearby_addresses(http, creds):
-  match http creds:
-    case False{} _:
+def Laws.context_sandbox_required_at_every_permission(p):
+  match p:
+    case Perm.ReadOnly{}:
       {==}
-    case True{} False{}:
+    case Perm.Edit{}:
       {==}
-    case True{} True{}:
+    case Perm.Full{}:
       {==}
 
-def Laws.context_index_blocks_outside_root(n, g, p, w, r, b, s):
+def Laws.context_sandbox_reaches_no_host(p):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.context_sandbox_writes_no_working_directory(p):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.context_index_reads_in_the_sandbox_below_full_access(p):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+# What a project's file is to the turn below full access, and to Context workspace: the same walk's answer.
+def ctx_project_file_kept(r: Proj.ScanReach, m: Bool, c: Bool) -> {Bool.or(Bool.not(Proj.scan_protects(r, m, c)), Bool.not(CtxWs.place_reads(CtxWs.place_of_walk(Proj.scan_protects(r, m, c)), False{}))) == True{} : Bool}:
+  match r:
+    case Proj.ReadFolder{}:
+      match m:
+        case True{}:
+          {==}
+        case False{}:
+          match c:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+    case Proj.UnreadFolder{}:
+      {==}
+    case Proj.GoneFolder{}:
+      {==}
+
+def ctx_kept_below_full(x: CtxWs.CtxPath) -> {Bool.or(Bool.not(CtxWs.kept_below_full(x)), CtxWs.context_keeps(x)) == True{} : Bool}:
+  match x:
+    case CtxWs.RelayOwnPath{}:
+      {==}
+    case CtxWs.RunFolderPath{}:
+      {==}
+    case CtxWs.OtherWorktreePath{}:
+      {==}
+    case CtxWs.ProjectGitPath{}:
+      {==}
+    case CtxWs.ProjectFilePath{r, m, c}:
+      ctx_project_file_kept(r, m, c)
+    case CtxWs.OwnPath{}:
+      {==}
+
+def Laws.context_keeps_what_a_member_run_keeps(q, x):
+  match q:
+    case Perm.ReadOnly{}:
+      ctx_kept_below_full(x)
+    case Perm.Edit{}:
+      ctx_kept_below_full(x)
+    case Perm.Full{}:
+      {==}
+
+def Laws.context_keeps_a_secret_file_found(within, ok, c):
+  match within:
+    case False{}:
+      {==}
+    case True{}:
+      match ok:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.context_keeps_an_unread_folder_whole(m, c):
+  {==}
+
+def Laws.context_reads_its_own_folders():
+  {==}
+
+# A path the place keeps is refused before the file is opened, whatever else holds.
+def ctx_kept_index_unopened(n: Bool, i: Bool, g: Bool, r: Bool, w: Bool, l: Bool, s: Bool, b: Bool) -> {CtxWs.is_unopened(CtxWs.context_index_outcome(n, i, g, True{}, r, w, l, s, b)) == True{} : Bool}:
   match n:
+    case True{}:
+      {==}
+    case False{}:
+      match i:
+        case False{}:
+          {==}
+        case True{}:
+          match g:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def ctx_project_file_unopened(rr: Proj.ScanReach, m: Bool, c: Bool, n: Bool, i: Bool, g: Bool, r: Bool, w: Bool, l: Bool, s: Bool, b: Bool) -> {Bool.or(Bool.not(Proj.scan_protects(rr, m, c)), CtxWs.is_unopened(CtxWs.context_index_outcome(n, i, g, Bool.not(CtxWs.place_reads(CtxWs.place_of_walk(Proj.scan_protects(rr, m, c)), False{})), r, w, l, s, b))) == True{} : Bool}:
+  match rr:
+    case Proj.ReadFolder{}:
+      match m:
+        case True{}:
+          ctx_kept_index_unopened(n, i, g, r, w, l, s, b)
+        case False{}:
+          match c:
+            case True{}:
+              ctx_kept_index_unopened(n, i, g, r, w, l, s, b)
+            case False{}:
+              {==}
+    case Proj.UnreadFolder{}:
+      ctx_kept_index_unopened(n, i, g, r, w, l, s, b)
+    case Proj.GoneFolder{}:
+      {==}
+
+def ctx_index_below_full(x: CtxWs.CtxPath, n: Bool, i: Bool, g: Bool, r: Bool, w: Bool, l: Bool, s: Bool, b: Bool) -> {Bool.or(Bool.not(CtxWs.kept_below_full(x)), CtxWs.is_unopened(CtxWs.context_index_outcome(n, i, g, CtxWs.context_keeps(x), r, w, l, s, b))) == True{} : Bool}:
+  match x:
+    case CtxWs.RelayOwnPath{}:
+      ctx_kept_index_unopened(n, i, g, r, w, l, s, b)
+    case CtxWs.RunFolderPath{}:
+      ctx_kept_index_unopened(n, i, g, r, w, l, s, b)
+    case CtxWs.OtherWorktreePath{}:
+      ctx_kept_index_unopened(n, i, g, r, w, l, s, b)
+    case CtxWs.ProjectGitPath{}:
+      ctx_kept_index_unopened(n, i, g, r, w, l, s, b)
+    case CtxWs.ProjectFilePath{rr, m, c}:
+      ctx_project_file_unopened(rr, m, c, n, i, g, r, w, l, s, b)
+    case CtxWs.OwnPath{}:
+      {==}
+
+def Laws.context_index_never_opens_what_a_member_run_keeps(q, x, n, i, g, r, w, l, s, b):
+  match q:
+    case Perm.ReadOnly{}:
+      ctx_index_below_full(x, n, i, g, r, w, l, s, b)
+    case Perm.Edit{}:
+      ctx_index_below_full(x, n, i, g, r, w, l, s, b)
+    case Perm.Full{}:
+      {==}
+
+# Below full access, what a question about a host answers is the only way in.
+def ctx_asked_only_if_allowed(a: CtxWs.HostAsk, al: Bool, l: Bool, u: Bool) -> {Bool.or(Bool.not(CtxWs.asked_by(a, CtxWs.HostVerdict{al, l, u})), Bool.or(False{}, Bool.or(al, Bool.or(l, u)))) == True{} : Bool}:
+  match a:
+    case CtxWs.AskNobody{}:
+      {==}
+    case CtxWs.AskAttended{}:
+      match al:
+        case True{}:
+          {==}
+        case False{}:
+          match l:
+            case True{}:
+              {==}
+            case False{}:
+              match u:
+                case True{}:
+                  {==}
+                case False{}:
+                  {==}
+    case CtxWs.AskUnattended{}:
+      match al:
+        case True{}:
+          {==}
+        case False{}:
+          match l:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def Laws.context_fetch_reaches_a_host_only_at_full_access_or_allowed(p, a, al, l, u):
+  match p:
+    case Perm.ReadOnly{}:
+      ctx_asked_only_if_allowed(a, al, l, u)
+    case Perm.Edit{}:
+      ctx_asked_only_if_allowed(a, al, l, u)
+    case Perm.Full{}:
+      {==}
+
+def Laws.context_fetch_asking_nobody_reaches_nothing_below_full_access(p, v):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.context_fetch_unattended_reaches_only_what_is_always_allowed(p, u):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.context_fetch_asks_nothing_at_full_access(a, v):
+  {==}
+
+def ctx_refused_first_reaches_nothing(p: Perm.Permission, a: CtxWs.HostAsk, v: CtxWs.HostVerdict, same: Bool) -> {CtxWs.reaches_any(CtxWs.reach_of(CtxWs.asked_by(a, CtxWs.HostVerdict{False{}, False{}, False{}}), CtxWs.second_allowed(same, p, a, v))) == False{} : Bool}:
+  match a:
+    case CtxWs.AskNobody{}:
+      {==}
+    case CtxWs.AskAttended{}:
+      {==}
+    case CtxWs.AskUnattended{}:
+      {==}
+
+def Laws.context_fetch_reaches_nothing_past_a_refused_first_host(p, a, v, same):
+  match p:
+    case Perm.ReadOnly{}:
+      ctx_refused_first_reaches_nothing(Perm.ReadOnly{}, a, v, same)
+    case Perm.Edit{}:
+      ctx_refused_first_reaches_nothing(Perm.Edit{}, a, v, same)
+    case Perm.Full{}:
+      {==}
+
+# The first host's answers, when the second's was no: the redirect's host is not reached.
+def ctx_second_refused_attended(f: CtxWs.HostVerdict) -> {Bool.not(CtxWs.reaches_second(CtxWs.reach_of(CtxWs.asked_host_allowed(False{}, f), False{}))) == True{} : Bool}:
+  match f:
+    case CtxWs.HostVerdict{fal, fl, fu}:
+      match fal:
+        case True{}:
+          {==}
+        case False{}:
+          match fl:
+            case True{}:
+              {==}
+            case False{}:
+              match fu:
+                case True{}:
+                  {==}
+                case False{}:
+                  {==}
+
+def ctx_second_refused_unattended(f: CtxWs.HostVerdict) -> {Bool.not(CtxWs.reaches_second(CtxWs.reach_of(CtxWs.asked_host_allowed(True{}, f), False{}))) == True{} : Bool}:
+  match f:
+    case CtxWs.HostVerdict{fal, fl, fu}:
+      match fal:
+        case True{}:
+          {==}
+        case False{}:
+          match fl:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def ctx_redirect_asked(a: CtxWs.HostAsk, f: CtxWs.HostVerdict, v: CtxWs.HostVerdict) -> {Bool.or(CtxWs.asked_by(a, v), Bool.not(CtxWs.reaches_second(CtxWs.reach_of(CtxWs.asked_by(a, f), CtxWs.asked_by(a, v))))) == True{} : Bool}:
+  match a:
+    case CtxWs.AskNobody{}:
+      {==}
+    case CtxWs.AskAttended{}:
+      match v:
+        case CtxWs.HostVerdict{al, l, u}:
+          match al:
+            case True{}:
+              {==}
+            case False{}:
+              match l:
+                case True{}:
+                  {==}
+                case False{}:
+                  match u:
+                    case True{}:
+                      {==}
+                    case False{}:
+                      ctx_second_refused_attended(f)
+    case CtxWs.AskUnattended{}:
+      match v:
+        case CtxWs.HostVerdict{al, l, u}:
+          match al:
+            case True{}:
+              {==}
+            case False{}:
+              match l:
+                case True{}:
+                  {==}
+                case False{}:
+                  ctx_second_refused_unattended(f)
+
+def Laws.context_fetch_redirect_needs_its_own_approval(same, p, a, f, v):
+  match same:
+    case True{}:
+      {==}
+    case False{}:
+      match p:
+        case Perm.ReadOnly{}:
+          ctx_redirect_asked(a, f, v)
+        case Perm.Edit{}:
+          ctx_redirect_asked(a, f, v)
+        case Perm.Full{}:
+          {==}
+
+def Laws.context_fetch_never_reaches_a_nearby_address(p, a, v, h, c):
+  match h:
+    case False{}:
+      {==}
+    case True{}:
+      match c:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.context_fetch_only_http(p, a, v, c, n):
+  {==}
+
+def Laws.context_fetch_never_sends_url_credentials(p, a, v, h, n):
+  match h:
     case False{}:
       {==}
     case True{}:
       {==}
 
-def Laws.context_index_blocks_dot_git(n, i, p, w, r, b, s):
-  match n i:
-    case True{} _:
+def Laws.context_index_never_opens_a_withheld_file(n, i, g, k, r, l, s, b):
+  match n:
+    case True{}:
       {==}
-    case False{} False{}:
-      {==}
-    case False{} True{}:
-      {==}
+    case False{}:
+      match i:
+        case False{}:
+          {==}
+        case True{}:
+          match g:
+            case True{}:
+              {==}
+            case False{}:
+              match k:
+                case True{}:
+                  {==}
+                case False{}:
+                  match r:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      {==}
 
-def Laws.context_index_blocks_protected_paths(n, i, g, w, r, b, s):
-  match n i g:
-    case True{} _ _:
-      {==}
-    case False{} False{} _:
-      {==}
-    case False{} True{} True{}:
-      {==}
-    case False{} True{} False{}:
-      {==}
-
-def Laws.context_index_blocks_withheld_files(n, i, g, p, r, b, s):
-  match n i g p:
-    case True{} _ _ _:
-      {==}
-    case False{} False{} _ _:
-      {==}
-    case False{} True{} True{} _:
-      {==}
-    case False{} True{} False{} True{}:
-      {==}
-    case False{} True{} False{} False{}:
-      {==}
-
-def Laws.context_index_blocks_binary_files(n, i, g, p, w, r, s):
-  match n i g p w r:
-    case True{} _ _ _ _ _:
-      {==}
-    case False{} False{} _ _ _ _:
-      {==}
-    case False{} True{} True{} _ _ _:
-      {==}
-    case False{} True{} False{} True{} _ _:
-      {==}
-    case False{} True{} False{} False{} True{} _:
-      {==}
-    case False{} True{} False{} False{} False{} False{}:
-      {==}
-    case False{} True{} False{} False{} False{} True{}:
-      {==}
-
-def Laws.context_search_isolates_conversations():
+def Laws.context_index_refuses_a_nul_unopened(i, g, k, r, w, l, s, b):
   {==}
 
-def Laws.context_nudge_never_refuses_without_team_hook(enabled, team_refused):
+def Laws.context_index_refuses_outside_the_roots_unopened(n, g, k, r, w, l, s, b):
+  match n:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.context_index_refuses_dot_git_unopened(n, i, k, r, w, l, s, b):
+  match n:
+    case True{}:
+      {==}
+    case False{}:
+      match i:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.context_index_refuses_a_kept_path_unopened(n, i, g, r, w, l, s, b):
+  match n:
+    case True{}:
+      {==}
+    case False{}:
+      match i:
+        case False{}:
+          {==}
+        case True{}:
+          match g:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def Laws.context_index_refuses_a_non_regular_file_unopened(n, i, g, k, w, l, s, b):
+  match n:
+    case True{}:
+      {==}
+    case False{}:
+      match i:
+        case False{}:
+          {==}
+        case True{}:
+          match g:
+            case True{}:
+              {==}
+            case False{}:
+              match k:
+                case True{}:
+                  {==}
+                case False{}:
+                  {==}
+
+def Laws.context_index_refuses_several_links_unopened(n, i, g, k, r, w, s, b):
+  match n:
+    case True{}:
+      {==}
+    case False{}:
+      match i:
+        case False{}:
+          {==}
+        case True{}:
+          match g:
+            case True{}:
+              {==}
+            case False{}:
+              match k:
+                case True{}:
+                  {==}
+                case False{}:
+                  match r:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match w:
+                        case True{}:
+                          {==}
+                        case False{}:
+                          {==}
+
+def Laws.context_index_refuses_an_oversize_file_unopened(n, i, g, k, r, w, l, b):
+  match n:
+    case True{}:
+      {==}
+    case False{}:
+      match i:
+        case False{}:
+          {==}
+        case True{}:
+          match g:
+            case True{}:
+              {==}
+            case False{}:
+              match k:
+                case True{}:
+                  {==}
+                case False{}:
+                  match r:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      match w:
+                        case True{}:
+                          {==}
+                        case False{}:
+                          match l:
+                            case True{}:
+                              {==}
+                            case False{}:
+                              {==}
+
+def Laws.context_index_refuses_a_binary_file():
   {==}
 
-def Laws.context_nudge_never_refuses_when_team_allows(enabled, has_team):
-  match has_team:
+def ctx_steer_only_page_dumps(cli: CtxWs.CtxHookCli, c: Bool, call: CtxWs.CtxHookCall) -> {Bool.and(CtxWs.steer_refuses(cli, c, call), Bool.not(CtxWs.page_dump_of(call))) == False{} : Bool}:
+  match cli:
+    case CtxWs.HookClaude{}:
+      match call:
+        case CtxWs.HookCommand{d}:
+          match d:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case CtxWs.HookOther{}:
+          {==}
+    case CtxWs.HookPi{}:
+      match call:
+        case CtxWs.HookCommand{d}:
+          match d:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case CtxWs.HookOther{}:
+          {==}
+    case CtxWs.HookPerProgram{}:
+      match c:
+        case False{}:
+          {==}
+        case True{}:
+          match call:
+            case CtxWs.HookCommand{d}:
+              match d:
+                case True{}:
+                  {==}
+                case False{}:
+                  {==}
+            case CtxWs.HookOther{}:
+              {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_steer_refuses_only_page_dumps(cli, c, call):
+  ctx_steer_only_page_dumps(cli, c, call)
+
+def Laws.context_before_refuses_only_page_dumps_the_team_let_pass(cli, c, call):
+  ctx_steer_only_page_dumps(cli, c, call)
+
+def Laws.context_before_keeps_the_teams_refusal(cli, c, call):
+  {==}
+
+def Laws.context_steer_starts_no_program_more(call):
+  {==}
+
+def Laws.context_hooks_add_no_kind_to_a_program_per_hook(w, c):
+  match w:
+    case CtxWs.HookBefore{}:
+      {==}
+    case CtxWs.HookAfter{}:
+      {==}
+
+def Laws.context_hooks_leave_pis_gate_as_the_team_has_it(c):
+  {==}
+
+def Laws.context_hooks_never_for_a_cli_without_hooks(w, c):
+  match w:
+    case CtxWs.HookBefore{}:
+      {==}
+    case CtxWs.HookAfter{}:
+      {==}
+
+def Laws.context_capture_never_replaces_a_context_tools_output(cli, c, o):
+  match cli:
+    case CtxWs.HookClaude{}:
+      match c:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+    case CtxWs.HookPi{}:
+      match c:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+    case CtxWs.HookPerProgram{}:
+      {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_capture_never_replaces_a_short_output(cli, c, t):
+  match cli:
+    case CtxWs.HookClaude{}:
+      match c:
+        case False{}:
+          {==}
+        case True{}:
+          match t:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+    case CtxWs.HookPi{}:
+      match c:
+        case False{}:
+          {==}
+        case True{}:
+          match t:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+    case CtxWs.HookPerProgram{}:
+      {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_capture_only_a_commands_output(cli, t, o):
+  match cli:
+    case CtxWs.HookClaude{}:
+      {==}
+    case CtxWs.HookPi{}:
+      {==}
+    case CtxWs.HookPerProgram{}:
+      {==}
+    case CtxWs.HookNone{}:
+      {==}
+
+def Laws.context_capture_never_for_a_program_per_hook(c, t, o):
+  {==}
+
+def Laws.context_nudge_at_most_three_a_turn(c, t, o, f, k):
+  match c:
     case False{}:
       {==}
     case True{}:
-      {==}
+      match t:
+        case True{}:
+          {==}
+        case False{}:
+          match o:
+            case False{}:
+              {==}
+            case True{}:
+              match f:
+                case True{}:
+                  {==}
+                case False{}:
+                  match k:
+                    case 0n:
+                      {==}
+                    case 1n+kp:
+                      {==}
 
-def Laws.context_nudge_silent_when_disabled(g, c, f, t, o, n):
-  {==}
-
-def Laws.context_nudge_silent_without_gateway(e, c, f, t, o, n):
-  match e:
+def Laws.context_nudge_never_for_context_tools(sent, f, c, o):
+  match c:
     case False{}:
       {==}
     case True{}:
-      {==}
-
-def Laws.context_nudge_silent_for_context_tools(e, g, c, f, o, n):
-  match e g c f:
-    case False{} _ _ _:
-      {==}
-    case True{} False{} _ _:
-      {==}
-    case True{} True{} False{} _:
-      {==}
-    case True{} True{} True{} True{}:
-      {==}
-    case True{} True{} True{} False{}:
-      {==}
-
-def Laws.context_nudge_respects_turn_cap(e, g, f, t, o, n):
-  match e g:
-    case False{} _:
-      {==}
-    case True{} False{}:
-      {==}
-    case True{} True{}:
       {==}

@@ -66,8 +66,10 @@ import {
   claudeHookCall,
   claudeHookOutput,
   claudeHooksConfig,
+  claudeReplacedOutput,
   setClaudeStopGrace,
 } from '../src/server/agents/claude';
+import { withContextHooks } from '../src/server/contextWorkspace';
 import type { TurnHooks } from '../src/server/hooks';
 import { AgentRunError, TURN_TIMEOUT_MS, clip, clipPath, summarizeInput, type AgentEvent } from '../src/server/agents/types';
 import type { NativeItemsOff, NativePart } from '../src/shared/types';
@@ -1787,6 +1789,23 @@ describe("the team's hooks, through Claude Code's hook callbacks", () => {
     expect(claudeHookAnswer('after', undefined)).toEqual({});
   });
 
+  it('replaces a long output with updatedToolOutput, in the shape the tool gave it, beside what after hooks said', () => {
+    const bash = { tool_response: { stdout: 'long', stderr: 'err', interrupted: false } };
+    expect(claudeReplacedOutput(bash, 'short')).toEqual({ stdout: 'short', stderr: '', interrupted: false });
+    expect(claudeReplacedOutput({ tool_response: 'long' }, 'short')).toBe('short');
+    expect(claudeReplacedOutput({ tool_response: ['a'] }, 'short')).toBe('short');
+    expect(claudeHookAnswer('after', undefined, 'short')).toEqual({
+      hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: 'short' },
+    });
+    expect(claudeHookAnswer('after', 'fix it', 'short')).toEqual({
+      decision: 'block',
+      reason: 'fix it',
+      hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: 'short' },
+    });
+    // Never before a call: a refusal or nothing.
+    expect(claudeHookAnswer('before', undefined, 'short')).toEqual({});
+  });
+
   describe.skipIf(process.platform === 'win32')('in a turn (stand-in claude)', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-claude-hooks-')));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -1827,6 +1846,30 @@ describe("the team's hooks, through Claude Code's hook callbacks", () => {
       expect(after.find((l) => l.hook === 'before')?.answer).toEqual({});
       expect(after.find((l) => l.hook === 'after')?.answer).toEqual({ decision: 'block', reason: 'lint failed' });
       expect(told.seen[1]).toEqual({ when: 'after', call: expect.objectContaining({ kind: 'command', output: 'a' }) });
+    });
+
+    it("answers with the output Context workspace captured in place of a long one, the team's hooks reading the whole", async () => {
+      const told = fake({ after: ['command'] }, undefined, 'lint failed');
+      const replaced: string[] = [];
+      const hooks = withContextHooks(told.hooks, {
+        enabled: true,
+        provider: 'claude',
+        gatewayGranted: true,
+        capture: async (call) => (replaced.push(call.output ?? ''), 'CAPTURED'),
+      })!;
+      const big = 'x'.repeat(20_000);
+      const lines = await run(hooks, { tool_name: 'Bash', tool_input: { command: 'make' }, tool_response: { stdout: big, stderr: '' } });
+      expect(lines.find((l) => 'hooks' in l)?.hooks).toMatchObject({
+        PreToolUse: [{ matcher: 'Bash|Monitor' }],
+        PostToolUse: [{ matcher: 'Bash|Monitor' }],
+      });
+      expect(lines.find((l) => l.hook === 'after')?.answer).toEqual({
+        decision: 'block',
+        reason: 'lint failed',
+        hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: { stdout: 'CAPTURED', stderr: '' } },
+      });
+      expect(replaced).toEqual([big]);
+      expect(told.seen.find((s) => s.when === 'after')?.call).toMatchObject({ output: big });
     });
 
     it('registers no hooks without them, and answers a callback it does not know with nothing', async () => {

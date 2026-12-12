@@ -685,7 +685,7 @@
             <h2 id="library-title">工具庫</h2>
             <p>按上方的<b>前往成員設定</b>，選擇成員即可調整<a href="#own-setup">它自行載入的工具</a>。</p>
             <p>
-              <b>設定 → 進階 → 工具庫</b>有八列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆，<a href="#context-workspace"><b>脈絡工作區</b></a>透過本機全文索引與沙盒指令篩選避免大輸出塞爆脈絡視窗（三者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
+              <b>設定 → 進階 → 工具庫</b>有八列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆，<a href="#context-workspace"><b>脈絡工作區</b></a>讓成員把很長的輸出、檔案和網頁先存起來再搜尋（三者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
             </p>
             <p><a href="../../../assets/media/docs/tools-library-desktop-zh-TW.webp">工具庫桌面版畫面</a> · <a href="../../../assets/media/docs/tools-library-phone-zh-TW.webp">工具庫手機版畫面</a></p>
           </section>
@@ -762,26 +762,29 @@
           <section id="context-workspace" aria-labelledby="context-workspace-title">
             <h2 id="context-workspace-title">脈絡工作區</h2>
             <p>
-              <b>設定 → 進階 → 工具庫 → 脈絡工作區</b>的<b>讓成員使用脈絡工作區工具</b>開著時（預設開啟，取消勾選並按這一列的<b>儲存</b>，或啟動時設
-              <code>RELAY_CONTEXT_WORKSPACE=off</code> 才會關閉），成員會透過 Harness Relay 的 gateway 取得各對話專屬的本機
-              SQLite FTS5 索引與沙盒指令篩選工具，避免大型測試輸出、長檔案、JSON 或網頁塞爆脈絡視窗。
+              <b>設定 → 進階 → 工具庫 → 脈絡工作區</b>的<b>讓成員把很長的輸出存起來再搜尋</b>開著時（預設開啟，取消勾選並按這一列的<b>儲存</b>，或啟動時設
+              <code>RELAY_CONTEXT_WORKSPACE=off</code> 才會關閉），成員不必把很長的日誌、檔案或網頁整份讀進上下文，而是先存在對話裡，再搜尋需要的部分。Grok、Muse
+              Code、Goose、Cline、OpenHands 與 Pi 只有在<b>完全存取</b>時才拿得到這些工具，和它們拿到 Harness Relay 其他工具一樣。
             </p>
             <ul>
               <li>
-                <b>本機分段索引與排序搜尋</b>：<code>context_index</code> 將工作目錄內的 UTF-8 檔案（依 Markdown 標題並保留程式碼區塊、JSON
-                鍵值／分段或行數切塊）或純文字寫入 SQLite FTS5，只回傳精簡摘要與大綱；<code>context_search</code> 以 Porter BM25
-                排序搜尋，並自動降級到 trigram 與子字串比對（兼顧符號與中文檢索）；<code>context_list</code> 可列出索引來源或讀取指定片段。
+                <b>檔案與文字</b>：成員把對話資料夾裡的檔案或手上的文字存起來，再用關鍵字搜尋（中文也可以），或照順序讀。Harness Relay
+                不讓成員讀的東西不會被存：<code>.git</code>、受保護路徑、專案的密鑰檔案、其他對話的 worktree，以及超過 2 MB 或不是文字的檔案。每個對話都能用，唯讀對話也是。
               </li>
               <li>
-                <b>一律沙盒執行的指令篩選</b>：<code>context_run</code> 不論對話權限（含完全存取）皆在 Harness Relay 自己的 OS
-                沙箱內執行唯讀指令（工作目錄唯讀、零寫入、無網路，原生 Windows 等無法啟動沙箱的環境直接拒絕）。短輸出直接回傳，大輸出自動建索引並只回傳命中的相關片段。
+                <b>網頁</b>：成員把公開網頁讀成文字存起來再搜尋。<b>完全存取</b>以下，每次讀取都會先問你那個網站，和對話的瀏覽器詢問新網站一樣（<b>本對話都允許</b>對那個網站有效）；開了<b>替我核准</b>時由首席成員審查；自動任務的執行只讀取你設為本對話都允許或首席成員核准的網站。它絕不連到這台電腦或你的區域網路，也不帶 cookie 或登入資訊。
               </li>
               <li>
-                <b>防 SSRF 的網頁擷取</b>：<code>context_fetch</code> 抓取公開的 HTTP(S) 網頁或 JSON API，每一跳重新導向都做 DNS／IP
-                固定檢查（封鎖本機、私有內網與雲端中繼資料位址），萃取出可讀純文字並建立本機索引，不把原始 HTML 塞進對話。
+                <b>指令</b>：在可以修改檔案的對話裡，成員可以在 Harness Relay 自己的沙箱裡執行只讀取的指令，例如 <code>git log</code> 或
+                <code>grep</code>，不論對話的權限：讀得到資料夾但不能修改，也不能連網。短的輸出直接回傳；長的會存起來，成員拿到開頭和結尾。建置、安裝與測試仍由成員在自己的回合裡執行。Windows
+                上只在伺服器跑在 WSL2 裡時可用（桌面 App 預設就是如此）；沙箱無法啟動的地方，這一列會說明，其他部分照常可用。
               </li>
               <li>
-                <b>溫和引導與嚴格隔離</b>：成員會透過簡報得知如何使用；在支援的 hook CLI 上遇到超大指令輸出時，也會附上不阻斷執行的提醒。所有索引依對話完全隔離、設有容量上限，刪除對話時一併清除。
+                <b>Claude Code 與 Pi 的長輸出</b>：它們自己執行的指令輸出超過 8,192 個字元時，Harness Relay 會把它存起來，成員拿到開頭和結尾，以及怎麼搜尋其餘部分。只會印出整個網頁的單純
+                <code>curl</code> 或 <code>wget</code> 會被拒絕，並提醒改用這裡的方式讀取網頁（Pi 只在團隊有指令執行前的 hook 時）。
+              </li>
+              <li>
+                <b>存下什麼、代價是什麼</b>：存起來的內容只留在這台電腦、只給那個對話用，刪除對話時一起刪除（每個對話最多 10 MB 文字，先刪最舊的）。這些工具每一輪都會佔用一點上下文，不論有沒有用到。
               </li>
             </ul>
           </section>

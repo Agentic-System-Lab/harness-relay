@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../fixtures';
 import { finishedReply, openTeamChat, send } from '../support/app';
@@ -7,8 +7,9 @@ import { relaySandbox } from '../support/clis';
 /*
  * Context workspace (Settings → Advanced → Tool library → Context workspace):
  * On by default in a new install (`RELAY_CONTEXT_WORKSPACE` unset); tests' servers start with it
- * off (`RELAY_CONTEXT_WORKSPACE=off`) unless a spec turns it on. Members can index local files,
- * search via SQLite FTS5 (BM25 + trigram/CJK), and run read-only sandboxed commands (`context_run`).
+ * off (`RELAY_CONTEXT_WORKSPACE=off`) unless a spec turns it on. Members can index local files and
+ * search them, and, in a chat that may edit files, run read-only commands in Harness Relay's own
+ * sandbox (`context_run`).
  */
 const nativeWindows = process.platform === 'win32';
 
@@ -20,7 +21,7 @@ test.describe('context workspace', () => {
     await expect(row).toContainText('Off for now by the environment variable RELAY_CONTEXT_WORKSPACE');
     const save = row.getByRole('button', { name: 'Save', exact: true });
     await expect(save).toBeDisabled();
-    await row.getByRole('checkbox', { name: 'Let members use Context workspace tools' }).check();
+    await row.getByRole('checkbox', { name: 'Let members set long output aside and search it' }).check();
     await save.click();
     await expect(row.getByRole('status')).toHaveText('Saved');
     await expect(row).not.toContainText('Off for now by the environment variable');
@@ -43,19 +44,37 @@ test.describe('context workspace', () => {
     await expect(second).toContainText('當連線逾時發生時，請檢查代理伺服器設定。');
   });
 
-  test('context_run executes read-only in Harness Relay’s sandbox and auto-indexes large output', async ({ page, relay }) => {
+  test('context_run runs in Harness Relay’s sandbox in a chat that may edit files, and indexes a long output', async ({ page, relay }) => {
     test.skip(nativeWindows, 'context_run requires Harness Relay’s OS sandbox (WSL2 on Windows)');
     const sandbox = relaySandbox();
     test.skip(!sandbox.ok, `Harness Relay's own sandbox does not work here: ${sandbox.reason}`);
 
     await relay.api('/api/context/settings', { method: 'PUT', body: { on: true } });
-    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'read-only' }, 'Context run');
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' }, 'Context run');
     const cmd = 'i=0; while [ $i -lt 320 ]; do echo "trace line $i normal payload"; i=$((i+1)); done; echo "NEEDLE_ALERT_777 found"';
     await send(page, JSON.stringify({ command: cmd, query: 'NEEDLE_ALERT_777' }) + ' e2e:mcp=context_run');
     const reply = await finishedReply(page, 'Claude');
     await expect(reply).toContainText('The context_run tool said:');
-    await expect(reply).toContainText('auto-indexed as ctx_');
+    await expect(reply).toContainText(/indexed as ctx_/);
     await expect(reply).toContainText('NEEDLE_ALERT_777 found');
+  });
+
+  test('context_run reads the working directory, but writes nothing there and reaches no network', async ({ page, relay }) => {
+    test.skip(nativeWindows, 'context_run requires Harness Relay’s OS sandbox (WSL2 on Windows)');
+    const sandbox = relaySandbox();
+    test.skip(!sandbox.ok, `Harness Relay's own sandbox does not work here: ${sandbox.reason}`);
+
+    await relay.api('/api/context/settings', { method: 'PUT', body: { on: true } });
+    writeFileSync(join(relay.workDir, 'readable.txt'), 'READABLE_MARK\n');
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit' }, 'Context run sandbox');
+    // Harness Relay's own server, which the host reaches: only the sandbox keeps the command from it.
+    const cmd = `cat readable.txt; echo x > written.txt; echo "WRITE=$?"; curl -s -m 5 -o /dev/null ${relay.base}/; echo "NET=$?"`;
+    await send(page, JSON.stringify({ command: cmd }) + ' e2e:mcp=context_run');
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply).toContainText('READABLE_MARK');
+    await expect(reply).toContainText(/WRITE=[1-9]/);
+    await expect(reply).toContainText(/NET=[1-9]/);
+    expect(existsSync(join(relay.workDir, 'written.txt'))).toBe(false);
   });
 
   test.describe('on a new server', () => {
@@ -67,7 +86,7 @@ test.describe('context workspace', () => {
         .locator('#settings-tools .library-category')
         .and(page.getByRole('group', { name: 'Context workspace', exact: true }));
       await expect(row).toContainText('On by default.');
-      const box = row.getByRole('checkbox', { name: 'Let members use Context workspace tools' });
+      const box = row.getByRole('checkbox', { name: 'Let members set long output aside and search it' });
       await expect(row).not.toContainText('environment variable');
       await expect(box).toBeChecked();
       expect(await relay.api('/api/context/settings')).toMatchObject({ on: true, source: 'default' });
