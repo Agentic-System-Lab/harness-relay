@@ -99,7 +99,8 @@ function buildCarryOverSnapshot(
   const last = byUser.at(-1);
   const summary: string[] = [];
   const isAnswered = (m: ChatMessage) => m === answered?.message;
-  if (first) summary.push(`Opening request: ${isAnswered(first) ? 'the message being answered, below' : short(textOf(first), 300)}`);
+  // The message being answered is never named as the opening request nor as the latest message: its place says where it is.
+  if (first && !isAnswered(first)) summary.push(`Opening request: ${short(textOf(first), 300)}`);
   if (last && last !== first && !isAnswered(last)) summary.push(`Latest user message in this part: ${short(textOf(last), 300)}`);
   if (answered) {
     // Where it was in the chat: after every summarized message, or among them.

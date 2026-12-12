@@ -2456,19 +2456,27 @@ law durable_step_taken_as_many_times_as_the_limit:
   for d: Nat
   {Dur.restarts_taking_step(1n+Nat.add(l, d), Dur.next_of(p), 0n, l) == l : Nat}
 
-# The messages that wait for the team: a run that answers a message of its own (a fix of the team checks, or a member's
-# turn taken again after a usage limit reset) takes none of them, whatever else it is, and they wait for the run after
-# it; any other run takes them.
-law durable_check_fix_takes_no_waiting_message:
+# The messages that wait for the team, through runs one after another: a run that answers a message of its own (a fix
+# of the team checks, or a member's turn taken again after a usage limit reset), whatever else it is, leaves every one
+# to the runs after it, as if it were not there; and whatever runs come before, once a run that takes them comes, the
+# runs take every one of them in all, none lost nor taken twice.
+law durable_check_fix_leaves_the_waiting_messages:
   for m: Bool
-  {Dur.takes_waiting_messages(True{}, m) == False{} : Bool}
+  for n: Nat
+  for rest: List<&2, Bool>
+  {Dur.taken_by_runs(Con{Dur.takes_waiting_messages(True{}, m), rest}, n) == Dur.taken_by_runs(rest, n) : Nat}
 
-law durable_made_up_turn_takes_no_waiting_message:
+law durable_made_up_turn_leaves_the_waiting_messages:
   for f: Bool
-  {Dur.takes_waiting_messages(f, True{}) == False{} : Bool}
+  for n: Nat
+  for rest: List<&2, Bool>
+  {Dur.taken_by_runs(Con{Dur.takes_waiting_messages(f, True{}), rest}, n) == Dur.taken_by_runs(rest, n) : Nat}
 
-law durable_other_runs_take_the_waiting_messages:
-  {Dur.takes_waiting_messages(False{}, False{}) == True{} : Bool}
+law durable_waiting_messages_taken_once:
+  for n: Nat
+  for pre: List<&2, Bool>
+  for post: List<&2, Bool>
+  {Dur.taken_by_runs(List.append(&2, Bool, pre, Con{Dur.takes_waiting_messages(False{}, False{}), post}), n) == n : Nat}
 
 # An automation's event is tried at least once, whatever its retries (0 turns them off, never the first try); with
 # retries off, its first failure gives it up; with one or more, it is tried again.
@@ -2494,30 +2502,64 @@ law durable_first_signal_retry_waits_the_set_time:
   for f: Nat
   {Dur.signal_retry_wait(1n, 1n+f) == 1n+f : Nat}
 
-# The user's Stop holds the chat for them, whatever held it before, through everything that lets go of the chat after it
-# (a request, a folder's hold, a carried-on run's hold, a run's end, a restart): Harness Relay starts nothing there by
-# itself, whatever else holds it or not, until a run starts, which ends the hold. Nothing but a Stop sets it.
-law durable_stop_holds_through_every_let_go:
-  for n: Nat
+# The user's Stop holds the chat until they go on. Whatever came before it, through anything after it but the user or
+# their automation acting after it (Harness Relay's own starts: what waits, a restart, a retry, a turn put off, a job's
+# end, a project's wake; what the user sent before the Stop; more Stops), the chat stays held, for the user whatever
+# else holds it or not, and none of those starts anything.
+law durable_stop_holds_until_the_user_goes_on:
+  for pre: List<&2, Dur.HoldEvent>
   for h: Bool
+  for qs: List<&2, Dur.Quiet>
+  {Dur.hold_after(List.append(&2, Dur.HoldEvent, pre, Con{Dur.HoldStop{}, Dur.quiet_events(qs)}), h) == True{} : Bool}
+
+law durable_stop_holds_the_chat_for_the_user:
+  for qs: List<&2, Dur.Quiet>
   for p: Bool
   for pl: Bool
   for d: Bool
   for c: Bool
   for b: Bool
-  {Dur.held_for_user(Dur.hold_after_let_gos(n, Dur.stop_hold_after(h, Dur.HoldStop{})), p, pl, d, c, b) == True{} : Bool}
+  {Dur.held_for_user(Dur.hold_after(Dur.quiet_events(qs), True{}), p, pl, d, c, b) == True{} : Bool}
 
-law durable_going_on_ends_the_stop_hold:
+law durable_nothing_starts_after_a_stop_until_the_user_goes_on:
   for h: Bool
-  {Dur.stop_hold_after(h, Dur.HoldGoOn{}) == False{} : Bool}
+  for qs: List<&2, Dur.Quiet>
+  {Dur.starts_from(Dur.quiet_events(qs), Dur.hold_step(h, Dur.HoldStop{})) == 0n : Nat}
 
-law durable_let_go_never_holds_a_free_chat:
-  for n: Nat
-  {Dur.hold_after_let_gos(n, False{}) == False{} : Bool}
+# The user or their automation acting after the Stop goes on: whatever came before, it starts, and ends the hold.
+law durable_the_user_going_on_starts:
+  for h: Bool
+  {Dur.starts_of(Dur.stop_gate(h, Dur.ByUserAfter{})) == True{} : Bool}
 
-# With nothing holding it for the user, a chat that comes free takes up what waits.
-law durable_nothing_holds_a_free_chat:
-  {Dur.held_for_user(False{}, False{}, False{}, False{}, False{}, False{}) == False{} : Bool}
+law durable_the_user_going_on_ends_the_hold:
+  for pre: List<&2, Dur.HoldEvent>
+  for h: Bool
+  {Dur.hold_after(List.append(&2, Dur.HoldEvent, pre, Con{Dur.HoldAct{Dur.ByUserAfter{}}, Nil{}}), h) == False{} : Bool}
+
+# A run the user stopped, cut off by Harness Relay stopping before it wound down, goes no further at the restart, whatever
+# else is so: no turn of it, no step its end was about to take, no retry of its schedule's time. One they did not stop is
+# decided as before (`recovery_step()`), so every law of that holds for it.
+law durable_stopped_run_goes_no_further_at_restart:
+  for b: Bool
+  for w: Bool
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.goes_on_after_restart(Dur.recovery_of(b, w, True{}, t, tl, n, c, r, l)) == False{} : Bool}
+
+law durable_unstopped_run_recovers_as_before:
+  for b: Bool
+  for w: Bool
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_of(b, w, False{}, t, tl, n, c, r, l) == Dur.recovery_step(b, w, t, tl, n, c, r, l) : Dur.RecoveryStep}
 
 # The claims on a chat while a run is set up there (`StartClaims`): the user's Stop marks the claims held when it is
 # pressed, and only those. A claim made after the Stop starts unstopped (so a Stop never reaches a later run); one let go

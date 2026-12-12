@@ -43,6 +43,7 @@ import {
 import { repoStore } from '../src/server/workspace';
 import { slow } from './timeouts';
 import { t } from '../src/server/i18n';
+import { HttpError } from '../src/server/errors';
 
 const keys = new Map<string, string>();
 let ran: { env: NodeJS.ProcessEnv; stdin?: string }[] = [];
@@ -214,6 +215,26 @@ describe('secrets cards', () => {
     expect(calls.at(-1)!.prompt).toContain('Secrets kept for this working directory (their values are never shown to you): TOKEN.');
     expect(JSON.stringify(store.get(conv.id))).not.toContain('tok-123456');
     await expect(orchestrator.answerSecrets(conv.id, msg.id, part.id, { decline: true })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("queues the answer when its send is refused at the last moment, as the user's own act: it ends the Stop's hold", async () => {
+    const conv = conversation({ mode: 'relay' });
+    fake.reply = (name) =>
+      name === 'Alice' && !calls.some((c) => c.name === 'Alice' && c.prompt.includes('declined'))
+        ? '<secret name="TOKEN">needed</secret>'
+        : 'Thanks.';
+    await orchestrator.send(conv.id, 'go');
+    await finish(conv.id);
+    const { msg, part } = partOf(conv.id, 'secrets');
+    // Held by the user's Stop (as one read back after a restart is).
+    const held = store.get(conv.id)!;
+    held.heldByStop = true;
+    store.saveHeldByStop(held);
+    const refused = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new HttpError(409, 'busy'));
+    await withLang('en', () => orchestrator.answerSecrets(conv.id, msg.id, part.id, { decline: true }));
+    refused.mockRestore();
+    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual([expect.stringContaining('TOKEN')]);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
   });
 
   it('declines them all, and refuses an answer with no value', async () => {
@@ -578,6 +599,17 @@ describe('fixed command cards', () => {
       // As when it stops the team, the chat's Stop holds the chat for the user until they go on (`heldByStop`).
       expect(store.get(conv.id)!.heldByStop).toBe(true);
       await orchestrator.send(conv.id, 'go on');
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+      await finish(conv.id);
+      // Its card's own Stop is the user's Stop too: it holds the chat the same way, until they go on.
+      h.aborted = false;
+      await orchestrator.tryCommand(conv.id, id);
+      await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run?.status).toBe('running'));
+      orchestrator.stopCommand(conv.id, id);
+      await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run).toMatchObject({ status: 'error', stopped: true }));
+      expect(h.aborted).toBe(true);
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      await orchestrator.send(conv.id, 'go on again');
       expect(store.get(conv.id)!.heldByStop).toBeUndefined();
       await finish(conv.id);
 
@@ -1787,11 +1819,11 @@ describe('a schedule that runs a fixed command first', () => {
     expect(ran).toHaveLength(1);
     // Kept with the automation, for this command alone: a restart finds it and does not run the command again, which may
     // have recorded the item as seen.
-    expect(store.heldScheduleEvent(conv.id, id)).toMatchObject({
+    expect(store.heldScheduleEvent(conv.id, store.get(conv.id)!.schedule!.id, id)).toMatchObject({
       event: expect.stringContaining('1 new item'),
       eventSource: 'command',
     });
-    expect(store.heldScheduleEvent(conv.id, 'another')).toBeUndefined();
+    expect(store.heldScheduleEvent(conv.id, store.get(conv.id)!.schedule!.id, 'another')).toBeUndefined();
     const s2 = new Store(db);
     const after = new Orchestrator(s2, new Hub(), settings, {
       context: async () => ({ available: ['claude'], catalog: [], presets: s2.listPresets() }),
@@ -1804,7 +1836,7 @@ describe('a schedule that runs a fixed command first', () => {
     expect(ran).toHaveLength(1);
     expect(s2.get(conv.id)!.messages.find((m) => m.author.kind === 'user')!.event).toContain('1 new item');
     // Sent: nothing held any more.
-    expect(s2.heldScheduleEvent(conv.id, id)).toBeUndefined();
+    expect(s2.heldScheduleEvent(conv.id, s2.get(conv.id)!.schedule!.id, id)).toBeUndefined();
     // Held again, then its command removed from the automation, as removing the command does: forgotten (its id may
     // come back with its name).
     const busy = after as unknown as { reserved: Map<string, Promise<void>> };
@@ -1814,14 +1846,14 @@ describe('a schedule that runs a fixed command first', () => {
     };
     expect((await after.sendScheduled(conv.id)).result).toBe('busy');
     busy.reserved.delete(conv.id);
-    expect(s2.heldScheduleEvent(conv.id, id)).toBeDefined();
+    expect(s2.heldScheduleEvent(conv.id, s2.get(conv.id)!.schedule!.id, id)).toBeDefined();
     const c = s2.get(conv.id)!;
     const { command: _gone, ...without } = c.schedule!;
     c.schedule = without;
     s2.saveSchedule(c);
     c.schedule = { ...without, command: id };
     s2.saveSchedule(c);
-    expect(s2.heldScheduleEvent(conv.id, id)).toBeUndefined();
+    expect(s2.heldScheduleEvent(conv.id, s2.get(conv.id)!.schedule!.id, id)).toBeUndefined();
     // Held again, then the automation set to run its command alone: that run is the team's no more, and drops it.
     expect((await after.sendScheduled(conv.id)).result).toBe('busy');
     busy.reserved.delete(conv.id);
@@ -1829,7 +1861,70 @@ describe('a schedule that runs a fixed command first', () => {
     s2.saveSchedule(c);
     play = () => ({ code: 0, stdout: 'nothing new' });
     expect((await after.sendScheduled(conv.id)).result).toBe('ran');
-    expect(s2.heldScheduleEvent(conv.id, id)).toBeUndefined();
+    expect(s2.heldScheduleEvent(conv.id, s2.get(conv.id)!.schedule!.id, id)).toBeUndefined();
+  });
+
+  it('never sends, nor keeps for the next one, what its command found for an automation deleted, or deleted and made again, as it ran or as its message started', async () => {
+    const reserved = (orchestrator as unknown as { reserved: Map<string, Promise<void>> }).reserved;
+    for (const how of ['gone', 'remade'] as const)
+      for (const when of ['command, free', 'command, busy', 'start'] as const) {
+        const label = `${how} as its ${when}`;
+        const { conv } = await scheduled();
+        const old = store.get(conv.id)!.schedule!;
+        const change = () => {
+          const c = store.get(conv.id)!;
+          delete c.schedule;
+          store.saveSchedule(c);
+          if (how === 'gone') return;
+          const { id: _old, ...again } = old;
+          c.schedule = { ...again, text: 'Post what the new check found.' };
+          store.saveSchedule(c);
+        };
+        play = () => {
+          if (when === 'command, busy') reserved.set(conv.id, Promise.resolve());
+          if (when !== 'start') change();
+          return { code: 10, stdout: '1 new item' };
+        };
+        const real = orchestrator.prepareWorkspace.bind(orchestrator);
+        const spy = vi.spyOn(orchestrator, 'prepareWorkspace').mockImplementation(async (c) => {
+          if (when === 'start') change();
+          return real(c);
+        });
+        try {
+          const sent = await withLang('en', () => orchestrator.sendScheduled(conv.id));
+          reserved.delete(conv.id);
+          await finish(conv.id);
+          expect(sent, label).toEqual({ result: 'skipped', reason: withLang('en', () => t().eventRefused(how)) });
+        } finally {
+          spy.mockRestore();
+        }
+        // Nothing posted, no turn, and nothing kept for the new automation, nor under the old one's id.
+        expect(calls, label).toHaveLength(0);
+        expect(
+          store.get(conv.id)!.messages.filter((m) => m.author.kind === 'user'),
+          label,
+        ).toEqual([]);
+        const now = store.get(conv.id)!.schedule;
+        expect(now?.id, label).not.toBe(old.id);
+        if (now) expect(store.heldScheduleEvent(conv.id, now.id, now.command!), label).toBeUndefined();
+        expect(store.heldScheduleEvent(conv.id, old.id, old.command!), label).toBeUndefined();
+        // The new one's own run goes as any: its command runs again, and what it finds is its own.
+        if (now) {
+          ran.length = 0;
+          play = () => ({ code: 10, stdout: '2 new items' });
+          expect((await withLang('en', () => orchestrator.sendScheduled(conv.id))).result, label).toBe('sent');
+          await finish(conv.id);
+          expect(ran, label).toHaveLength(1);
+          const posted = store.get(conv.id)!.messages.filter((m) => m.author.kind === 'user');
+          expect(
+            posted.map((m) => m.event),
+            label,
+          ).toEqual([expect.stringContaining('2 new items')]);
+          expect(textOf(posted[0]!), label).toContain('Post what the new check found.');
+        }
+        calls.length = 0;
+        ran.length = 0;
+      }
   });
 
   it('sends what it found once: another send of the automation while one is under way is busy, and runs nothing', async () => {
@@ -1844,7 +1939,7 @@ describe('a schedule that runs a fixed command first', () => {
       return real(c);
     });
     const first = orchestrator.sendScheduled(conv.id);
-    await vi.waitFor(() => expect(store.heldScheduleEvent(conv.id, id)).toBeDefined());
+    await vi.waitFor(() => expect(store.heldScheduleEvent(conv.id, store.get(conv.id)!.schedule!.id, id)).toBeDefined());
     // Run once now meanwhile: busy, the command not run again, what it found not sent a second time.
     expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toMatchObject({ result: 'busy' });
     open();
@@ -1853,7 +1948,7 @@ describe('a schedule that runs a fixed command first', () => {
     expect(ran).toHaveLength(1);
     const sent = store.get(conv.id)!.messages.filter((m) => m.event?.includes('1 new item'));
     expect(sent).toHaveLength(1);
-    expect(store.heldScheduleEvent(conv.id, id)).toBeUndefined();
+    expect(store.heldScheduleEvent(conv.id, store.get(conv.id)!.schedule!.id, id)).toBeUndefined();
   });
 
   it('waits, as busy, while a run writes in its folder, and never runs a held finding for another command', async () => {

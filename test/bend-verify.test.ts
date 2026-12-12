@@ -109,7 +109,9 @@ import {
   shouldContinueAsNew,
   signalDisposition,
   heldForUser,
+  stopGate,
   stopHoldAfter,
+  type StopActor,
   type StopHoldEvent,
   attemptSession,
   resumesAfterStep,
@@ -2418,6 +2420,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const steps: Record<string, string> = {
       StepSettle: 'settle',
       StepWaitUser: 'wait_user',
+      StepStopped: 'stopped',
       StepRetryTracked: 'retry_tracked',
       StepResumeSession: 'resume_session',
       StepResumeFresh: 'resume_fresh',
@@ -2435,26 +2438,28 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const seen = new Set<string>();
     for (const busy of [false, true])
       for (const waitingUser of [false, true])
-        for (const tracked of [false, true])
-          for (const turnsLeft of [false, true])
-            for (const [next, bNext] of nexts)
-              for (const clean of [false, true])
-                for (const resumes of [0, 1, 2, 3])
-                  for (const limit of [0, 1, 2]) {
-                    const ts = durableRecoveryStep({
-                      busy,
-                      waitingUser,
-                      tracked,
-                      turnsLeft,
-                      ...(next ? { next } : {}),
-                      clean,
-                      resumes,
-                      limit,
-                    });
-                    const b = dur.recovery_step!(busy, waitingUser, tracked, turnsLeft, { $: bNext }, clean, resumes, limit);
-                    expect(ts).toBe(steps[tag(b)]);
-                    seen.add(ts);
-                  }
+        for (const stopped of [false, true])
+          for (const tracked of [false, true])
+            for (const turnsLeft of [false, true])
+              for (const [next, bNext] of nexts)
+                for (const clean of [false, true])
+                  for (const resumes of [0, 1, 2, 3])
+                    for (const limit of [0, 1, 2]) {
+                      const ts = durableRecoveryStep({
+                        busy,
+                        waitingUser,
+                        stopped,
+                        tracked,
+                        turnsLeft,
+                        ...(next ? { next } : {}),
+                        clean,
+                        resumes,
+                        limit,
+                      });
+                      const b = dur.recovery_of!(busy, waitingUser, stopped, tracked, turnsLeft, { $: bNext }, clean, resumes, limit);
+                      expect(ts).toBe(steps[tag(b)]);
+                      seen.add(ts);
+                    }
     expect([...seen].sort()).toEqual(Object.values(steps).sort());
 
     // Restarts in a row on a run whose end keeps its step, each counted as the store counts it: how many take it before
@@ -2468,6 +2473,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             const step = durableRecoveryStep({
               busy: false,
               waitingUser: false,
+              stopped: false,
               tracked: false,
               turnsLeft: false,
               ...(next ? { next } : {}),
@@ -2620,10 +2626,30 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const turnsLeft of [false, true])
           expect(waitsAtRestart({ chatPaused, answersOne, turnsLeft })).toBe(dur.waits_at_restart!(chatPaused, answersOne, turnsLeft));
 
-    // Who takes the messages that wait, and those sent while it runs: every kind of run.
+    // Who takes the messages that wait, and those sent while it runs: every kind of run; and the messages through every
+    // run of up to three runs one after another, each of every kind, as `deliverBefore()` takes them.
+    const runKinds: { fixChecks: boolean; madeUp: boolean }[] = [];
     for (const fixChecks of [false, true])
-      for (const madeUp of [false, true])
+      for (const madeUp of [false, true]) {
         expect(takesWaitingMessages({ fixChecks, madeUp })).toBe(dur.takes_waiting_messages!(fixChecks, madeUp));
+        runKinds.push({ fixChecks, madeUp });
+      }
+    const runsOf = (n: number): (typeof runKinds)[] => (n === 0 ? [[]] : runsOf(n - 1).flatMap((r) => runKinds.map((k) => [...r, k])));
+    for (let len = 0; len <= 3; len++)
+      for (const runs of runsOf(len))
+        for (const n of [0, 1, 3]) {
+          let [left, taken] = [n, 0];
+          for (const run of runs) {
+            if (!takesWaitingMessages(run)) continue;
+            taken += left;
+            left = 0;
+          }
+          const list = runs.reduceRight<unknown>(
+            (tail, k) => ({ $: 'Con', head: dur.takes_waiting_messages!(k.fixChecks, k.madeUp), tail }),
+            { $: 'Nil' },
+          );
+          expect(taken).toBe(Number(dur.taken_by_runs!(list, n)));
+        }
 
     // The tries an automation's event gets, and the waits between them, in minutes on the model's side: every setting the
     // limits allow at their ends and around the default, every try.
@@ -2738,17 +2764,34 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 ).toBe(true);
               }
 
-    // The user's Stop hold after each event, from either state; and a run of events that let go of the chat after a Stop,
-    // as the orchestrator applies them, one at a time.
-    const holdEvent: Record<StopHoldEvent, string> = { stop: 'HoldStop', go_on: 'HoldGoOn', let_go: 'HoldLetGo' };
-    for (const held of [false, true])
-      for (const event of ['stop', 'go_on', 'let_go'] as const)
-        expect(stopHoldAfter(held, event)).toBe(dur.stop_hold_after!(held, { $: holdEvent[event] }));
-    for (const n of [0, 1, 4]) {
-      let held = stopHoldAfter(false, 'stop');
-      for (let i = 0; i < n; i++) held = stopHoldAfter(held, 'let_go');
-      expect(held).toBe(dur.hold_after_let_gos!(n, dur.stop_hold_after!(false, { $: 'HoldStop' })));
+    // The user's Stop (`stopGate()`, the one decision `start()`, `enqueue()` and an automation's send apply), from either
+    // state, for whoever acts; then every run of up to four events (a Stop, Harness Relay's own start, the user acting
+    // before the latest Stop or after it), from either state, one at a time as the orchestrator applies them: the hold
+    // after it and how many of them start.
+    const actor: Record<StopActor, string> = { relay: 'ByRelay', before: 'ByUserBefore', after: 'ByUserAfter' };
+    const bendEvent = (e: StopHoldEvent) => (e === 'stop' ? { $: 'HoldStop' } : { $: 'HoldAct', by: { $: actor[e] } });
+    const holdEvents: StopHoldEvent[] = ['stop', 'relay', 'before', 'after'];
+    for (const held of [false, true]) {
+      for (const by of ['relay', 'before', 'after'] as const) {
+        const b = dur.stop_gate!(held, { $: actor[by] }) as { held: boolean; starts: boolean };
+        expect(stopGate(held, by)).toEqual({ starts: b.starts, held: b.held });
+      }
+      for (const e of holdEvents) expect(stopHoldAfter(held, e)).toBe(dur.stop_hold_after!(held, bendEvent(e)));
     }
+    const eventRuns = (n: number): StopHoldEvent[][] =>
+      n === 0 ? [[]] : eventRuns(n - 1).flatMap((r) => holdEvents.map((e) => [...r, e]));
+    for (let len = 0; len <= 4; len++)
+      for (const evs of eventRuns(len))
+        for (const from of [false, true]) {
+          let [held, starts] = [from, 0];
+          for (const e of evs) {
+            if (e !== 'stop' && stopGate(held, e).starts) starts++;
+            held = stopHoldAfter(held, e);
+          }
+          const list = evs.reduceRight<unknown>((tail, e) => ({ $: 'Con', head: bendEvent(e), tail }), { $: 'Nil' });
+          expect(held).toBe(dur.hold_after!(list, from));
+          expect(starts).toBe(Number(dur.starts_along!(list, from)));
+        }
 
     // What holds a chat for the user: every combination of the six holds.
     for (let bits = 0; bits < 64; bits++) {

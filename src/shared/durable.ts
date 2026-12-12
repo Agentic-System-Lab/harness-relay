@@ -80,6 +80,8 @@ export function canAdvancePhase(from: DurableRunPhase, to: DurableRunPhase): boo
  * What a restart does with a run it cut off (`Orchestrator.resumeInterrupted()`), whatever started it:
  * - `settle`: nothing to carry on, or the conversation was taken for something else meanwhile: the run is over;
  * - `wait_user`: a member asked the user: the answer carries it on, never Harness Relay by itself;
+ * - `stopped`: the user's Stop holds the chat (`Conversation.heldByStop`): the run is over as a run they stopped is,
+ *   nothing of it carried on or taken (no turn, no step its end was about to take, no retry of its schedule's time);
  * - `retry_tracked`: a tracking schedule's run: its schedule tries it again, its own tries counted (`retryTracked()`);
  * - `resume_session` / `resume_fresh`: the team's turns carry on, the members cut off in their sessions after a
  *   shutdown, in fresh ones after a crash (one of their CLIs may still be running);
@@ -90,7 +92,16 @@ export function canAdvancePhase(from: DurableRunPhase, to: DurableRunPhase): boo
  *   checks fix starts, the messages that waited go), while restarts are left, as for turns.
  */
 export type RecoveryStep =
-  'settle' | 'wait_user' | 'retry_tracked' | 'resume_session' | 'resume_fresh' | 'hand_back' | 'answer' | 'auto_fix' | 'drain_queue';
+  | 'settle'
+  | 'wait_user'
+  | 'stopped'
+  | 'retry_tracked'
+  | 'resume_session'
+  | 'resume_fresh'
+  | 'hand_back'
+  | 'answer'
+  | 'auto_fix'
+  | 'drain_queue';
 
 /** The step a run's end was about to take when Harness Relay stopped. */
 export type PendingStep = 'answer' | 'auto_fix' | 'drain_queue';
@@ -100,6 +111,11 @@ export interface RecoveryInput {
   busy: boolean;
   /** A member asked the user (`Conversation.pause`). */
   waitingUser: boolean;
+  /**
+   * The user's Stop holds the chat (`Conversation.heldByStop`): Harness Relay stopped (or crashed) before the run they
+   * stopped wound down, so its record was left `running`.
+   */
+  stopped: boolean;
   /** A tracking schedule's run that the schedule still counts on (`DurableCheckpoint.tracking.retries`). */
   tracked: boolean;
   /** Turns left to take, in the mode the conversation is still in (`restartSchedule()`). */
@@ -131,6 +147,7 @@ export function resumesAfterStep(resumes: number): number {
 export function recoveryStep(i: RecoveryInput): RecoveryStep {
   if (i.busy) return 'settle';
   if (i.waitingUser) return 'wait_user';
+  if (i.stopped) return 'stopped';
   if (i.tracked) return 'retry_tracked';
   const under = resumesAfterRestart(i.resumes, i.limit);
   if (i.turnsLeft) return !under ? 'hand_back' : i.clean ? 'resume_session' : 'resume_fresh';
@@ -354,20 +371,34 @@ export function signalFailsWithRun(i: SignalRunEndInput): boolean {
 }
 
 /**
- * What changes the user's Stop hold (`Conversation.heldByStop`): their Stop (`stop`); the user going on (`go_on`: a
- * message of theirs or their automation's that starts a run or waits in the queue, or a run that starts, theirs or their
- * automation's, as Harness Relay's own starts wait on the hold); and anything else that lets go of the chat (`let_go`:
- * a request's reservation, a folder's hold, a carried-on run's hold, a run's end, a restart).
+ * Who a run's start, or a message put in the queue, comes from, for the user's Stop (`Conversation.heldByStop`):
+ * - `relay`: Harness Relay itself: the messages that wait, a restart carrying a run on or taking the step its end was
+ *   about to take, a retry of an automation's time or event, a turn put off until a usage limit reset, a job's end, a
+ *   project's wake or planned first message, a fix the team checks start, the team a design made answering;
+ * - `after`: the user or their automation acting after the chat's latest Stop: their message, a click that starts a run
+ *   (Retry, Fix, a team confirmed), an automation's time or event as it comes, Run once now;
+ * - `before`: the same, acted before the latest Stop, reaching the chat after it (a message steered into a turn the
+ *   Stop ended, put in the queue instead).
  */
-export type StopHoldEvent = 'stop' | 'go_on' | 'let_go';
+export type StopActor = 'relay' | 'before' | 'after';
 
 /**
- * The Stop hold after `event`: the user's Stop sets it, the user going on ends it (a run stopped while it was being set
- * up does not start: its Stop holds), and nothing else changes it, so that whatever lets go of the chat after a Stop
- * starts nothing by itself (`heldForUser()`) until the user goes on.
+ * The user's Stop, one decision wherever a run would start (`Orchestrator.start()`), a message joins the queue
+ * (`enqueue()`) or an automation's message goes (`deliverScheduled()`), and at a restart (`recoveryStep()`'s
+ * `stopped`): while it holds the chat, only the user or their automation acting after it starts anything (`starts`), and
+ * that ends the hold (`held`); Harness Relay's own starts wait, and so does what the user sent before it.
  */
+export function stopGate(held: boolean, by: StopActor): { starts: boolean; held: boolean } {
+  const goesOn = by === 'after';
+  return { starts: !held || goesOn, held: held && !goesOn };
+}
+
+/** What changes the user's Stop hold: their Stop (`stop`), or a start or a message put in the queue by a `StopActor`. */
+export type StopHoldEvent = 'stop' | StopActor;
+
+/** The Stop hold after `event`: set by the user's Stop, ended only as `stopGate()` says. */
 export function stopHoldAfter(held: boolean, event: StopHoldEvent): boolean {
-  return event === 'stop' ? true : event === 'go_on' ? false : held;
+  return event === 'stop' || stopGate(held, event).held;
 }
 
 /** What holds a chat for the user (`Orchestrator.userHolds()`). */

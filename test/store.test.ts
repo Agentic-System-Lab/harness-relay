@@ -1796,50 +1796,60 @@ describe('Store (SQLite)', () => {
       c.schedule = automation('check');
       store.saveSchedule(c);
     }
-    store.holdScheduleEvent(a.id, 'check', { event: 'first', eventSource: 'command' });
-    store.holdScheduleEvent(b.id, 'check', { event: 'of b', eventSource: 'command' });
+    store.holdScheduleEvent(a.id, a.schedule?.id, 'check', { event: 'first', eventSource: 'command' });
+    store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'of b', eventSource: 'command' });
     // A later finding takes the place of the one before: the command found both since its last send.
-    store.holdScheduleEvent(a.id, 'check', { event: 'second', eventSource: 'command' });
+    store.holdScheduleEvent(a.id, a.schedule?.id, 'check', { event: 'second', eventSource: 'command' });
     // Across a restart, never with the automation the client gets.
     const again = new Store(db);
-    expect(again.heldScheduleEvent(a.id, 'check')).toEqual({ event: 'second', eventSource: 'command' });
+    expect(again.heldScheduleEvent(a.id, a.schedule?.id, 'check')).toEqual({ event: 'second', eventSource: 'command' });
     expect(JSON.stringify(again.get(a.id)!.schedule)).not.toContain('second');
     // For that command alone, and none held for one the automation does not run.
-    expect(store.heldScheduleEvent(a.id, 'other')).toBeUndefined();
-    store.holdScheduleEvent(a.id, 'other', { event: 'not its', eventSource: 'command' });
-    expect(store.heldScheduleEvent(a.id, 'other')).toBeUndefined();
+    expect(store.heldScheduleEvent(a.id, a.schedule?.id, 'other')).toBeUndefined();
+    store.holdScheduleEvent(a.id, a.schedule?.id, 'other', { event: 'not its', eventSource: 'command' });
+    expect(store.heldScheduleEvent(a.id, a.schedule?.id, 'other')).toBeUndefined();
     // Any other save of the automation keeps it; its message gone, it is gone for that chat only.
     a.schedule = { ...a.schedule!, text: 'check the inbox again', updatedAt: 2 };
     store.saveSchedule(a);
-    expect(store.heldScheduleEvent(a.id, 'check')).toBeDefined();
-    store.dropScheduleEvent(a.id);
-    expect(store.heldScheduleEvent(a.id, 'check')).toBeUndefined();
-    expect(store.heldScheduleEvent(b.id, 'check')).toBeDefined();
+    expect(store.heldScheduleEvent(a.id, a.schedule?.id, 'check')).toBeDefined();
+    store.dropScheduleEvent(a.id, a.schedule?.id);
+    expect(store.heldScheduleEvent(a.id, a.schedule?.id, 'check')).toBeUndefined();
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeDefined();
     // Another command, the command alone, or the command removed from it: gone.
     for (const change of [{ command: 'other' }, { commandOnly: true }, { command: undefined }] as Partial<ConversationSchedule>[]) {
       b.schedule = automation('check');
       store.saveSchedule(b);
-      store.holdScheduleEvent(b.id, 'check', { event: 'of b', eventSource: 'command' });
+      store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'of b', eventSource: 'command' });
       b.schedule = { ...b.schedule, ...change };
       store.saveSchedule(b);
       b.schedule = automation('check');
       store.saveSchedule(b);
-      expect(store.heldScheduleEvent(b.id, 'check')).toBeUndefined();
+      expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeUndefined();
     }
-    // The automation removed, and made again with the same command: nothing of the old one goes.
-    store.holdScheduleEvent(b.id, 'check', { event: 'of b', eventSource: 'command' });
+    // The automation removed, and made again with the same command: nothing of the old one goes; and what a run of the
+    // old one's command finds after (it ran as the automation was deleted) is never held for the new one, nor does the
+    // old one's message going drop what the new one holds.
+    store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'of b', eventSource: 'command' });
+    const old = b.schedule!.id;
     delete b.schedule;
     store.saveSchedule(b);
     b.schedule = automation('check');
     store.saveSchedule(b);
-    expect(store.heldScheduleEvent(b.id, 'check')).toBeUndefined();
+    expect(b.schedule.id).not.toBe(old);
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeUndefined();
+    store.holdScheduleEvent(b.id, old, 'check', { event: 'found for the old one', eventSource: 'command' });
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeUndefined();
+    expect(store.heldScheduleEvent(b.id, old, 'check')).toBeUndefined();
+    store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'of the new one', eventSource: 'command' });
+    store.dropScheduleEvent(b.id, old);
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toEqual({ event: 'of the new one', eventSource: 'command' });
     // One that runs the command alone neither keeps a finding (one held as it was switched) nor gives back one kept.
     b.schedule = automation('check', { commandOnly: true });
     store.saveSchedule(b);
-    store.holdScheduleEvent(b.id, 'check', { event: 'while switched', eventSource: 'command' });
+    store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'while switched', eventSource: 'command' });
     expect(db.prepare('SELECT held_event FROM schedules WHERE conversation_id = ?').get(b.id)).toEqual({ held_event: null });
     db.prepare('UPDATE schedules SET held_event = ? WHERE conversation_id = ?').run('{"event":"old","eventSource":"command"}', b.id);
-    expect(store.heldScheduleEvent(b.id, 'check')).toBeUndefined();
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeUndefined();
   });
 
   it("keeps the user's Stop holding a chat, and an automation's own id: kept through its changes, another one's once made again (schema 74)", () => {

@@ -728,6 +728,47 @@ describe('team checks: commands', () => {
     expect(conv.queue ?? []).toEqual([]);
   });
 
+  it("Check again the user stops starts nothing at its end: what was written meanwhile waits for the user's next message", async () => {
+    const conv = commanded('true');
+    orchestrator.checkCommandDeps = gated(Promise.resolve());
+    await orchestrator.send(conv.id, 'go');
+    await finish(conv.id);
+    let open!: () => void;
+    orchestrator.checkCommandDeps = gated(new Promise((r) => (open = r)));
+    await orchestrator.recheckChecks(conv.id, lastCard(conv).id);
+    expect((await orchestrator.send(conv.id, 'MEANWHILE')).queued).toBe(true);
+    const before = calls.length;
+    orchestrator.stop(conv.id);
+    open();
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+    await finish(conv.id);
+    expect(calls).toHaveLength(before);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(conv.queue?.map(textOf)).toEqual(['MEANWHILE']);
+    await orchestrator.send(conv.id, 'go on');
+    await finish(conv.id);
+    expect(calls[before]!.prompt).toContain('MEANWHILE');
+    expect(calls[before]!.prompt).toContain('go on');
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
+  it("asks a member to fix it after the user's Stop: their own act, which starts and ends the hold", async () => {
+    const conv = checked();
+    fake.during = (name) => name === 'Bob' && writeFileSync(join(project, '.env'), 'A=2\n');
+    await orchestrator.send(conv.id, 'go');
+    await finish(conv.id);
+    const card = lastCard(conv);
+    const live = store.get(conv.id)!;
+    live.heldByStop = true;
+    store.saveHeldByStop(live);
+    fake.during = (name) => name === 'Bob' && writeFileSync(join(project, '.env'), 'A=1\n');
+    calls.length = 0;
+    await withLang('en', () => orchestrator.fixChecks(conv.id, card.id, 'b'));
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Bob']);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
   it('tries a command on the working directory as it is, posting nothing', async () => {
     const conv = commanded('true');
     orchestrator.checkCommandDeps = gated(Promise.resolve());

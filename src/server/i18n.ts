@@ -1248,6 +1248,7 @@ const zhTW = {
   planLeadUnavailable: '首席成員的帳號或模型目前無法使用',
   planNoCurrentTeam: '這個對話還沒有團隊可以沿用',
   planAwaitingConfirm: '請先確認首席成員設計的團隊，團隊才會開始回答',
+  stopHeld: '你按了停止：在你送出訊息之前，這個對話不會自己開始任何事',
   // Asking the lead agent to change a team (team drawer)
   reviseEmpty: '請先說明想怎麼調整團隊',
   reviseTooLong: (max: number) => `調整說明最多 ${max} 個字`,
@@ -3141,6 +3142,7 @@ const en: ServerMessages = {
   planLeadUnavailable: 'the lead member’s account or model is currently unavailable',
   planNoCurrentTeam: 'this conversation has no team to keep yet',
   planAwaitingConfirm: 'Confirm the team the lead member designed first; then the team answers',
+  stopHeld: 'You stopped the team: nothing starts in this chat by itself until you send a message',
   reviseEmpty: 'Say how the team should change first',
   reviseTooLong: (max) => `The request can be at most ${max} characters`,
   reviseStopped: 'Stopped changing the team',

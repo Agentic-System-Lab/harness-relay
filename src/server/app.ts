@@ -2634,6 +2634,8 @@ export function createApp({
     };
     if (!b.agents && !b.settings) return save(); // renaming is fine while the team replies
     let confirmed = false;
+    // The user acting now, for their Stop: the team set by hand answers as their act (`startConfirmed()`).
+    const act = orchestrator.actNow(conv.id);
     // Reserved while the workspace is prepared, so no run starts with half-changed settings.
     const res = await orchestrator.exclusive(
       conv.id,
@@ -2671,7 +2673,7 @@ export function createApp({
         // the team set by hand answers the question its design was for, before anything else that waits (`exclusive()`).
         then: () => {
           if (b.settings) orchestrator.warmTracking(conv);
-          return confirmed && orchestrator.startConfirmed(conv);
+          return confirmed && orchestrator.startConfirmed(conv, false, act);
         },
       },
     );

@@ -82,7 +82,7 @@ import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHa
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
-import { eventRefusal, nextRun, signalEventFrom, type EventFrom } from '../shared/schedule';
+import { eventRefusal, nextRun, signalEventFrom, type EventFrom, type EventRefusal } from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
 import {
   CHECK_LIMITS,
@@ -255,7 +255,9 @@ import {
   pauseReminderSends,
   recoveryStep as durableRecoveryStep,
   heldForUser as holdsForUser,
+  stopGate,
   stopHoldAfter,
+  type StopActor,
   type StopHoldEvent,
   type UserHolds,
   attemptSession,
@@ -660,7 +662,21 @@ interface TurnSteer {
   took: (messageId: string) => void;
 }
 
+/**
+ * The user or their automation acting (a message, a click that starts a run, an automation's time or event as it comes),
+ * for the user's Stop (`stopGate()`): the chat's Stops so far when they acted (`Orchestrator.actNow()`), so that a Stop
+ * after it tells it from what comes after (`StopActor`). None for what Harness Relay starts by itself.
+ */
+export interface Act {
+  readonly stops: number;
+}
+
 interface StartOptions {
+  /**
+   * The user or their automation acting, for the user's Stop (`stopGate()`): none for Harness Relay's own start, which
+   * a Stop holds back (refused while it holds the chat).
+   */
+  act?: Act;
   /**
    * Carry on a run Harness Relay stopping cut off: its record (carried on already: `DurableRunStore.carryOn()`), where
    * its turns stood, and who speaks now (`resumeInterrupted()`).
@@ -842,6 +858,11 @@ export interface ScheduledSendOptions {
   attempt?: number;
   retries?: boolean;
   signalId?: string;
+  /**
+   * Harness Relay sends it again by itself (a retry of an event, a webhook's call or a tracking schedule's time): its own
+   * send, which the user's Stop holds back (`stopGate()`); else the automation (or the user's Run once now) acting now.
+   */
+  again?: boolean;
 }
 
 export type ScheduledSend =
@@ -958,7 +979,11 @@ export type SkillSettings = Pick<ConversationSettings, 'permission' | 'extraCwds
 type ScheduledSkills = Pick<StartOptions, 'only' | 'skill' | 'skills'>;
 
 /** A run that could not start: the conversation is busy for a moment (409) or the server is stopping (503), or else it failed. */
+/** The code of the refusal of an automation's message whose automation was deleted or made again as it went (`automationGone()`). */
+const AUTOMATION_CHANGED = 'automation_changed';
+
 function sendFailure(err: unknown): ScheduledSend {
+  if (err instanceof HttpError && err.code === AUTOMATION_CHANGED) return { result: 'skipped', reason: err.message };
   if (err instanceof HttpError && (err.status === 409 || err.status === 503)) return { result: 'busy', reason: err.message };
   return { result: 'failed', reason: (err as Error).message, ...(err instanceof HttpError && err.code ? { code: err.code } : {}) };
 }
@@ -1701,6 +1726,8 @@ export class Orchestrator {
    * order they were sent (each waits for the one before it to go into running turns or into the queue).
    */
   private steering = new Map<string, Promise<void>>();
+  /** Per conversation, the user's Stops since the server started (`actNow()`, `stopHold()`). */
+  private stops = new Map<string, number>();
   /**
    * Background jobs (Settings → Advanced → Tool library, `jobs.ts`): the members' long commands that go on after
    * their turns; their cards are kept up to date and the member that started one is woken when it ends.
@@ -2366,6 +2393,7 @@ export class Orchestrator {
   /** Posts the user's answer to a card as their message, which the team takes as the answer to its question. */
   /** Posts a card's answer as the user's message, or queues it; false when neither could be (the queue was full). */
   private async answerCard(convId: string, text: string): Promise<boolean> {
+    const act = this.actNow(convId);
     try {
       await this.send(convId, text);
       return true;
@@ -2376,7 +2404,7 @@ export class Orchestrator {
       const conv = this.store.get(convId);
       try {
         if (!conv) return false;
-        this.enqueue(conv, text, undefined, {});
+        this.enqueue(conv, text, undefined, { act });
         return true;
       } catch {
         /* the queue is full: the card says what was decided */
@@ -2636,7 +2664,11 @@ export class Orchestrator {
   stopCommand(convId: string, commandId: string): void {
     // Its run first: the command may have been removed in Settings while it ran.
     const run = this.commandRuns.get(commandId);
-    if (run && run.convId === convId) return run.abort.abort();
+    if (run && run.convId === convId) {
+      // A Stop of the user's, as the chat's is (`stop()`): it holds the chat for them until they go on.
+      this.stopHold(convId, 'stop');
+      return run.abort.abort();
+    }
     this.ownCommand(convId, commandId);
     throw new HttpError(409, t().handoffs.commandNotRunning);
   }
@@ -3870,7 +3902,10 @@ export class Orchestrator {
       uiReply,
       skill: oneRequest,
       skills: requests,
+      relay,
     }: {
+      /** Harness Relay sends it itself (a project's planned first message): its own start, which the user's Stop holds back. */
+      relay?: boolean;
       answers?: string;
       followUp?: string;
       openingSource?: ChatMessage['openingSource'];
@@ -3890,6 +3925,8 @@ export class Orchestrator {
     const content = Boolean(text || uploads?.length);
     const found = this.store.get(convId);
     if (!found) throw new HttpError(404, t().conversationNotFound);
+    // The user acting now, for their Stop (`stopGate()`): one they press while this is sent outdates it.
+    let act = relay ? undefined : this.actNow(convId);
     // A lead-written opening cannot be queued, steered, or taken as the user's answer to a pending decision.
     // A reserved project chat can be retried when it is idle, using its existing opening receipt.
     if (openingSource && this.projectNeedsUser(found)) throw new HttpError(409, t().taskReadDecision);
@@ -3951,14 +3988,18 @@ export class Orchestrator {
     // conversation meanwhile, the run that follows works in the team's own worktrees.
     const held = stopsReview ? this.holdFolders(found) : undefined;
     try {
-      if ((interrupt || stopsReview) && (content || found.queue?.length)) await this.interrupt(convId);
+      if ((interrupt || stopsReview) && (content || found.queue?.length)) {
+        await this.interrupt(convId);
+        // Stop and ask this instead: the user goes on with this message, after the Stop it pressed.
+        if (!relay) act = this.actNow(convId);
+      }
       if (content && this.queues(found)) {
         // Steering: into the running turns when they can take it (`steerOrQueue`); else, as before, the queue.
         if (found.settings.steer || this.steering.has(convId)) {
-          const sent = await this.steerOrQueue(found, text, uploads, request);
+          const sent = await this.steerOrQueue(found, text, uploads, request, act);
           if (sent) return sent;
         } else {
-          this.enqueue(found, text, uploads, { request });
+          this.enqueue(found, text, uploads, { request, act });
           return { queued: true };
         }
       }
@@ -3974,6 +4015,7 @@ export class Orchestrator {
           queue: true,
           openingSource,
           request,
+          ...(act ? { act } : {}),
           ...(only?.length ? { only } : {}),
           ...(soleMember ? { soleMember } : {}),
           ...(picked ? (picked.sole ? { soleMember: picked.agent } : { only: [picked.agent] }) : {}),
@@ -4004,7 +4046,8 @@ export class Orchestrator {
     conv: Conversation,
     text: string,
     uploads: AttachmentUpload[] | undefined,
-    request?: TaskRequest,
+    request: TaskRequest | undefined,
+    act: Act | undefined,
   ): Promise<{ queued: boolean } | undefined> {
     // The run it was sent into: one the user stops while the message is being sent keeps it in the queue.
     const into = this.runs.get(conv.id);
@@ -4018,10 +4061,11 @@ export class Orchestrator {
       // A message with files waits for a turn: a running turn takes text only.
       if (!uploads?.length && (await this.steerInto(conv, text, request))) return { queued: false };
       // Stopped meanwhile (a steer can wait seconds for its CLI's answer): it waits in the queue, as a
-      // message sent with steering off would, rather than starting a run of its own.
+      // message sent with steering off would, rather than starting a run of its own; sent before that Stop, it waits
+      // for the user to go on (`stopGate()`).
       const stopped = Boolean(into?.abort.signal.aborted) && !this.deleting.has(conv.id) && !this.closing;
       if (!this.queues(conv) && !stopped) return undefined;
-      this.enqueue(conv, text, uploads, { request });
+      this.enqueue(conv, text, uploads, { request, act });
       return { queued: true };
     } finally {
       done();
@@ -4176,8 +4220,10 @@ export class Orchestrator {
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     const s = conv.schedule;
     if (!s) throw new HttpError(404, t().scheduleNotFound);
+    // The automation acting now (its time, its event, a webhook's call, Run once now), for the user's Stop; none for a
+    // retry, Harness Relay's own (`stopGate()`).
+    const act = opts.again ? undefined : this.actNow(convId);
     // Not lost: sent (or counted as missed) when the server is back.
-    if (this.closing) return { result: 'busy', reason: t().shuttingDown };
     // An event (what one of its triggers found, a webhook's call) goes only while the automation it came for, as it is
     // now, takes it (`eventRefusal()`): the test its call and each retry of its signal pass too. One that says not where
     // it came from goes nowhere.
@@ -4201,12 +4247,12 @@ export class Orchestrator {
       ? { sourceId: convId, due: at, attempt: opts.attempt ?? 0, retries: Boolean(opts.retries) && opts.event === undefined }
       : undefined;
     // A schedule with a fixed command runs it first (`sendWithCommand()`), but for an event that came with the send.
-    if (!s.command || opts.event !== undefined) return this.deliverScheduled(conv, s, at, opts, tracking, undefined);
+    if (!s.command || opts.event !== undefined) return this.deliverScheduled(conv, s, at, opts, tracking, undefined, act);
     // One send that runs the command at a time (`sendingFound`).
     if (this.sendingFound.has(convId)) return { result: 'busy', reason: t().scheduleConvBusy };
     this.sendingFound.add(convId);
     try {
-      return await this.sendWithCommand(conv, s, s.command, at, opts, tracking);
+      return await this.sendWithCommand(conv, s, s.command, at, opts, tracking, act);
     } finally {
       this.sendingFound.delete(convId);
     }
@@ -4225,13 +4271,14 @@ export class Orchestrator {
     at: number,
     opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean; signalId?: string },
     tracking: TrackedRun | undefined,
+    act: Act | undefined,
   ): Promise<ScheduledSend> {
     const convId = conv.id;
-    // Held for this command only (the automation may run another now), across a restart too.
-    const held = this.store.heldScheduleEvent(convId, command);
+    // Held for this automation and this command only (it may run another now), across a restart too.
+    const held = this.store.heldScheduleEvent(convId, s.id, command);
     let found = held ? { event: held.event, eventSource: held.eventSource as EventSource } : undefined;
     if (!found) {
-      const blocked = s.newChat ? this.newChatHeld(conv) : this.scheduleBlocked(conv);
+      const blocked = s.newChat ? this.newChatHeld(conv) : this.scheduleBlocked(conv, act);
       if (blocked) return blocked;
       const ran = await this.runScheduledCommand(conv, command);
       if ('result' in ran) {
@@ -4241,13 +4288,14 @@ export class Orchestrator {
       }
       found = { event: ran.event, eventSource: 'command' };
       // Kept before it is sent, as every event is recorded: Harness Relay stopping meanwhile loses nothing the command
-      // may have recorded as seen.
-      this.store.holdScheduleEvent(convId, command, found);
+      // may have recorded as seen. Kept for this automation alone (`HELD_FOR`): one deleted or made again while the
+      // command ran keeps nothing of it, and `deliverScheduled()` sends nothing of it (`automationGone()`).
+      this.store.holdScheduleEvent(convId, s.id, command, found);
     }
-    const sent = await this.deliverScheduled(conv, s, at, opts, tracking, found);
+    const sent = await this.deliverScheduled(conv, s, at, opts, tracking, found, act);
     // Not sent (busy, or skipped by a pause or a full queue that came while it ran): what it found waits for the next
     // try, the command having perhaps recorded it as seen; else it went (or could not start, which a note says).
-    if (sent.result !== 'busy' && sent.result !== 'skipped') this.store.dropScheduleEvent(convId);
+    if (sent.result !== 'busy' && sent.result !== 'skipped') this.store.dropScheduleEvent(convId, s.id);
     // Its command ran here, and its message went elsewhere (a new chat) or not at all: the queue goes now.
     if (s.newChat || sent.result !== 'sent') this.startWhenFree(convId);
     return sent;
@@ -4380,17 +4428,38 @@ export class Orchestrator {
    * each time can but while its skills' team is designed, `newChatHeld()`), or undefined when it could: the checks `deliverScheduled()` makes, asked
    * before a fixed command runs for it.
    */
-  private scheduleBlocked(conv: Conversation): ScheduledSend | undefined {
+  private scheduleBlocked(conv: Conversation, act: Act | undefined): ScheduledSend | undefined {
     const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
+    const queues = this.scheduledQueues(conv, act);
     if (conv.pause && !replying) return { result: 'skipped', reason: t().scheduleWaitsForAnswer };
-    if (conv.schedule?.skills?.length && scheduledSkillSend(replying, Boolean(conv.queue?.length), false) === 'busy') {
+    if (conv.schedule?.skills?.length && scheduledSkillSend(queues, Boolean(conv.queue?.length), false) === 'busy') {
       return { result: 'busy', reason: t().scheduleSkillBusy };
     }
-    if (Boolean(conv.queue?.some((m) => m.scheduled)) && replying) return { result: 'skipped', reason: t().scheduleStillQueued };
+    if (Boolean(conv.queue?.some((m) => m.scheduled)) && queues) return { result: 'skipped', reason: t().scheduleStillQueued };
     if (this.designing.has(conv.id) && !conv.settings.autoConfirm) return { result: 'busy', reason: t().scheduleDesigning };
-    if (replying && (conv.queue?.length ?? 0) >= MAX_QUEUE) return { result: 'skipped', reason: t().scheduleQueueFull };
-    if (!replying && this.isBusy(conv.id)) return { result: 'busy', reason: t().scheduleConvBusy };
+    if (queues && (conv.queue?.length ?? 0) >= MAX_QUEUE) return { result: 'skipped', reason: t().scheduleQueueFull };
+    if (!queues && this.isBusy(conv.id)) return { result: 'busy', reason: t().scheduleConvBusy };
     return undefined;
+  }
+
+  /**
+   * Whether an automation's message waits in the queue rather than starting a run: while the team replies (or a run is
+   * set up), as any message does, and while the user's Stop holds the chat for a send of Harness Relay's own (a retry),
+   * which waits for the user to go on (`stopGate()`).
+   */
+  private scheduledQueues(conv: Conversation, act: Act | undefined): boolean {
+    const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
+    return replying || !stopGate(Boolean(conv.heldByStop), this.actorOf(conv.id, act)).starts;
+  }
+
+  /**
+   * Why an automation's message no longer goes, sent for the automation `id` (`ConversationSchedule.id`) its send began
+   * with: the chat has no automation now (`gone`), or another one, made again after it was deleted (`remade`); what it
+   * found is not the new one's. Asked after each wait of its send and as it is posted (`startScheduledMessage()`).
+   */
+  private automationGone(convId: string, id: string | undefined): EventRefusal | undefined {
+    const now = this.store.get(convId)?.schedule;
+    return !now ? 'gone' : now.id !== id ? 'remade' : undefined;
   }
 
   /** A schedule's message sent (or queued), with what its fixed command found when it has one. */
@@ -4401,6 +4470,7 @@ export class Orchestrator {
     opts: { event?: string; eventSource?: EventSource; attempt?: number; retries?: boolean; signalId?: string },
     tracking: TrackedRun | undefined,
     found: { event: string; eventSource: EventSource } | undefined,
+    act: Act | undefined,
   ): Promise<ScheduledSend> {
     const convId = conv.id;
     const event = found
@@ -4411,6 +4481,9 @@ export class Orchestrator {
     // Its skills: to whom it goes (checked first: a member may have left, or lost the skill).
     const skilled = s.skills?.length ? await this.scheduledSkills(conv, s) : undefined;
     if (skilled && 'result' in skilled) return skilled;
+    // Deleted or made again while its skills were looked up: never sent as the new one's.
+    const gone = this.automationGone(convId, s.id);
+    if (gone) return { result: 'skipped', reason: t().eventRefused(gone) };
     // What started it (`DurableRunOrigin`), and the signal that did, on the run it starts (`start()`).
     const started = {
       origin: (opts.event !== undefined
@@ -4424,23 +4497,25 @@ export class Orchestrator {
     };
     if (s.newChat) return this.newChatHeld(conv) ?? this.sendInNewChat(conv, s, at, event, started, tracking, skilled);
     const replying = this.runs.has(convId) || this.claims.has(convId);
+    // Waits in the queue: while the team replies, or (a send of Harness Relay's own) while the user's Stop holds the chat.
+    const queues = this.scheduledQueues(conv, act);
     if (skilled) {
-      const go = scheduledSkillSend(replying, Boolean(conv.queue?.length), Boolean(conv.pause));
+      const go = scheduledSkillSend(queues, Boolean(conv.queue?.length), Boolean(conv.pause));
       if (go === 'skipped') return { result: 'skipped', reason: t().scheduleWaitsForAnswer };
       if (go === 'busy') return { result: 'busy', reason: t().scheduleSkillBusy };
     }
     // A run being set up may be the user's answer: the message then waits for its next turn instead.
     if (conv.pause && !replying) return { result: 'skipped', reason: t().scheduleWaitsForAnswer };
     const waiting = Boolean(conv.queue?.some((m) => m.scheduled));
-    if (waiting && replying) return { result: 'skipped', reason: t().scheduleStillQueued };
+    if (waiting && queues) return { result: 'skipped', reason: t().scheduleStillQueued };
     // The lead agent designs a team that will wait for the user's confirmation: queued now, the
     // message would go into that question and wait with it. Tried again a little later instead, as
     // for any busy moment.
     if (this.designing.has(convId) && !conv.settings.autoConfirm) return { result: 'busy', reason: t().scheduleDesigning };
-    if (replying && (conv.queue?.length ?? 0) >= MAX_QUEUE) return { result: 'skipped', reason: t().scheduleQueueFull };
+    if (queues && (conv.queue?.length ?? 0) >= MAX_QUEUE) return { result: 'skipped', reason: t().scheduleQueueFull };
     try {
-      if (replying) {
-        this.enqueue(conv, s.text, undefined, { scheduled: true, event, tracked: tracking });
+      if (queues) {
+        this.enqueue(conv, s.text, undefined, { scheduled: true, event, tracked: tracking, ...(act ? { act } : {}) });
         return { result: 'queued' };
       }
       // A settings change or an apply holds the conversation for a moment.
@@ -4449,7 +4524,8 @@ export class Orchestrator {
       // An earlier scheduled message left waiting goes out now instead; a webhook's body, or what the schedule's
       // fixed command found, still goes, in a message of its own.
       const own = !waiting || opts.event !== undefined || found !== undefined;
-      await this.startScheduledMessage(conv, conv.id, own ? s.text : '', {
+      await this.startScheduledMessage(conv, conv.id, s.id, own ? s.text : '', {
+        ...(act ? { act } : {}),
         queue: true,
         scheduledQueueOnly: Boolean(checksHold(conv.messages)),
         keepTeam: true,
@@ -4550,11 +4626,26 @@ export class Orchestrator {
     };
   }
 
-  private async startScheduledMessage(conv: Conversation, sourceId: string, text: string, options: StartOptions): Promise<void> {
+  private async startScheduledMessage(
+    conv: Conversation,
+    sourceId: string,
+    automation: string | undefined,
+    text: string,
+    options: StartOptions,
+  ): Promise<void> {
     // An older queued message already owns its files; only a newly posted one needs copies.
     const files = options.scheduled ? writeAttachments(conv.id, this.store.scheduleFileData(sourceId)) : [];
     try {
-      await this.start(conv, text, { ...options, files });
+      await this.start(conv, text, {
+        ...options,
+        files,
+        // As it is posted, after every wait of its start: still the automation it was sent for (`automationGone()`).
+        beforePost: () => {
+          const gone = this.automationGone(sourceId, automation);
+          if (gone) throw new HttpError(409, t().eventRefused(gone), AUTOMATION_CHANGED);
+          options.beforePost?.();
+        },
+      });
     } catch (err) {
       removeAttachments(conv.id, files);
       throw err;
@@ -5189,7 +5280,12 @@ export class Orchestrator {
     // is theirs, and the plan's first message is never sent into the conversation under way (`sendOpening()` forgets
     // it). One the user applies or starts by hand goes as asked (refused while the chat is busy).
     if (held && this.userWroteIn(id)) return;
-    await this.send(id, message, undefined, false, receipt, { openingSource: suggested ? 'project' : undefined, followUp: 'team' });
+    await this.send(id, message, undefined, false, receipt, {
+      openingSource: suggested ? 'project' : undefined,
+      followUp: 'team',
+      // Harness Relay's own, also on the user's Start now: it goes only to a chat they never wrote in (above).
+      relay: true,
+    });
   }
 
   private plannedChats(groupId: string, threads: readonly PlannedThread[]): Conversation[] {
@@ -5290,7 +5386,7 @@ export class Orchestrator {
       const groupId = this.store.familyGroupOf(conv.id);
       this.store.moveToGroup(id, groupId && !this.store.getGroup(groupId)?.task ? groupId : null);
       this.systemNote(chat, t().scheduleChatNote(name));
-      await this.startScheduledMessage(chat, conv.id, s.text, {
+      await this.startScheduledMessage(chat, conv.id, s.id, s.text, {
         keepTeam: true,
         scheduled: true,
         scheduleSource: conv.id,
@@ -5459,6 +5555,8 @@ export class Orchestrator {
    * skill keeps its member. Its runs never design (nobody may be there to confirm it).
    */
   async designForSchedule(convId: string): Promise<void> {
+    // The user acting now, for their Stop (`stopGate()`).
+    const act = this.actNow(convId);
     const conv = this.getIdle(convId);
     if (!conv.schedule) throw new HttpError(404, t().scheduleNotFound);
     // Several skills: the lead member designs the team for them, whoever set the team (`skillsDesign`).
@@ -5469,7 +5567,7 @@ export class Orchestrator {
     // Only for a conversation without a team: one that has a team keeps it (and an agent's question
     // waiting for the user stays as it is).
     if (!forSkills && conv.agents.length > 0) throw new HttpError(409, t().scheduleHasTeam);
-    await this.start(conv, '', { designSchedule: true, ...(forSkills ? { skillsDesign: true } : {}) });
+    await this.start(conv, '', { act, designSchedule: true, ...(forSkills ? { skillsDesign: true } : {}) });
   }
 
   /**
@@ -5512,12 +5610,15 @@ export class Orchestrator {
       tracked,
       request,
       job,
+      act,
     }: {
       scheduled?: boolean;
       event?: ScheduledEvent;
       tracked?: TrackedRun;
       request?: TaskRequest;
       job?: { event: string; wake: NonNullable<ChatMessage['job']> };
+      /** The user or their automation sent it (`Act`); none for what Harness Relay puts there (a job's end, a retry). */
+      act?: Act;
     },
   ): void {
     const queue = (conv.queue ??= []);
@@ -5552,9 +5653,10 @@ export class Orchestrator {
       removeAttachments(conv.id, files);
       throw err;
     }
-    // A message of the user's or their automation's: they go on, and what the Stop left goes ahead of it once the chat
-    // is free (behind a team checks' command, say). A job's end is Harness Relay's own: it waits on the hold.
-    if (!job) this.stopHold(conv.id, 'go_on');
+    // Sent by the user or their automation after the Stop: they go on, and what the Stop left goes ahead of it once the
+    // chat is free (behind a team checks' command, say). Harness Relay's own (a job's end, a retry), and what was sent
+    // before the Stop (a message steered into a turn it ended), wait on the hold (`stopGate()`).
+    this.stopHold(conv.id, this.actorOf(conv.id, act));
   }
 
   private saveQueue(conv: Conversation, request?: TaskRequest): void {
@@ -5639,9 +5741,10 @@ export class Orchestrator {
   /**
    * The team the lead agent designed was confirmed (by the user, or at once): it answers the question
    * the design was for, with the messages waiting. A team designed for the schedule answers its message
-   * when the schedule sends it: now only what the user wrote meanwhile. Returns whether a run starts.
+   * when the schedule sends it: now only what the user wrote meanwhile. Returns whether a run starts. `act`: the user
+   * confirmed it, or set the team by hand (`Act`); none when a run's end starts it, Harness Relay's own.
    */
-  startConfirmed(conv: Conversation, refuseApprovals = false): boolean {
+  startConfirmed(conv: Conversation, refuseApprovals = false, act?: Act): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv);
     if (!this.mayStart(conv)) return false;
@@ -5650,7 +5753,7 @@ export class Orchestrator {
     const question =
       design?.usageQuestionId ??
       (design && conv.messages.slice(0, conv.messages.indexOf(design)).findLast((m) => m.author.kind === 'user' && !m.queued)?.id);
-    this.startInBackground(conv, { queue: true, keepTeam: true, refuseApprovals, usageQuestionId: question });
+    this.startInBackground(conv, { queue: true, keepTeam: true, refuseApprovals, usageQuestionId: question, ...(act ? { act } : {}) });
     return true;
   }
 
@@ -5724,6 +5827,8 @@ export class Orchestrator {
    * fresh session and is given the remaining history. Files the dropped turns changed stay as they are.
    */
   async resend(convId: string, messageId: string, rawText: string): Promise<void> {
+    // The user acting now, for their Stop (`stopGate()`).
+    const act = this.actNow(convId);
     const conv = this.getIdle(convId);
     const text = rawText.trim();
     const target = conv.messages.find((m) => m.id === messageId);
@@ -5764,6 +5869,7 @@ export class Orchestrator {
         ? followUpSource(original, conv.agents, this.leadSkillMember())
         : undefined;
     await this.start(conv, text, {
+      act,
       ...(source ? { followUp: source } : {}),
       ...(kept ? { only: [kept.agent], skill: kept.skill } : {}),
       ...(uses ? this.severalSkills(uses) : {}),
@@ -5779,6 +5885,8 @@ export class Orchestrator {
    * same round whose replies were dropped with it.
    */
   async retry(convId: string, messageId: string): Promise<void> {
+    // The user acting now, for their Stop (`stopGate()`).
+    const act = this.actNow(convId);
     const conv = this.getIdle(convId);
     const index = conv.messages.findIndex((m) => m.id === messageId);
     const target = conv.messages[index];
@@ -5810,6 +5918,7 @@ export class Orchestrator {
     // A reply of a tracking schedule's run: answered again, it reports on the goal too.
     const tracking = target.tracked && { ...target.tracked, due: this.clock(), attempt: 0, retries: false };
     await this.start(conv, '', {
+      act,
       beforePost: () => this.truncateFrom(conv, messageId),
       only: again,
       ...(skilled ? { skill: skilled.skill } : {}),
@@ -6594,6 +6703,9 @@ export class Orchestrator {
   /** Start a run that posts `text` (if any) as the user's message; see `StartOptions`. */
   private async start(conv: Conversation, text: string, opts: StartOptions = {}): Promise<void> {
     const { beforePost, files = [] } = opts;
+    // The user's Stop holds the chat (`stopGate()`): only the user or their automation acting after it starts a run
+    // there; Harness Relay's own start, and what the user sent before it, wait for them.
+    if (!stopGate(Boolean(conv.heldByStop), this.actorOf(conv.id, opts.act)).starts) throw new HttpError(409, t().stopHeld);
     // The lead member alone, in a chat that still has no team: its team of one from now on.
     let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
     let only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
@@ -6850,10 +6962,9 @@ export class Orchestrator {
       // A tracking schedule's message goes out now (or one that waited in the queue): its time is in flight.
       this.markInFlight(tracking, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
-      // The user goes on: their Stop held the chat until a run (theirs, or their automation's: Harness Relay's own starts
-      // wait on the hold) started, and what Harness Relay starts by itself goes again after it. Not one stopped while it
-      // was being set up, which leaves it held.
-      if (!claim.stopped) this.stopHold(convId, 'go_on');
+      // The user goes on (`stopGate()`): their act after the Stop ends its hold, and what Harness Relay starts by itself
+      // goes again after it. Not when a Stop came after their act (it stopped this run as it was set up): that one holds.
+      this.stopHold(convId, this.actorOf(convId, opts.act));
       this.runs.set(convId, run);
       // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
       if (claim.stopped) run.abort.abort();
@@ -7212,18 +7323,36 @@ export class Orchestrator {
   }
 
   /**
-   * The user's Stop hold (`Conversation.heldByStop`, saved) after `event` (`stopHoldAfter()`): set by their Stop, so that
-   * what Harness Relay would start there by itself waits (`userHolds()`), ended when the user goes on: a run that starts
-   * (`start()`), or a message of theirs or their automation's that waits in the queue (`enqueue()`).
+   * The user's Stop hold (`Conversation.heldByStop`) after `event` (`stopHoldAfter()`): set by any Stop of theirs that
+   * stops something in the chat (the chat's, a card's: `stop()`, `stopCommand()`, `interrupt()`), each one counted
+   * (`actNow()`), so that what Harness Relay would start there by itself waits (`userHolds()`); ended only as
+   * `stopGate()` says, by the user or their automation acting after it (`start()`, `enqueue()`). Set in memory first,
+   * then saved as best it can be: a write that fails (a full disk) is logged, never in the way of a Stop.
    */
   private stopHold(convId: string, event: StopHoldEvent): void {
     const conv = this.store.get(convId);
     if (!conv) return;
+    if (event === 'stop') this.stops.set(convId, (this.stops.get(convId) ?? 0) + 1);
     const held = stopHoldAfter(Boolean(conv.heldByStop), event);
     if (Boolean(conv.heldByStop) === held) return;
     if (held) conv.heldByStop = true;
     else delete conv.heldByStop;
-    this.store.saveHeldByStop(conv);
+    try {
+      this.store.saveHeldByStop(conv);
+    } catch (err) {
+      console.warn("[orchestrator] could not save the user's Stop:", (err as Error).message);
+    }
+  }
+
+  /** The user or their automation acting now, for the user's Stop (`Act`, `stopGate()`). */
+  actNow(convId: string): Act {
+    return { stops: this.stops.get(convId) ?? 0 };
+  }
+
+  /** Who `act` is for the user's Stop now (`StopActor`): Harness Relay's own (none), else before or after the latest Stop. */
+  private actorOf(convId: string, act: Act | undefined): StopActor {
+    if (!act) return 'relay';
+    return act.stops === (this.stops.get(convId) ?? 0) ? 'after' : 'before';
   }
 
   /** Whether a fixed command's run of this conversation goes (its folder held): the chat offers Stop. */
@@ -8947,6 +9076,8 @@ export class Orchestrator {
 
   /** An explicit start from the board. Recheck what the row showed before posting on the user's behalf. */
   async readTaskMessages(groupId: string, convId: string, request?: TaskRequest): Promise<void> {
+    // The user acting now, for their Stop (`stopGate()`).
+    const act = this.actNow(convId);
     const conv = this.getIdle(convId);
     if (this.store.taskGroupOf(convId)?.id !== groupId) throw new HttpError(409, t().taskReadMoved);
     // A lead-planned chat that waits to start starts with its first message, whose turn reads the waiting messages
@@ -8961,7 +9092,7 @@ export class Orchestrator {
     }
     if (this.isRunning(convId) || conv.queue?.length) throw new HttpError(409, t().busy);
     if (!this.store.taskWaiting(groupId)[convId]) throw new HttpError(409, t().taskReadEmpty);
-    await this.start(conv, t().taskReadMessage, { keepTeam: true, request, question: 'new' });
+    await this.start(conv, t().taskReadMessage, { act, keepTeam: true, request, question: 'new' });
   }
 
   /**
@@ -9441,7 +9572,9 @@ export class Orchestrator {
           // Passing now (or no longer holding anything): a hand-back for their auto-fixes running out is settled.
           this.settleChecksHandBack(conv);
           this.emitStatus(convId);
-          if (!abort.signal.aborted) this.startNext(conv);
+          // What waits goes as wherever the chat comes free (never after the user's Stop of the checks, which holds it,
+          // nor once the chat is deleted or Harness Relay stops).
+          this.startWhenFree(convId);
         }
       })();
       this.checkWork.add(work);
@@ -9521,6 +9654,8 @@ export class Orchestrator {
    * messages waiting stay in the queue until the result passes or the user decides.
    */
   async fixChecks(convId: string, messageId: string, agentId: string): Promise<void> {
+    // The user acting now, for their Stop (`stopGate()`).
+    const act = this.actNow(convId);
     const conv = this.getIdle(convId);
     const msg = this.latestChecksMessage(conv, messageId);
     if (!checksFailed(msg.checks!)) throw new HttpError(409, t().checksPassedAlready);
@@ -9528,6 +9663,7 @@ export class Orchestrator {
     if (!agent) throw new HttpError(404, t().invalidField('agentId'));
     if (pendingPlan(conv.messages)) throw new HttpError(409, t().planAwaitingConfirm);
     await this.start(conv, t().checksFixMessage(agent.name), {
+      act,
       only: [agent],
       keepTeam: true,
       fixChecks: msg.id,
@@ -9674,14 +9810,16 @@ export class Orchestrator {
     if (answer === 'decline' && conv.agents.length === 0) throw new HttpError(400, t().planNoCurrentTeam);
     // Not while something else holds the conversation: the team could not answer now.
     this.checkAvailable(convId, t().busy);
+    // The user acting now, for their Stop (`stopGate()`).
+    const act = this.actNow(convId);
     if (answer === 'confirm' && msg.plan.checkOnConfirm) {
-      this.startInBackground(conv, { checkPlan: msg });
+      this.startInBackground(conv, { checkPlan: msg, act });
       return;
     }
     if (answer === 'confirm') this.applyPlan(conv, msg.plan);
     this.markAnswered(conv, msg, answer);
     // The team answers the question now, with what the user wrote while it waited for confirmation.
-    this.startConfirmed(conv);
+    this.startConfirmed(conv, false, act);
   }
 
   /**
@@ -10030,6 +10168,8 @@ export class Orchestrator {
    * (`StartOptions.reviewOnly`). Stopped, the card is as it was.
    */
   async reviewAgain(convId: string, messageId: string): Promise<void> {
+    // The user acting now, for their Stop (`stopGate()`).
+    const act = this.actNow(convId);
     // The lead member reviews alone: a chat with no team (its lead member's skill answered) may have it too.
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
@@ -10047,6 +10187,7 @@ export class Orchestrator {
     // The card turns back to reviewing in place: nothing else of the chat changes, not the members' sessions nor
     // their results waiting to be applied.
     await this.start(conv, '', {
+      act,
       reviewOnly: messageId,
       keepTeam: true,
       ...(target.usageQuestionId ? { usageQuestionId: target.usageQuestionId } : {}),
@@ -10475,6 +10616,8 @@ export class Orchestrator {
         answersOne: Boolean(cp.resume?.answersOne),
         turnsLeft: Boolean(restart),
       }),
+      // The user stopped it, and Harness Relay stopped before it wound down (`stopGate()`: nothing of it goes on).
+      stopped: Boolean(conv.heldByStop),
       tracked: Boolean(cp.tracking?.retries) && !handedOver,
       turnsLeft: Boolean(restart),
       ...(next ? { next } : {}),
@@ -10508,6 +10651,14 @@ export class Orchestrator {
         return undefined;
       case 'wait_user':
         durable.transition(runId, 'waiting_user', { patch: { resume: null }, detail: { step } });
+        this.takeHandBack(conv, false);
+        this.taskRunEnded(conv);
+        return undefined;
+      case 'stopped':
+        // Over as a run the user stopped is (`endRunRecord()`): its signal settled with the record, never tried again
+        // (a stopped run's never fails: `signalFailsWithRun()`); no turn of it, no step its end was about to take, no
+        // retry of its schedule's time; what waits waits for the user.
+        durable.transition(runId, 'aborted', { detail: { reason: 'stopped', step } });
         this.takeHandBack(conv, false);
         this.taskRunEnded(conv);
         return undefined;
@@ -10971,6 +11122,8 @@ export class Orchestrator {
         ...(eventSource ? { eventSource } : {}),
         from,
         signalId: sig.id,
+        // Harness Relay's own try: the user's Stop holds it back, in the queue (`stopGate()`).
+        again: true,
       });
     } catch (err) {
       // Not sent: tried again later as a send that failed is, never left without a next try.

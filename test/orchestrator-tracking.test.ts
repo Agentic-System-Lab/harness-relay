@@ -327,6 +327,28 @@ describe('a schedule that tracks a goal', () => {
     expect(stopped.schedule!.nextRunAt).toBe(T0 + 25 * HOUR);
   });
 
+  it("queues its retry while the user's Stop holds the chat, Harness Relay's own try: never started, the hold kept until the user goes on", async () => {
+    const conv = tracked();
+    const at = T0 + HOUR + 5 * MIN;
+    conv.schedule!.tracking = { status: 'working', notes: [], retry: { due: T0 + HOUR, attempt: 1, at } };
+    conv.schedule!.nextRunAt = at;
+    store.saveSchedule(conv);
+    conv.heldByStop = true;
+    store.saveHeldByStop(conv);
+    now = at;
+    await scheduler().tick();
+    await finish(conv.id);
+    expect(calls).toEqual([]);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(store.get(conv.id)!.queue).toHaveLength(1);
+    // The user goes on: it goes with their message.
+    await orchestrator.send(conv.id, 'go on');
+    await finish(conv.id);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toContain(conv.schedule!.text);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
   /** A run of the schedule's time `due`, in flight when the server stopped (its record still `running`). */
   const inFlight = (conv: Conversation, due: number) =>
     store.durable.createRun({

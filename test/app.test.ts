@@ -2832,6 +2832,28 @@ describe('a team design waiting for confirmation', () => {
     expect((await app.request(`/api/conversations/${conv.id}/messages/nope/confirm-plan`, json('POST', {}))).status).toBe(404);
   });
 
+  it("starts the team the user confirms, or sets by hand, after their Stop: the user's own act, which ends the hold", async () => {
+    for (const how of ['confirm', 'by hand'] as const) {
+      const conv = await waiting();
+      // Held by the user's Stop (a card's command they stopped while the design waited, say).
+      const live = store.get(conv.id)!;
+      live.heldByStop = true;
+      store.saveHeldByStop(live);
+      const res =
+        how === 'confirm'
+          ? await app.request(`/api/conversations/${conv.id}/messages/plan/confirm-plan`, json('POST', {}))
+          : await app.request(
+              `/api/conversations/${conv.id}`,
+              json('PATCH', { agents: [{ name: 'Zed', provider: 'claude', role: 'Mine.' }] }),
+            );
+      expect(res.status, how).toBe(200);
+      await vi.waitFor(() => expect(orchestrator.isRunning(conv.id), how).toBe(true));
+      expect(store.get(conv.id)!.heldByStop, how).toBeUndefined();
+      orchestrator.stop(conv.id);
+      await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+    }
+  });
+
   it('can be declined: the current team stays and answers', async () => {
     const conv = await waiting();
     const live = store.get(conv.id)!;

@@ -106,6 +106,7 @@ type PendingNext is Data:
 type RecoveryStep is Data:
   StepSettle{}
   StepWaitUser{}
+  StepStopped{}
   StepRetryTracked{}
   StepResumeSession{}
   StepResumeFresh{}
@@ -185,6 +186,53 @@ def recovery_step(
             case False{}:
               recovery_after(turns_left, next, clean, Nat.is_lt(resumes, limit))
 
+# Mirrors recoveryStep(), with the user's Stop (`stopped`: it holds the chat, so Harness Relay stopped before the run
+# they stopped wound down): after a chat taken meanwhile and a question to the user, a run they stopped is over as one
+# they stopped is, before anything that would carry it on; else as `recovery_step()` says.
+def recovery_of(
+  busy: Bool,
+  waiting_user: Bool,
+  stopped: Bool,
+  tracked: Bool,
+  turns_left: Bool,
+  next: PendingNext,
+  clean: Bool,
+  resumes: Nat,
+  limit: Nat
+) -> RecoveryStep:
+  match busy:
+    case True{}:
+      StepSettle{}
+    case False{}:
+      match waiting_user:
+        case True{}:
+          StepWaitUser{}
+        case False{}:
+          match stopped:
+            case True{}:
+              StepStopped{}
+            case False{}:
+              recovery_step(False{}, False{}, tracked, turns_left, next, clean, resumes, limit)
+
+# Whether anything of the run goes on after a restart by itself: its turns, the step its end was about to take, or a
+# retry of its schedule's time.
+def goes_on_after_restart(step: RecoveryStep) -> Bool:
+  match step:
+    case StepRetryTracked{}:
+      True{}
+    case StepResumeSession{}:
+      True{}
+    case StepResumeFresh{}:
+      True{}
+    case StepAnswer{}:
+      True{}
+    case StepAutoFix{}:
+      True{}
+    case StepDrainQueue{}:
+      True{}
+    case _:
+      False{}
+
 # The step the run's end was about to take, that a restart takes below the limit (`PendingStep`).
 type Pending is Data:
   PendingAnswer{}
@@ -255,6 +303,30 @@ def takes_waiting_messages(fix_checks: Bool, made_up: Bool) -> Bool:
       False{}
     case False{}:
       Bool.not(made_up)
+
+# Of the `n` messages that wait, those a run takes (all, or none) and those it leaves to the run after it.
+def all_if(takes: Bool, n: Nat) -> Nat:
+  match takes:
+    case True{}:
+      n
+    case False{}:
+      0n
+
+def none_if(takes: Bool, n: Nat) -> Nat:
+  match takes:
+    case True{}:
+      0n
+    case False{}:
+      n
+
+# The `n` messages that wait, through runs one after another (`deliverBefore()`), each of which takes them all or
+# leaves them all to the runs after it (`takes`, as `takes_waiting_messages()` says for that run): how many they take in all.
+def taken_by_runs(runs: List<&2, Bool>, +n: Nat) -> Nat:
+  match runs:
+    case Nil{}:
+      0n
+    case Con{+takes, rest}:
+      Nat.add(all_if(takes, n), taken_by_runs(rest, none_if(takes, n)))
 
 # Mirrors waitsAtRestart(): a run a restart cut off waits for the user when the chat waits for an answer, unless it was
 # answering one of several members that wait (a steps card) and has turns left, which it carries on, the chat waiting
@@ -500,31 +572,114 @@ def signal_fails_with_run(failed: Bool, stopped: Bool, waiting_user: Bool, put_o
 
 # --- The user's Stop and what holds the chat for the user ---------------------------
 
-# What changes the Stop's hold (`StopHoldEvent`): the user's Stop, the user going on (a message of theirs or their
-# automation's, started or queued, or a run that starts), and anything else that lets go of the chat (a request, a
-# folder's hold, a carried-on run's hold, a run's end, a restart).
+# Who a run's start, or a message put in the queue, comes from (`StopActor`): Harness Relay itself (what waits, a restart,
+# a retry, a turn put off, a job's end, a project's wake, a fix, a designed team answering), or the user or their
+# automation acting, before the chat's latest Stop (a message steered into a turn it ended) or after it.
+type StopActor is Data:
+  ByRelay{}
+  ByUserBefore{}
+  ByUserAfter{}
+
+# What a start or a message put in the queue does under the Stop (`stopGate()`): the hold after it, and whether it
+# starts (a message put in the queue starts nothing itself: its run does).
+type HoldStep is Data:
+  HoldStep{held: Bool, starts: Bool}
+
+# Mirrors stopGate(): a chat the Stop does not hold starts anything and stays free; a held one starts only what the
+# user or their automation does after the Stop, which ends the hold; Harness Relay's own, and what came before the
+# Stop, wait, the hold on.
+def stop_gate(held: Bool, by: StopActor) -> HoldStep:
+  match held:
+    case False{}:
+      HoldStep{False{}, True{}}
+    case True{}:
+      match by:
+        case ByRelay{}:
+          HoldStep{True{}, False{}}
+        case ByUserBefore{}:
+          HoldStep{True{}, False{}}
+        case ByUserAfter{}:
+          HoldStep{False{}, True{}}
+
+def held_of(s: HoldStep) -> Bool:
+  match s:
+    case HoldStep{h, _}:
+      h
+
+def starts_of(s: HoldStep) -> Bool:
+  match s:
+    case HoldStep{_, st}:
+      st
+
+# What changes the Stop's hold (`StopHoldEvent`): the user's Stop (any that stops something in the chat), or a start or
+# a message put in the queue, by whoever.
 type HoldEvent is Data:
   HoldStop{}
-  HoldGoOn{}
-  HoldLetGo{}
+  HoldAct{by: StopActor}
 
-# Mirrors stopHoldAfter(): the Stop sets the hold, the user going on ends it, nothing else changes it.
-def stop_hold_after(held: Bool, e: HoldEvent) -> Bool:
+# One event under the Stop: the Stop holds the chat and starts nothing; an act as `stop_gate()` says.
+def hold_step(held: Bool, e: HoldEvent) -> HoldStep:
   match e:
     case HoldStop{}:
-      True{}
-    case HoldGoOn{}:
-      False{}
-    case HoldLetGo{}:
-      held
+      HoldStep{True{}, False{}}
+    case HoldAct{by}:
+      stop_gate(held, by)
 
-# The hold after `n` events that let go of the chat, one after the other (no run starting in between).
-def hold_after_let_gos(n: Nat, held: Bool) -> Bool:
-  match n:
-    case 0n:
+# Mirrors stopHoldAfter().
+def stop_hold_after(held: Bool, e: HoldEvent) -> Bool:
+  held_of(hold_step(held, e))
+
+# The hold after events one after the other.
+def hold_after(evs: List<&2, HoldEvent>, held: Bool) -> Bool:
+  match evs:
+    case Nil{}:
       held
-    case 1n+p:
-      stop_hold_after(hold_after_let_gos(p, held), HoldLetGo{})
+    case Con{e, rest}:
+      hold_after(rest, stop_hold_after(held, e))
+
+def count_if(b: Bool) -> Nat:
+  match b:
+    case True{}:
+      1n
+    case False{}:
+      0n
+
+# How many starts there are along events one after the other, from the step just taken (its hold, and whether it started).
+def starts_from(evs: List<&2, HoldEvent>, s: HoldStep) -> Nat:
+  match evs:
+    case Nil{}:
+      count_if(starts_of(s))
+    case Con{e, rest}:
+      match s:
+        case HoldStep{h, st}:
+          Nat.add(count_if(st), starts_from(rest, hold_step(h, e)))
+
+# How many of the events start something, from a chat held or not.
+def starts_along(evs: List<&2, HoldEvent>, held: Bool) -> Nat:
+  starts_from(evs, HoldStep{held, False{}})
+
+# What goes on while the user has not: Harness Relay's own starts, what the user sent before their latest Stop, and
+# Stops (`StopActor`), never the user or their automation acting after it.
+type Quiet is Data:
+  QuietStop{}
+  QuietRelay{}
+  QuietBefore{}
+
+def quiet_event(q: Quiet) -> HoldEvent:
+  match q:
+    case QuietStop{}:
+      HoldStop{}
+    case QuietRelay{}:
+      HoldAct{ByRelay{}}
+    case QuietBefore{}:
+      HoldAct{ByUserBefore{}}
+
+def quiet_events(qs: List<&2, Quiet>) -> List<&2, HoldEvent>:
+  match qs:
+    case Nil{}:
+      Nil{}
+    case Con{q, rest}:
+      Con{quiet_event(q), quiet_events(rest)}
 
 # Mirrors heldForUser(): any one hold (the Stop's, an agent's question, a design to confirm or one that failed, checks that
 # did not pass, a hand-back) holds the chat for the user, and Harness Relay starts nothing there by itself.

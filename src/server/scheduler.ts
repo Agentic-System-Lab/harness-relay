@@ -509,7 +509,13 @@ export class Scheduler {
         // A report on the goal came after that time's run failed (the user's Retry of it, say): not tried again.
         outcome = { result: 'skipped', reason: t().trackingRetryNotNeeded };
       } else {
-        const sent = await this.orchestrator.sendScheduled(convId, retry?.due ?? due, { attempt: retry?.attempt ?? 0, retries: true });
+        // A retry is Harness Relay's own send, which the user's Stop holds back (`again`); a time as it comes is the
+        // automation's.
+        const sent = await this.orchestrator.sendScheduled(convId, retry?.due ?? due, {
+          attempt: retry?.attempt ?? 0,
+          retries: true,
+          ...(retry ? { again: true } : {}),
+        });
         if (this.stopped) return; // shutting down: the time is still due when the server is back
         if (sent.result === 'busy') {
           // Tried again at the next look; after a while, given up.

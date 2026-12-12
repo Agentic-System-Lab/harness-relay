@@ -1384,11 +1384,12 @@ function toMemoryNote(r: MemoryRow): MemoryNote {
 
 /**
  * The automation an automation's fixed command's finding is held for (`Store.holdScheduleEvent()`), and read back for
- * (`Store.heldScheduleEvent()`): one that still runs that command first, then sends to the team. One that runs it alone
+ * (`Store.heldScheduleEvent()`): that automation itself (its own id, `made_id`: never one made again in the chat, whose
+ * run of the command it was not), while it still runs that command first, then sends to the team. One that runs it alone
  * now neither keeps a finding nor gives back one kept before, which it would send the team later without running the
- * command again. Its parameters: the conversation's id, then the fixed command's.
+ * command again. Its parameters: the conversation's id, the automation's, then the fixed command's.
  */
-const HELD_FOR = 'conversation_id = ? AND command = ? AND command_only = 0';
+const HELD_FOR = 'conversation_id = ? AND made_id = ? AND command = ? AND command_only = 0';
 
 export class Store {
   private cache = new Map<string, Conversation>();
@@ -2159,18 +2160,19 @@ export class Store {
    * message went (`dropScheduleEvent()`). None kept for an automation that runs another command now, or that command
    * alone (`HELD_FOR`).
    */
-  holdScheduleEvent(convId: string, command: string, found: { event: string; eventSource: string }): void {
+  holdScheduleEvent(convId: string, automation: string | undefined, command: string, found: { event: string; eventSource: string }): void {
     this.db
       .prepare(`UPDATE schedules SET held_event = ? WHERE ${HELD_FOR}`)
-      .run(JSON.stringify({ event: found.event, eventSource: found.eventSource }), convId, command);
+      .run(JSON.stringify({ event: found.event, eventSource: found.eventSource }), convId, automation ?? '', command);
   }
 
   /**
-   * What the automation's fixed command `command` found and its chat holds for its next try (`holdScheduleEvent()`): the
-   * row's own command names whose it is, since any save that changes the command clears it (`HELD_FOR`).
+   * What the automation `automation`'s fixed command `command` found and its chat holds for its next try
+   * (`holdScheduleEvent()`): the row's own id and command name whose it is, since any save that changes the command
+   * clears it (`HELD_FOR`).
    */
-  heldScheduleEvent(convId: string, command: string): { event: string; eventSource: string } | undefined {
-    const row = this.db.prepare(`SELECT held_event FROM schedules WHERE ${HELD_FOR}`).get(convId, command) as
+  heldScheduleEvent(convId: string, automation: string | undefined, command: string): { event: string; eventSource: string } | undefined {
+    const row = this.db.prepare(`SELECT held_event FROM schedules WHERE ${HELD_FOR}`).get(convId, automation ?? '', command) as
       { held_event: string | null } | undefined;
     const held = parseJson<{ event?: unknown; eventSource?: unknown }>(row?.held_event ?? null, {});
     return typeof held.event === 'string' && typeof held.eventSource === 'string'
@@ -2178,9 +2180,12 @@ export class Store {
       : undefined;
   }
 
-  /** What the automation held for its next try is not to go any more: its message went (`holdScheduleEvent()`). */
-  dropScheduleEvent(convId: string): void {
-    this.db.prepare('UPDATE schedules SET held_event = NULL WHERE conversation_id = ?').run(convId);
+  /**
+   * What the automation `automation` held for its next try is not to go any more: its message went
+   * (`holdScheduleEvent()`). Never another one's, made again in the chat meanwhile.
+   */
+  dropScheduleEvent(convId: string, automation: string | undefined): void {
+    this.db.prepare('UPDATE schedules SET held_event = NULL WHERE conversation_id = ? AND made_id = ?').run(convId, automation ?? '');
   }
 
   /** The SHA-256 (hex) of the token of the conversation's schedule's webhook, if it has one. */

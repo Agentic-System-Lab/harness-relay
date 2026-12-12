@@ -2951,18 +2951,51 @@ def durable_steps_left(+p: Dur.Pending, k: Nat, +r: Nat, +d: Nat) -> {Dur.restar
 def Laws.durable_step_taken_as_many_times_as_the_limit(p, l, d):
   durable_steps_left(p, l, 0n, d)
 
-def Laws.durable_check_fix_takes_no_waiting_message(m):
+def Laws.durable_check_fix_leaves_the_waiting_messages(m, n, rest):
   {==}
 
-def Laws.durable_made_up_turn_takes_no_waiting_message(f):
+def Laws.durable_made_up_turn_leaves_the_waiting_messages(f, n, rest):
   match f:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.durable_other_runs_take_the_waiting_messages():
-  {==}
+# Helper: Nat.add(n, 0) is n.
+def add_zero_right(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+ +s:
+      %add_zero_right(s) : {1n+Nat.add(s, 0n) == 1n+_ : Nat}
+      {==}
+
+# Helper: with no message left to take, the runs take none.
+def taken_of_none(runs: List<&2, Bool>) -> {Dur.taken_by_runs(runs, 0n) == 0n : Nat}:
+  match runs:
+    case Nil{}:
+      {==}
+    case Con{t, rest}:
+      match t:
+        case True{}:
+          taken_of_none(rest)
+        case False{}:
+          taken_of_none(rest)
+
+def Laws.durable_waiting_messages_taken_once(n, pre, post):
+  match pre:
+    case Nil{}:
+      %add_zero_right(n) : {Nat.add(n, Dur.taken_by_runs(post, 0n)) == _ : Nat}
+      %taken_of_none(post) : {Nat.add(n, Dur.taken_by_runs(post, 0n)) == Nat.add(n, _) : Nat}
+      {==}
+    case Con{t, rest}:
+      match t:
+        case True{}:
+          %add_zero_right(n) : {Nat.add(n, Dur.taken_by_runs(List.append(&2, Bool, rest, Con{True{}, post}), 0n)) == _ : Nat}
+          %taken_of_none(List.append(&2, Bool, rest, Con{True{}, post})) : {Nat.add(n, Dur.taken_by_runs(List.append(&2, Bool, rest, Con{True{}, post}), 0n)) == Nat.add(n, _) : Nat}
+          {==}
+        case False{}:
+          Laws.durable_waiting_messages_taken_once(n, rest, post)
 
 def Laws.durable_event_tried_at_least_once(r):
   {==}
@@ -2991,25 +3024,100 @@ def Laws.durable_signal_retry_waits_at_least_a_minute(a, f):
 def Laws.durable_first_signal_retry_waits_the_set_time(f):
   {==}
 
-def Laws.durable_stop_holds_through_every_let_go(n, h, p, pl, d, c, b):
-  match n:
-    case 0n:
+# Helper: through anything but the user going on, a held chat stays held.
+def quiet_keeps_hold(qs: List<&2, Dur.Quiet>) -> {Dur.hold_after(Dur.quiet_events(qs), True{}) == True{} : Bool}:
+  match qs:
+    case Nil{}:
       {==}
-    case 1n+q:
-      Laws.durable_stop_holds_through_every_let_go(q, h, p, pl, d, c, b)
+    case Con{q, rest}:
+      match q:
+        case Dur.QuietStop{}:
+          quiet_keeps_hold(rest)
+        case Dur.QuietRelay{}:
+          quiet_keeps_hold(rest)
+        case Dur.QuietBefore{}:
+          quiet_keeps_hold(rest)
 
-def Laws.durable_going_on_ends_the_stop_hold(h):
-  {==}
+def Laws.durable_stop_holds_until_the_user_goes_on(pre, h, qs):
+  match pre:
+    case Nil{}:
+      quiet_keeps_hold(qs)
+    case Con{e, rest}:
+      Laws.durable_stop_holds_until_the_user_goes_on(rest, Dur.stop_hold_after(h, e), qs)
 
-def Laws.durable_let_go_never_holds_a_free_chat(n):
-  match n:
-    case 0n:
+def Laws.durable_stop_holds_the_chat_for_the_user(qs, p, pl, d, c, b):
+  match qs:
+    case Nil{}:
       {==}
-    case 1n+q:
-      Laws.durable_let_go_never_holds_a_free_chat(q)
+    case Con{q, rest}:
+      match q:
+        case Dur.QuietStop{}:
+          Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
+        case Dur.QuietRelay{}:
+          Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
+        case Dur.QuietBefore{}:
+          Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
 
-def Laws.durable_nothing_holds_a_free_chat():
-  {==}
+# Helper: from a held chat with nothing started, nothing but the user going on starts anything.
+def quiet_starts_nothing(qs: List<&2, Dur.Quiet>) -> {Dur.starts_from(Dur.quiet_events(qs), Dur.HoldStep{True{}, False{}}) == 0n : Nat}:
+  match qs:
+    case Nil{}:
+      {==}
+    case Con{q, rest}:
+      match q:
+        case Dur.QuietStop{}:
+          quiet_starts_nothing(rest)
+        case Dur.QuietRelay{}:
+          quiet_starts_nothing(rest)
+        case Dur.QuietBefore{}:
+          quiet_starts_nothing(rest)
+
+def Laws.durable_nothing_starts_after_a_stop_until_the_user_goes_on(h, qs):
+  quiet_starts_nothing(qs)
+
+def Laws.durable_the_user_going_on_starts(h):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# Helper: the user or their automation acting after the Stop leaves the chat free, held or not.
+def going_on_frees(h: Bool) -> {Dur.stop_hold_after(h, Dur.HoldAct{Dur.ByUserAfter{}}) == False{} : Bool}:
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_the_user_going_on_ends_the_hold(pre, h):
+  match pre:
+    case Nil{}:
+      going_on_frees(h)
+    case Con{e, rest}:
+      Laws.durable_the_user_going_on_ends_the_hold(rest, Dur.stop_hold_after(h, e))
+
+def Laws.durable_stopped_run_goes_no_further_at_restart(b, w, t, tl, n, c, r, l):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      match w:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.durable_unstopped_run_recovers_as_before(b, w, t, tl, n, c, r, l):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      match w:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
 
 def Laws.durable_claim_held_within_its_life(k, d):
   match k:
