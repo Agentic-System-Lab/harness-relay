@@ -33,6 +33,7 @@ describe('server configuration from the environment', () => {
       suggestions: true,
       backgroundJobs: true,
       generativeUi: true,
+      contextWorkspace: true,
       headlessWindows: false,
     });
     expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
@@ -59,6 +60,7 @@ describe('server configuration from the environment', () => {
       RELAY_SUGGESTIONS: ' ',
       RELAY_BACKGROUND_JOBS: ' ',
       RELAY_GENERATIVE_UI: ' ',
+      RELAY_CONTEXT_WORKSPACE: ' ',
     });
     expect(blank).toEqual({ config, problems: [] });
   });
@@ -106,6 +108,13 @@ describe('server configuration from the environment', () => {
     expect(readConfig({ RELAY_GENERATIVE_UI: 'On' }).config.generativeUi).toBe(true);
     expect(readConfig({ RELAY_GENERATIVE_UI: ' off ' })).toMatchObject({ config: { generativeUi: false }, problems: [] });
     expect(readConfig({ RELAY_GENERATIVE_UI: 'maybe' }).problems).toEqual(['RELAY_GENERATIVE_UI=maybe is neither on nor off.']);
+  });
+
+  it('turns on Context workspace unless RELAY_CONTEXT_WORKSPACE is off, and refuses a value that is neither', () => {
+    expect(readConfig({}).config.contextWorkspace).toBe(true);
+    expect(readConfig({ RELAY_CONTEXT_WORKSPACE: 'On' }).config.contextWorkspace).toBe(true);
+    expect(readConfig({ RELAY_CONTEXT_WORKSPACE: ' off ' })).toMatchObject({ config: { contextWorkspace: false }, problems: [] });
+    expect(readConfig({ RELAY_CONTEXT_WORKSPACE: 'later' }).problems).toEqual(['RELAY_CONTEXT_WORKSPACE=later is neither on nor off.']);
   });
 
   it('turns on RLM mode with its sub-model as <backend>/<model>, which turns run_code on too', () => {

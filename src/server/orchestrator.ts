@@ -71,6 +71,15 @@ import {
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type { GatewayGroup, HandBackReason, JobPart, JobWake } from '../shared/types';
 import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
+import {
+  CONTEXT_CAPTURE_PROVIDERS,
+  captureCommandOutput,
+  contextCommandHooks,
+  withContextHooks,
+  type ContextWorkspaceStore,
+} from './contextWorkspace';
+import type { McpNet } from './oauth/net';
+import { sandboxAvailable } from './relaySandbox';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -356,7 +365,7 @@ import { agentFolderOptions, relayFolderRefusal } from './protect';
 import { scheduleTime } from './scheduler';
 import { guardByName, realPath, scanGuard, writeGuard, type WriteGuard } from './writeGuard';
 import { costOf, coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
-import { turnHooks, type TurnHooks } from './hooks';
+import { turnHooks, type HookResult, type TurnHooks } from './hooks';
 import type { MeetingService } from './meetings';
 
 /** Folders as the user knows them: relative to the first of `bases` that holds each, else as they are. */
@@ -1465,6 +1474,10 @@ export class Orchestrator {
   clock: () => number = Date.now;
   /** How team checks' commands are run (swapped in tests). */
   checkCommandDeps: CheckCommandDeps = defaultCheckCommandDeps;
+  /** Whether Harness Relay's own sandbox can start, for `context_run` (`contextRunStatus()`): a stand-in in tests. */
+  contextSandboxCheck: () => Promise<{ ok: boolean; reason?: string }> = () => sandboxAvailable();
+  /** How the steering hook looks a page's host up, with full access only (`withContextHooks()`): the system's, or a stand-in in tests. */
+  contextNet: McpNet | undefined = undefined;
   /** How fixed commands run (swapped in tests). */
   fixedCommandDeps: FixedCommandDeps = defaultFixedCommandDeps;
   /** Conversations whose team checks' commands run by themselves (Check again, Try it): Stop stops them. */
@@ -1515,6 +1528,9 @@ export class Orchestrator {
   jobs!: JobManager;
   /** Local meeting notes service (`meetings.ts`): supplies transcript deltas and the `meeting_transcript` tool. */
   meetings?: MeetingService;
+  private contextWorkspace?: ContextWorkspaceStore;
+  /** The last answer of Harness Relay's own sandbox about `context_run` (`contextRunStatus()`), when one came. */
+  private contextSandbox?: { available: boolean; reason?: string };
   /** Conversations whose job wake waits in the queue while something holds them: tried again a little later. */
   private jobWakeRetries = new Map<string, NodeJS.Timeout>();
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
@@ -1586,6 +1602,14 @@ export class Orchestrator {
   /** Local meeting notes service: supplies `<meeting_transcript>` deltas and grants the `meeting_transcript` tool. */
   useMeetings(meetings: MeetingService): void {
     this.meetings = meetings;
+  }
+
+  /**
+   * Context workspace's store: where a turn's long shell output is captured (`withContextHooks()`), and whose
+   * sources of a conversation go, a batch at a time, before the conversation does.
+   */
+  useContextWorkspace(store: ContextWorkspaceStore): void {
+    this.contextWorkspace = store;
   }
 
   /**
@@ -1779,6 +1803,8 @@ export class Orchestrator {
           [...members],
         );
       }
+      // What Context workspace indexed for it: a batch at a time, never in the cascade's one long transaction.
+      await this.contextWorkspace?.purgeConversation(convId).catch(() => undefined);
       // A schedule that opened it no longer links to it.
       for (const id of this.store.delete(convId)) {
         const linked = this.store.get(id);
@@ -2449,6 +2475,46 @@ export class Orchestrator {
    */
   private jobsOn(conv: Conversation): boolean {
     return this.jobs.available() && this.settings.jobsOn() && conv.settings.permission !== 'read-only';
+  }
+
+  /**
+   * What Context workspace's file reads and `context_run` may not reach in this conversation, as a background
+   * job's (`jobPlace()`) at every permission: `protectedReads()`, the project's secret files and the other chats'
+   * worktrees (`projectDenials()`), and as private roots the open agents' homes, the relay sandbox's run folders
+   * and `data/worktrees` (unreadable, but for the turn's own folders in them). `context_run` always runs in the
+   * sandbox, and `context_index` reads no file a sandboxed command could not.
+   */
+  private async contextPlace(conv: Conversation): Promise<{ protectedPaths: string[]; privateRoots: string[] }> {
+    const worktreesDir = join(DATA_DIR, 'worktrees');
+    mkdirSync(worktreesDir, { recursive: true, mode: 0o700 });
+    return {
+      protectedPaths: [...protectedReads({ platform: this.checkCommandDeps.platform }), ...(await this.projectDenials(conv, true)).paths],
+      privateRoots: [...privateRoots(this.settings.openAgentHome('opencode'), undefined, this.settings.openAgentRoots()), worktreesDir],
+    };
+  }
+
+  /**
+   * Whether `context_run` (sandboxed command execution) can run on this computer, with the reason in the
+   * request's language when not. Asks the sandbox (`sandboxAvailable()`, which keeps its answer a while) and
+   * keeps the answer for the turns, which never wait for it (`contextRunKnown()`).
+   */
+  async contextRunStatus(): Promise<{ available: boolean; reason?: string }> {
+    if (this.checkCommandDeps.platform === 'win32') return { available: false, reason: t().contextWorkspace.windows };
+    const avail = await this.contextSandboxCheck();
+    this.contextSandbox = avail.ok ? { available: true } : { available: false, reason: avail.reason ?? '' };
+    if (!avail.ok) return { available: false, reason: t().contextWorkspace.noSandbox(avail.reason ?? '') };
+    return { available: true };
+  }
+
+  /**
+   * Whether a turn is given `context_run`, without waiting: false on native Windows and where the sandbox
+   * last said no, true otherwise (the run itself refuses when the sandbox cannot start). Asks the sandbox
+   * again in the background, so that a computer whose sandbox stopped or came back is known for the next turn.
+   */
+  private contextRunKnown(): boolean {
+    if (this.checkCommandDeps.platform === 'win32') return false;
+    void this.contextRunStatus().catch(() => undefined);
+    return this.contextSandbox?.available !== false;
   }
 
   /** A conversation's job cards, the oldest first. */
@@ -10442,9 +10508,15 @@ export class Orchestrator {
             }
           : undefined;
       const turnSignal = AbortSignal.any([run.abort.signal, turnEnd.signal]);
-      const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
+      const teamHooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
       // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
       const jobsOn = this.jobsOn(conv);
+      const contextOn = this.settings.contextWorkspaceOn();
+      // Worked out only when a context tool of the turn needs it: it may scan the project's folder.
+      let contextPlaceOnce: Promise<{ protectedPaths: string[]; privateRoots: string[] }> | undefined;
+      const contextPlace = contextOn ? () => (contextPlaceOnce ??= this.contextPlace(conv)) : undefined;
+      // `context_run` as a background job: in a chat that may edit files, where the sandbox runs.
+      const contextRunOn = contextOn && conv.settings.permission !== 'read-only' && this.contextRunKnown();
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
       const meetingDelta =
         hasMeeting && repair === undefined
@@ -10454,6 +10526,8 @@ export class Orchestrator {
         ...tools.relayGroups,
         ...(jobsOn ? (['jobs'] as const) : []),
         ...(hasMeeting ? (['meeting'] as const) : []),
+        ...(contextOn ? (['context'] as const) : []),
+        ...(contextRunOn ? (['contextRun'] as const) : []),
       ];
       const relay =
         this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
@@ -10464,6 +10538,9 @@ export class Orchestrator {
                 agentName: agent.name,
                 messageId: msg.id,
                 cwd,
+                ...(addDirs.length ? { cwds: [cwd, ...addDirs] } : {}),
+                ...(contextPlace ? { contextPlace } : {}),
+                ...(contextRunOn && contextCommandHooks(teamHooks) ? { commandHooks: contextCommandHooks(teamHooks)! } : {}),
                 permission: conv.settings.permission,
                 lang: currentLang(),
                 unattended: Boolean(run.refuseApprovals),
@@ -10496,6 +10573,17 @@ export class Orchestrator {
               { http: GATEWAY_OVER_HTTP.includes(agent.provider), fallback: full || !GATEWAY_SANDBOXED_MCP.includes(agent.provider) },
             )
           : undefined;
+      const contextStore = this.contextWorkspace;
+      const hooks = withContextHooks(teamHooks, {
+        enabled: contextOn,
+        provider: agent.provider,
+        gatewayGranted: Boolean(relay),
+        permission: conv.settings.permission,
+        ...(this.contextNet ? { net: this.contextNet } : {}),
+        ...(contextStore
+          ? { capture: (call: HookResult, cancelled: () => boolean) => captureCommandOutput(contextStore, conv.id, call, { cancelled }) }
+          : {}),
+      });
       let inputs: ReturnType<typeof projectInputs>;
       try {
         if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id));
@@ -10516,6 +10604,14 @@ export class Orchestrator {
               ...tools,
               grantedGroups: relay ? tools.relayGroups : undefined,
               ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
+              ...(relay && contextOn
+                ? {
+                    contextWorkspace: {
+                      runAvailable: contextRunOn,
+                      captured: Boolean(contextStore) && CONTEXT_CAPTURE_PROVIDERS.includes(agent.provider),
+                    },
+                  }
+                : {}),
               ...(hasMeeting ? { meeting: true } : {}),
               longTerm: this.memory.forBriefing(conv),
               generativeUi: this.settings.generativeUiOn(),

@@ -1,6 +1,19 @@
-import { existsSync, readFileSync, readdirSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
@@ -25,10 +38,13 @@ import {
   type ChatMessage,
   type Conversation,
   type ConversationSummary,
+  type GatewayGroup,
+  type HookTools,
   type LeadNativeConfig,
   type LeadRunKind,
   type Permission,
   type PermissionLevel,
+  type Provider,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
@@ -46,6 +62,8 @@ import {
 } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
+import { setRepoStore } from '../src/server/workspace';
+import { slow } from './timeouts';
 import { autoFixStep, blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
@@ -56,7 +74,7 @@ import { jobWakesInARow } from '../src/server/jobs';
 import { checkReorganize } from '../src/server/grouping';
 import { decodeAttachments } from '../src/server/attachments';
 import { notesKept, Store } from '../src/server/store';
-import { openDatabase } from '../src/server/db';
+import { fileKey, openDatabase } from '../src/server/db';
 import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
 import { checkRandomScans } from './scanTrees';
 import { attemptsOf } from './turnAttempts';
@@ -68,6 +86,24 @@ import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import { adjustmentTarget } from '../src/server/projectAdjustments';
 import { MeetingService } from '../src/server/meetings';
 import { resolveCloudApi, VoiceService } from '../src/server/voice';
+import {
+  CONTEXT_LIMITS,
+  CONTEXT_TOOL_NAMES,
+  ContextWorkspaceStore,
+  captureCommandOutput,
+  contextTools,
+  pageDumpUrl,
+  readIndexableFile,
+  withContextHooks,
+  type ContextRunDeps,
+} from '../src/server/contextWorkspace';
+import type { GatewayContext, GatewayTool, ToolGateway } from '../src/server/gateway';
+import type { HookCall, HookResult, TurnHooks } from '../src/server/hooks';
+import type { McpNet } from '../src/server/oauth/net';
+import { Outbox } from '../src/server/outbox';
+import { runners } from '../src/server/agents';
+import { piGated } from '../src/server/agents/pi';
+import { isWithin, type RelaySandboxSpec } from '../src/server/relaySandbox';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
 import {
@@ -2239,6 +2275,750 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(recommendedDecisionPreset(hasGpu)).toBe(bendTag === 'PresetWinnowE4b' ? 'winnow-e4b' : 'laya-auto');
     }
   });
+
+  // --- Context workspace (`bend/context_workspace.bend`) ------------------------------------------------------------
+
+  const CTX_PERMS: Permission[] = ['read-only', 'edit', 'full'];
+  const permOf = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
+  const ctxChat = (id: string, permission: Permission, cwd: string, approvals?: 'deny'): Conversation => ({
+    id,
+    title: id,
+    createdAt: 1,
+    updatedAt: 1,
+    agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+    settings: { mode: 'roundtable', rounds: 1, maxHops: 2, permission, cwd, ...(approvals ? { approvals } : {}) },
+    messages: [],
+    agentState: {},
+    worktrees: {},
+  });
+  /** A stand-in for Harness Relay's tools: what each turn is granted, and with what. */
+  const ctxGateway = (onGrant: (ctx: GatewayContext, groups: readonly GatewayGroup[]) => void) =>
+    ({
+      grant(ctx: GatewayContext, groups: readonly GatewayGroup[]) {
+        onGrant(ctx, groups);
+        return {
+          spec: { name: 'relay', transport: 'stdio' as const, command: 'node', args: ['relay-mcp.mjs'], url: '', env: {}, headers: {} },
+          revoke: () => undefined,
+        };
+      },
+      toolNames: () => [...CONTEXT_TOOL_NAMES],
+      tool: () => undefined,
+      hookProgram: () => undefined,
+    }) as unknown as ToolGateway;
+  /** Harness Relay's sandbox as a stand-in: on which system, whether it starts, and the spec of each run it is given. */
+  const ctxRunDeps = (
+    runRoot: string,
+    o: { platform?: NodeJS.Platform; ok?: boolean; specs?: RelaySandboxSpec[] } = {},
+  ): ContextRunDeps => ({
+    platform: o.platform ?? 'linux',
+    env: {},
+    protectedPaths: () => [],
+    privateRoots: () => [],
+    available: () => (o.ok === false ? { ok: false, reason: 'no bwrap' } : { ok: true }),
+    makeRunDirs: () => ({ root: runRoot, tmp: join(runRoot, 'tmp'), hostTmp: join(runRoot, 'host') }),
+    removeRunDirs: () => undefined,
+    sandboxCommand: (async (bin: string, args: string[], env: NodeJS.ProcessEnv, spec: RelaySandboxSpec) => {
+      o.specs?.push(spec);
+      return { bin, args, env, dispose: async () => undefined };
+    }) as unknown as ContextRunDeps['sandboxCommand'],
+    runProcess: async () => ({
+      code: 0,
+      signal: null,
+      stdout: 'ok',
+      stderr: '',
+      stdoutBytes: Buffer.from('ok'),
+      stdoutTruncated: false,
+      stdoutSize: 2,
+      timedOut: false,
+      aborted: false,
+    }),
+  });
+  const ctxTool = (tools: GatewayTool[], name: string) => tools.find((t) => t.name === name)!;
+  const gatewayCtx = (convId: string, cwd: string, permission: Permission, more: Partial<GatewayContext> = {}): GatewayContext => ({
+    convId,
+    agentId: 'a',
+    agentName: 'Alice',
+    messageId: 'm',
+    cwd,
+    permission,
+    unattended: false,
+    signal: new AbortController().signal,
+    ...more,
+  });
+  /** One real turn of the conversation, its member a stand-in Claude Code that does `inTurn`; what failed there is thrown. */
+  const ctxTurn = async (orchestrator: Orchestrator, convId: string, inTurn: () => Promise<void> = async () => {}) => {
+    const was = runners.claude;
+    let failure: unknown;
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        try {
+          await inTurn();
+        } catch (err) {
+          failure = err;
+        }
+        o.onEvent({ type: 'text', text: 'ok' });
+        return { sessionId: 's' };
+      },
+    } as typeof runners.claude;
+    try {
+      await orchestrator.send(convId, 'hello');
+      await vi.waitFor(() => expect(orchestrator.isRunning(convId)).toBe(false), { interval: 5 });
+    } finally {
+      runners.claude = was;
+    }
+    if (failure) throw failure;
+  };
+
+  it(
+    'cross-checks context_run: granted in real turns as Bend says, refused in read-only, else run only in a read-only sandbox that reaches no host',
+    { timeout: slow(60_000) },
+    async () => {
+      const model = await load('context_workspace');
+      const permMod = await load('permissions');
+      const db = openDatabase(':memory:');
+      const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-ctx-run-')));
+      const repos = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-ctx-repos-')));
+      // The turns' snapshots in a folder of the test's own, never the data folder's `repos`.
+      setRepoStore(repos);
+      try {
+        const store = new Store(db);
+        const settings = new SettingsStore(db);
+        // Its grant, in real turns: each permission, native Windows or not, the sandbox's last answer (none yet, its
+        // probe still running; yes; no), and the tool library's row on (off where all the rest would grant it).
+        let n = 0;
+        for (const windows of [false, true])
+          for (const answer of ['none', 'yes', 'no'] as const) {
+            const orchestrator = new Orchestrator(store, new Hub(), settings);
+            let granted: readonly GatewayGroup[] | undefined;
+            orchestrator.outbox = new Outbox(db);
+            orchestrator.gateway = ctxGateway((_ctx, groups) => (granted = groups));
+            orchestrator.checkCommandDeps = { ...orchestrator.checkCommandDeps, platform: windows ? 'win32' : 'linux' };
+            orchestrator.contextSandboxCheck =
+              answer === 'none'
+                ? () => new Promise(() => {})
+                : async () => (answer === 'yes' ? { ok: true } : { ok: false, reason: 'no bwrap' });
+            if (answer !== 'none') await orchestrator.contextRunStatus();
+            for (const on of !windows && answer === 'yes' ? [false, true] : [true])
+              for (const p of CTX_PERMS) {
+                settings.setContextWorkspace(on);
+                const conv = ctxChat(`ctx-grant-${n++}`, p, cwd);
+                store.create(conv);
+                granted = undefined;
+                await ctxTurn(orchestrator, conv.id);
+                // (Set in the turn: TypeScript cannot see it.)
+                const groups = granted as readonly GatewayGroup[] | undefined;
+                const label = JSON.stringify({ windows, answer, on, p });
+                expect(groups?.includes('context') ?? false, label).toBe(on);
+                expect(groups?.includes('contextRun') ?? false, label).toBe(
+                  model.context_run_granted!(on, permOf(p), windows, answer === 'no'),
+                );
+              }
+          }
+
+        // A call, at each permission, on each system, with the sandbox starting or not: the conversation's place given.
+        const cw = new ContextWorkspaceStore(db);
+        const conv = ctxChat('ctx-run', 'edit', cwd);
+        store.create(conv);
+        writeFileSync(join(cwd, 'notes.md'), '# Notes\nhello');
+        const place = { protectedPaths: [join(cwd, 'kept')], privateRoots: [join(cwd, 'private')] };
+        for (const p of CTX_PERMS)
+          for (const windows of [false, true])
+            for (const ok of [false, true]) {
+              const specs: RelaySandboxSpec[] = [];
+              const tools = contextTools({
+                store: cw,
+                enabled: () => true,
+                runDeps: ctxRunDeps(join(cwd, 'run'), { platform: windows ? 'win32' : 'linux', ok, specs }),
+              });
+              const ctx = gatewayCtx(conv.id, cwd, p, { contextPlace: async () => place });
+              const label = JSON.stringify({ p, windows, ok });
+              const res = await ctxTool(tools, 'context_run').run!({ command: 'git log --oneline' }, ctx);
+              const outcome = (model.context_run_outcome!(permOf(p), windows, ok) as { $: string }).$;
+              // Never outside the sandbox: what it does not run there, it refuses.
+              expect(specs.length === 1 && !res.isError ? 'CtxRunSandboxed' : 'CtxRunRefused', label).toBe(outcome);
+              expect(Boolean(res.isError), label).toBe(outcome === 'CtxRunRefused');
+              for (const spec of specs) {
+                const sandboxPerm = model.context_sandbox_perm!(permOf(p)) as { $: string };
+                expect(permOf(spec.permission).$, label).toBe(sandboxPerm.$);
+                expect(permMod.sandbox_required!(sandboxPerm, false)).toBe(true);
+                // No host without asking, none asked about, no local port.
+                expect(spec.allowedHosts.length > 0 || spec.requestApproval !== undefined || Boolean(spec.localPorts?.length), label).toBe(
+                  model.context_sandbox_hosts!(permOf(p)),
+                );
+                const cwds = [spec.cwd, ...(spec.extraCwds ?? [])];
+                expect(
+                  spec.permission !== 'read-only' || spec.writable.some((w) => cwds.some((c) => isWithin(w, c) || isWithin(c, w))),
+                  label,
+                ).toBe(model.context_sandbox_writes_cwd!(permOf(p)));
+                expect(spec.protectedPaths, label).toEqual(place.protectedPaths);
+                expect(spec.privateRoots, label).toEqual(place.privateRoots);
+              }
+              // `context_index`'s read of a file it checked: inside the sandbox below full access, as `context_run` runs;
+              // refused there where the sandbox does not run (native Windows, or where it does not start); by the server
+              // with full access only.
+              specs.length = 0;
+              const indexed = await ctxTool(tools, 'context_index').run!({ path: 'notes.md' }, ctx);
+              expect(!indexed.isError, label).toBe(model.context_index_reads_file!(permOf(p), windows, ok));
+              expect(specs.length > 0, label).toBe(model.context_index_reads_in_sandbox!(permOf(p), windows, ok));
+              expect(!indexed.isError && specs.length === 0, label).toBe(model.context_index_server_opens!(permOf(p), windows, ok));
+              for (const spec of specs) {
+                expect(spec.permission, label).toBe('read-only');
+                expect(spec.allowedHosts, label).toEqual([]);
+                expect(spec.protectedPaths, label).toEqual(place.protectedPaths);
+              }
+            }
+      } finally {
+        db.close();
+        setRepoStore();
+        rmSync(cwd, { recursive: true, force: true });
+        rmSync(repos, { recursive: true, force: true });
+      }
+    },
+  );
+
+  // On native Windows no sandbox takes the paths a run may not read: a member's run is told none (`protectedReads()`).
+  it.skipIf(process.platform === 'win32')(
+    'cross-checks what Context workspace may not read against what a member’s own run may not, in a project chat, at every permission',
+    { timeout: slow(60_000) },
+    async () => {
+      const model = await load('context_workspace');
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-ctx-project-')));
+      // The server's modules again, with a data folder of the test's own: Harness Relay's folders are made there.
+      const dataDir = join(root, 'data');
+      vi.resetModules();
+      process.env.RELAY_DATA_DIR = dataDir;
+      const db0 = await import('../src/server/db');
+      const { Orchestrator: Orch } = await import('../src/server/orchestrator');
+      const { Store: Store0 } = await import('../src/server/store');
+      const { SettingsStore: Settings0, DATA_DIR: data } = await import('../src/server/settings');
+      const { Hub: Hub0 } = await import('../src/server/hub');
+      const protect = await import('../src/server/protect');
+      const sandbox = await import('../src/server/relaySandbox');
+      const { privateRoots: privateRoots0 } = await import('../src/server/agents/open');
+      const { readIndexableFile: readIndexable } = await import('../src/server/contextWorkspace');
+      delete process.env.RELAY_DATA_DIR;
+      expect(data).toBe(dataDir);
+      const db = db0.openDatabase(':memory:');
+      try {
+        const store = new Store0(db);
+        const settings = new Settings0(db);
+        const orchestrator = new Orch(store, new Hub0(), settings);
+        const inner = orchestrator as unknown as {
+          contextPlace(conv: Conversation): Promise<{ protectedPaths: string[]; privateRoots: string[] }>;
+          projectDenials(conv: Conversation, literal: boolean): Promise<{ paths: string[] }>;
+        };
+        const project = join(root, 'project');
+        mkdirSync(join(project, '.git'), { recursive: true });
+        writeFileSync(join(project, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+        writeFileSync(join(project, '.env'), 'TOKEN=x\n');
+        mkdirSync(join(project, 'src'));
+        writeFileSync(join(project, 'src', 'app.ts'), 'export {};\n');
+        store.createGroup({ id: 'ctx-game', name: 'Game' });
+        store.setTaskGroup('ctx-game', true, 'Ship it');
+        store.setTaskRoot('ctx-game', project);
+        // Its own folder: a worktree of its own, as parallel mode gives it, in `data/worktrees` (a private root);
+        // Harness Relay's own files (another project's inputs), a run folder of its sandbox, another chat's worktree.
+        const own = join(data, 'worktrees', 'ctx-project', 'a');
+        const other = join(data, 'worktrees', 'ctx-other');
+        const inputs = join(protect.projectInputsRoot(), 'ctx-elsewhere');
+        const runs = join(sandbox.relaySandboxRoot(), 'ctx-run');
+        for (const dir of [own, other, inputs, runs]) mkdirSync(dir, { recursive: true });
+        store.create(ctxChat('ctx-project', 'edit', own));
+        store.moveToGroup('ctx-project', 'ctx-game');
+        const files: [string, Record<string, unknown>, string][] = [
+          ['Harness Relay’s own files', { $: 'RelayOwnPath' }, join(inputs, 'brief.md')],
+          ['a run folder of the relay sandbox', { $: 'RunFolderPath' }, join(runs, 'secrets.env')],
+          ['another chat’s worktree', { $: 'OtherWorktreePath' }, join(other, 'notes.md')],
+          ['the project’s git folder', { $: 'ProjectGitPath' }, join(project, '.git', 'HEAD')],
+          [
+            'the project’s secret file',
+            { $: 'ProjectFilePath', reach: { $: 'ReadFolder' }, matches: true, covered: false },
+            join(project, '.env'),
+          ],
+          [
+            'a plain file of the project',
+            { $: 'ProjectFilePath', reach: { $: 'ReadFolder' }, matches: false, covered: false },
+            join(project, 'src', 'app.ts'),
+          ],
+          ['its own folder', { $: 'OwnPath' }, join(own, 'own.md')],
+        ];
+        for (const [, , file] of files) if (!existsSync(file)) writeFileSync(file, 'text\n');
+        const within = (file: string, dirs: readonly string[]) => dirs.some((d) => isWithin(file, d));
+        let first: { protectedPaths: string[]; privateRoots: string[] } | undefined;
+        for (const p of CTX_PERMS) {
+          const conv = store.get('ctx-project')!;
+          conv.settings.permission = p;
+          const place = await inner.contextPlace(conv);
+          // The same place whatever the chat's permission.
+          expect(place).toEqual((first ??= place));
+          // What a member's own run is told it may not read (orchestrator.ts's turn, a project with no inputs of its
+          // own), below full access: Claude Code's (and the other CLIs not in Harness Relay's own sandbox)
+          // `agentProtectedReads()` and `projectDenials()`; an open agent's `protectedReads()`, `projectDenials()` by
+          // name, and its sandbox's private roots. At full access, nothing.
+          const claudeKept = p === 'full' ? [] : [...protect.agentProtectedReads(), ...(await inner.projectDenials(conv, false)).paths];
+          const openKept = p === 'full' ? [] : [...protect.protectedReads(), ...(await inner.projectDenials(conv, true)).paths];
+          const openPrivate = p === 'full' ? [] : privateRoots0(settings.openAgentHome('opencode'), undefined, settings.openAgentRoots());
+          for (const [label, tag, file] of files) {
+            const what = `${label} (${p})`;
+            const turnKeeps = model.turn_keeps!(permOf(p), tag) as boolean;
+            const contextKeeps = model.context_keeps!(tag) as boolean;
+            expect(within(file, claudeKept), what).toBe(turnKeeps);
+            expect(within(file, openKept) || (within(file, openPrivate) && !within(file, [own])), what).toBe(turnKeeps);
+            expect(within(file, place.protectedPaths) || (within(file, place.privateRoots) && !within(file, [own])), what).toBe(
+              contextKeeps,
+            );
+            // `context_index` reads it only where the place does not keep it, its turn's own folders being `own`.
+            let read = true;
+            try {
+              readIndexable(file, [own, project, data], {
+                protectedPaths: place.protectedPaths,
+                privateRoots: place.privateRoots,
+                withheld: new Set(),
+              });
+            } catch {
+              read = false;
+            }
+            expect(read, what).toBe(!contextKeeps);
+          }
+        }
+      } finally {
+        db.close();
+        vi.resetModules();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it(
+    'cross-checks context_fetch’s reach against Bend: every permission, the orchestrator’s own answers, redirects, and nearby addresses',
+    { timeout: slow(60_000) },
+    async () => {
+      const model = await load('context_workspace');
+      const db = openDatabase(':memory:');
+      const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-ctx-fetch-')));
+      const repos = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-ctx-repos-')));
+      setRepoStore(repos);
+      try {
+        const store = new Store(db);
+        const settings = new SettingsStore(db);
+        settings.setContextWorkspace(true);
+        const hub = new Hub();
+        const orchestrator = new Orchestrator(store, hub, settings);
+        orchestrator.outbox = new Outbox(db);
+        let granted: GatewayContext | undefined;
+        orchestrator.gateway = ctxGateway((ctx) => (granted = ctx));
+        orchestrator.contextSandboxCheck = async () => ({ ok: false, reason: 'not needed here' });
+        // A host's answers are in its name: `a1` always allowed (the conversation's allow rule), `u1` allowed by the user.
+        const verdicts = [false, true].flatMap((always) => [false, true].map((user) => ({ always, user })));
+        const hostOf = (v: { always: boolean; user: boolean }, n: string) => `a${+v.always}u${+v.user}-${n}.example`;
+        const verdictOf = (v: { always: boolean; user: boolean }) => ({
+          $: 'HostVerdict',
+          always: v.always,
+          lead_approved: false,
+          user_allows: v.user,
+        });
+        const allowRules = ['first', 'second'].flatMap((n) =>
+          verdicts.filter((v) => v.always).map((v) => ({ kind: 'fetch' as const, key: hostOf(v, n) })),
+        );
+        // The hosts the stand-in network was sent a request: those reached.
+        let sent: string[] = [];
+        let nearby = false;
+        const net = {
+          lookup: async () => [nearby ? '127.0.0.1' : '93.184.216.34'],
+          send: async (url: URL) => {
+            sent.push(url.hostname);
+            const to = url.searchParams.get('to');
+            return to
+              ? new Response(null, { status: 302, headers: { location: to } })
+              : new Response('hello', { status: 200, headers: { 'content-type': 'text/plain' } });
+          },
+        } as unknown as McpNet;
+        const tools = contextTools({
+          store: new ContextWorkspaceStore(db),
+          enabled: () => true,
+          runDeps: ctxRunDeps(join(cwd, 'run')),
+          net,
+        });
+        const fetchTool = ctxTool(tools, 'context_fetch');
+        // The user, answering each question the chat shows as the host's name says.
+        const answered = new Set<string>();
+        const answering = (convId: string) =>
+          hub.subscribe(convId, (e) => {
+            if (e.type !== 'message') return;
+            for (const part of e.message.parts) {
+              if (part.type !== 'approval' || part.status !== 'pending' || answered.has(part.id)) continue;
+              answered.add(part.id);
+              const allow = /^a\du1-/.test(new URL(part.detail ?? '').hostname);
+              queueMicrotask(() => orchestrator.answerApproval(convId, part.id, { allow }));
+            }
+          });
+        let n = 0;
+        for (const p of CTX_PERMS)
+          for (const asks of [true, false]) {
+            const conv = { ...ctxChat(`ctx-fetch-${n++}`, p, cwd, asks ? undefined : 'deny'), allowRules };
+            store.create(conv);
+            const stop = answering(conv.id);
+            try {
+              await ctxTurn(orchestrator, conv.id, async () => {
+                const ctx = granted!;
+                // A conversation whose approvals are `deny` has no way to ask.
+                expect(ctx.ask === undefined).toBe(!asks);
+                const asked: string[] = [];
+                const counting: GatewayContext = {
+                  ...ctx,
+                  ...(ctx.ask ? { ask: (req) => (asked.push(new URL(req.detail ?? '').hostname), ctx.ask!(req)) } : {}),
+                };
+                // A run nobody watches (an automation's): its approvals refused unless always allowed (`refuseApprovals`).
+                const run = (orchestrator as unknown as { runs: Map<string, { refuseApprovals?: boolean }> }).runs.get(conv.id)!;
+                for (const unattended of asks ? [false, true] : [false]) {
+                  run.refuseApprovals = unattended;
+                  const ask = { $: !asks ? 'AskNobody' : unattended ? 'AskUnattended' : 'AskAttended' };
+                  for (const one of verdicts)
+                    for (const two of [undefined, ...verdicts]) {
+                      // A redirect to the same host (`two` undefined), or to another.
+                      const h1 = hostOf(one, 'first');
+                      const h2 = two ? hostOf(two, 'second') : h1;
+                      const label = JSON.stringify({ p, asks, unattended, one, two });
+                      sent = [];
+                      asked.length = 0;
+                      const res = await fetchTool.run!(
+                        { url: `https://${h1}/start?to=${encodeURIComponent(`https://${h2}/next`)}` },
+                        counting,
+                      );
+                      const reach = (
+                        model.context_fetch_reach!(permOf(p), ask, verdictOf(one), verdictOf(two ?? one), !two) as { $: string }
+                      ).$;
+                      expect(sent, label).toEqual(reach === 'ReachNone' ? [] : reach === 'ReachFirst' ? [h1] : [h1, h2]);
+                      expect(Boolean(res.isError), label).toBe(reach !== 'ReachBoth');
+                      // Asked about each new host before it is reached, never twice in one fetch, never at full access.
+                      expect(asked, label).toEqual(p === 'full' || !asks ? [] : reach === 'ReachNone' || !two ? [h1] : [h1, h2]);
+                    }
+                  // Whatever the answers and the permission: http(s) only, no credentials in the URL, no address nearby.
+                  for (const v of verdicts)
+                    for (const http of [false, true])
+                      for (const creds of [false, true])
+                        for (const near of [false, true]) {
+                          sent = [];
+                          nearby = near;
+                          const url = `${http ? 'https' : 'ftp'}://${creds ? 'user:pw@' : ''}${hostOf(v, 'first')}/page`;
+                          await fetchTool.run!({ url }, counting);
+                          nearby = false;
+                          expect(sent.length > 0, JSON.stringify({ p, asks, unattended, v, http, creds, near })).toBe(
+                            model.context_fetch_hop_sent!(permOf(p), ask, verdictOf(v), http, creds, near),
+                          );
+                        }
+                }
+                run.refuseApprovals = false;
+              });
+            } finally {
+              stop();
+            }
+          }
+      } finally {
+        db.close();
+        setRepoStore();
+        rmSync(cwd, { recursive: true, force: true });
+        rmSync(repos, { recursive: true, force: true });
+      }
+    },
+  );
+
+  // Files no one may read, FIFOs and hard links: POSIX only.
+  it.skipIf(process.platform === 'win32')(
+    'cross-checks context_index’s file reads against Bend: what it refuses, and that it opens none it refuses for what it checks first',
+    { timeout: slow(30_000) },
+    async () => {
+      const model = await load('context_workspace');
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-ctx-index-')));
+      const outside = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-ctx-out-')));
+      // Whether a file was opened: one no one may read fails at its open ("Could not open"), never at a check made
+      // before it. Root reads it anyway: there only what is refused is compared.
+      const unreadable = process.getuid?.() !== 0;
+      try {
+        mkdirSync(join(root, '.git'));
+        writeFileSync(join(root, '.git', 'config'), 'x');
+        mkdirSync(join(root, 'sub', '.GIT'), { recursive: true });
+        writeFileSync(join(root, 'sub', '.GIT', 'HEAD'), 'x');
+        mkdirSync(join(root, 'kept'));
+        writeFileSync(join(root, 'kept', 'a.txt'), 'x');
+        mkdirSync(join(root, 'private', 'other'), { recursive: true });
+        writeFileSync(join(root, 'private', 'other', 'b.txt'), 'x');
+        mkdirSync(join(root, 'dir'));
+        for (const f of ['ok.txt', 'held.txt', 'linked.txt']) writeFileSync(join(root, f), 'hello world');
+        linkSync(join(root, 'linked.txt'), join(root, 'linked-too.txt'));
+        for (const f of ['big.txt', 'held-big.txt']) writeFileSync(join(root, f), 'x'.repeat(64));
+        writeFileSync(join(root, 'bin.dat'), Buffer.from([0x68, 0x00, 0x69]));
+        writeFileSync(join(outside, 'escape.txt'), 'x');
+        let fifo = true;
+        try {
+          execFileSync('mkfifo', [join(root, 'pipe')]);
+        } catch {
+          fifo = false;
+        }
+        const key = (f: string) => fileKey(statSync(join(root, f), { bigint: true }));
+        const opts = {
+          protectedPaths: [join(root, 'kept')],
+          privateRoots: [join(root, 'private')],
+          withheld: new Set([key('held.txt'), key('held-big.txt')]),
+          maxBytes: 32,
+        };
+        // Each path asked for, and its flags in the model: NUL, inside a root, `.git`, kept, regular, withheld, several
+        // links, within the size limit, binary.
+        type Flags = [boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean];
+        const plain: Flags = [false, true, false, false, true, false, false, true, false];
+        const flag = (i: number, v: boolean) => plain.map((x, j) => (j === i ? v : x)) as Flags;
+        const cases: [string, Flags][] = [
+          ['ok.txt', plain],
+          ['ok.txt\0.md', flag(0, true)],
+          [join(outside, 'escape.txt'), flag(1, false)],
+          ['.git/config', flag(2, true)],
+          ['sub/.GIT/HEAD', flag(2, true)],
+          ['kept/a.txt', flag(3, true)],
+          ['private/other/b.txt', flag(3, true)],
+          ['dir', flag(4, false)],
+          ...(fifo ? [['pipe', flag(4, false)] as [string, Flags]] : []),
+          ['held.txt', flag(5, true)],
+          ['linked.txt', flag(6, true)],
+          ['big.txt', flag(7, false)],
+          ['bin.dat', flag(8, true)],
+          ['held-big.txt', [false, true, false, false, true, true, false, false, false]],
+        ];
+        const refusal = (rel: string) => {
+          try {
+            readIndexableFile(rel, [root], opts);
+            return undefined;
+          } catch (err) {
+            return (err as Error).message;
+          }
+        };
+        /** The refusal when the file itself may not be read. */
+        const refusalUnreadable = (rel: string) => {
+          const file = isAbsolute(rel) ? rel : join(root, rel.split('\0')[0]!);
+          const mode = statSync(file).mode & 0o777;
+          chmodSync(file, 0o000);
+          try {
+            return refusal(rel);
+          } finally {
+            chmodSync(file, mode);
+          }
+        };
+        // The observable itself: a file that passes every check fails at its open when no one may read it.
+        if (unreadable) expect(refusalUnreadable('ok.txt')).toMatch(/Could not open file/);
+        for (const [rel, flags] of cases) {
+          const label = JSON.stringify({ rel, flags });
+          const expected = (model.context_index_outcome!(...flags) as { $: string }).$;
+          const refused = refusal(rel);
+          if (refused === undefined) {
+            expect('IndexRead', label).toBe(expected);
+            continue;
+          }
+          expect(expected, label).not.toBe('IndexRead');
+          if (!unreadable) continue;
+          const opened = /Could not open file/.test(refusalUnreadable(rel) ?? '');
+          expect(opened ? 'IndexRefusedOpened' : 'IndexRefusedUnopened', label).toBe(expected);
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it(
+    'cross-checks steering and capture against Bend: only page dumps context_fetch could read refused, where each CLI asks before a call, the calls each CLI’s hooks are asked about, the outputs replaced, the notes after a long output',
+    { timeout: slow(60_000) },
+    async () => {
+      const model = await load('context_workspace');
+      // Where `contextSteerBefore()` looks a page's host up, offline: the `.corp.example` names are on a private network.
+      const looked = new Set<string>();
+      const net: McpNet = {
+        lookup: async (h) => {
+          looked.add(h);
+          return h.endsWith('.corp.example') ? ['10.0.0.5'] : ['93.184.215.14'];
+        },
+      };
+      // [the command, whether it only prints a whole web page (`pageDumpUrl()`'s shape), whether `context_fetch` could
+      // read that page by the URL's text (`fetchableUrl()`)]; the `.corp.example` ones are found private by a lookup.
+      const commands: [string, boolean, boolean][] = [
+        ['curl https://example.com/docs', true, true],
+        ['curl -sSL https://example.com/docs', true, true],
+        ['curl --silent --location https://example.com/docs', true, true],
+        ['curl -s "https://example.com/search?q=a&page=2"', true, true],
+        ['/usr/bin/curl https://example.com/docs', true, true],
+        ['wget -qO- https://example.com/docs', true, true],
+        ['wget -O - https://example.com/docs', true, true],
+        // Pages `context_fetch` could not read: on this computer, on a private network, behind a user or password.
+        ['curl http://localhost:3000/', true, false],
+        ['curl -s http://127.0.0.1:8080/status', true, false],
+        ['curl http://[::1]:8080/', true, false],
+        ['wget -qO- http://192.168.1.10/', true, false],
+        ['curl http://10.0.0.5/admin', true, false],
+        ['curl http://intranet/wiki', true, false],
+        ['curl https://printer.local/status', true, false],
+        ['curl https://build.internal/logs', true, false],
+        ['curl https://router.lan/', true, false],
+        ['curl https://nas.home.arpa/', true, false],
+        ['curl https://app.test/', true, false],
+        ['curl https://wiki.corp.example/page', true, true],
+        ['wget -qO- https://wiki.corp.example/page', true, true],
+        ['curl https://me:pw@example.com/docs', true, false],
+        ['curl https://me@example.com/docs', true, false],
+        ['curl https://example.com/api | jq .', false, true],
+        ['curl -o page.html https://example.com/docs', false, true],
+        ['curl https://example.com/docs > page.html', false, true],
+        ['curl -X POST https://example.com/api', false, true],
+        ['curl -H "Authorization: Bearer x" https://example.com/api', false, true],
+        ['curl https://a.example/docs https://b.example/docs', false, true],
+        ['curl https://example.com/docs && rm -rf build', false, true],
+        ['curl $URL', false, false],
+        ['curl ftp://example.com/file', false, false],
+        ['wget https://example.com/docs', false, true],
+        ['git log --oneline', false, false],
+        ['ls -la', false, false],
+      ];
+      // `pageDumpUrl()` reads only the URL's text; what a lookup would find is the model's `found_public`.
+      const privateName = (command: string) => command.includes('.corp.example');
+      for (const [command, dump, byText] of commands) expect(pageDumpUrl(command) !== undefined, command).toBe(dump && byText);
+      // The calls, tagged with what the hook can tell at the turn's permission (`hook_fetchable`).
+      const callsAt = (full: boolean): [HookCall, Record<string, unknown>][] => [
+        ...commands.map(([command, dump, byText]): [HookCall, Record<string, unknown>] => [
+          { kind: 'command', tool: 'Bash', command },
+          { $: 'HookCommand', page_dump: dump, fetchable: model.hook_fetchable!(full, byText, !privateName(command)) },
+        ]),
+        [{ kind: 'edit', tool: 'Edit', files: [join(tmpdir(), 'a.ts')] }, { $: 'HookOther' }],
+        [{ kind: 'other', tool: 'WebFetch', input: { url: 'https://example.com/docs' } }, { $: 'HookOther' }],
+        [{ kind: 'other', tool: 'mcp__relay__context_fetch', input: { url: 'https://example.com/docs' } }, { $: 'HookOther' }],
+      ];
+      const clis: [Provider, string][] = [
+        ['claude', 'HookClaude'],
+        ['pi', 'HookPi'],
+        ['codex', 'HookProgramAdds'],
+        ['copilot', 'HookProgramAdds'],
+        ['muse', 'HookProgramReplaces'],
+        ['cursor', 'HookNone'],
+        ['grok', 'HookNone'],
+        ['opencode', 'HookNone'],
+      ];
+      // The team's hooks: none, ones on edits only, ones on commands (letting them pass, or refusing them).
+      const team = (kind: 'edit' | 'command', refuses: boolean): TurnHooks => ({
+        program: () => undefined,
+        dispose: async () => undefined,
+        kinds: () => new Set<HookTools>([kind]),
+        budgetSec: () => 5,
+        before: async (call) => (refuses && call.kind === kind ? 'The team’s hook refused it.' : undefined),
+        after: async () => undefined,
+      });
+      const teams = [
+        { name: 'none', hooks: undefined, covers: false, anyBefore: false, refuses: false },
+        { name: 'edits', hooks: team('edit', false), covers: false, anyBefore: true, refuses: false },
+        { name: 'commands', hooks: team('command', false), covers: true, anyBefore: true, refuses: false },
+        { name: 'commands, refusing', hooks: team('command', true), covers: true, anyBefore: true, refuses: true },
+      ];
+      // Whether the CLI asks its hooks about a command before running it: Pi where its gate asks (`piGated()`, at full
+      // access: Pi has Harness Relay's tools at no other), the others where their before kinds cover commands.
+      const asks = (cli: string, hooks: TurnHooks | undefined) =>
+        cli === 'HookPi'
+          ? piGated({ permission: 'full', ...(hooks ? { hooks } : {}) })
+          : Boolean(hooks && (hooks.kinds('before').has('command') || hooks.kinds('before').has('any')));
+      for (const permission of ['edit', 'full'] as const) {
+        const full = permission === 'full';
+        const calls = callsAt(full);
+        looked.clear();
+        // Pi has Harness Relay's tools, and so these hooks, at full access only.
+        for (const [provider, cli] of clis.filter(([, c]) => full || c !== 'HookPi'))
+          // A CLI with no hooks is given none of the team's either (`turnHooksOf()`).
+          for (const t of cli === 'HookNone' ? teams.slice(0, 1) : teams) {
+            const hooks = withContextHooks(t.hooks, { enabled: true, provider, gatewayGranted: true, permission, net });
+            const asked = asks(cli, hooks);
+            expect(asked, JSON.stringify({ provider, team: t.name })).toBe(model.asked_before!({ $: cli }, t.covers, t.anyBefore));
+            for (const [call, tag] of calls) {
+              const label = JSON.stringify({ provider, team: t.name, call: call.command ?? call.tool });
+              const refused = Boolean(await hooks?.before(call));
+              expect(asked && refused, label).toBe(
+                model.context_before_refuses!(t.refuses && call.kind === 'command', { $: cli }, t.covers, t.anyBefore, tag),
+              );
+            }
+            for (const when of ['before', 'after'] as const)
+              expect(Boolean(hooks?.kinds(when).has('command')), JSON.stringify({ provider, team: t.name, when })).toBe(
+                model.command_kind_asked!({ $: cli }, { $: when === 'before' ? 'HookBefore' : 'HookAfter' }, t.covers),
+              );
+          }
+        // With full access only the page dumps whose URL looked public were looked up, the private names among them;
+        // below it, no name at all (`steer_looks_up`).
+        expect([...looked].sort(), permission).toEqual(model.steer_looks_up!(full) ? ['example.com', 'wiki.corp.example'] : []);
+      }
+
+      // Capture: which outputs are indexed and replaced in the agent's context.
+      const db = openDatabase(':memory:');
+      try {
+        new Store(db).create(ctxChat('ctx-capture', 'edit', tmpdir()));
+        const cw = new ContextWorkspaceStore(db);
+        const long = 'build log line\n'.repeat(1_000);
+        const short = 'x'.repeat(CONTEXT_LIMITS.captureOutputChars);
+        for (const [provider, cli] of clis)
+          for (const t of cli === 'HookNone' ? teams.slice(0, 1) : teams) {
+            const hooks = withContextHooks(t.hooks, {
+              enabled: true,
+              provider,
+              gatewayGranted: true,
+              net,
+              capture: (call) => captureCommandOutput(cw, 'ctx-capture', call),
+            });
+            for (const isCommand of [false, true])
+              for (const isContext of [false, true])
+                for (const over of [false, true]) {
+                  const call: HookResult = {
+                    kind: isCommand ? 'command' : 'other',
+                    tool: isContext ? 'mcp__relay__context_run' : isCommand ? 'Bash' : 'Read',
+                    command: 'make',
+                    output: over ? long : short,
+                  };
+                  expect(
+                    (await hooks?.replaceOutput?.(call)) !== undefined,
+                    JSON.stringify({ provider, team: t.name, isCommand, isContext, over }),
+                  ).toBe(model.capture_replaces!({ $: cli }, isCommand, isContext, over));
+                }
+          }
+      } finally {
+        db.close();
+      }
+
+      // The note after a long output, where the team's hooks cover commands: Codex and Copilot add it to the result,
+      // Muse Code would get it in place of the output, so it gets none.
+      const long = 'x'.repeat(CONTEXT_LIMITS.nudgeOutputChars + 100);
+      const results: [HookResult, boolean, boolean, boolean, boolean][] = [
+        [{ kind: 'command', tool: 'Bash', output: long, failed: true }, true, true, false, true],
+        [{ kind: 'other', tool: 'Read', output: long }, false, false, false, true],
+        [{ kind: 'command', tool: 'mcp__relay__context_run', output: long }, false, true, true, true],
+        [{ kind: 'command', tool: 'Bash', output: 'short' }, false, true, false, false],
+        ...Array.from({ length: 5 }, (): [HookResult, boolean, boolean, boolean, boolean] => [
+          { kind: 'command', tool: 'Bash', output: long },
+          false,
+          true,
+          false,
+          true,
+        ]),
+      ];
+      const noted: [Provider, string, number][] = [
+        ['codex', 'HookProgramAdds', 3],
+        ['copilot', 'HookProgramAdds', 3],
+        ['muse', 'HookProgramReplaces', 0],
+      ];
+      for (const [provider, cli, notes] of noted) {
+        const hooks = withContextHooks(team('command', false), { enabled: true, provider, gatewayGranted: true, net })!;
+        let sent = 0;
+        for (const [call, failed, isCommand, isContext, over] of results) {
+          const fired = /Context workspace tip/.test((await hooks.after(call)) ?? '');
+          expect(fired, JSON.stringify({ provider, sent, tool: call.tool, failed, over })).toBe(
+            model.nudge_fires!({ $: cli }, sent, failed, isCommand, isContext, over),
+          );
+          if (fired) sent++;
+        }
+        expect(sent, provider).toBe(notes);
+      }
+    },
+  );
 
   it('lead member agent config matches Bend: which config each lead run uses, and the subagents, workflows and ultracode it may have', async () => {
     const featMod = await load('features');

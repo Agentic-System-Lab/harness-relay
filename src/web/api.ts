@@ -25,6 +25,7 @@ import type {
   DecisionPresetId,
   DecisionSetupStatus,
   LabSettings,
+  ContextWorkspaceSettingsView,
   GenerativeUiSettingsView,
   JobsSettingsView,
   UiAnswerValue,
@@ -1093,6 +1094,9 @@ export const api = {
   // Settings → Advanced → Tool library → Interactive replies (Generative UI)
   generativeUiSettings: () => request<GenerativeUiSettingsView>('GET', '/api/generative-ui/settings'),
   updateGenerativeUiSettings: (on: boolean) => request<GenerativeUiSettingsView>('PUT', '/api/generative-ui/settings', { on }),
+  // Settings → Advanced → Tool library → Context workspace
+  contextWorkspaceSettings: () => request<ContextWorkspaceSettingsView>('GET', '/api/context/settings'),
+  updateContextWorkspaceSettings: (on: boolean) => request<ContextWorkspaceSettingsView>('PUT', '/api/context/settings', { on }),
   answerUi: (convId: string, messageId: string, partId: string, values: Record<string, UiAnswerValue>) =>
     request<{ ok: true; queued: boolean; summary: string }>('POST', `/api/conversations/${convId}/messages/${messageId}/ui-answer`, {
       partId,

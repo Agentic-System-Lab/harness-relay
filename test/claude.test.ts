@@ -66,8 +66,11 @@ import {
   claudeHookCall,
   claudeHookOutput,
   claudeHooksConfig,
+  claudeKeepsResult,
+  claudeReplacedOutput,
   setClaudeStopGrace,
 } from '../src/server/agents/claude';
+import { withContextHooks } from '../src/server/contextWorkspace';
 import type { TurnHooks } from '../src/server/hooks';
 import { AgentRunError, TURN_TIMEOUT_MS, clip, clipPath, summarizeInput, type AgentEvent } from '../src/server/agents/types';
 import type { NativeItemsOff, NativePart } from '../src/shared/types';
@@ -1787,6 +1790,23 @@ describe("the team's hooks, through Claude Code's hook callbacks", () => {
     expect(claudeHookAnswer('after', undefined)).toEqual({});
   });
 
+  it('replaces a long output with updatedToolOutput, in the shape the tool gave it, beside what after hooks said', () => {
+    const bash = { tool_response: { stdout: 'long', stderr: 'err', interrupted: false } };
+    expect(claudeReplacedOutput(bash, 'short')).toEqual({ stdout: 'short', stderr: '', interrupted: false });
+    expect(claudeReplacedOutput({ tool_response: 'long' }, 'short')).toBe('short');
+    expect(claudeReplacedOutput({ tool_response: ['a'] }, 'short')).toBe('short');
+    expect(claudeHookAnswer('after', undefined, 'short')).toEqual({
+      hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: 'short' },
+    });
+    expect(claudeHookAnswer('after', 'fix it', 'short')).toEqual({
+      decision: 'block',
+      reason: 'fix it',
+      hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: 'short' },
+    });
+    // Never before a call: a refusal or nothing.
+    expect(claudeHookAnswer('before', undefined, 'short')).toEqual({});
+  });
+
   describe.skipIf(process.platform === 'win32')('in a turn (stand-in claude)', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-claude-hooks-')));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -1827,6 +1847,71 @@ describe("the team's hooks, through Claude Code's hook callbacks", () => {
       expect(after.find((l) => l.hook === 'before')?.answer).toEqual({});
       expect(after.find((l) => l.hook === 'after')?.answer).toEqual({ decision: 'block', reason: 'lint failed' });
       expect(told.seen[1]).toEqual({ when: 'after', call: expect.objectContaining({ kind: 'command', output: 'a' }) });
+    });
+
+    it("answers with the output Context workspace captured in place of a long one, the team's hooks reading the whole", async () => {
+      const told = fake({ after: ['command'] }, undefined, 'lint failed');
+      const replaced: string[] = [];
+      const hooks = withContextHooks(told.hooks, {
+        enabled: true,
+        provider: 'claude',
+        gatewayGranted: true,
+        capture: async (call) => (replaced.push(call.output ?? ''), 'CAPTURED'),
+      })!;
+      const big = 'x'.repeat(20_000);
+      const lines = await run(hooks, { tool_name: 'Bash', tool_input: { command: 'make' }, tool_response: { stdout: big, stderr: '' } });
+      expect(lines.find((l) => 'hooks' in l)?.hooks).toMatchObject({
+        PreToolUse: [{ matcher: 'Bash|Monitor' }],
+        PostToolUse: [{ matcher: 'Bash|Monitor' }],
+      });
+      expect(lines.find((l) => l.hook === 'after')?.answer).toEqual({
+        decision: 'block',
+        reason: 'lint failed',
+        hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: { stdout: 'CAPTURED', stderr: '' } },
+      });
+      expect(replaced).toEqual([big]);
+      expect(told.seen.find((s) => s.when === 'after')?.call).toMatchObject({ output: big });
+    });
+
+    it('with only Context workspace’s hooks, an ordinary call is answered with nothing; an image, or an output Claude Code set aside itself, is never replaced', async () => {
+      const replaced: string[] = [];
+      const hooks = withContextHooks(undefined, {
+        enabled: true,
+        provider: 'claude',
+        gatewayGranted: true,
+        // As `captureCommandOutput()`: nothing for a short output.
+        capture: async (call) => ((call.output ?? '').length > 8192 ? (replaced.push(call.output ?? ''), 'CAPTURED') : undefined),
+        net: { lookup: async () => ['93.184.215.14'] },
+      })!;
+      // As on a new install, where it is on by default: a short output and a plain command go on as they would.
+      const plain = await run(hooks, {
+        tool_name: 'Bash',
+        tool_input: { command: 'npm test' },
+        tool_response: { stdout: 'ok', stderr: '' },
+      });
+      expect(plain.find((l) => l.hook === 'before')?.answer).toEqual({});
+      expect(plain.find((l) => l.hook === 'after')?.answer).toEqual({});
+      // Claude Code shows an output that is a data: URL of an image as an image (`isImage`): left as it is.
+      const image = { stdout: `data:image/png;base64,${'A'.repeat(20_000)}`, stderr: '', isImage: true };
+      expect(claudeKeepsResult({ tool_response: image })).toBe(true);
+      expect(claudeKeepsResult({ tool_response: { stdout: 'x' } })).toBe(false);
+      expect(claudeKeepsResult({ tool_response: 'x' })).toBe(false);
+      const shown = await run(hooks, { tool_name: 'Bash', tool_input: { command: 'cat chart.b64' }, tool_response: image });
+      expect(shown.find((l) => l.hook === 'after')?.answer).toEqual({});
+      // Past 30,000 characters Claude Code gives the hook only the start, and the model a preview and the file
+      // it saved the whole in (as claude 2.1.332 answered): left as it is, not indexed by its start alone.
+      const cut = {
+        stdout: 'line\n'.repeat(6_000),
+        stderr: '',
+        interrupted: false,
+        isImage: false,
+        persistedOutputPath: '/home/.claude/projects/p/s/tool-results/b1.txt',
+        persistedOutputSize: 78_918,
+      };
+      expect(claudeKeepsResult({ tool_response: cut })).toBe(true);
+      const big = await run(hooks, { tool_name: 'Bash', tool_input: { command: 'make' }, tool_response: cut });
+      expect(big.find((l) => l.hook === 'after')?.answer).toEqual({});
+      expect(replaced).toEqual([]);
     });
 
     it('registers no hooks without them, and answers a callback it does not know with nothing', async () => {

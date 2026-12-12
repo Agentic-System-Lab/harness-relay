@@ -58,6 +58,12 @@ export interface TurnHooks {
    */
   after(call: HookResult, limitSec?: number): Promise<string | undefined>;
   /**
+   * After a call, for a CLI whose hooks can replace its result (Claude Code's `updatedToolOutput`, Pi's
+   * gate): the text the model gets instead of what the call returned, or undefined to leave it. Only
+   * Context workspace's capture of long shell output (`withContextHooks()`) gives one.
+   */
+  replaceOutput?(call: HookResult): Promise<string | undefined>;
+  /**
    * For a CLI whose hooks are commands: the program it runs as one (`hookShim.ts`), which passes each
    * call to `handle` over Harness Relay's gateway, good until the turn is over. Undefined when it
    * cannot be given now (the gateway is not listening, or there is no Node.js to start it with).
