@@ -7,7 +7,7 @@ const HIGHLIGHT_MAX_CHARS = 200_000;
 
 /**
  * Text with line numbers, highlighted when the language is known and the file is not too long. A long line wraps
- * under its number, so nothing scrolls sideways (design language 11.3); the numbers are drawn by the page
+ * under its number, so nothing scrolls sideways (design language 10.3); the numbers are drawn by the page
  * (`.code-line::before`), so they are not in the text a reader selects, copies or hears.
  */
 export function CodeView({ text, language }: { text: string; language?: string }) {

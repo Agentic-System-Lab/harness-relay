@@ -8420,8 +8420,12 @@ export class Orchestrator {
     const conv = this.getIdle(convId);
     if (this.store.taskGroupOf(convId)?.id !== groupId) throw new HttpError(409, t().taskReadMoved);
     // A lead-planned chat that waits to start starts with its first message, whose turn reads the waiting messages
-    // too: never without it (`openTaskNow()`).
-    if (this.store.taskOpenings(groupId).some((o) => o.convId === convId)) return this.openTaskNow(convId);
+    // too: never without it (`openTaskNow()`). One the user started by writing in it is theirs: its first message is
+    // forgotten (as `releaseOpenings()` would), and its waiting messages read as any task's.
+    if (this.store.taskOpenings(groupId).some((o) => o.convId === convId)) {
+      if (!this.userWroteIn(convId)) return this.openTaskNow(convId);
+      this.store.dropTaskOpening(convId);
+    }
     if (this.projectNeedsUser(conv)) {
       throw new HttpError(409, t().taskReadDecision);
     }
@@ -8502,7 +8506,10 @@ export class Orchestrator {
     const step = runEndStep(group.task.review, this.taskSettled(conv), handedBack(conv.messages));
     if (step === 'review') {
       const held = this.store.heldTaskMessages(group.id, conv.id);
-      const waiting = this.store.taskThreads(group.id).filter((thread) => thread.held && thread.dependsOn?.includes(conv.id)).length;
+      // Not one the user started by writing in it: it waits for nothing (`taskBoard()`).
+      const waiting = this.store
+        .taskThreads(group.id)
+        .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length;
       this.handBack(conv, 'task-review', t().taskReview.note(held, waiting));
       // While Relay stops, a note only (the review is asked for all the same); nothing starts (`releaseOpenings()`
       // refuses then, and the next start sends what waited).

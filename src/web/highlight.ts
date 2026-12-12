@@ -31,11 +31,14 @@ function spanTag(node: Extract<RootContent, { type: 'element' }>): string {
 /**
  * A file's text for the file browser (CodeView), a line to a `<span class="code-line" data-n="…">` (its number,
  * which the page draws beside it), with the file's own newlines between them: the page's text is the file's, and
- * a line too long for the panel wraps under its number instead of scrolling sideways (design language 11.3).
+ * a line too long for the panel wraps under its number instead of scrolling sideways (design language 10.3).
  * Highlighted as `language` when the highlighter has it (`highlighted`): a span across lines, as a comment's, is
  * closed at each line's end and opened again on the next. A last newline starts no line of its own (`lineCount()`).
  */
 export function codeLinesHtml(text: string, language?: string): { html: string; highlighted: boolean } {
+  // A Windows line end is one line end (as the page's HTML parser would read it); a carriage return elsewhere stays
+  // in its line, as a character reference, which the parser would otherwise also make a line end.
+  text = text.replace(/\r\n/g, '\n');
   const lines = [''];
   const open: string[] = [];
   const add = (value: string) =>
@@ -44,7 +47,7 @@ export function codeLinesHtml(text: string, language?: string): { html: string; 
         lines[lines.length - 1] += '</span>'.repeat(open.length);
         lines.push(open.join(''));
       }
-      lines[lines.length - 1] += escape(part);
+      lines[lines.length - 1] += escape(part).replace(/\r/g, '&#13;');
     });
   const walk = (node: Root | RootContent): void => {
     if (node.type === 'text') return add(node.value);

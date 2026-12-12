@@ -12,7 +12,7 @@ export function NotebookPreview({ notebook }: { notebook: Notebook }) {
   const t = useT();
   const [visible, setVisible] = useState(CELLS_PER_BATCH);
   const cells = useRef<HTMLDivElement>(null);
-  useStackedTables(cells);
+  useStackedTables(cells, visible);
   if (!notebook.cells.length) return <p className="muted preview-empty">{t.files.emptyNotebook}</p>;
   return (
     <div className="notebook-preview" ref={cells}>

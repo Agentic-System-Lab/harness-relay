@@ -160,7 +160,7 @@ export function FileEditor({
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        // Every file's long lines wrap, code too: nothing in Files scrolls sideways (design language 11.3).
+        // Every file's long lines wrap, code too: nothing in Files scrolls sideways (design language 10.3).
         wrap="soft"
       />
       {asking && (

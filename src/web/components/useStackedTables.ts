@@ -1,23 +1,26 @@
 import { useLayoutEffect, type RefObject } from 'react';
 
 /**
- * In the file browser, nothing scrolls sideways (design language 11.3): a Markdown table whose narrowest layout
+ * In the file browser, nothing scrolls sideways (design language 10.3): a Markdown table whose narrowest layout
  * (no word broken, `width: min-content`) is still wider than its place lays its rows out one under another
  * (`table.stacked`), each cell under its column's name (`rehypeCellLabels()`); one that fits stays a table.
- * Measured again after each render of the element holding them, and checked again as it changes width.
+ * Measured when `content` changes, again when what the element holds changes on its own (a formula KaTeX typesets
+ * later), and checked again as the element changes width.
  */
-export function useStackedTables(root: RefObject<HTMLElement | null>): void {
+export function useStackedTables(root: RefObject<HTMLElement | null>, content: unknown): void {
   useLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
-    const narrowest = new Map<HTMLTableElement, number>();
-    for (const table of el.querySelectorAll('table')) {
-      table.classList.remove('stacked');
-      table.style.width = 'min-content';
-      narrowest.set(table, table.getBoundingClientRect().width);
-      table.style.width = '';
-    }
-    if (!narrowest.size) return;
+    let narrowest = new Map<HTMLTableElement, number>();
+    const measure = () => {
+      narrowest = new Map();
+      for (const table of el.querySelectorAll('table')) {
+        table.classList.remove('stacked');
+        table.style.width = 'min-content';
+        narrowest.set(table, table.getBoundingClientRect().width);
+        table.style.width = '';
+      }
+    };
     const fit = () => {
       for (const [table, width] of narrowest) {
         const place = table.parentElement;
@@ -27,11 +30,26 @@ export function useStackedTables(root: RefObject<HTMLElement | null>): void {
         table.classList.toggle('stacked', stacksTable(width, room));
       }
     };
+    measure();
     fit();
-    const watch = new ResizeObserver(fit);
-    watch.observe(el);
-    return () => watch.disconnect();
-  });
+    // What it holds changed (not the classes and sizes set here, which are attributes): measured again, once a frame.
+    let frame = 0;
+    const changed = new MutationObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        measure();
+        fit();
+      });
+    });
+    changed.observe(el, { childList: true, subtree: true, characterData: true });
+    const resized = new ResizeObserver(fit);
+    resized.observe(el);
+    return () => {
+      cancelAnimationFrame(frame);
+      changed.disconnect();
+      resized.disconnect();
+    };
+  }, [root, content]);
 }
 
 /** Whether a table as narrow as `narrowest` at the least goes in rows one under another in `room` (pixels). */

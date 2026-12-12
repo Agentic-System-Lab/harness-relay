@@ -299,6 +299,88 @@ describe('a project whose tasks the user reviews', () => {
     });
   });
 
+  it('asks for the review of a task whose run ends while Harness Relay stops, starting nothing then', async () => {
+    const g = project_('manual');
+    const [schema, api] = twoTasks(g);
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    let done!: () => void;
+    fake.gates.Alice = new Promise((resolve) => (done = resolve));
+    await orchestrator.send(schema.id, '@Alice design the schema');
+    await vi.waitFor(() => expect(calls.some((c) => c.name === 'Alice')).toBe(true));
+    const stopping = orchestrator as unknown as { closing: boolean };
+    stopping.closing = true;
+    try {
+      done();
+      await finish(schema.id);
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
+      expect(userMessages(api.id)).toEqual([]);
+    } finally {
+      stopping.closing = false;
+      fake.gates = {};
+    }
+  });
+
+  it('hands back a task Relay stopped at its restart limit, its waiting tasks waiting for the user to carry it on', async () => {
+    await withLang('en', async () => {
+      const g = project_('auto');
+      const [schema, api] = twoTasks(g);
+      const at = Date.now();
+      const reply: ChatMessage = {
+        id: 'r1',
+        author: { kind: 'agent', agentId: 'a' },
+        agentName: 'Alice',
+        createdAt: at + 1,
+        status: 'done',
+        parts: [{ type: 'text', text: 'Schema half done.' }],
+      };
+      schema.messages.push(reply);
+      store.saveMessage(schema.id, reply, true);
+      // Bob was cut off, and Relay has carried this run on as often as it may.
+      schema.resume = {
+        mode: 'relay',
+        active: ['b'],
+        rest: [],
+        participants: ['a', 'b'],
+        round: 1,
+        rounds: 1,
+        resumes: 99,
+        lang: 'en',
+        at,
+      };
+      store.saveResume(schema.id, schema.resume);
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
+      await orchestrator.resumeInterrupted();
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('relay');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(userMessages(api.id)).toEqual([]);
+      expect(store.taskOpenings(g).map((o) => o.convId)).toEqual([api.id]);
+    });
+  });
+
+  it('counts in its review note only the waiting tasks the user has not started by writing in them', async () => {
+    await withLang('en', async () => {
+      const g = project_('manual');
+      const [schema, api] = twoTasks(g);
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+      const own: ChatMessage = {
+        id: 'own',
+        author: { kind: 'user' },
+        parts: [{ type: 'text', text: 'My own start' }],
+        createdAt: Date.now(),
+        status: 'done',
+      };
+      api.messages.push(own);
+      store.saveMessage(api.id, own, true);
+      await orchestrator.send(schema.id, '@Alice design the schema');
+      await finish(schema.id);
+      const note = store.get(schema.id)!.messages.at(-1)!;
+      expect(textOf(note)).toBe(t().taskReview.note(0, 0));
+    });
+  });
+
   it('asks for the review of a task whose team checks the user skipped, once its hand-back for them settles', async () => {
     await withLang('en', async () => {
       const g = project_('manual');
@@ -431,6 +513,73 @@ describe('a project that goes on by itself', () => {
     await finish(schema.id);
     await new Promise((r) => setTimeout(r, 50));
     expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['@Alice start on the endpoints now']);
+    expect(store.taskOpenings(g)).toEqual([]);
+  });
+
+  it('reads the waiting messages of a waiting task the user already started by writing in it, its plan message forgotten', async () => {
+    const g = project_('auto');
+    const [schema, api] = twoTasks(g);
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    // The user's own run, stopped: nothing released the openings since.
+    fake.gates.Alice = new Promise(() => undefined);
+    await orchestrator.send(api.id, '@Alice start on the endpoints now');
+    await vi.waitFor(() => expect(calls.some((c) => c.name === 'Alice')).toBe(true));
+    await orchestrator.stop(api.id);
+    await finish(api.id);
+    fake.gates = {};
+    expect(store.taskOpenings(g).map((o) => o.convId)).toEqual([api.id]);
+    store.addTaskMessage(g, { from: from(schema), to: to(api), text: 'The users table has an email column.' });
+    calls.length = 0;
+    await orchestrator.readTaskMessages(g, api.id);
+    await finish(api.id);
+    // A turn that reads them, not the plan's first message (and not nothing at all).
+    expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['@Alice start on the endpoints now', t().taskReadMessage]);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(store.taskOpenings(g)).toEqual([]);
+    expect(store.taskWaiting(g)[api.id]).toBeUndefined();
+  });
+
+  it('sends a waiting first message in the language it was planned in, whatever releases it', async () => {
+    const g = project_('auto');
+    const [schema, api] = twoTasks(g);
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'zh-TW');
+    fake.gates.Alice = new Promise(() => undefined);
+    await withLang('en', () => orchestrator.openTaskNow(api.id));
+    await vi.waitFor(() => expect(store.get(api.id)!.resume).toMatchObject({ lang: 'zh-TW' }));
+    await orchestrator.stop(api.id);
+    fake.gates = {};
+  });
+
+  it('never sends a waiting first message into a chat the user wrote in while its folder was being made', async () => {
+    const g = project_('auto');
+    const [schema, api] = twoTasks(g);
+    store.setTaskRoot(g, project);
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    let ready!: () => void;
+    const folder = vi
+      .spyOn(orchestrator as unknown as { giveProjectFolder: () => Promise<void> }, 'giveProjectFolder')
+      .mockImplementation(() => new Promise((resolve) => (ready = resolve)));
+    try {
+      const opening = orchestrator.openTaskNow(api.id);
+      await vi.waitFor(() => expect(folder).toHaveBeenCalled());
+      const own: ChatMessage = {
+        id: 'own',
+        author: { kind: 'user' },
+        parts: [{ type: 'text', text: 'My own start' }],
+        createdAt: Date.now(),
+        status: 'done',
+      };
+      store.get(api.id)!.messages.push(own);
+      store.saveMessage(api.id, own, true);
+      ready();
+      await opening;
+    } finally {
+      folder.mockRestore();
+    }
+    expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['My own start']);
     expect(store.taskOpenings(g)).toEqual([]);
   });
 

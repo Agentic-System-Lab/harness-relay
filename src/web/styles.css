@@ -9965,7 +9965,7 @@ summary + .checks-editor-body {
   padding: 16px 20px;
 }
 
-/* In Files nothing scrolls sideways (design language 11.3), where a reply's code block or table would in its own
+/* In Files nothing scrolls sideways (design language 10.3), where a reply's code block or table would in its own
    box: a document's code blocks wrap; a table keeps to the panel's width, its cells wrapping between words, and
    one that does not fit even so goes a row under another, each cell under its column's name
    (useStackedTables). */
@@ -9992,6 +9992,11 @@ summary + .checks-editor-body {
 }
 
 :is(.preview-markdown, .notebook-preview) .markdown table.stacked thead {
+  display: block;
+}
+
+/* Its header row shows as each cell's name instead, but in a table of a header alone, which it is all of. */
+:is(.preview-markdown, .notebook-preview) .markdown table.stacked:has(tbody) thead {
   display: none;
 }
 
@@ -10068,7 +10073,7 @@ summary + .checks-editor-body {
 .code-view {
   flex: 1;
   min-height: 0;
-  /* Never sideways: a long line wraps under its number (design language 11.3). */
+  /* Never sideways: a long line wraps under its number (design language 10.3). */
   overflow: hidden auto;
   background: var(--code-bg);
   color: #e6edf3;

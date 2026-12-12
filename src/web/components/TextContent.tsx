@@ -25,7 +25,8 @@ export function TextContent({
 }) {
   const t = useT();
   const doc = useRef<HTMLDivElement>(null);
-  useStackedTables(doc);
+  // Measured again for another file, and when the Markdown is shown again after its source.
+  useStackedTables(doc, source ? null : preview);
   if (preview.kind !== 'text')
     return (
       <div className="preview-empty preview-unshown">

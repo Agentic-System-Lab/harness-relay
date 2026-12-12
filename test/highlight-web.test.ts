@@ -7,15 +7,17 @@ const strayTags = (html: string) =>
     .map((m) => m[0])
     .filter((tag) => !/^<span class="hljs-[a-z_-]+">$|^<span class="code-line" data-n="\d+">$|^<\/span>$/.test(tag));
 
-/** The text the page shows for `html`: its tags gone and its escapes read. */
+const ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&#13;': '\r', '&amp;': '&' };
+
+/** The text the page shows for `html`: the text between its tags, each escape read once. */
 const textOf = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, '')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&');
+  [...html.matchAll(/<[^>]*>|[^<]+/g)]
+    .map((m) => m[0])
+    .filter((part) => !part.startsWith('<'))
+    .join('')
+    .split(/(&(?:lt|gt|quot|#39|#13|amp);)/)
+    .map((part) => ENTITIES[part] ?? part)
+    .join('');
 
 /** Each line's HTML, without its own span. */
 const lines = (html: string) =>
@@ -56,6 +58,15 @@ describe("the file browser's highlighting", () => {
       '<span class="code-line" data-n="1">a</span>\n<span class="code-line" data-n="2"></span>\n<span class="code-line" data-n="3">b</span>',
     );
     expect(codeLinesHtml('\n').html).toBe('<span class="code-line" data-n="1"></span>\n');
+  });
+
+  it('takes a Windows line end for one line end, and keeps a carriage return elsewhere in its line', () => {
+    expect(codeLinesHtml('a\r\nb\r\n').html).toBe(
+      '<span class="code-line" data-n="1">a</span>\n<span class="code-line" data-n="2">b</span>\n',
+    );
+    expect(codeLinesHtml('x = 1\r\ny = 2', 'python').html.split('\n')).toHaveLength(2);
+    // A character reference: the page's HTML parser would read a carriage return itself as a line end.
+    expect(codeLinesHtml('a\rb').html).toBe('<span class="code-line" data-n="1">a&#13;b</span>');
   });
 
   it('escapes the text, so a file cannot put markup in the page', () => {

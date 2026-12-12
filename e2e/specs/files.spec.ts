@@ -716,7 +716,8 @@ test.describe('files and changes', () => {
       join(relay.workDir, 'long.ts'),
       Array.from({ length: 30 }, (_, i) => `export const line${i + 1} = '${word} ${word}';`).join('\n'),
     );
-    writeFileSync(join(relay.workDir, 'rows.csv'), [columns.join(','), columns.map((c) => `${c} value`).join(',')].join('\n'));
+    // Saved on Windows: its line ends are CRLF.
+    writeFileSync(join(relay.workDir, 'rows.csv'), [columns.join(','), columns.map((c) => `${c} value`).join(',')].join('\r\n') + '\r\n');
     writeFileSync(
       join(relay.workDir, 'wide.md'),
       [
@@ -728,6 +729,9 @@ test.describe('files and changes', () => {
         '| Name | Value |',
         '| --- | --- |',
         '| short | a few words that wrap in a narrow column |',
+        '',
+        `| ${columns.join(' | ')} |`,
+        `| ${columns.map(() => '---').join(' | ')} |`,
         '',
         '```',
         `${word} ${word}`,
@@ -776,6 +780,11 @@ test.describe('files and changes', () => {
             readFileSync(join(relay.workDir, 'long.ts'), 'utf8'),
           );
         }
+        if (name === 'rows.csv') {
+          // A CRLF line end is one line end: two lines, no empty row between them.
+          await expect(browser.locator('.code-line')).toHaveCount(2);
+          expect(await browser.locator('.code-text').evaluate((el) => el.textContent!.split('\n').length)).toBe(3);
+        }
         if (name === 'wide.md') {
           // The sixteen columns go a row under another at every width here, each cell under its column's name;
           // the two fit as a table.
@@ -784,6 +793,10 @@ test.describe('files and changes', () => {
           await expect(narrow).not.toHaveClass(/\bstacked\b/);
           await expect(wide.locator('td').nth(3)).toHaveAttribute('data-label', 'Column 3');
           await expect(wide.locator('thead')).toBeHidden();
+          // A table of a header alone, too wide: its header shows, a cell under another.
+          const headerOnly = browser.locator('.preview-markdown table').nth(2);
+          await expect(headerOnly).toHaveClass(/\bstacked\b/);
+          await expect(headerOnly.getByText('Column 15', { exact: true })).toBeVisible();
         }
       }
     }
