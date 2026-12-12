@@ -91,6 +91,7 @@ import {
   GIT_MISSING,
   HOOK_PROVIDERS,
   LEAD_SKILL_AGENT_ID,
+  leadRecord,
   MEMORY_LIMITS,
   TASK_LIMITS,
   OPEN_PROVIDERS,
@@ -3650,7 +3651,7 @@ export class Orchestrator {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+        ...this.settings.leadRunNative(lead, 'approve'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildApprovalPrompt(input),
         systemPrompt: APPROVAL_REVIEWER_BRIEFING,
@@ -6203,6 +6204,11 @@ export class Orchestrator {
       [...pairs.values()].map(async ({ provider, account, members }) => {
         const native = await this.nativeFor(provider, cwd, account || undefined, extraCwds);
         const run = this.settings.runNative(provider, account || undefined, conv.settings.permission);
+        // The lead member's own agent config, on its own CLI and account: what the lead's runs use instead.
+        const leadOwn =
+          provider === lead.provider && account === leadAccount && lead.native
+            ? this.settings.leadSkillNative(provider, account || undefined, conv.settings.permission)
+            : undefined;
         // What the library gives them: each member's own tools, all of it; a CLI with no member here, its defaults.
         const given = (members.length ? members : [{ provider, account: account || undefined }]).map((m) => ({
           tools: this.settings.tools.forAgent(m),
@@ -6236,6 +6242,7 @@ export class Orchestrator {
           nativeOff: run.nativeOff,
           nativeItems: run.nativeItems,
           nativeOn: run.nativeOn,
+          ...(leadOwn ? { leadOwn } : {}),
           library: {
             mcpServers: union(given.map((g) => g.tools.mcpServers.map((m) => m.name))),
             skills: union(given.map((g) => g.skills)),
@@ -7564,7 +7571,7 @@ export class Orchestrator {
       parts: [],
       status: 'streaming',
       usageQuestionId: run.designFor === undefined ? run.usageQuestionId : undefined,
-      plan: { status: 'planning', usage: stages, lead, ...(run.designFor !== undefined ? { forSchedule: true } : {}) },
+      plan: { status: 'planning', usage: stages, lead: leadRecord(lead), ...(run.designFor !== undefined ? { forSchedule: true } : {}) },
     };
     conv.messages.push(msg);
     this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -7618,7 +7625,7 @@ export class Orchestrator {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+        ...this.settings.leadRunNative(lead, 'design'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildPlannerPrompt(question, conv.settings, ctx, {
           history,
@@ -7733,7 +7740,12 @@ export class Orchestrator {
     const worktrees = run.ws.isolated && !run.ws.team ? this.reviewWorktrees(conv, run, material.replies) : [];
     const team = run.ws.team ? this.teamDirs(conv, run.ws.folders ?? []).map((f) => f.cwd) : [];
     const addDirs = [...(conv.settings.extraCwds ?? []), ...worktrees.flatMap((w) => w.dirs), ...team];
-    const reviewing: LeadReview = { status: 'reviewing', lead, replyIds, ...(material.fromId ? { fromId: material.fromId } : {}) };
+    const reviewing: LeadReview = {
+      status: 'reviewing',
+      lead: leadRecord(lead),
+      replyIds,
+      ...(material.fromId ? { fromId: material.fromId } : {}),
+    };
     // Reviewed again: the same card, reviewing once more in its place, its question's usage kept. What it was
     // comes back when this review is stopped, and what it spent before is added to what this one spends.
     const before = again ? { status: again.status, review: again.review } : undefined;
@@ -7778,7 +7790,7 @@ export class Orchestrator {
             bin: this.settings.bin(lead.provider),
             env: this.settings.env(lead.provider, lead.account),
             backends: this.settings.backendsFor(lead.provider),
-            ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+            ...this.settings.leadRunNative(lead, 'review'),
             sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
             prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
             systemPrompt: REVIEWER_BRIEFING,
@@ -7843,8 +7855,8 @@ export class Orchestrator {
     } else {
       const read = { replyIds, ...(material.fromId ? { fromId: material.fromId } : {}) };
       msg.review = review
-        ? { status: 'ready', lead, ...review, ...read }
-        : { status: 'failed', lead, ...read, ...(failure ? { error: failure } : {}) };
+        ? { status: 'ready', lead: leadRecord(lead), ...review, ...read }
+        : { status: 'failed', lead: leadRecord(lead), ...read, ...(failure ? { error: failure } : {}) };
       msg.status = 'done';
     }
     this.store.saveMessage(conv.id, msg, true);
@@ -9067,7 +9079,7 @@ export class Orchestrator {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+        ...this.settings.leadRunNative(lead, 'design'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: buildRevisePrompt(request, draft, place, ctx, {
           history: historyForLead(conv.messages),
@@ -9250,7 +9262,7 @@ export class Orchestrator {
       usageQuestionId: run.usageQuestionId,
       review: {
         status: 'skipped',
-        lead: this.settings.lead,
+        lead: leadRecord(this.settings.lead),
         replyIds: material.replies.map((m) => m.id),
         ...(material.fromId ? { fromId: material.fromId } : {}),
       },
@@ -10410,8 +10422,12 @@ export class Orchestrator {
         this.hub.emit(conv.id, { type: 'message', message: msg });
         this.store.saveMessage(conv.id, msg, true);
       };
-      // The account's own (its home has its own skills, MCP servers and hooks), at this run's permission.
-      const { nativeOff, nativeItems, nativeOn } = this.settings.runNative(agent.provider, account, conv.settings.permission);
+      // A built-in skill's turn as the lead member (`LEAD_SKILL_AGENT_ID`): its own config, on the CLI and account this
+      // attempt runs as (a move to another account included); else the account's own; at this run's permission.
+      const { nativeOff, nativeItems, nativeOn } =
+        agent.id === LEAD_SKILL_AGENT_ID
+          ? this.settings.leadSkillNative(agent.provider, account, conv.settings.permission)
+          : this.settings.runNative(agent.provider, account, conv.settings.permission);
       const freshState = emptyState;
       emptyState = false;
       const model = await this.modelFor(agent.provider, modelChoice, account);

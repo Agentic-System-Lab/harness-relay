@@ -2320,6 +2320,119 @@ export interface PickedFolders {
   paths: string[];
 }
 
+/**
+ * Optional CLI agent config applied ONLY to the lead member's own runs, independent of the
+ * chosen account's settings on the member's card (skills, MCP servers and their tools,
+ * built-in tools, hooks, subagents, plugins, instruction and memory files, workflows/ultracode).
+ * When absent on `LeadAgentSettings`, the lead member inherits the chosen account's settings.
+ */
+export interface LeadNativeConfig {
+  nativeOff: NativePart[];
+  nativeItems: NativeItemsOff;
+  nativeOn: NativeOnPart[];
+}
+
+/**
+ * Sanitises a lead-only native config for `provider`: keeps only supported parts, item kinds and
+ * features, returning undefined when `input` is not a plain object.
+ */
+export function leadNativeFor(provider: Provider, input: unknown): LeadNativeConfig | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const raw = input as Partial<Record<keyof LeadNativeConfig, unknown>>;
+  const off = Array.isArray(raw.nativeOff) ? raw.nativeOff.filter((x): x is string => typeof x === 'string') : [];
+  const on = Array.isArray(raw.nativeOn) ? raw.nativeOn.filter((x): x is string => typeof x === 'string') : [];
+  return {
+    nativeOff: nativeOffFor(provider, off),
+    nativeItems: nativeItemsFor(provider, raw.nativeItems),
+    nativeOn: nativeOnFor(provider, on),
+  };
+}
+
+/** Whether two optional lead-only native configs hold the same choices, in any order. */
+export function sameLeadNative(a: LeadNativeConfig | undefined, b: LeadNativeConfig | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.nativeOff.length === b.nativeOff.length &&
+    a.nativeOff.every((p) => b.nativeOff.includes(p)) &&
+    sameNativeItems(a.nativeItems, b.nativeItems) &&
+    a.nativeOn.length === b.nativeOn.length &&
+    a.nativeOn.every((p) => b.nativeOn.includes(p))
+  );
+}
+
+/**
+ * The lead member's own runs, by what they do (`SettingsStore.leadRunNative()`): designing or changing a team,
+ * lead review, Approve for me, naming and sorting chats, tidying long-term memory, drafting a template, checks or an
+ * automation, a draft that reads only data (proposing changes to a project's board), planning a project from its
+ * folder, finding suggestions to explore, and a built-in skill's turn (the doctor).
+ */
+export const LEAD_RUN_KINDS = [
+  'design',
+  'review',
+  'approve',
+  'name',
+  'tidy',
+  'draft',
+  'data-draft',
+  'project-draft',
+  'suggest',
+  'doctor',
+] as const;
+export type LeadRunKind = (typeof LEAD_RUN_KINDS)[number];
+
+/**
+ * The lead runs that read what lies beyond the chat it answers in: the user's own sessions with the CLIs and their
+ * chats (`suggest`), a project board's chats (`data-draft`) and a project folder's files (`project-draft`). They leave
+ * out everything the CLI loads by itself and turn nothing on, whatever the config says (Bend:
+ * `lead_run_forced_all_off`). The other lead runs read agents' replies, requests and notes too (review, Approve for me,
+ * tidying memory) with the config loaded, as before it existed.
+ */
+export const leadRunForcedAllOff = (kind: LeadRunKind): boolean => kind === 'data-draft' || kind === 'project-draft' || kind === 'suggest';
+
+/**
+ * The lead runs that may turn on what the config turns on (workflows, ultracode): only a built-in skill's turn (the
+ * doctor), in a chat, which can ask the user first. Its background runs, read-only and with no approval card to ask
+ * with, never do (Bend: `lead_run_may_turn_on`).
+ */
+export const leadRunMayTurnOn = (kind: LeadRunKind): boolean => kind === 'doctor';
+
+/**
+ * Resolves the effective native config for one lead member run:
+ * - When `forcedOffAll` is true (security-isolated runs such as suggestions or untrusted
+ *   project-folder drafts), every supported part is forced off and no native feature is turned on.
+ * - Otherwise, uses `leadNative` when customized, else inherits `accountNative`.
+ * - Always enforces `permission` rules (`runNativeOff` / `runNativeOn`), so below full access
+ *   (including all background lead runs, which are read-only) full-access-only subagents and
+ *   workflows are forced off even if enabled in `leadNative`.
+ * Modeled and proved in `bend/features.bend` (`resolve_lead_native`).
+ */
+export function resolveLeadNative(
+  provider: Provider,
+  permission: Permission,
+  accountNative: LeadNativeConfig,
+  leadNative: LeadNativeConfig | undefined,
+  forcedOffAll = false,
+): LeadNativeConfig {
+  if (forcedOffAll) return { nativeOff: [...NATIVE_OFF_SUPPORT[provider]], nativeItems: {}, nativeOn: [] };
+  const base = leadNative ?? accountNative;
+  return {
+    nativeOff: runNativeOff(provider, permission, base.nativeOff),
+    nativeItems: nativeItemsFor(provider, base.nativeItems),
+    nativeOn: runNativeOn(provider, permission, base.nativeOn),
+  };
+}
+
+/**
+ * The lead member as a team plan or a lead review records it on its message: its CLI, model, effort and account,
+ * never its agent config (`LeadAgentSettings.native`), which can be long and is read from Settings when it runs.
+ */
+export function leadRecord(lead: LeadAgentSettings): LeadAgentSettings {
+  const record = { ...lead };
+  delete record.native;
+  return record;
+}
+
 /** The agent that designs the team for auto-team conversations. */
 export interface LeadAgentSettings {
   provider: Provider;
@@ -2327,6 +2440,11 @@ export interface LeadAgentSettings {
   effort?: string;
   /** The account of its CLI it runs as; absent = the default account (see `AgentConfig.account`). */
   account?: string;
+  /**
+   * Lead-only overrides for what its CLI loads by itself (`LeadNativeConfig`).
+   * Absent: inherit the chosen account's settings. Applies ONLY to lead member runs.
+   */
+  native?: LeadNativeConfig;
 }
 
 /** What the lead agent decided for a question in an auto-team conversation (shown as a card in the chat). */
@@ -5327,7 +5445,11 @@ export interface SettingsUpdate {
   defaultExtraCwds?: string[];
   /** Create `defaultCwd` and `defaultExtraCwds` when they do not exist. */
   createCwd?: boolean;
-  lead?: LeadAgentSettings;
+  /**
+   * The lead member. Its `native` (its own agent config): `null` clears it, absent keeps the one saved while the
+   * lead stays on the same CLI (a config is one CLI's), so a client that does not know of it never erases it.
+   */
+  lead?: Omit<LeadAgentSettings, 'native'> & { native?: LeadNativeConfig | null };
   /** Whether the lead agent names new conversations (`SettingsView.chatTitles`). */
   chatTitles?: boolean;
   /** Whether chats open in focus reading (`SettingsView.focusReading`). */

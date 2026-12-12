@@ -231,7 +231,7 @@ export class AutoGrouper {
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),
       backends: this.settings.backendsFor(lead.provider),
-      ...this.settings.runNative(lead.provider, lead.account, 'read-only'),
+      ...this.settings.leadRunNative(lead, 'name'),
       sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
       prompt,
       systemPrompt: GROUPER_BRIEFING,

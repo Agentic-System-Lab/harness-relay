@@ -13922,6 +13922,26 @@ a.share-action {
   --accent: initial;
 }
 
+.lead-config,
+.lead-config-panels,
+.lead-config-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lead-config-block {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.lead-config-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 /* The fieldsets that hold an editor still while the lead agent drafts for it: their fields keep the
    editor's own layout (its gaps), as if the fieldset were not there. */
 .checks-fieldset,

@@ -20,9 +20,14 @@ import {
   type ServerLimits,
   isEndpointCli,
   isOpenProvider,
+  leadNativeFor,
   nativeItemsFor,
   nativeOffFor,
   nativeOnFor,
+  leadRunForcedAllOff,
+  leadRunMayTurnOn,
+  resolveLeadNative,
+  type LeadRunKind,
   runNativeOff,
   runNativeOn,
   PROVIDERS,
@@ -33,6 +38,7 @@ import {
   VOICE_MODES,
   VOICE_OPENAI_MODELS,
   type LeadAgentSettings,
+  type LeadNativeConfig,
   type NativeItemsOff,
   type NativeOnPart,
   type NativePart,
@@ -455,11 +461,13 @@ export class SettingsStore {
       try {
         const v = JSON.parse(lead.value) as LeadAgentSettings;
         if (PROVIDERS.includes(v.provider)) {
+          const native = leadNativeFor(v.provider, v.native);
           this.leadAgent = {
             provider: v.provider,
             model: v.model || undefined,
             effort: v.effort || undefined,
             account: typeof v.account === 'string' && ACCOUNT_ID_RE.test(v.account) ? v.account : undefined,
+            ...(native ? { native } : {}),
           };
           this.leadSaved = true;
         }
@@ -880,7 +888,18 @@ export class SettingsStore {
 
   /** The agent that designs the team for auto-team conversations. */
   get lead(): LeadAgentSettings {
-    return { ...this.leadAgent };
+    return {
+      ...this.leadAgent,
+      ...(this.leadAgent.native
+        ? {
+            native: {
+              nativeOff: [...this.leadAgent.native.nativeOff],
+              nativeItems: Object.fromEntries(Object.entries(this.leadAgent.native.nativeItems).map(([k, ids]) => [k, [...(ids ?? [])]])),
+              nativeOn: [...this.leadAgent.native.nativeOn],
+            },
+          }
+        : {}),
+    };
   }
 
   /** Whether a lead member was saved, by the user or adopted (`adoptFirstLead()`): it is never changed then. */
@@ -889,11 +908,13 @@ export class SettingsStore {
   }
 
   setLead(lead: LeadAgentSettings): void {
+    const native = leadNativeFor(lead.provider, lead.native);
     this.leadAgent = {
       provider: lead.provider,
       model: lead.model?.trim() || undefined,
       effort: lead.effort?.trim() || undefined,
       account: lead.account && this.hasAccount(lead.provider, lead.account) ? lead.account : undefined,
+      ...(native ? { native } : {}),
     };
     this.leadSaved = true;
     this.db
@@ -1290,7 +1311,7 @@ export class SettingsStore {
   /**
    * What one run of this CLI as the account leaves out and turns on, at the run's permission: the
    * account's choices, with the subagents of the CLIs that have them at full access only left out below
-   * it (`runNativeOff`).
+   * it (`runNativeOff`). Never reads the lead member's custom config (`lead.native`).
    */
   runNative(
     p: Provider,
@@ -1302,6 +1323,45 @@ export class SettingsStore {
       nativeItems: this.nativeItems(p, account),
       nativeOn: runNativeOn(p, permission, this.nativeOn(p, account)),
     };
+  }
+
+  /**
+   * What one run of the lead member leaves out and turns on, by what it does (`LeadRunKind`): its own custom
+   * config when set (`lead.native`), else its chosen account's (`runNative()`), with `permission` enforced
+   * (read-only for its background runs). A run that reads beyond its chat (`leadRunForcedAllOff()`) leaves out
+   * every supported part whatever it says, and every run but a built-in skill's turn (`leadRunMayTurnOn()`) turns
+   * nothing on. Lead runs only; team members use `runNative()`.
+   */
+  leadRunNative(
+    lead: LeadAgentSettings,
+    kind: LeadRunKind,
+    permission: Permission = 'read-only',
+  ): { nativeOff: NativePart[]; nativeItems: NativeItemsOff; nativeOn: NativeOnPart[] } {
+    const accountNative: LeadNativeConfig = {
+      nativeOff: this.nativeOff(lead.provider, lead.account),
+      nativeItems: this.nativeItems(lead.provider, lead.account),
+      nativeOn: this.nativeOn(lead.provider, lead.account),
+    };
+    const run = resolveLeadNative(lead.provider, permission, accountNative, lead.native, leadRunForcedAllOff(kind));
+    return leadRunMayTurnOn(kind) ? run : { ...run, nativeOn: [] };
+  }
+
+  /**
+   * A built-in skill's turn as the lead member (`LEAD_SKILL_AGENT_ID`), on the CLI and account that turn runs as
+   * now, which a failed model may have moved: the lead member's own config while the lead is still on that CLI,
+   * else that account's choices; never the account the lead was set to, nor another CLI's config.
+   */
+  leadSkillNative(
+    provider: Provider,
+    account: string | undefined,
+    permission: Permission,
+  ): { nativeOff: NativePart[]; nativeItems: NativeItemsOff; nativeOn: NativeOnPart[] } {
+    const lead = this.leadAgent;
+    return this.leadRunNative(
+      { provider, account, ...(lead.provider === provider && lead.native ? { native: lead.native } : {}) },
+      'doctor',
+      permission,
+    );
   }
 
   /** What Harness Relay's runs of this CLI as the account turn on that they otherwise leave off (`NATIVE_ON_SUPPORT`). */

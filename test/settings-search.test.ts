@@ -148,6 +148,10 @@ describe('settings search: ranking', () => {
     const memories = ids(searchSettings(entries['zh-TW'], '記憶'));
     expect(memories.slice(0, 2).sort()).toEqual(['lead#longTerm', 'memory']);
     expect(first('en', 'name new chats')).toBe('lead#chatTitles');
+    expect(first('en', 'agent config')).toBe('lead#config');
+    expect(first('zh-TW', '自訂代理設定')).toBe('lead#config');
+    expect(ids(searchSettings(entries.en, 'lead config'))).toContain('lead#config');
+    expect(ids(searchSettings(entries['zh-TW'], '首席成員設定'))).toContain('lead#config');
     expect(first('zh-TW', '探索')).toBe('lead#suggestions');
     expect(first('en', 'focus reading')).toBe('lead#focus');
     expect(first('zh-TW', '重點閱讀')).toBe('lead#focus');

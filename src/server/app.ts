@@ -15,7 +15,7 @@ import { AppPreviews, isPreviewHost } from './appPreviews';
 import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
-import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS } from '../shared/types';
+import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, nativeItemsFor, nativeOffFor } from '../shared/types';
 import { dropPin } from './fixedCommands';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
@@ -185,6 +185,8 @@ import {
   validateAccountUpdate,
   validateAgents,
   validateLead,
+  validateNativeItems,
+  validateNativeOff,
   validDecisionModel,
   validLabs,
   validateMcpServer,
@@ -758,7 +760,12 @@ export function createApp({
     // Created only now that nothing refuses the request.
     if (home) ensureFolder(home);
     if (cwds !== undefined) settings.setDefaultCwd(cwds.cwd, cwds.extraCwds);
-    if (lead !== undefined) settings.setLead(lead);
+    if (lead !== undefined) {
+      // Its own agent config left out of the request: the one saved stays, while the lead stays on that CLI.
+      const saved = settings.lead;
+      const leftOut = (b.lead as { native?: unknown }).native === undefined;
+      settings.setLead(leftOut && saved.provider === lead.provider && saved.native ? { ...lead, native: saved.native } : lead);
+    }
     if (viewUrl !== undefined) settings.setAgentsViewUrl(viewUrl);
     if (viewLink !== undefined) settings.setAgentsViewLink(viewLink);
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);
@@ -1445,14 +1452,36 @@ export function createApp({
 
   // What the CLI loads by itself (its own skills, MCP servers, memory) for the default working
   // directory, in the home of the default account or the one `?account=<id>` names, with what that
-  // account's runs leave out. A POST, because it starts the CLI (Claude Code runs the project's hooks):
-  // the JSON content-type check keeps other sites from setting it off. Answers are kept for a minute.
+  // account's runs leave out — or, with `scope: 'lead'`, with the lead member's custom config
+  // (saved, or the draft `nativeOff` / `nativeItems` given here). A POST, because it starts the CLI
+  // (Claude Code runs the project's hooks): the JSON content-type check keeps other sites from
+  // setting it off. Answers are kept for a minute.
   app.post('/api/providers/:provider/native', async (c) => {
     const p = provider(c);
     const id = account(c, p);
-    const b = await body<{ refresh?: unknown }>(c);
+    const b = await body<{ refresh?: unknown; scope?: unknown; nativeOff?: unknown; nativeItems?: unknown }>(c);
+    if (b.scope !== undefined && b.scope !== 'account' && b.scope !== 'lead') throw new HttpError(400, t().invalidField('scope'));
+    const scope = b.scope === 'lead' ? 'lead' : 'account';
+    let override: { scope: 'lead'; off?: ReturnType<typeof nativeOffFor>; items?: ReturnType<typeof nativeItemsFor> } | undefined;
+    if (scope === 'lead') {
+      const savedLead = settings.lead;
+      const savedNative = savedLead.provider === p ? savedLead.native : undefined;
+      const off =
+        b.nativeOff !== undefined
+          ? nativeOffFor(p, validateNativeOff(b.nativeOff))
+          : savedNative
+            ? savedNative.nativeOff
+            : settings.nativeOff(p, id || undefined);
+      const items =
+        b.nativeItems !== undefined
+          ? nativeItemsFor(p, validateNativeItems(b.nativeItems))
+          : savedNative
+            ? savedNative.nativeItems
+            : settings.nativeItems(p, id || undefined);
+      override = { scope: 'lead', off, items };
+    }
     const cwd = validDirectory(settings.defaultCwd);
-    return c.json(nativeForClient(await native.get(p, cwd, b.refresh === true, id || undefined, defaultExtraDirs())));
+    return c.json(nativeForClient(await native.get(p, cwd, b.refresh === true, id || undefined, defaultExtraDirs(), override)));
   });
 
   // Whether Grok trusts a folder (the default working directory unless `cwd` names one), and with
@@ -1488,10 +1517,12 @@ export function createApp({
   app.post('/api/providers/:provider/native/file', async (c) => {
     const p = provider(c);
     const id = account(c, p);
-    const b = await body<{ path?: unknown }>(c);
+    const b = await body<{ path?: unknown; scope?: unknown }>(c);
+    if (b.scope !== undefined && b.scope !== 'account' && b.scope !== 'lead') throw new HttpError(400, t().invalidField('scope'));
+    const scope = b.scope === 'lead' ? 'lead' : 'account';
     const path = typeof b.path === 'string' ? b.path : '';
     // Checked against the answer the UI showed, however old: opening a file must not start the CLI.
-    const probe = await native.latest(p, validDirectory(settings.defaultCwd), id || undefined, defaultExtraDirs());
+    const probe = await native.latest(p, validDirectory(settings.defaultCwd), id || undefined, defaultExtraDirs(), scope);
     if (!path || !listedFile(probe, path)) throw new HttpError(404, t().nativeFileNotListed);
     return c.json(readPreview(path, path, t().nativeFileNotListed));
   });
