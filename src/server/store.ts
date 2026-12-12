@@ -3498,6 +3498,20 @@ export class Store {
     return row.byUser && !this.taskReceipt(request) ? { request } : {};
   }
 
+  /**
+   * The project chats a project message sent by name waits for (`pendingTaskWake()`): at startup, those Harness Relay
+   * stopping kept from being woken (`Orchestrator.wakePending()`).
+   */
+  pendingTaskWakeThreads(): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT c.id FROM task_messages m JOIN conversations c ON c.id = m.to_conversation_id AND c.group_id = m.group_id
+         WHERE m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)`,
+      )
+      .all() as { id: string }[];
+    return rows.map((r) => r.id).filter((id) => !this.deleted.has(id));
+  }
+
   /** A task group's board as the user sees it. */
   taskBoard(groupId: string): TaskBoard | undefined {
     const group = this.groupRow(groupId);

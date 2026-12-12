@@ -12,7 +12,7 @@ import {
   type TaskUndone,
   type TaskReview,
 } from '../shared/types';
-import { findThread, messageTarget, toNobody, type TaskOp } from '../shared/task';
+import { findThread, isUndone, messageTarget, toNobody, type TaskOp } from '../shared/task';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
@@ -142,16 +142,25 @@ export function messageSent(hasText: boolean, addressed: boolean, withinChars: b
  * The blocks of a reply not sent or applied that its member is told of at its next turn (`still_undone` in
  * `bend/projects.bend`): once it was asked again in the same reply (`asked`) and that run finished (`repaired`), only
  * those it wrote then and were not done either (`again`), the first ones having been named to it; otherwise every one its
- * reply's own blocks had (`first`), a reply that did not finish among them. So no block goes undone without its writer
- * hearing why.
+ * reply's own blocks had (`first`), a reply that did not finish among them, and those the run that asked wrote before it
+ * failed (`again`, each not applied). So no block goes undone without its writer hearing why.
  */
 export function stillUndone<T>(asked: boolean, repaired: boolean, first: readonly T[], again: readonly T[]): readonly T[] {
-  return asked && repaired ? again : first;
+  return asked && repaired ? again : [...first, ...again];
 }
 
-/** The blocks of a reply's card that were not sent or applied for how they were written (`TaskUndone`). */
+/** The blocks of a reply's card that were not sent or applied (`TaskUndone`, `isUndone()`). */
 export function undoneOf(actions: readonly TaskPartAction[]): TaskUndone[] {
-  return actions.filter((a): a is TaskUndone => a.kind === 'unapplied' || (a.kind === 'message' && a.status === 'skipped'));
+  return actions.filter(isUndone);
+}
+
+/**
+ * Whether a chat's team shares its work with its project's folder (`<task-share>`, `Orchestrator.shareWork()`): it works
+ * in the project's folder (in a worktree of its own), and may write. Only then is a member told to put a longer result
+ * in a shared file.
+ */
+export function sharesWithProject(store: Store, conv: Pick<Conversation, 'id' | 'settings'>): boolean {
+  return projectFolderOf(store, conv) !== undefined && conv.settings.permission !== 'read-only';
 }
 
 /** How a message block not applied was addressed, as its line on the reply's card says it. */
@@ -237,7 +246,8 @@ export function applyTaskOps(
             : op.to !== undefined && target === 'thread'
               ? { to: op.to }
               : {};
-      if (!messageSent(Boolean(text), addressed, text.length <= TASK_LIMITS.messageChars)) {
+      const withinChars = text.length <= TASK_LIMITS.messageChars;
+      if (!messageSent(Boolean(text), addressed, withinChars)) {
         const reason: TaskMessageRefusal = !text
           ? 'empty'
           : target === 'thread' && !to
@@ -251,7 +261,8 @@ export function applyTaskOps(
           text,
           status: 'skipped',
           reason,
-          ...(reason === 'too-long' ? { chars: text.length } : {}),
+          // Its length too when over, whatever refused it first: written again, it must fit as well.
+          ...(withinChars ? {} : { chars: text.length }),
           ...hidden,
         });
         continue;
@@ -274,18 +285,43 @@ export function applyTaskOps(
     }
     if (op.kind === 'purpose') {
       const blanked = blank(op.text);
-      const text = blanked.text.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.purposeChars);
-      if (!text) actions.push({ kind: 'purpose', text: '', skipped: 'empty' });
+      const text = blanked.text.replace(/\s+/g, ' ').trim();
+      // Whole, as a message: one longer than a purpose holds is not applied, never cut.
+      if (text.length > TASK_LIMITS.purposeChars)
+        actions.push({ kind: 'purpose', text, skipped: 'too-long', chars: text.length, ...hiddenOf(blanked.hidden) });
+      else if (!text) actions.push({ kind: 'purpose', text: '', skipped: 'empty' });
       else if (!store.setTaskPurpose(conv.id, text, 'agent')) actions.push({ kind: 'purpose', text, skipped: 'user' });
       else actions.push({ kind: 'purpose', text, ...hiddenOf(blanked.hidden) });
       continue;
     }
     // A card: its thread as the block names it (this one by default for a new card).
     const blankedTitle = blank(op.title);
-    const title = blankedTitle.text.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.cardTitleChars);
+    const title = blankedTitle.text.replace(/\s+/g, ' ').trim();
     const blankedNotes = blank(op.notes ?? '');
-    const notes = blankedNotes.text.replace(/\s+/g, ' ').trim().slice(0, TASK_LIMITS.cardNotesChars);
+    const notes = blankedNotes.text.replace(/\s+/g, ' ').trim();
     const hidden = (named: boolean) => hiddenOf((named ? blankedTitle.hidden : 0) + (notes ? blankedNotes.hidden : 0));
+    // Whole, as a message: a title or notes longer than a card holds is not applied, never cut.
+    const long =
+      title.length > TASK_LIMITS.cardTitleChars
+        ? ('title' as const)
+        : notes.length > TASK_LIMITS.cardNotesChars
+          ? ('notes' as const)
+          : undefined;
+    if (long) {
+      actions.push({
+        kind: 'card',
+        ...(op.id ? { id: op.id } : {}),
+        title: title || op.id || '',
+        op: op.id ? 'updated' : 'created',
+        status: op.status ?? 'todo',
+        skipped: 'too-long',
+        field: long,
+        chars: long === 'title' ? title.length : notes.length,
+        ...(long === 'notes' ? { notes } : {}),
+        ...hidden(true),
+      });
+      continue;
+    }
     let threadId: string | null | undefined;
     if (op.thread !== undefined) {
       if (toNobody(op.thread)) threadId = null;
@@ -298,6 +334,7 @@ export function applyTaskOps(
             title: title || op.id || '',
             op: op.id ? 'updated' : 'created',
             status: op.status ?? 'todo',
+            thread: op.thread,
             skipped: 'unknown-thread',
           });
           continue;
@@ -415,9 +452,9 @@ export function taskNow(store: Store, conv: Conversation, seen: ReadonlySet<stri
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   const root = group.task.root;
-  const inIt = conv.settings.cwd === root;
+  const inIt = projectFolderOf(store, conv) !== undefined;
   const folders = root
-    ? { root, ...(inIt ? { inIt: true } : {}), ...(inIt && conv.settings.permission === 'read-only' ? { readOnly: true } : {}) }
+    ? { root, ...(inIt ? { inIt: true } : {}), ...(inIt && !sharesWithProject(store, conv) ? { readOnly: true } : {}) }
     : undefined;
   const context = taskContext({
     name: group.name,

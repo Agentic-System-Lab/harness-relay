@@ -511,7 +511,7 @@ const LONG_COMMAND = [
 const SECRETS_SCRIPT = '#!/bin/sh\ncat "$RELAY_SECRETS_FILE"\n';
 
 /**
- * The answer to Harness Relay asking once more for the cards a reply left out (`handoffRepairPrompt()`):
+ * The answer to Harness Relay asking once more for the cards a reply left out (`handoffRepairPrompt()`, `replyRepairPrompt()`):
  * a fixed command for each script it names, with the token it reads, and each secret it names; and for each
  * project message too long to send (`replyRepairPrompt()`), a short one to the same task; the pass token
  * when it names none of them.
@@ -536,7 +536,7 @@ function repairReply(prompt) {
 function plan(prompt, turn) {
   if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt))
     return [{ type: 'text', text: adjustmentReply(prompt) }];
-  if (prompt.includes('Harness Relay checked your reply before the user answers it')) return [{ type: 'text', text: repairReply(prompt) }];
+  if (prompt.includes('Harness Relay checked your reply')) return [{ type: 'text', text: repairReply(prompt) }];
   if (prompt.includes(MODEL_CHECK_PROMPT)) {
     const fails = process.env.E2E_FAIL_MODEL_CHECK_CLIS?.split(',').includes(self.cli());
     return [{ type: 'text', text: fails ? 'Model unavailable' : 'RELAY_MODEL_OK' }];

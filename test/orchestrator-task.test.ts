@@ -462,6 +462,16 @@ describe('a project message Harness Relay did not send', () => {
   const TOLD =
     "Something @Alice's reply wrote for the project was not sent or applied (this reply's project card says why). @Alice is told at its next turn; to have it written again now, say so here.";
   const alice = () => calls.filter((c) => c.name === 'Alice');
+  /**
+   * Alice writes download.py, which reads its secrets as a fixed command's script does, with no command proposed: a card
+   * left out. Read as on a Mac on every system (Windows has no fixed commands, so none is looked for there).
+   */
+  const writesScript = () => {
+    orchestrator.fixedCommandDeps = { ...orchestrator.fixedCommandDeps, platform: 'darwin' };
+    fake.during = (name, cwd) => {
+      if (name === 'Alice') writeFileSync(join(cwd, 'download.py'), 'import os\nopen(os.environ["RELAY_SECRETS_FILE"])\n');
+    };
+  };
   const notices = (m: { parts: MessagePart[] }) =>
     m.parts.filter((p): p is Extract<MessagePart, { type: 'notice' }> => p.type === 'notice');
   const taskPart = (m: { parts: MessagePart[] }) => m.parts.find((p): p is Extract<MessagePart, { type: 'task' }> => p.type === 'task')!;
@@ -566,9 +576,14 @@ describe('a project message Harness Relay did not send', () => {
     const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
     expect(reply.status).toBe('done');
     expect(taskPart(reply).actions.filter((a) => a.kind === 'message')).toHaveLength(1);
+    // Told both: the one it was asked for, and what the run that asked wrote before it failed.
     const told = notices(reply);
+    expect(told.map((n) => n.text)).toEqual([
+      ASKED,
+      "2 things @Alice's reply wrote for the project were not sent or applied (this reply's project card says why). @Alice is told at its next turn; to have them written again now, say so here.",
+    ]);
     expect(told[1]!.forAgent).toMatch(
-      /^Harness Relay did not send or apply a project block of your last reply\. Your message to "Compare" was 8892 characters/,
+      /^Harness Relay did not send or apply 2 project blocks of your last reply\. Your message to "Compare" was 8892 characters.* Your <task-message> block to "Compare" was not sent: the reply did not finish\./,
     );
     expect(store.heldTaskMessages('g', hooks.id)).toBe(0);
     // What that run wrote before it failed is said not applied on the card too, never sent.
@@ -628,7 +643,7 @@ describe('a project message Harness Relay did not send', () => {
     const [, again] = alice();
     expect(again!.prompt).toContain('- Your message to the user was 8892 characters');
     expect(again!.prompt).toContain(
-      `- Your <task-message> block to "Compare" came after the ${TASK_LIMITS.blocksPerReply} project blocks a reply may hold`,
+      `- Your <task-message> block to "Compare" came after the ${TASK_LIMITS.blocksPerReply} project blocks one answer may hold`,
     );
     const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
     expect(taskPart(reply).actions.filter((a) => a.kind !== 'purpose')).toEqual([
@@ -695,6 +710,101 @@ describe('a project message Harness Relay did not send', () => {
     expect(told[0]!.forAgent).toContain('Harness Relay did not send or apply 2 project blocks of your last reply.');
   });
 
+  it('asks again when a share reaches no project folder: told not to point the other tasks to its files, which wait for what it sends instead', async () => {
+    const { hooks, compare } = reviewed({ review: false });
+    summarizes(
+      '<task-message to="Compare">The summary, in short: hooks run before each turn.</task-message>',
+      'Done.\n\n<task-message to="Compare">The summary is in summary.md.</task-message>\n<task-share>Wrote summary.md.</task-share>',
+    );
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks'));
+    await finish(hooks.id);
+    await vi.waitFor(() => expect(alice()).toHaveLength(3));
+    await finish(compare.id);
+    const [, again, woken] = alice();
+    expect(again!.prompt).toContain(
+      "- Your <task-share> block shared nothing: this chat does not work in the project's folder (or the project has none). The other tasks cannot see the files it held",
+    );
+    // No folder to share with: a longer result goes in several messages, never a file.
+    expect(again!.prompt).toContain('send a longer result in several messages');
+    expect(again!.prompt).not.toContain('in a file shared with the project');
+    // Compare, woken once after that run, has both.
+    expect(woken!.prompt).toContain('The summary is in summary.md.');
+    expect(woken!.prompt).toContain('The summary, in short: hooks run before each turn.');
+    const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
+    expect(taskPart(reply).actions.map((a) => a.kind)).toEqual(['message', 'share', 'message']);
+    expect(notices(reply).map((n) => n.text)).toEqual([ASKED]);
+  });
+
+  it('tells its writer of a block the run asking for cards alone wrote before it failed', async () => {
+    const { hooks } = reviewed({ review: false, permission: 'edit' });
+    writesScript();
+    summarizes(undefined, 'Wrote download.py.');
+    fake.inTurn = async (_name, o) => {
+      if (!o.prompt.startsWith(REPAIR)) return;
+      o.onEvent({ type: 'text', text: '<task-message to="Compare">Use download.py.</task-message>' });
+      throw new Error('CLI crashed');
+    };
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks'));
+    await finish(hooks.id);
+    expect(alice()[1]!.prompt).toContain('reads $RELAY_SECRETS_FILE, but no fixed command runs it');
+    expect(alice()[1]!.prompt).not.toContain('project blocks of yours');
+    const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
+    expect(taskPart(reply).actions).toEqual([
+      { kind: 'unapplied', block: 'message', reason: 'unfinished', to: 'Compare', text: 'Use download.py.' },
+    ]);
+    const told = notices(reply).find((n) => n.forAgent?.startsWith('Harness Relay did not send or apply'));
+    expect(told?.text).toBe(TOLD);
+    expect(told?.forAgent).toContain('Your <task-message> block to "Compare" was not sent: the reply did not finish.');
+  });
+
+  it('owes nothing more once its turn settled the blocks: a failure after that takes no block twice', async () => {
+    const { hooks, compare } = reviewed({ review: false });
+    summarizes(
+      '<task-message to="Compare">Part B.</task-message>',
+      'Done.\n\n- <task-message to="Compare">In a list.</task-message>\n\n<task-message to="Compare">Part A.</task-message>',
+    );
+    // Harness Relay itself fails after the chats were woken and the rest was said.
+    vi.spyOn(orchestrator as unknown as { fillGaps: () => boolean }, 'fillGaps').mockImplementationOnce(() => {
+      throw new Error('boom');
+    });
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks'));
+    await finish(hooks.id);
+    await vi.waitFor(() => expect(alice()).toHaveLength(3));
+    await finish(compare.id);
+    const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
+    expect(reply.status).toBe('error');
+    expect(taskPart(reply).actions.map((a) => [a.kind, a.kind === 'unapplied' ? a.reason : 'status' in a ? a.status : undefined])).toEqual([
+      ['unapplied', 'malformed'],
+      ['message', 'sent'],
+      ['message', 'sent'],
+    ]);
+    expect(notices(reply).map((n) => n.text)).toEqual([ASKED]);
+    // Compare woken once, with both.
+    expect(alice()[2]!.prompt).toContain('Part A.');
+    expect(alice()[2]!.prompt).toContain('Part B.');
+  });
+
+  it('wakes at startup a chat a project message by name waits for, which Harness Relay stopping kept from waking', async () => {
+    const { hooks, compare } = reviewed({ review: false });
+    store.addTaskMessage(
+      'g',
+      {
+        from: { threadId: hooks.id, title: 'Hooks', name: 'Alice' },
+        to: { threadId: compare.id, title: 'Compare' },
+        text: 'Ready: summary.',
+      },
+      Date.now(),
+    );
+    await withLang('en', () => orchestrator.resumeInterrupted());
+    await vi.waitFor(() => expect(alice()).toHaveLength(1));
+    await finish(compare.id);
+    expect(alice()[0]!.prompt).toContain('Ready: summary.');
+    // Taken: a second start wakes nothing.
+    await withLang('en', () => orchestrator.resumeInterrupted());
+    await finish(compare.id);
+    expect(alice()).toHaveLength(1);
+  });
+
   it("asks again in an automation's run too, nobody watching it", async () => {
     const { hooks } = reviewed({ review: false });
     hooks.schedule = {
@@ -744,9 +854,7 @@ describe('a project message Harness Relay did not send', () => {
   it('asks for the cards a reply left out and its blocks not sent in one run, whose pass token beside a block answers the cards alone', async () => {
     const { hooks } = reviewed({ review: false, permission: 'edit' });
     // A script that reads its secrets as a fixed command's does, with no command proposed: a card left out.
-    fake.during = (name, cwd) => {
-      if (name === 'Alice') writeFileSync(join(cwd, 'download.py'), 'import os\nopen(os.environ["RELAY_SECRETS_FILE"])\n');
-    };
+    writesScript();
     summarizes(
       '<task-message to="Compare">Summary in research/hooks.md.</task-message>\n[PASS]',
       `Wrote download.py.\n\n<task-message to="Compare">${SUMMARY}</task-message>`,
@@ -774,9 +882,7 @@ describe('a project message Harness Relay did not send', () => {
 
   it('keeps the note that it asked for the cards when the run that asks passed but wrote a project block, on the reply’s card from before', async () => {
     const { hooks } = reviewed({ review: false, permission: 'edit' });
-    fake.during = (name, cwd) => {
-      if (name === 'Alice') writeFileSync(join(cwd, 'download.py'), 'import os\nopen(os.environ["RELAY_SECRETS_FILE"])\n');
-    };
+    writesScript();
     summarizes(
       '<task-message to="Compare">FYI: download.py is not a fixed command.</task-message>\n[PASS]',
       'Wrote download.py.\n\n<task-card status="todo">Fetch the data</task-card>',

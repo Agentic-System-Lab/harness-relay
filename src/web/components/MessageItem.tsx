@@ -638,12 +638,22 @@ function TaskPartCard({ part }: { part: TaskPart }) {
               </li>
             );
           if (a.kind === 'card') {
-            if (a.skipped)
+            // Not done: why; one too long never cut, so what it said is shown here (its title, or its notes).
+            if (a.skipped) {
+              const long = a.skipped === 'too-long' ? (a.field ?? 'title') : undefined;
               return (
                 <li key={i} className="skipped">
-                  {p.cardSkipped[a.skipped](a.title)}
+                  {p.cardSkipped[a.skipped]({
+                    title: a.title,
+                    ...(long ? { field: long } : {}),
+                    chars: a.chars ?? 0,
+                    max: long === 'notes' ? TASK_LIMITS.cardNotesChars : TASK_LIMITS.cardTitleChars,
+                  })}
+                  {long && <WrittenQuote text={long === 'notes' ? (a.notes ?? '') : a.title} />}
+                  {hidden}
                 </li>
               );
+            }
             const line = a.op === 'created' ? p.cardCreated(a.title, k.columns[a.status]) : p.cardUpdated(a.title, k.columns[a.status]);
             return (
               <li key={i}>
@@ -674,7 +684,9 @@ function TaskPartCard({ part }: { part: TaskPart }) {
           }
           return a.skipped ? (
             <li key={i} className="skipped">
-              {p.purposeSkipped[a.skipped]()}
+              {p.purposeSkipped[a.skipped]({ chars: a.chars ?? a.text.length, max: TASK_LIMITS.purposeChars })}
+              {a.skipped === 'too-long' && <WrittenQuote text={a.text} />}
+              {hidden}
             </li>
           ) : (
             <li key={i}>

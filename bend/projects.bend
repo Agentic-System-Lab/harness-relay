@@ -621,15 +621,15 @@ def message_goes(block: BlockFate, message: MessageFate) -> Bool:
 # at its next turn (a note of the reply's, `forAgent`). Once it was asked again in the same reply (`asks_again` in
 # bend/orchestrator.bend) and that run finished (`repaired`), the first ones were named to it then, and those it wrote in
 # that run and were not done either (`again`) are told; otherwise the reply's own ones (`first`) are, a reply that did
-# not finish among them.
+# not finish among them, and those the run that asked wrote before it failed (`again`).
 def still_undone(asked: Bool, repaired: Bool, first: Bool, again: Bool) -> Bool:
   match asked:
     case False{}:
-      first
+      Bool.or(first, again)
     case True{}:
       match repaired:
         case False{}:
-          first
+          Bool.or(first, again)
         case True{}:
           again
 

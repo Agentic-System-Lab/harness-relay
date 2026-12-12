@@ -1059,13 +1059,11 @@ const zhTW = {
   taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
   taskWakeLimit: (n: number) =>
     `其他任務已連續自動觸發這個任務 ${n} 次，為避免無限循環先暫停交還給你。新傳來的專案訊息會先保留，可按「立即處理待讀訊息」或傳訊息讓團隊繼續。`,
-  // A reply's project messages Harness Relay did not send (`applyTaskOps()`): its writer asked to send them again in
-  // the same reply, or told at its next turn.
   // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
   taskUndoneAsked: (agent: string, n: number) =>
     `這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上；Harness Relay 已請 @${agent} 重寫。`,
   taskUndone: (agent: string, n: number) =>
-    `@${agent} 這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上。@${agent} 下一回合會知道；要現在重寫，直接在這裡說。`,
+    `@${agent} 的這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上。@${agent} 下一回合會知道；要現在重寫，直接在這裡說。`,
   // A project's task review (`TaskReview` `manual`, `Orchestrator.taskRunEnded()`)
   taskReview: {
     note: (held: number, waiting: number) => {

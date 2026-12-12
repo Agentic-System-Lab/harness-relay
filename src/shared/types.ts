@@ -4638,10 +4638,15 @@ export type TaskMessageRefusal = 'unknown-thread' | 'self' | 'empty' | 'too-long
 export type TaskBlockKind = 'message' | 'card' | 'purpose' | 'share';
 /**
  * Why a reply's task block was not applied, for where or how it was written (`TaskPartAction` of kind `unapplied`):
- * `malformed`, not taken as a block (in a list or a quote, not closed, text after its closing tag on that line, a code fence
- * or another task tag in it); `too-many`, past `TASK_LIMITS.blocksPerReply`; `unfinished`, its reply failed or was stopped.
+ * `malformed`, not taken as a block (an opening task tag outside code that is not a block on lines of its own: in a list,
+ * a quote or a sentence, not closed, text after its closing tag on that line, a code fence or another task tag in it);
+ * `too-many`, past the `TASK_LIMITS.blocksPerReply` of its run; `unfinished`, its run failed or was stopped.
  */
 export type TaskBlockMiss = 'malformed' | 'too-many' | 'unfinished';
+/** Why a card block applied was not done (`TaskPartAction` of kind `card`). */
+export type TaskCardSkip = 'unknown-card' | 'unknown-thread' | 'empty' | 'full' | 'too-long';
+/** Why a purpose block applied was not done (`TaskPartAction` of kind `purpose`). */
+export type TaskPurposeSkip = 'user' | 'empty' | 'too-long';
 
 /** What one task block of a reply did (`MessagePart` `task`). */
 export type TaskPartAction =
@@ -4659,7 +4664,10 @@ export type TaskPartAction =
        * `TASK_LIMITS.messageChars` (`chars`), refused whole rather than cut.
        */
       reason?: TaskMessageRefusal;
-      /** A message `too-long`: how long it was, in characters as `TASK_LIMITS.messageChars` counts them (UTF-16 units). */
+      /**
+       * A message not sent and longer than `TASK_LIMITS.messageChars` (`too-long`, or refused first for another reason): how
+       * long it was, in characters as that limit counts them (UTF-16 units).
+       */
       chars?: number;
       /** How many secrets were blanked in it before the other threads saw it (`taskGroups.ts`). */
       hidden?: number;
@@ -4673,22 +4681,33 @@ export type TaskPartAction =
       title: string;
       op: 'created' | 'updated';
       status: TaskCardStatus;
-      /** The thread it is on now (its title); absent: nobody. */
+      /** The thread it is on now (its title); absent: nobody. Not done for `unknown-thread`: the name its block gave. */
       thread?: string;
-      /** The notes the block gave it. */
+      /** The notes the block gave it (whole, for notes `too-long`). */
       notes?: string;
       /** Its notes left as they were: the user wrote them, and only the user changes them. */
       notesKept?: boolean;
-      /** Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board holds `TASK_LIMITS.cards`. */
-      skipped?: 'unknown-card' | 'unknown-thread' | 'empty' | 'full';
+      /**
+       * Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board
+       * holds `TASK_LIMITS.cards`; `too-long`, its title or notes (`field`) longer than they hold (`chars`), never cut.
+       */
+      skipped?: TaskCardSkip;
+      /** Of a card `too-long`: which of its title or notes, and how long it was. */
+      field?: 'title' | 'notes';
+      chars?: number;
       /** How many secrets were blanked in its title and notes. */
       hidden?: number;
     }
   | {
       kind: 'purpose';
       text: string;
-      /** `user`: the user wrote this thread's purpose, which only they change; `empty`. */
-      skipped?: 'user' | 'empty';
+      /**
+       * `user`: the user wrote this thread's purpose, which only they change (its agents' briefing says so); `empty`;
+       * `too-long`: longer than `TASK_LIMITS.purposeChars` (`chars`), never cut.
+       */
+      skipped?: TaskPurposeSkip;
+      /** Of a purpose `too-long`: how long it was. */
+      chars?: number;
       /** How many secrets were blanked in it. */
       hidden?: number;
     }
@@ -4730,11 +4749,17 @@ export type TaskPartAction =
     };
 
 /**
- * A block of a reply Harness Relay did not send or apply for how it was written: a message refused, or a block not applied.
- * Its writer is asked to write it again in the same reply, or told at its next turn.
+ * A block of a reply Harness Relay did not send or apply (`isUndone()` in `src/shared/task.ts`): a block not applied, a
+ * message refused, a card or purpose not done (but a purpose the user wrote, which stands), a share refused or with no
+ * project folder to go to (but one with nothing to share). Its writer is asked to write it again in the same reply, or
+ * told at its next turn: no block goes undone unsaid.
  */
 export type TaskUndone =
-  Extract<TaskPartAction, { kind: 'unapplied' }> | (Extract<TaskPartAction, { kind: 'message' }> & { status: 'skipped' });
+  | Extract<TaskPartAction, { kind: 'unapplied' }>
+  | (Extract<TaskPartAction, { kind: 'message' }> & { status: 'skipped' })
+  | (Extract<TaskPartAction, { kind: 'card' }> & { skipped: TaskCardSkip })
+  | (Extract<TaskPartAction, { kind: 'purpose' }> & { skipped: Exclude<TaskPurposeSkip, 'user'> })
+  | (Extract<TaskPartAction, { kind: 'share' }> & ({ status: 'refused' } | { status: 'skipped'; reason: 'no-folder' }));
 
 /** Task groups' sizes. */
 export const TASK_LIMITS = {
@@ -4753,8 +4778,9 @@ export const TASK_LIMITS = {
   /** The newest messages an agent is given in one turn (those waiting for its thread). */
   messagesPerTurn: 20,
   /**
-   * The most task blocks applied from a reply, its shares aside (they make one share): those past it are taken out of its
-   * text too, and each is said not applied (`unapplied`, `too-many`).
+   * The most task blocks applied from one run of a member, its shares aside (they make one share): its reply, and the run
+   * that asks it again for what was not done (whose answer may hold as many). Those past it are taken out of its text
+   * too, and each is said not applied (`unapplied`, `too-many`).
    */
   blocksPerReply: 10,
   /**

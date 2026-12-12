@@ -70,9 +70,10 @@ import {
   runEndStep,
   taskDone,
   stillUndone,
+  undoneOf,
   wakesInARow,
 } from '../src/server/taskGroups';
-import { asksAgain } from '../src/server/handoffGaps';
+import { asksAgain, wakesAfter, wakesBefore } from '../src/server/handoffGaps';
 import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
@@ -955,11 +956,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                     // A block taken is out of the text, however long; a stray stays, and is found all the same.
                     if (wellFormed) expect(reply.text, at).toBe('');
                     else expect(reply.text, at).toContain('<task-message');
-                    expect(reply.ops.at(-1)!.kind, at).toBe(wellFormed ? 'message' : 'stray');
+                    // The message's own op (a task tag inside a block not taken is a stray of its own, after it).
+                    const mine = reply.ops.findIndex((op) => op.kind === 'message' || (op.kind === 'stray' && op.block === 'message'));
+                    expect(mine, at).toBe(before.length);
+                    expect(reply.ops[mine]!.kind, at).toBe(wellFormed ? 'message' : 'stray');
                     const count = store.taskMessages(g, 'all').length;
                     const purpose = store.taskThreads(g).find((th) => th.id === ids[0])!.purpose;
                     const done = applyTaskOps(store, store.get(ids[0]!)!, ann, reply.ops, Date.now(), [], undefined, finished)!;
-                    const line = done.actions.at(-1)!;
+                    const line = done.actions[mine]!;
                     const blockFate = projects.block_fate!(finished, wellFormed, withinBlocks) as { $: string };
                     const messageFate = projects.message_fate!(hasText, addressed, withinChars) as { $: string };
                     const goes = projects.message_goes!(blockFate, messageFate) as boolean;
@@ -977,6 +981,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                       const reason = !finished ? 'unfinished' : !wellFormed ? 'malformed' : 'too-many';
                       expect(line, at).toMatchObject({ kind: 'unapplied', block: 'message', reason, text: wellFormed ? body : '' });
                     } else if (!goes) expect(line, at).toMatchObject({ kind: 'message', status: 'skipped', text: body });
+                    // Each line not done is one its writer hears of (`isUndone()`, `undoneOf()`), and only those.
+                    expect(undoneOf([line]), at).toHaveLength(goes ? 0 : 1);
                     // A reply that did not finish applies nothing at all, its purposes neither.
                     if (!finished) {
                       expect(
@@ -1020,16 +1026,29 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(told, JSON.stringify({ asked, repaired, first, again })).toBe(projects.still_undone!(asked, repaired, first, again));
           }
         }
+        // When the chats its messages name are woken (`wakesBefore()`, `wakesAfter()`).
+        for (const asksBlocks of bools) {
+          const at = JSON.stringify({ asksBlocks, asked, repaired });
+          expect(wakesBefore(asksBlocks), at).toBe(orch.wakes_before!(asksBlocks));
+          expect(wakesAfter(asksBlocks, asked, repaired), at).toBe(orch.wakes_after!(asksBlocks, asked, repaired));
+        }
       }
     }
     // The orchestrator decides through them, where a reply's turn ends: whether it is asked again (and its messages' chats
     // woken once, after), what it is told then, and what a reply that did not finish tells; its blocks applied in one place.
     const source = readFileSync(join(process.cwd(), 'src', 'server', 'orchestrator.ts'), 'utf8');
     expect(source.match(/\basksAgain\(\{/g)).toHaveLength(2);
-    expect(source.match(/\bstillUndone\(askedAgain, repaired, task\.undone, undoneAgain\)/g)).toHaveLength(1);
+    expect(source.match(/\bstillUndone\(askedAgain, repaired, first, undoneAgain\)/g)).toHaveLength(1);
     expect(source).toContain('const taken = await this.takeTask(conv, msg, agent, false, left?.from ?? 0);');
     expect(source.match(/\bstillUndone\(false, false, taken\.undone, \[\]\)/g)).toHaveLength(1);
-    expect(source.match(/\bstillUndone\(true, repaired, task\.undone, undoneAgain\)/g)).toHaveLength(1);
+    expect(source.match(/\bstillUndone\(true, repaired, first, (?:repairTask\.undone|undoneAgain)\)/g)).toHaveLength(2);
+    // Woken through them alone: before the run that asks, once the asking is done, and what is owed should the turn fail.
+    expect(source.match(/\bwakeRecipients\(conv, msg\)/g)).toHaveLength(3);
+    expect(source).toContain('if (wakesBefore(asksBlocks)) this.wakeRecipients(conv, msg);');
+    expect(source).toContain('const wake = wakesAfter(asksBlocks, askedAgain, repaired);');
+    expect(source).toContain('if (wake) this.wakeRecipients(conv, msg);');
+    expect(source).toContain('wake: wakesAfter(asksBlocks, true, repaired),');
+    expect(source).toContain('if (left?.wake) this.wakeRecipients(conv, msg);');
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
     expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished)');
     expect(source).toContain('attempt(false, replyRepairPrompt(');

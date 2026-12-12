@@ -524,8 +524,18 @@ def Laws.undone_block_always_heard(asked, repaired, again):
     case True{} True{} False{}:
       {==}
 
-def Laws.undone_again_always_told(f):
-  {==}
+def Laws.undone_again_always_told(a, r, f):
+  match a r f:
+    case False{} _ True{}:
+      {==}
+    case False{} _ False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
 
 def Laws.project_chat_never_writes_root():
   {==}
@@ -804,6 +814,22 @@ def Laws.unattended_run_never_asks_for_cards_alone(st, s, c):
       {==}
 
 def Laws.undone_block_asked_again(u, c):
+  {==}
+
+def Laws.asked_blocks_never_woken_before():
+  {==}
+
+def Laws.asked_blocks_woken_after(a, r):
+  {==}
+
+def Laws.finished_reply_always_woken(b, a, r):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.unasked_reply_woken_once(r):
   {==}
 
 def Laws.busy_refuses_review_again(p, q, u, l):

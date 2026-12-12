@@ -179,6 +179,18 @@ def asks_again(stopped: Bool, has_session: Bool, unattended: Bool, card_gaps: Bo
             case False{}:
               Bool.and(card_gaps, Bool.not(unattended))
 
+# Mirrors `wakesBefore()` in src/server/handoffGaps.ts: the chats a finished reply's project messages name are woken before
+# the run that asks it again only when none of its project blocks is asked for again (`asks_blocks`: `asks_again` on its
+# blocks alone), so that none starts on part of what it was sent.
+def wakes_before(asks_blocks: Bool) -> Bool:
+  Bool.not(asks_blocks)
+
+# Mirrors `wakesAfter()`: they are woken once the asking is done when its blocks were asked for again, whatever became of
+# that run (what the reply sent goes all the same), and when it asked for cards alone (`asked`) and that run finished
+# (`repaired`), for what it sent then.
+def wakes_after(asks_blocks: Bool, asked: Bool, repaired: Bool) -> Bool:
+  Bool.or(asks_blocks, Bool.and(asked, repaired))
+
 # Reviewing a lead review's replies again from its card (`mayReviewAgain()` in src/shared/review.ts,
 # `Orchestrator.reviewAgain()`): the user's click, never Relay's own. Only for a review that failed or was
 # skipped (`unfinished`) and ends the chat (`last`), while the team does not work, waits for no answer of the

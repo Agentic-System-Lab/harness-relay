@@ -384,8 +384,10 @@ law undone_block_always_heard:
   {Bool.or(Bool.and(asked, repaired), Proj.still_undone(asked, repaired, True{}, again)) == True{} : Bool}
 
 law undone_again_always_told:
+  for a: Bool
+  for r: Bool
   for f: Bool
-  {Proj.still_undone(True{}, True{}, f, True{}) == True{} : Bool}
+  {Proj.still_undone(a, r, f, True{}) == True{} : Bool}
 
 law project_chat_never_writes_root:
   {Proj.project_writes_in_root(True{}) == False{} : Bool}
@@ -675,6 +677,27 @@ law undone_block_asked_again:
   for u: Bool
   for c: Bool
   {Orch.asks_again(False{}, True{}, u, c, True{}) == True{} : Bool}
+
+# The chats a reply's project messages name are never woken before the run that asks for some of its blocks again, and
+# are woken after it whatever became of that run; a reply that finished always wakes them, and one asked nothing wakes
+# them once, before.
+law asked_blocks_never_woken_before:
+  {Orch.wakes_before(True{}) == False{} : Bool}
+
+law asked_blocks_woken_after:
+  for a: Bool
+  for r: Bool
+  {Orch.wakes_after(True{}, a, r) == True{} : Bool}
+
+law finished_reply_always_woken:
+  for b: Bool
+  for a: Bool
+  for r: Bool
+  {Bool.or(Orch.wakes_before(b), Orch.wakes_after(b, a, r)) == True{} : Bool}
+
+law unasked_reply_woken_once:
+  for r: Bool
+  {Orch.wakes_after(False{}, False{}, r) == False{} : Bool}
 
 law busy_refuses_review_again:
   for p: Bool

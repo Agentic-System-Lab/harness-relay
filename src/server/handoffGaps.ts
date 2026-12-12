@@ -36,6 +36,24 @@ export function asksAgain(o: { stopped: boolean; session: boolean; unattended: b
   return !o.stopped && o.session && ((o.cardGaps && !o.unattended) || o.undone);
 }
 
+/**
+ * Whether the chats a finished reply's project messages name are woken before the run that asks it again
+ * (`wakes_before` in `bend/orchestrator.bend`): only when none of its blocks is asked for again (`asksBlocks`, `asksAgain()`
+ * on its project blocks alone), so that none starts on part of what it was sent.
+ */
+export function wakesBefore(asksBlocks: boolean): boolean {
+  return !asksBlocks;
+}
+
+/**
+ * Whether they are woken once the reply's turn has done its asking (`wakes_after`): when its blocks were asked for again,
+ * whatever became of that run (what the reply sent goes all the same); and when it asked for cards alone and that run
+ * finished, for what it sent then.
+ */
+export function wakesAfter(asksBlocks: boolean, asked: boolean, repaired: boolean): boolean {
+  return asksBlocks || (asked && repaired);
+}
+
 /** The variable a fixed command's run names its secrets' file in, which its script reads. */
 export const SECRETS_FILE_VAR = 'RELAY_SECRETS_FILE';
 

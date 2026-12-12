@@ -1,5 +1,5 @@
 import { FIXED_COMMAND_NEWS, type TaskBlockMiss } from '../../shared/types';
-import type { Messages, UnappliedBlock } from './zh-TW';
+import type { Messages, NotSentMessage, UnappliedBlock } from './zh-TW';
 
 /** Who a project message not sent was for, starting its line. */
 const notSentTo = (m: { to?: string; toUser?: true }) =>
@@ -18,10 +18,14 @@ const unappliedWhat = (a: UnappliedBlock) =>
 
 const UNAPPLIED_WHY: Record<TaskBlockMiss, (max: number) => string> = {
   malformed: () =>
-    'not written as a block of its own (in a list or a quote, not closed, with text after its closing tag, or with a code fence or another project block inside)',
-  'too-many': (max) => `past the ${max} project blocks a reply may hold (shares aside)`,
+    'not written as a block of its own (in a list, a quote or a sentence, not closed, with text after its closing tag, or with a code fence or another project block inside)',
+  'too-many': (max) => `past the ${max} project blocks one answer may hold (shares aside)`,
   unfinished: () => 'the reply did not finish',
 };
+
+/** A message not sent for another reason, also longer than a message holds: said after that reason. */
+const alsoTooLong = (m: NotSentMessage) =>
+  m.chars > m.max ? `; it was also ${m.chars.toLocaleString('en')} characters, over the ${m.max.toLocaleString('en')} a message holds` : '';
 
 const EFFORT: Record<string, string> = {
   none: 'None',
@@ -1122,8 +1126,8 @@ export const en: Messages = {
       sentAll: 'Sent to all tasks',
       sentToUser: 'Sent to you',
       notSent: {
-        'unknown-thread': (m) => `Not sent: the project has no task called "${m.to ?? ''}"`,
-        self: () => 'Not sent: a task cannot message itself',
+        'unknown-thread': (m) => `Not sent: the project has no task called "${m.to ?? ''}"${alsoTooLong(m)}`,
+        self: (m) => `Not sent: a task cannot message itself${alsoTooLong(m)}`,
         empty: () => 'Not sent: the message was empty',
         'too-long': (m) =>
           `${notSentTo(m)}: ${m.chars.toLocaleString('en')} characters, over the ${m.max.toLocaleString('en')} a message holds (a message is never sent cut)`,
@@ -1135,10 +1139,14 @@ export const en: Messages = {
       cardOn: (thread) => `handled by "${thread}"`,
       notesKept: 'Notes not changed: only you change notes you wrote',
       cardSkipped: {
-        'unknown-card': (title) => `Not changed: the board has no card "${title}"`,
-        'unknown-thread': (title) => `"${title}" not changed: the project has no task by the name given`,
+        'unknown-card': (c) => `Not changed: the board has no card "${c.title}"`,
+        'unknown-thread': (c) => `"${c.title}" not changed: the project has no task by the name given`,
         empty: () => 'Not added: the card had no title',
-        full: (title) => `"${title}" not added: the board is full`,
+        full: (c) => `"${c.title}" not added: the board is full`,
+        'too-long': (c) =>
+          c.field === 'notes'
+            ? `The card "${c.title}" not added or changed: its notes are ${c.chars.toLocaleString('en')} characters, over the ${c.max.toLocaleString('en')} a card holds (never cut)`
+            : `A card not added or changed: its title is ${c.chars.toLocaleString('en')} characters, over the ${c.max.toLocaleString('en')} a card holds (never cut)`,
       },
       purpose: (text) => `This task handles: ${text}`,
       hidden: (n) => (n === 1 ? '1 secret blanked: the other tasks don’t see it' : `${n} secrets blanked: the other tasks don’t see them`),
@@ -1153,6 +1161,8 @@ export const en: Messages = {
       purposeSkipped: {
         user: () => 'Not changed: you already said what this task handles',
         empty: () => 'Not changed: it was empty',
+        'too-long': (p) =>
+          `What this task handles not changed: ${p.chars.toLocaleString('en')} characters, over the ${p.max.toLocaleString('en')} it holds (never cut)`,
       },
     },
   },

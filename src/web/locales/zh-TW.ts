@@ -3,7 +3,9 @@ import {
   type FileNameProblem,
   type TaskBlockKind,
   type TaskBlockMiss,
+  type TaskCardSkip,
   type TaskMessageRefusal,
+  type TaskPurposeSkip,
 } from '../../shared/types';
 import type {
   OAuthProviderId,
@@ -67,6 +69,19 @@ export type NotSentMessage = { to?: string; toUser?: true; chars: number; max: n
  */
 export type UnappliedBlock = { block: TaskBlockKind; reason: TaskBlockMiss; to?: string; toUser?: true; title?: string; max: number };
 
+/**
+ * A card block not done, as its line on the reply's project card says it: its title, and for one `too-long`, which of its
+ * title or notes (`field`), how long it was (`chars`) and what it holds (`max`).
+ */
+export type SkippedCard = { title: string; field?: 'title' | 'notes'; chars: number; max: number };
+
+/** A purpose block not done, as its line says it: for one `too-long`, how long it was and what a purpose holds. */
+export type SkippedPurpose = { chars: number; max: number };
+
+/** A message not sent for another reason, also longer than a message holds: said after that reason. */
+const alsoTooLong = (m: NotSentMessage) =>
+  m.chars > m.max ? `；訊息也有 ${m.chars.toLocaleString('zh-TW')} 字，超過一則最多的 ${m.max.toLocaleString('zh-TW')} 字` : '';
+
 /** Who a message not sent was for, starting its line. */
 const notSentTo = (m: { to?: string; toUser?: true }) =>
   m.toUser ? '沒有傳給你' : m.to !== undefined ? `沒有傳給「${m.to}」` : '沒有傳給全部任務';
@@ -85,8 +100,8 @@ const unappliedWhat = (a: UnappliedBlock) =>
 
 /** Why a block was not applied, after what it was. */
 const UNAPPLIED_WHY: Record<TaskBlockMiss, (max: number) => string> = {
-  malformed: () => '沒有寫成獨立的區塊（在清單或引用裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
-  'too-many': (max) => `超過一則回覆最多 ${max} 個專案區塊的上限（分享不算）`,
+  malformed: () => '沒有寫成獨立的區塊（在清單、引用或句子裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
+  'too-many': (max) => `超過一次回答最多 ${max} 個專案區塊的上限（分享不算）`,
   unfinished: () => '回覆沒有完成',
 };
 
@@ -1172,8 +1187,8 @@ export const zhTW = {
       sentAll: '傳給全部任務',
       sentToUser: '傳給你',
       notSent: {
-        'unknown-thread': (m: NotSentMessage) => `沒有傳出：專案裡沒有叫「${m.to ?? ''}」的任務`,
-        self: () => '沒有傳出：不能傳給自己的任務',
+        'unknown-thread': (m: NotSentMessage) => `沒有傳出：專案裡沒有叫「${m.to ?? ''}」的任務${alsoTooLong(m)}`,
+        self: (m: NotSentMessage) => `沒有傳出：不能傳給自己的任務${alsoTooLong(m)}`,
         empty: () => '沒有傳出：訊息是空的',
         'too-long': (m: NotSentMessage) =>
           `${notSentTo(m)}：訊息有 ${m.chars.toLocaleString('zh-TW')} 字，超過一則最多的 ${m.max.toLocaleString('zh-TW')} 字，不會截斷送出`,
@@ -1186,11 +1201,15 @@ export const zhTW = {
       cardOn: (thread: string) => `由「${thread}」負責`,
       notesKept: '說明沒有改：你寫的說明只有你能改',
       cardSkipped: {
-        'unknown-card': (title: string) => `沒有改：看板上沒有「${title}」這張卡片`,
-        'unknown-thread': (title: string) => `沒有改「${title}」：專案裡沒有它指定的任務`,
+        'unknown-card': (c: SkippedCard) => `沒有改：看板上沒有「${c.title}」這張卡片`,
+        'unknown-thread': (c: SkippedCard) => `沒有改「${c.title}」：專案裡沒有它指定的任務`,
         empty: () => '沒有新增：卡片沒有標題',
-        full: (title: string) => `沒有新增「${title}」：看板已滿`,
-      } as Record<'unknown-card' | 'unknown-thread' | 'empty' | 'full', (title: string) => string>,
+        full: (c: SkippedCard) => `沒有新增「${c.title}」：看板已滿`,
+        'too-long': (c: SkippedCard) =>
+          c.field === 'notes'
+            ? `沒有新增或修改卡片「${c.title}」：說明有 ${c.chars.toLocaleString('zh-TW')} 字，超過一張卡片最多的 ${c.max.toLocaleString('zh-TW')} 字，不會截斷`
+            : `沒有新增或修改卡片：標題有 ${c.chars.toLocaleString('zh-TW')} 字，超過一張卡片最多的 ${c.max.toLocaleString('zh-TW')} 字，不會截斷`,
+      } as Record<TaskCardSkip, (c: SkippedCard) => string>,
       purpose: (text: string) => `這個任務負責：${text}`,
       hidden: (n: number) => `遮掉了 ${n} 個密鑰，其他任務看不到`,
       shared: (n: number) => `分享到專案資料夾：${n} 個檔案`,
@@ -1204,7 +1223,9 @@ export const zhTW = {
       purposeSkipped: {
         user: () => '沒有改：你已經寫了這個任務負責什麼',
         empty: () => '沒有改：說明是空的',
-      } as Record<'user' | 'empty', () => string>,
+        'too-long': (p: SkippedPurpose) =>
+          `沒有改這個任務負責什麼：有 ${p.chars.toLocaleString('zh-TW')} 字，超過最多的 ${p.max.toLocaleString('zh-TW')} 字，不會截斷`,
+      } as Record<TaskPurposeSkip, (p: SkippedPurpose) => string>,
     },
   },
 
