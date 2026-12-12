@@ -1059,6 +1059,12 @@ const zhTW = {
   taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
   taskWakeLimit: (n: number) =>
     `其他任務已連續自動觸發這個任務 ${n} 次，為避免無限循環先暫停交還給你。新傳來的專案訊息會先保留，可按「立即處理待讀訊息」或傳訊息讓團隊繼續。`,
+  // A reply's project messages Harness Relay did not send (`applyTaskOps()`): its writer asked to send them again in
+  // the same reply, or told at its next turn.
+  taskUnsentAsked: (agent: string, n: number) =>
+    `這則回覆有 ${n} 則專案訊息沒有送出（原因寫在它的專案卡片上），Harness Relay 已請 @${agent} 重新傳送。`,
+  taskUnsent: (agent: string, n: number) =>
+    `@${agent} 這則回覆有 ${n} 則專案訊息沒有送出（原因寫在它的專案卡片上），它下一輪會知道。要它現在重新傳送，直接在這裡說。`,
   // A project's task review (`TaskReview` `manual`, `Orchestrator.taskRunEnded()`)
   taskReview: {
     note: (held: number, waiting: number) => {
@@ -2889,6 +2895,14 @@ const en: ServerMessages = {
   taskWakeMessage: (name) => `The project "${name}" has new messages for this chat: read them first, then carry on.`,
   taskWakeLimit: (n) =>
     `Other tasks triggered this task ${n} times in a row; paused to avoid a loop. Messages wait — press "Process pending messages now" or reply.`,
+  taskUnsentAsked: (agent, n) =>
+    n === 1
+      ? `A project message of this reply was not sent (its project card says why), so Harness Relay asked @${agent} to send it again.`
+      : `${n} project messages of this reply were not sent (its project card says why), so Harness Relay asked @${agent} to send them again.`,
+  taskUnsent: (agent, n) =>
+    n === 1
+      ? `A project message of @${agent}'s reply was not sent (its project card says why); @${agent} is told at its next turn. To have it sent again now, say so here.`
+      : `${n} project messages of @${agent}'s reply were not sent (its project card says why); @${agent} is told at its next turn. To have them sent again now, say so here.`,
   taskReview: {
     note: (held, waiting) => {
       const next = [

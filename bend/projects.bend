@@ -558,6 +558,49 @@ def releases_dependents(step: RunEndStep) -> Bool:
 def task_finished(settled: Bool, handed_back: Bool) -> Bool:
   Bool.and(settled, Bool.not(handed_back))
 
+# What becomes of a project message a reply wrote (`messageSent()`, `applyTaskOps()` in src/server/taskGroups.ts): sent
+# whole when it has text, names a task of the project other than its own (or every task, or the user), comes within the
+# blocks a reply may hold (`TASK_LIMITS.blocksPerReply`) and within the characters a message holds
+# (`TASK_LIMITS.messageChars`); refused whole otherwise, its line on the reply's card saying why. Never cut, and never
+# left as text: the parser takes a block by its shape, however long (`splitTask()`).
+type MessageFate is Data:
+  MessageSent{}
+  MessageRefused{}
+
+def message_fate(has_text: Bool, addressed: Bool, within_blocks: Bool, within_chars: Bool) -> MessageFate:
+  match has_text:
+    case False{}:
+      MessageRefused{}
+    case True{}:
+      match addressed:
+        case False{}:
+          MessageRefused{}
+        case True{}:
+          match within_blocks:
+            case False{}:
+              MessageRefused{}
+            case True{}:
+              match within_chars:
+                case False{}:
+                  MessageRefused{}
+                case True{}:
+                  MessageSent{}
+
+# Mirrors `unsentToTell()`: whether the project messages of a reply that were not sent are told to their writer at its
+# next turn (a note of the reply's, `forAgent`). Once it was asked again in the same reply (`asks_again` in
+# bend/orchestrator.bend) and that run finished (`repaired`), the first ones were named to it then, and those it wrote in
+# that run and were refused too (`again`) are told; otherwise the reply's own ones (`first`) are.
+def tells_unsent(asked: Bool, repaired: Bool, first: Bool, again: Bool) -> Bool:
+  match asked:
+    case False{}:
+      first
+    case True{}:
+      match repaired:
+        case False{}:
+          first
+        case True{}:
+          again
+
 # Mirrors `openingGoes()`: a lead-planned chat's first message goes out once no task it depends on is unfinished, or
 # when the user starts it now.
 def opening_starts(waits_for_depends: Bool, by_user: Bool) -> Bool:

@@ -15,6 +15,7 @@ import { flushSync } from 'react-dom';
 import {
   LEAD_SKILL_AGENT_ID,
   PROVIDER_LABEL,
+  TASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
   planSavable,
@@ -581,12 +582,23 @@ function TaskPartCard({ part }: { part: TaskPart }) {
           // Secrets blanked before the other chats saw it (`taskGroups.ts`): said under its line.
           const hidden = 'hidden' in a && a.hidden ? <span className="task-part-hidden">{p.hidden(a.hidden)}</span> : null;
           if (a.kind === 'message') {
-            if (a.status === 'skipped')
+            // Not sent: why, and what it said (taken out of the reply's text, so shown here).
+            if (a.status === 'skipped') {
+              const reason = a.reason ?? 'empty';
+              const max = reason === 'too-many' ? TASK_LIMITS.blocksPerReply : TASK_LIMITS.messageChars;
               return (
                 <li key={i} className="skipped">
-                  {p.notSent[a.reason ?? 'empty'](a.to ?? '')}
+                  {p.notSent[reason]({
+                    ...(a.to !== undefined ? { to: a.to } : {}),
+                    ...(a.toUser ? { toUser: true } : {}),
+                    chars: a.chars ?? a.text.length,
+                    max,
+                  })}
+                  {a.text && <span className="task-part-quote">{a.text}</span>}
+                  {hidden}
                 </li>
               );
+            }
             return (
               <li key={i}>
                 {a.toUser ? p.sentToUser : a.to ? p.sentTo(a.to) : p.sentAll}

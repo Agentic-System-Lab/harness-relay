@@ -328,6 +328,47 @@ law opening_waits_for_handed_back_dependency:
   for s: Bool
   {Proj.opening_starts(Bool.not(Proj.task_finished(s, True{})), False{}) == False{} : Bool}
 
+# A project message a reply wrote is sent whole or not at all: one longer than a message holds, past the blocks a
+# reply may hold, empty, or to no task of the project but its own is refused, never cut nor dropped unsaid.
+law too_long_message_never_sent:
+  for t: Bool
+  for a: Bool
+  for b: Bool
+  {Proj.message_fate(t, a, b, False{}) == Proj.MessageRefused{} : Proj.MessageFate}
+
+law message_past_reply_blocks_never_sent:
+  for t: Bool
+  for a: Bool
+  for c: Bool
+  {Proj.message_fate(t, a, False{}, c) == Proj.MessageRefused{} : Proj.MessageFate}
+
+law unaddressed_message_never_sent:
+  for t: Bool
+  for b: Bool
+  for c: Bool
+  {Proj.message_fate(t, False{}, b, c) == Proj.MessageRefused{} : Proj.MessageFate}
+
+law empty_message_never_sent:
+  for a: Bool
+  for b: Bool
+  for c: Bool
+  {Proj.message_fate(False{}, a, b, c) == Proj.MessageRefused{} : Proj.MessageFate}
+
+law whole_addressed_message_sent:
+  {Proj.message_fate(True{}, True{}, True{}, True{}) == Proj.MessageSent{} : Proj.MessageFate}
+
+# A message not sent is never left unsaid to its writer: named to it in the same reply (asked again, and that run
+# finished), or told at its next turn; one refused again in that run is always told.
+law unsent_message_always_heard:
+  for asked: Bool
+  for repaired: Bool
+  for again: Bool
+  {Bool.or(Bool.and(asked, repaired), Proj.tells_unsent(asked, repaired, True{}, again)) == True{} : Bool}
+
+law unsent_again_always_told:
+  for f: Bool
+  {Proj.tells_unsent(True{}, True{}, f, True{}) == True{} : Bool}
+
 law project_chat_never_writes_root:
   {Proj.project_writes_in_root(True{}) == False{} : Bool}
 
@@ -590,6 +631,32 @@ law busy_refuses_steps_answer:
   for wait: Bool
   for ans: Bool
   {Orch.can_answer_steps_card(True{}, rev, wait, ans) == False{} : Bool}
+
+# Asking a reply's member again in the same reply: never once its run was stopped, never without the session it
+# resumes, never for the cards alone in an unattended run; for a project message not sent, always otherwise.
+law stopped_run_never_asks_again:
+  for s: Bool
+  for u: Bool
+  for c: Bool
+  for m: Bool
+  {Orch.asks_again(True{}, s, u, c, m) == False{} : Bool}
+
+law sessionless_run_never_asks_again:
+  for u: Bool
+  for c: Bool
+  for m: Bool
+  {Orch.asks_again(False{}, False{}, u, c, m) == False{} : Bool}
+
+law unattended_run_never_asks_for_cards_alone:
+  for st: Bool
+  for s: Bool
+  for c: Bool
+  {Orch.asks_again(st, s, True{}, c, False{}) == False{} : Bool}
+
+law unsent_message_asked_again:
+  for u: Bool
+  for c: Bool
+  {Orch.asks_again(False{}, True{}, u, c, True{}) == True{} : Bool}
 
 law busy_refuses_review_again:
   for p: Bool

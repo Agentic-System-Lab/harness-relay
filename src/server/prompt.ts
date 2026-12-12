@@ -32,6 +32,7 @@ import {
   type TaskCard,
   type TaskCardStatus,
   type TaskMessage,
+  type TaskPartAction,
   type TaskReview,
   type TaskThread,
   TASK_LIMITS,
@@ -452,6 +453,60 @@ export function handoffRepairPrompt(gaps: readonly HandoffGap[]): string {
   return `Harness Relay checked your reply before the user answers it: the user gets a card only for a block in the reply, and yours left these out.
 ${lines.join('\n')}
 Write the missing blocks now, each on lines of its own: a <command> block for each such script, with every host it calls and the secrets it reads (a command proposed again under its name replaces the one in your reply), and a <secret> block for each secret it names that is not kept yet. Write nothing else (the user has read your reply), and change no files. If such a script is not meant to run as a fixed command, reads no secret after all, or a saved command runs it already, reply with ${PASS_TOKEN} alone.`;
+}
+
+/** A project message of a reply Harness Relay did not send (`applyTaskOps()`): to whom, and why (`reason`). */
+export type UnsentMessage = Extract<TaskPartAction, { kind: 'message' }>;
+
+/** Who an unsent message was for, as an agent reads it. */
+function unsentTo(m: UnsentMessage): string {
+  return m.toUser ? 'to the user' : m.to !== undefined ? `to ${JSON.stringify(m.to)}` : 'to every task';
+}
+
+/** Why a project message was not sent, one line (`subject`: whose message, as the reader calls it). */
+export function unsentLine(m: UnsentMessage, subject = 'Your message'): string {
+  switch (m.reason) {
+    case 'too-long':
+      return `- ${subject} ${unsentTo(m)} was ${m.chars ?? m.text.length} characters, more than the ${TASK_LIMITS.messageChars} a project message holds; Harness Relay sends none cut.`;
+    case 'too-many':
+      return `- ${subject} ${unsentTo(m)} came after the ${TASK_LIMITS.blocksPerReply} project blocks a reply may hold.`;
+    case 'unknown-thread':
+      return `- ${subject} ${unsentTo(m)}: the project has no task by that name (its tasks are named in the briefing, by title or id).`;
+    case 'self':
+      return `- ${subject} ${unsentTo(m)}: that is the task it was written in, and a task does not message itself.`;
+    default:
+      return `- ${subject} ${unsentTo(m)} was empty.`;
+  }
+}
+
+/** How to send a project message again within its limits, for an agent told some were not sent. */
+const HOW_TO_SEND = `as a <task-message> block on lines of its own (never in code), to a task of the project by its title, to="all" or to="user", at most ${TASK_LIMITS.messageChars} characters each and at most ${TASK_LIMITS.blocksPerReply} project blocks in all: keep in the message what its reader needs to act, and put a longer result in a file shared with the project's folder (a <task-share> block, where your chat shares its work), saying in the message where it is.`;
+
+/**
+ * What an agent is asked in the same turn, once, when its reply left the user without a card it needs (`handoffGaps()`)
+ * or wrote project messages Harness Relay did not send (`unsent`, `applyTaskOps()`): the missing blocks and nothing else.
+ * The cards alone: `handoffRepairPrompt()`, as it was.
+ */
+export function replyRepairPrompt(gaps: readonly HandoffGap[], unsent: readonly UnsentMessage[]): string {
+  if (!unsent.length) return handoffRepairPrompt(gaps);
+  const lines = unsent.map((m) => unsentLine(m)).join('\n');
+  if (!gaps.length)
+    return `Harness Relay checked your reply before the user answers it: it did not send these project messages of yours.
+${lines}
+Now send again each one still needed, ${HOW_TO_SEND} Write nothing else (the user has read your reply). If none is needed after all, reply with ${PASS_TOKEN} alone.`;
+  return `${handoffRepairPrompt(gaps)}
+It did not send these project messages of yours either.
+${lines}
+Also send again each such message still needed, ${HOW_TO_SEND} A file such a message needs is the one change you may make. Reply with ${PASS_TOKEN} alone only when neither a block above nor a message is needed.`;
+}
+
+/**
+ * What a member is told at its next turn of the project messages of its last reply that Harness Relay did not send
+ * (`unsentToTell()`): why, and how to send them again. Kept on the reply's note (`forAgent`), given once.
+ */
+export function unsentNote(unsent: readonly UnsentMessage[]): string {
+  const why = unsent.map((m) => unsentLine(m).slice(2)).join(' ');
+  return `Harness Relay did not send ${unsent.length === 1 ? 'a project message' : `${unsent.length} project messages`} of your last reply. ${why} Send again each one the project still needs, ${HOW_TO_SEND}`;
 }
 
 /**
@@ -909,7 +964,7 @@ Board:
 ${cards.length ? cards.join('\n') : '- no cards yet'}
 To work with the task, write blocks on lines of their own in your reply, never in code:
 - <task-message to="user">…</task-message> asks the user to take an action or make a decision. It stays pending on the project board until the user marks it handled. Only the user receives it. Address a thread named User by its thread id.
-- <task-message to="Thread title">…</task-message> sends a message to another thread (its title or id; to="all": every other thread). Sent to a thread by name, it starts that thread's turn once your reply is done, when its team is not at work (${TASK_LIMITS.wakes} times in a row at most before it waits for the user); to="all", it waits for each thread's next turn. Either way it is read after your turn, so don't wait for an answer in this turn. Send it by name when that thread should act now (what it waits for from you is done and shared, or you need its answer); to="all" for what every thread should know but none need act on. Make it self-contained: what you need from them, or what you found, decided or changed and where.
+- <task-message to="Thread title">…</task-message> sends a message to another thread (its title or id; to="all": every other thread). Sent to a thread by name, it starts that thread's turn once your reply is done, when its team is not at work (${TASK_LIMITS.wakes} times in a row at most before it waits for the user); to="all", it waits for each thread's next turn. Either way it is read after your turn, so don't wait for an answer in this turn. Send it by name when that thread should act now (what it waits for from you is done and shared, or you need its answer); to="all" for what every thread should know but none need act on. Make it self-contained: what you need from them, or what you found, decided or changed and where. A message holds at most ${TASK_LIMITS.messageChars} characters, and a reply at most ${TASK_LIMITS.blocksPerReply} of these blocks: Harness Relay sends no message longer or past them, never one cut, and asks you to send it again. Put a longer result in a file shared with the project's folder and say in the message where it is.
 - <task-card status="todo" notes="what it involves, where to look, what it waits for">title</task-card> adds a card to the board, on this thread (thread="Thread title" for another one, thread="none" for nobody); status is todo, doing, blocked or done. Give it notes (one line) when the title alone does not say what the work is. <task-card id="c_…" status="done"/> moves a card; a title between the tags renames it, and notes="…" replaces its notes, but never the user's notes, which only the user changes.
 - <task-purpose>one line</task-purpose> says what this thread is for in the task, while the user has not said it themselves.
 Use them when they help the task: keep the board true to the work (add the parts this thread takes on, move its cards as you go), and send a message when another thread's work depends on yours. A thread "depends on" others when the user (or the lead member's plan) said it needs their results first: one that depends on others starts its part once they tell it theirs is ready, and a thread others depend on sends each of them a message by name when its part is done and shared. The user sees every block on the board.${review}
@@ -943,7 +998,9 @@ function taskDone(m: ChatMessage): string {
   const lines = part.actions.flatMap((a) => {
     if (a.kind === 'message') {
       const recipient = a.toUser ? 'the user' : a.to ? `"${a.to}"` : 'every thread';
-      return a.status === 'sent' ? [`- sent to ${recipient}: ${a.text}`] : [];
+      if (a.status === 'sent') return [`- sent to ${recipient}: ${a.text}`];
+      // Not sent: why, without what it said (another thread never read it).
+      return [`- not sent: ${unsentLine(a, 'the message').slice(2)}`];
     }
     if (a.kind === 'card') return a.id && !a.skipped ? [`- card [${a.id}] ${a.op}: ${a.title} (${CARD_COLUMN[a.status]})`] : [];
     if (a.kind === 'share') {

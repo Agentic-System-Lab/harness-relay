@@ -19,7 +19,7 @@ import { decodeAttachments } from '../src/server/attachments';
 import { projectRoot } from '../src/server/projectFolders';
 import { coveredBy, setTreeScanLimits } from '../src/server/treeScan';
 import { createWorktree, repoStore, snapshot } from '../src/server/workspace';
-import { TASK_LIMITS, TEAM_WORKTREE } from '../src/shared/types';
+import { TASK_LIMITS, TEAM_WORKTREE, type MessagePart } from '../src/shared/types';
 
 const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
 const PLAN = {
@@ -403,6 +403,170 @@ describe('a project message sent to a chat by name', () => {
     expect(agentMessages(store.get(a.id)!).at(-1)!.status).toBe('aborted');
     store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
     expect(orchestrator.wakeThread(a.id)).toBe(false);
+  });
+});
+
+describe('a project message Harness Relay did not send', () => {
+  const REPAIR = 'Harness Relay checked your reply';
+  // The summary a project's task once sent its downstream task: 8,892 characters, which never arrived.
+  const SUMMARY = '摘要'.repeat(4446);
+  /** A project whose tasks the user reviews: "Hooks" sums up, "Compare" waits for its summary; Alice alone in each. */
+  function reviewed() {
+    store.createGroup({ id: 'g', name: 'Context' });
+    store.setTaskGroup('g', true, 'Improve the context workspace', undefined, { review: 'manual' });
+    const [hooks, compare] = [
+      conversation({ mode: 'relay', permission: 'read-only' }),
+      conversation({ mode: 'relay', permission: 'read-only' }),
+    ];
+    for (const [conv, title] of [
+      [hooks, 'Hooks'],
+      [compare, 'Compare'],
+    ] as const) {
+      conv.title = title;
+      conv.agents = [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }];
+      store.saveMeta(conv);
+      store.moveToGroup(conv.id, 'g');
+    }
+    return { hooks, compare };
+  }
+  /** Alice's first reply in Hooks sends the summary whole; asked again, she answers `again`. */
+  function summarizes(again: string | undefined) {
+    let first = true;
+    fake.reply = (name, prompt) => {
+      if (prompt.startsWith(REPAIR)) return again;
+      if (!first) return undefined;
+      first = false;
+      return `Summary ready.\n\n<task-message to="Compare">${SUMMARY}</task-message>\n<task-card status="done">Hooks summary</task-card>`;
+    };
+  }
+  const alice = () => calls.filter((c) => c.name === 'Alice');
+  const notices = (m: { parts: MessagePart[] }) =>
+    m.parts.filter((p): p is Extract<MessagePart, { type: 'notice' }> => p.type === 'notice');
+  const taskPart = (m: { parts: MessagePart[] }) => m.parts.find((p): p is Extract<MessagePart, { type: 'task' }> => p.type === 'task')!;
+
+  it('asks its writer again in the same reply; what it sends then goes out once the user approves the task, and the task waiting for it reads it', async () => {
+    const { hooks, compare } = reviewed();
+    summarizes('<task-message to="Compare">The summary is in research/hooks-summary.md, shared with the project.</task-message>');
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks, then tell Compare'));
+    await finish(hooks.id);
+
+    // The same session, asked with the repair prompt alone.
+    expect(alice()).toHaveLength(2);
+    const [asked, again] = alice();
+    expect(again!.sessionId).toBe('session-Alice');
+    expect(again!.prompt.startsWith(REPAIR)).toBe(true);
+    expect(again!.prompt).toContain(
+      `- Your message to "Compare" was 8892 characters, more than the ${TASK_LIMITS.messageChars} a project message holds; Harness Relay sends none cut.`,
+    );
+    expect(again!.prompt).not.toContain(SUMMARY);
+    // Told the limit before it wrote.
+    expect(asked!.prompt).toContain(`A message holds at most ${TASK_LIMITS.messageChars} characters`);
+
+    const [reply] = agentMessages(store.get(hooks.id)!);
+    expect(agentMessages(store.get(hooks.id)!)).toHaveLength(1);
+    expect(textOf(reply!)).toBe('Summary ready.');
+    expect(taskPart(reply!).actions).toEqual([
+      { kind: 'message', to: 'Compare', text: SUMMARY, status: 'skipped', reason: 'too-long', chars: 8892 },
+      expect.objectContaining({ kind: 'card', title: 'Hooks summary', status: 'done' }),
+      {
+        kind: 'message',
+        to: 'Compare',
+        text: 'The summary is in research/hooks-summary.md, shared with the project.',
+        status: 'sent',
+        held: true,
+      },
+    ]);
+    expect(notices(reply!).map((n) => [n.text, n.forAgent])).toEqual([
+      [
+        'A project message of this reply was not sent (its project card says why), so Harness Relay asked @Alice to send it again.',
+        undefined,
+      ],
+    ]);
+    // Held for the user's review: nothing cut went out, the message sent again waits.
+    expect(store.taskMessages('g', 'all').map((m) => [m.text, m.held])).toEqual([
+      ['The summary is in research/hooks-summary.md, shared with the project.', true],
+    ]);
+    expect(store.heldTaskMessages('g', hooks.id)).toBe(1);
+    await vi.waitFor(() => expect(handedBack(store.get(hooks.id)!.messages)).toBe(true));
+
+    // Approved: it goes out, and Compare's turn reads it.
+    calls.length = 0;
+    orchestrator.approveTask(hooks.id);
+    await vi.waitFor(() => expect(alice()).toHaveLength(1));
+    await finish(compare.id);
+    expect(alice()[0]!.prompt).toContain('The summary is in research/hooks-summary.md, shared with the project.');
+    expect(store.taskMessages('g', 'all').map((m) => [m.to?.title, m.text, m.held])).toEqual([
+      ['Compare', 'The summary is in research/hooks-summary.md, shared with the project.', undefined],
+    ]);
+  });
+
+  it('says so, to the user and once to its writer at its next turn, when what it sends again is refused too', async () => {
+    const { hooks } = reviewed();
+    summarizes(`<task-message to="Compare">${SUMMARY}!</task-message>`);
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks, then tell Compare'));
+    await finish(hooks.id);
+    const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
+    expect(
+      taskPart(reply)
+        .actions.filter((a) => a.kind === 'message')
+        .map((a) => a.kind === 'message' && [a.status, a.chars]),
+    ).toEqual([
+      ['skipped', 8892],
+      ['skipped', 8893],
+    ]);
+    const told = notices(reply);
+    expect(told.map((n) => n.text)).toEqual([
+      'A project message of this reply was not sent (its project card says why), so Harness Relay asked @Alice to send it again.',
+      "A project message of @Alice's reply was not sent (its project card says why); @Alice is told at its next turn. To have it sent again now, say so here.",
+    ]);
+    // About the one it wrote when asked again: the first was named to it then.
+    expect(told[1]!.forAgent).toMatch(
+      /^Harness Relay did not send a project message of your last reply\. Your message to "Compare" was 8893 characters/,
+    );
+    expect(store.heldTaskMessages('g', hooks.id)).toBe(0);
+
+    // Told once, at its next turn.
+    await orchestrator.send(hooks.id, 'and?');
+    await finish(hooks.id);
+    await orchestrator.send(hooks.id, 'and then?');
+    await finish(hooks.id);
+    const turns = alice().filter((c) => !c.prompt.startsWith(REPAIR));
+    expect(turns.map((c) => c.prompt.includes('Note from Harness Relay: Harness Relay did not send a project message'))).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it('tells its writer at its next turn when it could not be asked again: the run asking it failed', async () => {
+    const { hooks } = reviewed();
+    summarizes('<task-message to="Compare">Short.</task-message>');
+    fake.inTurn = async (_name, o) => {
+      if (o.prompt.startsWith(REPAIR)) throw new Error('CLI crashed');
+    };
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks, then tell Compare'));
+    await finish(hooks.id);
+    const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
+    expect(reply.status).toBe('done');
+    expect(taskPart(reply).actions.filter((a) => a.kind === 'message')).toHaveLength(1);
+    const told = notices(reply);
+    expect(told[1]!.forAgent).toMatch(
+      /^Harness Relay did not send a project message of your last reply\. Your message to "Compare" was 8892 characters/,
+    );
+    expect(store.heldTaskMessages('g', hooks.id)).toBe(0);
+  });
+
+  it('leaves it unsent, and says no more, when its writer answers that it is not needed after all', async () => {
+    const { hooks } = reviewed();
+    summarizes('[PASS]');
+    await withLang('en', () => orchestrator.send(hooks.id, 'Sum up the hooks, then tell Compare'));
+    await finish(hooks.id);
+    const reply = agentMessages(store.get(hooks.id)!).at(-1)!;
+    expect(textOf(reply)).toBe('Summary ready.');
+    expect(reply.passed).toBe(false);
+    // Asked, and it answered: the card says it was not sent, and nothing more is told.
+    expect(notices(reply).map((n) => n.forAgent)).toEqual([undefined]);
+    expect(store.heldTaskMessages('g', hooks.id)).toBe(0);
   });
 });
 

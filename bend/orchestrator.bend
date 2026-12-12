@@ -158,6 +158,27 @@ def can_answer_steps_card(
     Bool.and(Bool.not(is_reviewing),
       Bool.and(is_waiting_on_card, Bool.not(already_answered))))
 
+# Whether a finished reply's member is asked once more, in the same reply (`asksAgain()` in src/server/handoffGaps.ts,
+# `Orchestrator.turn()`): never once its run was stopped, nor without the session it resumes; for a project message
+# Harness Relay did not send (`unsent`, `applyTaskOps()`) in any run, and for the cards the reply left out
+# (`card_gaps`, `handoffGaps()`) only where someone may answer them (not an unattended run, an automation's that asks
+# nothing). The run that asks is the reply's last: what it leaves is said, never asked again (`tells_unsent` in
+# bend/projects.bend).
+def asks_again(stopped: Bool, has_session: Bool, unattended: Bool, card_gaps: Bool, unsent: Bool) -> Bool:
+  match stopped:
+    case True{}:
+      False{}
+    case False{}:
+      match has_session:
+        case False{}:
+          False{}
+        case True{}:
+          match unsent:
+            case True{}:
+              True{}
+            case False{}:
+              Bool.and(card_gaps, Bool.not(unattended))
+
 # Reviewing a lead review's replies again from its card (`mayReviewAgain()` in src/shared/review.ts,
 # `Orchestrator.reviewAgain()`): the user's click, never Relay's own. Only for a review that failed or was
 # skipped (`unfinished`) and ends the chat (`last`), while the team does not work, waits for no answer of the

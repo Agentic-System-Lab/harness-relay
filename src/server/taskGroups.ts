@@ -118,9 +118,30 @@ export function changesTask(store: Store, convId: string, to: string | null): bo
 }
 
 /**
+ * What becomes of a project message a reply wrote (`applyTaskOps()`, `message_fate` in `bend/projects.bend`): sent
+ * whole when it has text, names a task of the project other than its own (or every task, or the user), comes within
+ * the blocks a reply may hold and within the characters a message holds; otherwise refused whole, its writer asked to
+ * send it again or told (`asksAgain()`, `unsentToTell()`). Never cut.
+ */
+export function messageSent(hasText: boolean, addressed: boolean, withinBlocks: boolean, withinChars: boolean): boolean {
+  return hasText && addressed && withinBlocks && withinChars;
+}
+
+/**
+ * The project messages a reply's member did not get sent that it is told of at its next turn (`tells_unsent` in
+ * `bend/projects.bend`): once it was asked again in the same reply (`asked`) and that run finished (`repaired`), only
+ * those it wrote then and were refused too (`again`), the first ones having been named to it; otherwise every one its
+ * reply's own blocks had (`first`). So no message goes unsent without its writer hearing why.
+ */
+export function unsentToTell<T>(asked: boolean, repaired: boolean, first: readonly T[], again: readonly T[]): readonly T[] {
+  return asked && repaired ? again : first;
+}
+
+/**
  * Applies a finished reply's task blocks for the thread `conv` of its task group: messages sent, cards
  * made or changed, the thread's purpose said. Returns what each block did, for the reply's card;
  * undefined when the conversation is not a thread of a task group (the blocks then stay in the text).
+ * The blocks past `TASK_LIMITS.blocksPerReply` are not applied: a message among them is said not sent.
  */
 export function applyTaskOps(
   store: Store,
@@ -149,37 +170,56 @@ export function applyTaskOps(
   // In a project whose tasks the user reviews, what a task tells the other tasks waits for the user to approve its work.
   const held = holdsTaskMessage(group.task.review, false) ? { held: true as const } : {};
   const actions: TaskPartAction[] = [];
-  for (const op of ops) {
+  for (const [index, op] of ops.entries()) {
+    const withinBlocks = index < TASK_LIMITS.blocksPerReply;
     // A share is the orchestrator's (`Orchestrator.shareWork()`): it records and checks the chat's folder.
     if (op.kind === 'share') continue;
     if (op.kind === 'message') {
       const blanked = blank(op.text);
-      const text = blanked.text.slice(0, TASK_LIMITS.messageChars);
+      // Whole: one longer than a message holds is refused, never cut (`messageSent()`).
+      const text = blanked.text;
       const hidden = hiddenOf(blanked.hidden);
       if (!text) {
         actions.push({ kind: 'message', text: '', status: 'skipped', reason: 'empty' });
         continue;
       }
       const target = messageTarget(op.to);
-      if (target !== 'thread') {
-        const recipient = target === 'user' ? { toUser: true as const } : held;
-        store.addTaskMessage(group.id, { from: { threadId: conv.id, title: self.title, name: agent.name }, text, ...recipient }, now);
-        actions.push({ kind: 'message', text, status: 'sent', ...recipient, ...hidden });
+      const to = target === 'thread' ? findThread(threads, op.to!) : undefined;
+      if (target === 'thread' && !to) {
+        actions.push({ kind: 'message', to: op.to, text, status: 'skipped', reason: 'unknown-thread', ...hidden });
         continue;
       }
-      const to = findThread(threads, op.to!);
-      if (!to) actions.push({ kind: 'message', to: op.to, text, status: 'skipped', reason: 'unknown-thread' });
-      else if (to.id === conv.id) actions.push({ kind: 'message', to: to.title, text, status: 'skipped', reason: 'self' });
-      else {
-        store.addTaskMessage(
-          group.id,
-          { from: { threadId: conv.id, title: self.title, name: agent.name }, to: { threadId: to.id, title: to.title }, text, ...held },
-          now,
-        );
-        actions.push({ kind: 'message', to: to.title, text, status: 'sent', ...hidden, ...held });
+      if (to?.id === conv.id) {
+        actions.push({ kind: 'message', to: to.title, text, status: 'skipped', reason: 'self', ...hidden });
+        continue;
       }
+      const recipient = target === 'user' ? { toUser: true as const } : to ? { to: to.title } : {};
+      if (!withinBlocks) {
+        actions.push({ kind: 'message', ...recipient, text, status: 'skipped', reason: 'too-many', ...hidden });
+        continue;
+      }
+      if (text.length > TASK_LIMITS.messageChars) {
+        actions.push({ kind: 'message', ...recipient, text, status: 'skipped', reason: 'too-long', chars: text.length, ...hidden });
+        continue;
+      }
+      // Held until the user approves this task's work, where they review the tasks; never one to the user.
+      const hold = target === 'user' ? {} : held;
+      store.addTaskMessage(
+        group.id,
+        {
+          from: { threadId: conv.id, title: self.title, name: agent.name },
+          ...(to ? { to: { threadId: to.id, title: to.title } } : {}),
+          ...(target === 'user' ? { toUser: true as const } : {}),
+          text,
+          ...hold,
+        },
+        now,
+      );
+      actions.push({ kind: 'message', ...recipient, text, status: 'sent', ...hidden, ...hold });
       continue;
     }
+    // Past the blocks a reply may hold: not applied.
+    if (!withinBlocks) continue;
     if (op.kind === 'purpose') {
       const blanked = blank(op.text);
       const text = blanked.text.replace(/\s+/g, ' ').slice(0, TASK_LIMITS.purposeChars);

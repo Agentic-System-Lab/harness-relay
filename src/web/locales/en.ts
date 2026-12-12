@@ -1,5 +1,9 @@
 import { FIXED_COMMAND_NEWS } from '../../shared/types';
-import type { Messages } from './zh-TW';
+import type { Messages, NotSentMessage } from './zh-TW';
+
+/** Who a project message not sent was for, starting its line. */
+const notSentTo = (m: NotSentMessage) =>
+  m.toUser ? 'Not sent to you' : m.to !== undefined ? `Not sent to "${m.to}"` : 'Not sent to all tasks';
 
 const EFFORT: Record<string, string> = {
   none: 'None',
@@ -1100,9 +1104,12 @@ export const en: Messages = {
       sentAll: 'Sent to all tasks',
       sentToUser: 'Sent to you',
       notSent: {
-        'unknown-thread': (to) => `Not sent: the project has no task called "${to}"`,
+        'unknown-thread': (m) => `Not sent: the project has no task called "${m.to ?? ''}"`,
         self: () => 'Not sent: a task cannot message itself',
         empty: () => 'Not sent: the message was empty',
+        'too-long': (m) =>
+          `${notSentTo(m)}: ${m.chars.toLocaleString('en')} characters, more than the ${m.max.toLocaleString('en')} a message holds, and none is sent cut`,
+        'too-many': (m) => `${notSentTo(m)}: a reply holds at most ${m.max} project blocks, and it came after them`,
       },
       cardCreated: (title, column) => `Added the card "${title}" to ${column}`,
       cardUpdated: (title, column) => `The card "${title}" is in ${column}`,

@@ -1,4 +1,4 @@
-import { FIXED_COMMAND_NEWS, type FileNameProblem } from '../../shared/types';
+import { FIXED_COMMAND_NEWS, type FileNameProblem, type TaskMessageRefusal } from '../../shared/types';
 import type {
   OAuthProviderId,
   OAuthUse,
@@ -48,6 +48,15 @@ const EFFORT: Record<string, string> = {
   max: '最高',
   ultra: 'Ultra',
 };
+
+/**
+ * A project message a reply wrote that was not sent, as its line on the reply's project card says it: to whom, how long it
+ * was (`chars`), and the limit it went past (`max`: characters for `too-long`, blocks for `too-many`).
+ */
+export type NotSentMessage = { to?: string; toUser?: true; chars: number; max: number };
+
+/** Who a message not sent was for, starting its line. */
+const notSentTo = (m: NotSentMessage) => (m.toUser ? '沒有傳給你' : m.to !== undefined ? `沒有傳給「${m.to}」` : '沒有傳給全部任務');
 
 /** A length of time in minutes, as whole days, else hours, else minutes. */
 const duration = (m: number) => (m % 1440 === 0 ? `${m / 1440} 天` : m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`);
@@ -1131,10 +1140,13 @@ export const zhTW = {
       sentAll: '傳給全部任務',
       sentToUser: '傳給你',
       notSent: {
-        'unknown-thread': (to: string) => `沒有傳出：專案裡沒有叫「${to}」的任務`,
+        'unknown-thread': (m: NotSentMessage) => `沒有傳出：專案裡沒有叫「${m.to ?? ''}」的任務`,
         self: () => '沒有傳出：不能傳給自己的任務',
         empty: () => '沒有傳出：訊息是空的',
-      } as Record<'unknown-thread' | 'self' | 'empty', (to: string) => string>,
+        'too-long': (m: NotSentMessage) =>
+          `${notSentTo(m)}：訊息有 ${m.chars.toLocaleString('zh-TW')} 字，超過一則最多的 ${m.max.toLocaleString('zh-TW')} 字，不會截斷送出`,
+        'too-many': (m: NotSentMessage) => `${notSentTo(m)}：一則回覆最多 ${m.max} 個專案區塊，它在那之後`,
+      } as Record<TaskMessageRefusal, (m: NotSentMessage) => string>,
       cardCreated: (title: string, column: string) => `新增卡片「${title}」到「${column}」`,
       cardUpdated: (title: string, column: string) => `卡片「${title}」在「${column}」`,
       cardOn: (thread: string) => `由「${thread}」負責`,

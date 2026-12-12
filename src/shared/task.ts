@@ -1,4 +1,4 @@
-import { TASK_CARD_STATUSES, TASK_LIMITS, type TaskCardStatus } from './types';
+import { TASK_CARD_STATUSES, type TaskCardStatus } from './types';
 
 /*
  * Task groups (docs/architecture.md, "Task groups"): the agents of a task's threads write to the task in
@@ -31,10 +31,12 @@ type Tag = (typeof TAGS)[number];
 const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 /** A fence line anywhere in a text (one a block must not run across). */
 const FENCE_LINE = /(?:^|\n)[ \t]{0,3}(?:`{3,}|~{3,})/;
-/** A block's opening tag, its attributes in group 2 (a quoted value may hold a `>`: a card's notes). */
+/**
+ * A block's opening tag, its attributes in group 2 (a quoted value may hold a `>`: a card's notes). A block is one by
+ * its shape alone, however long: one longer than its limit is still the agent's, which the server refuses whole and
+ * says so (`applyTaskOps()`), never left as text nor cut.
+ */
 const OPEN = /<(task-message|task-card|task-purpose|task-share)\b((?:[^>"'\n]|"[^"\n]*"|'[^'\n]*')*)>/iy;
-/** The longest a block may be: past it, it is not one an agent wrote for the task. */
-const MAX_BLOCK = 2 * TASK_LIMITS.messageChars;
 
 /**
  * A value of the attributes of an opening tag, quoted or not, read in order so that what a quoted value
@@ -95,7 +97,7 @@ function blockAt(text: string, pos: number): { op: TaskOp; end: number } | undef
   const close = new RegExp(`</${tag}\\s*>`, 'gi');
   close.lastIndex = afterOpen;
   const m = close.exec(text);
-  if (!m || m.index - afterOpen > MAX_BLOCK) return undefined;
+  if (!m) return undefined;
   const body = text.slice(afterOpen, m.index);
   // An unfinished block before another one, or one that runs across code: not the task's.
   if (/<task-(?:message|card|purpose|share)\b/i.test(body) || FENCE_LINE.test(body)) return undefined;
@@ -149,8 +151,9 @@ function fenceEnd(text: string, end: number, mark: string): number {
 const indentedCode = (line: string) => /^(?: {4}|\t)/.test(line);
 
 /**
- * The task blocks of a reply, in order (at most `TASK_LIMITS.blocksPerReply`; the rest are dropped),
- * and its text without them. Only lines of blocks alone are taken, outside code (see the top of this file).
+ * The task blocks of a reply, in order, and its text without them. Only lines of blocks alone are taken, outside code
+ * (see the top of this file). Every one is taken out of the text: those past `TASK_LIMITS.blocksPerReply` too, which
+ * the server does not apply (a message among them is said not sent, `applyTaskOps()`).
  */
 export function splitTask(text: string): { text: string; ops: TaskOp[] } {
   if (!/<task-(?:message|card|purpose|share)\b/i.test(text)) return { text, ops: [] };
@@ -193,7 +196,7 @@ export function splitTask(text: string): { text: string; ops: TaskOp[] } {
     prevBlank = true;
   }
   if (!ops.length) return { text, ops };
-  return { text: out.trimEnd(), ops: ops.slice(0, TASK_LIMITS.blocksPerReply) };
+  return { text: out.trimEnd(), ops };
 }
 
 /**

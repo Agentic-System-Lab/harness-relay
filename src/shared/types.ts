@@ -4632,6 +4632,10 @@ export interface ProjectAdjustmentPlan {
 /** A plan's sizes: the most chats it proposes, and how long each part may be. */
 export const PROJECT_PLAN_LIMITS = { threads: 6, title: 80, message: 4000, direction: 1200 } as const;
 
+/** Why a project message a reply wrote was not sent (`TaskPartAction` of kind `message`, `applyTaskOps()`). */
+export const TASK_MESSAGE_REFUSALS = ['unknown-thread', 'self', 'empty', 'too-long', 'too-many'] as const;
+export type TaskMessageRefusal = (typeof TASK_MESSAGE_REFUSALS)[number];
+
 /** What one task block of a reply did (`MessagePart` `task`). */
 export type TaskPartAction =
   | {
@@ -4639,11 +4643,18 @@ export type TaskPartAction =
       toUser?: true;
       /** The thread it went to (its title); without either address, every other thread. */
       to?: string;
+      /** What it says (secrets blanked); for one not sent, what the agent wrote, whole, which its reply's text no longer has. */
       text: string;
-      /** `skipped`: not sent (`reason`). */
+      /** `skipped`: not sent (`reason`), its writer asked to send it again in the same reply (`asksAgain()`) or told at its next turn. */
       status: 'sent' | 'skipped';
-      /** `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text. */
-      reason?: 'unknown-thread' | 'self' | 'empty';
+      /**
+       * `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text; `too-long`: longer than
+       * `TASK_LIMITS.messageChars` (`chars`), refused whole rather than cut; `too-many`: past the reply's
+       * `TASK_LIMITS.blocksPerReply` blocks.
+       */
+      reason?: TaskMessageRefusal;
+      /** A message `too-long`: how long it was, in characters as `TASK_LIMITS.messageChars` counts them (UTF-16 units). */
+      chars?: number;
       /** How many secrets were blanked in it before the other threads saw it (`taskGroups.ts`). */
       hidden?: number;
       /** Sent, but held until the user approves this task's work (`TaskMessage.held`). */
@@ -4704,6 +4715,7 @@ export const TASK_LIMITS = {
   cardNotesChars: 2000,
   /** The most cards a board holds. */
   cards: 200,
+  /** The longest a project message is (UTF-16 units): one an agent writes longer is not sent, never sent cut (`applyTaskOps()`). */
   messageChars: 4000,
   /** The most ordinary and handled messages kept. Pending messages for the user are retained separately. */
   messagesKept: 500,
@@ -4711,7 +4723,7 @@ export const TASK_LIMITS = {
   messagesShown: 100,
   /** The newest messages an agent is given in one turn (those waiting for its thread). */
   messagesPerTurn: 20,
-  /** The most task blocks taken from a reply: those past it are taken out of its text too, and dropped. */
+  /** The most task blocks applied from a reply: those past it are taken out of its text too, a message among them said not sent. */
   blocksPerReply: 10,
   /**
    * The most turns in a row a chat starts by itself for the project messages other chats sent it by name
