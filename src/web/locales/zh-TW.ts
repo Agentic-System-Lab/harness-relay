@@ -989,6 +989,8 @@ export const zhTW = {
     editPurpose: (title: string) => `編輯「${title}」負責什麼`,
     noPurpose: '還沒說明負責什麼',
     waiting: (n: number) => `${n} 則訊息等它讀`,
+    /** The same, once its cards are all done and it is idle: kept for its next turn, nothing it is behind on. */
+    waitingLater: (n: number) => `已完成 · ${n} 則新訊息留到它下一回合`,
     readNow: '立即處理待讀訊息',
     taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務', handback: '前往接手' },
     handBackReason: {

@@ -31,6 +31,7 @@ import {
   offersReadNow,
   taskAutomationState,
   taskDecision,
+  taskFinished,
   taskGroupName,
   taskMove,
   taskThreads,
@@ -151,6 +152,30 @@ describe('moves that warn', () => {
     expect(offersReadNow(idle, 0, undefined)).toBe(false);
     expect(offersReadNow({ running: true }, 2, undefined)).toBe(false);
     expect(offersReadNow({ running: false, hasQueuedMessages: true }, 2, 'handback')).toBe(false);
+  });
+
+  it('calls a task finished only when it has cards, all of them done, and nothing goes on or waits for the user', () => {
+    const idle = { running: false };
+    const done = [{ status: 'done' as const }, { status: 'done' as const }];
+    expect(taskFinished(idle, done, undefined)).toBe(true);
+    // No cards: nothing says its work is over.
+    expect(taskFinished(idle, [], undefined)).toBe(false);
+    for (const status of ['todo', 'doing', 'blocked'] as const) expect(taskFinished(idle, [...done, { status }], undefined)).toBe(false);
+    // At work, or with a message of the user's queued: the messages are taken at its next turn, which is coming.
+    expect(taskFinished({ running: true }, done, undefined)).toBe(false);
+    expect(taskFinished({ running: false, hasQueuedMessages: true }, done, undefined)).toBe(false);
+    // Waiting for the user (a hand-back included): For me to handle says what to do, not that it is done.
+    for (const decision of ['waiting', 'confirm', 'answer', 'blocked', 'handback'] as const)
+      expect(taskFinished(idle, done, decision)).toBe(false);
+  });
+
+  it('says the messages waiting for a finished task are kept for its next turn, quietly, in both languages', () => {
+    expect(en.taskGroup.waitingLater(1)).toBe('Done · 1 new message kept for its next turn');
+    expect(en.taskGroup.waitingLater(5)).toBe('Done · 5 new messages kept for its next turn');
+    expect(zhTW.taskGroup.waitingLater(5)).toBe('已完成 · 5 則新訊息留到它下一回合');
+    // Not the words of a task still behind on them.
+    expect(en.taskGroup.waitingLater(5)).not.toBe(en.taskGroup.waiting(5));
+    expect(zhTW.taskGroup.waitingLater(5)).not.toContain('等它讀');
   });
 
   it('offers to process pending project messages directly in a chat only on an idle, connected task-wakes hand-back', () => {

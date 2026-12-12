@@ -2085,6 +2085,52 @@ test.describe('projects', () => {
     await expect(docsRow.locator('.task-thread-cards')).toHaveCount(0);
   });
 
+  test('messages waiting for a task whose cards are all done are said quietly, as kept for its next turn, on its box and its row', async ({
+    page,
+    relay,
+  }) => {
+    const { id, chats } = await projectWithChats(relay, 'QuietWaiting', ['Research', 'Launch']);
+    const research = await relay.api<{ id: string }>(`/api/groups/${id}/task/cards`, {
+      body: { title: 'Positioning draft', status: 'done', threadId: chats.Research },
+    });
+    await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Final positioning', status: 'done', threadId: chats.Research } });
+    await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Launch post', status: 'doing', threadId: chats.Launch } });
+    // Sent to every task: it waits for each one's next turn, starting none.
+    await relay.api(`/api/groups/${id}/task/messages`, { body: { text: 'The launch moved to Friday' } });
+    await expect
+      .poll(async () => (await relay.api<TaskBoard>(`/api/groups/${id}/task`)).waiting)
+      .toEqual({ [chats.Research!]: 1, [chats.Launch!]: 1 });
+
+    await page.goto(`${relay.base}/#/task/${id}`);
+    // Its cards all done: the envelope muted, saying the message is kept for its next turn.
+    const done = mapNode(page, 'Research').locator('.task-map-waiting');
+    await expect(done).toHaveClass(/\blater\b/);
+    await expect(done).toHaveAttribute('title', 'Done · 1 new message kept for its next turn');
+    await expect(done.locator('.visually-hidden')).toHaveText('Done · 1 new message kept for its next turn');
+    const doneColour = await done.evaluate((el) => getComputedStyle(el).color);
+    // Still at work on a card: the envelope as before, in the info colour, something it has yet to read.
+    const going = mapNode(page, 'Launch').locator('.task-map-waiting');
+    await expect(going).not.toHaveClass(/\blater\b/);
+    await expect(going).toHaveAttribute('title', '1 message waits for it');
+    expect(await going.evaluate((el) => getComputedStyle(el).color)).not.toBe(doneColour);
+
+    // The row in the map's details, and in the list, says the same.
+    await mapNode(page, 'Research').click();
+    const details = page.getByRole('region', { name: 'Research', exact: true });
+    await expect(details.locator('.task-waiting-later')).toHaveText('Done · 1 new message kept for its next turn');
+    await expect(details.locator('.task-waiting-count')).toHaveCount(0);
+    await showTaskList(page);
+    const taskRow = (title: string) => page.locator('.task-thread').filter({ has: page.getByRole('link', { name: title, exact: true }) });
+    await expect(taskRow('Research').locator('.task-waiting-later')).toHaveText('Done · 1 new message kept for its next turn');
+    await expect(taskRow('Launch').locator('.task-waiting-count')).toHaveText('1 message waits for it');
+    await expect(taskRow('Launch').locator('.task-waiting-later')).toHaveCount(0);
+
+    // A card of it open again: its work is not over, and the message waits for it as before (the board looks again).
+    await relay.api(`/api/groups/${id}/task/cards/${research.id}`, { method: 'PATCH', body: { status: 'doing' } });
+    await expect(taskRow('Research').locator('.task-waiting-count')).toHaveText('1 message waits for it', { timeout: 15_000 });
+    await expect(taskRow('Research').locator('.task-waiting-later')).toHaveCount(0);
+  });
+
   test('shows proposed automations in For me to handle and saved automations on the project overview, jumping directly to the task', async ({
     page,
     relay,
