@@ -94,6 +94,21 @@ describe("the lead member's own agent config", () => {
     const recorded = [...store.get(auto.id)!.messages, ...store.get(reviewed.id)!.messages].flatMap((m) => [m.plan?.lead, m.review?.lead]);
     expect(recorded.filter(Boolean)).toHaveLength(2);
     for (const lead of recorded.filter(Boolean)) expect(lead).toEqual({ provider: 'claude' });
+    // While it reviews, and once it failed, too.
+    let open!: () => void;
+    fake.reviewGate = new Promise((r) => (open = r));
+    fake.reviewFail = 'The review crashed';
+    const failing = conversation({ mode: 'roundtable', permission: 'read-only', leadReview: true, rounds: 1 });
+    await orchestrator.send(failing.id, 'hello again');
+    const reviewOf = () => store.get(failing.id)!.messages.find((m) => m.review)?.review;
+    await vi.waitFor(() => expect(reviewOf()?.status).toBe('reviewing'));
+    expect(reviewOf()!.lead).toEqual({ provider: 'claude' });
+    open();
+    await finish(failing.id);
+    await vi.waitFor(() => expect(reviewOf()?.status).toBe('failed'));
+    expect(reviewOf()!.lead).toEqual({ provider: 'claude' });
+    fake.reviewGate = undefined;
+    fake.reviewFail = undefined;
 
     // Changing the team from its drawer.
     calls.length = 0;
@@ -230,10 +245,11 @@ describe("the lead member's own agent config", () => {
     await orchestrator.send(conv.id, 'hello team');
     await finish(conv.id);
     const asAccount = { nativeOff: ['hooks'], nativeItems: { skills: ['acct-only-off'] }, nativeOn: ['workflows'] };
-    expect(native(calls.find((c) => c.name === 'reviewer'))).toEqual(asAccount);
+    // Leaving out what the account does; a background run turns nothing on, which only the doctor's turn in a chat may.
+    expect(native(calls.find((c) => c.name === 'reviewer'))).toEqual({ ...asAccount, nativeOn: [] });
     expect(native(calls.find((c) => c.name === 'Alice'))).toEqual(asAccount);
 
-    // Tidying long-term memory leaves out what the account does, and turns nothing on: it reads what agents wrote.
+    // Tidying long-term memory too.
     calls.length = 0;
     orchestrator.memory.updateSettings({ enabled: true });
     store.saveMemoryNote(note('m_1', 'one'));

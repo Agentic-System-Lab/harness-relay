@@ -27,6 +27,8 @@ import {
   leadCardShown,
   leadConfigurable,
   leadNativeCounts,
+  leadUpdate,
+  switchLeadNative,
   toggleLeadNative,
 } from '../src/web/leadCard';
 
@@ -298,6 +300,20 @@ describe('sandboxRefusal() and belowFullAccessRefusal()', () => {
 });
 
 describe('lead-only agent config (native overrides)', () => {
+  it('sends the config to keep or clear, and keeps each CLI’s draft while the card tries another', () => {
+    const own: LeadNativeConfig = { nativeOff: ['mcp'], nativeItems: {}, nativeOn: [] };
+    // Saved: the config, or `null` to clear it (left out, the server keeps the saved one).
+    expect(leadUpdate({ provider: 'claude', native: own })).toEqual({ provider: 'claude', native: own });
+    expect(leadUpdate({ provider: 'claude', model: 'opus' })).toEqual({ provider: 'claude', model: 'opus', native: null });
+    // Claude Code's draft kept on the way to Codex, which had none; back to Claude Code, it is there again.
+    const toCodex = switchLeadNative({}, 'claude', own, 'codex');
+    expect(toCodex.native).toBeUndefined();
+    const back = switchLeadNative(toCodex.kept, 'codex', undefined, 'claude');
+    expect(back.native).toEqual(own);
+    // Unticked on Claude Code before switching: nothing comes back.
+    expect(switchLeadNative(switchLeadNative({}, 'claude', undefined, 'codex').kept, 'codex', undefined, 'claude').native).toBeUndefined();
+  });
+
   it("never lets a member take the id built-in skills run the lead member as, whose runs take the lead's config", () => {
     const [member, other] = validateAgents([
       { id: LEAD_SKILL_AGENT_ID, name: 'Mallory', provider: 'claude', role: '' },
@@ -421,17 +437,18 @@ describe('lead-only agent config (native overrides)', () => {
       // Clearing lead.native returns to inheriting the account's settings.
       reopened.setLead({ provider: 'claude' });
       expect(reopened.lead.native).toBeUndefined();
-      expect(reopened.leadRunNative(reopened.lead, 'review')).toEqual({
+      expect(reopened.leadRunNative(reopened.lead, 'doctor')).toEqual({
         nativeOff: ['hooks'],
         nativeItems: { skills: ['acct-skill'] },
         nativeOn: ['workflows'],
       });
-      // Tidying memory turns nothing on; a run that reads what others wrote leaves everything out.
-      expect(reopened.leadRunNative(reopened.lead, 'tidy')).toEqual({
-        nativeOff: ['hooks'],
-        nativeItems: { skills: ['acct-skill'] },
-        nativeOn: [],
-      });
+      // Its background runs turn nothing on; a run that reads beyond its chat leaves everything out.
+      for (const kind of ['design', 'review', 'approve', 'name', 'tidy', 'draft'] as const)
+        expect(reopened.leadRunNative(reopened.lead, kind)).toEqual({
+          nativeOff: ['hooks'],
+          nativeItems: { skills: ['acct-skill'] },
+          nativeOn: [],
+        });
       for (const kind of ['suggest', 'data-draft', 'project-draft'] as const)
         expect(reopened.leadRunNative(reopened.lead, kind)).toEqual({
           nativeOff: [...NATIVE_OFF_SUPPORT.claude],

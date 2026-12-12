@@ -4292,7 +4292,7 @@ export const zhTW = {
     leadConfig: {
       title: '自訂代理設定',
       summary: '只套用在首席成員的 MCP、skill、hook、工具、指示與記憶',
-      hint: '首席成員自己的執行（組隊與審閱、替我核准、替對話命名、整理記憶、撰寫草稿與內建技能）時，它的 CLI 自己載入哪些項目。團隊成員仍照各自帳號的設定；主動提議探索與讀取專案資料夾時，一律全部不載入。',
+      hint: '首席成員自己的執行（組隊與審閱、替我核准、替對話命名、整理記憶、撰寫草稿與內建技能）時，它的 CLI 自己載入哪些項目。團隊成員仍照各自帳號的設定。主動提議探索、專案看板的建議調整與專案資料夾的規劃，一律全部不載入。',
       enable: '只針對首席成員自訂代理設定（不影響團隊成員）',
       noSwitches: (cli: string) => `Harness Relay 無法替 ${cli} 不載入或開啟它自己的項目：首席成員照這個 CLI 自己的設定執行。`,
       inheritDefault: (cli: string) => `目前沿用 ${cli} 帳號的設定（沒有排除任何項目）。`,
@@ -4303,7 +4303,7 @@ export const zhTW = {
       readOnlySubagents: '首席成員的背景執行都是唯讀的，所以這個 CLI 的 subagent 與 workflow 在背景執行中一律維持關閉。',
       workflowsNote: {
         claude:
-          '預設關閉。首席成員的背景執行是唯讀的，也沒有核准卡可以問你，所以不會在那裡執行 workflow；只有在對話裡執行的內建 doctor 會先以核准卡詢問你（完全存取時直接執行）。一個 workflow 可能同時跑十幾個 subagent，用掉很多 token。',
+          '預設關閉。只有內建 doctor 在對話裡的回合能執行 workflow：它會先以核准卡詢問你（完全存取時直接執行）。首席成員的背景執行一律不開啟 workflow。一個 workflow 可能同時跑十幾個 subagent，用掉很多 token。',
         grok: '預設關閉，在首席成員唯讀的背景執行中一律關閉。開啟後，只有在完全存取的對話裡執行的內建 doctor 能執行背景 workflow 與 deep research，可能用掉很多 token。',
       } as Partial<Record<Provider, string>>,
     },

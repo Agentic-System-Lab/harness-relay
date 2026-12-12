@@ -36,7 +36,16 @@ import {
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
 import { LANG_NAMES, useI18n, useT, type Messages } from '../i18n';
-import { changes, leadCardShown, leadConfigurable, leadNativeCounts, toggleLeadNative } from '../leadCard';
+import {
+  changes,
+  leadCardShown,
+  leadConfigurable,
+  leadNativeCounts,
+  leadUpdate,
+  switchLeadNative,
+  toggleLeadNative,
+  type KeptLeadNative,
+} from '../leadCard';
 import { useLimits } from '../limits';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
@@ -863,7 +872,7 @@ function LeadCard({
   /** The model and effort picked for each CLI while switching between them, so switching back restores them. */
   const kept = useRef<Partial<Record<Provider, ModelChoice>>>({});
   /** The lead-only native config draft picked for each CLI while switching between them. */
-  const keptNative = useRef<Partial<Record<Provider, LeadNativeConfig | undefined>>>({});
+  const keptNative = useRef<KeptLeadNative>({});
   // Saving any other setting returns a new (equal) lead object: keep the user's unsaved edits then.
   const savedNativeKey = JSON.stringify(saved.native ?? null);
   useEffect(() => setLead(saved), [saved.provider, saved.model, saved.effort, saved.account, savedNativeKey]);
@@ -891,8 +900,7 @@ function LeadCard({
     try {
       if (!leadUnchanged || titles !== chatTitles || focus !== focusReading) {
         const view = await api.updateSettings({
-          // Unticked, its own agent config is cleared (`null`): left out, the saved one would stay.
-          ...(leadUnchanged ? {} : { lead: { ...lead, native: lead.native ?? null } }),
+          ...(leadUnchanged ? {} : { lead: leadUpdate(lead) }),
           ...(titles !== chatTitles ? { chatTitles: titles } : {}),
           ...(focus !== focusReading ? { focusReading: focus } : {}),
         });
@@ -927,11 +935,11 @@ function LeadCard({
         value={lead.provider}
         label={t.settings.lead}
         onPick={(p) => {
-          keptNative.current[lead.provider] = lead.native;
+          const own = switchLeadNative(keptNative.current, lead.provider, lead.native, p);
+          keptNative.current = own.kept;
           const next = switchProvider(lead, p, kept.current);
           kept.current = next.kept;
-          const native = keptNative.current[p];
-          setLead(native ? { ...next.value, native } : { ...next.value, native: undefined });
+          setLead({ ...next.value, native: own.native });
         }}
       />
       <AccountPicker status={status} value={lead.account} onChange={(a) => setLead({ ...lead, account: a })} />

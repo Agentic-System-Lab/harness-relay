@@ -5,9 +5,11 @@ import {
   nativeItemsFor,
   nativeOffFor,
   nativeOnFor,
+  type LeadAgentSettings,
   type LeadNativeConfig,
   type Provider,
   type ProviderAccountView,
+  type SettingsUpdate,
 } from '../shared/types';
 import { nativeOffTotal } from './native';
 
@@ -89,4 +91,29 @@ export function leadNativeCounts(cfg: Pick<LeadNativeConfig, 'nativeOff' | 'nati
  */
 export function leadConfigurable(provider: Provider): boolean {
   return NATIVE_OFF_SUPPORT[provider].length > 0 || NATIVE_ON_SUPPORT[provider].length > 0;
+}
+
+/**
+ * What the card's Save sends for the lead member: its own agent config, or `null` when it has none (unticked),
+ * which clears the saved one; left out, the server would keep it (`PUT /api/settings`).
+ */
+export function leadUpdate(lead: LeadAgentSettings): NonNullable<SettingsUpdate['lead']> {
+  return { ...lead, native: lead.native ?? null };
+}
+
+/** Each CLI's own agent config draft in the card, kept while the user tries another CLI. */
+export type KeptLeadNative = Partial<Record<Provider, LeadNativeConfig | undefined>>;
+
+/**
+ * The lead member's own agent config once the card switches from one CLI to another: the draft it had for `to`
+ * earlier in this card, else none (a config is one CLI's); `current`, the draft for `from`, kept for coming back.
+ */
+export function switchLeadNative(
+  kept: KeptLeadNative,
+  from: Provider,
+  current: LeadNativeConfig | undefined,
+  to: Provider,
+): { kept: KeptLeadNative; native: LeadNativeConfig | undefined } {
+  const next = { ...kept, [from]: current };
+  return { kept: next, native: next[to] };
 }

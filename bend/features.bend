@@ -402,8 +402,9 @@ def run_allows_native_subagents(
           requested_on
 
 # Which config a lead run uses also depends on what the run does (`LeadRunKind` in src/shared/types.ts,
-# `SettingsStore.leadRunNative()`): the runs that read what an agent, a chat or a folder wrote leave everything
-# out (`leadRunForcedAllOff()`), and tidying memory turns nothing on (`leadRunMayTurnOn()`).
+# `SettingsStore.leadRunNative()`): the runs that read beyond the chat they answer in (the user's other sessions and
+# chats, a project board's chats, a project folder's files) leave everything out (`leadRunForcedAllOff()`), and only
+# a built-in skill's turn in a chat may turn anything on (`leadRunMayTurnOn()`); background runs never do.
 type LeadRun is Data:
   LeadDesign{}
   LeadReview{}
@@ -429,16 +430,10 @@ def lead_run_forced_all_off(run: LeadRun) -> Bool:
 
 def lead_run_may_turn_on(run: LeadRun) -> Bool:
   match run:
-    case LeadTidy{}:
-      False{}
-    case LeadDataDraft{}:
-      False{}
-    case LeadProjectDraft{}:
-      False{}
-    case LeadSuggest{}:
-      False{}
-    case _:
+    case LeadDoctor{}:
       True{}
+    case _:
+      False{}
 
 # Workflows (`nativeOn`, `runNativeOn()`): never in a forced-off run nor one that may turn nothing on, never below
 # full access for a CLI whose subagents are full access only (`SUBAGENTS_FULL_ACCESS_ONLY`), else as asked.

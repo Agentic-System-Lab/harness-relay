@@ -2376,14 +2376,20 @@ export const LEAD_RUN_KINDS = [
 export type LeadRunKind = (typeof LEAD_RUN_KINDS)[number];
 
 /**
- * The lead runs that read what an agent, a chat or a folder wrote (`data-draft`, `project-draft`, `suggest`): they
- * leave out everything the CLI loads by itself and turn nothing on, whatever the config says (Bend:
- * `lead_run_forced_all_off`).
+ * The lead runs that read what lies beyond the chat it answers in: the user's own sessions with the CLIs and their
+ * chats (`suggest`), a project board's chats (`data-draft`) and a project folder's files (`project-draft`). They leave
+ * out everything the CLI loads by itself and turn nothing on, whatever the config says (Bend:
+ * `lead_run_forced_all_off`). The other lead runs read agents' replies, requests and notes too (review, Approve for me,
+ * tidying memory) with the config loaded, as before it existed.
  */
 export const leadRunForcedAllOff = (kind: LeadRunKind): boolean => kind === 'data-draft' || kind === 'project-draft' || kind === 'suggest';
 
-/** The lead runs that may turn on what the config turns on (workflows, ultracode): not tidying memory, nor a forced run. */
-export const leadRunMayTurnOn = (kind: LeadRunKind): boolean => kind !== 'tidy' && !leadRunForcedAllOff(kind);
+/**
+ * The lead runs that may turn on what the config turns on (workflows, ultracode): only a built-in skill's turn (the
+ * doctor), in a chat, which can ask the user first. Its background runs, read-only and with no approval card to ask
+ * with, never do (Bend: `lead_run_may_turn_on`).
+ */
+export const leadRunMayTurnOn = (kind: LeadRunKind): boolean => kind === 'doctor';
 
 /**
  * Resolves the effective native config for one lead member run:

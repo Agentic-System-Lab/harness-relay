@@ -4299,7 +4299,7 @@ export const en: Messages = {
     leadConfig: {
       title: 'Agent config',
       summary: 'MCP servers, skills, hooks, tools, instructions and memory for the lead member alone',
-      hint: "What the lead member's CLI loads by itself in its own runs: designing and reviewing teams, Approve for me, naming chats, tidying memory, drafts and built-in skills. Team members keep their account's choices, and suggestions to explore and a project folder's files are always read with all of it left out.",
+      hint: "What the lead member's CLI loads by itself in its own runs: designing and reviewing teams, Approve for me, naming chats, tidying memory, drafts and built-in skills. Team members keep their account's choices. Suggestions to explore, a project board's proposed changes and a project folder's plan always leave all of it out.",
       enable: 'Customize agent config for the lead member only',
       noSwitches: (cli: string) =>
         `Harness Relay cannot leave out or turn on what ${cli} loads by itself: the lead member runs with the CLI's own setup.`,
@@ -4314,7 +4314,7 @@ export const en: Messages = {
         'Background lead member runs are read-only, so Harness Relay always keeps subagents and workflows off for this CLI on them.',
       workflowsNote: {
         claude:
-          "Off by default. The lead member's background runs are read-only and have no approval card to ask you with, so it runs no workflow there; only the built-in doctor, in a chat, asks you with an approval card first (with full access it runs one unasked). One workflow can run a dozen subagents at once and use many tokens.",
+          "Off by default. Only the built-in doctor's turn in a chat can run one: it asks you with an approval card first (with full access it runs one unasked). The lead member's background runs never turn workflows on. One workflow can run a dozen subagents at once and use many tokens.",
         grok: "Off by default, and always off in the lead member's background runs, which are read-only. Once on, only the built-in doctor in a chat with full access can run background workflows and deep research, which can use many tokens.",
       },
     },

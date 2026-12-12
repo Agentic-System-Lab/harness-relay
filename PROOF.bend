@@ -2373,13 +2373,69 @@ def Laws.project_folder_drafts_leave_out_all_whatever_the_lead_config(has_lead_c
 def Laws.forced_all_off_forbids_workflows(may_turn_on, perm, full_access_only, requested_on):
   {==}
 
-def Laws.memory_tidy_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+def Laws.background_design_never_turns_workflows_on(source, perm, full_access_only, requested_on):
   match source:
     case Feat.SourceAccount{}:
       {==}
     case Feat.SourceLeadCustom{}:
       {==}
     case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_review_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_approve_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_name_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_tidy_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_draft_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.the_doctor_turns_workflows_on_as_asked_with_full_access(source_custom, full_access_only, requested_on):
+  match source_custom full_access_only:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
       {==}
 
 def Laws.readonly_forbids_full_access_only_workflows(source, may_turn_on, requested_on):
