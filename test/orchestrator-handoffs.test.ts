@@ -23,6 +23,8 @@ import { Scheduler } from '../src/server/scheduler';
 import { Outbox } from '../src/server/outbox';
 import { defaultInteractiveDeps } from '../src/server/interactive';
 import {
+  Hub,
+  Orchestrator,
   agentMessages,
   calls,
   conversation,
@@ -32,6 +34,7 @@ import {
   orchestrator,
   project,
   root,
+  setOrchestrator,
   settings,
   store,
   textOf,
@@ -1754,6 +1757,58 @@ describe('a schedule that runs a fixed command first', () => {
     await finish(conv.id);
     expect(ran).toHaveLength(1);
     expect(store.get(conv.id)!.messages.find((m) => m.author.kind === 'user')!.event).toContain('1 new item');
+  });
+
+  it('keeps what it found for the retry across a restart, and forgets it once sent, or once its command is removed', async () => {
+    const { conv, id } = await scheduled();
+    const reserved = (orchestrator as unknown as { reserved: Map<string, Promise<void>> }).reserved;
+    play = () => {
+      reserved.set(conv.id, Promise.resolve());
+      return { code: 10, stdout: '1 new item' };
+    };
+    expect((await orchestrator.sendScheduled(conv.id)).result).toBe('busy');
+    reserved.delete(conv.id);
+    expect(ran).toHaveLength(1);
+    // Kept as a durable signal of the chat, for this command alone: a restart finds it and does not run the command
+    // again, which may have recorded the item as seen.
+    expect(store.durable.heldCommandEvent(conv.id, id)).toMatchObject({
+      event: expect.stringContaining('1 new item'),
+      eventSource: 'command',
+    });
+    expect(store.durable.heldCommandEvent(conv.id, 'another')).toBeUndefined();
+    const s2 = new Store(db);
+    const after = new Orchestrator(s2, new Hub(), settings, {
+      context: async () => ({ available: ['claude'], catalog: [], presets: s2.listPresets() }),
+    });
+    after.fixedCommandDeps = orchestrator.fixedCommandDeps;
+    setOrchestrator(after);
+    play = () => ({ code: 10, stdout: 'not run' });
+    expect((await after.sendScheduled(conv.id)).result).toBe('sent');
+    await finish(conv.id);
+    expect(ran).toHaveLength(1);
+    expect(s2.get(conv.id)!.messages.find((m) => m.author.kind === 'user')!.event).toContain('1 new item');
+    // Sent: nothing held any more.
+    expect(s2.durable.heldCommandEvent(conv.id, id)).toBeUndefined();
+    // Held again, then its command removed: forgotten (its id may come back with its name).
+    const busy = after as unknown as { reserved: Map<string, Promise<void>> };
+    play = () => {
+      busy.reserved.set(conv.id, Promise.resolve());
+      return { code: 10, stdout: '2 new items' };
+    };
+    expect((await after.sendScheduled(conv.id)).result).toBe('busy');
+    busy.reserved.delete(conv.id);
+    expect(s2.durable.heldCommandEvent(conv.id, id)).toBeDefined();
+    after.forgetCommand(id);
+    expect(s2.durable.heldCommandEvent(conv.id, id)).toBeUndefined();
+    // Held again, then the automation set to run its command alone: that run is the team's no more, and drops it.
+    expect((await after.sendScheduled(conv.id)).result).toBe('busy');
+    busy.reserved.delete(conv.id);
+    const c = s2.get(conv.id)!;
+    c.schedule = { ...c.schedule!, commandOnly: true };
+    s2.saveSchedule(c);
+    play = () => ({ code: 0, stdout: 'nothing new' });
+    expect((await after.sendScheduled(conv.id)).result).toBe('ran');
+    expect(s2.durable.heldCommandEvent(conv.id, id)).toBeUndefined();
   });
 
   it('waits, as busy, while a run writes in its folder, and never runs a held finding for another command', async () => {

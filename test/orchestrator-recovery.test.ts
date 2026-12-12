@@ -614,7 +614,7 @@ describe('a run Harness Relay stopping cut off', () => {
     let after = new Store(db).get(conv.id)!;
     expect(record(conv.id)).toBeUndefined();
     expect(textOf(after.messages.at(-1)!)).toBe(
-      'Harness Relay stopped while the team was replying. It already carried on by itself 2 times in a row, so this time it waits: press Continue to go on.',
+      'Harness Relay stopped while the team was replying. It already carried on by itself 2 times in a row, so this time it waits: press Let the team continue to go on.',
     );
 
     settings.setLimits({ restartResumes: 0 });

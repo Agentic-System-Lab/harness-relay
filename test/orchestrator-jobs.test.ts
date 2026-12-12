@@ -385,21 +385,21 @@ describe('background jobs in a conversation', () => {
       runs[0]!.end({ code: 0 });
       const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
       await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
-      expect(store.durable.pendingTimers(conv.id)).toEqual([
+      expect(store.durable.liveTimers(conv.id)).toEqual([
         expect.objectContaining({ kind: 'queue_retry', payload: { tries: 0, lang: 'en' } }),
       ]);
       // Recorded once for the job, settled as the queue keeps it.
       expect(store.durable.listSignals(conv.id)).toEqual([
         expect.objectContaining({ kind: 'job_ended', idempotencyKey: `job:${started[0]!.id}`, status: 'completed' }),
       ]);
-      const [timer] = store.durable.pendingTimers(conv.id);
+      const [timer] = store.durable.liveTimers(conv.id);
       expect(timer!.wakeAt).toBeGreaterThanOrEqual(t0 + DURABLE_LIMITS.queueRetryMs);
 
       // Still held at its time: looked at again later.
       const tick = (o: InstanceType<typeof Orchestrator>, at: number) => new Scheduler(store, o, () => at).durableTimersTick(at);
       await tick(orchestrator, timer!.wakeAt);
       expect(calls).toHaveLength(1);
-      const [again] = store.durable.pendingTimers(conv.id);
+      const [again] = store.durable.liveTimers(conv.id);
       expect(again).toMatchObject({ kind: 'queue_retry', payload: { tries: 1 } });
 
       // Harness Relay restarts meanwhile, and the hold ends (the design declined): the timer still sends the wake.
@@ -411,7 +411,7 @@ describe('background jobs in a conversation', () => {
       await vi.waitFor(() => expect(calls).toHaveLength(2));
       await finish(conv.id);
       expect(calls[1]!.prompt).toContain('<event source="job">');
-      expect(store.durable.pendingTimers(conv.id)).toEqual([]);
+      expect(store.durable.liveTimers(conv.id)).toEqual([]);
     }));
 
   it("holds a job's end in the queue while Relay has handed the chat back to the user, until the user goes on", () =>

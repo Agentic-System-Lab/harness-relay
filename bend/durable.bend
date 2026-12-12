@@ -127,11 +127,20 @@ def resume_by_limit(under: Bool, clean: Bool) -> RecoveryStep:
         case False{}:
           StepResumeFresh{}
 
-# No turns left: the step the run's end was about to take, below the limit; else nothing.
+# No turns left: the step the run's end was about to take, below the limit; past it, that step handed back with a note
+# (never settled unseen); with no step, nothing.
 def next_by_limit(under: Bool, next: PendingNext) -> RecoveryStep:
   match under:
     case False{}:
-      StepSettle{}
+      match next:
+        case NextNone{}:
+          StepSettle{}
+        case NextAnswer{}:
+          StepHandBack{}
+        case NextAutoFix{}:
+          StepHandBack{}
+        case NextDrainQueue{}:
+          StepHandBack{}
     case True{}:
       match next:
         case NextNone{}:
@@ -175,6 +184,15 @@ def recovery_step(
               StepRetryTracked{}
             case False{}:
               recovery_after(turns_left, next, clean, Nat.is_lt(resumes, limit))
+
+# What a restart that ends a run does with the signal still delivered to it (`signalAtRestart()`): tried again when no
+# turn of the run began and it handed nothing over (nothing acted on it yet); else settled with the run, which did.
+def signal_retried_at_restart(began: Bool, handed_over: Bool) -> Bool:
+  match began:
+    case True{}:
+      False{}
+    case False{}:
+      Bool.not(handed_over)
 
 # --- Durable timers and a usage limit's sleep ---------------------------------
 
@@ -346,6 +364,38 @@ def signal_disposition(status: SignalStatus, attempts: Nat, max_attempts: Nat, f
       signal_by_attempts(Nat.is_lt(attempts, max_attempts), failed)
     case SigDelivered{}:
       signal_by_attempts(Nat.is_lt(attempts, max_attempts), failed)
+
+# The tries an automation's event or webhook call gets (`eventSignalAttempts()`): the first, and `retries` more.
+def event_signal_attempts(retries: Nat) -> Nat:
+  1n+retries
+
+# A wait of at least one (minute): the user's first wait as `signalRetryDelayMs()` takes it.
+def at_least_one(n: Nat) -> Nat:
+  match n:
+    case 0n:
+      1n
+    case 1n+p:
+      1n+p
+
+def times_five(n: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+p:
+      5n+times_five(p)
+
+# The wait, in minutes, before a signal's next try after its `attempt`th failed (`signalRetryDelayMs()`): the first
+# wait (at least a minute) after the first, five times as long after each later one.
+def signal_retry_wait(attempt: Nat, first: Nat) -> Nat:
+  match attempt:
+    case 0n:
+      at_least_one(first)
+    case 1n+a:
+      match a:
+        case 0n:
+          at_least_one(first)
+        case 1n+_:
+          times_five(at_least_one(first))
 
 # The signal that started a run, as the run ends (`signalFailsWithRun()`): failed with it only when the run failed by
 # itself and nothing else carries its work on (the user's answer, a turn put off until a usage limit resets).

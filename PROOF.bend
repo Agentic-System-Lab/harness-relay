@@ -2604,12 +2604,26 @@ def Laws.durable_turns_hand_back_when_off(n, c, r):
     case 1n+_:
       {==}
 
-def Laws.durable_next_step_never_past_limit(n, c, l):
+def Laws.durable_answer_past_limit_handed_back(c, l):
   match l:
     case 0n:
       {==}
     case 1n+p:
-      Laws.durable_next_step_never_past_limit(n, c, p)
+      Laws.durable_answer_past_limit_handed_back(c, p)
+
+def Laws.durable_auto_fix_past_limit_handed_back(c, l):
+  match l:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_auto_fix_past_limit_handed_back(c, p)
+
+def Laws.durable_drain_queue_past_limit_handed_back(c, l):
+  match l:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_drain_queue_past_limit_handed_back(c, p)
 
 def Laws.durable_nothing_left_settles(c, r, l):
   match r l:
@@ -2842,6 +2856,46 @@ def Laws.durable_signal_settled_with_a_run_that_did_not_fail(s, w, p):
   {==}
 
 def Laws.durable_signal_fails_with_a_run_that_failed_alone():
+  {==}
+
+def Laws.durable_signal_of_a_begun_run_settled_at_restart(h):
+  {==}
+
+def Laws.durable_signal_handed_over_settled_at_restart(b):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_signal_never_acted_on_retried_at_restart():
+  {==}
+
+def Laws.durable_event_tried_at_least_once(r):
+  {==}
+
+def Laws.durable_event_without_retries_given_up_at_first_failure():
+  {==}
+
+def Laws.durable_event_with_retries_tried_again_at_first_failure(r):
+  {==}
+
+def Laws.durable_signal_retry_waits_at_least_a_minute(a, f):
+  match a f:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+0n 0n:
+      {==}
+    case 1n+0n 1n+_:
+      {==}
+    case 1n+1n+_ 0n:
+      {==}
+    case 1n+1n+_ 1n+_:
+      {==}
+
+def Laws.durable_first_signal_retry_waits_the_set_time(f):
   {==}
 
 def Laws.durable_stopped_hold_starts_nothing(r, c, d):

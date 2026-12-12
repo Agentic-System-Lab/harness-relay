@@ -535,7 +535,7 @@
                   done. After two times in a row, or once you changed the team's mode, it waits for you: press
                   <b>Let the team continue</b>. Until it carries on, <b>Stop</b> stops it as it starts. A team design, the
                   team checks or the lead member's review that was under way does not carry on by itself: a note says what
-                  to press.
+                  to press. An automation's run cut off before any member began sends its event again a few minutes later.
                 </td>
               </tr>
               <tr>
@@ -544,7 +544,9 @@
                   When its program says when the limit resets, the rest of the team goes on, and a minute after it resets the member
                   answers again by itself, answering the message it missed, also if Harness Relay restarted meanwhile. Its
                   reply says when, and <b>Cancel</b> calls it off. If the team is replying then, it goes as soon as the team
-                  is done; if a question or approval waits for you, it waits up to half an hour, then says it gave up.
+                  is done; if something waits for you (a question, an approval, a design, team checks that did not pass, or
+                  messages left after a Stop), it waits up to half an hour, then says it gave up. That turn answers its own
+                  message only: what you send meanwhile goes to the whole team after it.
                 </td>
               </tr>
               <tr>

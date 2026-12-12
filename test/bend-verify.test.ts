@@ -100,6 +100,7 @@ import {
 import {
   canAdvancePhase,
   canTransitionRunStatus,
+  eventSignalAttempts,
   heartbeatExpired,
   isTerminalRunStatus,
   makeUpStep,
@@ -109,7 +110,9 @@ import {
   signalDisposition,
   holdReleaseStarts,
   attemptSession,
+  signalAtRestart,
   signalFailsWithRun,
+  signalRetryDelayMs,
   releasedTimerStatus,
   replacedRunStatus,
   timerIsDue,
@@ -2568,6 +2571,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(signalFailsWithRun({ failed, stopped, waitingUser, turnPutOff })).toBe(
               dur.signal_fails_with_run!(failed, stopped, waitingUser, turnPutOff),
             );
+
+    // The signal still delivered to a run a restart ends: every input.
+    for (const began of [false, true])
+      for (const handedOver of [false, true])
+        expect(signalAtRestart({ began, handedOver }) === 'retry').toBe(dur.signal_retried_at_restart!(began, handedOver));
+
+    // The tries an automation's event gets, and the waits between them, in minutes on the model's side: every setting the
+    // limits allow at their ends and around the default, every try.
+    for (const retries of [0, 1, 2, 3, 5]) expect(eventSignalAttempts(retries)).toBe(Number(dur.event_signal_attempts!(retries)));
+    for (const firstMin of [0, 1, 2, 7, 1440])
+      for (const attempt of [0, 1, 2, 3, 4, 6])
+        expect(signalRetryDelayMs(attempt, firstMin * 60_000)).toBe(Number(dur.signal_retry_wait!(attempt, firstMin)) * 60_000);
 
     // The claims on a chat while a run is set up there (`StartClaims`), on every timeline of two claims (made at a step,
     // held some steps more) and a Stop at any step: each claim is marked exactly when the model says the Stop marks it,

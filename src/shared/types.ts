@@ -4195,9 +4195,23 @@ export interface DurableCheckpoint {
    * nothing starts after all; Harness Relay stopping in between leaves the step for the next start.
    */
   outcome?: 'completed' | 'failed' | 'aborted';
+  /**
+   * A turn of it began (written with its first `resume`): a run a restart ends before any did leaves the signal that
+   * started it to be tried again, never settled (`signalAtRestart()`).
+   */
+  began?: true;
+  /**
+   * What a run that designs (phase `planning`) designs: the team for a message, an automation's team, the team for an
+   * automation's several skills, or the check of a team the user confirmed. A restart that cuts it off says what to
+   * press for each (`cutOffAtRestart()`).
+   */
+  design?: DurableDesign;
   lang?: Lang;
   at: number;
 }
+
+/** What a run in phase `planning` designs (`DurableCheckpoint.design`). */
+export type DurableDesign = 'message' | 'automation' | 'skills' | 'team_check';
 
 /** One run (`durable_runs`). */
 export interface DurableRunRecord {
@@ -4251,7 +4265,12 @@ export interface DurableTimerRecord {
  * Something from outside a run that starts one, recorded before it is acted on (`durable_signals`): what an event
  * trigger found, a webhook's call, a background job's end.
  */
-export type DurableSignalKind = 'event_trigger' | 'webhook' | 'job_ended';
+/**
+ * `command_event`: what an automation's fixed command found while its chat could not take it (busy, or skipped), held
+ * for the automation's next try (`DurableRunStore.holdCommandEvent()`): never delivered to a run nor tried again by
+ * itself, settled once its message goes.
+ */
+export type DurableSignalKind = 'event_trigger' | 'webhook' | 'job_ended' | 'command_event';
 
 /** `pending`: not acted on yet, or waiting for its retry; `delivered`: its run is under way; then `completed` or `dead_letter`. */
 export type DurableSignalStatus = 'pending' | 'delivered' | 'completed' | 'dead_letter';

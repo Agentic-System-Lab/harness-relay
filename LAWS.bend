@@ -2148,11 +2148,22 @@ law durable_turns_hand_back_when_off:
   for r: Nat
   {Dur.recovery_step(False{}, False{}, False{}, True{}, n, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
 
-law durable_next_step_never_past_limit:
-  for n: Dur.PendingNext
+# A step the run's end was about to take, past the restart limit: handed back with a note, never settled unseen (and so
+# a start that never gets past it, counted each time, ends there).
+law durable_answer_past_limit_handed_back:
   for c: Bool
   for l: Nat
-  {Dur.recovery_step(False{}, False{}, False{}, False{}, n, c, l, l) == Dur.StepSettle{} : Dur.RecoveryStep}
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.NextAnswer{}, c, l, l) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_auto_fix_past_limit_handed_back:
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.NextAutoFix{}, c, l, l) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_drain_queue_past_limit_handed_back:
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.NextDrainQueue{}, c, l, l) == Dur.StepHandBack{} : Dur.RecoveryStep}
 
 law durable_nothing_left_settles:
   for c: Bool
@@ -2386,6 +2397,43 @@ law durable_signal_settled_with_a_run_that_did_not_fail:
 
 law durable_signal_fails_with_a_run_that_failed_alone:
   {Dur.signal_fails_with_run(True{}, False{}, False{}, False{}) == True{} : Bool}
+
+# A restart that ends a run: the signal it acted on (a turn of it began, or it handed over) is settled with it, never
+# sent again for a second run; one nothing acted on yet is tried again, never lost.
+law durable_signal_of_a_begun_run_settled_at_restart:
+  for h: Bool
+  {Dur.signal_retried_at_restart(True{}, h) == False{} : Bool}
+
+law durable_signal_handed_over_settled_at_restart:
+  for b: Bool
+  {Dur.signal_retried_at_restart(b, True{}) == False{} : Bool}
+
+law durable_signal_never_acted_on_retried_at_restart:
+  {Dur.signal_retried_at_restart(False{}, False{}) == True{} : Bool}
+
+# An automation's event is tried at least once, whatever its retries (0 turns them off, never the first try); with
+# retries off, its first failure gives it up; with one or more, it is tried again.
+law durable_event_tried_at_least_once:
+  for r: Nat
+  {Dur.signal_disposition(Dur.SigPending{}, 0n, Dur.event_signal_attempts(r), False{}) == Dur.DispDeliver{} : Dur.SignalDisp}
+
+law durable_event_without_retries_given_up_at_first_failure:
+  {Dur.signal_disposition(Dur.SigDelivered{}, 1n, Dur.event_signal_attempts(0n), True{}) == Dur.DispDeadLetter{} : Dur.SignalDisp}
+
+law durable_event_with_retries_tried_again_at_first_failure:
+  for r: Nat
+  {Dur.signal_disposition(Dur.SigDelivered{}, 1n, Dur.event_signal_attempts(1n+r), True{}) == Dur.DispRetry{} : Dur.SignalDisp}
+
+# A signal's next try never comes at once: every wait is at least a minute, whatever the setting (no busy loop); the
+# first is the user's own.
+law durable_signal_retry_waits_at_least_a_minute:
+  for a: Nat
+  for f: Nat
+  {Nat.is_lt(0n, Dur.signal_retry_wait(a, f)) == True{} : Bool}
+
+law durable_first_signal_retry_waits_the_set_time:
+  for f: Nat
+  {Dur.signal_retry_wait(1n, 1n+f) == 1n+f : Nat}
 
 # A carry-on's hold as it lets go of its chat: a Stop goes with its claim, so the run the user stopped starts nothing
 # after it; nor does a hold while something runs there, or when the server stops or the chat goes.

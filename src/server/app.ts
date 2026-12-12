@@ -2978,11 +2978,13 @@ export function createApp({
       payload: { event },
       maxAttempts: orchestrator.eventSignalAttempts(),
     });
+    // In the automation's language as it was called: the automation may be removed while its call is sent.
+    const lang = conv.schedule.lang;
     const settle = (sent: ScheduledSend) =>
-      withLang(conv.schedule!.lang, () => orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'settle' }));
+      withLang(lang, () => orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'settle' }));
     let sent: ScheduledSend;
     try {
-      sent = await withLang(conv.schedule.lang, () => orchestrator.sendScheduled(id, now, { event, signalId: signal.id }));
+      sent = await withLang(lang, () => orchestrator.sendScheduled(id, now, { event, signalId: signal.id }));
     } catch (err) {
       settle({ result: 'failed', reason: (err as Error).message });
       throw err;

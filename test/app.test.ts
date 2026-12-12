@@ -5158,6 +5158,31 @@ describe('schedules', () => {
     expect(store.get(conv.id)!.schedule!.hook!.lastAt).toBeGreaterThan(0);
   });
 
+  it("answers a webhook's call whose automation is removed while it is sent, settling its event in the language it came in", async () => {
+    const create = (b: Record<string, unknown>) => app.request('/api/schedules', json('POST', b, { 'x-relay-lang': 'en' }));
+    const conv = (await (
+      await create({ settings: { cwd: project }, schedule: { ...valid, manual: true }, hook: true })
+    ).json()) as Conversation & {
+      newHook: { token: string };
+    };
+    orchestrator.stop(conv.id);
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+    const send = vi.spyOn(orchestrator, 'sendScheduled').mockImplementationOnce(async (id) => {
+      const c = store.get(id)!;
+      c.schedule = undefined;
+      store.saveSchedule(c);
+      return { result: 'busy', reason: 'busy' };
+    });
+    const res = await app.request(`/api/hooks/${conv.id}`, {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en', authorization: `Bearer ${conv.newHook.token}` },
+      body: '{}',
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(res.status).toBe(409);
+    expect(store.durable.listSignals(conv.id)).toEqual([expect.objectContaining({ kind: 'webhook', status: 'completed' })]);
+  });
+
   it("sorts a new schedule's chat into the user's groups by its message, and creates nothing while the server stops", async () => {
     const create = (b: Record<string, unknown>) => app.request('/api/schedules', json('POST', b, { 'x-relay-lang': 'en' }));
     await app.request('/api/groups', json('POST', { name: 'Reports' }));

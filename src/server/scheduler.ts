@@ -110,7 +110,7 @@ export function scheduleTime(at: number, s: Pick<ConversationSchedule, 'lang' | 
 export class Scheduler {
   private timer?: NodeJS.Timeout;
   private ticking?: Promise<void>;
-  /** Stopped (the server is shutting down): what is being sent now is not recorded. */
+  /** Stopped (the server is shutting down): nothing more is checked or sent; what was sent is settled as ever. */
   private stopped = false;
   /** When the durable tables were last kept short: the store did at its start (`Store`), taken as the first tick. */
   private prunedAt?: number;
@@ -434,12 +434,9 @@ export class Scheduler {
         this.orchestrator.settleSent(signal, { result: 'failed', reason: (err as Error).message }, { held: 'settle', failed: 'retry' });
         throw err;
       }
-      // Shutting down: nothing was recorded, so the next start finds the same mail (a new signal then).
-      if (this.stopped) {
-        this.store.durable.completeSignal(signal.id);
-        return;
-      }
-      // Held, it is found again by a later check: not sent again by the signal too.
+      // Also when Harness Relay stopped meanwhile: the run it started is carried on at the next start, or its signal
+      // tried again when no turn of it began (`signalAtRestart()`), so what it found counts as seen as at any time;
+      // never found again for a second run. Held, it is found again by a later check: not sent again by the signal too.
       this.orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'retry' });
       if (sent.result === 'sent' || sent.result === 'queued') round.started = true;
       if (sent.result === 'busy' || sent.result === 'skipped') {

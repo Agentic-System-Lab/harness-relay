@@ -202,6 +202,13 @@ function patched(cp: DurableCheckpoint, patch: CheckpointPatch, at: number): Dur
   return { ...(next as unknown as DurableCheckpoint), at };
 }
 
+/**
+ * A timer still to act on: waiting for its time (`pending`), or taken to act on now (`claimed`, until what it starts
+ * holds its work). Every read and every cancel of the timers still to come goes by it; only the scheduler's claim
+ * (`dueTimers()`, `claimTimer()`), the fire of a claim and the start's release name one status alone.
+ */
+const LIVE = `status IN ('pending', 'claimed')`;
+
 /** The event a run's record logs as it becomes `to`. */
 const STATUS_EVENT: Record<DurableRunStatus, RunEventKind> = {
   running: 'run_resumed',
@@ -271,24 +278,45 @@ export class DurableRunStore {
   }
 
   /**
-   * A run that could not start after all (`Orchestrator.start()`): its record ends `aborted`, and the signal it took
-   * is given back as it was before (pending, that try not counted), for whoever sent it to try again.
+   * A run that could not start after all (`Orchestrator.start()`), a new one or one a restart carries on: its record
+   * ends `aborted`, and every signal delivered to it is given back as it was before (pending, that try not counted),
+   * for whoever started it to fail as a run that failed does (`signalFailed()`), which counts it. What else it took
+   * over stays as a run that failed leaves it: a timer it fired stays fired, as the handler of a start that failed
+   * before its record fires it too (a turn taken again that could not start is over, the chat saying why).
    */
-  abortStart(runId: string, signalId?: string): void {
+  abortStart(runId: string): void {
     const cur = this.getRun(runId);
     if (!cur || isTerminalRunStatus(cur.status)) return;
     const ts = this.now();
     transaction(this.db, () => {
-      if (signalId) {
-        this.db
-          .prepare(
-            `UPDATE durable_signals SET status = 'pending', attempts = MAX(0, attempts - 1), run_id = NULL, updated_at = ?
-              WHERE id = ? AND status = 'delivered' AND run_id = ?`,
-          )
-          .run(ts, signalId, runId);
-      }
+      this.db
+        .prepare(
+          `UPDATE durable_signals SET status = 'pending', attempts = MAX(0, attempts - 1), run_id = NULL, updated_at = ?
+            WHERE status = 'delivered' AND run_id = ?`,
+        )
+        .run(ts, runId);
       this.moveRun(cur, 'aborted', { detail: { reason: 'start_failed' } }, ts);
     });
+  }
+
+  /**
+   * A restart takes the step a run's end was about to take (`answer`, `auto_fix`, `drain_queue`): it counts as a
+   * restart the run carried on (`resumes`, which `recoveryStep()` bounds by `restartResumes`), and the run hands over
+   * as it ended (`DurableCheckpoint.outcome`; `aborted` when it had not ended yet), in one write. False when it is over.
+   */
+  takeRecoveryStep(runId: string, step: string): boolean {
+    const cur = this.getRun(runId);
+    if (!cur || cur.status !== 'running') return false;
+    const ts = this.now();
+    const resumes = cur.resumes + 1;
+    const checkpoint = patched(cur.checkpoint, { outcome: cur.checkpoint.outcome ?? 'aborted' }, ts);
+    transaction(this.db, () => {
+      this.db
+        .prepare('UPDATE durable_runs SET resumes = ?, checkpoint = ?, updated_at = ? WHERE id = ?')
+        .run(resumes, JSON.stringify(checkpoint), ts, runId);
+      this.log(cur.conversationId, runId, 'run_resumed', { from: cur.status, resumes, step }, ts);
+    });
+    return true;
   }
 
   /**
@@ -306,9 +334,7 @@ export class DurableRunStore {
       this.db
         .prepare(`UPDATE durable_runs SET status = ?, phase = 'done', updated_at = ?, ended_at = ? WHERE id = ?`)
         .run(to, ts, ts, r.id);
-      this.db
-        .prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE run_id = ? AND status IN ('pending', 'claimed')`)
-        .run(ts, r.id);
+      this.db.prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE run_id = ? AND ${LIVE}`).run(ts, r.id);
       this.log(conversationId, r.id, STATUS_EVENT[to], { from: r.status, reason: outcome ? 'handed_over' : 'replaced' }, ts);
       this.settleRunSignals(r.id, ts);
     }
@@ -418,9 +444,7 @@ export class DurableRunStore {
       .run(to, phase, JSON.stringify(cp), ts, ends ? ts : null, runId);
     if (cur.status !== to) this.log(cur.conversationId, runId, STATUS_EVENT[to], { from: cur.status, ...opts.detail }, ts);
     if (ends) {
-      this.db
-        .prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE run_id = ? AND status IN ('pending', 'claimed')`)
-        .run(ts, runId);
+      this.db.prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE run_id = ? AND ${LIVE}`).run(ts, runId);
       this.settleRunSignals(runId, ts);
     }
   }
@@ -598,21 +622,20 @@ export class DurableRunStore {
     return Number(res.changes);
   }
 
-  /** The pending timer of this key, if any. */
+  /** The timer of this key still to act on (`LIVE`), if any. */
   timerByKey(dedupeKey: string): DurableTimerRecord | undefined {
-    const row = this.db.prepare(`SELECT * FROM durable_timers WHERE dedupe_key = ? AND status = 'pending'`).get(dedupeKey) as unknown as
+    const row = this.db.prepare(`SELECT * FROM durable_timers WHERE dedupe_key = ? AND ${LIVE}`).get(dedupeKey) as unknown as
       TimerRow | undefined;
     return row ? toTimer(row) : undefined;
   }
 
-  /** Cancels the pending timer of this key (logged); whether there was one. */
+  /** Cancels the timer of this key still to act on (`LIVE`, logged); whether there was one. */
   cancelTimer(dedupeKey: string): boolean {
     const ts = this.now();
     let done = false;
     transaction(this.db, () => {
-      const row = this.db
-        .prepare(`SELECT * FROM durable_timers WHERE dedupe_key = ? AND status IN ('pending', 'claimed')`)
-        .get(dedupeKey) as unknown as TimerRow | undefined;
+      const row = this.db.prepare(`SELECT * FROM durable_timers WHERE dedupe_key = ? AND ${LIVE}`).get(dedupeKey) as unknown as
+        TimerRow | undefined;
       if (!row) return;
       this.db.prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE id = ?`).run(ts, row.id);
       if (row.conversation_id)
@@ -622,13 +645,13 @@ export class DurableRunStore {
     return done;
   }
 
-  /** Cancels the conversation's pending timers of these kinds (all kinds when none are named); how many. */
+  /** Cancels the conversation's timers still to act on (`LIVE`) of these kinds (all kinds when none are named); how many. */
   cancelTimers(conversationId: string, kinds?: readonly DurableTimerKind[]): number {
     const ts = this.now();
     let n = 0;
     transaction(this.db, () => {
       const rows = this.db
-        .prepare(`SELECT * FROM durable_timers WHERE conversation_id = ? AND status IN ('pending', 'claimed')`)
+        .prepare(`SELECT * FROM durable_timers WHERE conversation_id = ? AND ${LIVE}`)
         .all(conversationId) as unknown as TimerRow[];
       for (const r of rows) {
         if (kinds?.length && !kinds.includes(r.kind as DurableTimerKind)) continue;
@@ -646,7 +669,7 @@ export class DurableRunStore {
    */
   limitRetries(conversationId: string): Map<string, number> {
     const out = new Map<string, number>();
-    for (const t of this.pendingTimers(conversationId)) {
+    for (const t of this.liveTimers(conversationId)) {
       if (t.kind === 'usage_reset' && typeof t.payload.messageId === 'string') out.set(t.payload.messageId, limitRetryTime(t));
     }
     return out;
@@ -663,10 +686,10 @@ export class DurableRunStore {
     return rows.some((r) => parseJson<{ runId?: unknown }>(r.payload, {}).runId === runId);
   }
 
-  /** The conversation's pending timers, the earliest first. */
-  pendingTimers(conversationId: string): DurableTimerRecord[] {
+  /** The conversation's timers still to act on (`LIVE`: waiting, or claimed now), the earliest first. */
+  liveTimers(conversationId: string): DurableTimerRecord[] {
     const rows = this.db
-      .prepare(`SELECT * FROM durable_timers WHERE conversation_id = ? AND status = 'pending' ORDER BY wake_at ASC, rowid ASC`)
+      .prepare(`SELECT * FROM durable_timers WHERE conversation_id = ? AND ${LIVE} ORDER BY wake_at ASC, rowid ASC`)
       .all(conversationId) as unknown as TimerRow[];
     return rows.map(toTimer);
   }
@@ -684,7 +707,7 @@ export class DurableRunStore {
   /** The cooldown of a model (on an account), while it lasts. */
   cooldown(key: string, now = this.now()): { until: number; kind: RunErrorKind } | undefined {
     const row = this.db
-      .prepare(`SELECT * FROM durable_timers WHERE dedupe_key = ? AND kind = 'model_cooldown' AND status = 'pending' AND wake_at > ?`)
+      .prepare(`SELECT * FROM durable_timers WHERE dedupe_key = ? AND kind = 'model_cooldown' AND ${LIVE} AND wake_at > ?`)
       .get(`cooldown:${key}`, now) as unknown as TimerRow | undefined;
     if (!row) return undefined;
     const kind = parseJson<{ kind?: RunErrorKind }>(row.payload, {}).kind ?? 'other';
@@ -694,7 +717,7 @@ export class DurableRunStore {
   /** The models (on their accounts) still passed over at `now`. */
   cooldownKeys(now = this.now()): string[] {
     const rows = this.db
-      .prepare(`SELECT payload FROM durable_timers WHERE kind = 'model_cooldown' AND status = 'pending' AND wake_at > ?`)
+      .prepare(`SELECT payload FROM durable_timers WHERE kind = 'model_cooldown' AND ${LIVE} AND wake_at > ?`)
       .all(now) as unknown as { payload: string }[];
     return rows.flatMap((r) => {
       const key = parseJson<{ key?: unknown }>(r.payload, {}).key;
@@ -727,37 +750,104 @@ export class DurableRunStore {
           return;
         }
       }
-      const signal: DurableSignalRecord = {
-        id: randomUUID(),
-        conversationId: opts.conversationId,
-        kind: opts.kind,
-        ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
-        payload: opts.payload ?? {},
-        status: 'pending',
-        attempts: 0,
-        maxAttempts: Math.max(1, Math.floor(opts.maxAttempts)),
-        createdAt: ts,
-        updatedAt: ts,
-      };
-      this.db
-        .prepare(
-          `INSERT INTO durable_signals (id, conversation_id, kind, idempotency_key, payload, status, attempts, max_attempts, run_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?)`,
-        )
-        .run(
-          signal.id,
-          signal.conversationId,
-          signal.kind,
-          nul(opts.idempotencyKey),
-          JSON.stringify(signal.payload),
-          signal.maxAttempts,
-          ts,
-          ts,
-        );
-      this.log(signal.conversationId, undefined, 'signal_received', { signalId: signal.id, kind: signal.kind }, ts);
-      out = { signal, duplicate: false };
+      out = { signal: this.insertSignal(opts, ts), duplicate: false };
     });
     return out;
+  }
+
+  private insertSignal(
+    opts: {
+      conversationId: string;
+      kind: DurableSignalKind;
+      idempotencyKey?: string;
+      payload?: Record<string, unknown>;
+      maxAttempts: number;
+    },
+    ts: number,
+  ): DurableSignalRecord {
+    const signal: DurableSignalRecord = {
+      id: randomUUID(),
+      conversationId: opts.conversationId,
+      kind: opts.kind,
+      ...(opts.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : {}),
+      payload: opts.payload ?? {},
+      status: 'pending',
+      attempts: 0,
+      maxAttempts: Math.max(1, Math.floor(opts.maxAttempts)),
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO durable_signals (id, conversation_id, kind, idempotency_key, payload, status, attempts, max_attempts, run_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?)`,
+      )
+      .run(
+        signal.id,
+        signal.conversationId,
+        signal.kind,
+        nul(opts.idempotencyKey),
+        JSON.stringify(signal.payload),
+        signal.maxAttempts,
+        ts,
+        ts,
+      );
+    this.log(signal.conversationId, undefined, 'signal_received', { signalId: signal.id, kind: signal.kind }, ts);
+    return signal;
+  }
+
+  // An automation's fixed command's finding, held ------------------------------------------------------
+
+  /**
+   * What an automation's fixed command (`command`) found while its chat could not take it (busy, or skipped), held for
+   * the automation's next try (`command_event`), across a restart too: the conversation's one, an earlier one settled
+   * in the same write. Never delivered to a run nor tried again by itself (the automation's next try reads it,
+   * `heldCommandEvent()`), and never given up by the prune: settled once its message goes, or its command changed or
+   * was removed (`dropCommandEvents()`).
+   */
+  holdCommandEvent(conversationId: string, command: string, event: string, eventSource: string): void {
+    const ts = this.now();
+    transaction(this.db, () => {
+      this.settleCommandEvents(`conversation_id = ?`, [conversationId], ts);
+      this.insertSignal({ conversationId, kind: 'command_event', payload: { command, event, eventSource }, maxAttempts: 1 }, ts);
+    });
+  }
+
+  /** The finding of this command the conversation holds for its automation's next try (`holdCommandEvent()`), if any. */
+  heldCommandEvent(conversationId: string, command: string): { event: string; eventSource: string } | undefined {
+    const rows = this.db
+      .prepare(`SELECT * FROM durable_signals WHERE conversation_id = ? AND kind = 'command_event' AND status = 'pending'`)
+      .all(conversationId) as unknown as SignalRow[];
+    for (const r of rows) {
+      const p = parseJson<{ command?: unknown; event?: unknown; eventSource?: unknown }>(r.payload, {});
+      if (p.command === command && typeof p.event === 'string' && typeof p.eventSource === 'string') {
+        return { event: p.event, eventSource: p.eventSource };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * The findings held for an automation's next try (`holdCommandEvent()`) are not to go any more: its message went, or
+   * its team ran the command alone; one conversation's, or every conversation's of a removed command. Settled, their
+   * text cleared.
+   */
+  dropCommandEvents(of: { conversationId: string } | { command: string }): void {
+    const ts = this.now();
+    transaction(this.db, () => {
+      if ('conversationId' in of) this.settleCommandEvents(`conversation_id = ?`, [of.conversationId], ts);
+      else this.settleCommandEvents(`json_extract(payload, '$.command') = ?`, [of.command], ts);
+    });
+  }
+
+  private settleCommandEvents(where: string, args: string[], ts: number): void {
+    const rows = this.db
+      .prepare(`SELECT id, conversation_id FROM durable_signals WHERE kind = 'command_event' AND status = 'pending' AND ${where}`)
+      .all(...args) as unknown as Pick<SignalRow, 'id' | 'conversation_id'>[];
+    for (const r of rows) {
+      this.db.prepare(`UPDATE durable_signals SET status = 'completed', payload = '{}', updated_at = ? WHERE id = ?`).run(ts, r.id);
+      this.log(r.conversation_id, undefined, 'signal_completed', { signalId: r.id, kind: 'command_event' }, ts);
+    }
   }
 
   getSignal(signalId: string): DurableSignalRecord | undefined {
@@ -811,7 +901,7 @@ export class DurableRunStore {
     transaction(this.db, () => {
       this.db.prepare(`UPDATE durable_signals SET status = 'completed', payload = '{}', updated_at = ? WHERE id = ?`).run(ts, signalId);
       this.db
-        .prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE dedupe_key = ? AND status = 'pending'`)
+        .prepare(`UPDATE durable_timers SET status = 'cancelled', updated_at = ? WHERE dedupe_key = ? AND ${LIVE}`)
         .run(ts, `signal-retry:${signalId}`);
       this.log(cur.conversationId, runId, 'signal_completed', { signalId, kind: cur.kind }, ts);
     });
@@ -823,12 +913,13 @@ export class DurableRunStore {
    * `signalRetryDelayMs()` while tries are left (a `signal_retry` timer), else given up (`dead_letter`, what it carried
    * cleared). What `signalDisposition()` decided, and the timer. Called before the run's record ends, which would
    * settle it otherwise. Either the run that took it failed (`runId`), or no run did, for a `reason` logged with it: the
-   * queue was full, the chat held it (busy, or the send skipped it), or its run could not start. `retryFirstMs`: the
+   * queue was full, the chat held it (busy, or the send skipped it), its run could not start, or a restart ended its run
+   * before any turn of it began (`signalAtRestart()`). `retryFirstMs`: the
    * wait before its first retry, as the user's runtime limits have it now (`eventRetryMinutes`).
    */
   failSignal(
     signalId: string,
-    opts: ({ runId: string; reason?: never } | { runId?: never; reason: 'queue full' | 'held' | 'not started' }) & {
+    opts: ({ runId: string; reason?: never } | { runId?: never; reason: 'queue full' | 'held' | 'not started' | 'restart' }) & {
       retryFirstMs: number;
       ts?: number;
     },
@@ -929,7 +1020,7 @@ export class DurableRunStore {
       conversationId,
       ...(activeRun ? { activeRun } : {}),
       recentRuns: this.listRuns(conversationId, 20),
-      timers: this.pendingTimers(conversationId),
+      timers: this.liveTimers(conversationId),
       signals: this.listSignals(conversationId, 30).map(({ payload: _, ...view }) => view),
       events: this.conversationEvents(conversationId, 100),
     };
@@ -958,10 +1049,11 @@ export class DurableRunStore {
         .prepare(
           `UPDATE durable_signals SET status = 'dead_letter', payload = '{}', updated_at = ?
             WHERE status = 'pending' AND updated_at < ?
-              AND NOT EXISTS (SELECT 1 FROM durable_timers t WHERE t.dedupe_key = 'signal-retry:' || durable_signals.id AND t.status IN ('pending', 'claimed'))`,
+              AND kind != 'command_event'
+              AND NOT EXISTS (SELECT 1 FROM durable_timers t WHERE t.dedupe_key = 'signal-retry:' || durable_signals.id AND t.${LIVE})`,
         )
         .run(now, now - DURABLE_LIMITS.orphanSignalMs);
-      this.db.prepare(`DELETE FROM durable_timers WHERE kind = 'model_cooldown' AND status = 'pending' AND wake_at < ?`).run(before);
+      this.db.prepare(`DELETE FROM durable_timers WHERE kind = 'model_cooldown' AND ${LIVE} AND wake_at < ?`).run(before);
       this.db
         .prepare(
           `DELETE FROM durable_runs WHERE status IN ('completed', 'failed', 'aborted') AND id IN (

@@ -5,7 +5,15 @@
  * every caller: `bend/durable.bend` mirrors them, `LAWS.bend` states and `PROOF.bend` proves their laws, and
  * `test/bend-verify.test.ts` checks the two agree.
  */
-import type { AgentSessionState, DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus, RunErrorKind } from './types';
+import type {
+  AgentSessionState,
+  DurableDesign,
+  DurableRunPhase,
+  DurableRunStatus,
+  DurableSignalStatus,
+  DurableTimerStatus,
+  RunErrorKind,
+} from './types';
 
 export const DURABLE_LIMITS = {
   /** The run log's entries kept for each conversation (`run_events`), the newest. */
@@ -75,7 +83,9 @@ export function canAdvancePhase(from: DurableRunPhase, to: DurableRunPhase): boo
  * - `retry_tracked`: a tracking schedule's run: its schedule tries it again, its own tries counted (`retryTracked()`);
  * - `resume_session` / `resume_fresh`: the team's turns carry on, the members cut off in their sessions after a
  *   shutdown, in fresh ones after a crash (one of their CLIs may still be running);
- * - `hand_back`: turns were left, but it carried on `limit` times in a row already: a note says to Continue;
+ * - `hand_back`: turns were left, or the step its end was about to take, but it carried on `limit` times in a row
+ *   already (each step a restart takes counts, `DurableRunStore.takeRecoveryStep()`): a note says so, and what waits
+ *   waits for the user;
  * - `answer`, `auto_fix`, `drain_queue`: the step its end was about to take (the team just designed answers, a team
  *   checks fix starts, the messages that waited go), while restarts are left, as for turns.
  */
@@ -115,8 +125,36 @@ export function recoveryStep(i: RecoveryInput): RecoveryStep {
   if (i.tracked) return 'retry_tracked';
   const under = resumesAfterRestart(i.resumes, i.limit);
   if (i.turnsLeft) return !under ? 'hand_back' : i.clean ? 'resume_session' : 'resume_fresh';
-  if (i.next && under) return i.next;
+  if (i.next) return under ? i.next : 'hand_back';
   return 'settle';
+}
+
+/**
+ * What a restart that ends a run (`settle`) does with the signal that started it, still delivered to it: tried again
+ * (`retry`) when no turn of the run began (`DurableCheckpoint.began`) and it handed nothing over, since nothing acted on
+ * it yet (a stop while it was set up); else settled with the run (`settle`), which acted on it.
+ */
+export function signalAtRestart(i: { began: boolean; handedOver: boolean }): 'retry' | 'settle' {
+  return !i.began && !i.handedOver ? 'retry' : 'settle';
+}
+
+/** What a run that designs (phase `planning`) designs (`DurableCheckpoint.design`), from what started it. */
+export function designOf(i: { checkPlan: boolean; designSchedule: boolean; skillsDesign: boolean }): DurableDesign {
+  if (i.checkPlan) return 'team_check';
+  if (i.designSchedule) return i.skillsDesign ? 'skills' : 'automation';
+  return 'message';
+}
+
+/**
+ * What a run a restart cut off was doing in a phase that does not carry on by itself, for its note to say what to press
+ * (`cutOffAtRestart()`): in `planning`, what it designed (`DurableCheckpoint.design`; a record from before it was kept
+ * designed the team for a message); else the team checks, or the lead's review.
+ */
+export function cutOffKind(
+  phase: 'planning' | 'checks' | 'lead_review',
+  design: DurableDesign | undefined,
+): DurableDesign | 'checks' | 'lead_review' {
+  return phase === 'planning' ? (design ?? 'message') : phase;
 }
 
 /** Whether a timer fires at `now`: once, never before its time, never once claimed, fired or cancelled. */

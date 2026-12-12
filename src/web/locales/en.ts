@@ -4963,7 +4963,7 @@ export const en: Messages = {
       pauseReminderHours: {
         label: 'Reminder while an automation waits for you',
         description:
-          "How long an automation's run may wait for your answer before you are reminded, once: in its chat, by a notification and in the inbox. Its next times are skipped while it waits. 0 turns the reminder off.",
+          "How long an automation's run in its own chat may wait for your answer before you are reminded, once: in that chat, by a notification and in the inbox. Its next times are skipped while it waits. An automation that starts a new chat each time is not reminded: its next times go on in new chats. 0 turns the reminder off.",
         unit: 'hours',
       },
     },
