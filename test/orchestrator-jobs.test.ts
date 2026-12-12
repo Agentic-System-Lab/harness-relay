@@ -357,7 +357,7 @@ describe('background jobs in a conversation', () => {
       runs[0]!.end({ code: 0 });
       const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
       await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
-      expect(store.durable.pendingTimers(conv.id)).toEqual([expect.objectContaining({ kind: 'queue_retry', payload: { tries: 0 } })]);
+      expect(store.durable.pendingTimers(conv.id)).toEqual([expect.objectContaining({ kind: 'queue_retry', payload: { tries: 0, lang: 'en' } })]);
       // Recorded once for the job, settled as the queue keeps it.
       expect(store.durable.listSignals(conv.id)).toEqual([
         expect.objectContaining({ kind: 'job_ended', idempotencyKey: `job:${started[0]!.id}`, status: 'completed' }),

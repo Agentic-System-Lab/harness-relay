@@ -2400,17 +2400,17 @@ def Laws.durable_timer_never_fires_early(now, extra):
     case 1n+p:
       Laws.durable_timer_never_fires_early(p, extra)
 
-def Laws.durable_usage_sleep_only_for_usage_limit(ab, fut, cap):
+def Laws.durable_usage_wait_only_for_usage_limit(ab, mu, fut, cap):
   {==}
 
-def Laws.durable_usage_sleep_never_when_stopped(err, fut, cap):
+def Laws.durable_usage_wait_never_when_stopped(err, mu, fut, cap):
   match err:
     case Dur.ErrUsageLimit{}:
       {==}
     case Dur.ErrOther{}:
       {==}
 
-def Laws.durable_usage_sleep_needs_a_future_reset(err, ab, cap):
+def Laws.durable_usage_wait_at_most_once(err, ab, fut, cap):
   match err ab:
     case Dur.ErrOther{} _:
       {==}
@@ -2419,14 +2419,58 @@ def Laws.durable_usage_sleep_needs_a_future_reset(err, ab, cap):
     case Dur.ErrUsageLimit{} False{}:
       {==}
 
-def Laws.durable_usage_sleep_within_its_cap(err, ab, fut):
-  match err ab:
-    case Dur.ErrOther{} _:
+def Laws.durable_usage_wait_needs_a_future_reset(err, ab, mu, cap):
+  match err ab mu:
+    case Dur.ErrOther{} _ _:
       {==}
-    case Dur.ErrUsageLimit{} True{}:
+    case Dur.ErrUsageLimit{} True{} _:
       {==}
-    case Dur.ErrUsageLimit{} False{}:
+    case Dur.ErrUsageLimit{} False{} True{}:
+      {==}
+    case Dur.ErrUsageLimit{} False{} False{}:
+      {==}
+
+def Laws.durable_usage_wait_within_its_cap(err, ab, mu, fut):
+  match err ab mu:
+    case Dur.ErrOther{} _ _:
+      {==}
+    case Dur.ErrUsageLimit{} True{} _:
+      {==}
+    case Dur.ErrUsageLimit{} False{} True{}:
+      {==}
+    case Dur.ErrUsageLimit{} False{} False{}:
       and_false_r(fut)
+
+def Laws.durable_make_up_never_while_held(p, m, sp, t):
+  match p m sp t:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+
+def Laws.durable_make_up_moot_once_the_member_spoke(p, m, h, t):
+  match p m:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.durable_make_up_gives_up_without_tries():
+  {==}
+
+def Laws.durable_reminder_never_after_the_answer(on):
+  {==}
+
+def Laws.durable_reminder_never_once_switched_off(w):
+  and_false_r(w)
 
 def Laws.durable_heartbeat_off_never_fires(w, t, p):
   {==}

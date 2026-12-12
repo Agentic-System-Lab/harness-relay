@@ -2,9 +2,9 @@
  * Durable runs (docs/proposals/durable-runs.md): each run's one record (`durable_runs`), the timers that wake runs
  * (`durable_timers`), the signals that start them from outside (`durable_signals`) and the run log (`run_events`), as
  * the store keeps them (`DurableRunStore`) and as the orchestrator and the scheduler use them: a restart's recovery of
- * every run it cut off, a usage limit's sleep, models passed over across a restart, a hung CLI's watchdog, an
- * automation's event or webhook call tried again, a pause reminder, a fresh session's history cut down, and the
- * HTTP API that shows them.
+ * every run it cut off, a member's turn put off until its plan's usage limit resets, models passed over across a
+ * restart, a hung CLI's watchdog, an automation's event or webhook call tried again, a pause reminder (a note and a
+ * notification), a fresh session's history cut down, and the HTTP API that shows them.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
@@ -96,12 +96,15 @@ describe('the run records (DurableRunStore)', () => {
     // Answered: the run that waited is over, its reminder with it.
     expect(d.getRun(waiting.id)).toMatchObject({ status: 'completed', phase: 'done' });
     expect(d.pendingTimers(conv.id).some((t) => t.id === timer.id)).toBe(false);
-    expect(d.transition(next.id, 'sleeping')).toBe(true);
+    // A run cut off (still running) is replaced, and the signal delivered to it settled with it.
+    const { signal } = d.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'hello' } });
+    d.deliverSignal(signal.id, next.id);
     const third = d.createRun({ conversationId: conv.id, origin: 'user' });
     expect(d.getRun(next.id)).toMatchObject({ status: 'aborted', phase: 'done' });
     expect(d.activeRun(conv.id)!.id).toBe(third.id);
-    expect(d.runEvents(next.id).map((e) => e.kind)).toEqual(['run_started', 'run_sleeping', 'run_aborted']);
-    expect(d.runEvents(next.id).at(-1)!.detail).toMatchObject({ from: 'sleeping', reason: 'replaced' });
+    expect(d.runEvents(next.id).map((e) => e.kind)).toEqual(['run_started', 'signal_delivered', 'run_aborted', 'signal_completed']);
+    expect(d.runEvents(next.id).at(-2)!.detail).toMatchObject({ from: 'running', reason: 'replaced' });
+    expect(d.getSignal(signal.id)).toMatchObject({ status: 'completed', payload: {} });
   });
 
   it('never leaves an ended run, nor goes back to designing, nor moves after done', () => {
@@ -113,14 +116,14 @@ describe('the run records (DurableRunStore)', () => {
     expect(d.setPhase(run.id, 'checks')).toBe(true);
     expect(d.setPhase(run.id, 'auto_fix')).toBe(true);
     expect(d.setPhase(run.id, 'lead_review')).toBe(true);
-    d.scheduleTimer({ kind: 'usage_reset', conversationId: conv.id, runId: run.id, wakeAt: 5 });
+    d.scheduleTimer({ kind: 'pause_reminder', conversationId: conv.id, runId: run.id, wakeAt: 5 });
     expect(d.transition(run.id, 'failed')).toBe(true);
     expect(d.getRun(run.id)).toMatchObject({ status: 'failed', phase: 'done' });
     expect(d.getRun(run.id)!.endedAt).toBeDefined();
     expect(d.pendingTimers(conv.id)).toEqual([]);
-    for (const to of ['running', 'waiting_user', 'sleeping', 'completed', 'aborted'] as const) expect(d.transition(run.id, to)).toBe(false);
+    for (const to of ['running', 'waiting_user', 'completed', 'aborted'] as const) expect(d.transition(run.id, to)).toBe(false);
     expect(d.setPhase(run.id, 'turns')).toBe(false);
-    expect(d.patchCheckpoint(run.id, { wakeAt: 1 })).toBe(false);
+    expect(d.patchCheckpoint(run.id, { lang: 'en' })).toBe(false);
     expect(d.carryOn(run.id, { restart: true })).toBeUndefined();
   });
 
@@ -132,8 +135,8 @@ describe('the run records (DurableRunStore)', () => {
     expect(d.getRun(run.id)).toMatchObject({ clean: true, resumes: 0 });
     expect(d.carryOn(run.id, { restart: true })).toMatchObject({ status: 'running', resumes: 1, clean: false });
     expect(d.getRun(run.id)).toMatchObject({ resumes: 1, clean: false });
-    // A sleep's wake is no restart.
-    d.transition(run.id, 'sleeping');
+    // An answer that carries on a run waiting for the user is no restart.
+    d.transition(run.id, 'waiting_user');
     expect(d.carryOn(run.id, { restart: false })).toMatchObject({ resumes: 1 });
     // A run that is over is never marked.
     d.transition(run.id, 'completed');
@@ -164,16 +167,17 @@ describe('the run records (DurableRunStore)', () => {
 
   it('keeps a model passed over until its time, read where turns pick one, never fired as a timer', () => {
     const d = store.durable;
-    d.setCooldown('claude::opus', 1_000, 'overloaded');
-    d.setCooldown('claude::sonnet', 500, 'rate-limit');
-    expect(d.cooldown('claude::opus', 999)).toEqual({ until: 1_000, kind: 'overloaded' });
-    expect(d.cooldown('claude::opus', 1_000)).toBeUndefined();
-    expect(d.cooldownKeys(600).sort()).toEqual(['claude::opus']);
-    expect(d.dueTimers(10_000)).toEqual([]);
-    // Passed over again: its time moves on, one record.
-    d.setCooldown('claude::opus', 2_000, 'overloaded');
-    expect(d.cooldown('claude::opus', 1_500)).toEqual({ until: 2_000, kind: 'overloaded' });
-    expect(new Store(db).durable.cooldownKeys(1_500)).toEqual(['claude::opus']);
+    const t0 = Date.now();
+    d.setCooldown('claude::opus', t0 + 1_000, 'overloaded');
+    d.setCooldown('claude::sonnet', t0 + 500, 'rate-limit');
+    expect(d.cooldown('claude::opus', t0 + 999)).toEqual({ until: t0 + 1_000, kind: 'overloaded' });
+    expect(d.cooldown('claude::opus', t0 + 1_000)).toBeUndefined();
+    expect(d.cooldownKeys(t0 + 600).sort()).toEqual(['claude::opus']);
+    expect(d.dueTimers(t0 + 10_000)).toEqual([]);
+    // Passed over again: its time moves on, one record, kept through a restart (whose start keeps the tables short).
+    d.setCooldown('claude::opus', t0 + 2_000, 'overloaded');
+    expect(d.cooldown('claude::opus', t0 + 1_500)).toEqual({ until: t0 + 2_000, kind: 'overloaded' });
+    expect(new Store(db).durable.cooldownKeys(t0 + 1_500)).toEqual(['claude::opus']);
   });
 
   it('acts on a signal once for its key, tries a failed one again while tries are left, then gives it up', () => {
@@ -184,32 +188,77 @@ describe('the run records (DurableRunStore)', () => {
       duplicate: true,
       signal: { id: signal.id },
     });
-    expect(d.deliverSignal(signal.id)).toMatchObject({ status: 'delivered', attempts: 1 });
+    const run = d.createRun({ conversationId: conv.id, origin: 'job' });
+    expect(d.deliverSignal(signal.id, run.id)).toMatchObject({ status: 'delivered', attempts: 1, runId: run.id });
     // Delivered again (a run carried on after a restart): not counted twice.
-    expect(d.deliverSignal(signal.id)).toMatchObject({ attempts: 1 });
-    const failed = d.failSignal(signal.id, 'boom');
+    expect(d.deliverSignal(signal.id, run.id)).toMatchObject({ attempts: 1 });
+    // Its run failed: taken back for a retry before the record ends, which then leaves it alone.
+    const failed = d.failSignal(signal.id, run.id);
     expect(failed.disposition).toBe('retry');
     expect(failed.timer).toMatchObject({ kind: 'signal_retry', dedupeKey: `signal-retry:${signal.id}`, payload: { signalId: signal.id } });
-    expect(d.getSignal(signal.id)).toMatchObject({ status: 'pending', attempts: 1, lastError: 'boom' });
-    d.deliverSignal(signal.id);
-    expect(d.failSignal(signal.id, 'boom again').disposition).toBe('dead_letter');
-    expect(d.getSignal(signal.id)).toMatchObject({ status: 'dead_letter', attempts: 2 });
-    expect(d.deliverSignal(signal.id)).toBeUndefined();
+    d.transition(run.id, 'failed');
+    expect(d.getSignal(signal.id)).toMatchObject({ status: 'pending', attempts: 1 });
+    const again = d.createRun({ conversationId: conv.id, origin: 'job' });
+    d.deliverSignal(signal.id, again.id);
+    expect(d.failSignal(signal.id, again.id).disposition).toBe('dead_letter');
+    // Given up, what it carried goes.
+    expect(d.getSignal(signal.id)).toMatchObject({ status: 'dead_letter', attempts: 2, payload: {} });
+    expect(d.deliverSignal(signal.id, again.id)).toBeUndefined();
     expect(d.completeSignal(signal.id)).toBe(false);
 
     // A send that failed before any run took it counts as a try too: never tried forever.
     const { signal: other } = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', maxAttempts: 2 });
-    expect(d.failSignal(other.id, 'busy').disposition).toBe('retry');
-    expect(d.failSignal(other.id, 'busy').disposition).toBe('dead_letter');
+    expect(d.failSignal(other.id).disposition).toBe('retry');
+    expect(d.failSignal(other.id).disposition).toBe('dead_letter');
 
-    // Settled, its retry is called off.
-    const { signal: third } = d.recordSignal({ conversationId: conv.id, kind: 'webhook' });
-    d.failSignal(third.id, 'x');
+    // Settled, its retry is called off, and what it carried cleared.
+    const { signal: third } = d.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'secret words' } });
+    d.failSignal(third.id);
     expect(d.pendingTimers(conv.id).some((t) => t.dedupeKey === `signal-retry:${third.id}`)).toBe(true);
     expect(d.completeSignal(third.id)).toBe(true);
     expect(d.pendingTimers(conv.id).some((t) => t.dedupeKey === `signal-retry:${third.id}`)).toBe(false);
-    // The run log never holds an error's text.
-    expect(JSON.stringify(d.conversationEvents(conv.id))).not.toContain('boom');
+    expect(d.getSignal(third.id)!.payload).toEqual({});
+    expect(JSON.stringify(d.conversationEvents(conv.id))).not.toContain('secret words');
+  });
+
+  it('settles a signal however its run ends, and what no run will settle when it keeps the tables short', () => {
+    const conv = solo();
+    const other = solo();
+    let now = 10_000;
+    const d = new DurableRunStore(db, () => now);
+    const signalFor = (runId: string) => {
+      const { signal } = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', payload: { event: 'found' } });
+      d.deliverSignal(signal.id, runId);
+      return signal.id;
+    };
+    // Its run completes, fails or is stopped: settled with it.
+    for (const to of ['completed', 'failed', 'aborted'] as const) {
+      const run = d.createRun({ conversationId: conv.id, origin: 'event' });
+      const id = signalFor(run.id);
+      d.transition(run.id, to);
+      expect(d.getSignal(id)).toMatchObject({ status: 'completed', payload: {} });
+    }
+    // Its run waits for the user: still delivered, until that run ends.
+    const waiting = d.createRun({ conversationId: conv.id, origin: 'event' });
+    const kept = signalFor(waiting.id);
+    d.transition(waiting.id, 'waiting_user');
+    expect(d.getSignal(kept)!.status).toBe('delivered');
+    // A new chat's run, in a chat deleted since: settled when the tables are kept short.
+    const elsewhere = d.createRun({ conversationId: other.id, origin: 'event' });
+    const orphan = signalFor(elsewhere.id);
+    db.prepare('DELETE FROM durable_runs WHERE id = ?').run(elsewhere.id);
+    // Recorded, then what sends it failed before it could: given up an hour later, unless a retry waits for it.
+    const { signal: lost } = d.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'x' } });
+    const { signal: retried } = d.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'y' } });
+    d.failSignal(retried.id);
+    now += DURABLE_LIMITS.orphanSignalMs + 1;
+    d.prune(now);
+    expect(d.getSignal(kept)!.status).toBe('delivered');
+    expect(d.getSignal(orphan)).toMatchObject({ status: 'completed', payload: {} });
+    expect(d.getSignal(lost.id)).toMatchObject({ status: 'dead_letter', payload: {} });
+    expect(d.getSignal(retried.id)).toMatchObject({ status: 'pending', payload: { event: 'y' } });
+    // What the HTTP API shows of them never holds what they carried.
+    expect(JSON.stringify(d.conversationView(conv.id).signals)).not.toContain('"y"');
   });
 
   it('keeps one run in flight for each tracking schedule, until the schedule lets it go', () => {
@@ -247,6 +296,7 @@ describe('the run records (DurableRunStore)', () => {
     expect(count('SELECT count(*) AS n FROM run_events WHERE conversation_id = ?')).toBe(DURABLE_LIMITS.maxEventsPerConversation);
     const fired = d.scheduleTimer({ kind: 'queue_retry', conversationId: conv.id, wakeAt: now });
     d.claimTimer(fired.id, now);
+    d.setCooldown('test::pruned', now, 'overloaded');
     const { signal } = d.recordSignal({ conversationId: conv.id, kind: 'webhook' });
     d.completeSignal(signal.id);
     now += DURABLE_LIMITS.keptMs + 1;
@@ -257,6 +307,8 @@ describe('the run records (DurableRunStore)', () => {
     expect(kept).not.toContain(ended[0]);
     expect(kept).toContain(ended.at(-1));
     expect(count('SELECT count(*) AS n FROM durable_timers WHERE conversation_id = ?')).toBe(0);
+    // A model's cooldown long over goes too.
+    expect(d.cooldown('test::pruned', 0)).toBeUndefined();
     expect(count('SELECT count(*) AS n FROM durable_signals WHERE conversation_id = ?')).toBe(0);
     // A conversation deleted takes its records with it.
     store.delete(conv.id);
@@ -379,82 +431,159 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
   });
 });
 
-describe("a run that ran out of models on a plan's usage limit", () => {
-  const usageLimited = (resetsAt: number, clock: () => number) =>
-    orchestratorWith({ models: async () => CATALOG, accounts: async () => [''], usageResetAt: async () => resetsAt }, clock);
+describe("a member's turn that ran out of models on its plan's usage limit", () => {
+  const usageLimited = (resetsAt: number, clock: () => number, s: InstanceType<typeof Store> = store) =>
+    orchestratorWith({ models: async () => CATALOG, accounts: async () => [''], usageResetAt: async () => resetsAt }, clock, s);
+  const outOfUsage = (who = 'Alice') => (name: string) => (name === who ? new AgentRunError("You've hit your usage limit") : undefined);
+  const duo = (): Conversation => {
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [agents[0]!, agents[1]!];
+    store.saveMeta(conv);
+    return conv;
+  };
+  const wake = (resetsAt: number) => resetsAt + DURABLE_LIMITS.usageResetBufferMs;
 
-  it('sleeps until the limit resets, in its own record and timer, and carries on where its turns stood', async () => {
+  it('is taken again by that member alone once the limit resets, while the rest of the team went on, across a restart', async () => {
     let now = 1_700_000_000_000;
     const resetsAt = now + 2 * HOUR;
     settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
     const o = usageLimited(resetsAt, () => now);
-    const conv = solo();
-    fake.fail = () => new AgentRunError("You've hit your usage limit");
+    const conv = duo();
+    fake.fail = outOfUsage();
     await withLang('en', () => o.send(conv.id, 'long task'));
     await finish(conv.id);
 
-    const sleeping = store.durable.activeRun(conv.id)!;
-    expect(sleeping).toMatchObject({ status: 'sleeping', checkpoint: { wakeAt: resetsAt + DURABLE_LIMITS.usageResetBufferMs } });
-    expect(sleeping.checkpoint.resume).toMatchObject({ active: ['a'] });
-    expect(store.durable.pendingTimers(conv.id)).toEqual([
-      expect.objectContaining({ kind: 'usage_reset', runId: sleeping.id, wakeAt: resetsAt + DURABLE_LIMITS.usageResetBufferMs }),
-    ]);
-    expect(
-      agentMessages(conv)
-        .at(-1)!
-        .parts.some((p) => p.type === 'notice' && p.text.includes('carries on by itself once it resets')),
-    ).toBe(true);
+    // Bob answered in the same run; the run is over (its checks, its signal settled), and only Alice's turn waits.
+    const [alice, bob] = agentMessages(conv);
+    expect(alice).toMatchObject({ status: 'error', limitRetryAt: wake(resetsAt) });
+    expect(bob).toMatchObject({ status: 'done' });
+    expect(store.durable.listRuns(conv.id)).toEqual([expect.objectContaining({ status: 'completed', origin: 'user' })]);
+    const [timer] = store.durable.pendingTimers(conv.id);
+    expect(timer).toMatchObject({ kind: 'usage_reset', wakeAt: wake(resetsAt), payload: { agentId: 'a', messageId: alice!.id, lang: 'en' } });
+    expect(timer!.runId).toBeUndefined();
 
-    // Not before its time; the restart of the server meanwhile keeps it.
-    const s = new Scheduler(store, o, () => now);
+    // A restart meanwhile keeps it, and the reply still says when.
+    const s2 = new Store(db);
+    const o2 = usageLimited(resetsAt, () => now, s2);
+    const live = s2.get(conv.id)!;
+    expect(live.messages.find((m) => m.id === alice!.id)!.limitRetryAt).toBe(wake(resetsAt));
+    const sched = new Scheduler(s2, o2, () => now);
     now = resetsAt;
-    await s.durableTimersTick(now);
-    expect(store.durable.getRun(sleeping.id)!.status).toBe('sleeping');
+    await sched.durableTimersTick(now);
+    expect(calls.filter((c) => c.name === 'Alice')).toHaveLength(1);
 
     fake.fail = undefined;
     calls.length = 0;
-    now = resetsAt + DURABLE_LIMITS.usageResetBufferMs;
-    await s.durableTimersTick(now);
+    now = wake(resetsAt);
+    await sched.durableTimersTick(now);
     await finish(conv.id);
-    expect(calls).toHaveLength(1);
-    // Taking its turn again, not told a stop cut it off.
+    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    // Taking its turn again, not told a stop cut it off; the question it failed to answer is in what it reads.
     expect(calls[0]!.prompt).not.toContain('Harness Relay stopped while you were taking your last turn');
-    expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'done' });
-    expect(notes(conv)).toContain("The plan's usage limit has reset: the team carries on.");
-    // The same run, over now: woken, not restarted.
-    expect(store.durable.listRuns(conv.id)).toEqual([expect.objectContaining({ id: sleeping.id, status: 'completed', resumes: 0 })]);
+    expect(calls[0]!.prompt).toContain('long task');
+    expect(agentMessages(live).at(-1)).toMatchObject({ status: 'done' });
+    expect(live.messages.find((m) => m.id === alice!.id)!.limitRetryAt).toBeUndefined();
+    expect(s2.durable.listRuns(conv.id)[0]).toMatchObject({ origin: 'usage_reset', status: 'completed' });
   });
 
-  it('is replaced by a message the user sends meanwhile, its wake called off', async () => {
+  it('is put off once at most: the turn taken again that runs out too fails as any other', async () => {
     let now = 1_700_000_000_000;
+    const resetsAt = now + HOUR;
     settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
-    const o = usageLimited(now + HOUR, () => now);
+    const o = usageLimited(resetsAt, () => now);
     const conv = solo();
-    fake.fail = () => new AgentRunError("You've hit your usage limit");
+    fake.fail = outOfUsage();
     await withLang('en', () => o.send(conv.id, 'long task'));
     await finish(conv.id);
-    const sleeping = store.durable.activeRun(conv.id)!;
-    fake.fail = undefined;
-    await withLang('en', () => o.send(conv.id, 'never mind, do this'));
+    now = wake(resetsAt);
+    await new Scheduler(store, o, () => now).durableTimersTick(now);
     await finish(conv.id);
-    expect(store.durable.getRun(sleeping.id)).toMatchObject({ status: 'aborted' });
+    expect(calls.filter((c) => c.name === 'Alice')).toHaveLength(2);
+    expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'error' });
+    expect(agentMessages(conv).every((m) => m.limitRetryAt === undefined)).toBe(true);
     expect(store.durable.pendingTimers(conv.id)).toEqual([]);
-    now += 2 * HOUR;
+  });
+
+  it('is dropped once the member answers meanwhile, or the user cancels it', async () => {
+    let now = 1_700_000_000_000;
+    const resetsAt = now + HOUR;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(resetsAt, () => now);
+    const conv = solo();
+    fake.fail = outOfUsage();
+    await withLang('en', () => o.send(conv.id, 'long task'));
+    await finish(conv.id);
+    // The user asks again, and the member answers (its limit was not what the reset said, say): nothing waits.
+    fake.fail = undefined;
+    await withLang('en', () => o.send(conv.id, 'try again now'));
+    await finish(conv.id);
+    expect(agentMessages(conv).every((m) => m.limitRetryAt === undefined)).toBe(true);
+    expect(store.durable.pendingTimers(conv.id)).toEqual([]);
+
+    // Out again, then cancelled from the reply: its timer goes, and nothing starts at its time.
+    fake.fail = outOfUsage();
+    await withLang('en', () => o.send(conv.id, 'one more'));
+    await finish(conv.id);
+    const failed = agentMessages(conv).at(-1)!;
+    expect(failed.limitRetryAt).toBe(wake(resetsAt));
+    expect(() => o.cancelLimitRetry(conv.id, 'nope')).toThrow();
+    o.cancelLimitRetry(conv.id, failed.id);
+    expect(failed.limitRetryAt).toBeUndefined();
+    expect(store.durable.pendingTimers(conv.id)).toEqual([]);
     calls.length = 0;
+    now = wake(resetsAt) + HOUR;
     await new Scheduler(store, o, () => now).durableTimersTick(now);
     expect(calls).toEqual([]);
+  });
+
+  it('waits while the chat is held, then gives up saying so', async () => {
+    let now = 1_700_000_000_000;
+    const resetsAt = now + HOUR;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(resetsAt, () => now);
+    const conv = solo();
+    fake.fail = outOfUsage();
+    await withLang('en', () => o.send(conv.id, 'long task'));
+    await finish(conv.id);
+    // A question waits for the user's answer: the turn is not taken over it.
+    conv.pause = { askers: ['a'], rest: [], mode: 'roundtable', participants: ['a'], round: 1, rounds: 1 };
+    store.saveMeta(conv);
+    const s = new Scheduler(store, o, () => now);
+    calls.length = 0;
+    now = wake(resetsAt);
+    await s.durableTimersTick(now);
+    expect(calls).toEqual([]);
+    const later = store.durable.pendingTimers(conv.id)[0]!;
+    expect(later).toMatchObject({ kind: 'usage_reset', wakeAt: now + DURABLE_LIMITS.queueRetryMs, payload: { tries: 1 } });
+    // Still held at its last look: given up, and the chat says so.
+    store.durable.scheduleTimer({
+      kind: 'usage_reset',
+      conversationId: conv.id,
+      dedupeKey: later.dedupeKey!,
+      wakeAt: later.wakeAt,
+      payload: { ...later.payload, tries: DURABLE_LIMITS.queueRetries },
+    });
+    now = later.wakeAt;
+    await s.durableTimersTick(now);
+    expect(calls).toEqual([]);
+    expect(notes(conv).at(-1)).toBe(
+      'The plan\'s usage limit has reset, but the chat stayed busy, so @Alice did not take its turn again by itself. Ask it directly if you still need its answer.',
+    );
+    expect(agentMessages(conv).at(-1)!.limitRetryAt).toBeUndefined();
+    expect(store.durable.pendingTimers(conv.id)).toEqual([]);
   });
 
   it('fails as before with no reset to wait for, or one too far off', async () => {
     const now = 1_700_000_000_000;
     settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
-    for (const resetsAt of [now - 1, now + DURABLE_LIMITS.maxUsageSleepMs + HOUR]) {
+    for (const resetsAt of [now - 1, now + DURABLE_LIMITS.maxUsageWaitMs + HOUR]) {
       const o = usageLimited(resetsAt, () => now);
       const conv = solo();
       fake.fail = () => new AgentRunError("You've hit your usage limit");
       await withLang('en', () => o.send(conv.id, 'long task'));
       await finish(conv.id);
       expect(store.durable.listRuns(conv.id)[0]).toMatchObject({ status: 'failed' });
+      expect(agentMessages(conv).at(-1)!.limitRetryAt).toBeUndefined();
       expect(store.durable.pendingTimers(conv.id)).toEqual([]);
     }
   });
@@ -534,7 +663,7 @@ describe("an automation's event, or a webhook's call, whose run failed", () => {
     fake.fail = () => (calls.filter((c) => c.name === 'Alice').length === 1 ? new AgentRunError('the CLI exited with code 1') : undefined);
     const { signal } = store.durable.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: '{"n":1}' } });
     const sent = await withLang('en', () => o.sendScheduled(conv.id, now, { event: '{"n":1}', signalId: signal.id }));
-    o.settleSent(signal.id, sent, { held: 'settle', failed: 'settle' });
+    o.settleSent(signal, sent, { held: 'settle', failed: 'settle' });
     expect(sent).toEqual({ result: 'sent' });
     expect(store.durable.getSignal(signal.id)!.status).toBe('delivered');
     await finish(conv.id);
@@ -550,7 +679,7 @@ describe("an automation's event, or a webhook's call, whose run failed", () => {
     fake.gate = new Promise((r) => (release = r));
     await withLang('en', () => o.send(conv.id, 'busy'));
     const { signal: held } = store.durable.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: '{}' } });
-    o.settleSent(held.id, { result: 'busy', reason: 'busy' }, { held: 'settle', failed: 'settle' });
+    o.settleSent(held, { result: 'busy', reason: 'busy' }, { held: 'settle', failed: 'settle' });
     expect(store.durable.getSignal(held.id)!.status).toBe('completed');
     release();
     await finish(conv.id);

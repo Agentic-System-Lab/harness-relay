@@ -1504,6 +1504,8 @@ export const zhTW = {
     retry: '重試',
     followUp: (name: string, lead = false) => `追問 ${lead ? name : `@${name}`}`,
     retryTitle: '讓這位成員重新回答',
+    limitRetry: (name: string, when: string) => `方案的額度在 ${when} 重置後，@${name} 會自己再回覆一次。`,
+    limitRetryCancel: '取消',
     share: '分享',
     shareTitle: '把到這則回覆為止的對話複製或分享出去',
     branch: '分支對話',

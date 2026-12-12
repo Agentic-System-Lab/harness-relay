@@ -360,6 +360,15 @@ store.pruneCliSessions(Date.now() - 365 * 86_400_000);
 orchestrator.onSuggestions = (made) => void alerts.announce(made).catch((err) => console.warn('[alerts] could not push suggestions:', err));
 orchestrator.onProjectAdjustments = (proposed) =>
   void alerts.announceProjectAdjustments(proposed).catch((err) => console.warn('[alerts] could not push project adjustments:', err));
+// An automation that still waits for the user's answer a while after it asked: reminded as its question was.
+orchestrator.onReminder = (convId) => {
+  try {
+    inbox.remind(convId);
+  } catch (err) {
+    console.warn('[inbox] could not keep a reminder:', err);
+  }
+  void alerts.remind(convId).catch((err) => console.warn('[alerts] could not push a reminder:', err));
+};
 orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
 hub.subscribeAll(() => {

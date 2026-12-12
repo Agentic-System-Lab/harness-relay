@@ -53,7 +53,7 @@ function restoreProjectSchema54(): void {
            ALTER TABLE task_cards DROP COLUMN source_message_id;
            ALTER TABLE task_cards DROP COLUMN source_thread_id;
            ALTER TABLE messages DROP COLUMN ui_reply;
-           ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission;`);
+           ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE messages DROP COLUMN limit_retry_at; ALTER TABLE conversation_groups DROP COLUMN task_permission;`);
 }
 
 function sampleConversation(): Conversation {
@@ -236,7 +236,7 @@ describe('Store (SQLite)', () => {
     db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
       ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested;
       ALTER TABLE task_cards DROP COLUMN source_message_id; ALTER TABLE task_cards DROP COLUMN source_thread_id;
-      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = 57;`);
+      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE messages DROP COLUMN limit_retry_at; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = 57;`);
     const read = new Store(reopen());
     for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
       expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
@@ -1024,7 +1024,7 @@ describe('Store (SQLite)', () => {
       at: 5,
     };
     // As a server before schema 70 left them: where the turns stood on the conversation, the run in flight on its schedule.
-    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs; ALTER TABLE messages DROP COLUMN limit_retry_at;
              PRAGMA user_version = 69;`);
     db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(JSON.stringify({ ...resume, resumes: 1, clean: true }), conv.id);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
@@ -1058,7 +1058,7 @@ describe('Store (SQLite)', () => {
     ).not.toContain('inFlight');
 
     // A run in flight in a chat with no record of where its turns stood: a record of its own, tracked.
-    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs; ALTER TABLE messages DROP COLUMN limit_retry_at;
              PRAGMA user_version = 69;`);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
       JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),
@@ -1114,6 +1114,7 @@ describe('Store (SQLite)', () => {
       ALTER TABLE notifications_v67 RENAME TO notifications;
       CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
       ALTER TABLE conversation_groups DROP COLUMN task_permission;
+      ALTER TABLE messages DROP COLUMN limit_retry_at;
       PRAGMA user_version = 67;
     `);
     const migrated = new Store(reopen());
@@ -1583,7 +1584,7 @@ describe('Store (SQLite)', () => {
     const hasUiReply = () => Boolean(db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'").get());
 
     db.exec(
-      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = ${version};`,
+      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE messages DROP COLUMN limit_retry_at; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = ${version};`,
     );
     expect(hasUiReply()).toBe(false);
 
@@ -1819,7 +1820,6 @@ describe('Store (SQLite)', () => {
     expect(loaded.schedule).toEqual({ ...conv.schedule, hook: { createdAt: 5 } });
     expect(JSON.stringify(loaded)).not.toContain('abc123');
     expect(new Store(db).hookHash(conv.id)).toBe('abc123');
-    expect(new Store(db).trackingSchedules()).toEqual([conv.id]);
     expect(loaded.messages.find((m) => m.id === 'u1')!.event).toBe('{"a":1}');
     expect(loaded.messages.find((m) => m.id === 'r1')!.parts).toEqual(reply.parts);
     // A proposal kept in a shape this server cannot read (an older or newer one's) is one with no message.
@@ -1842,7 +1842,6 @@ describe('Store (SQLite)', () => {
     again.saveSchedule(live);
     expect(new Store(reopen()).get(conv.id)!.schedule!.tracking).toBeUndefined();
     expect(new Store(db).hookHash(conv.id)).toBeUndefined();
-    expect(new Store(db).trackingSchedules()).toEqual([]);
     // A state that cannot be read is no state.
     db.prepare('UPDATE schedules SET goal = \'g\', tracking = \'{"status":"x"}\'').run();
     expect(new Store(reopen()).get(conv.id)!.schedule).toMatchObject({ goal: 'g' });

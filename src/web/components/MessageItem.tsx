@@ -104,7 +104,7 @@ import { NotePreview } from './NotePreview';
 import { RoleText } from './RoleText';
 import { markQuotes, planElementId, replyElementId, revealMessage, revealQuote, reviewElementId, UNFOLD_EVENT } from '../review';
 import { answerIndex, flagged, foldsAway, leadCut, replyFolds, segmentLayers, waitsOnUser } from '../focus';
-import { browserTimeZone, describeRepeat, shownEvent } from '../schedule';
+import { browserTimeZone, describeRepeat, formatWhen, shownEvent } from '../schedule';
 import { proposalGaps, proposalUpdate, withoutScheduleBlocks } from '../../shared/scheduleProposal';
 import { ResultCards, type FilePlace } from './ResultCard';
 
@@ -2037,6 +2037,40 @@ export const MessageItem = memo(function MessageItem({
 });
 
 /** An agent's reply, with what the lead agent's review marked in it. */
+/**
+ * A reply that failed on its plan's usage limit, which its member answers again by itself once the limit resets
+ * (`ChatMessage.limitRetryAt`): when, in this browser's time, and Cancel, which calls it off.
+ */
+function LimitRetry({ convId, messageId, name, at }: { convId: string; messageId: string; name: string; at: number }) {
+  const { t, lang } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  const cancel = async () => {
+    setBusy(true);
+    setFailed('');
+    try {
+      await api.cancelLimitRetry(convId, messageId);
+    } catch (e) {
+      setFailed((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="limit-retry">
+      <span className="muted">{t.message.limitRetry(name, formatWhen(at, lang))}</span>
+      <button type="button" className="ghost small-button" disabled={busy} onClick={() => void cancel()}>
+        {t.message.limitRetryCancel}
+      </button>
+      {failed && (
+        <span className="warn-text" role="alert">
+          {failed}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function AgentMessage({
   msg,
   convId,
@@ -2446,6 +2480,9 @@ function AgentMessage({
           </div>
         )}
         {msg.status === 'error' && <div className="msg-error">⚠ {msg.error}</div>}
+        {msg.status === 'error' && msg.limitRetryAt !== undefined && (
+          <LimitRetry convId={convId} messageId={msg.id} name={name} at={msg.limitRetryAt} />
+        )}
         {msg.status === 'aborted' && <p className="muted small">{msg.interrupted ? t.message.interrupted : t.message.aborted}</p>}
 
         {!live && (

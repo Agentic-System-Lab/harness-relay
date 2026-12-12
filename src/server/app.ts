@@ -142,7 +142,7 @@ import { NativeSetupService, listedFile, nativeForClient } from './native';
 import type { Hub } from './hub';
 import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia } from './media';
 import { titleFrom } from '../shared/conversationTitle';
-import { HttpError, forClient, scheduleForClient, type Orchestrator } from './orchestrator';
+import { HttpError, forClient, scheduleForClient, type Orchestrator, type ScheduledSend } from './orchestrator';
 import { KeyOnlyAccountError, type ProviderService } from './providers';
 import { DATA_DIR, type SettingsStore } from './settings';
 import { fileLinkCount, fileLinksIn, megabytesOver, replaceFileLinks, shareFileHref, shareSize } from '../shared/share';
@@ -2898,9 +2898,17 @@ export function createApp({
     hookCalls.set(id, now);
     // Recorded before it is sent (`durable_signals`): a run it starts that fails is sent again (`signal_retry`).
     const { signal } = store.durable.recordSignal({ conversationId: id, kind: 'webhook', payload: { event } });
-    const sent = await withLang(conv.schedule.lang, () => orchestrator.sendScheduled(id, now, { event, signalId: signal.id }));
+    const settle = (sent: ScheduledSend) =>
+      withLang(conv.schedule!.lang, () => orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'settle' }));
+    let sent: ScheduledSend;
+    try {
+      sent = await withLang(conv.schedule.lang, () => orchestrator.sendScheduled(id, now, { event, signalId: signal.id }));
+    } catch (err) {
+      settle({ result: 'failed', reason: (err as Error).message });
+      throw err;
+    }
     // Not taken, the caller is told now, and calls again: not sent again behind its back.
-    withLang(conv.schedule.lang, () => orchestrator.settleSent(signal.id, sent, { held: 'settle', failed: 'settle' }));
+    settle(sent);
     const s = store.get(id)?.schedule;
     if (s?.hook) {
       s.hook = { ...s.hook, lastAt: now };
@@ -4136,6 +4144,13 @@ export function createApp({
   app.post('/api/conversations/:id/messages/:messageId/retry', async (c) => {
     await orchestrator.retry(c.req.param('id'), c.req.param('messageId'));
     return c.json({ ok: true }, 202);
+  });
+
+  // A member's turn put off until its plan's usage limit resets (`ChatMessage.limitRetryAt`): called off, so the
+  // member does not take it again by itself.
+  app.delete('/api/conversations/:id/messages/:messageId/limit-retry', (c) => {
+    orchestrator.cancelLimitRetry(c.req.param('id'), c.req.param('messageId'));
+    return c.json({ ok: true });
   });
 
   // Have the replies reviewed again: the lead review that failed or was skipped, its card ending the chat.

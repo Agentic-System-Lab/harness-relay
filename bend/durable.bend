@@ -4,7 +4,10 @@ import Base
 # Mirrors src/shared/durable.ts, one function each:
 #   - a run's record: `is_terminal_status`, `can_transition_status`, `can_advance_phase`
 #   - what a restart does with a run it cut off, whatever started it: `recovery_step`
-#   - durable timers and a usage limit's sleep: `timer_is_due`, `may_sleep_for_usage_reset`
+#   - durable timers: `timer_is_due`
+#   - a member's turn put off until its plan's usage limit resets, and taken again: `may_put_off_for_usage_reset`,
+#     `make_up_step`
+#   - an automation waiting for the user, reminded once: `pause_reminder_sends`
 #   - the turn's inactivity watchdog: `heartbeat_expired`
 #   - a signal whose run failed: `signal_disposition`
 #   - a fresh session's history cut down: `should_continue_as_new`
@@ -14,7 +17,6 @@ import Base
 type RunStatus is Data:
   StatusRunning{}
   StatusWaitingUser{}
-  StatusSleeping{}
   StatusCompleted{}
   StatusFailed{}
   StatusAborted{}
@@ -24,8 +26,6 @@ def is_terminal_status(s: RunStatus) -> Bool:
     case StatusRunning{}:
       False{}
     case StatusWaitingUser{}:
-      False{}
-    case StatusSleeping{}:
       False{}
     case StatusCompleted{}:
       True{}
@@ -48,25 +48,11 @@ def can_transition_status(from: RunStatus, to: RunStatus) -> Bool:
       True{}
     case StatusWaitingUser{} StatusWaitingUser{}:
       True{}
-    case StatusWaitingUser{} StatusSleeping{}:
-      False{}
     case StatusWaitingUser{} StatusCompleted{}:
       True{}
     case StatusWaitingUser{} StatusFailed{}:
       False{}
     case StatusWaitingUser{} StatusAborted{}:
-      True{}
-    case StatusSleeping{} StatusRunning{}:
-      True{}
-    case StatusSleeping{} StatusWaitingUser{}:
-      False{}
-    case StatusSleeping{} StatusSleeping{}:
-      True{}
-    case StatusSleeping{} StatusCompleted{}:
-      False{}
-    case StatusSleeping{} StatusFailed{}:
-      True{}
-    case StatusSleeping{} StatusAborted{}:
       True{}
 
 type Phase is Data:
@@ -209,14 +195,63 @@ type ErrorClass is Data:
   ErrUsageLimit{}
   ErrOther{}
 
-def may_sleep_for_usage_reset(err: ErrorClass, aborted: Bool, has_future_reset: Bool, within_max_sleep: Bool) -> Bool:
-  match err aborted:
-    case ErrOther{} _:
+# `made_up`: the turn that failed was itself taken again after a reset (a run of origin `usage_reset`).
+def may_put_off_for_usage_reset(err: ErrorClass, aborted: Bool, made_up: Bool, has_future_reset: Bool, within_max_wait: Bool) -> Bool:
+  match err aborted made_up:
+    case ErrOther{} _ _:
       False{}
-    case ErrUsageLimit{} True{}:
+    case ErrUsageLimit{} True{} _:
       False{}
-    case ErrUsageLimit{} False{}:
-      Bool.and(has_future_reset, within_max_sleep)
+    case ErrUsageLimit{} False{} True{}:
+      False{}
+    case ErrUsageLimit{} False{} False{}:
+      Bool.and(has_future_reset, within_max_wait)
+
+type MakeUpStep is Data:
+  MakeUpTake{}
+  MakeUpLater{}
+  MakeUpGiveUp{}
+  MakeUpMoot{}
+
+# A turn put off until a usage limit reset, at its time (`makeUpStep()`).
+def make_up_step(pending: Bool, member: Bool, spoke_since: Bool, held: Bool, tries_left: Bool) -> MakeUpStep:
+  match pending:
+    case False{}:
+      MakeUpMoot{}
+    case True{}:
+      match member:
+        case False{}:
+          MakeUpMoot{}
+        case True{}:
+          match spoke_since:
+            case True{}:
+              MakeUpMoot{}
+            case False{}:
+              match held:
+                case False{}:
+                  MakeUpTake{}
+                case True{}:
+                  match tries_left:
+                    case True{}:
+                      MakeUpLater{}
+                    case False{}:
+                      MakeUpGiveUp{}
+
+def make_up_takes(s: MakeUpStep) -> Bool:
+  match s:
+    case MakeUpTake{}:
+      True{}
+    case MakeUpLater{}:
+      False{}
+    case MakeUpGiveUp{}:
+      False{}
+    case MakeUpMoot{}:
+      False{}
+
+# --- An automation waiting for the user, reminded ------------------------------
+
+def pause_reminder_sends(waiting_user: Bool, automation_on: Bool) -> Bool:
+  Bool.and(waiting_user, automation_on)
 
 # --- The turn's inactivity watchdog -------------------------------------------
 

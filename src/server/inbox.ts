@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AlertTracker, alertDetail } from '../shared/notify';
+import { AlertTracker, alertDetail, needsOf } from '../shared/notify';
 import type { Conversation, ConversationSummary, InboxItem } from '../shared/types';
 import type { Store } from './store';
 
@@ -80,6 +80,19 @@ export class Inbox {
   /** Something happened in a conversation (a hub event): the next check reads the states. */
   touch(): void {
     this.dirty = true;
+  }
+
+  /**
+   * A conversation still needs the user a while after it asked (an automation's question, `pause_reminder`): a
+   * notification of what it needs is kept again, newest in the list, as the reminder the push gives.
+   */
+  remind(convId: string): InboxItem | undefined {
+    const conv = this.deps.list().find((c) => c.id === convId);
+    const kind = conv && needsOf(conv);
+    if (!kind) return undefined;
+    const full = this.deps.get(convId);
+    const detail = full ? alertDetail(full, kind) : {};
+    return this.deps.store.addNotification({ id: this.newId(), conversationId: convId, kind, ...detail, createdAt: this.now() });
   }
 
   /** Reads the conversations' states and keeps a notification for each alert since the last read; returns those kept. */

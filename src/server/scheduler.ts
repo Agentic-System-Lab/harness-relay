@@ -1,8 +1,9 @@
 import type { Conversation, ConversationSchedule, ScheduleResult, ScheduleTrigger, ScheduleWatch, WatchState } from '../shared/types';
 import { nextRun, triggerKey, watchOf } from '../shared/schedule';
+import { DURABLE_LIMITS } from '../shared/durable';
 import { HttpError } from './errors';
 import { t, withLang } from './i18n';
-import type { Orchestrator } from './orchestrator';
+import type { Orchestrator, ScheduledSend } from './orchestrator';
 import type { Store } from './store';
 import { nextCheckAt, type TriggerChecker, type WatchCheck } from './watch';
 
@@ -111,6 +112,8 @@ export class Scheduler {
   private ticking?: Promise<void>;
   /** Stopped (the server is shutting down): what is being sent now is not recorded. */
   private stopped = false;
+  /** When the durable tables were last kept short: the store did at its start (`Store`), taken as the first tick. */
+  private prunedAt?: number;
   /** Conversations whose due time was found busy: that time, and when it was first tried. Retried, not missed. */
   private retrying = new Map<string, { due: number; since: number }>();
   /** The checks of what automations wait for, under way: one at a time for each (whether it is the user's own). */
@@ -174,6 +177,16 @@ export class Scheduler {
    */
   async durableTimersTick(now = this.now()): Promise<void> {
     if (this.stopped) return;
+    // The tables kept short while the server runs too, not only at its start (`DurableRunStore.prune()`).
+    this.prunedAt ??= now;
+    if (now - this.prunedAt >= DURABLE_LIMITS.pruneEveryMs) {
+      this.prunedAt = now;
+      try {
+        this.store.durable.prune(now);
+      } catch (err) {
+        console.warn('[scheduler] could not prune the durable tables:', (err as Error).message);
+      }
+    }
     for (const due of this.store.durable.dueTimers(now)) {
       if (this.stopped) return;
       const claimed = this.store.durable.claimTimer(due.id, now);
@@ -408,18 +421,25 @@ export class Scheduler {
         kind: 'event_trigger',
         payload: { event: found.event, eventSource: trigger.source },
       });
-      const sent = await this.orchestrator.sendScheduled(convId, now, {
-        event: found.event,
-        eventSource: trigger.source,
-        signalId: signal.id,
-      });
+      let sent: ScheduledSend;
+      try {
+        sent = await this.orchestrator.sendScheduled(convId, now, {
+          event: found.event,
+          eventSource: trigger.source,
+          signalId: signal.id,
+        });
+      } catch (err) {
+        // Not sent: tried again as a send that failed is (`signal_retry`).
+        this.orchestrator.settleSent(signal, { result: 'failed', reason: (err as Error).message }, { held: 'settle', failed: 'retry' });
+        throw err;
+      }
       // Shutting down: nothing was recorded, so the next start finds the same mail (a new signal then).
       if (this.stopped) {
         this.store.durable.completeSignal(signal.id);
         return;
       }
       // Held, it is found again by a later check: not sent again by the signal too.
-      this.orchestrator.settleSent(signal.id, sent, { held: 'settle', failed: 'retry' });
+      this.orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'retry' });
       if (sent.result === 'sent' || sent.result === 'queued') round.started = true;
       if (sent.result === 'busy' || sent.result === 'skipped') {
         if (conv.schedule !== s) return;

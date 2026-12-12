@@ -3598,6 +3598,12 @@ export interface ChatMessage {
    * not by the user's Stop: the team carries on by itself once it starts again (`DurableCheckpoint.resume`).
    */
   interrupted?: boolean;
+  /**
+   * An agent reply that failed on its plan's usage limit, once retries and other models could not help: its member
+   * takes the turn again by itself at this time, just after the limit resets (a `usage_reset` timer), while the rest
+   * of the team went on. Gone once it does, or the user calls it off, or it is moot (the member spoke since).
+   */
+  limitRetryAt?: number;
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */
   scheduled?: boolean;
   /**
@@ -4024,11 +4030,11 @@ export type RunErrorKind = 'connection' | 'overloaded' | 'rate-limit' | 'usage-l
 
 /**
  * Where a run stands in its life (`durable_runs.status`, `src/shared/durable.ts`): taking turns (`running`), waiting
- * for the user's answer (`waiting_user`, the conversation's `RunPause` says what for), asleep until a plan's usage
- * limit resets (`sleeping`, a `usage_reset` timer wakes it), or over: `completed`, `failed` (every reply failed, or
- * the run threw) or `aborted` (the user's Stop, or what a restart could not carry on). The last three never change.
+ * for the user's answer (`waiting_user`, the conversation's `RunPause` says what for), or over: `completed`, `failed`
+ * (every reply failed, or the run threw) or `aborted` (the user's Stop, or what a restart could not carry on). The last
+ * three never change.
  */
-export type DurableRunStatus = 'running' | 'waiting_user' | 'sleeping' | 'completed' | 'failed' | 'aborted';
+export type DurableRunStatus = 'running' | 'waiting_user' | 'completed' | 'failed' | 'aborted';
 
 /** What a run is doing (`durable_runs.phase`): designing the team, the team's turns, the team checks, a fix, the lead's review. */
 export type DurableRunPhase = 'planning' | 'turns' | 'checks' | 'auto_fix' | 'lead_review' | 'done';
@@ -4036,15 +4042,17 @@ export type DurableRunPhase = 'planning' | 'turns' | 'checks' | 'auto_fix' | 'le
 /**
  * What started a run (`durable_runs.origin`): the user (a message, Continue, Retry, an answer), an automation's set
  * time (`schedule`), its Run once now (`manual_schedule`), its event trigger (`event`), its webhook (`webhook`), a
- * background job's end (`job`), a team checks fix (`auto_fix`), or a project task's wake (`project_wake`).
+ * background job's end (`job`), a team checks fix (`auto_fix`), a project task's wake (`project_wake`), or a member's
+ * turn taken again once its plan's usage limit reset (`usage_reset`).
  */
-export type DurableRunOrigin = 'user' | 'schedule' | 'manual_schedule' | 'event' | 'webhook' | 'job' | 'auto_fix' | 'project_wake';
+export type DurableRunOrigin =
+  'user' | 'schedule' | 'manual_schedule' | 'event' | 'webhook' | 'job' | 'auto_fix' | 'project_wake' | 'usage_reset';
 
 /**
  * What a run keeps so that Harness Relay stopping, or a wait, cuts nothing off (`durable_runs.checkpoint`), the one
  * record of it: where the team's turns stand (`resume`), the goal's run it is for a tracking schedule while the
  * schedule still counts on it (`tracking`, once the schedule's `inFlight`), the signal that
- * started it, the step its end was about to take (`answerNext`, `autoFixNext`), and when it wakes from a sleep.
+ * started it, and the step its end was about to take (`answerNext`, `autoFixNext`).
  */
 export interface DurableCheckpoint {
   resume?: RunResume;
@@ -4054,8 +4062,6 @@ export interface DurableCheckpoint {
   answerNext?: { refuseApprovals: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
   autoFixNext?: { messageId: string; agentId: string; attempt: number };
-  /** A run asleep until a usage limit resets: when it wakes (its `usage_reset` timer's time). */
-  wakeAt?: number;
   lang?: Lang;
   at: number;
 }
@@ -4078,7 +4084,8 @@ export interface DurableRunRecord {
 }
 
 /**
- * What a durable timer wakes (`durable_timers`): a run asleep until a plan's usage limit resets, a model or account a
+ * What a durable timer wakes (`durable_timers`): a member's turn that failed on its plan's usage limit, taken again once
+ * the limit resets (`ChatMessage.limitRetryAt`), a model or account a
  * turn gave up on that later turns pass over until then, a reminder that an automation waits for the user, a signal
  * whose run failed tried again, and a job's end that waits in a held conversation's queue looked at again. An
  * automation's own times, its tracked retries included, are its `next_run_at`, which the same tick sends.
@@ -4120,17 +4127,23 @@ export interface DurableSignalRecord {
   status: DurableSignalStatus;
   attempts: number;
   maxAttempts: number;
-  lastError?: string;
+  /** The run it was delivered to last. */
+  runId?: string;
   createdAt: number;
   updatedAt: number;
 }
+
+/**
+ * A signal as `GET /api/conversations/:id/durable` shows it: without what it carries (an event's or a call's text,
+ * which the store keeps only until it is settled, to send it again).
+ */
+export type DurableSignalView = Omit<DurableSignalRecord, 'payload'>;
 
 /** What the run log keeps (`run_events`): a run's life, its turns, its timers and signals. */
 export type RunEventKind =
   | 'run_started'
   | 'phase_changed'
   | 'run_paused'
-  | 'run_sleeping'
   | 'run_resumed'
   | 'run_completed'
   | 'run_failed'
@@ -4141,6 +4154,8 @@ export type RunEventKind =
   | 'turn_switched_model'
   | 'turn_failed'
   | 'turn_heartbeat_timeout'
+  | 'turn_put_off'
+  | 'turn_made_up'
   | 'history_compacted'
   | 'timer_scheduled'
   | 'timer_fired'
@@ -4166,7 +4181,7 @@ export interface DurableConversationView {
   activeRun?: DurableRunRecord;
   recentRuns: DurableRunRecord[];
   timers: DurableTimerRecord[];
-  signals: DurableSignalRecord[];
+  signals: DurableSignalView[];
   events: RunEventRecord[];
 }
 

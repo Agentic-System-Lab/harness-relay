@@ -1482,6 +1482,8 @@ export const en: Messages = {
     retry: 'Retry',
     followUp: (name, lead = false) => `Ask ${lead ? name : `@${name}`} a follow-up question`,
     retryTitle: 'Let this member answer again',
+    limitRetry: (name, when) => `@${name} answers again by itself once the plan's limit resets, at ${when}.`,
+    limitRetryCancel: 'Cancel',
     share: 'Share',
     shareTitle: 'Copy or share the conversation up to this reply',
     branch: 'Branch conversation',

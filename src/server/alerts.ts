@@ -95,10 +95,12 @@ export function alertPayload(
   kind: AlertKind,
   full: Conversation | undefined,
   sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>,
+  reminder = false,
 ): AlertPayload {
   return withLang(sub.lang, () => {
     const detail = full ? alertDetail(full, kind) : {};
-    const line = t().alert[kind](detail.agent);
+    const said = t().alert[kind](detail.agent);
+    const line = reminder ? `${t().alert.reminder}\n${said}` : said;
     return {
       title: conv.title.slice(0, 120) || 'Harness Relay',
       body: detail.text ? `${line}\n${detail.text}` : line,
@@ -247,6 +249,25 @@ export class AlertWatcher {
       };
       if (this.inFront(sub.sessionId)) this.held.push(held);
       else sends.push(this.send(held));
+    }
+    await Promise.all(sends);
+  }
+
+  /**
+   * A conversation still needs the user a while after it asked (an automation's question, `pause_reminder`): each
+   * subscribed browser that wants to hear of what it needs is told again, once, as a reminder. Not a browser with a
+   * page in front: that page shows it (the chat's note, the inbox), and the state the page follows did not change.
+   */
+  async remind(convId: string): Promise<void> {
+    if (!this.deps.push.hasSubscriptions()) return;
+    const conv = this.deps.list().find((c) => c.id === convId);
+    const kind = conv && needsOf(conv);
+    if (!conv || !kind) return;
+    const full = this.deps.get(convId);
+    const sends: Promise<unknown>[] = [];
+    for (const sub of this.deps.push.subscriptions()) {
+      if (!wanted(kind, sub.prefs) || this.inFront(sub.sessionId)) continue;
+      sends.push(this.send({ sub, payload: alertPayload(conv, kind, full, sub, true), kind, convId, at: this.now() }));
     }
     await Promise.all(sends);
   }

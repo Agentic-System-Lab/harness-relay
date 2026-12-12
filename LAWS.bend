@@ -1994,29 +1994,68 @@ law durable_timer_never_fires_early:
   for extra: Nat
   {Dur.timer_is_due(Dur.TimerPending{}, Nat.add(now, 1n+extra), now) == False{} : Bool}
 
-law durable_usage_sleep_only_for_usage_limit:
+law durable_usage_wait_only_for_usage_limit:
   for ab: Bool
+  for mu: Bool
   for fut: Bool
   for cap: Bool
-  {Dur.may_sleep_for_usage_reset(Dur.ErrOther{}, ab, fut, cap) == False{} : Bool}
+  {Dur.may_put_off_for_usage_reset(Dur.ErrOther{}, ab, mu, fut, cap) == False{} : Bool}
 
-law durable_usage_sleep_never_when_stopped:
+law durable_usage_wait_never_when_stopped:
   for err: Dur.ErrorClass
+  for mu: Bool
   for fut: Bool
   for cap: Bool
-  {Dur.may_sleep_for_usage_reset(err, True{}, fut, cap) == False{} : Bool}
+  {Dur.may_put_off_for_usage_reset(err, True{}, mu, fut, cap) == False{} : Bool}
 
-law durable_usage_sleep_needs_a_future_reset:
-  for err: Dur.ErrorClass
-  for ab: Bool
-  for cap: Bool
-  {Dur.may_sleep_for_usage_reset(err, ab, False{}, cap) == False{} : Bool}
-
-law durable_usage_sleep_within_its_cap:
+# A turn taken again after a reset is never put off again: a plan that keeps running out wakes a member once.
+law durable_usage_wait_at_most_once:
   for err: Dur.ErrorClass
   for ab: Bool
   for fut: Bool
-  {Dur.may_sleep_for_usage_reset(err, ab, fut, False{}) == False{} : Bool}
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(err, ab, True{}, fut, cap) == False{} : Bool}
+
+law durable_usage_wait_needs_a_future_reset:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for mu: Bool
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(err, ab, mu, False{}, cap) == False{} : Bool}
+
+law durable_usage_wait_within_its_cap:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for mu: Bool
+  for fut: Bool
+  {Dur.may_put_off_for_usage_reset(err, ab, mu, fut, False{}) == False{} : Bool}
+
+# A turn put off is never taken while its conversation is held (a run, a command, a question to the user).
+law durable_make_up_never_while_held:
+  for p: Bool
+  for m: Bool
+  for sp: Bool
+  for t: Bool
+  {Dur.make_up_takes(Dur.make_up_step(p, m, sp, True{}, t)) == False{} : Bool}
+
+# Nor once its member spoke since: it is moot, dropped without a word.
+law durable_make_up_moot_once_the_member_spoke:
+  for p: Bool
+  for m: Bool
+  for h: Bool
+  for t: Bool
+  {Dur.make_up_step(p, m, True{}, h, t) == Dur.MakeUpMoot{} : Dur.MakeUpStep}
+
+law durable_make_up_gives_up_without_tries:
+  {Dur.make_up_step(True{}, True{}, False{}, True{}, False{}) == Dur.MakeUpGiveUp{} : Dur.MakeUpStep}
+
+law durable_reminder_never_after_the_answer:
+  for on: Bool
+  {Dur.pause_reminder_sends(False{}, on) == False{} : Bool}
+
+law durable_reminder_never_once_switched_off:
+  for w: Bool
+  {Dur.pause_reminder_sends(w, False{}) == False{} : Bool}
 
 law durable_heartbeat_off_never_fires:
   for w: Bool

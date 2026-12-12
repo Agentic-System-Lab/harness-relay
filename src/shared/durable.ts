@@ -12,10 +12,14 @@ export const DURABLE_LIMITS = {
   maxEventsPerConversation: 500,
   /** The runs that are over kept for each conversation (`durable_runs`), the newest. */
   maxEndedRunsPerConversation: 50,
-  /** How long a fired or cancelled timer, and a signal that is settled, are kept. */
+  /** How long a fired or cancelled timer, a model's cooldown over, and a signal that is settled, are kept. */
   keptMs: 30 * 24 * 60 * 60_000,
-  /** The longest a run sleeps for a plan's usage limit to reset (a weekly limit). */
-  maxUsageSleepMs: 7 * 24 * 60 * 60_000,
+  /** How often the tables are kept short while the server runs (`DurableRunStore.prune()`), besides at each start. */
+  pruneEveryMs: 60 * 60_000,
+  /** A signal recorded but neither sent nor waiting for a retry this long: what recorded it failed; it is given up. */
+  orphanSignalMs: 60 * 60_000,
+  /** The longest a member's turn is put off for its plan's usage limit to reset (a weekly limit). */
+  maxUsageWaitMs: 7 * 24 * 60 * 60_000,
   /** After the reset, so that the provider's window has surely turned. */
   usageResetBufferMs: 60_000,
   /** An automation's run that waits for the user: reminded once after this long. */
@@ -24,7 +28,10 @@ export const DURABLE_LIMITS = {
   signalMaxAttempts: 3,
   /** The waits before a signal's second and third tries. */
   signalRetryDelaysMs: [2 * 60_000, 10 * 60_000] as readonly number[],
-  /** A job's end waiting in a held conversation's queue: looked at again this often, so many times. */
+  /**
+   * A wake that finds its conversation held (a job's end waiting in its queue, a member's turn taken again after a
+   * usage limit): looked at again this often, so many times.
+   */
   queueRetryMs: 30_000,
   queueRetries: 60,
   /** A fresh session's history cut down: at least so many of the newest messages go as they are. */
@@ -38,8 +45,8 @@ export function isTerminalRunStatus(status: DurableRunStatus): boolean {
 
 /**
  * Whether a run's record may go from `from` to `to`. A run over stays over. A run taking turns may wait for the user,
- * sleep, or end; one waiting for the user goes on (the answer) or ends (another run replaced it, or a restart found
- * nothing to carry on); one asleep wakes, or ends without waking.
+ * or end; one waiting for the user goes on (the answer) or ends (another run replaced it, or a restart found nothing
+ * to carry on).
  */
 export function canTransitionRunStatus(from: DurableRunStatus, to: DurableRunStatus): boolean {
   if (isTerminalRunStatus(from)) return false;
@@ -49,8 +56,6 @@ export function canTransitionRunStatus(from: DurableRunStatus, to: DurableRunSta
       return true;
     case 'waiting_user':
       return to === 'running' || to === 'completed' || to === 'aborted';
-    case 'sleeping':
-      return to === 'running' || to === 'failed' || to === 'aborted';
     default:
       return false;
   }
@@ -119,27 +124,69 @@ export function timerIsDue(status: DurableTimerStatus, wakeAt: number, now: numb
   return status === 'pending' && wakeAt <= now;
 }
 
-export interface UsageResetSleepInput {
+export interface UsageResetWaitInput {
   kind: RunErrorKind;
   /** The user's Stop, or Harness Relay stopping. */
   aborted: boolean;
+  /** The turn that failed is itself one taken again after a usage limit reset (a run of origin `usage_reset`). */
+  madeUp: boolean;
   /** When the account's exhausted usage window resets (epoch ms), as its CLI reported it. */
   resetsAt?: number;
   now: number;
-  maxSleepMs?: number;
+  maxWaitMs?: number;
   bufferMs?: number;
 }
 
 /**
- * When a run whose turn ran out of retries and models on a plan's usage limit wakes: just after the limit resets.
- * None (it fails as before) for another kind of error, a stopped run, an unknown or past reset, or one too far off.
+ * When a member whose turn ran out of retries and models on a plan's usage limit takes it again by itself: just after
+ * the limit resets. None (the turn failed, as any other) for another kind of error, a stopped run, an unknown or past
+ * reset, one too far off, or a turn that was itself taken again after a reset: so a turn is put off once at most, and
+ * a plan that keeps running out never wakes a member over and over.
  */
-export function usageResetWakeAt(i: UsageResetSleepInput): number | undefined {
-  if (i.aborted || i.kind !== 'usage-limit') return undefined;
+export function usageResetWakeAt(i: UsageResetWaitInput): number | undefined {
+  if (i.aborted || i.madeUp || i.kind !== 'usage-limit') return undefined;
   if (i.resetsAt === undefined || !Number.isFinite(i.resetsAt)) return undefined;
   const delta = i.resetsAt - i.now;
-  if (delta <= 0 || delta > (i.maxSleepMs ?? DURABLE_LIMITS.maxUsageSleepMs)) return undefined;
+  if (delta <= 0 || delta > (i.maxWaitMs ?? DURABLE_LIMITS.maxUsageWaitMs)) return undefined;
   return i.resetsAt + (i.bufferMs ?? DURABLE_LIMITS.usageResetBufferMs);
+}
+
+export interface MakeUpTurnInput {
+  /** The failed reply is still in the chat, still marked to be taken again (`ChatMessage.limitRetryAt`). */
+  pending: boolean;
+  /** Its member is still on the team. */
+  member: boolean;
+  /** Its member replied since (the user asked again, or another run gave it a turn): nothing to take again. */
+  spokeSince: boolean;
+  /** A run goes, something holds the conversation, a team waits for confirmation, or a member waits for the user. */
+  held: boolean;
+  /** Times it was already looked at again for a held conversation. */
+  tries: number;
+  maxTries: number;
+}
+
+/** What a member's turn put off until a usage limit reset does when its timer fires. */
+export type MakeUpStep = 'take' | 'later' | 'give_up' | 'moot';
+
+/**
+ * A turn put off until a usage limit reset, at its time: taken (`take`) when it still stands and the conversation is
+ * free; moot (`moot`, dropped without a word: the user's own doing, or the member's) when the reply is gone or no
+ * longer marked, the member left or spoke since; else looked at again later (`later`) while tries are left, then
+ * given up with a note (`give_up`).
+ */
+export function makeUpStep(i: MakeUpTurnInput): MakeUpStep {
+  if (!i.pending || !i.member || i.spokeSince) return 'moot';
+  if (!i.held) return 'take';
+  return i.tries < i.maxTries ? 'later' : 'give_up';
+}
+
+/**
+ * Whether an automation's run that waits for the user reminds them, once, when its reminder comes due: only while it
+ * still waits and the automation is still on (an answer, or switching it off, ends the wait), and then as a
+ * notification too, where the user's notification settings want what it needs.
+ */
+export function pauseReminderSends(i: { waitingUser: boolean; automationOn: boolean }): boolean {
+  return i.waitingUser && i.automationOn;
 }
 
 export interface HeartbeatCheckInput {

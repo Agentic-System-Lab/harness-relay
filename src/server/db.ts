@@ -879,10 +879,13 @@ const MIGRATIONS: string[] = [
   // 69: default file permission level for a project's new tasks (`TaskGroupInfo.permission`: 'read-only' | 'edit' | 'auto' | 'full').
   `ALTER TABLE conversation_groups ADD COLUMN task_permission TEXT;`,
   // 70: durable runs (docs/proposals/durable-runs.md): one record for each run (`durable_runs`: its status, phase,
-  // checkpoint and restarts), the timers that wake one (`durable_timers`: a usage limit's reset, a model passed over,
-  // a pause reminder, a signal or a queued job's wake tried again), what starts one from outside (`durable_signals`,
-  // at most once for each key) and the run log (`run_events`). Where a run's turns stood (`conversations.resume`) and
-  // a tracking schedule's run in flight (`tracking.inFlight`) move into run records, and are no longer kept there.
+  // checkpoint and restarts), the timers that wake something later (`durable_timers`: a member's turn put off until a
+  // usage limit resets, a model passed over, a pause reminder, a signal or a queued job's wake tried again), what
+  // starts a run from outside (`durable_signals`, at most once for each key, with the run it was delivered to) and the
+  // run log (`run_events`). Where a run's turns stood (`conversations.resume`) and a tracking schedule's run in flight
+  // (`tracking.inFlight`) move into run records, and are no longer kept there; a conversation that had both keeps the
+  // turns (one run at a time), and the schedule's goal goes on at its next time. A reply whose member takes its turn
+  // again once its plan's usage limit resets says when (`messages.limit_retry_at`).
   `CREATE TABLE IF NOT EXISTS durable_runs (
     id              TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -923,7 +926,7 @@ const MIGRATIONS: string[] = [
     status          TEXT NOT NULL DEFAULT 'pending',
     attempts        INTEGER NOT NULL DEFAULT 0,
     max_attempts    INTEGER NOT NULL DEFAULT 3,
-    last_error      TEXT,
+    run_id          TEXT,
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL
   );
@@ -962,7 +965,9 @@ const MIGRATIONS: string[] = [
        AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = json_extract(s.tracking, '$.inFlight.chatId'))
        AND NOT EXISTS (SELECT 1 FROM durable_runs r WHERE r.conversation_id = json_extract(s.tracking, '$.inFlight.chatId'));
   UPDATE schedules SET tracking = json_remove(tracking, '$.inFlight')
-   WHERE json_valid(tracking) AND json_extract(tracking, '$.inFlight') IS NOT NULL;`,
+   WHERE json_valid(tracking) AND json_extract(tracking, '$.inFlight') IS NOT NULL;
+
+  ALTER TABLE messages ADD COLUMN limit_retry_at INTEGER;`,
 ];
 
 /**

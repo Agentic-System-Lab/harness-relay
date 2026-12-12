@@ -91,6 +91,8 @@ import {
   canTransitionRunStatus,
   heartbeatExpired,
   isTerminalRunStatus,
+  makeUpStep,
+  pauseReminderSends,
   recoveryStep as durableRecoveryStep,
   shouldContinueAsNew,
   signalDisposition,
@@ -2243,13 +2245,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('cross-checks the durable runs (records, restart recovery, timers, sleep, heartbeat, signals) against bend/durable.bend', async () => {
+  it('cross-checks the durable runs (records, restart recovery, timers, a turn put off for a usage limit, reminders, heartbeat, signals) against bend/durable.bend', async () => {
     const dur = await load('durable');
     const tag = (v: unknown) => (v as { $: string }).$;
     const statuses: [DurableRunStatus, string][] = [
       ['running', 'StatusRunning'],
       ['waiting_user', 'StatusWaitingUser'],
-      ['sleeping', 'StatusSleeping'],
       ['completed', 'StatusCompleted'],
       ['failed', 'StatusFailed'],
       ['aborted', 'StatusAborted'],
@@ -2322,28 +2323,52 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const wake of [0, 1, 2, 3])
         for (const now of [0, 1, 2, 3]) expect(timerIsDue(ts, wake, now)).toBe(dur.timer_is_due!({ $: b }, wake, now));
 
-    // A usage limit's sleep: the kind, a stop, a reset to come (or none, or past), within the longest sleep or not.
+    // A turn put off for a usage limit: the kind, a stop, a turn itself taken again, a reset to come (or none, or
+    // past), within the longest wait or not.
     const now = 1_000_000;
     for (const usage of [false, true])
       for (const aborted of [false, true])
-        for (const reset of ['none', 'past', 'near', 'far'] as const) {
-          const resetsAt = reset === 'none' ? undefined : reset === 'past' ? now - 1 : reset === 'near' ? now + 5_000 : now + 50_000;
-          const ts = usageResetWakeAt({
-            kind: usage ? 'usage-limit' : 'connection',
-            aborted,
-            ...(resetsAt !== undefined ? { resetsAt } : {}),
-            now,
-            maxSleepMs: 10_000,
-          });
-          const b = dur.may_sleep_for_usage_reset!(
-            { $: usage ? 'ErrUsageLimit' : 'ErrOther' },
-            aborted,
-            reset === 'near' || reset === 'far',
-            reset !== 'far',
-          );
-          expect(ts !== undefined).toBe(b);
-          if (ts !== undefined) expect(ts).toBeGreaterThan(resetsAt!);
-        }
+        for (const madeUp of [false, true])
+          for (const reset of ['none', 'past', 'near', 'far'] as const) {
+            const resetsAt = reset === 'none' ? undefined : reset === 'past' ? now - 1 : reset === 'near' ? now + 5_000 : now + 50_000;
+            const ts = usageResetWakeAt({
+              kind: usage ? 'usage-limit' : 'connection',
+              aborted,
+              madeUp,
+              ...(resetsAt !== undefined ? { resetsAt } : {}),
+              now,
+              maxWaitMs: 10_000,
+            });
+            const b = dur.may_put_off_for_usage_reset!(
+              { $: usage ? 'ErrUsageLimit' : 'ErrOther' },
+              aborted,
+              madeUp,
+              reset === 'near' || reset === 'far',
+              reset !== 'far',
+            );
+            expect(ts !== undefined).toBe(b);
+            if (ts !== undefined) expect(ts).toBeGreaterThan(resetsAt!);
+          }
+
+    // That turn, at its time: every input, the tries on both sides of the limit.
+    const makeUps: Record<string, string> = { MakeUpTake: 'take', MakeUpLater: 'later', MakeUpGiveUp: 'give_up', MakeUpMoot: 'moot' };
+    const madeSteps = new Set<string>();
+    for (const pending of [false, true])
+      for (const member of [false, true])
+        for (const spokeSince of [false, true])
+          for (const held of [false, true])
+            for (const tries of [0, 1, 2]) {
+              const ts = makeUpStep({ pending, member, spokeSince, held, tries, maxTries: 2 });
+              const b = dur.make_up_step!(pending, member, spokeSince, held, tries < 2);
+              expect(ts).toBe(makeUps[tag(b)]);
+              expect(ts === 'take').toBe(dur.make_up_takes!(b));
+              madeSteps.add(ts);
+            }
+    expect([...madeSteps].sort()).toEqual(Object.values(makeUps).sort());
+
+    for (const waitingUser of [false, true])
+      for (const automationOn of [false, true])
+        expect(pauseReminderSends({ waitingUser, automationOn })).toBe(dur.pause_reminder_sends!(waitingUser, automationOn));
 
     for (const enabled of [false, true])
       for (const waitingUser of [false, true])

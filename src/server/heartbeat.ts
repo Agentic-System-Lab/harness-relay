@@ -1,7 +1,8 @@
 /**
  * A turn's inactivity watchdog (docs/proposals/durable-runs.md, the activity heartbeat): an attempt whose CLI says
  * nothing for `ServerLimits.turnHeartbeatMinutes` is taken for hung, stopped, and left to the turn's retries, rather
- * than holding the conversation for the turn's whole time limit. Any event of the CLI's counts. It never fires while
+ * than holding the conversation for the turn's whole time limit. Any event of the CLI's counts, and any output of its
+ * process, parsed or not (`withOutputActivity()`, `alive()`). It never fires while
  * a tool call of the CLI's is under way (a command, a build, a subagent, which run as long as they run and tell
  * nothing meanwhile), nor while an approval or a browser hand-over waits for the user (`heartbeatExpired()`).
  */
@@ -51,6 +52,16 @@ export class TurnHeartbeat {
     else if (tool) this.tools.delete(tool.end);
     this.lastEventAt = this.now();
     this.arm();
+  }
+
+  /**
+   * Output of the CLI's process that made no event (a log line, a chunk the adapter waits to complete): a sign of life,
+   * which starts the silence again. Its timer is not set again for each piece (a chatty CLI writes many): it looks at
+   * when the last one came once it fires (`check()`).
+   */
+  alive(): void {
+    if (this.disposed || this.expired) return;
+    this.lastEventAt = this.now();
   }
 
   /** An approval or a hand-over waits for the user: the silence does not count until it is answered. */
