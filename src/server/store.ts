@@ -1954,6 +1954,38 @@ export class Store {
     return slot;
   }
 
+  /**
+   * The number of a member's reader in a conversation (`memberReader()`), made at its first need and kept with its
+   * session (`agent_sessions.reader_slot`): the same after a restart, gone with the conversation, never another's,
+   * never given again (`member_reader_slot` only grows).
+   */
+  memberReaderSlot(convId: string, agentId: string): number {
+    if (this.deleted.has(convId)) throw new Error('The conversation is deleted');
+    const slot = transaction(this.db, () => {
+      const row = this.db
+        .prepare('SELECT reader_slot FROM agent_sessions WHERE conversation_id = ? AND agent_id = ?')
+        .get(convId, agentId) as { reader_slot: number | null } | undefined;
+      if (row?.reader_slot != null) return Number(row.reader_slot);
+      const next = Number(
+        this.db
+          .prepare(
+            `INSERT INTO app_settings (key, value) VALUES ('member_reader_slot', '1')
+          ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1 RETURNING value`,
+          )
+          .get()?.value,
+      );
+      this.db
+        .prepare(
+          `INSERT INTO agent_sessions (conversation_id, agent_id, reader_slot) VALUES (?, ?, ?)
+           ON CONFLICT(conversation_id, agent_id) DO UPDATE SET reader_slot = excluded.reader_slot`,
+        )
+        .run(convId, agentId, next);
+      return next;
+    });
+    if (!Number.isSafeInteger(slot) || slot < 1) throw new Error('Invalid member reader slot');
+    return slot;
+  }
+
   hasProjectFiles(id: string): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM project_attachments WHERE group_id = ? LIMIT 1').get(id));
   }
