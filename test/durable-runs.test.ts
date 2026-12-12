@@ -9,11 +9,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
-import { existsSync, readFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compactFreshHistory } from '../src/server/continueAsNew';
+import { compactFreshHistory, writeEarlierMessages } from '../src/server/continueAsNew';
 import { DurableRunStore } from '../src/server/durableRuns';
 import { TurnHeartbeat } from '../src/server/heartbeat';
+import { runProcess } from '../src/server/process';
 import { ProviderService } from '../src/server/providers';
 import { Scheduler } from '../src/server/scheduler';
 import { DURABLE_LIMITS } from '../src/shared/durable';
@@ -400,6 +413,35 @@ describe("a turn's inactivity watchdog (TurnHeartbeat)", () => {
   });
 });
 
+describe("a turn's watchdog and its CLI's own output", () => {
+  it('takes any output of the CLI for a sign of life, though its adapter makes no event of it', async () => {
+    settings.setLimits({ turnHeartbeatMinutes: 1, turnRetries: 1, modelSwitches: 0 });
+    let now = 1_700_000_000_000;
+    const o = orchestratorWith({}, () => now);
+    const conv = solo();
+    let attempts = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      fake.inTurn = async () => {
+        if (++attempts > 1) return;
+        // A minute and more without an event its adapter reads, but writing all along (a progress bar, say).
+        for (let i = 0; i < 3; i++) {
+          now += 30_000;
+          await runProcess({ bin: process.execPath, args: ['-e', "process.stdout.write('.')"], env: process.env });
+          await vi.advanceTimersByTimeAsync(30_000);
+        }
+      };
+      await withLang('en', () => o.send(conv.id, 'a long build'));
+      await finish(conv.id);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(attempts).toBe(1);
+    expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'done' });
+    expect(store.durable.conversationEvents(conv.id).map((e) => e.kind)).not.toContain('turn_heartbeat_timeout');
+  });
+});
+
 describe('a run Harness Relay stopping cut off, whatever started it', () => {
   it('ends a run with nothing left to do, and leaves one waiting for the user to the answer', async () => {
     const quiet = solo();
@@ -604,15 +646,23 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(calls).toEqual([]);
     const later = store.durable.pendingTimers(conv.id)[0]!;
     expect(later).toMatchObject({ kind: 'usage_reset', wakeAt: now + DURABLE_LIMITS.queueRetryMs, payload: { tries: 1 } });
+    // Looked at again without an entry in the run log for each look: what is logged is when it was set and first fired.
+    const logged = () => store.durable.conversationEvents(conv.id).filter((e) => /^timer_|^turn_made_up$/.test(e.kind)).length;
+    const before = logged();
+    now = later.wakeAt;
+    await s.durableTimersTick(now);
+    expect(store.durable.pendingTimers(conv.id)[0]).toMatchObject({ payload: { tries: 2 } });
+    expect(logged()).toBe(before);
     // Still held at its last look: given up, and the chat says so.
+    const last = store.durable.pendingTimers(conv.id)[0]!;
     store.durable.scheduleTimer({
       kind: 'usage_reset',
       conversationId: conv.id,
-      dedupeKey: later.dedupeKey!,
-      wakeAt: later.wakeAt,
-      payload: { ...later.payload, tries: DURABLE_LIMITS.queueRetries },
+      dedupeKey: last.dedupeKey!,
+      wakeAt: last.wakeAt,
+      payload: { ...last.payload, tries: DURABLE_LIMITS.queueRetries },
     });
-    now = later.wakeAt;
+    now = last.wakeAt;
     await s.durableTimersTick(now);
     expect(calls).toEqual([]);
     expect(notes(conv).at(-1)).toBe(
@@ -620,6 +670,215 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     );
     expect(agentMessages(conv).at(-1)!.limitRetryAt).toBeUndefined();
     expect(store.durable.pendingTimers(conv.id)).toEqual([]);
+  });
+
+  it('is put off once at most, also when a restart carries on the turn taken again, the plan still out', async () => {
+    let now = 1_700_000_000_000;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    // The plan resets an hour after each look: still out when the turn is taken again.
+    const stillOut = (s: InstanceType<typeof Store> = store) =>
+      orchestratorWith({ models: async () => CATALOG, accounts: async () => [''], usageResetAt: async () => now + HOUR }, () => now, s);
+    const o = stillOut();
+    const conv = solo();
+    fake.fail = outOfUsage();
+    await withLang('en', () => o.send(conv.id, 'long task'));
+    await finish(conv.id);
+    // Taken again, and cut off by a stop during that turn.
+    let started!: () => void;
+    const inTurn = new Promise<void>((r) => (started = r));
+    let release!: () => void;
+    fake.gates = { Alice: new Promise<void>((r) => (release = r)) };
+    fake.inTurn = async () => started();
+    now = store.durable.pendingTimers(conv.id)[0]!.wakeAt;
+    await new Scheduler(store, o, () => now).durableTimersTick(now);
+    await inTurn;
+    fake.inTurn = undefined;
+    o.stopAll();
+    release();
+    await o.settled(10_000);
+    o.stoppedCleanly();
+    fake.gates = {};
+    // Carried on at the next start, still the turn taken again: out once more, it fails as any turn.
+    const s2 = new Store(db);
+    await stillOut(s2).resumeInterrupted();
+    await finish(conv.id);
+    const live = s2.get(conv.id)!;
+    expect(s2.durable.listRuns(conv.id)[0]).toMatchObject({ origin: 'usage_reset', resumes: 1, status: 'failed' });
+    expect(agentMessages(live).at(-1)).toMatchObject({ status: 'error' });
+    expect(agentMessages(live).every((m) => m.limitRetryAt === undefined)).toBe(true);
+    expect(s2.durable.pendingTimers(conv.id).filter((t) => t.kind === 'usage_reset')).toEqual([]);
+  });
+
+  it("in an automation's run, is that run's alone to take again: its event is not sent again too, and its rules hold", async () => {
+    let now = 1_700_000_000_000;
+    const resetsAt = now + 2 * HOUR;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(resetsAt, () => now);
+    const conv = solo();
+    // It may approve nothing (`approvals: 'deny'`), and what it asks for needs an approval.
+    conv.schedule = automation({ text: 'please install what the mail asks', updatedAt: now });
+    store.saveSchedule(conv);
+    let looks = 0;
+    const s = new Scheduler(
+      store,
+      o,
+      () => now,
+      async () =>
+        ++looks === 1
+          ? { state: { files: { 'inbox/a.txt': '1:1' } }, event: '{"file":"inbox/a.txt"}', total: 1 }
+          : { state: { files: { 'inbox/a.txt': '1:1' } }, total: 0 },
+    );
+    fake.fail = outOfUsage();
+    await withLang('en', () => s.check(conv.id));
+    await finish(conv.id);
+    // One owner for the failure: the turn put off, the event settled with its run and never sent again too.
+    const [signal] = store.durable.listSignals(conv.id);
+    expect(signal!.status).toBe('completed');
+    expect(store.durable.pendingTimers(conv.id).map((t) => t.kind)).toEqual(['usage_reset']);
+    expect(notes(conv).join('\n')).not.toContain('sent again');
+    // Taken again as the automation's run would have taken it: the approval it may not give is refused at once.
+    fake.fail = undefined;
+    calls.length = 0;
+    now = wake(resetsAt);
+    await s.durableTimersTick(now);
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Alice']);
+    expect(textOf(agentMessages(conv).at(-1)!)).toContain('Alice skipped');
+    expect(store.durable.listRuns(conv.id)[0]).toMatchObject({ origin: 'usage_reset', status: 'completed' });
+  });
+
+  it("is never put off in a tracking schedule's run, which its schedule tries again", async () => {
+    let now = Date.UTC(2026, 0, 5, 8, 0);
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(now + HOUR, () => now);
+    const conv = solo();
+    conv.schedule = automation({ repeat: { kind: 'daily', time: '09:00' }, updatedAt: now, nextRunAt: now + HOUR, goal: 'CI passes' });
+    store.saveSchedule(conv);
+    fake.fail = outOfUsage();
+    now += HOUR;
+    await new Scheduler(store, o, () => now).tick();
+    await finish(conv.id);
+    expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'error' });
+    expect(agentMessages(conv).at(-1)!.limitRetryAt).toBeUndefined();
+    expect(store.durable.pendingTimers(conv.id).filter((t) => t.kind === 'usage_reset')).toEqual([]);
+    expect(store.get(conv.id)!.schedule!.tracking!.retry).toMatchObject({ attempt: 1 });
+  });
+
+  it('takes every member put off to the same reset in one run', async () => {
+    let now = 1_700_000_000_000;
+    const resetsAt = now + HOUR;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(resetsAt, () => now);
+    const conv = duo();
+    fake.fail = () => new AgentRunError("You've hit your usage limit");
+    await withLang('en', () => o.send(conv.id, 'long task'));
+    await finish(conv.id);
+    expect(store.durable.pendingTimers(conv.id).map((t) => t.kind)).toEqual(['usage_reset', 'usage_reset']);
+    fake.fail = undefined;
+    calls.length = 0;
+    now = wake(resetsAt);
+    await new Scheduler(store, o, () => now).durableTimersTick(now);
+    await finish(conv.id);
+    // One run for both, neither waiting for the other's turn.
+    expect(calls.map((c) => c.name).sort()).toEqual(['Alice', 'Bob']);
+    expect(store.durable.listRuns(conv.id).filter((r) => r.origin === 'usage_reset')).toHaveLength(1);
+    expect(store.durable.pendingTimers(conv.id)).toEqual([]);
+    // Looked at once each: the run log keeps what was decided, not each look.
+    const made = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'turn_made_up');
+    expect(made.map((e) => e.detail?.step)).toEqual(['take', 'take']);
+  });
+
+  it('runs the turn taken again on its own model, no longer passed over once the limit reset, however soon it did', async () => {
+    let now = 1_700_000_000_000;
+    // The plan resets in 5 minutes: its model was passed over for 10.
+    const resetsAt = now + 5 * MIN;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(resetsAt, () => now);
+    const conv = solo();
+    fake.fail = outOfUsage();
+    await withLang('en', () => o.send(conv.id, 'long task'));
+    await finish(conv.id);
+    const ownModel = calls.at(-1)!.model;
+    expect(store.durable.cooldownKeys(now)).toHaveLength(1);
+    // Moves to another model are allowed by now: a model still passed over would be moved from at once.
+    settings.setLimits({ turnRetries: 0, modelSwitches: 1 });
+    fake.fail = undefined;
+    calls.length = 0;
+    now = wake(resetsAt);
+    await new Scheduler(store, o, () => now).durableTimersTick(now);
+    await finish(conv.id);
+    expect(calls.map((c) => [c.name, c.model])).toEqual([['Alice', ownModel]]);
+    expect(store.durable.cooldownKeys(now)).toEqual([]);
+  });
+
+  it('is not copied into a branch, which has no timer for it, and goes when its member leaves the team', async () => {
+    const now = 1_700_000_000_000;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(now + HOUR, () => now);
+    const conv = duo();
+    fake.fail = outOfUsage();
+    await withLang('en', () => o.send(conv.id, 'long task'));
+    await finish(conv.id);
+    const [alice] = agentMessages(conv);
+    expect(alice!.limitRetryAt).toBeDefined();
+    const branch = await o.branch(conv.id, agentMessages(conv).at(-1)!.id);
+    expect(branch.messages.some((m) => m.limitRetryAt !== undefined)).toBe(false);
+    expect(new Store(db).get(branch.id)!.messages.some((m) => m.limitRetryAt !== undefined)).toBe(false);
+    expect(store.durable.pendingTimers(branch.id)).toEqual([]);
+    // Alice leaves the team: her turn put off is moot, the reply no longer says it.
+    conv.agents = [agents[1]!];
+    store.saveMeta(conv);
+    o.teamSetByHand(conv, true);
+    expect(alice!.limitRetryAt).toBeUndefined();
+    expect(store.durable.pendingTimers(conv.id)).toEqual([]);
+  });
+
+  it('is never taken over a run a restart carries on, however the scheduler finds it due first', async () => {
+    let now = 1_700_000_000_000;
+    const resetsAt = now + HOUR;
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    const o = usageLimited(resetsAt, () => now);
+    const first = solo();
+    const second = duo();
+    // Bob's turn in the second chat is put off until the reset.
+    fake.fail = outOfUsage('Bob');
+    await withLang('en', () => o.send(second.id, 'first question'));
+    await finish(second.id);
+    fake.fail = undefined;
+    // A run in each chat (the first one's started first), both cut off by a stop during Alice's turn.
+    let release!: () => void;
+    fake.gate = new Promise<void>((r) => (release = r));
+    let started = 0;
+    let both!: () => void;
+    const inTurns = new Promise<void>((r) => (both = r));
+    fake.inTurn = async () => {
+      if (++started === 2) both();
+    };
+    await withLang('en', () => o.send(first.id, 'one'));
+    await withLang('en', () => o.send(second.id, 'two'));
+    await inTurns;
+    fake.inTurn = undefined;
+    o.stopAll();
+    release();
+    await o.settled(10_000);
+    o.stoppedCleanly();
+    fake.gate = Promise.resolve();
+    const cut = store.durable.listRuns(second.id)[0]!;
+    expect(cut.status).toBe('running');
+    // The next start, the reset come meanwhile: the first look for timers comes while the runs carry on.
+    now = wake(resetsAt);
+    const s2 = new Store(db);
+    const o2 = usageLimited(resetsAt, () => now, s2);
+    const carrying = o2.resumeInterrupted();
+    await new Scheduler(s2, o2, () => now).durableTimersTick(now);
+    await carrying;
+    await finish(first.id);
+    await finish(second.id);
+    // The carried-on run went on, with Bob's turn in it (which calls the one put off off), and no run took it first.
+    expect(s2.durable.getRun(cut.id)).toMatchObject({ status: 'completed', resumes: 1 });
+    expect(s2.durable.listRuns(second.id).filter((r) => r.origin === 'usage_reset')).toEqual([]);
+    expect(agentMessages(s2.get(second.id)!).at(-1)).toMatchObject({ author: { agentId: 'b' }, status: 'done' });
+    expect(s2.durable.pendingTimers(second.id)).toEqual([]);
   });
 
   it('fails as before with no reset to wait for, or one too far off', async () => {
@@ -914,6 +1173,51 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(failed.snapshot).not.toContain('this file');
   });
 
+  // A member at edit permission may write in the chat's attachments folder: the server, which is not sandboxed, never
+  // writes there through a link the member left, nor over a file of its; it removes only its own earlier folders.
+  it.skipIf(process.platform === 'win32')(
+    'writes the earlier messages only in a folder made now, never through a link a member left, and removes only its own earlier one',
+    () => {
+      const convId = `earlier-${Date.now()}`;
+      const dir = attachmentsDir(convId);
+      mkdirSync(dir, { recursive: true });
+      const outside = mkdtempSync(join(tmpdir(), 'relay-outside-'));
+      writeFileSync(join(outside, 'precious.txt'), 'keep me');
+      const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+      // A member's links where the server's folders go, one to a folder and one to a file outside, and another
+      // member's folder whose name starts as this member's does.
+      symlinkSync(outside, join(dir, `earlier-messages-a-${uuid}`));
+      symlinkSync(join(outside, 'precious.txt'), join(dir, 'earlier-messages.txt'));
+      mkdirSync(join(dir, `earlier-messages-a-b-${uuid}`));
+      try {
+        const first = writeEarlierMessages(convId, 'a', 'first');
+        expect(readFileSync(first, 'utf8')).toBe('first');
+        expect(statSync(first).mode & 0o777).toBe(0o600);
+        expect(statSync(join(first, '..')).mode & 0o777).toBe(0o700);
+        const second = writeEarlierMessages(convId, 'a', 'second');
+        // Made anew in a folder of its own, the earlier one gone.
+        expect(second).not.toBe(first);
+        expect(existsSync(first)).toBe(false);
+        expect(readFileSync(second, 'utf8')).toBe('second');
+        // What the links point at is as it was, the links themselves still there, and the other member's folder kept.
+        expect(readFileSync(join(outside, 'precious.txt'), 'utf8')).toBe('keep me');
+        expect(readdirSync(outside)).toEqual(['precious.txt']);
+        expect(lstatSync(join(dir, `earlier-messages-a-${uuid}`)).isSymbolicLink()).toBe(true);
+        expect(existsSync(join(dir, `earlier-messages-a-b-${uuid}`))).toBe(true);
+        // The chat's attachments folder itself a link: nothing is written.
+        const linked = `earlier-linked-${Date.now()}`;
+        mkdirSync(join(attachmentsDir(linked), '..'), { recursive: true });
+        symlinkSync(outside, attachmentsDir(linked));
+        expect(() => writeEarlierMessages(linked, 'a', 'text')).toThrow();
+        expect(readdirSync(outside)).toEqual(['precious.txt']);
+        rmSync(attachmentsDir(linked));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('sends a fresh session the summary in place of the oldest messages, logs it, and counts them all as seen', async () => {
     settings.setLimits({ freshHistoryMaxChars: 2_000 });
     const o = orchestratorWith();
@@ -936,10 +1240,11 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(chat).toContain('question 11:');
     expect(calls[0]!.prompt).toContain('and now?');
     // The messages it summarized, whole, in a file of the chat's own it may read, named in the summary.
-    const file = join(attachmentsDir(conv.id), 'earlier-messages', 'a.txt');
-    expect(existsSync(file)).toBe(true);
+    const folders = readdirSync(attachmentsDir(conv.id)).filter((n) => n.startsWith('earlier-messages-a-'));
+    expect(folders).toHaveLength(1);
+    const file = join(attachmentsDir(conv.id), folders[0]!, 'earlier-messages.txt');
     expect(readFileSync(file, 'utf8')).toContain('question 0:');
-    expect(calls[0]!.prompt).toContain('earlier-messages');
+    expect(calls[0]!.prompt).toContain(folders[0]!);
     expect(calls[0]!.attachmentsDir).toBe(attachmentsDir(conv.id));
     const logged = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'history_compacted');
     expect(logged).toHaveLength(1);
@@ -1019,12 +1324,19 @@ describe('the run records over the HTTP API', () => {
       'Accept-Language': 'en',
     };
     const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    const earlier = agentMessages(conv).at(-1)!;
     fake.fail = () => new AgentRunError("You've hit your usage limit");
     await withLang('en', () => o.send(conv.id, 'long task'));
     await finish(conv.id);
     const reply = agentMessages(conv).at(-1)!;
     expect(reply.limitRetryAt).toBeDefined();
     const url = (id: string) => `/api/conversations/${conv.id}/messages/${encodeURIComponent(id)}/limit-retry`;
+    // Called off from another reply of the same member: that one is not the reply put off, which still waits.
+    expect((await app.request(url(earlier.id), { method: 'DELETE', headers })).status).toBe(200);
+    expect(store.durable.pendingTimers(conv.id)).toHaveLength(1);
+    expect(reply.limitRetryAt).toBeDefined();
     // Signed out, or from another site: refused, and it still waits.
     expect(
       (await app.request(url(reply.id), { method: 'DELETE', headers: { Host: headers.Host, 'Content-Type': 'application/json' } })).status,

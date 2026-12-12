@@ -2587,6 +2587,9 @@ def Laws.durable_usage_wait_needs_a_future_reset(err, ab, mu, cap):
     case Dur.ErrUsageLimit{} False{} False{}:
       {==}
 
+def Laws.durable_usage_wait_for_a_known_reset_within_its_cap():
+  {==}
+
 def Laws.durable_usage_wait_within_its_cap(err, ab, mu, fut):
   match err ab mu:
     case Dur.ErrOther{} _ _:
@@ -2621,6 +2624,15 @@ def Laws.durable_make_up_moot_once_the_member_spoke(p, m, h, t):
       {==}
 
 def Laws.durable_make_up_gives_up_without_tries():
+  {==}
+
+def Laws.durable_make_up_moot_once_the_reply_is_gone(m, sp, h, t):
+  {==}
+
+def Laws.durable_make_up_taken_when_free(t):
+  {==}
+
+def Laws.durable_make_up_looked_at_again_while_tries_left():
   {==}
 
 def Laws.durable_reminder_never_after_the_answer(on):
@@ -2669,6 +2681,39 @@ def Laws.durable_pending_signal_never_tried_past_its_limit(m, f):
       Laws.durable_pending_signal_never_tried_past_its_limit(p, f)
 
 def Laws.durable_failed_signal_tried_again_below_its_limit(m):
+  {==}
+
+def Laws.durable_signal_settled_when_its_turn_is_put_off(f, s, w):
+  match f s w:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+
+def Laws.durable_signal_settled_when_stopped(f, w, p):
+  match f:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.durable_signal_settled_while_the_user_is_asked(f, s, p):
+  match f s:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.durable_signal_settled_with_a_run_that_did_not_fail(s, w, p):
+  {==}
+
+def Laws.durable_signal_fails_with_a_run_that_failed_alone():
   {==}
 
 def Laws.durable_continue_as_new_never_for_a_resumed_session(en, ex):

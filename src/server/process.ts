@@ -280,7 +280,6 @@ export interface SpawnRecording {
 
 let recorder: SpawnRecorder | undefined;
 
-/** Sets the recorder every process started from now on is told of (undefined: none). */
 /** What every process started within `withOutputActivity()` calls on each piece of its output. */
 const outputActivity = new AsyncLocalStorage<() => void>();
 
@@ -293,6 +292,7 @@ export function withOutputActivity<T>(onOutput: () => void, fn: () => T): T {
   return outputActivity.run(onOutput, fn);
 }
 
+/** Sets the recorder every process started from now on is told of (undefined: none). */
 export function recordSpawns(r: SpawnRecorder | undefined): void {
   recorder = r;
 }

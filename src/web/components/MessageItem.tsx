@@ -2036,7 +2036,6 @@ export const MessageItem = memo(function MessageItem({
   );
 });
 
-/** An agent's reply, with what the lead agent's review marked in it. */
 /**
  * A reply that failed on its plan's usage limit, which its member answers again by itself once the limit resets
  * (`ChatMessage.limitRetryAt`): when, in this browser's time, and Cancel, which calls it off.
@@ -2077,6 +2076,7 @@ function LimitRetry({ convId, messageId, name, at }: { convId: string; messageId
   );
 }
 
+/** An agent's reply, with what the lead agent's review marked in it. */
 function AgentMessage({
   msg,
   convId,

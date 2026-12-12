@@ -9,7 +9,7 @@ import Base
 #     `make_up_step`
 #   - an automation waiting for the user, reminded once: `pause_reminder_sends`
 #   - the turn's inactivity watchdog: `heartbeat_expired`
-#   - a signal whose run failed: `signal_disposition`
+#   - a signal whose run failed: `signal_disposition`; the signal of a run that ends: `signal_fails_with_run`
 #   - a fresh session's history cut down: `should_continue_as_new`
 
 # --- A run's record ----------------------------------------------------------
@@ -305,6 +305,23 @@ def signal_disposition(status: SignalStatus, attempts: Nat, max_attempts: Nat, f
       signal_by_attempts(Nat.is_lt(attempts, max_attempts), failed)
     case SigDelivered{}:
       signal_by_attempts(Nat.is_lt(attempts, max_attempts), failed)
+
+# The signal that started a run, as the run ends (`signalFailsWithRun()`): failed with it only when the run failed by
+# itself and nothing else carries its work on (the user's answer, a turn put off until a usage limit resets).
+def signal_fails_with_run(failed: Bool, stopped: Bool, waiting_user: Bool, put_off: Bool) -> Bool:
+  match failed:
+    case False{}:
+      False{}
+    case True{}:
+      match stopped:
+        case True{}:
+          False{}
+        case False{}:
+          match waiting_user:
+            case True{}:
+              False{}
+            case False{}:
+              Bool.not(put_off)
 
 # --- A fresh session's history cut down ---------------------------------------
 

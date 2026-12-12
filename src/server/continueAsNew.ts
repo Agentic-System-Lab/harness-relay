@@ -8,11 +8,9 @@
  * names a file holding those messages as the chat has them (`writeEarlierMessages()`), which the member can read
  * when a detail matters. Every piece of it is data from the chat: escaped as the chat is.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { DURABLE_LIMITS, shouldContinueAsNew } from '../shared/durable';
 import type { ChatMessage, Conversation } from '../shared/types';
-import { attachmentsDir, safeFileName } from './attachments';
+import { replaceOwnFile, safeFileName } from './attachments';
 import { dataBody, dataLine } from './gateway';
 
 /** The blocks of a turn's prompt the summary's text can neither end nor open. */
@@ -135,14 +133,12 @@ export interface FreshHistory {
 /**
  * Writes the messages a fresh session's summary stands for, as the turn's prompt renders the chat, into a file of the
  * conversation's attachments folder (which the turn's CLI is given to read, as the user's files are), one for each
- * member, written again at each such turn: what the member reads is what the chat holds now. Its path.
+ * member, made anew at each such turn in a folder of its own (`replaceOwnFile()`: a member at edit permission may
+ * write there, so never at a name it could have prepared), the member's earlier one removed: what the member reads is
+ * what the chat holds now. Its path.
  */
 export function writeEarlierMessages(convId: string, agentId: string, text: string): string {
-  const dir = join(attachmentsDir(convId), 'earlier-messages');
-  mkdirSync(dir, { recursive: true });
-  const path = join(dir, `${safeFileName(agentId)}.txt`);
-  writeFileSync(path, text);
-  return path;
+  return replaceOwnFile(convId, `earlier-messages-${safeFileName(agentId)}`, 'earlier-messages.txt', text);
 }
 
 /**

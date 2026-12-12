@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { constants, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { chmod, copyFile, cp, mkdir } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
 import { cutName, isWindowsDevice, pathClash } from '../shared/fileNames';
@@ -219,6 +219,30 @@ function writeFolder(root: string, folder: string, files: FolderFileData[]): voi
       throw err;
     }
   }
+}
+
+/**
+ * Writes a file of Harness Relay's own (no upload) where a member's turn reads the chat's files: the conversation's
+ * attachments folder, which a member at edit permission may write too. So, as uploads are, only at a name made now
+ * that nothing of an agent's can stand at (`<prefix>-<random>/`, made without `recursive`, the file created `wx`:
+ * never through a link, never over a file), `0700` and `0600`, and never in a folder that is a link. The ones written
+ * before under the same `prefix` go first: the folders themselves (`lstat`), never what a link points at. Its path.
+ */
+const OWN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function replaceOwnFile(convId: string, prefix: string, name: string, text: string): string {
+  const dir = attachmentsDir(convId);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!lstatSync(dir).isDirectory()) throw new Error("The chat's attachments folder is not a folder");
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const own = entry.name.startsWith(`${prefix}-`) && OWN_ID.test(entry.name.slice(prefix.length + 1));
+    if (own && entry.isDirectory()) rmSync(join(dir, entry.name), { recursive: true, force: true });
+  }
+  const folder = join(dir, `${prefix}-${randomUUID()}`);
+  mkdirSync(folder, { mode: 0o700 });
+  const path = join(folder, safeFileName(name));
+  writeFileSync(path, text, { mode: 0o600, flag: 'wx' });
+  return path;
 }
 
 /** Give each message its own files, including when several runs use the same automation. */

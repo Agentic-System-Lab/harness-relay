@@ -2139,6 +2139,10 @@ law durable_usage_wait_needs_a_future_reset:
   for cap: Bool
   {Dur.may_put_off_for_usage_reset(err, ab, mu, False{}, cap) == False{} : Bool}
 
+# And it is put off whenever a usage limit's reset is known and within the cap (the laws above are not met by never).
+law durable_usage_wait_for_a_known_reset_within_its_cap:
+  {Dur.may_put_off_for_usage_reset(Dur.ErrUsageLimit{}, False{}, False{}, True{}, True{}) == True{} : Bool}
+
 law durable_usage_wait_within_its_cap:
   for err: Dur.ErrorClass
   for ab: Bool
@@ -2164,6 +2168,22 @@ law durable_make_up_moot_once_the_member_spoke:
 
 law durable_make_up_gives_up_without_tries:
   {Dur.make_up_step(True{}, True{}, False{}, True{}, False{}) == Dur.MakeUpGiveUp{} : Dur.MakeUpStep}
+
+# A turn put off whose reply is gone is moot.
+law durable_make_up_moot_once_the_reply_is_gone:
+  for m: Bool
+  for sp: Bool
+  for h: Bool
+  for t: Bool
+  {Dur.make_up_step(False{}, m, sp, h, t) == Dur.MakeUpMoot{} : Dur.MakeUpStep}
+
+# One that still stands is taken as soon as the conversation is free, and looked at again while it is held.
+law durable_make_up_taken_when_free:
+  for t: Bool
+  {Dur.make_up_step(True{}, True{}, False{}, False{}, t) == Dur.MakeUpTake{} : Dur.MakeUpStep}
+
+law durable_make_up_looked_at_again_while_tries_left:
+  {Dur.make_up_step(True{}, True{}, False{}, True{}, True{}) == Dur.MakeUpLater{} : Dur.MakeUpStep}
 
 law durable_reminder_never_after_the_answer:
   for on: Bool
@@ -2216,6 +2236,35 @@ law durable_pending_signal_never_tried_past_its_limit:
 law durable_failed_signal_tried_again_below_its_limit:
   for m: Nat
   {Dur.signal_disposition(Dur.SigDelivered{}, 0n, 1n+m, True{}) == Dur.DispRetry{} : Dur.SignalDisp}
+
+# The signal of a run that ends: one failure has one owner. A turn put off until a usage limit resets carries the
+# run's work on, so its signal is settled, never tried again too; nor when stopped, nor while the user is asked.
+law durable_signal_settled_when_its_turn_is_put_off:
+  for f: Bool
+  for s: Bool
+  for w: Bool
+  {Dur.signal_fails_with_run(f, s, w, True{}) == False{} : Bool}
+
+law durable_signal_settled_when_stopped:
+  for f: Bool
+  for w: Bool
+  for p: Bool
+  {Dur.signal_fails_with_run(f, True{}, w, p) == False{} : Bool}
+
+law durable_signal_settled_while_the_user_is_asked:
+  for f: Bool
+  for s: Bool
+  for p: Bool
+  {Dur.signal_fails_with_run(f, s, True{}, p) == False{} : Bool}
+
+law durable_signal_settled_with_a_run_that_did_not_fail:
+  for s: Bool
+  for w: Bool
+  for p: Bool
+  {Dur.signal_fails_with_run(False{}, s, w, p) == False{} : Bool}
+
+law durable_signal_fails_with_a_run_that_failed_alone:
+  {Dur.signal_fails_with_run(True{}, False{}, False{}, False{}) == True{} : Bool}
 
 law durable_continue_as_new_never_for_a_resumed_session:
   for en: Bool

@@ -276,6 +276,7 @@
               </ol>
             </details>
           </li>
+          <li><a href="#interrupted">When the work is interrupted</a></li>
           <li><a href="#voice-input">Voice input</a></li>
           <li>
             <details>
@@ -509,6 +510,69 @@
               <a href="../../use-cases/#launch-copy">Read the competition, then write the launch</a>.
             </figcaption>
           </figure>
+        </section>
+
+        <section id="interrupted" aria-labelledby="interrupted-title">
+          <h2 id="interrupted-title">When the work is interrupted</h2>
+          <p>
+            A team's work can take hours, and things happen meanwhile: Harness Relay restarts for an update, a member's
+            plan runs out, a program stops answering. Harness Relay keeps a record of each run as it goes, so the work
+            picks up where it stopped rather than being lost, and you step in only where it cannot.
+          </p>
+          <table class="doc-table">
+            <thead>
+              <tr>
+                <th scope="col">What happens</th>
+                <th scope="col">What Harness Relay does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Harness Relay stops mid-run</th>
+                <td>
+                  An update, a restart or a crash: once it is back, the team carries on by itself, the members it cut off
+                  first. Their replies say <b>(cut off when Harness Relay stopped)</b>, and each is told that what it did is
+                  done. After two times in a row, or once you changed the team's mode, it waits for you: press
+                  <b>Let the team continue</b>.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">A member's plan runs out</th>
+                <td>
+                  When its program says when the limit resets, the rest of the team goes on, and at that time the member
+                  answers again by itself, reading the question it missed, also if Harness Relay restarted meanwhile. Its
+                  reply says when, and <b>Cancel</b> calls it off. If the chat is busy then, it waits up to half an hour,
+                  then says it gave up.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">A member's program stops answering</th>
+                <td>
+                  One that says and writes nothing for 15 minutes, while no command of its runs and nothing waits for you,
+                  is stopped, and its turn is tried again.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">A member starts over in a long chat</th>
+                <td>
+                  A new member, or one whose model changed, reads the newest messages as they were written and the older
+                  ones as a short summary, with all of them in a file it can open for a detail.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">An automation's run fails</th>
+                <td>
+                  What started it (a mail it found, a program's call) is sent again 2 and then 10 minutes later; after a
+                  third failure, a note says so. Its retries, and the reminder of a question waiting for you, are kept
+                  across a restart. <a href="../automations/#unattended">While nobody is watching</a>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            How long each of these waits, and how many times in a row a run carries on, are under
+            <a href="../tools/#runtime-limits">Runtime limits</a>.
+          </p>
         </section>
 
         <section id="voice-input" aria-labelledby="voice-input-title">

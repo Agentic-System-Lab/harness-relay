@@ -171,7 +171,22 @@ export interface TimerOptions {
   conversationId?: string;
   runId?: string;
   dedupeKey?: string;
+  /**
+   * What its handler needs. `tries`, a count above 0, marks the same timer set again by its handler to look again later
+   * (a held conversation): set and fired without an entry of its own in the run log, which says when it was first set,
+   * when it first fired and what its handler decided in the end (`looksAgain()`).
+   */
   payload?: Record<string, unknown>;
+}
+
+/** The same timer set again by its handler to look again later (`TimerOptions.payload`'s `tries`). */
+function looksAgain(payload: Record<string, unknown>): boolean {
+  return typeof payload.tries === 'number' && payload.tries > 0;
+}
+
+/** When a reply says its member takes its turn again: the limit's reset a `usage_reset` timer was set to (`payload.at`). */
+export function limitRetryTime(timer: DurableTimerRecord): number {
+  return typeof timer.payload.at === 'number' ? timer.payload.at : timer.wakeAt;
 }
 
 /** A change to a run's checkpoint: a value sets its key, `null` removes it, a key left out stays as it is. */
@@ -451,7 +466,7 @@ export class DurableRunStore {
         )
         .run(id, opts.kind, nul(opts.conversationId), nul(opts.runId), nul(opts.dedupeKey), opts.wakeAt, JSON.stringify(payload), ts, ts);
     }
-    if (opts.conversationId && opts.kind !== 'model_cooldown') {
+    if (opts.conversationId && opts.kind !== 'model_cooldown' && !looksAgain(payload)) {
       this.log(opts.conversationId, opts.runId, 'timer_scheduled', { timerId: id, kind: opts.kind, wakeAt: opts.wakeAt }, ts);
     }
     return {
@@ -488,7 +503,9 @@ export class DurableRunStore {
       if (Number(res.changes) !== 1) return;
       const row = this.db.prepare('SELECT * FROM durable_timers WHERE id = ?').get(timerId) as unknown as TimerRow;
       claimed = toTimer(row);
-      if (claimed.conversationId) this.log(claimed.conversationId, claimed.runId, 'timer_fired', { timerId, kind: claimed.kind }, now);
+      if (claimed.conversationId && !looksAgain(claimed.payload)) {
+        this.log(claimed.conversationId, claimed.runId, 'timer_fired', { timerId, kind: claimed.kind }, now);
+      }
     });
     return claimed;
   }
@@ -534,6 +551,19 @@ export class DurableRunStore {
     return n;
   }
 
+  /**
+   * The replies whose member takes its turn again once a usage limit resets, and when (`usage_reset`): what a chat's
+   * replies say of it is read from these timers alone, never kept with the replies (`Store.load()`).
+   */
+  limitRetries(conversationId: string): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const t of this.pendingTimers(conversationId)) {
+      if (t.kind === 'usage_reset' && typeof t.payload.messageId === 'string') out.set(t.payload.messageId, limitRetryTime(t));
+    }
+    return out;
+  }
+
+  /** The conversation's pending timers, the earliest first. */
   pendingTimers(conversationId: string): DurableTimerRecord[] {
     const rows = this.db
       .prepare(`SELECT * FROM durable_timers WHERE conversation_id = ? AND status = 'pending' ORDER BY wake_at ASC, rowid ASC`)
@@ -544,6 +574,11 @@ export class DurableRunStore {
   /** A model (on an account) a turn gave up on: later turns pass it over until `until`, across restarts too. */
   setCooldown(key: string, until: number, kind: RunErrorKind): void {
     this.scheduleTimer({ kind: 'model_cooldown', wakeAt: until, dedupeKey: `cooldown:${key}`, payload: { key, kind } });
+  }
+
+  /** A model (on an account) is no longer passed over (the usage limit it was passed over for has reset). */
+  clearCooldown(key: string): void {
+    this.cancelTimer(`cooldown:${key}`);
   }
 
   /** The cooldown of a model (on an account), while it lasts. */

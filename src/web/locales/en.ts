@@ -4891,7 +4891,7 @@ export const en: Messages = {
       freshHistoryMaxChars: {
         label: 'Chat history for a new session',
         description:
-          'How much of the chat a member starting a new session (a new member, a switched model) reads as it was written; the older messages reach it as a short summary. 0 sends the whole chat.',
+          'How much of the chat a member starting a new session (a new member, a switched model) reads as it was written; the older messages reach it as a short summary, and whole in a file it can open. 0 sends the whole chat.',
         unit: 'chars',
       },
     },

@@ -106,6 +106,7 @@ import {
   recoveryStep as durableRecoveryStep,
   shouldContinueAsNew,
   signalDisposition,
+  signalFailsWithRun,
   timerIsDue,
   usageResetWakeAt,
   type PendingStep,
@@ -2408,6 +2409,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             const b1 = dur.signal_disposition!({ $: b }, attempts, maxAttempts, failed);
             expect(t1).toBe(disps[tag(b1)]);
           }
+
+    // The signal of a run that ends: every input.
+    for (const failed of [false, true])
+      for (const stopped of [false, true])
+        for (const waitingUser of [false, true])
+          for (const turnPutOff of [false, true])
+            expect(signalFailsWithRun({ failed, stopped, waitingUser, turnPutOff })).toBe(
+              dur.signal_fails_with_run!(failed, stopped, waitingUser, turnPutOff),
+            );
 
     for (const fresh of [false, true])
       for (const max of [0, 100])

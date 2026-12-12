@@ -152,7 +152,10 @@ export function usageResetWakeAt(i: UsageResetWaitInput): number | undefined {
 }
 
 export interface MakeUpTurnInput {
-  /** The failed reply is still in the chat, still marked to be taken again (`ChatMessage.limitRetryAt`). */
+  /**
+   * The failed reply is still in the chat. (That it still waits is its timer's own: the user's Cancel, or a turn its
+   * member took meanwhile, cancelled the timer, which then never fires.)
+   */
   pending: boolean;
   /** Its member is still on the team. */
   member: boolean;
@@ -230,6 +233,26 @@ export function signalDisposition(i: SignalDispositionInput): SignalDisposition 
   const left = i.attempts < i.maxAttempts;
   if (i.failed) return left ? 'retry' : 'dead_letter';
   return left ? 'deliver' : 'dead_letter';
+}
+
+export interface SignalRunEndInput {
+  /** The run threw, or every reply in it failed. */
+  failed: boolean;
+  /** The user's Stop. */
+  stopped: boolean;
+  /** A member asked the user: the answer carries the run on. */
+  waitingUser: boolean;
+  /** A turn of it that failed on a usage limit was put off until the limit resets: its `usage_reset` timer owns it. */
+  turnPutOff: boolean;
+}
+
+/**
+ * Whether the signal that started a run fails with it as the run ends (tried again, or given up: `signalDisposition()`):
+ * only when the run failed by itself and nothing else carries its work on (the user's answer, a turn put off until a
+ * usage limit resets), so that one failure has one owner; else it is settled with the run.
+ */
+export function signalFailsWithRun(i: SignalRunEndInput): boolean {
+  return i.failed && !i.stopped && !i.waitingUser && !i.turnPutOff;
 }
 
 /** The wait before a signal's next try, after its `attempt`th (1-based) failed. */

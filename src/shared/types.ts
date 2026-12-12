@@ -3718,8 +3718,9 @@ export interface ChatMessage {
   interrupted?: boolean;
   /**
    * An agent reply that failed on its plan's usage limit, once retries and other models could not help: its member
-   * takes the turn again by itself at this time, just after the limit resets (a `usage_reset` timer), while the rest
-   * of the team went on. Gone once it does, or the user calls it off, or it is moot (the member spoke since).
+   * takes the turn again by itself at this time, just after the limit resets, while the rest of the team went on. Its
+   * `usage_reset` timer's alone, read from it (never saved with the message, never copied into a branch): gone once the
+   * member takes the turn, the user calls it off, or it is moot (the member spoke since, or left the team).
    */
   limitRetryAt?: number;
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */

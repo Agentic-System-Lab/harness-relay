@@ -884,8 +884,7 @@ const MIGRATIONS: string[] = [
   // starts a run from outside (`durable_signals`, at most once for each key, with the run it was delivered to) and the
   // run log (`run_events`). Where a run's turns stood (`conversations.resume`) and a tracking schedule's run in flight
   // (`tracking.inFlight`) move into run records, and are no longer kept there; a conversation that had both keeps the
-  // turns (one run at a time), and the schedule's goal goes on at its next time. A reply whose member takes its turn
-  // again once its plan's usage limit resets says when (`messages.limit_retry_at`).
+  // turns (one run at a time), and the schedule's goal goes on at its next time.
   `CREATE TABLE IF NOT EXISTS durable_runs (
     id              TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -965,9 +964,7 @@ const MIGRATIONS: string[] = [
        AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = json_extract(s.tracking, '$.inFlight.chatId'))
        AND NOT EXISTS (SELECT 1 FROM durable_runs r WHERE r.conversation_id = json_extract(s.tracking, '$.inFlight.chatId'));
   UPDATE schedules SET tracking = json_remove(tracking, '$.inFlight')
-   WHERE json_valid(tracking) AND json_extract(tracking, '$.inFlight') IS NOT NULL;
-
-  ALTER TABLE messages ADD COLUMN limit_retry_at INTEGER;`,
+   WHERE json_valid(tracking) AND json_extract(tracking, '$.inFlight') IS NOT NULL;`,
 ];
 
 /**

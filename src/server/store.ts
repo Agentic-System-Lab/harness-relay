@@ -267,7 +267,6 @@ interface MessageRow {
   suggested: number | null;
   asked: number | null;
   interrupted: number | null;
-  limit_retry_at: number | null;
   scheduled: number | null;
   tracked: string | null;
   event: string | null;
@@ -912,7 +911,6 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...(r.usage_question_id ? { usageQuestionId: r.usage_question_id } : {}),
     asked: r.asked ? true : undefined,
     ...(r.interrupted ? { interrupted: true } : {}),
-    ...(r.limit_retry_at !== null ? { limitRetryAt: r.limit_retry_at } : {}),
     scheduled: r.scheduled ? true : undefined,
     ...(r.event ? { event: r.event } : {}),
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
@@ -1261,8 +1259,8 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
                        asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
-                       interrupted, limit_retry_at)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       interrupted)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1273,8 +1271,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
-   ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted,
-   limit_retry_at = excluded.limit_retry_at`;
+   ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted`;
 
 const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -1696,6 +1693,12 @@ export class Store {
     const messages = (
       this.db.prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY seq').all(id) as unknown as MessageRow[]
     ).map((m) => toMessage(m, partsByMsg.get(m.id) ?? [], changesByMsg.get(m.id) ?? []));
+    // A reply whose member takes its turn again once a usage limit resets says when: its timer's, never saved with it.
+    const limitRetries = this.durable.limitRetries(id);
+    for (const m of messages) {
+      const at = limitRetries.get(m.id);
+      if (at !== undefined) m.limitRetryAt = at;
+    }
 
     const worktrees: Record<string, AgentWorktree[]> = {};
     const wtRows = this.db
@@ -2237,7 +2240,6 @@ export class Store {
         m.uiReply ? JSON.stringify(m.uiReply) : null,
         m.decisions?.length ? JSON.stringify(m.decisions) : null,
         m.interrupted ? 1 : null,
-        nul(m.limitRetryAt),
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));
