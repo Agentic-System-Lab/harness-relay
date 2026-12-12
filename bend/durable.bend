@@ -405,29 +405,70 @@ def failed_attempt_session(began: Bool, said: Bool) -> FailedSession:
         case False{}:
           SessLetGo{}
 
-# Whether an attempt is told of its session's summary (and so of its member's reader): a session it begins has one when
-# its history is cut down (`compacted`); one it resumes keeps its own (`had`), never cut down.
-def attempt_summarized(began: Bool, compacted: Bool, had: Bool) -> Bool:
-  match began:
-    case True{}:
-      compacted
-    case False{}:
-      had
+# What a member's record says of its session after an attempt (`attemptSession()`): what the attempt's catch leaves,
+# and what is saved whenever it changes while the attempt runs (so what a crash leaves). `had`, the attempt found a
+# session and resumes it; `told`, its CLI told an id; `said`, the member said or did something. The record names no
+# session, the one from before (under the id its CLI tells now), or one the attempt began; it holds what the session
+# held before the attempt, or what the attempt gave it.
+type RecordSession is Data:
+  RecNone{}
+  RecBefore{}
+  RecBegun{}
 
-def summarized_after(session: FailedSession, began: Bool, compacted: Bool, had: Bool) -> Bool:
+type RecordSeen is Data:
+  SeenBefore{}
+  SeenGiven{}
+
+# The attempt began a session: it had none, and its CLI told one.
+def began_session(had: Bool, told: Bool) -> Bool:
+  match had:
+    case True{}:
+      False{}
+    case False{}:
+      told
+
+def record_session_of(session: FailedSession, had: Bool) -> RecordSession:
   match session:
     case SessKept{}:
-      had
+      match had:
+        case True{}:
+          RecBefore{}
+        case False{}:
+          RecNone{}
     case SessGiven{}:
-      attempt_summarized(began, compacted, had)
+      RecBegun{}
     case SessLetGo{}:
-      compacted
+      RecNone{}
 
-# Whether the next attempt, after one failed, is told of its session's summary: kept, as before the failed attempt;
-# given, as the failed attempt was; let go, the next attempt begins another, cut down as the failed one was (the same
-# chat, the same limit).
-def next_attempt_summarized(+began: Bool, said: Bool, compacted: Bool, had: Bool) -> Bool:
-  summarized_after(failed_attempt_session(began, said), began, compacted, had)
+def record_seen_of(session: FailedSession) -> RecordSeen:
+  match session:
+    case SessKept{}:
+      SeenBefore{}
+    case SessGiven{}:
+      SeenGiven{}
+    case SessLetGo{}:
+      SeenBefore{}
+
+def attempt_record_session(+had: Bool, told: Bool, said: Bool) -> RecordSession:
+  record_session_of(failed_attempt_session(began_session(had, told), said), had)
+
+def attempt_record_seen(had: Bool, told: Bool, said: Bool) -> RecordSeen:
+  record_seen_of(failed_attempt_session(began_session(had, told), said))
+
+# A record that names a session the attempt began with what came before: resumed, that session would be sent the whole
+# chat again (what its summary stood for, or what it already holds).
+def begun_with_what_came_before(session: RecordSession, seen: RecordSeen) -> Bool:
+  match session:
+    case RecBegun{}:
+      match seen:
+        case SeenBefore{}:
+          True{}
+        case SeenGiven{}:
+          False{}
+    case RecBefore{}:
+      False{}
+    case RecNone{}:
+      False{}
 
 # --- A fresh session's history cut down ---------------------------------------
 

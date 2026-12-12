@@ -9,24 +9,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
-import { compactFreshHistory, earlierKey, earlierMessages, isEarlierKey } from '../src/server/continueAsNew';
-import { memberReader, prepareProjectInputs, readsOwnInputs, turnInputs } from '../src/server/projectInputs';
-import { projectInputsRoot } from '../src/server/protect';
+import { compactFreshHistory } from '../src/server/continueAsNew';
 import { DurableRunStore } from '../src/server/durableRuns';
 import { TurnHeartbeat } from '../src/server/heartbeat';
 import { runProcess } from '../src/server/process';
@@ -1051,17 +1034,12 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(branch.messages.some((m) => m.limitRetryAt !== undefined)).toBe(false);
     expect(new Store(db).get(branch.id)!.messages.some((m) => m.limitRetryAt !== undefined)).toBe(false);
     expect(store.durable.pendingTimers(branch.id)).toEqual([]);
-    // Alice leaves the team: her turn put off is moot, the reply no longer says it; her reader in the chat stays, as her
-    // session does (she resumes it if she comes back), and Bob's.
-    const readers = { alice: memberReader(store, conv.id, agents[0]!.id), bob: memberReader(store, conv.id, agents[1]!.id) };
+    // Alice leaves the team: her turn put off is moot, the reply no longer says it.
     conv.agents = [agents[1]!];
     store.saveMeta(conv);
     o.teamSetByHand(conv, true);
     expect(alice!.limitRetryAt).toBeUndefined();
     expect(store.durable.pendingTimers(conv.id)).toEqual([]);
-    expect(memberReader(store, conv.id, agents[1]!.id)).toEqual(readers.bob);
-    expect(memberReader(store, conv.id, agents[0]!.id)).toEqual(readers.alice);
-    expect(readers.alice!.files).not.toBe(readers.bob!.files);
   });
 
   it('is never taken over a run a restart carries on, however the scheduler finds it due first', async () => {
@@ -1623,7 +1601,7 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(huge.kept.map((m) => m.id)).toEqual(['m2']);
   });
 
-  it('keeps the question being answered whole, and names the latest message it summarizes', () => {
+  it('keeps the question being answered whole', () => {
     const conv = solo();
     const size = (m: ChatMessage) => textOf(m).length;
     const question = `please compare these: ${'detail '.repeat(120)}END OF THE QUESTION`;
@@ -1638,293 +1616,47 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(cut.snapshot).toContain('the one being answered, as written');
     expect(cut.snapshot).toContain('END OF THE QUESTION');
     expect(cut.snapshot).toContain('Opening request: the opening request');
-    // The latest it stands for, for the session to keep (`earlierKey()`); no file of its own in the summary.
-    expect(cut.through).toBe(delta[cut.omitted - 1]!.id);
     expect(cut.snapshot).not.toContain('file');
     // The user's words kept as they are: the summarized ones are cut short as before.
     const asked = compactFreshHistory(conv, [...delta, msg(20, 'and now?')], { fresh: true, maxChars: 500, renderLength: size });
     expect(asked.snapshot).not.toContain('END OF THE QUESTION');
-    // Nothing cut: nothing named.
-    expect(compactFreshHistory(conv, delta, { fresh: false, maxChars: 500, renderLength: size }).through).toBeUndefined();
-  });
-
-  it("gives back the messages a session's summary stands for as the chat has them now, none once the latest is gone", () => {
-    const conv = solo();
-    conv.messages = [msg(1, 'one'), msg(2, 'two'), msg(3, 'three')];
-    expect(earlierMessages(conv, ['m1', earlierKey('m2')])?.map(textOf)).toEqual(['one', 'two']);
-    // Changed since: as it is now.
-    conv.messages[0]!.parts = [{ type: 'text', text: 'one, edited' }];
-    expect(earlierMessages(conv, [earlierKey('m2')])?.map(textOf)).toEqual(['one, edited', 'two']);
-    expect(earlierMessages(conv, ['m1', 'm2'])).toBeUndefined();
-    // Only what the chat would send a member: never a reply still being written, nor Harness Relay's own notes.
-    conv.messages.splice(
-      1,
-      0,
-      { ...msg(9, 'half a reply', { kind: 'agent', agentId: 'a' }), status: 'streaming' },
-      {
-        ...msg(10, 'a note'),
-        author: { kind: 'system' },
-      },
-    );
-    expect(earlierMessages(conv, [earlierKey('m2')])?.map(textOf)).toEqual(['one, edited', 'two']);
-    conv.messages = conv.messages.filter((m) => m.id !== 'm2');
-    expect(earlierMessages(conv, [earlierKey('m2')])).toBeUndefined();
-  });
-
-  it("writes a turn's earlier messages in a folder of its own, which every other turn's sandbox is kept from, and removes it with the turn", () => {
-    const root = mkdtempSync(join(tmpdir(), 'relay-inputs-'));
-    try {
-      const one = turnInputs(store, null, { earlier: 'first' }, root)!;
-      const two = turnInputs(store, null, { earlier: 'second' }, root)!;
-      expect(readFileSync(one.earlierPath!, 'utf8')).toBe('first');
-      expect(dirname(one.earlierPath!)).toBe(one.cwd);
-      if (process.platform !== 'win32') expect(statSync(one.earlierPath!).mode & 0o777).toBe(0o600);
-      // No project files: nothing more to tell.
-      expect(one.prompt).toBe('');
-      // Each turn's denials cover the other's folder, never its own.
-      const under = (path: string, dirs: readonly string[]) => dirs.some((d) => path === d || path.startsWith(d + sep));
-      expect(under(two.earlierPath!, one.denied)).toBe(true);
-      expect(under(one.earlierPath!, two.denied)).toBe(true);
-      expect(under(one.earlierPath!, one.denied)).toBe(false);
-      one.remove();
-      expect(existsSync(one.cwd)).toBe(false);
-      expect(readFileSync(two.earlierPath!, 'utf8')).toBe('second');
-      two.remove();
-      // Nothing to give: no folder.
-      expect(turnInputs(store, null, {}, root)).toBeUndefined();
-      // A member's own reader in a conversation: the same at each of its turns, and so the same denials; each turn's
-      // folder its own, made in it, and removed whole.
-      const [chat1, chat2, chat3] = [solo(), solo(), solo()];
-      const reader = memberReader(store, chat1.id, 'a', root)!;
-      expect(memberReader(store, chat1.id, 'a', root)).toEqual(reader);
-      const kept = turnInputs(store, null, { earlier: 'turn one', reader }, root)!;
-      expect(dirname(kept.cwd)).toBe(reader.files);
-      expect(kept.denied).toEqual(reader.denied);
-      kept.remove();
-      expect(existsSync(kept.cwd)).toBe(false);
-      const again = turnInputs(store, null, { earlier: 'turn two', reader }, root)!;
-      expect(again.cwd).not.toBe(kept.cwd);
-      expect(again.denied).toEqual(kept.denied);
-      expect(readFileSync(again.earlierPath!, 'utf8')).toBe('turn two');
-      // Another member's and another chat's: each kept from the others', and from every turn's reader of its own (and
-      // those from every member's).
-      const bob = memberReader(store, chat1.id, 'b', root)!;
-      const theirs = memberReader(store, chat2.id, 'a', root)!;
-      const theirsTurn = turnInputs(store, null, { earlier: 'theirs', reader: theirs }, root)!;
-      expect(under(theirsTurn.earlierPath!, again.denied)).toBe(true);
-      expect(under(again.earlierPath!, theirs.denied)).toBe(true);
-      expect(under(again.earlierPath!, bob.denied)).toBe(true);
-      expect(under(again.earlierPath!, reader.denied)).toBe(false);
-      const loose = turnInputs(store, null, { earlier: 'a turn of its own' }, root)!;
-      expect(under(loose.earlierPath!, reader.denied)).toBe(true);
-      expect(under(again.earlierPath!, loose.denied)).toBe(true);
-      loose.remove();
-      theirsTurn.remove();
-      // A restart (another store on the same database, the folder prepared again): the same reader, the same denials,
-      // each of them still there for a sandbox to be told of; the turns' folders it held are gone.
-      prepareProjectInputs(root);
-      expect(existsSync(again.cwd)).toBe(false);
-      const restarted = memberReader(new Store(db), chat1.id, 'a', root)!;
-      expect(restarted).toEqual(reader);
-      for (const dir of restarted.denied) expect(statSync(dir).isDirectory()).toBe(true);
-      // Gone with the conversation: a chat deleted has none, and no other is ever given its number.
-      store.delete(chat1.id);
-      expect(memberReader(store, chat1.id, 'a', root)).toBeUndefined();
-      expect([memberReader(store, chat3.id, 'a', root)!.files, theirs.files]).not.toContain(reader.files);
-      expect(memberReader(store, chat3.id, 'a', root)!.files).not.toBe(theirs.files);
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      // A link put in the place of a reader's folder is never followed: only the earlier messages, left out.
-      if (process.platform !== 'win32') {
-        const elsewhere = mkdtempSync(join(tmpdir(), 'relay-elsewhere-'));
-        try {
-          const linked = memberReader(store, chat3.id, 'a', root)!;
-          rmSync(linked.files, { recursive: true });
-          symlinkSync(elsewhere, linked.files);
-          expect(turnInputs(store, null, { earlier: 'x', reader: linked }, root)).toBeUndefined();
-          expect(readdirSync(elsewhere)).toEqual([]);
-        } finally {
-          rmSync(elsewhere, { recursive: true, force: true });
-        }
-      }
-      // A link put in the place of any folder on the way, a generation's or a member's tree: refused, never followed.
-      if (process.platform !== 'win32') {
-        const elsewhere = mkdtempSync(join(tmpdir(), 'relay-elsewhere-'));
-        try {
-          const deepChat = solo().id;
-          const node = dirname(memberReader(store, deepChat, 'a', root)!.files);
-          renameSync(node, join(elsewhere, 'node'));
-          symlinkSync(join(elsewhere, 'node'), node);
-          expect(memberReader(store, deepChat, 'a', root)).toBeUndefined();
-          // The member tree's own top too, which every member's reader goes through.
-          expect(readdirSync(join(elsewhere, 'node')).sort()).toEqual(['0', '1', 'files']);
-          expect(warn).toHaveBeenCalledWith("[inputs] could not make a member's reader:", expect.any(String));
-          rmSync(node);
-          renameSync(join(elsewhere, 'node'), node);
-          const generations = join(root, 'runs');
-          renameSync(generations, join(elsewhere, 'runs'));
-          symlinkSync(join(elsewhere, 'runs'), generations);
-          expect(turnInputs(store, null, { earlier: 'x' }, root)).toBeUndefined();
-          expect(readdirSync(join(elsewhere, 'runs')).filter((e) => e !== '0' && e !== '1' && e !== 'files')).toEqual([]);
-          rmSync(generations);
-          renameSync(join(elsewhere, 'runs'), generations);
-        } finally {
-          rmSync(elsewhere, { recursive: true, force: true });
-        }
-        // A turn's folder that cannot be removed: said, never thrown (the turn's own cleanup goes on).
-        const stuck = turnInputs(store, null, { earlier: 'x', reader: theirs }, root)!;
-        chmodSync(theirs.files, 0o500);
-        try {
-          expect(() => stuck.remove()).not.toThrow();
-          expect(warn).toHaveBeenCalledWith("[inputs] could not remove a turn's folder:", expect.any(String));
-        } finally {
-          chmodSync(theirs.files, 0o700);
-        }
-        stuck.remove();
-        expect(existsSync(stuck.cwd)).toBe(false);
-      }
-      // Only the earlier messages, and no folder can be made for them: left out, the turn goes on.
-      const blocked = join(root, 'a-file');
-      writeFileSync(blocked, '');
-      expect(turnInputs(store, null, { earlier: 'x' }, blocked)).toBeUndefined();
-      // No reader can be made there either: none, and the run is kept from every reader's folder (`protectedReads()`).
-      expect(memberReader(store, chat2.id, 'c', blocked)).toBeUndefined();
-      // Which members' turns have a reader: one that had it, a session with a summary, a chat in a project or whose
-      // group has files; no other.
-      const newcomer = solo();
-      expect(readsOwnInputs(store, newcomer.id, 'a', null, ['m1', 'm2'])).toBe(false);
-      expect(readsOwnInputs(store, newcomer.id, 'a', null, ['m1', earlierKey('m1')])).toBe(true);
-      const stub = (o: { project?: boolean; files?: boolean }) =>
-        ({
-          hasMemberReader: () => false,
-          isProject: () => Boolean(o.project),
-          hasProjectFiles: () => Boolean(o.files),
-        }) as unknown as typeof store;
-      expect(readsOwnInputs(stub({ files: true }), 'c', 'a', 'g1', [])).toBe(true);
-      expect(readsOwnInputs(stub({ project: true }), 'c', 'a', 'g1', [])).toBe(true);
-      expect(readsOwnInputs(stub({}), 'c', 'a', 'g2', ['m1'])).toBe(false);
-      // Told once, told at every later turn: its files gone, the chat out of its project, a failed attempt undone.
-      memberReader(store, newcomer.id, 'a', root);
-      expect(readsOwnInputs(store, newcomer.id, 'a', null, [])).toBe(true);
-      expect(readsOwnInputs(store, newcomer.id, 'b', null, [])).toBe(false);
-      // A member's turn whose reader could not be made takes no reader of its own: its earlier messages are left out,
-      // and its project's files stop it, as when they cannot be copied, so its paths are the same as its repair's.
-      const generations = join(root, 'runs');
-      const before = existsSync(generations) ? readdirSync(generations, { recursive: true }).length : 0;
-      expect(turnInputs(store, null, { earlier: 'x', reader: null }, root)).toBeUndefined();
-      expect(existsSync(generations) ? readdirSync(generations, { recursive: true }).length : 0).toBe(before);
-      expect(() => turnInputs({ hasProjectFiles: () => true } as unknown as typeof store, 'g', { reader: null }, root)).toThrow(
-        "its member's reader could not be made",
-      );
-      // A project's chat: its goal's files, and its earlier messages left out when their file cannot be written (its
-      // name taken here); the project's files cannot be left out, and a turn that cannot have them does not start.
-      let failCopy = false;
-      const project = {
-        hasProjectFiles: () => true,
-        hasMemberReader: () => true,
-        nextProjectInputGeneration: () => 1,
-        memberReaderSlot: () => 99,
-        *storedFileData() {
-          for (const d of readdirSync(own.files)) mkdirSync(join(own.files, d, 'earlier-messages.txt'));
-          if (failCopy) throw new Error('the disk is full');
-          yield { name: 'brief.md', mimeType: 'text/markdown', bytes: Buffer.from('the brief') };
-        },
-      } as unknown as typeof store;
-      const own = memberReader(project, 'chat-p', 'a', root)!;
-      const withProject = turnInputs(project, 'group-p', { earlier: 'x', reader: own }, root)!;
-      expect(withProject.earlierPath).toBeUndefined();
-      expect(withProject.prompt).toContain('"name":"brief.md"');
-      expect(warn).toHaveBeenCalledWith('[inputs] could not write the earlier messages:', expect.any(String));
-      withProject.remove();
-      failCopy = true;
-      expect(() => turnInputs(project, 'group-p', { earlier: 'x', reader: own }, root)).toThrow('the disk is full');
-      expect(readdirSync(own.files)).toEqual([]);
-      warn.mockRestore();
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 
   it('sends a fresh session the summary in place of the oldest messages, logs it, and counts them all as seen', async () => {
     settings.setLimits({ freshHistoryMaxChars: 2_000 });
     const o = orchestratorWith();
-    // What each turn's file of the earlier messages holds, read during the turn.
-    const given: { path: string; text: string }[] = [];
-    fake.inTurn = async (_name, run) => {
-      const at = run.prompt.match(/is in this file, for this turn only[^\n]*?: (\S+earlier-messages\.txt)/)?.[1];
-      if (at) given.push({ path: at, text: readFileSync(at, 'utf8') });
-    };
     const conv = solo();
     for (let i = 0; i < 12; i++) {
       await withLang('en', () => o.send(conv.id, `question ${i}: ${'z'.repeat(300)}`));
       await finish(conv.id);
     }
-    // A fresh session (a CLI that keeps none, say), with the whole chat to read: the summary it had before is replaced.
-    conv.agentState.a = { seen: [earlierKey('an-earlier-summary')] };
+    // A fresh session (a CLI that keeps none, say), with the whole chat to read.
+    conv.agentState.a = { seen: [] };
     store.saveAgentState(conv.id, 'a', conv.agentState.a);
     calls.length = 0;
     await withLang('en', () => o.send(conv.id, 'and now?'));
     await finish(conv.id);
     expect(calls[0]!.sessionId).toBeUndefined();
     expect(calls[0]!.prompt).toContain('<carry_over_snapshot messages=');
-    // The oldest messages only in the summary (the opening request kept there), the newest as they are.
+    // The oldest messages only in the summary (the opening request kept there), the newest as they are; nothing else
+    // to read: its sandbox is told what it was before (no folder of a turn's own in a chat with no project).
     const chat = calls[0]!.prompt.slice(calls[0]!.prompt.indexOf('<chat>'));
     expect(chat).not.toContain('question 0:');
     expect(chat).toContain('question 11:');
     expect(calls[0]!.prompt).toContain('and now?');
-    // The messages it summarized, whole, in a file of the turn's own folder, made in the member's reader, given to read,
-    // which every other reader's sandbox is kept from (the folder of all of them is not kept from this one, as it is
-    // from a run with no reader).
-    const first = given[0]!;
-    expect(first.text).toContain('question 0:');
-    expect(calls[0]!.prompt).toContain(first.path);
-    expect(calls[0]!.readDirs).toContain(dirname(first.path));
-    expect(first.path.startsWith(projectInputsRoot() + sep)).toBe(true);
-    // (On Windows no sandbox reads protected paths: none.)
-    if (process.platform === 'win32') expect(calls[0]!.protectedPaths).toBeUndefined();
-    else {
-      expect(calls[0]!.protectedPaths).not.toContain(projectInputsRoot());
-      expect(calls[0]!.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep))).toBe(true);
-    }
+    expect(calls[0]!.prompt).not.toContain('earlier-messages');
     expect(calls[0]!.attachmentsDir).toBeUndefined();
-    // Removed when the turn ends.
-    expect(existsSync(dirname(first.path))).toBe(false);
-    const protectedPaths = calls[0]!.protectedPaths;
     const logged = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'history_compacted');
     expect(logged).toHaveLength(1);
     expect(logged[0]!.detail).toMatchObject({ agent: 'Alice' });
-    // Its next turn, in its session, gets only what is new, and those messages again, as the chat has them now, in a
-    // folder of its own made in the same reader: what its sandbox is told of the other readers is the same at each turn,
-    // so a CLI that keeps a session only under the sandbox it began in (Grok, Muse) resumes it.
-    const opening = conv.messages.find((m) => m.author.kind === 'user')!;
-    opening.parts = [{ type: 'text', text: 'question 0, edited' }];
+    // Its next turn, in its session, gets only what is new: the summarized messages count as seen.
     calls.length = 0;
     await withLang('en', () => o.send(conv.id, 'thanks'));
     await finish(conv.id);
+    expect(calls[0]!.sessionId).toBe('session-Alice');
     expect(calls[0]!.prompt).not.toContain('question 0');
     expect(calls[0]!.prompt).not.toContain('<carry_over_snapshot messages=');
-    const second = given[1]!;
-    expect(second.path).not.toBe(first.path);
-    expect(dirname(dirname(second.path))).toBe(dirname(dirname(first.path)));
-    expect(calls[0]!.protectedPaths).toEqual(protectedPaths);
-    expect(calls[0]!.readDirs).toContain(dirname(second.path));
-    expect(calls[0]!.prompt).toContain(second.path);
-    expect(second.text).toContain('question 0, edited');
-    expect(existsSync(dirname(second.path))).toBe(false);
-    // A fresh session with no summary (a short chat): no file, and no reader to be told of (protected paths as before
-    // there were readers: the folder of all of them, none inside it).
-    const short = solo();
-    calls.length = 0;
-    await withLang('en', () => o.send(short.id, 'hello'));
-    await finish(short.id);
-    expect(given).toHaveLength(2);
-    const shortPaths = calls[0]!.protectedPaths;
-    expect(shortPaths?.some((p) => p.startsWith(projectInputsRoot() + sep)) ?? false).toBe(false);
-    if (shortPaths) expect(shortPaths).toContain(projectInputsRoot());
-    // Its reader goes with the chat, never given to another.
-    expect(memberReader(store, conv.id, 'a')!.files).toBe(dirname(dirname(first.path)));
-    await o.deleteConversation(conv.id);
-    expect(memberReader(store, conv.id, 'a')).toBeUndefined();
-    expect(memberReader(store, short.id, 'a')!.files).not.toBe(dirname(dirname(first.path)));
+    expect(calls[0]!.prompt).toContain('thanks');
   });
 
   /** A chat long enough to be cut down for a fresh session, whose member's next turn begins one. */
@@ -1940,17 +1672,18 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     calls.length = 0;
     return conv;
   }
-  const readerTold = (paths: readonly string[] | undefined) =>
-    process.platform === 'win32' || Boolean(paths?.some((p) => p.startsWith(projectInputsRoot() + sep)));
 
-  it('lets go of a session an attempt began and failed in before saying anything: the retry begins another, cut down and told its reader as the first was', async () => {
+  it('lets go of a session an attempt began and failed in before saying anything, never saving it: the retry begins another, cut down as the first was', async () => {
     const o = orchestratorWith();
     const conv = await longChat(o);
     settings.setLimits({ turnRetries: 1 });
     let failures = 1;
     // Its CLI tells the session it began, then the connection drops.
+    const saved: (string | undefined)[] = [];
     fake.inTurn = async (_name, run) => {
       if (failures > 0) run.onEvent({ type: 'session', sessionId: 'begun-and-lost' });
+      // What a crash would leave: never the session it began while it said nothing there.
+      saved.push(new Store(db).get(conv.id)!.agentState.a?.sessionId);
     };
     fake.fail = () => (failures-- > 0 ? new AgentRunError('read ECONNRESET') : undefined);
     await withLang('en', () => o.send(conv.id, 'and now?'));
@@ -1959,18 +1692,76 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     const [first, retry] = calls;
     expect(first!.sessionId).toBeUndefined();
     expect(first!.prompt).toContain('<carry_over_snapshot messages=');
-    expect(readerTold(first!.protectedPaths)).toBe(true);
-    // Not resumed with the whole chat and no reader: another session, given what the first attempt was.
+    expect(saved).toEqual([undefined, undefined]);
+    // Not resumed with the whole chat: another session, cut down as the first attempt was.
     expect(retry!.sessionId).toBeUndefined();
     expect(retry!.prompt).toContain('<carry_over_snapshot messages=');
     expect(retry!.prompt.slice(retry!.prompt.indexOf('<chat>'))).not.toContain('question 0:');
-    expect(retry!.protectedPaths).toEqual(first!.protectedPaths);
-    const state = store.get(conv.id)!.agentState.a!;
+    const state = new Store(db).get(conv.id)!.agentState.a!;
     expect(state.sessionId).toBe('session-Alice');
-    expect(state.seen.some(isEarlierKey)).toBe(true);
+    expect(state.seen).toContain(conv.messages[0]!.id);
   });
 
-  it('keeps a session a stopped attempt began, told what it was given, once its member said something there; else lets it go: the next turn resumes it, or begins another, with the same reader', async () => {
+  it('saves, while an attempt runs, what a failure of it would leave of the session it began: a crash leaves the same', async () => {
+    const o = orchestratorWith();
+    const conv = await longChat(o);
+    const saved = () => new Store(db).get(conv.id)!.agentState.a!;
+    const seen: { sessionId?: string; seen: string[] }[] = [];
+    let release!: () => void;
+    fake.gate = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const inTurn = new Promise<void>((r) => (entered = r));
+    fake.inTurn = async (_name, run) => {
+      run.onEvent({ type: 'session', sessionId: 'begun' });
+      seen.push(saved());
+      run.onEvent({ type: 'text', text: 'Looking into it' });
+      seen.push(saved());
+      entered();
+    };
+    const sent = withLang('en', () => o.send(conv.id, 'and now?'));
+    await inTurn;
+    // Before its member said anything: what was saved before the turn (no session, nothing seen).
+    expect(seen[0]).toMatchObject({ seen: [] });
+    expect(seen[0]!.sessionId).toBeUndefined();
+    // Once it said something: the session it began, with all it was given (the summarized messages, the question), so
+    // that after a crash it resumes with what is new, never the whole chat again.
+    const asked = conv.messages.findLast((m) => m.author.kind === 'user')!;
+    expect(seen[1]!.sessionId).toBe('begun');
+    expect(seen[1]!.seen).toEqual(expect.arrayContaining([conv.messages[0]!.id, asked.id]));
+    fake.inTurn = undefined;
+    release();
+    await sent;
+    await finish(conv.id);
+    fake.gate = Promise.resolve();
+  });
+
+  it('gives its session nothing when an attempt fails before its CLI starts: the next turn is sent what it was not', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    const before = [...new Store(db).get(conv.id)!.agentState.a!.seen].sort();
+    settings.setLimits({ turnRetries: 0, modelSwitches: 0 });
+    calls.length = 0;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // Each attempt, the fresh one its failure starts too, fails as it reads the tools (before its CLI starts).
+    const forTurn = vi.spyOn(settings.mcpOAuth, 'forTurn').mockRejectedValue(new Error('the keychain is locked'));
+    try {
+      await withLang('en', () => o.send(conv.id, 'second'));
+      await finish(conv.id);
+    } finally {
+      forTurn.mockRestore();
+      warn.mockRestore();
+    }
+    expect(calls).toHaveLength(0);
+    expect([...new Store(db).get(conv.id)!.agentState.a!.seen].sort()).toEqual(before);
+    calls.length = 0;
+    await withLang('en', () => o.send(conv.id, 'third'));
+    await finish(conv.id);
+    expect(calls[0]!.prompt).toContain('second');
+  });
+
+  it('keeps a session a stopped attempt began, with what it was given, once its member said something there; else lets it go: the next turn resumes it, or begins another cut down', async () => {
     const o = orchestratorWith();
     for (const said of [false, true]) {
       const conv = await longChat(o);
@@ -1995,15 +1786,11 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       await withLang('en', () => o.send(conv.id, 'again?'));
       await finish(conv.id);
       const next = calls[0]!;
-      // The same paths either way: its sandbox is told the same reader, so a session resumes.
-      expect(next.protectedPaths).toEqual(stopped.protectedPaths);
-      expect(readerTold(next.protectedPaths)).toBe(true);
       const chat = next.prompt.slice(next.prompt.indexOf('<chat>'));
       if (said) {
-        // Resumed, told of its summary still (the earlier messages' file), never given the whole chat again.
+        // Resumed with what is new, never given the whole chat again.
         expect(next.sessionId).toBe('begun-then-stopped');
         expect(next.prompt).not.toContain('<carry_over_snapshot messages=');
-        expect(next.prompt).toContain('earlier-messages.txt');
         expect(chat).not.toContain('question 0:');
         expect(chat).toContain('again?');
       } else {
@@ -2020,41 +1807,24 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     const conv = solo();
     await withLang('en', () => o.send(conv.id, 'first'));
     await finish(conv.id);
-    const before = store.get(conv.id)!.agentState.a!;
+    const before = { ...new Store(db).get(conv.id)!.agentState.a! };
+    before.seen = [...before.seen];
     expect(before.sessionId).toBe('session-Alice');
     // Resumed, its CLI tells another id for the session (as one that forks it on resume would), then the turn fails.
     fake.inTurn = async (_name, run) => run.onEvent({ type: 'session', sessionId: 'session-Alice-forked' });
     fake.fail = () => new AgentRunError('read ECONNRESET');
     await withLang('en', () => o.send(conv.id, 'second'));
     await finish(conv.id);
-    const after = store.get(conv.id)!.agentState.a!;
+    const after = new Store(db).get(conv.id)!.agentState.a!;
     expect(calls.at(-1)!.sessionId).toBe('session-Alice');
     expect(after.sessionId).toBe('session-Alice-forked');
-    // Its messages offered again at the next turn: what it held before, kept.
-    expect(after.seen).toEqual(before.seen);
+    // Its messages offered again at the next turn: what it held before, kept, with its own failed reply (no news to it).
+    const failed = agentMessages(conv).at(-1)!;
+    expect(failed.status).toBe('error');
+    expect([...after.seen].sort()).toEqual([...before.seen, failed.id].sort());
   });
 
-  it("gives a member whose reader cannot be made no folder of a turn's own: the summary goes alone, and its sandbox is told no reader's", async () => {
-    const o = orchestratorWith();
-    const conv = await longChat(o);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const slot = vi.spyOn(store, 'memberReaderSlot').mockImplementation(() => {
-      throw new Error('the database is busy');
-    });
-    try {
-      await withLang('en', () => o.send(conv.id, 'and now?'));
-      await finish(conv.id);
-    } finally {
-      slot.mockRestore();
-      warn.mockRestore();
-    }
-    const turn = calls[0]!;
-    expect(turn.prompt).toContain('<carry_over_snapshot messages=');
-    expect(turn.prompt).not.toContain('earlier-messages.txt');
-    expect(turn.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep)) ?? false).toBe(false);
-  });
-
-  it('begins another session, cut down and told its reader, after Harness Relay stopped cleanly in the attempt that began one and said nothing', async () => {
+  it('begins another session, cut down, after Harness Relay stopped cleanly in the attempt that began one and said nothing', async () => {
     const o = orchestratorWith();
     const conv = await longChat(o);
     let entered!: () => void;
@@ -2073,7 +1843,6 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     await o.settled(10_000);
     o.stoppedCleanly();
     fake.gate = Promise.resolve();
-    const stopped = calls[0]!;
     // The session it began is let go, in what the next start reads.
     const s2 = new Store(db);
     expect(s2.get(conv.id)!.agentState.a?.sessionId).toBeUndefined();
@@ -2085,7 +1854,6 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     const carried = calls[0]!;
     expect(carried.sessionId).toBeUndefined();
     expect(carried.prompt).toContain('<carry_over_snapshot messages=');
-    expect(carried.protectedPaths).toEqual(stopped.protectedPaths);
   });
 });
 

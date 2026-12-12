@@ -5,7 +5,7 @@
  * every caller: `bend/durable.bend` mirrors them, `LAWS.bend` states and `PROOF.bend` proves their laws, and
  * `test/bend-verify.test.ts` checks the two agree.
  */
-import type { DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus, RunErrorKind } from './types';
+import type { AgentSessionState, DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus, RunErrorKind } from './types';
 
 export const DURABLE_LIMITS = {
   /** The run log's entries kept for each conversation (`run_events`), the newest. */
@@ -287,12 +287,37 @@ export function signalRetryDelayMs(attempt: number): number {
  * `failed_attempt_session`). One from before the attempt is `kept` with what it held then: the attempt's messages are
  * offered again. One the attempt began (`began`: it had none, and its CLI told one) holds what the attempt gave it and
  * nothing before. So once the member said or did something there (`said`: its CLI has it), it is kept with exactly what
- * it was `given`; else it is let go (`let_go`), and the next attempt or turn begins another, given what this one was
- * (its summary, its reader). Never kept with less than it was given: resumed with the whole chat its summary stood for,
- * and told of no reader, its session would not resume.
+ * it was `given`; else it is let go (`let_go`), and the next attempt or turn begins another, cut down as this one was.
+ * Never kept with less than it was given: resumed, it would be sent again the whole chat its summary stood for.
  */
 export function failedAttemptSession(i: { began: boolean; said: boolean }): 'kept' | 'given' | 'let_go' {
   return !i.began ? 'kept' : i.said ? 'given' : 'let_go';
+}
+
+/**
+ * A member's session as a failure of the running attempt of its turn would leave it (`failedAttemptSession()`,
+ * `bend/durable.bend`'s `attempt_record`): what the attempt's catch leaves, and what is saved whenever it changes while
+ * the attempt runs, so that a crash leaves the same. `before`, the session as the attempt found it; `sessionId`, the one
+ * its CLI tells now; `given`, what the attempt gave it; `steered`, the messages the user sent into it that its CLI took.
+ * One from before is kept, under the id its CLI tells now, with what it held then (the attempt's messages offered
+ * again). One the attempt began is kept with what it was given and was steered into once the member said something
+ * there, else let go: what came before stands, and the next attempt or turn begins another, cut down as this one was.
+ */
+export function attemptSession(i: {
+  before: Pick<AgentSessionState, 'sessionId' | 'seen'>;
+  sessionId: string | undefined;
+  given: readonly string[];
+  steered: readonly string[];
+  said: boolean;
+}): Pick<AgentSessionState, 'sessionId' | 'seen'> {
+  switch (failedAttemptSession({ began: !i.before.sessionId && Boolean(i.sessionId), said: i.said })) {
+    case 'given':
+      return { sessionId: i.sessionId, seen: [...i.given, ...i.steered.filter((id) => !i.given.includes(id))] };
+    case 'let_go':
+      return { seen: [...i.before.seen] };
+    case 'kept':
+      return i.sessionId ? { sessionId: i.sessionId, seen: [...i.before.seen] } : { seen: [...i.before.seen] };
+  }
 }
 
 /** Whether a fresh session's history is cut down: only a fresh one, only past the limit, never with the limit off. */

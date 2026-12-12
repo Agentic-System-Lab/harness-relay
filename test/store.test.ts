@@ -991,27 +991,6 @@ describe('Store (SQLite)', () => {
     expect(new Store(reopen()).get(conv.id)!.messages[0]!.status).toBe('aborted');
   });
 
-  it("keeps each member's reader number in a chat (schema 71): the same after a restart, never another's, gone with the chat and never given again", () => {
-    const store = new Store(db);
-    const conv = sampleConversation();
-    store.create(conv);
-    const other = { ...sampleConversation(), id: 'conv-2' };
-    store.create(other);
-    const alice = store.memberReaderSlot(conv.id, 'a1');
-    expect(store.memberReaderSlot(conv.id, 'a1')).toBe(alice);
-    const restarted = new Store(reopen());
-    expect(restarted.memberReaderSlot(conv.id, 'a1')).toBe(alice);
-    const given = [alice, restarted.memberReaderSlot(conv.id, 'a2'), restarted.memberReaderSlot(other.id, 'a1')];
-    expect(new Set(given).size).toBe(3);
-    // Not a row of the member's session: its CLI session is as it was.
-    expect(new Store(db).get(conv.id)!.agentState.a1).toBeUndefined();
-    const fresh = new Store(db);
-    fresh.delete(conv.id);
-    expect(db.prepare('SELECT COUNT(*) AS n FROM member_readers WHERE conversation_id = ?').get(conv.id)).toEqual({ n: 0 });
-    expect(() => fresh.memberReaderSlot(conv.id, 'a1')).toThrow();
-    expect(given).not.toContain(fresh.memberReaderSlot(other.id, 'a2'));
-  });
-
   it('marks the replies a stop of the server cut off (schema 67), and moves where turns stood and a run in flight into run records (schema 71)', () => {
     const store = new Store(db);
     const conv = sampleConversation();
@@ -1050,7 +1029,7 @@ describe('Store (SQLite)', () => {
       at: 5,
     };
     // As a server before schema 71 left them: where the turns stood on the conversation, the run in flight on its schedule.
-    db.exec(`DROP TABLE member_readers; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
              PRAGMA user_version = 70;`);
     db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(JSON.stringify({ ...resume, resumes: 1, clean: true }), conv.id);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
@@ -1084,7 +1063,7 @@ describe('Store (SQLite)', () => {
     ).not.toContain('inFlight');
 
     // A run in flight in a chat with no record of where its turns stood: a record of its own, tracked.
-    db.exec(`DROP TABLE member_readers; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
+    db.exec(`DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers; DROP TABLE durable_runs;
              PRAGMA user_version = 70;`);
     db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
       JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),

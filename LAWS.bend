@@ -462,40 +462,6 @@ law other_slot_never_reads_goal_copy:
   for reader: Bool
   {Proj.may_read_goal_copy(reader, False{}) == False{} : Bool}
 
-law member_reader_keeps_its_slot:
-  for slot: Nat
-  for counter: Nat
-  {Proj.member_reader_slot(True{}, slot, counter) == slot : Nat}
-
-law member_reader_never_takes_a_slot_given_before:
-  for given: Nat
-  for since: Nat
-  for slot: Nat
-  {Nat.is_eq(given, Proj.member_reader_slot(False{}, slot, Nat.add(given, since))) == False{} : Bool}
-
-# A member told of its reader at one turn is told of it at the next, whatever that turn's summary and project are: the
-# paths its sandbox is told never fall back as files come and go, an attempt is undone or the chat leaves its project.
-law member_reader_told_stays_told:
-  for had: Bool
-  for s: Bool
-  for p: Bool
-  for s2: Bool
-  for p2: Bool
-  {Bool.or(Bool.not(Proj.told_of_reader(had, s, p)), Proj.told_of_reader(Proj.told_of_reader(had, s, p), s2, p2)) == True{} : Bool}
-
-law member_reader_told_for_a_summary:
-  for had: Bool
-  for p: Bool
-  {Proj.told_of_reader(had, True{}, p) == True{} : Bool}
-
-law member_reader_told_in_a_project:
-  for had: Bool
-  for s: Bool
-  {Proj.told_of_reader(had, s, True{}) == True{} : Bool}
-
-law member_reader_untold_with_nothing_of_its_own:
-  {Proj.told_of_reader(False{}, False{}, False{}) == False{} : Bool}
-
 law scan_never_leaves_a_match_out:
   for within: Bool
   for ok: Bool
@@ -2434,22 +2400,41 @@ law durable_clean_stop_marks_a_hold_it_finds:
   for d: Nat
   {Dur.claim_marked_clean(True{}, made, Nat.add(k, d), Nat.add(made, k)) == True{} : Bool}
 
-# A failed attempt leaves its member's session told what it was: the next attempt is told of a summary (and so of its
-# reader) exactly as the failed one was, whether the session was kept, given or let go, so that it resumes, or begins
-# again as it began. A session from before the attempt is kept as it was.
-law durable_failed_attempt_keeps_what_its_session_was_told:
-  for began: Bool
+# What an attempt leaves of its member's session (`attemptSession()`), in its catch and in what is saved while it runs:
+# never a session it began named with what came before (resumed, it would be sent the whole chat again); one from
+# before kept as it was; before the member says anything, what the record held as the attempt began (so a crash then
+# leaves the record as it was); one it began kept with what it was given once the member spoke there.
+law durable_attempt_record_never_names_a_begun_session_with_what_came_before:
+  for had: Bool
+  for told: Bool
   for said: Bool
-  for c: Bool
-  for h: Bool
-  {Dur.next_attempt_summarized(began, said, c, h) == Dur.attempt_summarized(began, c, h) : Bool}
+  {Dur.begun_with_what_came_before(Dur.attempt_record_session(had, told, said), Dur.attempt_record_seen(had, told, said)) == False{} : Bool}
 
-law durable_failed_attempt_keeps_a_session_from_before:
+law durable_attempt_record_keeps_a_session_from_before:
+  for told: Bool
   for said: Bool
-  {Dur.failed_attempt_session(False{}, said) == Dur.SessKept{} : Dur.FailedSession}
+  {Dur.attempt_record_session(True{}, told, said) == Dur.RecBefore{} : Dur.RecordSession}
 
-law durable_failed_attempt_lets_go_a_silent_session_it_began:
-  {Dur.failed_attempt_session(True{}, False{}) == Dur.SessLetGo{} : Dur.FailedSession}
+law durable_attempt_record_keeps_what_a_session_from_before_held:
+  for told: Bool
+  for said: Bool
+  {Dur.attempt_record_seen(True{}, told, said) == Dur.SeenBefore{} : Dur.RecordSeen}
+
+law durable_attempt_record_before_saying_anything_names_what_came_before:
+  for had: Bool
+  for told: Bool
+  {Dur.attempt_record_session(had, told, False{}) == Dur.attempt_record_session(had, False{}, False{}) : Dur.RecordSession}
+
+law durable_attempt_record_before_saying_anything_holds_what_came_before:
+  for had: Bool
+  for told: Bool
+  {Dur.attempt_record_seen(had, told, False{}) == Dur.SeenBefore{} : Dur.RecordSeen}
+
+law durable_attempt_record_keeps_a_begun_session_the_member_spoke_in:
+  {Dur.attempt_record_session(False{}, True{}, True{}) == Dur.RecBegun{} : Dur.RecordSession}
+
+law durable_attempt_record_keeps_what_it_gave_a_session_the_member_spoke_in:
+  {Dur.attempt_record_seen(False{}, True{}, True{}) == Dur.SeenGiven{} : Dur.RecordSeen}
 
 law durable_continue_as_new_never_for_a_resumed_session:
   for en: Bool

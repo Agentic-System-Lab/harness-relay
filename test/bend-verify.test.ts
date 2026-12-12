@@ -2,8 +2,7 @@ import { existsSync, readFileSync, readdirSync, chmodSync, mkdirSync, mkdtempSyn
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { memberReader, prepareProjectInputs, ProjectInputReaders, readsOwnInputs } from '../src/server/projectInputs';
-import { earlierKey } from '../src/server/continueAsNew';
+import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
@@ -109,6 +108,7 @@ import {
   shouldContinueAsNew,
   signalDisposition,
   holdReleaseStarts,
+  attemptSession,
   failedAttemptSession,
   signalFailsWithRun,
   timerIsDue,
@@ -618,43 +618,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const profiles = (siblings?: string[]) =>
         [protectedReads, agentProtectedReads].map((paths) => paths({ platform: 'linux', dataDir, projectInputDenials: siblings }));
       const ordinary = profiles();
-      const turns = Array.from({ length: 4 }, (_, generation) => {
+      const readers = Array.from({ length: 4 }, (_, generation) => {
         const tree = new ProjectInputReaders(root, generation + 1);
         return Array.from({ length: 8 }, () => {
           const slot = tree.next();
           return { path: join(slot.files, 'brief'), profiles: profiles(slot.denied) };
         });
       }).flat();
-      // Members' readers (`memberReader()`), each chat's and each member's, through a real store: one asked for again
-      // after a restart (another store on the same database) is the same reader.
-      const db = openDatabase(':memory:');
-      const store = new Store(db);
-      for (const id of ['c1', 'c2', 'c3'])
-        store.create({
-          id,
-          title: id,
-          createdAt: 1,
-          updatedAt: 1,
-          agents: [],
-          messages: [],
-          agentState: {},
-          worktrees: {},
-          settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: dataDir },
-        });
-      const members = [
-        ['c1', 'a'],
-        ['c1', 'b'],
-        ['c2', 'a'],
-        ['c3', 'a'],
-        ['c3', 'b'],
-      ].map(([chat, member]) => {
-        const reader = memberReader(store, chat!, member!, root)!;
-        return { path: join(reader.files, 'brief'), profiles: profiles(reader.denied) };
-      });
-      const restarted = memberReader(new Store(db), 'c1', 'a', root)!;
-      expect(join(restarted.files, 'brief')).toBe(members[0]!.path);
-      expect(profiles(restarted.denied)).toEqual(members[0]!.profiles);
-      const readers = [...turns, ...members];
       for (const target of readers) {
         for (const [owner, rules] of [[undefined, ordinary], ...readers.map((r) => [r, r.profiles] as const)] as const) {
           for (const denied of rules) {
@@ -663,74 +633,6 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
-      // A member reader's number (`Store.memberReaderSlot()`) as the model gives it: kept, or the counter's next, a
-      // deleted chat's never given again.
-      const given = new Map<string, number>();
-      let counter = Math.max(...[...['c1', 'c2', 'c3']].flatMap((c) => ['a', 'b'].map((m) => store.memberReaderSlot(c, m))));
-      for (const c of ['c1', 'c2', 'c3']) for (const m of ['a', 'b']) given.set(`${c}/${m}`, store.memberReaderSlot(c, m));
-      const deleted = [given.get('c2/a')!, given.get('c2/b')!];
-      store.delete('c2');
-      for (const id of ['c4', 'c5'])
-        store.create({
-          id,
-          title: id,
-          createdAt: 1,
-          updatedAt: 1,
-          agents: [],
-          messages: [],
-          agentState: {},
-          worktrees: {},
-          settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: dataDir },
-        });
-      for (const [c, m] of [
-        ['c1', 'a'],
-        ['c4', 'a'],
-        ['c3', 'b'],
-        ['c5', 'c'],
-        ['c4', 'a'],
-        ['c1', 'c'],
-      ] as const) {
-        const kept = given.get(`${c}/${m}`);
-        const slot = new Store(db).memberReaderSlot(c, m);
-        expect(slot).toBe(Number(model.member_reader_slot!(kept !== undefined, kept ?? 0, counter)));
-        if (kept === undefined) {
-          counter = slot;
-          given.set(`${c}/${m}`, slot);
-          expect(deleted).not.toContain(slot);
-        }
-      }
-      // Whether a member's turn is told of its reader (`readsOwnInputs()`), through a real store, as the model says
-      // (`told_of_reader`): told at one turn, it is given its reader (`memberReader()`), and is told at the next whatever
-      // that turn's summary and project.
-      store.createGroup({ id: 'p', name: 'Project' });
-      store.setTaskGroup('p', true, 'A goal');
-      store.createGroup({ id: 'plain', name: 'Plain' });
-      let n = 0;
-      for (const summary of [false, true])
-        for (const project of [false, true])
-          for (const summary2 of [false, true])
-            for (const project2 of [false, true]) {
-              const chat = `told-${n++}`;
-              store.create({
-                id: chat,
-                title: chat,
-                createdAt: 1,
-                updatedAt: 1,
-                agents: [],
-                messages: [],
-                agentState: {},
-                worktrees: {},
-                settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: dataDir },
-              });
-              const seen = (s: boolean, id: string) => (s ? [id, earlierKey(id)] : [id]);
-              const told = readsOwnInputs(store, chat, 'm', project ? 'p' : 'plain', seen(summary, 'x'));
-              expect(told).toBe(model.told_of_reader!(false, summary, project));
-              if (told) expect(memberReader(store, chat, 'm', root)).toBeDefined();
-              expect(readsOwnInputs(store, chat, 'm', project2 ? 'p' : null, seen(summary2, 'y'))).toBe(
-                model.told_of_reader!(told, summary2, project2),
-              );
-            }
-      db.close();
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -2681,6 +2583,32 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const began of [false, true])
       for (const said of [false, true])
         expect(failedAttemptSession({ began, said })).toBe(sessions[(dur.failed_attempt_session!(began, said) as { $: string }).$]);
+
+    // What the record says of a member's session after an attempt, in its catch and in what is saved while it runs
+    // (`attemptSession()`), as the model says (`attempt_record_session`, `attempt_record_seen`): every input, a session
+    // from before told again under its id or another, messages steered in or none.
+    const before = ['m1', 'm2'];
+    const given = ['m1', 'm2', 'm3', 'summary'];
+    for (const had of [false, true])
+      for (const told of [false, true])
+        for (const forked of [false, true])
+          for (const said of [false, true])
+            for (const steered of [[], ['m4'], ['m3']]) {
+              const sessionId = told ? (had && !forked ? 'old' : 'new') : had ? 'old' : undefined;
+              const left = attemptSession({
+                before: { ...(had ? { sessionId: 'old' } : {}), seen: before },
+                sessionId,
+                given,
+                steered,
+                said,
+              });
+              const label = JSON.stringify({ had, told, forked, said, steered });
+              const named = left.sessionId === undefined ? 'RecNone' : had ? 'RecBefore' : 'RecBegun';
+              if (named === 'RecBefore') expect(left.sessionId, label).toBe(sessionId);
+              expect(named, label).toBe((dur.attempt_record_session!(had, told, said) as { $: string }).$);
+              const seen = (dur.attempt_record_seen!(had, told, said) as { $: string }).$;
+              expect(left.seen, label).toEqual(seen === 'SeenBefore' ? before : [...given, ...steered.filter((id) => !given.includes(id))]);
+            }
 
     // A carry-on's hold letting go of its chat: every input.
     for (const stopped of [false, true])

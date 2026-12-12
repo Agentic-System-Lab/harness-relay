@@ -1981,41 +1981,6 @@ export class Store {
     return slot;
   }
 
-  /**
-   * The number of a member's reader in a conversation (`memberReader()`, `member_readers`), made at its first need: the
-   * same after a restart and after the member leaves the team and comes back (as its session is), gone with the
-   * conversation, never another's, never given again (`member_reader_slot` only grows).
-   */
-  memberReaderSlot(convId: string, agentId: string): number {
-    if (this.deleted.has(convId)) throw new Error('The conversation is deleted');
-    const slot = transaction(this.db, () => {
-      const row = this.db.prepare('SELECT slot FROM member_readers WHERE conversation_id = ? AND agent_id = ?').get(convId, agentId);
-      if (row) return Number(row.slot);
-      const next = Number(
-        this.db
-          .prepare(
-            `INSERT INTO app_settings (key, value) VALUES ('member_reader_slot', '1')
-          ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1 RETURNING value`,
-          )
-          .get()?.value,
-      );
-      this.db.prepare('INSERT INTO member_readers (conversation_id, agent_id, slot) VALUES (?, ?, ?)').run(convId, agentId, next);
-      return next;
-    });
-    if (!Number.isSafeInteger(slot) || slot < 1) throw new Error('Invalid member reader slot');
-    return slot;
-  }
-
-  /** Whether a member of a conversation has had its reader (`memberReaderSlot()`): it keeps being told of it. */
-  hasMemberReader(convId: string, agentId: string): boolean {
-    return Boolean(this.db.prepare('SELECT 1 FROM member_readers WHERE conversation_id = ? AND agent_id = ?').get(convId, agentId));
-  }
-
-  /** Whether a group is a project (a task group), whose goal may have files. */
-  isProject(id: string): boolean {
-    return Boolean(this.getGroup(id)?.task);
-  }
-
   hasProjectFiles(id: string): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM project_attachments WHERE group_id = ? LIMIT 1').get(id));
   }

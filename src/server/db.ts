@@ -901,9 +901,7 @@ const MIGRATIONS: string[] = [
   // starts a run from outside (`durable_signals`, at most once for each key, with the run it was delivered to) and the
   // run log (`run_events`). Where a run's turns stood (`conversations.resume`) and a tracking schedule's run in flight
   // (`tracking.inFlight`) move into run records, and are no longer kept there; a conversation that had both keeps the
-  // turns (one run at a time), and the schedule's goal goes on at its next time. Each member's reader in a chat
-  // (`member_readers`, `memberReader()`): the number of its folder among the readers', never another's, kept with the
-  // chat so that what its runs are kept from is the same after a restart.
+  // turns (one run at a time), and the schedule's goal goes on at its next time.
   `CREATE TABLE IF NOT EXISTS durable_runs (
     id              TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -960,13 +958,6 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS run_events_run ON run_events(run_id, seq);
   CREATE INDEX IF NOT EXISTS run_events_conv ON run_events(conversation_id, seq);
-
-  CREATE TABLE IF NOT EXISTS member_readers (
-    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-    agent_id        TEXT NOT NULL,
-    slot            INTEGER NOT NULL UNIQUE,
-    PRIMARY KEY (conversation_id, agent_id)
-  );
 
   INSERT INTO durable_runs (id, conversation_id, status, phase, origin, checkpoint, resumes, clean, started_at, updated_at, ended_at)
     SELECT lower(hex(randomblob(16))), id, 'running', 'turns', 'user',

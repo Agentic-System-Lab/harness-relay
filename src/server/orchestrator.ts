@@ -140,7 +140,7 @@ import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
-import { memberReader, readsOwnInputs, turnInputs } from './projectInputs';
+import { projectInputs } from './projectInputs';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { editPlannedThread, needsPlanOpening, planEditable, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
@@ -252,13 +252,13 @@ import {
   pauseReminderSends,
   recoveryStep as durableRecoveryStep,
   holdReleaseStarts,
-  failedAttemptSession,
+  attemptSession,
   signalFailsWithRun,
   usageResetWakeAt,
   type MakeUpStep,
   type PendingStep,
 } from '../shared/durable';
-import { compactFreshHistory, earlierKey, earlierMessages, earlierMessagesNote, isEarlierKey } from './continueAsNew';
+import { compactFreshHistory } from './continueAsNew';
 import { withOutputActivity } from './process';
 import { limitRetryTime, StartClaims, type TimerOptions } from './durableRuns';
 import { TurnHeartbeat } from './heartbeat';
@@ -339,7 +339,7 @@ import {
   type CheckCommandPlace,
 } from './checkCommands';
 import { privateRoots } from './agents/open';
-import { agentProtectedReads, protectedReads, turnProtectedPaths } from './protect';
+import { agentProtectedReads, protectedReads } from './protect';
 import {
   importChatFiles,
   type ChatFileImport,
@@ -10458,10 +10458,7 @@ export class Orchestrator {
     }
   }
 
-  /**
-   * The members who left the team: their turns put off until a usage limit resets are moot (`dropLimitRetry()`). Their
-   * readers stay with the chat (`memberReader()`), as their sessions do: one that comes back resumes as it left.
-   */
+  /** The members who left the team: their turns put off until a usage limit resets are moot (`dropLimitRetry()`). */
   private dropLeftMembers(conv: Conversation): void {
     for (const timer of this.store.durable.pendingTimers(conv.id)) {
       const agentId = timer.payload.agentId;
@@ -10926,8 +10923,23 @@ export class Orchestrator {
       }
       changesKept = true;
     };
-    /** What this agent had seen before the current attempt (what a crash mid-turn should keep). */
-    let committedSeen = state.seen;
+    /**
+     * What a failure of the running attempt would leave of this member's session (`attemptSession()`), none between
+     * attempts: saved whenever it changes (`saveSessionNow()`), so that a crash mid-turn leaves the same.
+     */
+    let sessionNow: (() => Pick<AgentSessionState, 'sessionId' | 'seen'>) | undefined;
+    /** What `saveSessionNow()` saved last, or what the running attempt began with. */
+    let savedSession = '';
+    /** The running attempt's member said or did something, and what that leaves of its session was saved. */
+    let saidSaved = false;
+    const saveSessionNow = () => {
+      if (!sessionNow) return;
+      const now = sessionNow();
+      const key = JSON.stringify(now);
+      if (key === savedSession) return;
+      savedSession = key;
+      this.store.saveAgentState(conv.id, agent.id, { ...state, sessionId: now.sessionId, seen: now.seen });
+    };
     /** Approval requests of this turn still waiting for the user (expired when the turn ends). */
     const waiting = new Set<string>();
     /** The turn's cleanup has started: a request that comes now is refused without asking. */
@@ -10954,8 +10966,11 @@ export class Orchestrator {
     /** How the turn ended, for a message its CLI took as it was ending (`took` comes after it then). */
     let outcome: 'done' | 'failed' | undefined;
     const took = (messageId: string) => {
-      if (!outcome) steered.push(messageId);
-      else if (outcome === 'done' && !state.seen.includes(messageId)) {
+      if (!outcome) {
+        steered.push(messageId);
+        // A session the running attempt began holds it too, once the member said something there.
+        saveSessionNow();
+      } else if (outcome === 'done' && !state.seen.includes(messageId)) {
         state.seen.push(messageId);
         this.store.saveAgentState(conv.id, agent.id, state);
       }
@@ -10963,15 +10978,16 @@ export class Orchestrator {
     };
     /** The attempt's inactivity watchdog (`TurnHeartbeat`): every event of the CLI's counts, a tool call holds it. */
     let activeHeartbeat: TurnHeartbeat | undefined;
-    const onEvent = (e: AgentEvent) => {
+    const takeEvent = (e: AgentEvent) => {
       activeHeartbeat?.beat(e.type === 'tool_start' ? { start: e.id } : e.type === 'tool_end' ? { end: e.id } : undefined);
       switch (e.type) {
         case 'session':
           if (state.sessionId !== e.sessionId) {
             state.sessionId = e.sessionId;
-            // Keep it even if the server dies mid-turn, but without this turn's messages: they count
-            // as delivered only once the turn ends, so a crash offers them again.
-            this.store.saveAgentState(conv.id, agent.id, { ...state, seen: committedSeen });
+            // Kept even if the server dies mid-turn, as a failure now would leave it (`attemptSession()`): one it
+            // resumed, under this id, without the attempt's messages (offered again); one it began, only once the
+            // member says something there.
+            saveSessionNow();
           }
           return;
         case 'text': {
@@ -11011,6 +11027,14 @@ export class Orchestrator {
           return;
       }
       this.store.saveMessage(conv.id, msg);
+    };
+    const onEvent = (e: AgentEvent) => {
+      takeEvent(e);
+      // The member said or did something: a session its attempt began is now kept with what it was given.
+      if (sessionNow && !saidSaved && agentSaid(msg)) {
+        saidSaved = true;
+        saveSessionNow();
+      }
     };
 
     // Ask the user in the chat; the CLI waits until they answer (or the run is stopped). In a run a
@@ -11231,14 +11255,12 @@ export class Orchestrator {
         textOpen = false;
         this.hub.emit(conv.id, { type: 'message', message: msg });
       }
-      const seenBefore = state.seen;
-      committedSeen = seenBefore;
-      /** The session it resumes, none when it begins one. */
-      const sessionBefore = state.sessionId;
+      /** Its member's session as the attempt finds it: the one it resumes (none when it begins one), and what it holds. */
+      const before = { sessionId: state.sessionId, seen: state.seen };
+      /** What the attempt gives its session (a repair, nothing more), its session's `seen` once it runs. */
+      let given = state.seen;
       let prompt: string;
       let files: AttachmentPart[] = [];
-      /** The messages its session's summary stands for (`compactFreshHistory()`), as the chat has them now: for a file. */
-      let earlierText: string | undefined;
       if (repair !== undefined) prompt = repair;
       else {
         const seen = new Set(state.seen);
@@ -11284,8 +11306,7 @@ export class Orchestrator {
               ? (await Promise.all(several.uses.map((u) => this.skillNote(conv, agent, u)))).join('\n\n')
               : undefined;
         // A fresh session's history past `freshHistoryMaxChars`: its newest messages as they are, a summary of the
-        // others (Continue-As-New). They all count as seen, as when sent whole; the session keeps the latest the
-        // summary stands for (`earlierKey()`), so that each of its turns is given them whole in a file of its own.
+        // others (Continue-As-New). They all count as seen, as when sent whole: the session carries the summary on.
         const fresh = compactFreshHistory(conv, delta, {
           fresh: !state.sessionId,
           maxChars: this.settings.limits().freshHistoryMaxChars,
@@ -11320,16 +11341,14 @@ export class Orchestrator {
         files = fresh.kept.flatMap((m) =>
           m.author.kind === 'user' ? m.parts.filter((p): p is AttachmentPart => p.type === 'attachment') : [],
         );
-        state.seen = [
+        given = [
           ...state.seen.filter(
             (k) =>
               !(handoffs && k.startsWith(HANDOFFS_SEEN)) &&
               !(scheduled && k.startsWith(SCHEDULE_SEEN)) &&
-              !(tasked && (k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN))) &&
-              !(fresh.through && isEarlierKey(k)),
+              !(tasked && (k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN))),
           ),
           ...delta.map((m) => m.id).filter((id) => !seen.has(id)),
-          ...(fresh.through ? [earlierKey(fresh.through)] : []),
           ...recalled.map((n) => memorySeenKey(n.id)),
           ...(noted.id ? [`notice:${noted.id}`] : []),
           ...outcomes.ids.map((id) => `outbox:${id}`),
@@ -11339,9 +11358,6 @@ export class Orchestrator {
           ...(tasked ? tasked.keys : []),
           ...(several ? [several.key] : []),
         ];
-        earlierText = earlierMessages(conv, state.seen)
-          ?.map((m) => renderMessage(conv, m))
-          .join('\n');
       }
       // Read on every turn, so library changes reach agents at their next turn. Its MCP servers that
       // signed in themselves get an access token each, good for a while yet; one whose sign-in needs
@@ -11502,8 +11518,7 @@ export class Orchestrator {
               { http: GATEWAY_OVER_HTTP.includes(agent.provider), fallback: full || !GATEWAY_SANDBOXED_MCP.includes(agent.provider) },
             )
           : undefined;
-      let inputs: ReturnType<typeof turnInputs>;
-      let reader: ReturnType<typeof memberReader>;
+      let inputs: ReturnType<typeof projectInputs>;
       const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
       activeHeartbeat = new TurnHeartbeat({
         heartbeatMs: heartbeatMin * 60_000,
@@ -11516,19 +11531,15 @@ export class Orchestrator {
         model: model ?? 'default',
         fresh: !state.sessionId,
       });
+      // What a failure of this attempt leaves of its session, from here on (`attemptSession()`): saved as it changes.
+      const leaves = () => attemptSession({ before, sessionId: state.sessionId, given, steered, said: agentSaid(msg) });
+      sessionNow = leaves;
+      savedSession = JSON.stringify(leaves());
+      saidSaved = agentSaid(msg);
       try {
-        // The project's files, and the messages its session's summary stands for: in a folder of the turn's own, made in
-        // this member's reader in the conversation, whose denials are the same at each attempt of its session (a repair's
-        // too, which gets no folder) and after a restart: what its sandbox is told of the other readers stays the same,
-        // and its session resumes. A member whose session reads nothing of its own is told of no reader.
-        const group = this.store.groupOf(conv.id);
-        reader = readsOwnInputs(this.store, conv.id, agent.id, group, state.seen) ? memberReader(this.store, conv.id, agent.id) : undefined;
-        if (repair === undefined)
-          inputs = turnInputs(this.store, group, {
-            reader: reader ?? null,
-            ...(earlierText === undefined ? {} : { earlier: earlierText }),
-          });
-        const turnProtected = turnProtectedPaths(isOpenProvider(agent.provider), inputs?.denied ?? reader?.denied, denied);
+        // Given only now: a failure before this point gives the session nothing (its catch leaves it as it was).
+        state.seen = given;
+        if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id));
         const heartbeat = activeHeartbeat;
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
@@ -11542,11 +11553,7 @@ export class Orchestrator {
               nativeItems,
               nativeOn,
               sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-              prompt:
-                prompt +
-                (inputs?.prompt ?? '') +
-                (inputs?.earlierPath ? earlierMessagesNote(inputs.earlierPath) : '') +
-                (meetingDelta?.block ?? ''),
+              prompt: prompt + (inputs?.prompt ?? '') + (meetingDelta?.block ?? ''),
               systemPrompt: buildBriefing(
                 conv,
                 agent,
@@ -11584,7 +11591,14 @@ export class Orchestrator {
               attachmentsDir: files.length ? attachmentsDir(conv.id) : undefined,
               mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
               readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
-              ...(turnProtected ? { protectedPaths: turnProtected } : {}),
+              ...(denied.length || inputs
+                ? {
+                    protectedPaths: [
+                      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)({ projectInputDenials: inputs?.denied }),
+                      ...denied,
+                    ],
+                  }
+                : {}),
               ...(onSteer ? { onSteer } : {}),
             }),
         );
@@ -11602,15 +11616,12 @@ export class Orchestrator {
       } catch (err) {
         if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
         deliveredSeen = state.seen;
-        // What its session is now (`failedAttemptSession()`): one it resumed, as it was, the attempt's messages offered
-        // again; one it began, kept with what the attempt gave it once the member said something there, else let go,
-        // so that the next attempt or turn begins another, given what this one was (its summary, its reader).
-        const session = failedAttemptSession({ began: !sessionBefore && Boolean(state.sessionId), said: agentSaid(msg) });
-        // (Saved as the turn ends; a crash before it begins the cut-off members' sessions afresh.)
-        if (session === 'let_go') {
-          state.sessionId = undefined;
-          state.seen = seenBefore;
-        } else if (session === 'kept') state.seen = seenBefore; // not delivered; offer it again next turn
+        // What its session is now (`attemptSession()`), as was saved while it ran: one it resumed, as it was, the
+        // attempt's messages offered again; one it began, kept with what the attempt gave it once the member said
+        // something there, else let go, so that the next attempt or turn begins another, cut down as this one was.
+        const now = leaves();
+        state.sessionId = now.sessionId;
+        state.seen = now.seen;
         // What its CLI asked and no longer waits for (the CLI is gone): expired now, not when the turn ends.
         for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });
         if (activeHeartbeat?.timedOut && !run.abort.signal.aborted) {
@@ -11630,6 +11641,7 @@ export class Orchestrator {
         run.steers?.delete(agent.id);
         relay?.revoke();
         inputs?.remove();
+        sessionNow = undefined;
         await hooks?.dispose();
       }
     };
