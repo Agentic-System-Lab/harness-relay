@@ -4301,6 +4301,11 @@ export const zhTW = {
       offHint: '這裡的「不載入」只套用在首席成員自己的執行：團隊成員與 CLI 自己的設定檔都不受影響。改好後請按這張卡片最下方的「儲存」。',
       featuresHint: '這裡的開關只套用在首席成員自己的執行：團隊成員與 CLI 自己的設定都維持原樣。改好後請按這張卡片最下方的「儲存」。',
       readOnlySubagents: '首席成員的背景執行都是唯讀的，所以這個 CLI 的 subagent 與 workflow 在背景執行中一律維持關閉。',
+      workflowsNote: {
+        claude:
+          '預設關閉。首席成員的背景執行是唯讀的，也沒有核准卡可以問你，所以不會在那裡執行 workflow；只有在對話裡執行的內建 doctor 會先以核准卡詢問你（完全存取時直接執行）。一個 workflow 可能同時跑十幾個 subagent，用掉很多 token。',
+        grok: '預設關閉，在首席成員唯讀的背景執行中一律關閉。開啟後，只有在完全存取的對話裡執行的內建 doctor 能執行背景 workflow 與 deep research，可能用掉很多 token。',
+      } as Partial<Record<Provider, string>>,
     },
     saveFirst: '請先儲存改動（這張卡片最下方的「儲存」）。',
     leadNotReady: (p: string) => `${p} 目前無法使用，請先登入或改選其他成員。`,

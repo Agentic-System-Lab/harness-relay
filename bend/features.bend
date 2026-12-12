@@ -400,3 +400,75 @@ def run_allows_native_subagents(
           False{}
         case _ _:
           requested_on
+
+# Which config a lead run uses also depends on what the run does (`LeadRunKind` in src/shared/types.ts,
+# `SettingsStore.leadRunNative()`): the runs that read what an agent, a chat or a folder wrote leave everything
+# out (`leadRunForcedAllOff()`), and tidying memory turns nothing on (`leadRunMayTurnOn()`).
+type LeadRun is Data:
+  LeadDesign{}
+  LeadReview{}
+  LeadApprove{}
+  LeadName{}
+  LeadTidy{}
+  LeadDraft{}
+  LeadDataDraft{}
+  LeadProjectDraft{}
+  LeadSuggest{}
+  LeadDoctor{}
+
+def lead_run_forced_all_off(run: LeadRun) -> Bool:
+  match run:
+    case LeadDataDraft{}:
+      True{}
+    case LeadProjectDraft{}:
+      True{}
+    case LeadSuggest{}:
+      True{}
+    case _:
+      False{}
+
+def lead_run_may_turn_on(run: LeadRun) -> Bool:
+  match run:
+    case LeadTidy{}:
+      False{}
+    case LeadDataDraft{}:
+      False{}
+    case LeadProjectDraft{}:
+      False{}
+    case LeadSuggest{}:
+      False{}
+    case _:
+      True{}
+
+# Workflows (`nativeOn`, `runNativeOn()`): never in a forced-off run nor one that may turn nothing on, never below
+# full access for a CLI whose subagents are full access only (`SUBAGENTS_FULL_ACCESS_ONLY`), else as asked.
+def run_allows_native_workflows(
+  source: NativeSource,
+  may_turn_on: Bool,
+  perm: P.Permission,
+  full_access_only: Bool,
+  requested_on: Bool
+) -> Bool:
+  match source:
+    case SourceForcedAllOff{}:
+      False{}
+    case _:
+      match may_turn_on:
+        case False{}:
+          False{}
+        case True{}:
+          match perm full_access_only:
+            case P.ReadOnly{} True{}:
+              False{}
+            case P.Edit{} True{}:
+              False{}
+            case _ _:
+              requested_on
+
+# Ultracode only with workflows (`nativeOnFor()`).
+def run_allows_ultracode(workflows_on: Bool, requested_on: Bool) -> Bool:
+  match workflows_on:
+    case False{}:
+      False{}
+    case True{}:
+      requested_on

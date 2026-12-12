@@ -101,7 +101,7 @@ export function CliFeatures({
             />
             <span>{c.workflows}</span>
           </label>
-          <p className="muted small">{c.workflowsNote[provider]}</p>
+          <p className="muted small">{(leadDraft ? t.settings.leadConfig.workflowsNote : c.workflowsNote)[provider]}</p>
         </>
       )}
       {hasUltracodeSwitch(provider) && (

@@ -13,7 +13,9 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DOCTOR_SKILL, LEAD_SKILL_AGENT_ID, NATIVE_OFF_SUPPORT, PROVIDERS, type MemoryNote, type SettingsView } from '../src/shared/types';
 import {
+  AgentRunError,
   Hub,
+  Orchestrator,
   agents,
   calls,
   conversation,
@@ -22,6 +24,7 @@ import {
   orchestrator,
   project,
   root,
+  setOrchestrator,
   settings,
   store,
   withLang,
@@ -87,6 +90,10 @@ describe("the lead member's own agent config", () => {
     await finish(reviewed.id);
     expect(native(calls.find((c) => c.name === 'reviewer'))).toEqual(asLead);
     for (const name of ['Alice', 'Bob']) expect(native(calls.find((c) => c.name === name))).toEqual(asAccount);
+    // The plan's and the review's record of the lead member name its CLI, never its config, which can be long.
+    const recorded = [...store.get(auto.id)!.messages, ...store.get(reviewed.id)!.messages].flatMap((m) => [m.plan?.lead, m.review?.lead]);
+    expect(recorded.filter(Boolean)).toHaveLength(2);
+    for (const lead of recorded.filter(Boolean)) expect(lead).toEqual({ provider: 'claude' });
 
     // Changing the team from its drawer.
     calls.length = 0;
@@ -167,6 +174,56 @@ describe("the lead member's own agent config", () => {
     expect(native(calls[0])).toEqual({ nativeOff: [...LEAD.nativeOff], nativeItems: { tools: ['WebSearch'] }, nativeOn: [] });
   });
 
+  it("follows the doctor's turn to the account a failed model moved it to, and tells the doctor of its own config", async () => {
+    const work = settings.addAccount('claude', 'Work');
+    settings.updateAccount('claude', work, { nativeOff: ['plugins'], nativeItems: {}, nativeOn: [] });
+    settings.setLimits({ turnRetries: 2, modelSwitches: 2 });
+    // An orchestrator of its own each time, which knows both accounts and has passed none over yet.
+    const doctorTurn = async () => {
+      const moving = new Orchestrator(store, new Hub(), settings, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: store.listPresets() }),
+        models: async () => ({ provider: 'claude', models: [{ id: 'sonnet' }], efforts: [], defaultModel: 'sonnet', source: 'builtin' }),
+        accounts: async () => ['', work],
+      });
+      moving.retryWaitMs = () => 0;
+      setOrchestrator(moving);
+      calls.length = 0;
+      let first = true;
+      fake.fail = () => (first ? ((first = false), new AgentRunError("You've hit your limit · resets 3pm")) : undefined);
+      const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+      await moving.send(conv.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
+        skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: LEAD_SKILL_AGENT_ID },
+      });
+      await finish(conv.id);
+      fake.fail = undefined;
+      return calls.filter((c) => c.name === '首席成員');
+    };
+
+    // With none of its own: each attempt takes the choices of the account it runs as, the one it moved to included.
+    withAccountAndLead(false);
+    let tries = await doctorTurn();
+    expect(tries).toHaveLength(2);
+    expect(tries[1]!.home).not.toBe(tries[0]!.home);
+    expect(native(tries[0])).toEqual({ nativeOff: ['hooks'], nativeItems: { skills: ['acct-only-off'] }, nativeOn: ['workflows'] });
+    expect(native(tries[1])).toEqual({ nativeOff: ['plugins'], nativeItems: {}, nativeOn: [] });
+    expect(tries[0]!.prompt).not.toContain('agent config of its own');
+
+    // Its own config goes with it to the other account, and the doctor's report says it is the one the lead's runs use.
+    withAccountAndLead(true);
+    tries = await doctorTurn();
+    expect(tries).toHaveLength(2);
+    for (const t of tries)
+      expect(native(t)).toEqual({ nativeOff: [...LEAD.nativeOff], nativeItems: { tools: ['WebSearch'] }, nativeOn: [] });
+    expect(tries[0]!.prompt).toContain(
+      "The lead member has an agent config of its own (Settings → Members → [Lead member](#/settings/lead) → Agent config), which its runs use instead of the account's, this one included: left out as a whole: skills, mcp, instructions, memory; left out one by one: tools (1).",
+    );
+
+    // Set to another CLI meanwhile, the lead's config is that CLI's: a Claude Code turn takes its account's.
+    settings.setLead({ provider: 'codex', native: { nativeOff: ['mcp'], nativeItems: {}, nativeOn: [] } });
+    expect(settings.leadSkillNative('claude', work, 'read-only')).toEqual({ nativeOff: ['plugins'], nativeItems: {}, nativeOn: [] });
+    expect(settings.leadSkillNative('codex', undefined, 'read-only').nativeOff).toEqual(['mcp', 'subagents']);
+  });
+
   it("inherits the account's choices while it has none of its own", async () => {
     withAccountAndLead(false);
     const conv = conversation({ mode: 'roundtable', permission: 'read-only', leadReview: true, rounds: 1 });
@@ -175,6 +232,14 @@ describe("the lead member's own agent config", () => {
     const asAccount = { nativeOff: ['hooks'], nativeItems: { skills: ['acct-only-off'] }, nativeOn: ['workflows'] };
     expect(native(calls.find((c) => c.name === 'reviewer'))).toEqual(asAccount);
     expect(native(calls.find((c) => c.name === 'Alice'))).toEqual(asAccount);
+
+    // Tidying long-term memory leaves out what the account does, and turns nothing on: it reads what agents wrote.
+    calls.length = 0;
+    orchestrator.memory.updateSettings({ enabled: true });
+    store.saveMemoryNote(note('m_1', 'one'));
+    orchestrator.memory.tidyNow();
+    await vi.waitFor(() => expect(orchestrator.memory.tidying).toBe(false));
+    expect(native(calls.find((c) => c.name === 'tidier'))).toEqual({ ...asAccount, nativeOn: [] });
   });
 
   it('never loosens the runs that read untrusted data: suggestions and a project folder’s files leave everything out', async () => {
@@ -192,6 +257,24 @@ describe("the lead member's own agent config", () => {
     withLang('en', () => orchestrator.suggestions.lookNow());
     await orchestrator.suggestions.settled();
     expect(native(calls.find((c) => c.name === 'suggester'))).toEqual({
+      nativeOff: [...NATIVE_OFF_SUPPORT.claude],
+      nativeItems: {},
+      nativeOn: [],
+    });
+
+    // Proposing changes to a project's board (no folder): what the chats said is data.
+    calls.length = 0;
+    fake.draftReply = JSON.stringify({ adjustments: [], reason: 'Nothing to change.' });
+    await orchestrator.drafts
+      .adjustments(
+        { groupId: 'no-folder', name: 'Board', goal: 'Ship it', since: 0, cards: [], threads: [], messages: [] } as unknown as Parameters<
+          typeof orchestrator.drafts.adjustments
+        >[0],
+        'anything to change?',
+        new AbortController().signal,
+      )
+      .catch(() => undefined);
+    expect(native(calls.find((c) => c.name === 'drafter'))).toEqual({
       nativeOff: [...NATIVE_OFF_SUPPORT.claude],
       nativeItems: {},
       nativeOn: [],
@@ -221,11 +304,15 @@ describe("the lead member's own agent config", () => {
   it('keeps the subagents and workflows that are full access only off below it, even when the lead member turns them on', async () => {
     settings.setLead({ provider: 'grok', native: { nativeOff: [], nativeItems: {}, nativeOn: ['workflows'] } });
     for (const permission of ['read-only', 'edit'] as const) {
-      expect(settings.leadRunNative(settings.lead, false, permission)).toEqual({ nativeOff: ['subagents'], nativeItems: {}, nativeOn: [] });
+      expect(settings.leadRunNative(settings.lead, 'review', permission)).toEqual({
+        nativeOff: ['subagents'],
+        nativeItems: {},
+        nativeOn: [],
+      });
     }
-    expect(settings.leadRunNative(settings.lead, false, 'full')).toEqual({ nativeOff: [], nativeItems: {}, nativeOn: ['workflows'] });
+    expect(settings.leadRunNative(settings.lead, 'doctor', 'full')).toEqual({ nativeOff: [], nativeItems: {}, nativeOn: ['workflows'] });
     // Background lead runs are read-only by default.
-    expect(settings.leadRunNative(settings.lead)).toEqual({ nativeOff: ['subagents'], nativeItems: {}, nativeOn: [] });
+    expect(settings.leadRunNative(settings.lead, 'design')).toEqual({ nativeOff: ['subagents'], nativeItems: {}, nativeOn: [] });
   });
 });
 
@@ -238,6 +325,9 @@ describe("Settings' Ask for the lead member's own config", () => {
       nativeOff: (p, account) => settings.nativeOff(p, account),
       nativeItems: (p, account) => settings.nativeItems(p, account),
     });
+    // Before the lead member's own was asked, a file it opens is checked against the account's answer, asking nothing more.
+    const accountFirst = await svc.get('claude', project, true);
+    expect(await svc.latest('claude', project, undefined, [], 'lead')).toBe(accountFirst);
     const asLead = await svc.get('claude', project, true, undefined, [], { scope: 'lead', off: ['skills'], items: { mcp: ['github'] } });
     expect(asLead).toMatchObject({ nativeOff: ['skills'], nativeItems: { mcp: ['github'] } });
     // What the `/` menu, the doctor and the lead agent's design read is the account's, asked anew.
@@ -340,12 +430,23 @@ describe("Settings' Ask for the lead member's own config", () => {
     expect((await post('/api/providers/claude/native/file', { path: file })).status).toBe(404);
     expect((await post('/api/providers/claude/native/file', { path: file, scope: 'team' })).status).toBe(400);
 
+    // Asked for the lead member on another CLI than the saved lead's: that CLI's account's, never Claude Code's config.
+    settings.updateAccount('codex', '', { nativeOff: ['mcp'] });
+    await post('/api/providers/codex/native', { refresh: true, scope: 'lead' });
+    expect(asked.at(-1)).toEqual({ scope: 'lead', off: ['mcp'], items: {} });
+
+    const saveLead = async (lead: unknown) =>
+      ((await (await app.request('/api/settings', { method: 'PUT', headers, body: JSON.stringify({ lead }) })).json()) as SettingsView)
+        .lead;
+    const saved = { nativeOff: ['mcp', 'hooks'], nativeItems: { skills: ['demo'] }, nativeOn: [] };
+    // Saved without its config, by a client that does not know of it: the saved one stays.
+    expect(await saveLead({ provider: 'claude', model: 'opus' })).toMatchObject({ model: 'opus', native: saved });
+    expect(settings.lead.native).toEqual(saved);
     // Cleared with `null`: back to the account's.
-    const cleared = await app.request('/api/settings', {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify({ lead: { provider: 'claude', native: null } }),
-    });
-    expect(((await cleared.json()) as SettingsView).lead.native).toBeUndefined();
+    expect((await saveLead({ provider: 'claude', native: null })).native).toBeUndefined();
+    expect(settings.lead.native).toBeUndefined();
+    // A config is one CLI's: the lead moved to another without one has none.
+    await saveLead({ provider: 'claude', native: saved });
+    expect((await saveLead({ provider: 'codex' })).native).toBeUndefined();
   });
 });

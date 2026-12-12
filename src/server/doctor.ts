@@ -41,6 +41,11 @@ export interface DoctorCli {
   nativeOff: readonly NativePart[];
   nativeItems: NativeItemsOff;
   nativeOn: readonly NativeOnPart[];
+  /**
+   * The lead member's own agent config (Settings → Members → Lead member → Agent config), on the lead member's
+   * CLI and account when it has one: what the lead member's runs, the doctor's own turn among them, use instead.
+   */
+  leadOwn?: { nativeOff: readonly NativePart[]; nativeItems: NativeItemsOff; nativeOn: readonly NativeOnPart[] };
   /** What the tool library gives its agents. */
   library: { mcpServers: string[]; skills: string[]; memoryChars: number; relayGroups: readonly RelayToolGroup[] };
   /** The size of each instruction and memory file it reads, in bytes, when it could be read. */
@@ -83,6 +88,18 @@ function cliReport(c: DoctorCli): string {
   if (singles.length) lines.push(`Left out already, one by one: ${singles.map(([kind, ids]) => `${kind} (${ids!.length})`).join(', ')}.`);
   if (c.nativeOn.length) lines.push(`Turned on for its runs (each adds to a turn's work): ${c.nativeOn.join(', ')}.`);
   if (NATIVE_ON_SUPPORT[c.provider].length && !c.nativeOn.length) lines.push(`Workflows: off (as by default).`);
+  if (c.leadOwn) {
+    const own = c.leadOwn;
+    const ownSingles = Object.entries(own.nativeItems).filter(([, ids]) => ids?.length);
+    const said = [
+      own.nativeOff.length ? `left out as a whole: ${own.nativeOff.join(', ')}` : '',
+      ownSingles.length ? `left out one by one: ${ownSingles.map(([kind, ids]) => `${kind} (${ids!.length})`).join(', ')}` : '',
+      own.nativeOn.length ? `turned on: ${own.nativeOn.join(', ')}` : '',
+    ].filter(Boolean);
+    lines.push(
+      `The lead member has an agent config of its own (Settings → Members → [Lead member](#/settings/lead) → Agent config), which its runs use instead of the account's, this one included: ${said.length ? said.join('; ') : 'nothing left out or turned on'}. Team members keep the account's.`,
+    );
+  }
   if (c.problem) lines.push(`Could not be asked fully: ${c.problem.replace(/\s+/g, ' ').slice(0, 300)}`);
   const s = c.setup;
   if (s) {

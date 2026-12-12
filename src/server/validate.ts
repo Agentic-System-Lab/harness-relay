@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { reservedMcpName } from './gateway';
 import { commitPatternError, hasRules, tidyFolder, tidyPattern } from '../shared/checks';
 import {
+  LEAD_SKILL_AGENT_ID,
   ACCOUNT_ID_RE,
   AGENT_LIMITS,
   API_BACKENDS,
@@ -551,7 +552,8 @@ export function validateAgents(input: unknown, max = CONFIG.maxTeamAgents): Agen
     names.add(name.toLowerCase());
     if (!PROVIDERS.includes(a.provider as never)) bad(t().badProvider(name));
     let id = String(a.id ?? '').trim();
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || ids.has(id)) id = randomUUID();
+    // The id built-in skills run the lead member as (`LEAD_SKILL_AGENT_ID`) is never a member's: its runs take the lead's config.
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || ids.has(id) || id === LEAD_SKILL_AGENT_ID) id = randomUUID();
     ids.add(id);
     return {
       id,

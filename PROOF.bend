@@ -2310,7 +2310,7 @@ def Laws.focus_reading_end_only_where_the_digest_is(l):
     case True{}:
       {==}
 
-# --- 10. Lead Member Agent Config Isolation & Safety ------------------------
+# --- 12. Lead Member Agent Config Isolation & Safety ------------------------
 
 def Laws.member_run_never_uses_lead_custom(has_lead_custom, forced_all_off):
   {==}
@@ -2348,3 +2348,65 @@ def Laws.lead_edit_forbids_full_access_only_subagents(source, requested_on):
       {==}
     case Feat.SourceForcedAllOff{}:
       {==}
+
+def Laws.suggestions_leave_out_all_whatever_the_lead_config(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.data_drafts_leave_out_all_whatever_the_lead_config(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_folder_drafts_leave_out_all_whatever_the_lead_config(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.forced_all_off_forbids_workflows(may_turn_on, perm, full_access_only, requested_on):
+  {==}
+
+def Laws.memory_tidy_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.readonly_forbids_full_access_only_workflows(source, may_turn_on, requested_on):
+  match source may_turn_on:
+    case Feat.SourceAccount{} False{}:
+      {==}
+    case Feat.SourceAccount{} True{}:
+      {==}
+    case Feat.SourceLeadCustom{} False{}:
+      {==}
+    case Feat.SourceLeadCustom{} True{}:
+      {==}
+    case Feat.SourceForcedAllOff{} _:
+      {==}
+
+def Laws.edit_forbids_full_access_only_workflows(source, may_turn_on, requested_on):
+  match source may_turn_on:
+    case Feat.SourceAccount{} False{}:
+      {==}
+    case Feat.SourceAccount{} True{}:
+      {==}
+    case Feat.SourceLeadCustom{} False{}:
+      {==}
+    case Feat.SourceLeadCustom{} True{}:
+      {==}
+    case Feat.SourceForcedAllOff{} _:
+      {==}
+
+def Laws.ultracode_needs_workflows(requested_on):
+  {==}

@@ -2356,6 +2356,36 @@ export function sameLeadNative(a: LeadNativeConfig | undefined, b: LeadNativeCon
 }
 
 /**
+ * The lead member's own runs, by what they do (`SettingsStore.leadRunNative()`): designing or changing a team,
+ * lead review, Approve for me, naming and sorting chats, tidying long-term memory, drafting a template, checks or an
+ * automation, a draft that reads only data (proposing changes to a project's board), planning a project from its
+ * folder, finding suggestions to explore, and a built-in skill's turn (the doctor).
+ */
+export const LEAD_RUN_KINDS = [
+  'design',
+  'review',
+  'approve',
+  'name',
+  'tidy',
+  'draft',
+  'data-draft',
+  'project-draft',
+  'suggest',
+  'doctor',
+] as const;
+export type LeadRunKind = (typeof LEAD_RUN_KINDS)[number];
+
+/**
+ * The lead runs that read what an agent, a chat or a folder wrote (`data-draft`, `project-draft`, `suggest`): they
+ * leave out everything the CLI loads by itself and turn nothing on, whatever the config says (Bend:
+ * `lead_run_forced_all_off`).
+ */
+export const leadRunForcedAllOff = (kind: LeadRunKind): boolean => kind === 'data-draft' || kind === 'project-draft' || kind === 'suggest';
+
+/** The lead runs that may turn on what the config turns on (workflows, ultracode): not tidying memory, nor a forced run. */
+export const leadRunMayTurnOn = (kind: LeadRunKind): boolean => kind !== 'tidy' && !leadRunForcedAllOff(kind);
+
+/**
  * Resolves the effective native config for one lead member run:
  * - When `forcedOffAll` is true (security-isolated runs such as suggestions or untrusted
  *   project-folder drafts), every supported part is forced off and no native feature is turned on.
@@ -2379,6 +2409,16 @@ export function resolveLeadNative(
     nativeItems: nativeItemsFor(provider, base.nativeItems),
     nativeOn: runNativeOn(provider, permission, base.nativeOn),
   };
+}
+
+/**
+ * The lead member as a team plan or a lead review records it on its message: its CLI, model, effort and account,
+ * never its agent config (`LeadAgentSettings.native`), which can be long and is read from Settings when it runs.
+ */
+export function leadRecord(lead: LeadAgentSettings): LeadAgentSettings {
+  const record = { ...lead };
+  delete record.native;
+  return record;
 }
 
 /** The agent that designs the team for auto-team conversations. */
@@ -5393,7 +5433,11 @@ export interface SettingsUpdate {
   defaultExtraCwds?: string[];
   /** Create `defaultCwd` and `defaultExtraCwds` when they do not exist. */
   createCwd?: boolean;
-  lead?: LeadAgentSettings;
+  /**
+   * The lead member. Its `native` (its own agent config): `null` clears it, absent keeps the one saved while the
+   * lead stays on the same CLI (a config is one CLI's), so a client that does not know of it never erases it.
+   */
+  lead?: Omit<LeadAgentSettings, 'native'> & { native?: LeadNativeConfig | null };
   /** Whether the lead agent names new conversations (`SettingsView.chatTitles`). */
   chatTitles?: boolean;
   /** Whether chats open in focus reading (`SettingsView.focusReading`). */

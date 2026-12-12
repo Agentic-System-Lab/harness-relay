@@ -929,7 +929,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 團隊有 Grok 成員時會說明 Grok 不信任這個資料夾，在那裡信任它就會記錄下來 | Grok | 從團隊卡片信任後記錄下來，Grok 的回合在信任下執行。 |
 | 使用者拒絕時，團隊不信任資料夾就開始 | Grok | 什麼都沒記錄，**確認團隊**仍會開始，Grok 的回合在未信任下執行。 |
 | 預設 subagent 開啟、workflow 關閉；切換後重新載入仍保留，也用在下一次執行；其他 CLI 的框說明它有什麼 | Claude Code（以及 Codex 與 Cursor 的框） | 一回合在有 subagent、沒有 workflow 下執行；**Subagent 與 workflow**：關掉 subagent、打開 workflow 與 **Ultracode**（workflow 打開前 Ultracode 不能勾，關掉 workflow 時一起關掉），重新載入後仍保留，下一回合帶著拒絕 `Agent` 的規則、沒有 `CLAUDE_CODE_DISABLE_WORKFLOWS`、並有 `"ultracode": true`。Codex 的框有 subagent 開關，並說明完全存取以外一律關閉，沒有 workflow 開關；Cursor 的沒有開關，並說明原因。 |
-| 首席成員自己的代理設定只讓它自己的執行不載入某個 skill，團隊成員照常，且 320px 畫面放得下 | Claude Code | **設定 → 成員 → 首席成員 → 自訂代理設定**是收合的一列，勾選**只針對首席成員自訂代理設定（不影響團隊成員）**前寫著沿用 Claude Code 帳號的設定；勾選後按**查詢**列出 CLI 的 skill，勾選它再按**重新查詢**就標出「不載入」，320px 寬不左右捲動，按卡片唯一的**儲存**後重新載入仍保留，Claude Code 自己的成員卡片什麼都沒有不載入。自動組隊的對話裡，首席成員組隊的回合沒有載入這個 skill（`skills: []`），它挑的同一帳號的 Claude Code 成員仍照常載入。 |
+| 首席成員自己的代理設定只讓它自己的執行不載入某個 skill，團隊成員照常，且 320px 畫面放得下 | Claude Code | **設定 → 成員 → 首席成員 → 自訂代理設定**是收合的一列，勾選**只針對首席成員自訂代理設定（不影響團隊成員）**前寫著沿用 Claude Code 帳號的設定；勾選後按**查詢**列出 CLI 的 skill，勾選它再按**重新查詢**就標出「不載入」，320px 寬不左右捲動，按卡片唯一的**儲存**後重新載入仍保留，Claude Code 自己的成員卡片什麼都沒有不載入。自動組隊的對話裡，首席成員組隊的回合沒有載入這個 skill（`skills: []`），它挑的同一帳號的 Claude Code 成員仍照常載入。取消勾選並儲存後，重新載入時這一列又沿用帳號的設定。 |
 
 ## 成員的工作紀錄與 AgentsView
 

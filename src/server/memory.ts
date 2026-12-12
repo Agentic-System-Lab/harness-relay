@@ -475,7 +475,9 @@ export class LongTermMemory {
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),
       backends: this.settings.backendsFor(lead.provider),
-      ...this.settings.leadRunNative(lead),
+      // The lead member's own config (else its account's) leaves out what it says, but tidying turns nothing on: it
+      // reads notes agents wrote and excerpts of chats, and never needed workflows.
+      ...this.settings.leadRunNative(lead, 'tidy'),
       sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
       prompt: buildTidyPrompt(notes, sources, lang),
       systemPrompt: TIDY_BRIEFING,

@@ -891,7 +891,8 @@ function LeadCard({
     try {
       if (!leadUnchanged || titles !== chatTitles || focus !== focusReading) {
         const view = await api.updateSettings({
-          ...(leadUnchanged ? {} : { lead }),
+          // Unticked, its own agent config is cleared (`null`): left out, the saved one would stay.
+          ...(leadUnchanged ? {} : { lead: { ...lead, native: lead.native ?? null } }),
           ...(titles !== chatTitles ? { chatTitles: titles } : {}),
           ...(focus !== focusReading ? { focusReading: focus } : {}),
         });

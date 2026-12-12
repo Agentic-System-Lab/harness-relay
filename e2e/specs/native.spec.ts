@@ -311,5 +311,20 @@ test.describe('lead member agent config', () => {
     const designs = (e: (typeof turns)[number]) => e.briefing?.includes("choose the team for the user's new question") ?? false;
     expect(turns.find(designs)?.skills).toEqual([]);
     expect(turns.find((e) => !designs(e))?.skills).toEqual(['e2e-lead-only']);
+
+    // Unticked and saved, it inherits the account's choices again, also after a reload.
+    await page.goto(`${relay.base}/#/settings/lead`);
+    const again = page.locator('#settings-lead-config');
+    await again.locator(':scope > summary').click();
+    await again.getByRole('checkbox', { name: 'Customize agent config for the lead member only' }).uncheck();
+    await expect(again).toContainText('Currently inheriting Claude Code’s account settings');
+    await page.locator('#settings-lead').getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('#settings-lead').getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await page.reload();
+    await page.locator('#settings-lead-config > summary').click();
+    await expect(
+      page.locator('#settings-lead-config').getByRole('checkbox', { name: 'Customize agent config for the lead member only' }),
+    ).not.toBeChecked();
+    await expect(page.locator('#settings-lead-config')).toContainText('Currently inheriting Claude Code’s account settings');
   });
 });

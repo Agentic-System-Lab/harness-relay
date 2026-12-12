@@ -759,7 +759,12 @@ export function createApp({
     // Created only now that nothing refuses the request.
     if (home) ensureFolder(home);
     if (cwds !== undefined) settings.setDefaultCwd(cwds.cwd, cwds.extraCwds);
-    if (lead !== undefined) settings.setLead(lead);
+    if (lead !== undefined) {
+      // Its own agent config left out of the request: the one saved stays, while the lead stays on that CLI.
+      const saved = settings.lead;
+      const leftOut = (b.lead as { native?: unknown }).native === undefined;
+      settings.setLead(leftOut && saved.provider === lead.provider && saved.native ? { ...lead, native: saved.native } : lead);
+    }
     if (viewUrl !== undefined) settings.setAgentsViewUrl(viewUrl);
     if (viewLink !== undefined) settings.setAgentsViewLink(viewLink);
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);

@@ -4312,6 +4312,11 @@ export const en: Messages = {
         'Applies only to the lead member’s runs: regular team members and the CLI’s own settings stay as they are. Save at the bottom of this card to apply.',
       readOnlySubagents:
         'Background lead member runs are read-only, so Harness Relay always keeps subagents and workflows off for this CLI on them.',
+      workflowsNote: {
+        claude:
+          "Off by default. The lead member's background runs are read-only and have no approval card to ask you with, so it runs no workflow there; only the built-in doctor, in a chat, asks you with an approval card first (with full access it runs one unasked). One workflow can run a dozen subagents at once and use many tokens.",
+        grok: "Off by default, and always off in the lead member's background runs, which are read-only. Once on, only the built-in doctor in a chat with full access can run background workflows and deep research, which can use many tokens.",
+      },
     },
     saveFirst: 'Save your changes first (Save, at the bottom of this card).',
     leadNotReady: (p) => `${p} is not available right now; sign in first or pick another member.`,

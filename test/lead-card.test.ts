@@ -9,6 +9,7 @@ import { ProviderService } from '../src/server/providers';
 import type { SandboxAvailability } from '../src/server/relaySandbox';
 import { SettingsStore } from '../src/server/settings';
 import {
+  LEAD_SKILL_AGENT_ID,
   NATIVE_OFF_SUPPORT,
   OPEN_PROVIDERS,
   leadNativeFor,
@@ -18,7 +19,7 @@ import {
   type Provider,
   type ProviderStatus,
 } from '../src/shared/types';
-import { validateLead } from '../src/server/validate';
+import { validateAgents, validateLead } from '../src/server/validate';
 import {
   changes,
   draftWith,
@@ -297,6 +298,16 @@ describe('sandboxRefusal() and belowFullAccessRefusal()', () => {
 });
 
 describe('lead-only agent config (native overrides)', () => {
+  it("never lets a member take the id built-in skills run the lead member as, whose runs take the lead's config", () => {
+    const [member, other] = validateAgents([
+      { id: LEAD_SKILL_AGENT_ID, name: 'Mallory', provider: 'claude', role: '' },
+      { id: 'kept-id', name: 'Ann', provider: 'claude', role: '' },
+    ]);
+    expect(member!.id).not.toBe(LEAD_SKILL_AGENT_ID);
+    expect(member!.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(other!.id).toBe('kept-id');
+  });
+
   it('sanitizes, compares and resolves lead native config with isolation and safety rules', () => {
     // Drops unsupported parts/items/features for the chosen CLI.
     expect(
@@ -395,7 +406,7 @@ describe('lead-only agent config (native overrides)', () => {
         nativeOn: ['workflows'],
       });
       // Lead runs use lead.native.
-      expect(settings.leadRunNative()).toEqual({
+      expect(settings.leadRunNative(settings.lead, 'review')).toEqual({
         nativeOff: ['mcp', 'instructions', 'memory'],
         nativeItems: { tools: ['Bash'] },
         nativeOn: [],
@@ -410,11 +421,23 @@ describe('lead-only agent config (native overrides)', () => {
       // Clearing lead.native returns to inheriting the account's settings.
       reopened.setLead({ provider: 'claude' });
       expect(reopened.lead.native).toBeUndefined();
-      expect(reopened.leadRunNative()).toEqual({
+      expect(reopened.leadRunNative(reopened.lead, 'review')).toEqual({
         nativeOff: ['hooks'],
         nativeItems: { skills: ['acct-skill'] },
         nativeOn: ['workflows'],
       });
+      // Tidying memory turns nothing on; a run that reads what others wrote leaves everything out.
+      expect(reopened.leadRunNative(reopened.lead, 'tidy')).toEqual({
+        nativeOff: ['hooks'],
+        nativeItems: { skills: ['acct-skill'] },
+        nativeOn: [],
+      });
+      for (const kind of ['suggest', 'data-draft', 'project-draft'] as const)
+        expect(reopened.leadRunNative(reopened.lead, kind)).toEqual({
+          nativeOff: [...NATIVE_OFF_SUPPORT.claude],
+          nativeItems: {},
+          nativeOn: [],
+        });
     } finally {
       db.close();
     }

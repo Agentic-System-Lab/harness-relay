@@ -475,7 +475,7 @@ export class Suggestions {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.leadRunNative(lead, true),
+        ...this.settings.leadRunNative(lead, 'suggest'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt,
         systemPrompt: SUGGEST_BRIEFING,

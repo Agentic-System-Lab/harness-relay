@@ -392,7 +392,7 @@ export class LeadDrafts {
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
         // Never load project CLAUDE.md / hooks / MCP / rules when inspecting a project folder as untrusted data.
-        ...this.settings.leadRunNative(lead, Boolean(d.dataOnly || projectRootDir)),
+        ...this.settings.leadRunNative(lead, d.dataOnly ? 'data-draft' : projectRootDir ? 'project-draft' : 'draft'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: d.prompt + rootPrompt + (inputs?.prompt ?? ''),
         ...(protectedPaths ? { protectedPaths } : {}),
