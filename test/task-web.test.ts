@@ -164,6 +164,9 @@ describe('moves that warn', () => {
     // At work, or with a message of the user's queued: the messages are taken at its next turn, which is coming.
     expect(taskFinished({ running: true }, done, undefined)).toBe(false);
     expect(taskFinished({ running: false, hasQueuedMessages: true }, done, undefined)).toBe(false);
+    // Its last turn failed, seen or not: its work may not be over, so the messages are not said to wait for a next turn.
+    expect(taskFinished({ running: false, lastStatus: 'error' }, done, undefined)).toBe(false);
+    expect(taskFinished({ running: false, lastStatus: 'done' }, done, undefined)).toBe(true);
     // Waiting for the user (a hand-back included): For me to handle says what to do, not that it is done.
     for (const decision of ['waiting', 'confirm', 'answer', 'blocked', 'handback'] as const)
       expect(taskFinished(idle, done, decision)).toBe(false);

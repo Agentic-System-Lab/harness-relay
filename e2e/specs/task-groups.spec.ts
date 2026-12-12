@@ -2129,6 +2129,11 @@ test.describe('projects', () => {
     await relay.api(`/api/groups/${id}/task/cards/${research.id}`, { method: 'PATCH', body: { status: 'doing' } });
     await expect(taskRow('Research').locator('.task-waiting-count')).toHaveText('1 message waits for it', { timeout: 15_000 });
     await expect(taskRow('Research').locator('.task-waiting-later')).toHaveCount(0);
+    // Its box on the map too: the envelope back in the info colour, saying the message waits for it.
+    await page.locator('.task-views').getByRole('radio', { name: 'Map', exact: true }).click();
+    await expect(done).not.toHaveClass(/\blater\b/);
+    await expect(done).toHaveAttribute('title', '1 message waits for it');
+    expect(await done.evaluate((el) => getComputedStyle(el).color)).not.toBe(doneColour);
   });
 
   test('shows proposed automations in For me to handle and saved automations on the project overview, jumping directly to the task', async ({
