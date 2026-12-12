@@ -1306,8 +1306,8 @@ export class SettingsStore {
   /**
    * What one run of the lead member leaves out and turns on, by what it does (`LeadRunKind`): its own custom
    * config when set (`lead.native`), else its chosen account's (`runNative()`), with `permission` enforced
-   * (read-only for its background runs). A run that reads what others wrote (`leadRunForcedAllOff()`) leaves out
-   * every supported part whatever it says, and one that may not turn anything on (`leadRunMayTurnOn()`) turns
+   * (read-only for its background runs). A run that reads beyond its chat (`leadRunForcedAllOff()`) leaves out
+   * every supported part whatever it says, and every run but a built-in skill's turn (`leadRunMayTurnOn()`) turns
    * nothing on. Lead runs only; team members use `runNative()`.
    */
   leadRunNative(

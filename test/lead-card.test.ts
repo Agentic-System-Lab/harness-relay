@@ -427,6 +427,15 @@ describe('lead-only agent config (native overrides)', () => {
         nativeItems: { tools: ['Bash'] },
         nativeOn: [],
       });
+      // Workflows the lead's own config ticks: its doctor's turn turns them on, its background runs never.
+      const ticked = { ...settings.lead, native: { ...settings.lead.native!, nativeOn: ['workflows' as const] } };
+      expect(settings.leadRunNative(ticked, 'doctor').nativeOn).toEqual(['workflows']);
+      for (const kind of ['design', 'review', 'approve', 'name', 'tidy', 'draft'] as const)
+        expect(settings.leadRunNative(ticked, kind)).toEqual({
+          nativeOff: ['mcp', 'instructions', 'memory'],
+          nativeItems: { tools: ['Bash'] },
+          nativeOn: [],
+        });
       // Persists across DB reload.
       const reopened = new SettingsStore(db);
       expect(reopened.lead.native).toEqual({

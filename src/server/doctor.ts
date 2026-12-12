@@ -97,7 +97,7 @@ function cliReport(c: DoctorCli): string {
       own.nativeOn.length ? `turned on: ${own.nativeOn.join(', ')}` : '',
     ].filter(Boolean);
     lines.push(
-      `The lead member has an agent config of its own (Settings → Members → [Lead member](#/settings/lead) → Agent config), which its runs use instead of the account's, this one included: ${said.length ? said.join('; ') : 'nothing left out or turned on'}. Team members keep the account's.`,
+      `The lead member has an agent config of its own (Settings → Members → [Lead member](#/settings/lead) → Agent config), which its runs use instead of the account's, this one included: ${said.length ? said.join('; ') : 'nothing left out or turned on'}. Only a built-in skill's turn like this one turns anything on: its background runs (team design, review, Approve for me, naming, tidying memory, drafts) turn nothing on, and suggestions to explore, a project board's proposed changes and a project folder's plan leave all of it out. Team members keep the account's.`,
     );
   }
   if (c.problem) lines.push(`Could not be asked fully: ${c.problem.replace(/\s+/g, ' ').slice(0, 300)}`);
