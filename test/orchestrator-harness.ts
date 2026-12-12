@@ -11,11 +11,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { AgentConfig, Conversation, ConversationSettings } from '../src/shared/types';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 // Each test runs git several times (a snapshot before and after each turn, worktrees), and the files
 // that share this module run side by side: 20 s rather than Vitest's 5 s, for a busy machine.
-vi.setConfig({ testTimeout: slow(20_000) });
+vi.setConfig({ testTimeout: stuck(20_000) });
 
 /** When `gate` is set, copying a branch's attached files waits for it. */
 export const copying: { gate: Promise<void> | undefined } = { gate: undefined };
@@ -592,7 +592,7 @@ afterAll(async () => {
   // can hold one for seconds; Node waits 0.5 s longer before each try: ten tries, about 27 s in all.
   if (process.platform === 'win32' && existsSync(root)) await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   expect(existsSync(root)).toBe(false);
-}, slow(60_000));
+}, stuck(60_000));
 
 beforeEach(() => {
   calls.length = 0;

@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ROOT, SERVER_BUNDLE_DIR, SERVER_BUNDLE_ENTRY } from '../e2e/support/paths';
 import { buildServerBundle, serverBundleCurrent, serverToStart } from '../e2e/support/server-bundle';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 describe('the server bundled for the end-to-end tests', () => {
   it('is two folders below the repository, as src/server is, so that it finds the repository where its source does', () => {
@@ -69,7 +69,7 @@ describe('the server bundled for the end-to-end tests', () => {
       expect(server).toContain('@napi-rs/keyring');
       expect(readFileSync(join(SERVER_BUNDLE_DIR, 'relaySandboxHost.mjs'), 'utf8')).toContain('@anthropic-ai/sandbox-runtime');
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it('is the server a test starts, unless it is stale, the source is asked for, or a hook is preloaded into the server', () => {

@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 import {
   DOCKER_IMAGE,
   FLAVORS,
@@ -743,7 +743,7 @@ if (a[1] === 'imagetools' && a[2] === 'inspect') {
       expect(existsSync(join(scratch, `output-${runs}.log`))).toBe(false);
     },
     // A dozen runs of the script, each starting tsx.
-    slow(30_000),
+    stuck(30_000),
   );
 
   it("never moves a version's tag published already: keeps it, publishes only the tags missing, and stops on one it cannot read or that lacks a platform", () => {

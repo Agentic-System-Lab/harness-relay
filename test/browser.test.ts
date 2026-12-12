@@ -7,7 +7,7 @@ import { PassThrough, type Duplex } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '../src/server/agents/types';
 import type { GatewayContext } from '../src/server/gateway';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-browser-')));
 process.env.RELAY_DATA_DIR = join(root, 'data');
@@ -543,7 +543,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       const path = /Saved the screenshot as (.+?)\. /.exec(shot.text)![1]!;
       expect(readFileSync(path).subarray(1, 4).toString()).toBe('PNG');
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -565,7 +565,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(Date.now() - start).toBeLessThan(2500);
       await browser.close('late-1', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -589,7 +589,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       await browser.close('conv-1', true);
       expect(existsSync(join(root, 'data', 'browser', 'conv-1'))).toBe(false);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -620,7 +620,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(asked).toEqual([]);
       await browser.close('conv-2', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -643,7 +643,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(relayHits).toEqual([]);
       await browser.close('conv-3', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -672,7 +672,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(named.text).toContain(`Asked for site.test:${port}`);
       await browser.close('conv-5', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -704,7 +704,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect((await browser.click(full, 1)).title).toBe('Next');
       await browser.close('conv-7', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -729,7 +729,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(asked).toHaveLength(2);
       await browser.close(id, true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -752,7 +752,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(Date.now() - started).toBeLessThan(5000);
       await browser.close('conv-4', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -777,7 +777,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
         quick.closeAll();
       }
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -787,7 +787,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(existsSync(join(userHome, '.config'))).toBe(false);
       await browser.close('conv-5', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -805,7 +805,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(next.title).toBe('Next');
       await browser.close('conv-hang', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -823,7 +823,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect((await browser.open(ctx(own), `http://127.0.0.1:${port}/next`)).title).toBe('Next');
       await browser.close('conv-hang-click', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -853,7 +853,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect((await browser.snapshot(ctx(own))).title).toBe('Never loads');
       await browser.close('conv-turn-ends', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -929,7 +929,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(cards[2]).toMatchObject({ status: 'expired', ended: 'turn' });
       await browser.close('conv-handover', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -1004,7 +1004,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect((await browser.snapshot(ctx({ convId: 'conv-address', permission: 'edit' }))).url).toBe(`http://localhost:${port}/next`);
       await browser.close('conv-address', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -1021,7 +1021,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       expect(webdriver.result.value).toBe(true);
       await browser.close('conv-webdriver', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -1036,7 +1036,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       );
       await browser.close('conv-perms', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -1083,7 +1083,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
       }
       await browser.close('conv-gone', true);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -1201,7 +1201,7 @@ describe.skipIf(!chromium)('the browser itself', () => {
         win.closeAll();
       }
     },
-    slow(120_000),
+    stuck(120_000),
   );
 
   it(
@@ -1254,6 +1254,6 @@ describe.skipIf(!chromium)('the browser itself', () => {
         brief.closeAll();
       }
     },
-    slow(60_000),
+    stuck(60_000),
   );
 });

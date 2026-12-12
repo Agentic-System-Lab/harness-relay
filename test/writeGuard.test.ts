@@ -13,7 +13,7 @@ import {
   scanGuard,
   writeGuard,
 } from '../src/server/writeGuard';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 let dir: string;
 beforeEach(() => {
@@ -113,7 +113,7 @@ describe('write guard', () => {
       expect(guardedNow(g).sort()).toEqual([...scanned.named!].sort());
       setTreeScanLimits();
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it('protects a folder it did not read whole, but keeps a match a rule would read as a pattern as it is, never its folder', async () => {

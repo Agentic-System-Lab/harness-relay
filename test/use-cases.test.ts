@@ -38,7 +38,7 @@ import {
   studioMailbox,
   vendorContract,
 } from '../scripts/demo/use-cases/workspaces';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 // The website's use cases (`npm run use-cases`, scripts/demo/use-cases/): what each recording types, where it
 // runs, how its chapters read, and the pieces of publishing them that are pure. Nothing here records: the
@@ -347,7 +347,7 @@ describe('publishing a use case', () => {
   });
 });
 
-describe('the use cases’ workspaces', { timeout: slow(30_000) }, () => {
+describe('the use cases’ workspaces', { timeout: stuck(30_000) }, () => {
   it('bill-split: a git repository whose tests fail, as the bug fix needs', () => {
     const dir = join(scratch(), 'bill-split');
     billSplit(dir);

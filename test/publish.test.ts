@@ -13,7 +13,7 @@ import { repoRemote } from '../src/server/publish/git';
 import { PSQL_IMAGE } from '../src/server/publish/initdb';
 import { NEON_SECRET, PublishStore, RENDER_SECRET } from '../src/server/publish/store';
 import type { SecretStore } from '../src/server/secrets';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 const work = realpathSync(mkdtempSync(join(tmpdir(), 'relay-publish-')));
 afterAll(() => rmSync(work, { recursive: true, force: true, maxRetries: 5 }));
@@ -403,7 +403,7 @@ describe('publishing a preview', () => {
       ]);
       expect(JSON.stringify(s.publisher.view())).not.toContain('pw-proj');
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -431,7 +431,7 @@ describe('publishing a preview', () => {
       const head = execFileSync('git', ['--git-dir', repoRemote('me/todo-app', s.base), 'rev-parse', 'main'], { encoding: 'utf8' }).trim();
       expect([...s.cloud.deploys.values()].some((d) => d.commit === head)).toBe(true);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -447,7 +447,7 @@ describe('publishing a preview', () => {
       expect(s.cloud.projects.size).toBe(1);
       expect(s.cloud.services.size).toBe(1);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -483,7 +483,7 @@ describe('publishing a preview', () => {
       });
       expect(s.cloud.projects.size).toBe(1);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it('refuses before anything is made: without confirming it is public, without Settings, a bad or taken name, gh signed out', async () => {
@@ -530,7 +530,7 @@ describe('publishing a preview', () => {
         s.publisher.publish(source({ mode: 'static', entry: 'index.html', files: files({ 'index.html': '' }) }), { public: true }),
       ).rejects.toMatchObject({ status: 409 });
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -559,7 +559,7 @@ describe('publishing a preview', () => {
       });
       expect(withLang('zh-TW', () => reopened.app('x')).error).toMatch(/停止/);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 });
 
@@ -605,7 +605,7 @@ describe('trying again, and what the review found', () => {
         { key: 'API_KEY', value: 'y' },
       ]);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -626,7 +626,7 @@ describe('trying again, and what the review found', () => {
       await s.publisher.publish(source(), { public: true, name: 'other' }).then((a) => until(s.publisher, a.id));
       expect(s.publisher.view().apps[0]!.name).toBe('ours');
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it('records a Neon project as soon as it is made, so that unpublishing deletes one whose start failed', async () => {
@@ -662,7 +662,7 @@ describe('trying again, and what the review found', () => {
       await until(s.publisher, (await s.publisher.publish(changed, { public: true })).id);
       expect(s.docker.runs).toHaveLength(2);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it("refuses, before anything is made, a first publish whose init script has psql's own commands", async () => {
@@ -700,7 +700,7 @@ describe('trying again, and what the review found', () => {
       expect(t.cloud.services.size).toBe(1);
       expect(t.cloud.projects.size).toBe(1);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -712,7 +712,7 @@ describe('trying again, and what the review found', () => {
       expect(failed.state).toBe('failed');
       expect(await s.publisher.plan(source())).toMatchObject({ name: 'todo-app-2', existing: { id: failed.id, name: 'todo-app' } });
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it('makes projects without an organization when the Neon key reaches none', async () => {
@@ -739,7 +739,7 @@ describe('trying again, and what the review found', () => {
       const update = await until(s.publisher, (await s.publisher.publish(source(), { public: true })).id);
       expect(update.state).toBe('live');
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -774,7 +774,7 @@ describe('trying again, and what the review found', () => {
       expect(s.cloud.services.size).toBe(1);
       expect(s.publisher.view().apps).toHaveLength(1);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -795,7 +795,7 @@ describe('trying again, and what the review found', () => {
       expect(s.publisher.view().apps).toEqual([]);
       expect(s.publisher.busy()).toBe(0);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it('encodes a static page’s own path in its address', async () => {

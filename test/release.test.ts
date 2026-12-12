@@ -38,7 +38,7 @@ import {
   type PullOf,
   type ReleaseVersion,
 } from '../scripts/release';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-release-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -1181,7 +1181,7 @@ esac
         expect(asked()).toEqual([]);
       });
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   it.skipIf(process.platform === 'win32')(
@@ -1216,7 +1216,7 @@ esac
         }
       });
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   it('accepts a release candidate of a patch once the release is out', () => {

@@ -58,6 +58,7 @@ import { t, withLang } from '../src/server/i18n';
 import type { RelaySandboxCommand, RelaySandboxSpec } from '../src/server/relaySandbox';
 import { OPEN_AGENT_HOME_ENV } from '../src/server/settings';
 import { writeFakeCline } from './fake-cline';
+import { stuck } from './timeouts';
 
 /*
  * The Cline adapter (src/server/agents/cline.ts), offline: its config, environment and arguments for
@@ -1034,7 +1035,7 @@ describe('a whole turn, replayed from the real CLI', () => {
       const { result } = await turn('text-xai', { model: 'xai/grok-4.20-0309-non-reasoning' }, undefined, { FAKE_CLINE_USAGE: '' });
       expect(result).toEqual({ sessionId: expect.any(String) });
     },
-    10_000,
+    stuck(10_000),
   );
 });
 

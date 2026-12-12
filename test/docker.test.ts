@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 import { parse } from 'yaml';
 import { MODEL } from '../scripts/cli-check/model';
 import { clineAgent } from '../src/server/agents/cline';
@@ -570,7 +570,7 @@ describe('Dockerfile', () => {
       }
       // A shell for each of a dozen runs: seconds when the whole suite runs at once.
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it('starts the server as npm start does, behind tini and the entrypoint, and checks its health on a route that needs no sign-in', () => {
@@ -1124,7 +1124,7 @@ describe('scripts/docker/browser.ts', () => {
         rmSync(bin, { recursive: true, force: true });
       }
     },
-    slow(30_000),
+    stuck(30_000),
   );
 });
 

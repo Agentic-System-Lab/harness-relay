@@ -38,6 +38,7 @@ import {
   textOf,
   withLang,
 } from './orchestrator-harness';
+import { stuck } from './timeouts';
 
 describe('AgentsView', () => {
   /** A sink that records what it was told. */
@@ -275,40 +276,44 @@ describe("each member's own state, and a session that ran with less permission",
     return file;
   };
 
-  it('starts a fresh session with the whole history after the permission went up, and resumes after it went down', async () => {
-    await withOpenAgents(async () => {
-      const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
-      conv.agents = [{ ...agents[0]!, provider: 'opencode' }];
-      const turn = async (permission: 'read-only' | 'edit' | 'full', text: string) => {
-        conv.settings.permission = permission;
-        store.saveMeta(conv);
-        await orchestrator.send(conv.id, text);
-        await finish(conv.id);
-        return alice().at(-1)!;
-      };
-      const first = await turn('read-only', 'one');
-      expect(first).toMatchObject({ permission: 'read-only', freshState: false, sessionId: undefined });
-      const left = leaveInState('opencode', conv.id);
-      // read-only → edit: not resumed, the state folder emptied, the whole chat in the prompt.
-      const raised = await turn('edit', 'two');
-      expect(raised).toMatchObject({ permission: 'edit', freshState: true, sessionId: undefined });
-      expect(existsSync(left)).toBe(false);
-      expect(raised.prompt).toContain('Here is the group chat so far:');
-      expect(raised.prompt).toContain('one');
-      // The permission is Harness Relay's own record, in its database, and the folder no longer needs emptying.
-      expect(new Store(db).get(conv.id)!.agentState.a).toMatchObject({ permission: 'edit', byCli: { opencode: { permission: 'edit' } } });
-      expect(new Store(db).get(conv.id)!.agentState.a!.byCli!.opencode!.mustEmpty).toBeUndefined();
-      // The same permission again: resumed, and what the edit run left is kept.
-      const kept = leaveInState('opencode', conv.id);
-      expect(await turn('edit', 'three')).toMatchObject({ freshState: false, sessionId: 'session-Alice' });
-      expect(existsSync(kept)).toBe(true);
-      // edit → read-only: resumed (what a run with more permission wrote may be read with less).
-      expect(await turn('read-only', 'four')).toMatchObject({ freshState: false, sessionId: 'session-Alice' });
-      // read-only → full: fresh again (its last run was read-only).
-      expect(await turn('full', 'five')).toMatchObject({ freshState: true, sessionId: undefined });
-      expect(existsSync(kept)).toBe(false);
-    });
-  }, 30_000);
+  it(
+    'starts a fresh session with the whole history after the permission went up, and resumes after it went down',
+    async () => {
+      await withOpenAgents(async () => {
+        const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+        conv.agents = [{ ...agents[0]!, provider: 'opencode' }];
+        const turn = async (permission: 'read-only' | 'edit' | 'full', text: string) => {
+          conv.settings.permission = permission;
+          store.saveMeta(conv);
+          await orchestrator.send(conv.id, text);
+          await finish(conv.id);
+          return alice().at(-1)!;
+        };
+        const first = await turn('read-only', 'one');
+        expect(first).toMatchObject({ permission: 'read-only', freshState: false, sessionId: undefined });
+        const left = leaveInState('opencode', conv.id);
+        // read-only → edit: not resumed, the state folder emptied, the whole chat in the prompt.
+        const raised = await turn('edit', 'two');
+        expect(raised).toMatchObject({ permission: 'edit', freshState: true, sessionId: undefined });
+        expect(existsSync(left)).toBe(false);
+        expect(raised.prompt).toContain('Here is the group chat so far:');
+        expect(raised.prompt).toContain('one');
+        // The permission is Harness Relay's own record, in its database, and the folder no longer needs emptying.
+        expect(new Store(db).get(conv.id)!.agentState.a).toMatchObject({ permission: 'edit', byCli: { opencode: { permission: 'edit' } } });
+        expect(new Store(db).get(conv.id)!.agentState.a!.byCli!.opencode!.mustEmpty).toBeUndefined();
+        // The same permission again: resumed, and what the edit run left is kept.
+        const kept = leaveInState('opencode', conv.id);
+        expect(await turn('edit', 'three')).toMatchObject({ freshState: false, sessionId: 'session-Alice' });
+        expect(existsSync(kept)).toBe(true);
+        // edit → read-only: resumed (what a run with more permission wrote may be read with less).
+        expect(await turn('read-only', 'four')).toMatchObject({ freshState: false, sessionId: 'session-Alice' });
+        // read-only → full: fresh again (its last run was read-only).
+        expect(await turn('full', 'five')).toMatchObject({ freshState: true, sessionId: undefined });
+        expect(existsSync(kept)).toBe(false);
+      });
+    },
+    stuck(30_000),
+  );
 
   it('starts a fresh Claude Code session when the permission went up (it keeps no state folder here)', async () => {
     const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
@@ -367,107 +372,127 @@ describe("each member's own state, and a session that ran with less permission",
         });
       });
     },
-    30_000,
+    stuck(30_000),
   );
 
-  it("keeps each CLI's own permission: back on a CLI whose last run was read-only, its folder is emptied", async () => {
-    await withOpenAgents(async () => {
-      const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
-      conv.agents = [{ ...agents[0]!, provider: 'opencode' }];
-      const turn = async (provider: 'opencode' | 'goose', permission: 'read-only' | 'edit', text: string) => {
-        conv.agents = [{ ...agents[0]!, provider }];
-        conv.settings.permission = permission;
-        store.saveMeta(conv);
-        await orchestrator.send(conv.id, text);
-        await finish(conv.id);
-        return alice().at(-1)!;
-      };
-      await turn('opencode', 'read-only', 'one');
-      const left = leaveInState('opencode', conv.id);
-      // Goose has never run for her: its folder is new, nothing to empty.
-      expect(await turn('goose', 'edit', 'two')).toMatchObject({ freshState: true, sessionId: undefined });
-      expect(existsSync(left)).toBe(true);
-      // Back on OpenCode at edit: its own latest run was read-only.
-      expect(await turn('opencode', 'edit', 'three')).toMatchObject({ freshState: true, sessionId: undefined });
-      expect(existsSync(left)).toBe(false);
-      expect(new Store(db).get(conv.id)!.agentState.a!.byCli).toEqual({
-        opencode: { permission: 'edit', home: settings.openAgentHome('opencode') },
-        goose: { permission: 'edit', home: settings.openAgentHome('goose') },
+  it(
+    "keeps each CLI's own permission: back on a CLI whose last run was read-only, its folder is emptied",
+    async () => {
+      await withOpenAgents(async () => {
+        const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+        conv.agents = [{ ...agents[0]!, provider: 'opencode' }];
+        const turn = async (provider: 'opencode' | 'goose', permission: 'read-only' | 'edit', text: string) => {
+          conv.agents = [{ ...agents[0]!, provider }];
+          conv.settings.permission = permission;
+          store.saveMeta(conv);
+          await orchestrator.send(conv.id, text);
+          await finish(conv.id);
+          return alice().at(-1)!;
+        };
+        await turn('opencode', 'read-only', 'one');
+        const left = leaveInState('opencode', conv.id);
+        // Goose has never run for her: its folder is new, nothing to empty.
+        expect(await turn('goose', 'edit', 'two')).toMatchObject({ freshState: true, sessionId: undefined });
+        expect(existsSync(left)).toBe(true);
+        // Back on OpenCode at edit: its own latest run was read-only.
+        expect(await turn('opencode', 'edit', 'three')).toMatchObject({ freshState: true, sessionId: undefined });
+        expect(existsSync(left)).toBe(false);
+        expect(new Store(db).get(conv.id)!.agentState.a!.byCli).toEqual({
+          opencode: { permission: 'edit', home: settings.openAgentHome('opencode') },
+          goose: { permission: 'edit', home: settings.openAgentHome('goose') },
+        });
       });
-    });
-  }, 30_000);
+    },
+    stuck(30_000),
+  );
 
-  it("starts afresh, its folder emptied, in an open agent's home other than its latest run's, also back in an earlier one", async () => {
-    await withOpenAgents(async () => {
-      const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
-      conv.agents = [{ ...agents[0]!, provider: 'opencode' }];
-      const turn = async (permission: 'read-only' | 'edit', text: string) => {
-        conv.settings.permission = permission;
-        store.saveMeta(conv);
-        await orchestrator.send(conv.id, text);
+  it(
+    "starts afresh, its folder emptied, in an open agent's home other than its latest run's, also back in an earlier one",
+    async () => {
+      await withOpenAgents(async () => {
+        const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+        conv.agents = [{ ...agents[0]!, provider: 'opencode' }];
+        const turn = async (permission: 'read-only' | 'edit', text: string) => {
+          conv.settings.permission = permission;
+          store.saveMeta(conv);
+          await orchestrator.send(conv.id, text);
+          await finish(conv.id);
+          return alice().at(-1)!;
+        };
+        const homeA = join(root, `homes-a-${n}`);
+        const homeB = join(root, `homes-b-${n}`);
+        settings.setAgentHome(homeA);
+        // Read-only in A: what it leaves there was written with less permission than edit.
+        await turn('read-only', 'one');
+        const leftInA = leaveInState('opencode', conv.id);
+        // Edit in B: a home of its own (the session is in A), fresh.
+        settings.setAgentHome(homeB);
+        expect(await turn('edit', 'two')).toMatchObject({ freshState: true, sessionId: undefined });
+        expect(await turn('edit', 'three')).toMatchObject({ freshState: false, sessionId: 'session-Alice' });
+        // Back in A at edit, the same permission as the latest run's: A's folder, written by the read-only
+        // run, is emptied before the run, and the session in B is not resumed there.
+        settings.setAgentHome(homeA);
+        expect(await turn('edit', 'four')).toMatchObject({ freshState: true, sessionId: undefined });
+        expect(existsSync(leftInA)).toBe(false);
+        expect(new Store(db).get(conv.id)!.agentState.a!.byCli!.opencode).toEqual({ permission: 'edit', home: join(homeA, 'opencode') });
+        // Both homes are remembered: deleting the conversation removes its state in each.
+        expect(settings.openAgentHomes('opencode')).toEqual(expect.arrayContaining([join(homeA, 'opencode'), join(homeB, 'opencode')]));
+        const inB = stateFolder(join(homeB, 'opencode'), stateKeys.member(conv.id, 'a'));
+        mkdirSync(inB, { recursive: true });
+        await orchestrator.deleteConversation(conv.id);
+        expect(existsSync(inB)).toBe(false);
+        settings.setAgentHome('');
+      });
+    },
+    stuck(30_000),
+  );
+
+  it(
+    "removes an open agent member's state folder with its conversation",
+    async () => {
+      await withOpenAgents(async () => {
+        const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+        conv.agents = [{ ...agents[0]!, provider: 'opencode' }];
+        await orchestrator.send(conv.id, 'one');
         await finish(conv.id);
-        return alice().at(-1)!;
-      };
-      const homeA = join(root, `homes-a-${n}`);
-      const homeB = join(root, `homes-b-${n}`);
-      settings.setAgentHome(homeA);
-      // Read-only in A: what it leaves there was written with less permission than edit.
-      await turn('read-only', 'one');
-      const leftInA = leaveInState('opencode', conv.id);
-      // Edit in B: a home of its own (the session is in A), fresh.
-      settings.setAgentHome(homeB);
-      expect(await turn('edit', 'two')).toMatchObject({ freshState: true, sessionId: undefined });
-      expect(await turn('edit', 'three')).toMatchObject({ freshState: false, sessionId: 'session-Alice' });
-      // Back in A at edit, the same permission as the latest run's: A's folder, written by the read-only
-      // run, is emptied before the run, and the session in B is not resumed there.
-      settings.setAgentHome(homeA);
-      expect(await turn('edit', 'four')).toMatchObject({ freshState: true, sessionId: undefined });
-      expect(existsSync(leftInA)).toBe(false);
-      expect(new Store(db).get(conv.id)!.agentState.a!.byCli!.opencode).toEqual({ permission: 'edit', home: join(homeA, 'opencode') });
-      // Both homes are remembered: deleting the conversation removes its state in each.
-      expect(settings.openAgentHomes('opencode')).toEqual(expect.arrayContaining([join(homeA, 'opencode'), join(homeB, 'opencode')]));
-      const inB = stateFolder(join(homeB, 'opencode'), stateKeys.member(conv.id, 'a'));
-      mkdirSync(inB, { recursive: true });
-      await orchestrator.deleteConversation(conv.id);
-      expect(existsSync(inB)).toBe(false);
-      settings.setAgentHome('');
-    });
-  }, 30_000);
+        const left = leaveInState('opencode', conv.id);
+        const other = conversation({ mode: 'roundtable', permission: 'read-only' });
+        const kept = leaveInState('opencode', other.id);
+        await orchestrator.deleteConversation(conv.id);
+        expect(existsSync(dirname(left))).toBe(false);
+        expect(existsSync(kept)).toBe(true);
+      });
+    },
+    stuck(30_000),
+  );
 
-  it("removes an open agent member's state folder with its conversation", async () => {
-    await withOpenAgents(async () => {
-      const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
-      conv.agents = [{ ...agents[0]!, provider: 'opencode' }];
-      await orchestrator.send(conv.id, 'one');
+  it(
+    "takes a session whose permission was never recorded as read-only's",
+    async () => {
+      const conv = conversation({ mode: 'roundtable', permission: 'edit' });
+      // A session saved before Harness Relay recorded permissions.
+      conv.agentState.a = { provider: 'claude', sessionId: 'old-session', seen: [] };
+      store.saveAgentState(conv.id, 'a', conv.agentState.a);
+      await orchestrator.send(conv.id, 'go');
       await finish(conv.id);
-      const left = leaveInState('opencode', conv.id);
-      const other = conversation({ mode: 'roundtable', permission: 'read-only' });
-      const kept = leaveInState('opencode', other.id);
-      await orchestrator.deleteConversation(conv.id);
-      expect(existsSync(dirname(left))).toBe(false);
-      expect(existsSync(kept)).toBe(true);
-    });
-  }, 30_000);
+      expect(alice()[0]).toMatchObject({ sessionId: undefined, freshState: false });
+    },
+    stuck(30_000),
+  );
 
-  it("takes a session whose permission was never recorded as read-only's", async () => {
-    const conv = conversation({ mode: 'roundtable', permission: 'edit' });
-    // A session saved before Harness Relay recorded permissions.
-    conv.agentState.a = { provider: 'claude', sessionId: 'old-session', seen: [] };
-    store.saveAgentState(conv.id, 'a', conv.agentState.a);
-    await orchestrator.send(conv.id, 'go');
-    await finish(conv.id);
-    expect(alice()[0]).toMatchObject({ sessionId: undefined, freshState: false });
-  }, 30_000);
-
-  it('takes a session recorded with a permission but not yet per CLI as that permission, on the same CLI', async () => {
-    const conv = conversation({ mode: 'roundtable', permission: 'edit' });
-    conv.agents = [agents[0]!];
-    conv.agentState.a = { provider: 'claude', sessionId: 'old-session', permission: 'edit', seen: [] };
-    store.saveAgentState(conv.id, 'a', conv.agentState.a);
-    await orchestrator.send(conv.id, 'go');
-    await finish(conv.id);
-    expect(alice()[0]).toMatchObject({ sessionId: 'old-session' });
-  }, 30_000);
+  it(
+    'takes a session recorded with a permission but not yet per CLI as that permission, on the same CLI',
+    async () => {
+      const conv = conversation({ mode: 'roundtable', permission: 'edit' });
+      conv.agents = [agents[0]!];
+      conv.agentState.a = { provider: 'claude', sessionId: 'old-session', permission: 'edit', seen: [] };
+      store.saveAgentState(conv.id, 'a', conv.agentState.a);
+      await orchestrator.send(conv.id, 'go');
+      await finish(conv.id);
+      expect(alice()[0]).toMatchObject({ sessionId: 'old-session' });
+    },
+    stuck(30_000),
+  );
 
   it("gives the lead agent's and the group sorter's runs keys of their own", async () => {
     store.createGroup({ id: 'g1', name: 'Docs' });
@@ -1374,23 +1399,27 @@ describe('approvals and the directory lock', () => {
     await finish(writer.id);
   });
 
-  it('refuses a request that comes after the turn ended without asking, and keeps no lock for it', async () => {
-    // Like a network request the relay sandbox queued behind another one, put once the turn has ended.
-    const reader = conversation({ mode: 'roundtable', permission: 'read-only' });
-    reader.agents = [agents[0]!];
-    fake.keptAsk = undefined;
-    await orchestrator.send(reader.id, 'keep asking');
-    await finish(reader.id);
-    expect(await fake.keptAsk!({ kind: 'fetch', detail: 'github.com' })).toEqual({ allow: false });
-    expect(agentMessages(reader)[0]!.parts.some((p) => p.type === 'approval')).toBe(false);
-    expect(orchestrator.isWaiting(reader.id)).toBe(false);
-    // Another conversation may write in the folder.
-    const writer = conversation({ mode: 'roundtable' });
-    writer.agents = [agents[0]!];
-    await orchestrator.send(writer.id, 'go');
-    await finish(writer.id);
-    expect(agentMessages(writer)[0]).toMatchObject({ status: 'done' });
-  }, 30_000);
+  it(
+    'refuses a request that comes after the turn ended without asking, and keeps no lock for it',
+    async () => {
+      // Like a network request the relay sandbox queued behind another one, put once the turn has ended.
+      const reader = conversation({ mode: 'roundtable', permission: 'read-only' });
+      reader.agents = [agents[0]!];
+      fake.keptAsk = undefined;
+      await orchestrator.send(reader.id, 'keep asking');
+      await finish(reader.id);
+      expect(await fake.keptAsk!({ kind: 'fetch', detail: 'github.com' })).toEqual({ allow: false });
+      expect(agentMessages(reader)[0]!.parts.some((p) => p.type === 'approval')).toBe(false);
+      expect(orchestrator.isWaiting(reader.id)).toBe(false);
+      // Another conversation may write in the folder.
+      const writer = conversation({ mode: 'roundtable' });
+      writer.agents = [agents[0]!];
+      await orchestrator.send(writer.id, 'go');
+      await finish(writer.id);
+      expect(agentMessages(writer)[0]).toMatchObject({ status: 'done' });
+    },
+    stuck(30_000),
+  );
 
   it('expires a request whose CLI died before the user answered', async () => {
     const conv = conversation({ mode: 'roundtable', permission: 'read-only' });

@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { REPO } from '../site/assets/downloads.js';
 import { jobsIn, releaseStep, releaseWorkflow, stepsOf } from './workflow-steps';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 // The Release workflow tags the commit it releases as it starts (the version job's step "Tag the
 // commit"): GitHub refuses the workflow's token a tag on a commit whose .github/workflows are not
@@ -84,7 +84,7 @@ const MOVE = `api -X PATCH repos/${REPO}/git/refs/tags/${TAG} -f sha=${SHA} -F f
 const COMPARE = `api repos/${REPO}/compare/${SHA}...main --jq [.files[]?.filename | select(startswith(".github/workflows/"))] | join(", ")`;
 
 // The step's script runs in bash, which the Windows runners do not have as Linux's.
-describe.skipIf(process.platform === 'win32')("the Release workflow's step that tags the commit, run", { timeout: slow(20_000) }, () => {
+describe.skipIf(process.platform === 'win32')("the Release workflow's step that tags the commit, run", { timeout: stuck(20_000) }, () => {
   it("makes the tag on the run's commit", () => {
     const r = tag({ GH_TAG: 'none' });
     expect(r.status).toBe(0);

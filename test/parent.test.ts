@@ -11,7 +11,7 @@ import { withFakeClis, withoutOwnSettings } from '../desktop/src/selftest';
 import { installFakeClis } from '../e2e/support/fake-cli';
 import { desktopParent, PARENT_LINE } from '../src/server/parent';
 import { ParentLines } from '../desktop/src/wsl';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-parent-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -227,7 +227,7 @@ describe('a server the desktop app runs in WSL2, over its stdio', () => {
         if (child.exitCode === null) child.kill();
       }
     },
-    slow(60_000),
+    stuck(60_000),
   );
 });
 
@@ -237,7 +237,7 @@ describe('the server, run as the desktop app runs it', () => {
   let fakeClis = '';
   beforeAll(async () => {
     fakeClis = await installFakeClis();
-  }, slow(120_000));
+  }, stuck(120_000));
 
   it(
     'listens, signs a browser in with a link it gives the app, has a team of the fake CLIs answer a question, prints no code, and shuts down when asked',
@@ -277,7 +277,7 @@ describe('the server, run as the desktop app runs it', () => {
         'exits with code 0 when asked to shut down (got 0)',
       ]);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 });
 
@@ -321,112 +321,124 @@ describe("the desktop checks' environment", () => {
 });
 
 describe('a server whose port is taken', () => {
-  it('says so and exits with an error, instead of crashing with a stack trace', async () => {
-    const taken = createServer();
-    await new Promise<void>((r) => taken.listen(0, '127.0.0.1', r));
-    const port = (taken.address() as { port: number }).port;
-    try {
-      // HOST as well: a shell may export one, and the server must try the taken address.
+  it(
+    'says so and exits with an error, instead of crashing with a stack trace',
+    async () => {
+      const taken = createServer();
+      await new Promise<void>((r) => taken.listen(0, '127.0.0.1', r));
+      const port = (taken.address() as { port: number }).port;
+      try {
+        // HOST as well: a shell may export one, and the server must try the taken address.
+        const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/index.ts'], {
+          env: {
+            ...process.env,
+            HOST: '127.0.0.1',
+            PORT: String(port),
+            RELAY_DATA_DIR: join(dir, 'data'),
+            RELAY_KEYRING: 'off',
+            RELAY_WEB_DIR: join(dir, 'no-web'),
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        const exited = new Promise<number | null>((r) => child.on('exit', r));
+        try {
+          let stderr = '';
+          child.stderr.on('data', (b: Buffer) => (stderr += b.toString()));
+          expect(await exited).toBe(1);
+          expect(stderr).toContain(`could not listen on http://127.0.0.1:${port}`);
+          expect(stderr).toContain('start with another PORT');
+          expect(stderr).not.toContain('Unhandled');
+        } finally {
+          if (child.exitCode === null) child.kill('SIGKILL');
+          await exited;
+        }
+      } finally {
+        await new Promise((r) => taken.close(r));
+      }
+    },
+    stuck(30_000),
+  );
+
+  it(
+    'tells the desktop app why (EADDRINUSE), which then explains it, and exits with code 1',
+    async () => {
+      const taken = createServer();
+      await new Promise<void>((r) => taken.listen(0, '127.0.0.1', r));
+      const port = (taken.address() as { port: number }).port;
+      try {
+        const child = fork(resolve('src/server/index.ts'), [], {
+          execArgv: [
+            '--import',
+            pathToFileURL(resolve('node_modules/tsx/dist/loader.mjs')).href,
+            '--import',
+            pathToFileURL(resolve('desktop/scripts/parent-port.mjs')).href,
+          ],
+          env: {
+            ...process.env,
+            HOST: '127.0.0.1',
+            PORT: String(port),
+            RELAY_DATA_DIR: join(dir, 'data-busy'),
+            RELAY_KEYRING: 'off',
+            RELAY_WEB_DIR: join(dir, 'no-web'),
+          },
+          stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        });
+        const messages: unknown[] = [];
+        child.on('message', (m) => messages.push(m));
+        const exited = new Promise<number | null>((r) => child.on('exit', r));
+        try {
+          expect(await exited).toBe(1);
+          expect(messages).toContainEqual(expect.objectContaining({ type: 'error', code: 'EADDRINUSE' }));
+          expect(messages.some((m) => (m as { type?: string }).type === 'listening')).toBe(false);
+        } finally {
+          if (child.exitCode === null) child.kill('SIGKILL');
+          await exited;
+        }
+      } finally {
+        await new Promise((r) => taken.close(r));
+      }
+    },
+    stuck(30_000),
+  );
+});
+
+describe('a server without the key its secrets are encrypted with', () => {
+  it(
+    'says how to make the key file RELAY_SECRETS_KEY_FILE names and exits with an error, before it listens',
+    async () => {
+      const data = join(dir, 'data-no-key');
+      const keyFile = join(dir, 'no such folder', 'relay.key');
       const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/index.ts'], {
         env: {
           ...process.env,
           HOST: '127.0.0.1',
-          PORT: String(port),
-          RELAY_DATA_DIR: join(dir, 'data'),
+          PORT: '0',
+          RELAY_DATA_DIR: data,
           RELAY_KEYRING: 'off',
+          RELAY_SECRETS_KEY_FILE: keyFile,
           RELAY_WEB_DIR: join(dir, 'no-web'),
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       const exited = new Promise<number | null>((r) => child.on('exit', r));
       try {
+        let stdout = '';
         let stderr = '';
+        child.stdout.on('data', (b: Buffer) => (stdout += b.toString()));
         child.stderr.on('data', (b: Buffer) => (stderr += b.toString()));
         expect(await exited).toBe(1);
-        expect(stderr).toContain(`could not listen on http://127.0.0.1:${port}`);
-        expect(stderr).toContain('start with another PORT');
+        expect(stderr).toContain(`cannot read the secrets key file ${keyFile}`);
+        expect(stderr).toContain('(RELAY_SECRETS_KEY_FILE). Make one with: ');
         expect(stderr).not.toContain('Unhandled');
+        expect(stdout).not.toMatch(/listening|http:\/\/127\.0\.0\.1:\d+/i);
+        // Nor did it make one, there or in its data folder.
+        expect(existsSync(keyFile)).toBe(false);
+        expect(existsSync(join(data, 'secrets.key'))).toBe(false);
       } finally {
         if (child.exitCode === null) child.kill('SIGKILL');
         await exited;
       }
-    } finally {
-      await new Promise((r) => taken.close(r));
-    }
-  }, 30_000);
-
-  it('tells the desktop app why (EADDRINUSE), which then explains it, and exits with code 1', async () => {
-    const taken = createServer();
-    await new Promise<void>((r) => taken.listen(0, '127.0.0.1', r));
-    const port = (taken.address() as { port: number }).port;
-    try {
-      const child = fork(resolve('src/server/index.ts'), [], {
-        execArgv: [
-          '--import',
-          pathToFileURL(resolve('node_modules/tsx/dist/loader.mjs')).href,
-          '--import',
-          pathToFileURL(resolve('desktop/scripts/parent-port.mjs')).href,
-        ],
-        env: {
-          ...process.env,
-          HOST: '127.0.0.1',
-          PORT: String(port),
-          RELAY_DATA_DIR: join(dir, 'data-busy'),
-          RELAY_KEYRING: 'off',
-          RELAY_WEB_DIR: join(dir, 'no-web'),
-        },
-        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      });
-      const messages: unknown[] = [];
-      child.on('message', (m) => messages.push(m));
-      const exited = new Promise<number | null>((r) => child.on('exit', r));
-      try {
-        expect(await exited).toBe(1);
-        expect(messages).toContainEqual(expect.objectContaining({ type: 'error', code: 'EADDRINUSE' }));
-        expect(messages.some((m) => (m as { type?: string }).type === 'listening')).toBe(false);
-      } finally {
-        if (child.exitCode === null) child.kill('SIGKILL');
-        await exited;
-      }
-    } finally {
-      await new Promise((r) => taken.close(r));
-    }
-  }, 30_000);
-});
-
-describe('a server without the key its secrets are encrypted with', () => {
-  it('says how to make the key file RELAY_SECRETS_KEY_FILE names and exits with an error, before it listens', async () => {
-    const data = join(dir, 'data-no-key');
-    const keyFile = join(dir, 'no such folder', 'relay.key');
-    const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/index.ts'], {
-      env: {
-        ...process.env,
-        HOST: '127.0.0.1',
-        PORT: '0',
-        RELAY_DATA_DIR: data,
-        RELAY_KEYRING: 'off',
-        RELAY_SECRETS_KEY_FILE: keyFile,
-        RELAY_WEB_DIR: join(dir, 'no-web'),
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const exited = new Promise<number | null>((r) => child.on('exit', r));
-    try {
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (b: Buffer) => (stdout += b.toString()));
-      child.stderr.on('data', (b: Buffer) => (stderr += b.toString()));
-      expect(await exited).toBe(1);
-      expect(stderr).toContain(`cannot read the secrets key file ${keyFile}`);
-      expect(stderr).toContain('(RELAY_SECRETS_KEY_FILE). Make one with: ');
-      expect(stderr).not.toContain('Unhandled');
-      expect(stdout).not.toMatch(/listening|http:\/\/127\.0\.0\.1:\d+/i);
-      // Nor did it make one, there or in its data folder.
-      expect(existsSync(keyFile)).toBe(false);
-      expect(existsSync(join(data, 'secrets.key'))).toBe(false);
-    } finally {
-      if (child.exitCode === null) child.kill('SIGKILL');
-      await exited;
-    }
-  }, 30_000);
+    },
+    stuck(30_000),
+  );
 });

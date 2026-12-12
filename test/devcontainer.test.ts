@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { MIRROR, REPO } from '../site/assets/downloads.js';
 import { DEFAULT_HOST, DEFAULT_PORT } from '../src/server/ports';
 import { loginLines, signInLink } from '../src/server/signin';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 // The dev container for GitHub Codespaces (.devcontainer/, docs/codespaces.md). The scripts run in bash,
 // which the Windows runners do not have as Linux's: skipped there.
@@ -227,7 +227,7 @@ const COUNT = `curl -fsS -o /dev/null --connect-timeout 3 --max-time 5 -X POST $
 const LINKED = { CODESPACES: 'true', GITHUB_REPOSITORY: REPO };
 
 // Each start runs bash, sed and the stand-ins: more than Vitest's 5 s on a busy system.
-describe('the dev container', { timeout: slow(20_000) }, () => {
+describe('the dev container', { timeout: stuck(20_000) }, () => {
   it('forwards the port npm start listens on, and runs its own scripts', () => {
     expect(config.forwardPorts).toEqual([DEFAULT_PORT]);
     expect(Object.keys(config.portsAttributes as object)).toEqual([String(DEFAULT_PORT)]);

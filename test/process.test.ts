@@ -16,6 +16,7 @@ import {
   sleepSync,
   spawnDetached,
 } from '../src/server/process';
+import { stuck } from './timeouts';
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-proc-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -133,7 +134,7 @@ describe('runProcess', () => {
       expect(alive(pid)).toBe(true); // the CLI is gone, its subprocess still runs…
       await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 6000, interval: 100 }); // …until SIGKILL
     },
-    8000,
+    stuck(8000),
   );
 
   posixIt(
@@ -147,7 +148,7 @@ describe('runProcess', () => {
       // CI's Linux runners): it is gone a moment later.
       await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 2000, interval: 20 });
     },
-    8000,
+    stuck(8000),
   );
 
   posixIt('starts a Node script with the node beside it when the PATH has none (a CLI installed with Node.js in its folder)', async () => {
@@ -383,6 +384,7 @@ describe('PowerShell on Windows', () => {
       expect(script.code).toBe(4);
       expect(script.stdout.trim()).toBe('from its env');
     },
+    // Its two runs' own limits, which end a hang already, and some room: not `stuck()`, six times as long here.
     2 * POWERSHELL_MS + 10_000,
   );
 });

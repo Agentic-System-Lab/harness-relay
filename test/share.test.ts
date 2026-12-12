@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 import { GH_MIN_VERSION, GH_MISSING, GH_SIGNED_OUT } from '../src/shared/types';
 import { t, withLang } from '../src/server/i18n';
 import { DATA_DIR } from '../src/server/settings';
@@ -185,7 +185,7 @@ describe('shareToGist', () => {
 
 describe.skipIf(process.platform === 'win32')(
   'signing gh in from the share dialog (a stand-in gh started by its #! line)',
-  { timeout: slow(20_000) },
+  { timeout: stuck(20_000) },
   () => {
     const dir = mkdtempSync(join(tmpdir(), 'relay-gh-login-'));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
