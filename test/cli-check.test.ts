@@ -1011,6 +1011,12 @@ describe('layers 2 and 3: what they run', () => {
       'hook-before',
       'hook-before-full',
       'hook-after',
+      'hook-context-capture',
+      'hook-context-capture-full',
+      'hook-context-capture-large',
+      'hook-context-own',
+      'hook-context-steer',
+      'hook-context-steer-edit',
       'project-setup-refused',
       'project-setup-allowed',
       'project-setup-renamed',
@@ -1024,6 +1030,25 @@ describe('layers 2 and 3: what they run', () => {
     // A working directory's own Claude Code setup: Claude Code's alone, with no shape of their own to save.
     for (const s of SCENARIOS.filter((x) => x.name.startsWith('project-setup') || x.name.startsWith('config-')))
       expect(s).toMatchObject({ only: ['claude'], noShape: true, permission: 'edit' });
+    // Context workspace's capture and steering, with no shape of their own to save: the captures on every CLI whose hooks
+    // may replace a result, the steerings where a hook is asked before a call for it (Claude Code, Pi's gate), Pi and
+    // Muse Code only with full access, where they get them; Context workspace's hooks alone on the CLIs whose hooks are
+    // programs.
+    const at = (s: (typeof SCENARIOS)[number], clis: string[]) =>
+      s.permission === 'full' ? clis : clis.filter((p) => p !== 'pi' && p !== 'muse');
+    for (const s of SCENARIOS.filter((x) => x.name.startsWith('hook-context-capture')))
+      expect(s, s.name).toMatchObject({ only: at(s, ['claude', 'pi', 'codex', 'copilot', 'muse']), noShape: true });
+    for (const s of SCENARIOS.filter((x) => x.name.startsWith('hook-context-steer')))
+      expect(s, s.name).toMatchObject({ only: at(s, ['claude', 'pi']), noShape: true });
+    expect(SCENARIOS.find((x) => x.name === 'hook-context-own')).toMatchObject({
+      only: ['codex', 'copilot', 'muse'],
+      noShape: true,
+      permission: 'full',
+    });
+    expect(SCENARIOS.filter((x) => x.name.startsWith('hook-context') && x.permission !== 'full').map((x) => x.name)).toEqual([
+      'hook-context-capture',
+      'hook-context-steer-edit',
+    ]);
     // RLM's sub-model through a CLI: only those it can be asked through, with no shape of its own to save.
     const toolless = SCENARIOS.find((s) => s.name === 'toolless')!;
     expect(toolless).toMatchObject({ only: ['claude', 'copilot', 'muse'], noShape: true, permission: 'read-only' });

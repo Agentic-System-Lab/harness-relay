@@ -35,8 +35,8 @@ export class CliKilledError extends Error {
 /** How long a version read is kept while its program file stays the same (an npm shim stays the same while the package changes). */
 export const VERSION_TTL_MS = 10 * 60_000;
 
-/** The versions read, by program and PATH: the file they were read from, when, and the answer. */
-const read = new Map<string, { file: string; at: number; version: Promise<string | undefined> }>();
+/** The versions read, by program and PATH: the file they were read from, when, and the answer (`value` once it came). */
+const read = new Map<string, { file: string; at: number; version: Promise<string | undefined>; value?: string }>();
 
 /** Where `bin` is and what it is now (its real path, size and time), to tell an updated program; empty when it cannot be found. */
 function fileOf(bin: string, env: NodeJS.ProcessEnv): string {
@@ -52,6 +52,16 @@ function fileOf(bin: string, env: NodeJS.ProcessEnv): string {
 }
 
 /**
+ * A CLI's version as `cliVersion()` last read it, while its program stays the same, without starting it: undefined when
+ * it was not read yet (or had none).
+ */
+export function knownVersion(bin: string, env: NodeJS.ProcessEnv): string | undefined {
+  const kept = read.get(`${bin}\0${env.PATH ?? env.Path ?? ''}`);
+  const file = kept && fileOf(bin, env);
+  return kept && file && kept.file === file && Date.now() - kept.at < VERSION_TTL_MS ? kept.value : undefined;
+}
+
+/**
  * A CLI's version (`--version`), kept while its program stays the same (`fresh`: asked again). Throws
  * what starting it threw (`CommandNotFoundError`: it is not there), or `CliKilledError`.
  */
@@ -64,7 +74,11 @@ export function cliVersion(bin: string, env: NodeJS.ProcessEnv, fresh = false): 
     if (r.signal && !r.timedOut && !r.aborted && !r.stdout.trim() && !r.stderr.trim()) throw new CliKilledError(r.signal);
     return parseVersion(r.stdout || r.stderr);
   });
-  const entry = { file, at: Date.now(), version };
+  const entry: { file: string; at: number; version: Promise<string | undefined>; value?: string } = { file, at: Date.now(), version };
+  version.then(
+    (v) => void (entry.value = v),
+    () => undefined,
+  );
   if (file) read.set(key, entry);
   else read.delete(key);
   // Only an answer is kept: a program that could not be started is asked again next time.

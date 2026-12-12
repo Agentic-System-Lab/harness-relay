@@ -50,6 +50,8 @@ import {
 import { agentConfigPath } from './antigravity';
 import {
   AgentRunError,
+  HooksUnavailableError,
+  withoutOptionalHooks,
   TURN_TIMEOUT_MS,
   turnTimeoutMs,
   clip,
@@ -336,14 +338,59 @@ export function museHookCall(payload: Record<string, any>): HookResult {
   return { kind: 'other', tool, input, ...done };
 }
 
-/** The answer to Muse's hook program: Claude Code's, after a call the call's result with what the hooks said. */
+/** The most of a hook's answer Muse Code reads (1.4.18): one longer is dropped without a word, the result left as it was. */
+export const MUSE_HOOK_ANSWER_MAX = 16_384;
+const MUSE_CUT_MARK = "[… cut to the length Muse Code reads of a hook's answer]";
+
+/** `text`, cut (its start or its end kept, with a mark) to the longest that `fits`. */
+function cutToFit(text: string, keep: 'start' | 'end', fits: (t: string) => boolean): string {
+  if (fits(text)) return text;
+  const cut = (n: number) =>
+    keep === 'start' ? `${text.slice(0, n)}\n${MUSE_CUT_MARK}` : `${MUSE_CUT_MARK}\n${text.slice(text.length - n)}`;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(cut(mid))) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo ? cut(lo) : MUSE_CUT_MARK;
+}
+
+/** What Muse ran a command to print: its result's `output`, not the JSON around it, for a capture to index. */
+function museOutputText(output: string | undefined): string | undefined {
+  try {
+    const r: unknown = output === undefined ? undefined : JSON.parse(output);
+    return isObject(r) && typeof r.output === 'string' ? r.output : output;
+  } catch {
+    return output;
+  }
+}
+
+/**
+ * The answer to Muse's hook program: Claude Code's, after a call the call's result with what the hooks
+ * said, Muse giving the model a `decision: block`'s reason in place of the result. A long output set
+ * aside (`TurnHooks.replaceOutput`, given the command's own text) is replaced there by its start, its end
+ * and its source's id. The answer stays within what Muse reads (`MUSE_HOOK_ANSWER_MAX`): the result (or
+ * what replaces it) within half of it where the hooks said something, their words, from their start, in the rest.
+ */
 export function museHookHandler(hooks: TurnHooks): HookHandler {
+  const replace = hooks.replaceOutput;
+  const asked: TurnHooks = replace
+    ? { ...hooks, replaceOutput: (call) => replace({ ...call, output: museOutputText(call.output) }) }
+    : hooks;
+  const answer = (out: string, said?: string) => ({ decision: 'block', reason: [out, said].filter(Boolean).join('\n\n') });
+  const fitsIn = (max: number) => (a: object) => Buffer.byteLength(JSON.stringify(a)) <= max;
   return commandHookHandler(
-    hooks,
+    asked,
     museHookCall,
-    (said, call) => {
-      const out = call.output ? keptOutput(call.output, CHECK_RESULT_LIMITS.promptOutput) : '';
-      return { decision: 'block', reason: out ? [out, said].join('\n\n') : said };
+    (said, call, replaced) => {
+      const first = fitsIn(said ? MUSE_HOOK_ANSWER_MAX / 2 : MUSE_HOOK_ANSWER_MAX);
+      const out = replaced
+        ? cutToFit(replaced, 'start', (t) => first(answer(t)))
+        : cutToFit(call.output ? keptOutput(call.output, CHECK_RESULT_LIMITS.promptOutput) : '', 'end', (t) => first(answer(t)));
+      const words = said === undefined ? undefined : cutToFit(said, 'start', (t) => fitsIn(MUSE_HOOK_ANSWER_MAX)(answer(out, t)));
+      return answer(out, words);
     },
     () => MUSE_HOOK_MAX_WAIT - 60,
   );
@@ -987,6 +1034,10 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
       case 'tool_call_update': {
         const id = String(u.toolCallId ?? '');
         if (!id || ended.has(id)) break;
+        // A hook of the run's own (1.4.18: `postToolUse`, its `_meta` naming a `hookRun`): no call of the member's. One
+        // that answered `decision: block` (Harness Relay's, setting a long output aside or adding the hooks' words) says
+        // it failed, though the call went as it should.
+        if (u._meta?.['dev.muse']?.unknownItemKind === 'hookRun') break;
         closeText();
         const c = remember(id, u);
         if (!open.has(id)) start(id, c);
@@ -1113,7 +1164,13 @@ function deniedPaths(o: RunOptions): string[] {
 
 export const museRunner: AgentRunner = {
   provider: 'muse',
-  async run(given): Promise<RunResult> {
+  // Context workspace's own hooks alone never cost a turn: a turn without the hook program runs without them.
+  run: (given) => withoutOptionalHooks(given, (o) => museOnce.run(o)),
+};
+
+/** One try at a turn, with the hooks it was given. */
+const museOnce = {
+  async run(given: RunOptions): Promise<RunResult> {
     if (given.signal.aborted) throw new AgentRunError(t().stopped, true);
     const o = given.toolless ? museToolless(given) : given;
     const denied = deniedPaths(o);
@@ -1123,7 +1180,7 @@ export const museRunner: AgentRunner = {
     // The team's hooks, through Harness Relay's hook program. Without one the turn does not start: its
     // calls would go without the hooks the team set (it fails closed, as Pi's run without its gate).
     const program = o.hooks?.program(museHookHandler(o.hooks));
-    if (o.hooks && !program) throw new AgentRunError(t().hooksNoProgram(PROVIDER_LABEL.muse));
+    if (o.hooks && !program) throw new HooksUnavailableError(t().hooksNoProgram(PROVIDER_LABEL.muse));
     let run: MuseRun;
     try {
       run = prepareMuseRun(o.env, o.permission, denied, {

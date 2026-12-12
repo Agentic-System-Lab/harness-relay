@@ -366,6 +366,7 @@
                       <li><a href="#memory">記憶</a></li>
                       <li><a href="#background-jobs">背景工作</a></li>
                       <li><a href="#interactive-replies">互動式回覆</a></li>
+                      <li><a href="#context-workspace">脈絡工作區</a></li>
                       <li><a href="#hooks">Hooks</a></li>
                       <li><a href="#default-team-checks">團隊檢查預設</a></li>
                     </ol>
@@ -684,7 +685,7 @@
             <h2 id="library-title">工具庫</h2>
             <p>按上方的<b>前往成員設定</b>，選擇成員即可調整<a href="#own-setup">它自行載入的工具</a>。</p>
             <p>
-              <b>設定 → 進階 → 工具庫</b>有七列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆（兩者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
+              <b>設定 → 進階 → 工具庫</b>有八列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆，<a href="#context-workspace"><b>脈絡工作區</b></a>讓成員把很長的輸出、檔案和網頁先存起來再搜尋（三者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
             </p>
             <p><a href="../../../assets/media/docs/tools-library-desktop-zh-TW.webp">工具庫桌面版畫面</a> · <a href="../../../assets/media/docs/tools-library-phone-zh-TW.webp">工具庫手機版畫面</a></p>
           </section>
@@ -754,6 +755,36 @@
               </li>
               <li>
                 <b>安全與紀錄</b>：互動式回覆絕不會取代密鑰卡、核准卡或待送出匣，也不會向你要密碼。搜尋與複製對話時會包含卡片文字，分支對話時也能重新回答複製過來的決策卡。
+              </li>
+            </ul>
+          </section>
+
+          <section id="context-workspace" aria-labelledby="context-workspace-title">
+            <h2 id="context-workspace-title">脈絡工作區</h2>
+            <p>
+              <b>設定 → 進階 → 工具庫 → 脈絡工作區</b>的<b>讓成員把很長的輸出存起來再搜尋</b>開著時（預設開啟，取消勾選並按這一列的<b>儲存</b>，或啟動時設
+              <code>RELAY_CONTEXT_WORKSPACE=off</code> 才會關閉），成員不必把很長的日誌、檔案或網頁整份讀進上下文，而是先存在對話裡，再搜尋需要的部分。Grok、Muse
+              Code、Goose、Cline、OpenHands 與 Pi 只有在<b>完全存取</b>時才拿得到這些工具，和它們拿到 Harness Relay 其他工具一樣。
+            </p>
+            <ul>
+              <li>
+                <b>檔案與文字</b>：成員把對話資料夾裡的檔案或手上的文字存起來，再用關鍵字搜尋（中文也可以），或照順序讀。Harness Relay
+                不讓成員讀的東西不會被存：<code>.git</code>、受保護路徑、專案的密鑰檔案、其他對話的 worktree，以及超過 2 MB 或不是文字的檔案。每個對話都能用，唯讀對話也是；低於<b>完全存取</b>時，只有 Harness Relay 的沙箱能執行的地方才能存檔案（原生 Windows 不行）。
+              </li>
+              <li>
+                <b>網頁</b>：成員把公開網頁讀成文字存起來再搜尋。低於<b>完全存取</b>時，每次讀取前都會先問你那個網站，和對話的瀏覽器詢問新網站一樣（<b>本對話都允許</b>對那個網站有效）；開了<b>替我核准</b>時由首席成員審查；自動任務的執行只讀取你設為本對話都允許或首席成員核准的網站。它絕不連到這台電腦或你的區域網路，也不帶 cookie 或登入資訊。
+              </li>
+              <li>
+                <b>指令</b>：在可以修改檔案的對話裡，成員可以在 Harness Relay 自己的沙箱裡執行只讀取的指令，例如 <code>git log</code> 或
+                <code>grep</code>，不論對話的權限：讀得到資料夾但不能修改，也不能連網。短的輸出直接回傳；長的會存起來，成員拿到開頭和結尾。建置、安裝與測試仍由成員在自己的回合裡執行。Windows
+                上只在伺服器跑在 WSL2 裡時可用（桌面 App 預設就是如此）；沙箱無法啟動的地方，這一列會說明：網頁與文字照常可用，檔案則只有在<b>完全存取</b>時。
+              </li>
+              <li>
+                <b>Claude Code、Pi、Codex、Copilot 與 Muse Code 的長輸出</b>：它們自己執行的指令輸出超過 8,192 個字元時，Harness Relay 會把它存起來，成員拿到開頭和結尾，以及怎麼搜尋其餘部分或讀完整份；只印出檔案的指令、同一輪重跑的指令會拿到整份，CLI 自己已經存到一旁的輸出保持它處理後的樣子。Codex、Copilot 與 Muse Code 為此要在每個指令之後執行一個小程式（從 Codex 0.167、Copilot 1.0.117、Muse Code 1.4.18 起），只在可以修改檔案的對話裡（Muse Code 要<b>完全存取</b>）；CLI 跑不了它時，這一輪不帶它照常進行。只會印出整個公開網頁的單純
+                <code>curl</code> 或 <code>wget</code> 會被拒絕，並提醒改用這裡的方式讀取網頁（Pi、Codex、Copilot 與 Muse Code 只在團隊有會問到它的執行前 hook 時）；這台電腦或你的區域網路則照常執行，<b>完全存取</b>時公司內部網路的網頁也是（低於完全存取時 Harness Relay 不查任何網站，所以這樣的網頁也會被拒絕）。
+              </li>
+              <li>
+                <b>存下什麼、代價是什麼</b>：存起來的內容只留在這台電腦、只給那個對話用，刪除對話時一起刪除（每個對話最多 10 MB 文字，所有對話合計 40 MB，先刪最舊的，自動存起來的長輸出又比其他內容先刪）。這些工具每一輪都會佔用一點上下文，不論有沒有用到。
               </li>
             </ul>
           </section>

@@ -38,6 +38,8 @@ import { agentConfigPath, antigravityProjectFingerprint } from './antigravity';
 import { copilotHooksListed, copilotTeamHooks, type CopilotTeamHooks } from './copilotHooks';
 import {
   AgentRunError,
+  HooksUnavailableError,
+  withoutOptionalHooks,
   turnTimeoutMs,
   clip,
   clipPath,
@@ -398,7 +400,7 @@ export function prepareCopilotRun(accountHome: string, policy: CopilotRunPolicy,
     if (policy.teamHooks) {
       const hooks = join(dir, 'hooks');
       mkdirSync(hooks, { recursive: true, mode: 0o700 });
-      teamHooksFile = join(hooks, `harness-relay-${basename(dir)}.json`);
+      teamHooksFile = copilotHooksFile(dir);
       writeFileSync(teamHooksFile, JSON.stringify({ version: 1, hooks: policy.teamHooks.events }), { flag: 'wx', mode: 0o600 });
     }
   } catch (err) {
@@ -480,14 +482,23 @@ export function prepareCopilotPolicyHome(accountHome: string, policy: CopilotRun
   return { dir, cwd, done };
 }
 
+/** Harness Relay's own hooks file in a run's home: the team's hooks, or Context workspace's. */
+export function copilotHooksFile(runDir: string): string {
+  return join(runDir, 'hooks', `harness-relay-${basename(runDir)}.json`);
+}
+
 /**
  * Whether Copilot would run something by itself as a run's session opens, before its sandbox can be
  * checked: a project's hooks, or in the run's home hooks, plugins (theirs), extensions or language
  * servers. Then the run's sandbox is checked first in a home where nothing runs (`prepareCopilotPolicyHome`).
+ * Harness Relay's own hooks file (`copilotHooksFile()`) counts for nothing: its hooks run only around a
+ * tool call, after the turn checked its sandbox.
  */
 export function copilotStartsSomething(runDir: string, projectHooks: readonly string[]): boolean {
   if (projectHooks.length) return true;
-  if (['hooks', 'installed-plugins', 'extensions', 'lsp-config.json'].some((n) => existsSync(join(runDir, n)))) return true;
+  if (['installed-plugins', 'extensions', 'lsp-config.json'].some((n) => existsSync(join(runDir, n)))) return true;
+  const own = basename(copilotHooksFile(runDir));
+  if (existsSync(join(runDir, 'hooks')) && readdirSync(join(runDir, 'hooks')).some((n) => n !== own)) return true;
   const hooks = readCopilotJson(join(runDir, 'settings.json'))?.hooks;
   return Boolean(hooks && typeof hooks === 'object' && Object.keys(hooks).length);
 }
@@ -1647,7 +1658,13 @@ export function copilotSignedOut(message: string): boolean {
 
 export const copilotRunner: AgentRunner = {
   provider: 'copilot',
-  async run(asked): Promise<RunResult> {
+  // Context workspace's own hooks alone never cost a turn: one Copilot cannot take runs without them.
+  run: (asked) => withoutOptionalHooks(asked, (o) => copilotOnce.run(o)),
+};
+
+/** One try at a turn, with the hooks it was given. */
+const copilotOnce = {
+  async run(asked: RunOptions): Promise<RunResult> {
     if (asked.signal.aborted) throw new AgentRunError(t().stopped, true);
     const given = asked.toolless ? copilotToolless(asked) : asked;
     // On the user's own endpoint: its BYOK variables, the model as the endpoint names it, and an effort it takes.
@@ -1660,8 +1677,10 @@ export const copilotRunner: AgentRunner = {
     // A path its sandbox would read as a pattern would be left unprotected: the run does not start.
     const pattern = patternPath(protectedPaths);
     if (pattern) throw new AgentRunError(t().protectedPattern(pattern));
-    const projectHooks = await copilotProjectGate(o);
+    // The hooks first: a turn that cannot have Context workspace's own runs again without them, and should not ask about
+    // the project's setup twice.
     const teamHooks = o.hooks && copilotTeamHooks(o.hooks, o.cwd);
+    const projectHooks = await copilotProjectGate(o);
     // Bubblewrap's mount namespace needs the socket's containing directory. The grant is read-only
     // and holds only the gateway socket. The run's home and token files stay in the denied tmp dir.
     const hookSocketDir = process.platform === 'linux' && o.permission === 'edit' ? teamHooks?.socketDir : undefined;
@@ -1962,7 +1981,9 @@ async function copilotTurn(o: RunOptions, args: string[], env: NodeJS.ProcessEnv
       if (more.length) throw new CopilotMoreReadOnly(more);
     }
     if (how.policyOnly) return { sessionId };
-    if (how.teamHooks) {
+    // The team's hooks must be loaded, or no call may go without them. Context workspace's own alone guard nothing: one
+    // Copilot did not load leaves an output as it was, and asking would cost the turn a prompt.
+    if (how.teamHooks && !o.hooks?.optional) {
       const { text, reachedModel } = await inspect('/env');
       if (userAborted) throw new AgentRunError(t().stopped, true);
       if (reachedModel || !copilotHooksListed(text, how.teamHooks.file, how.teamHooks.events)) {

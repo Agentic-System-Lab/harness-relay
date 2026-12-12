@@ -81,6 +81,24 @@ export const MIN_VERSIONS: Partial<Record<Provider, string>> = {
   pi: '1.0.4',
 };
 
+/**
+ * The versions from which a CLI whose hooks are a program per call was seen to set an output aside for Context workspace
+ * (`scripts/cli-check.ts`'s `hook-context-*` scenarios with the real CLI): Codex's `decision: block` and its code mode's
+ * `exec-` calls, Copilot's `modifiedResult`, Muse Code's `decision: block` and its 16 KiB answer. An older one, or one
+ * whose version cannot be read, gets none of Context workspace's hooks of its own (`contextHooksFit()`).
+ */
+export const CONTEXT_HOOKS_FROM: Partial<Record<Provider, string>> = {
+  codex: '0.167.0',
+  copilot: '1.0.117',
+  muse: '1.4.18',
+};
+
+/** Whether a CLI at `version` can have Context workspace's hooks of its own (`CONTEXT_HOOKS_FROM`): any CLI not listed can. */
+export function contextHooksFit(p: Provider, version: string | undefined): boolean {
+  const from = CONTEXT_HOOKS_FROM[p];
+  return !from || (version !== undefined && versionBefore(version, from) === false);
+}
+
 /** A version's numbers (`0.167.0`, `2026.11.11-043ef28`, `1.4.18 (1.4.18-R8587.1)`): its first dotted run of them. */
 function versionNumbers(v: string): number[] | undefined {
   const m = v.match(/\d+(?:\.\d+)*/);

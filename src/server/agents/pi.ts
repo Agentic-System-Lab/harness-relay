@@ -90,11 +90,21 @@ export const PI_RESULT_TITLE = 'harness-relay:tool_result';
 
 /**
  * Whether the gate asks about the run's calls: below full access, and with full access when the turn
- * has the team's hooks, which it asks before and after each call. Every run loads it, for its plan tool
- * (`PI_PLAN_TOOL`); one it does not gate has `HARNESS_RELAY_PI_UNGATED=1`, so that a gate whose
- * variable went missing still asks (it fails closed).
+ * has before hooks, which it asks before each call (after hooks alone see results without it,
+ * `HARNESS_RELAY_PI_AFTER`). Every run loads it, for its plan tool (`PI_PLAN_TOOL`); one it does not gate
+ * has `HARNESS_RELAY_PI_UNGATED=1`, so that a gate whose variable went missing still asks (it fails closed).
  */
-export const piGated = (o: Pick<RunOptions, 'permission' | 'hooks'>): boolean => o.permission !== 'full' || Boolean(o.hooks);
+export const piGated = (o: Pick<RunOptions, 'permission' | 'hooks'>): boolean =>
+  o.permission !== 'full' || Boolean(o.hooks?.kinds('before').size);
+
+/**
+ * Whether the run needs the gate loaded, so `get_commands` checks it did: where it asks (`piGated()`), and
+ * where it shows results to after hooks, which would otherwise go unheard without a word.
+ */
+export const piGateNeeded = (o: Pick<RunOptions, 'permission' | 'hooks'>): boolean => piGated(o) || Boolean(o.hooks?.kinds('after').size);
+
+/** The most of a result the gate shows when a long one may be captured (`TurnHooks.replaceOutput`): a little over a source's limit. */
+export const PI_CAPTURE_RESULT_MAX = 2_200_000;
 
 /** The plan tool the gate registers (Pi has no to-do tool): its calls are shown as the reply's plan, not as tool rows. */
 export const PI_PLAN_TOOL = 'update_plan';
@@ -496,6 +506,8 @@ export async function preparePi(ctx: OpenRunContext): Promise<void> {
   // where the gate is loaded for its plan tool only.
   ctx.env.HARNESS_RELAY_PI_AFTER = o.hooks?.kinds('after').size ? '1' : '0';
   ctx.env.HARNESS_RELAY_PI_UNGATED = piGated(o) ? '0' : '1';
+  // The whole of a long output, when it may be captured (Context workspace); the team's hooks read its end.
+  ctx.env.HARNESS_RELAY_PI_RESULT_MAX = String(o.hooks?.replaceOutput ? PI_CAPTURE_RESULT_MAX : 16000);
 
   const state: PiRunState = { agentDir, mcp: false };
   if (o.sessionId) state.sessionFile = piSessionFile(sessions, o.sessionId, o.cwd);
@@ -1190,13 +1202,25 @@ async function piSession(
   const onUiRequest = (msg: Record<string, any>) => {
     const result = piResultRequest(msg);
     if (result !== undefined) {
-      // The team's after hooks: what they said goes to the model with the result.
-      const reply = (text?: string) => {
+      // The team's after hooks: what they said goes to the model with the result; a long output Context
+      // workspace captured is replaced (`replaceOutput`).
+      const reply = (text?: string, replace?: string) => {
         if (over || userAborted) return;
-        write({ type: 'extension_ui_response', id: msg.id, value: JSON.stringify(text ? { text } : {}) });
+        write({
+          type: 'extension_ui_response',
+          id: msg.id,
+          value: JSON.stringify({ ...(text ? { text } : {}), ...(replace ? { replace } : {}) }),
+        });
       };
       if (!result || !o.hooks) return reply();
-      void o.hooks.after(piHookResult(result, o.cwd)).then(reply, () => reply());
+      const hooks = o.hooks;
+      const full = piHookResult(result, o.cwd);
+      // The team's hooks read what they always did: the output's end.
+      const team = { ...full, output: (full.output ?? '').slice(-16000) };
+      void Promise.all([hooks.after(team).catch(() => undefined), hooks.replaceOutput?.(full).catch(() => undefined)]).then(
+        ([text, replace]) => reply(text, replace),
+        () => reply(),
+      );
       return;
     }
     const req = piGateRequest(msg);
@@ -1306,7 +1330,7 @@ async function piSession(
     o.onEvent({ type: 'session', sessionId });
     stopped();
 
-    if (piGated(o)) {
+    if (piGateNeeded(o)) {
       const commands = ok(await rpc.request({ type: 'get_commands' }));
       stopped();
       if (!piGateLoaded(commands)) throw new AgentRunError(t().piGateMissing);

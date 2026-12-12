@@ -104,6 +104,12 @@ export interface ServerConfig extends ServerLimits {
    */
   generativeUi: boolean;
   /**
+   * Whether members get the Context Workspace tools (`SettingsStore.contextWorkspaceOn()`,
+   * `src/server/contextWorkspace.ts`), until it is changed in Settings → Advanced → Tool library:
+   * on unless `RELAY_CONTEXT_WORKSPACE=off`.
+   */
+  contextWorkspace: boolean;
+  /**
    * RLM mode (`RELAY_RLM=<backend>/<model>`, a model connection of Settings), as Labs' mode until it is
    * changed there: `run_code` keeps a `state` for the rest of the agent's turn and gives the code
    * `llm_query()`, a question to this sub-model, which the server asks with no tools (`llmQuery.ts`). It
@@ -288,6 +294,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
   const generativeUi = onUnlessOff('RELAY_GENERATIVE_UI');
+  const contextWorkspace = onUnlessOff('RELAY_CONTEXT_WORKSPACE');
   if (rlmModel && env.RELAY_RUN_CODE?.trim().toLowerCase() === 'off')
     problems.push('RELAY_RLM needs run_code: leave RELAY_RUN_CODE unset, or set it to on.');
   // Files that come with the installation are in a folder of its own, never the data folder's `voice`.
@@ -376,6 +383,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     suggestions,
     backgroundJobs,
     generativeUi,
+    contextWorkspace,
     ...(rlmModel ? { rlmModel } : {}),
     renderApiUrl: local('RELAY_RENDER_API_URL'),
     neonApiUrl: local('RELAY_NEON_API_URL'),

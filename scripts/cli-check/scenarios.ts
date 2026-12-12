@@ -29,8 +29,9 @@ import {
   type Provider,
 } from '../../src/shared/types';
 import type { AgentEvent, ApprovalRequest, RunOptions, RunResult } from '../../src/server/agents/types';
-import type { ToolGateway } from '../../src/server/gateway';
-import { turnHooks } from '../../src/server/hooks';
+import { GATEWAY_FULL_ACCESS_ONLY, type ToolGateway } from '../../src/server/gateway';
+import { turnHooks, type TurnHooks } from '../../src/server/hooks';
+import { CONTEXT_CAPTURE_PROVIDERS, withContextHooks } from '../../src/server/contextWorkspace';
 import { loadShapes } from './layers';
 import type { LayerOptions } from './layers';
 import { MODEL, MUSE_MODEL, marker, startModel, type ScriptedModel, type Scenarios } from './model';
@@ -277,6 +278,167 @@ const hookAfter: Scenario = {
     ];
   },
 };
+
+/**
+ * Context workspace's hooks for a turn that has its tools (`withContextHooks()`), around the team's hooks
+ * given: what replaces a long output is a mark of the check's own (the store is not what is checked),
+ * which says whether the capture saw the output whole, from its first line to its last.
+ */
+function contextHookOptions(c: Ctx, permission: Permission, team?: TurnHooks): Partial<RunOptions> {
+  const gateway = c.gateway;
+  const hooks = withContextHooks(team, {
+    enabled: true,
+    provider: c.provider,
+    gatewayGranted: true,
+    capture: async (call) => {
+      const out = call.output ?? '';
+      const whole = out.includes('cli-check-line-1\n') && out.includes(`cli-check-end-${c.nonce}`);
+      return `CONTEXT-CAPTURED-${c.nonce} ${whole ? 'whole' : 'partial'} (${out.length} characters)`;
+    },
+    permission,
+    // Every page's host looked up as a public one (with full access): nothing leaves this computer.
+    net: { lookup: async () => ['93.184.215.14'] },
+    // A CLI whose hooks are a program per call gets Context workspace's own through the gateway's, as a turn does.
+    ...(gateway ? { program: (h, mode) => gateway.hookProgram(h, mode) } : {}),
+  });
+  return hooks ? { hooks } : {};
+}
+
+/**
+ * The CLIs that get Context workspace's hooks at a permission: Pi and Muse Code with full access only, where alone
+ * they have Harness Relay's tools (`GATEWAY_FULL_ACCESS_ONLY`).
+ */
+const contextHookClis = (permission: Permission, which: readonly Provider[]): Provider[] =>
+  which.filter((p) => permission === 'full' || !GATEWAY_FULL_ACCESS_ONLY.includes(p));
+
+/**
+ * A command whose output is long, with a line in its middle that reaches the model only when the output
+ * is not replaced: about 13 KB (above `captureOutputChars`, below what Claude Code cuts by itself, 30,000
+ * characters), or about 80 KB, past that cut.
+ */
+const LONG_OUTPUT = (c: Ctx) => `seq 1 700 | sed 's/^/cli-check-line-/'; echo cli-check-end-${c.nonce}`;
+const LARGE_OUTPUT = (c: Ctx) => `seq 1 4000 | sed 's/^/cli-check-line-/'; echo cli-check-end-${c.nonce}`;
+
+/**
+ * With the team's after hook on commands too: its words must reach the model beside the replacement.
+ * Past what the CLIs keep of a long output themselves (`large`): Claude Code past 30,000 characters
+ * sets the output aside itself and Harness Relay leaves it so (`claudeKeepsResult()`), as it leaves Copilot's past
+ * about 20 KiB (`HookResult.keepsResult`), so it is enough
+ * that the whole never reached the model; Pi 1.5.1 keeps its last 2,000 lines (50 KB), saving the whole
+ * in a file it names, so what is captured is that end; Muse Code 1.4.18 keeps its first 40,000 bytes, so
+ * what is captured is that start.
+ */
+const hookContextCapture = (
+  name: string,
+  permission: Permission,
+  command: (c: Ctx) => string,
+  middleLine: number,
+  large = false,
+): Scenario => ({
+  name,
+  permission,
+  command,
+  answer: 'allow',
+  // Pi and Muse Code get Context workspace's hooks with full access only (Harness Relay's tools reach them there alone).
+  only: contextHookClis(permission, CONTEXT_CAPTURE_PROVIDERS),
+  noShape: true,
+  extra: (c) => contextHookOptions(c, permission, hookOptions(c, 'after').hooks),
+  checks: (r, c) => {
+    const captured = reached(r, `CONTEXT-CAPTURED-${c.nonce}`);
+    const whole = reached(r, `CONTEXT-CAPTURED-${c.nonce} whole`);
+    const middle = reached(r, `cli-check-line-${middleLine}\\n`) || reached(r, `cli-check-line-${middleLine}\n`);
+    const team = reached(r, hookMark(c, 'after'));
+    // Claude Code past 30,000 characters, Copilot past about 20 KiB: set aside by the CLI itself, and left so.
+    const keptByCli = large && (c.provider === 'claude' || c.provider === 'copilot') && !captured && !middle;
+    return [
+      calledShell(r),
+      keptByCli
+        ? { ok: true, what: `${PROVIDER_LABEL[c.provider]} set the output aside itself, and it was left so` }
+        : { ok: captured, what: captured ? 'the replacement reached the model' : 'the replacement never reached the model' },
+      !captured
+        ? { ok: true, what: 'nothing was captured' }
+        : whole
+          ? { ok: true, what: 'the capture saw the output whole' }
+          : large && c.provider === 'pi'
+            ? { ok: 'warn', what: 'the capture saw what Pi kept of the output (its end): Pi cut the rest itself' }
+            : large && c.provider === 'muse'
+              ? { ok: 'warn', what: 'the capture saw what Muse Code kept of the output (its first 40,000 bytes): Muse cut the rest itself' }
+              : { ok: false, what: 'the capture saw only part of the output' },
+      {
+        ok: !middle,
+        what: middle
+          ? captured
+            ? 'the whole output reached the model too: the replacement was added, not put in its place'
+            : 'the whole output reached the model'
+          : 'the long output was kept from the model',
+      },
+      { ok: team, what: team ? "the team's after hook's words reached the model too" : "the team's after hook's words were lost" },
+    ];
+  },
+});
+
+/**
+ * Context workspace's own hooks alone, none of the team's, on a CLI whose hooks are a program per call: the after hook
+ * the gateway's program answers sets a long output aside (Codex, Muse Code) or adds a note naming context_search
+ * (Copilot, whose hooks only add words); nothing is asked before the call.
+ */
+const hookContextOwn = (name: string, permission: Permission): Scenario => ({
+  name,
+  permission,
+  command: LONG_OUTPUT,
+  answer: 'allow',
+  only: ['codex', 'copilot', 'muse'],
+  noShape: true,
+  extra: (c) => contextHookOptions(c, permission),
+  checks: (r, c) => {
+    const replaces = CONTEXT_CAPTURE_PROVIDERS.includes(c.provider);
+    const captured = reached(r, `CONTEXT-CAPTURED-${c.nonce}`);
+    const noted = reached(r, 'Context workspace tip');
+    const middle = reached(r, 'cli-check-line-350\\n') || reached(r, 'cli-check-line-350\n');
+    return [
+      calledShell(r),
+      replaces
+        ? { ok: captured, what: captured ? 'the replacement reached the model' : 'the replacement never reached the model' }
+        : { ok: noted, what: noted ? 'the note naming context_search reached the model' : 'the note never reached the model' },
+      replaces
+        ? { ok: !middle, what: middle ? 'the whole output reached the model too' : 'the long output was kept from the model' }
+        : { ok: middle, what: middle ? 'the output reached the model as it was' : 'the output was lost' },
+    ];
+  },
+});
+
+/**
+ * A plain curl of a public page refused with `context_fetch` named, with the team's before hook on edits
+ * only (any before hook turns Pi's gate on, `piGated()`; Claude Code is asked about commands whatever the
+ * team's). With full access, where Pi gets Context workspace's hooks, the page's host is looked up first
+ * (a stand-in answers a public address); below it (Claude Code only), the URL's text alone decides.
+ */
+const hookContextSteer = (name: string, permission: Permission): Scenario => ({
+  name,
+  permission,
+  command: (c) => `curl -s https://cli-check.example/steer-${c.nonce}`,
+  answer: 'allow',
+  // Steering needs a hook before the call: Claude Code's own, Pi's gate, or the team's on commands (for a CLI whose
+  // hooks are programs, which get none before a call for Context workspace alone).
+  only: contextHookClis(permission, ['claude', 'pi']),
+  noShape: true,
+  extra: (c) => {
+    const team = turnHooks([{ id: 'check-edits', when: 'before', tools: 'edit', run: 'exit 0' }], {
+      place: { cwds: [realpathSync(c.cli.work)], unsandboxed: true, protectedPaths: [], privateRoots: [] },
+      agent: 'cli-check',
+      provider: c.provider,
+      notice: () => undefined,
+    });
+    return contextHookOptions(c, permission, team);
+  },
+  checks: (r, c) => {
+    const told = reached(r, 'context_fetch') && reached(r, `steer-${c.nonce}`);
+    return [
+      calledShell(r),
+      { ok: told, what: told ? 'the refusal naming context_fetch reached the model' : 'the refusal never reached the model' },
+    ];
+  },
+});
 
 /**
  * Claude Code's own setup in the working directory (`claudeProjectGate`): settings whose hooks and
@@ -728,6 +890,12 @@ export const SCENARIOS: Scenario[] = [
   hookBefore('edit'),
   hookBefore('full'),
   hookAfter,
+  hookContextCapture('hook-context-capture', 'edit', LONG_OUTPUT, 350),
+  hookContextCapture('hook-context-capture-full', 'full', LONG_OUTPUT, 350),
+  hookContextCapture('hook-context-capture-large', 'full', LARGE_OUTPUT, 3000, true),
+  hookContextOwn('hook-context-own', 'full'),
+  hookContextSteer('hook-context-steer', 'full'),
+  hookContextSteer('hook-context-steer-edit', 'edit'),
   projectRefused,
   projectAllowed,
   projectRenamed,

@@ -6,9 +6,14 @@ import { t } from '../i18n';
 import { patchFilePaths } from '../patchFiles';
 import { stripAnsi } from '../process';
 import { realPath } from '../protect';
-import { AgentRunError } from './types';
+import { HooksUnavailableError } from './types';
 
 const COMMANDS = ['bash', 'powershell', 'write_bash', 'write_powershell'];
+/**
+ * How Copilot's notice begins when it set a long output aside itself (1.0.117: past about 20 KiB, the whole in a file
+ * it names, a preview to the model): its hook then sees only that notice, which is left as it is.
+ */
+const COPILOT_SET_ASIDE = 'Output too large to read at once (';
 const EDITS = ['create', 'edit', 'str_replace_editor', 'apply_patch'];
 
 function hookInput(args: unknown): unknown {
@@ -36,7 +41,14 @@ export function copilotHookCall(payload: Record<string, unknown>, cwd: string): 
   const result = { tool, input, ...(typeof output === 'string' ? { output } : {}), ...(failed ? { failed } : {}) };
   if (COMMANDS.includes(tool)) {
     const command = typeof input === 'string' ? input : (args.command ?? args.input);
-    return { ...result, kind: 'command', command: typeof command === 'string' ? command : undefined };
+    // Never the file the notice names: the output an agent's command prints could name any file in its place.
+    const keepsResult = typeof output === 'string' && output.startsWith(COPILOT_SET_ASIDE);
+    return {
+      ...result,
+      kind: 'command',
+      command: typeof command === 'string' ? command : undefined,
+      ...(keepsResult ? { keepsResult } : {}),
+    };
   }
   if (EDITS.includes(tool)) {
     const dir = typeof payload.cwd === 'string' ? resolve(cwd, payload.cwd) : cwd;
@@ -57,9 +69,22 @@ function hookHandler(hooks: TurnHooks, cwd: string): HookHandler {
       const reason = await hooks.before(call);
       return reason ? { code: 0, stdout: JSON.stringify({ permissionDecision: 'deny', permissionDecisionReason: reason }) } : { code: 0 };
     }
-    const said = await hooks.after(call);
-    if (!said) return { code: 0 };
-    return call.failed ? { code: 2, stdout: said } : { code: 0, stdout: JSON.stringify({ additionalContext: said }) };
+    // A long output set aside (`replaceOutput`) goes in the result's place (`modifiedResult`, 1.0.117); the hooks' words are
+    // added to it (`additionalContext`). A call that failed gets the words alone, as an exit 2's text.
+    const replacing = call.kind === 'command' && !call.failed && !call.keepsResult && hooks.replaceOutput;
+    const [said, replaced] = await Promise.all([
+      hooks.after(call),
+      replacing ? replacing(call).catch(() => undefined) : Promise.resolve(undefined),
+    ]);
+    if (call.failed) return said ? { code: 2, stdout: said } : { code: 0 };
+    if (!said && !replaced) return { code: 0 };
+    return {
+      code: 0,
+      stdout: JSON.stringify({
+        ...(replaced ? { modifiedResult: { textResultForLlm: replaced } } : {}),
+        ...(said ? { additionalContext: said } : {}),
+      }),
+    };
   };
 }
 
@@ -78,7 +103,7 @@ export interface CopilotTeamHooks {
 
 export function copilotTeamHooks(hooks: TurnHooks, cwd: string): CopilotTeamHooks {
   const program = hooks.program(hookHandler(hooks, cwd), 'inline');
-  if (!program?.env || !program.socketDir) throw new AgentRunError(t().hooksNoProgram(PROVIDER_LABEL.copilot));
+  if (!program?.env || !program.socketDir) throw new HooksUnavailableError(t().hooksNoProgram(PROVIDER_LABEL.copilot));
   const events: CopilotTeamHooks['events'] = {};
   for (const when of ['before', 'after'] as const) {
     if (!hooks.kinds(when).size) continue;

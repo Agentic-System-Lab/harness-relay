@@ -35,8 +35,8 @@ import {
 import { RpcError } from '../src/server/agents/acp';
 import { AgentRunError, TURN_TIMEOUT_MS, type AgentEvent } from '../src/server/agents/types';
 import { withLang } from '../src/server/i18n';
-import { turnHooks } from '../src/server/hooks';
-import { codexHookCall } from '../src/server/agents/codexHooks';
+import { turnHooks, type TurnHooks } from '../src/server/hooks';
+import { codexHookCall, codexTeamHooks } from '../src/server/agents/codexHooks';
 
 // Shapes trimmed from real `codex app-server` traffic (codex-cli 0.167.0).
 const command = (extra: Record<string, unknown>) => ({
@@ -922,6 +922,39 @@ describe('Codex team hook payloads', () => {
     const cwd = resolve('repo');
     const call = codexHookCall({ tool_name: 'apply_patch', cwd, tool_input: { command } }, cwd);
     expect(call.files).toEqual([' new file.txt', 'old name.txt', ' moved file.txt', 'delete.txt'].map((name) => join(cwd, name)));
+  });
+
+  it('marks a shell call from code mode’s JavaScript as keeping its result: a block there would reject the script’s call', () => {
+    const plain = codexHookCall({ tool_name: 'Bash', tool_use_id: 'call_0', tool_input: { command: 'make' }, tool_response: 'x' }, '/repo');
+    expect(plain.keepsResult).toBeUndefined();
+    const fromCode = codexHookCall(
+      { tool_name: 'Bash', tool_use_id: 'exec-3f2a', tool_input: { command: 'make' }, tool_response: 'x' },
+      '/repo',
+    );
+    expect(fromCode.keepsResult).toBe(true);
+  });
+
+  it('answers after a call: a long output set aside as decision block (with the hooks’ words), else the words as additionalContext', async () => {
+    const hooks: TurnHooks = {
+      kinds: (when) => new Set(when === 'after' ? ['command'] : []),
+      budgetSec: () => 30,
+      before: async () => undefined,
+      after: async (call) => (call.command === 'lint' ? 'lint failed' : undefined),
+      replaceOutput: async (call) => (call.command === 'npm test' || call.command === 'lint' ? `SET ASIDE ${call.command}` : undefined),
+      program: (handle) => ((answer = handle), { bin: '/node', args: ['/data/tmp/shim.js', '/data/gw.sock', '/data/tmp/token'] }),
+      dispose: async () => undefined,
+    };
+    let answer: ((when: 'before' | 'after', payload: unknown) => Promise<{ code: number; stdout?: string }>) | undefined;
+    codexTeamHooks(hooks, '/repo', undefined, '/bin/zsh');
+    const after = async (command: string, id = 'call_1') =>
+      (await answer!('after', { tool_name: 'Bash', tool_use_id: id, tool_input: { command }, tool_response: 'out' })).stdout;
+    expect(JSON.parse((await after('npm test'))!)).toEqual({ decision: 'block', reason: 'SET ASIDE npm test' });
+    expect(JSON.parse((await after('lint'))!)).toEqual({ decision: 'block', reason: 'SET ASIDE lint\n\nlint failed' });
+    // From code mode the output is never replaced: the hooks' words are added.
+    expect(JSON.parse((await after('lint', 'exec-1'))!)).toEqual({
+      hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'lint failed' },
+    });
+    expect(await after('ls')).toBeUndefined();
   });
 
   it('preserves an MCP error for an after hook', () => {

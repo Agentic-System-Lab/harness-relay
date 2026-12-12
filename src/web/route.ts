@@ -102,7 +102,7 @@ export const APPS_ITEMS = [
   'browser',
   'computer',
 ] as const;
-export const LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'hooks', 'checks'] as const;
+export const LIBRARY_ITEMS = ['mcp', 'skills', 'memory', 'jobs', 'ui', 'context', 'hooks', 'checks'] as const;
 export type AppsItem = (typeof APPS_ITEMS)[number];
 export type LibraryItem = (typeof LIBRARY_ITEMS)[number];
 export type SettingsItem = AppsItem | LibraryItem;

@@ -14,7 +14,7 @@ import { writeFileSync } from 'node:fs';
  *   `FAKE_PI_HANG`; replays the recorded run of `FAKE_PI_FIXTURE` (a fixture of test/fixtures/pi/: its
  *   records after the first prompt up to `agent_settled`, waiting for the client's answer where the
  *   recording has one, and for `abort` where the recording was aborted); with `FAKE_PI_CALLS` (JSON
- *   tool calls) it loads the real gate extension given with `-e` and runs each call through its
+ *   tool calls, each with the `output` it prints, else "ran <tool>") it loads the real gate extension given with `-e` and runs each call through its
  *   `tool_call` handler, and each call that ran through its `tool_result` handler when it has one
  *   (`HARNESS_RELAY_PI_AFTER`), the gate's dialogs going over the RPC as Pi sends them and a
  *   handler's `content` replacing the result's, as Pi 1.5.1 does; else says "hi".
@@ -107,7 +107,7 @@ async function gateRun(cmd) {
     if (result && result.block) send({ type: 'tool_execution_end', toolCallId: call.toolCallId, toolName: call.toolName, result: { content: [{ type: 'text', text: result.reason }], details: {} }, isError: true });
     else {
       // A tool the gate registered (its plan tool) runs its own execute, as Pi does.
-      let content = tools[call.toolName] ? (await tools[call.toolName].execute(call.toolCallId, call.input)).content : [{ type: 'text', text: 'ran ' + call.toolName }];
+      let content = tools[call.toolName] ? (await tools[call.toolName].execute(call.toolCallId, call.input)).content : [{ type: 'text', text: call.output ?? 'ran ' + call.toolName }];
       if (handlers.tool_result) {
         const patch = await handlers.tool_result({ type: 'tool_result', toolName: call.toolName, toolCallId: call.toolCallId, input: call.input, content, isError: false }, { hasUI: true, signal: ac.signal, ui });
         if (patch && patch.content) content = patch.content;
