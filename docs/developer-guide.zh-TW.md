@@ -54,6 +54,9 @@ src/
   shared/diff.ts           伺服器截斷 diff 時加在最後的說明（伺服器寫入，diff 對話框辨認）
   shared/fileNames.ts      「檔案」面板給新檔案或上傳檔案的名稱，伺服器和頁面用同樣的規則檢查
   shared/cliVersions.ts    Harness Relay 最近一次以哪個版本驗證過各個 agent CLI：唯一寫下的地方，供設定裡安裝開源 agent、使用指南與 scripts/cli-check.ts 使用
+  shared/conversationTitle.ts  對話或自動任務從它的問題取的簡短名稱（titleFrom），以及把問題的第一行重新當成標題顯示（伺服器與 UI）
+  shared/followUp.ts       追問可以接哪些回覆：最近一輪的，絕不接複製到新主題裡的回覆（伺服器與 UI）
+  shared/meeting.ts        會議筆記的純函式：時間（MM:SS）、說話者標籤、逐字稿的行與區段、讀取匯入的逐字稿、提醒文字、摘要的標題與範本（伺服器與 UI）
   server/
     index.ts               組裝元件、靜態檔案、啟動與關閉
     web.ts                 提供建置好的介面：帶雜湊的檔案永久快取，index.html 每次都檢查；介面放在哪裡（RELAY_WEB_DIR）
@@ -70,6 +73,8 @@ src/
     turnRecovery.ts        失敗的回合與被停止打斷的執行：錯誤的種類（classifyRunError）、回合接下來怎麼做（recoveryStep：重試、換模型或帳號）、重新啟動後接續執行
     skillMenu.ts doctor.ts 輸入框的 / 技能選單（各組：cliSkillOptions、skillGroup、leadSkillGroup；由 Orchestrator 的 skillMenu、newChatSkillMenu 組起來）、帶技能送出的訊息，以及內建 harness-relay-doctor 的報告（doctorReport、doctorSection）
     planner.ts             自動組隊：首席 agent 的 prompt（問題、歷史、目前的團隊、各 CLI 的模型與工具、工具庫）、解析回覆、可執行的團隊、備援方案；
+    modelCheck.ts          規劃時確認成員的模型會回答：在空資料夾開一個新的 CLI session，請它回 RELAY_MODEL_OK
+    decisionModel.ts decisionSetup.ts  實驗室 → 決策模型：在較重的 lead 回合之前，由快速的 System 1 伺服器給出有型別的決定，失敗即關閉（棄權、信心不足或出錯都交回 lead），以及為它安裝並執行 ollaya
                            依使用者的要求修改團隊（修改用的 prompt、`decideRevision`）
     roleGuides.ts          各模型家族最適合的角色寫法，供首席 agent 寫角色時參考（只給它的 CLI 能跑的家族）
     taskGroups.ts          專案：路由接受什麼、回覆的任務區塊做了什麼（applyTaskOps）、成員的回合會被告知專案的哪些內容（taskNow）、一次移動是否會進出專案
@@ -77,6 +82,7 @@ src/
     adjustmentReviews.ts projectAdjustments.ts  首席成員對專案任務的調整建議：有版本、只套用使用者勾選的、在同一個交易裡完成
     projectSecrets.ts redact.ts  專案訊息與卡片要遮掉的：各家格式的金鑰（redactKeyFormats），以及對話知道是密鑰的值（knownSecrets）
     projectFolders.ts      專案資料夾：讓專案資料夾成為 repository 的頂層（projectRoot）、過濾機密檔案後的快照（projectHead）、移進來的對話把檔案複製到團隊的 worktree，失敗時復原
+    projectInputs.ts       附在專案目標上的檔案，為一次執行複製到它自己的資料夾，沙箱裡不讓它讀其他執行的資料夾；啟動時移除之前伺服器留下的副本
                            （importChatFiles）、根目錄裡以檔名看出是密鑰、不給執行讀的檔案（secretFile、secretScan）、找出分享裡的密鑰（secretsInChange）、回合會被告知什麼
     treeScan.ts            每個列出資料夾內容的保護都經過的走訪（密鑰檔案、團隊檢查的受保護路徑、要遮掉的 .env 檔）：讀過每個資料夾而不卡住 event loop，
                            沒讀到的資料夾列出來、整個擋住（scanTree），以及沙箱要的路徑（coverPaths）
@@ -115,8 +121,10 @@ src/
     askpassShim.ts         互動指令的 `sudo -A`、ssh 或 git 詢問密碼時用的輔助程式，透過 gateway 的 socket 和它這次的權杖向卡片詢問
     browser/               瀏覽器工具：每個對話自己的 Chromium，透過它的除錯 pipe 操作（`cdp.ts`），用哪個瀏覽器（`find.ts`），能開啟什麼、讀取網頁、點擊、輸入與截圖（`session.ts`），每個連線都經過的 proxy（`proxy.ts`），以及 gateway 上的工具（`tools.ts`）
     browser/install.ts     在 Relay 主機上安裝瀏覽器的計畫與平台檢查
+    macAppInstall.ts       從磁碟映像檔安裝驗證過的 macOS app：整個移到位或完全不動，由 Finder 要求管理員權限，絕不讓安裝程式帶著權限執行
     browser/handover.ts    交出對話的瀏覽器（`browser_hand_over`）：它的卡片、等待與結果、視窗或畫面串流和它的輸入
-    computer/              對話的電腦（Cua）：安裝與尋找 cua、移除 Harness Relay 的版本（`install.ts`）、用它自己的環境執行它（`cua.ts`）、`cua mcp` 的 stdio MCP 用戶端（`mcp.ts`）、每個工作目錄的電腦（同目錄的對話共用）、誰在操作、面板的畫面、交接、檔案的複製進出與移除 Cua（`session.ts`）、檢查面板的輸入（`input.ts`）、gateway 上的工具（`tools.ts`）、經過 Harness Relay 代理、權限跟著誰在操作的 Cua 檢視器（`viewer.ts`）、`RELAY_COMPUTER` 指定的 Harness Relay 旁邊的電腦與它權杖的檔案（`direct.ts`）
+    computer/              對話的電腦（Cua）：安裝與尋找 cua、移除 Harness Relay 的版本（`install.ts`）、用它自己的環境執行它（`cua.ts`）、`cua mcp` 的 stdio MCP 用戶端（`mcp.ts`）、每個工作目錄的電腦（同目錄的對話共用）、誰在操作、面板的畫面、交接、檔案的複製進出與移除 Cua（`session.ts`）、檢查面板的輸入（`input.ts`）、gateway 上的工具（`tools.ts`）、經過 Harness Relay 代理、權限跟著誰在操作的 Cua 檢視器（`viewer.ts`）、`RELAY_COMPUTER` 指定的 Harness Relay 旁邊的電腦與它權杖的檔案（`direct.ts`）、`cua` 怎麼啟動：用它自己的環境，電腦的權杖每次從檔案讀出（`launch.ts`），以及設定安裝的 Cua 版本：版本號與壓縮檔的大小和 checksum（`release.ts`）
+    publish/               發布到雲端：把執行中的預覽發布到 Render，PostgreSQL 用 Neon（`index.ts`、`AppPublisher`）、從預覽做出什麼（`plan.ts`）、透過 gh 推送到的 GitHub 儲存庫（`git.ts`）、Render 與 Neon 的 API（`render.ts`、`neon.ts`），都經過一個不跟隨轉址的請求函式（`http.ts`）、用固定版本的 psql 映像檔執行資料庫的初始化腳本（`initdb.ts`），以及金鑰與已發布的 app（`store.ts`）
     connectors/            常用 App 的服務端工具。郵件與行事曆使用帳號（`accounts.ts`，密碼在金鑰儲存區）、Harness Relay 自己的 IMAP、SMTP、MIME 與 CalDAV（`imap.ts`、`smtp.ts`：用密碼，或以 SASL XOAUTH2 用 OAuth 帳號的權杖；`mime.ts`；`caldav.ts`：用密碼，或用 OAuth 帳號的 fetch，`CalDavAuth`）、郵件帳號的伺服器與登入方式唯一的來源（`mailLogin.ts`，`mailLogin()`：它的密碼，或它服務的伺服器與郵件權杖，被拒的權杖更新一次）、Microsoft Graph 的行事曆（`graph.ts`）、不論怎麼連上都一樣的行事曆（`calendar.ts`，`calendarBackend()`）、測試帳號（`test.ts`）、gateway 上的工具（`tools.ts`）
       apps.ts, driveDocuments.ts, obsidian.ts   GitHub 與 App 工具、Google 文件寫入、筆記庫與筆記提案
       hostedApps.ts, codexHostedProfile.ts, draftAvailability.ts  Claude 與 Codex 的託管連接器、Slack 身分驗證、草稿可選的 App
@@ -124,6 +132,7 @@ src/
     appDependencies.ts, githubInstall.ts, portableInstall.ts   共用的相依套件安裝工作、可攜式 GitHub CLI 與驗證後的封存檔安裝
     oauth/                 用 OAuth 登入的帳號：各服務的描述（`providers.ts`：Microsoft、Google，含每種用途的權限範圍與它們自己的郵件伺服器；Harness Relay 自己的 app，目前沒有）、帳號與它們的 app（`store.ts`，更新用權杖在金鑰儲存區）、權杖代理（`broker.ts`：服務的權杖各只屬於一個資源時每種用途一個、提早且每個帳號一次只更新一個、主機規則、不跟隨重新導向）、登入（`signin.ts`：PKCE 與 loopback 重新導向、貼上網址、裝置代碼、檢查每種用途的權限範圍），把它們接到行事曆與郵件工具的部分（`service.ts`，`OAuthService`），以及工具庫 HTTP MCP 伺服器自己的登入（`mcp.ts`，`McpOAuth`：探索、註冊、防止混淆攻擊的檢查、每一回合的權杖；`net.ts`：它們的請求，別處的伺服器只連網際網路上的位址，先查過並固定連到查過的位址）
     commands.ts            解析 shell 指令：拆出各個指令、sh -c、包裝程式、推送／發佈判斷
+    patchFiles.ts          patch 標頭裡寫到的檔案（Codex 的 apply_patch），給 hook 的呼叫用
     i18n.ts                伺服器訊息（zh-TW / en）、每個請求與執行的語言
     agents/
       types.ts             AgentRunner 介面、AgentEvent、輔助函式
@@ -133,6 +142,7 @@ src/
       cursor.ts            Cursor：ACP（`cursor-agent acp`），沒有作業系統沙箱；每次執行一個私用的設定資料夾（它的設定、拒絕規則、連到帳號 session 的連結）
       antigravity.ts       Antigravity：ACP（`agy acp`），沒有沙箱（完全存取以外每個指令都詢問；被拒絕就結束它這一輪）；每次執行有自己的設定（`--cli_dir_name`：只有帳號的模型，而且是 Google 自己的模型時）、只用 Google 自己的 Gemini 模型（`antigravityGoogleModel()`：拒絕其他廠商的，在其他廠商模型上的 session 會換到 Gemini 模型）、專案自己的 MCP 伺服器、hook 與 plugin 在它啟動前先詢問、它留著執行的指令在它結束後結束、帳號的家目錄（`--gemini-dir`），說明放進它的系統提示
       copilot.ts           Copilot：ACP（`copilot --acp`），完全存取以外在它自己的沙箱中執行（`--sandbox`，每一輪開始前檢查它的政策；被拒絕就結束它這一輪）；每次執行有自己的家目錄（`prepareCopilotRun`：Harness Relay 的設定、帳號的登入狀態、連到它 session 的連結（`session-state`，在 macOS 與 Linux 上還有它的 `session-store.db`，AgentsView 從中讀取用量算出 token 數）與它自己載入的內容；在 Copilot 平常的家目錄時，再加上 `~/.agents/skills` 這個 skill 資料夾）、決定 agent 之後怎麼執行的東西與共用快取在它的沙箱裡唯讀、專案自己的 hook 在它啟動前先詢問（session 會自己執行東西時，先在什麼都不會執行的家目錄裡檢查它的沙箱）、透過它的 BYOK 變數使用使用者自己的端點，說明放進它的系統提示（`copilot-instructions.md`）
+      codexHooks.ts copilotHooks.ts  透過 Codex 與 Copilot 自己的 hook 執行團隊檢查的 hook：一回合的定義、把工具呼叫讀成 HookCall、Codex 的依雜湊綁定、Copilot 的確認已載入
       muse.ts              Muse Code：ACP（`muse acp`），完全存取以外在它自己的作業系統沙箱中執行；每次執行有自己的設定資料夾（`XDG_CONFIG_HOME`，放在資料夾的 `muse-runs` 裡：帳號設定的一份允許清單，加上 Harness Relay 的權限設定檔，從 `:ask-me` 延伸，每個受保護的路徑一條拒絕規則；連到帳號登入與它 skill 的連結，以及它規則（`AGENTS.md`）的複本；完全存取以外，一個把工作目錄標成不受信任的 `trust.json`），依權限設定 session 的模式，指令要連網一律問使用者，session 只在權限與受保護路徑和建立時相同時才接續，關掉它的核准評審，說明放進它的開發者提示，移除它的 Linux 沙箱在工作目錄留下的空資料夾
       acp.ts               Codex、Grok、Cursor、Antigravity、Copilot 與 Muse Code 轉接器及共用 ACP 回合使用的 JSON-RPC 對端，以及 Grok、Cursor、Antigravity、Copilot 與 Muse Code 共用的 ACP 輔助函式（prompt 區塊、MCP 伺服器、核准回覆、內容文字）
       acpTurn.ts           開源 agent 共用的 ACP 回合：session update 轉成事件、權限詢問 → 判斷 → 核准、接續 session、模型 / 推理強度 / 模式、各 CLI 的 hook（`AcpAgentSpec`）
@@ -172,6 +182,7 @@ src/
     previewFiles.ts        應用程式預覽的檔案快照、公開資源篩選與 HTTP 回應
     appPreviews.ts previewTarget.ts  一鍵 App 預覽：偵測入口與 npm 指令、選 worktree、每個 session 一個帶憑證的 origin
     previewDocker.ts previewRuntime.ts previewDockerPackages.ts previewDockerWire.ts  偵測本機 Docker 引擎；在離線 Linux 容器裡 npm 建置、執行 Node.js 後端
+    previewDockerInstall.ts  應要求為容器預覽安裝 Docker：每個平台執行什麼（previewDockerInstallPlan），安裝程式在啟動前不讓人改動
     previewContainer.ts previewCompose.ts previewTar.ts previewEngine.ts  預覽有 Dockerfile 或 compose 檔的專案：它的計畫、送給 docker build 的快照、主服務的終端機
     files.ts               瀏覽對話的檔案：可瀏覽的資料夾、列表、預覽（以及它的版本）、路徑檢查、資料夾 zip 的內容
     fileEdit.ts            從「檔案」面板修改檔案：可以寫入的根目錄、依版本儲存文字檔、新檔案、上傳檔案與資料夾（含建立子資料夾）、刪除檔案或資料夾；一次寫入且不跟隨連結
@@ -183,7 +194,10 @@ src/
     presets.ts             內建團隊範本（兩種語言）
     validate.ts            agent、設定、排程與模型來源的輸入驗證
     voice.ts               語音輸入：安裝 whisper.cpp 引擎與模型（固定版本、檢查 SHA-256）、引擎程序、語音轉文字
+    meetings.ts            會議筆記（MeetingService）：伺服器上一次只錄一場，分頁不見時暫停，每個音訊串流依序交給 VoiceService 轉錄，存進 SQLite、經 SSE 送出；綁定所屬對話的 meeting_transcript 工具
+    diarization.ts         會議筆記可選的本機多人語者區分（sherpa-onnx，模型固定版本並檢查 checksum，需要時才下載），一場會議各段之間的說話者只在記憶體裡對應
     cliInstall.ts          從設定頁把 CLI 裝進專屬的資料夾（資料資料夾中的 clis/<provider>）：用 npm（Claude Code、Codex 與 Copilot 沒有 npm 時，先把 Node.js 官方版本放進資料夾，核對過檢查碼）、官方腳本（bash，或 Windows 上的 PowerShell 或 Git Bash，以那個資料夾當家目錄）或 uv（缺少時先裝進資料夾）（CLI_RECIPES），在背景安裝、確認能執行、拿掉它在資料夾外留下指向資料夾的連結（Windows 上則把使用者的 PATH 還原成腳本執行前的樣子），能在原處更新（新版能執行前把資料夾移到旁邊，不能執行就移回來；被換下的那份留著供退回，退回時放回它並刪掉較新的那份），也能再移除
+    cliReplacing.ts        設定正在替換程式的 CLI（更新，或換回保留的那份）：替換期間不會用它開始執行
     sandboxSetup.ts        agent 的作業系統沙箱在這台電腦上缺什麼（用套件管理工具裝的 Linux 套件、Ubuntu 給 bwrap 的 AppArmor 設定檔、桌面 app 給 Harness Relay 自己沙箱用的 Node.js），以系統管理員權限（root、sudo -n、pkexec）執行一次固定的腳本來安裝，不行時給出要自己執行的指令
     gitInstall.ts          依使用者要求安裝 Git，使用 Apple 命令列工具、WinGet，或與沙箱設定共用的 Linux 套件安裝程式
     gitProcess.ts          尋找與執行 Git，支援 Windows 的舊 PATH 與剛安裝的 Git，也避免透過 macOS 的 Git stub 意外啟動安裝程式

@@ -14,7 +14,7 @@ Harness Relay is a local web app, a task assistant: in one chat, the real `claud
 | Doc | Read it for |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Components, conversation model, turn scheduling, CLI adapters, approvals, projects, tools, workspaces, security, known limitations |
-| [docs/developer-guide.md](docs/developer-guide.md) | [Project layout](docs/developer-guide.md#project-layout) (the main files), running, request flow, HTTP API, adding a CLI, database, prompts, translations, tests, CI, releasing |
+| [docs/developer-guide.md](docs/developer-guide.md) | [Project layout](docs/developer-guide.md#project-layout) (every file of `src/`), running, request flow, HTTP API, adding a CLI, database, prompts, translations, tests, CI, releasing |
 | [docs/open-agents.md](docs/open-agents.md) | The open agents: model backends, their homes, the generic ACP turn, permissions, the relay sandbox, one section per agent |
 | [docs/sandboxing.md](docs/sandboxing.md) | Every OS sandbox the runs use, Harness Relay's own included, by platform |
 | [docs/adding-a-coding-agent.md](docs/adding-a-coding-agent.md) | Adding a coding-agent CLI, step by step |
@@ -57,7 +57,7 @@ Checks and maintenance scripts, for when a change touches what they check:
 
 ## Where things are
 
-The developer guide's [Project layout](docs/developer-guide.md#project-layout) lists the main files, one by one; this is the map.
+The developer guide's [Project layout](docs/developer-guide.md#project-layout) lists every file of `src/`, one by one; this is the map.
 
 | Area | Where | Read |
 | --- | --- | --- |
