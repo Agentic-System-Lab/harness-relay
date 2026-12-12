@@ -40,6 +40,7 @@ import {
 import { repoStore } from '../src/server/workspace';
 import { slow } from './timeouts';
 import { t } from '../src/server/i18n';
+import { memberReader } from '../src/server/projectInputs';
 
 const keys = new Map<string, string>();
 let ran: { env: NodeJS.ProcessEnv; stdin?: string }[] = [];
@@ -1031,6 +1032,11 @@ describe('cards a reply leaves out', () => {
     expect(calls.map((c) => c.name)).toEqual(['Alice', 'Alice']);
     const repair = alice()[1]!;
     expect(repair.sessionId).toBe('session-Alice');
+    // Told of the same paths as the turn it repairs, its member's reader's denials however little the turn had to read: a
+    // CLI that resumes a session only under the sandbox it began in (Grok, Muse) resumes it.
+    expect(repair.protectedPaths).toEqual(alice()[0]!.protectedPaths);
+    const reader = memberReader(store, conv.id, store.get(conv.id)!.agents.find((a) => a.name === 'Alice')!.id)!;
+    if (process.platform !== 'win32') expect(repair.protectedPaths).toEqual(expect.arrayContaining(reader.denied));
     expect(repair.prompt.startsWith(REPAIR)).toBe(true);
     expect(repair.prompt).toContain(
       '- The file "download.py", which you wrote in this turn, reads $RELAY_SECRETS_FILE, but no fixed command runs it',

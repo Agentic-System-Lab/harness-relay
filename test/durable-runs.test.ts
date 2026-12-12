@@ -9,11 +9,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { compactFreshHistory, earlierKey, earlierMessages } from '../src/server/continueAsNew';
-import { forgetTurnInputs, turnInputs } from '../src/server/projectInputs';
+import { forgetMemberReaders, memberReader, turnInputs } from '../src/server/projectInputs';
 import { projectInputsRoot } from '../src/server/protect';
 import { DurableRunStore } from '../src/server/durableRuns';
 import { TurnHeartbeat } from '../src/server/heartbeat';
@@ -519,6 +519,52 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     expect(s2.get(stopped!.id)!.queue).toHaveLength(1);
   });
 
+  it('keeps a Stop made while a carry-on holds the chat to the run it stopped: the next one, sent as that run still ends, is not stopped', async () => {
+    const { convs, s2 } = await cutOff(1);
+    const stopped = s2.get(convs[0]!.id)!;
+    const o2 = orchestratorWith({}, undefined, s2);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const inSetup = new Promise<void>((r) => (entered = r));
+    const prepare = o2.prepareWorkspace.bind(o2);
+    vi.spyOn(o2, 'prepareWorkspace').mockImplementation(async (c) => {
+      entered();
+      await gate;
+      return prepare(c);
+    });
+    const carrying = o2.resumeInterrupted();
+    await inSetup;
+    o2.stop(stopped.id);
+    // The hold lets go as soon as its run starts, while the run it stopped still ends.
+    open();
+    await carrying;
+    await finish(stopped.id);
+    expect(notes(s2.get(stopped.id)!).at(-1)).toBe('Stopped.');
+    await withLang('en', () => o2.send(stopped.id, 'next question'));
+    await finish(stopped.id);
+    expect(agentMessages(s2.get(stopped.id)!).at(-1)).toMatchObject({ status: 'done' });
+  });
+
+  it("wakes a project's chat as a carry-on's hold lets go of it with no run, for the message sent to it meanwhile, as at a run's end", async () => {
+    const o = orchestratorWith();
+    const thread = solo();
+    await withLang('en', () => o.send(thread.id, 'hello'));
+    await vi.waitFor(() => expect(o.isRunning(thread.id)).toBe(false));
+    store.createGroup({ id: 'g', name: 'Launch' });
+    store.setTaskGroup('g', true, 'Ship v2');
+    store.moveToGroup(thread.id, 'g');
+    // Held for a run a restart carries on, which then does not start (its start failed, say).
+    const release = (o as unknown as { holdForCarryOn: (id: string) => () => void }).holdForCarryOn(thread.id);
+    store.addTaskMessage('g', { text: 'For you, from the board', to: { threadId: thread.id, title: 'Q' } });
+    expect(o.wakeThread(thread.id)).toBe(false);
+    calls.length = 0;
+    release();
+    await vi.waitFor(() => expect(store.get(thread.id)!.messages.some((m) => m.taskWake)).toBe(true));
+    await vi.waitFor(() => expect(o.isRunning(thread.id)).toBe(false));
+    expect(calls.some((c) => c.prompt.includes('For you, from the board'))).toBe(true);
+  });
+
   it('lets every other chat it holds carry on when one carry-on throws, and answers there then what was sent meanwhile', async () => {
     const { convs, s2 } = await cutOff(4);
     const [failing, quiet, other, stopped] = convs;
@@ -950,12 +996,16 @@ describe("a member's turn that ran out of models on its plan's usage limit", () 
     expect(branch.messages.some((m) => m.limitRetryAt !== undefined)).toBe(false);
     expect(new Store(db).get(branch.id)!.messages.some((m) => m.limitRetryAt !== undefined)).toBe(false);
     expect(store.durable.pendingTimers(branch.id)).toEqual([]);
-    // Alice leaves the team: her turn put off is moot, the reply no longer says it.
+    // Alice leaves the team: her turn put off is moot, the reply no longer says it; her reader in the chat is forgotten
+    // (a new one if she comes back), Bob's kept.
+    const readers = { alice: memberReader(store, conv.id, agents[0]!.id), bob: memberReader(store, conv.id, agents[1]!.id) };
     conv.agents = [agents[1]!];
     store.saveMeta(conv);
     o.teamSetByHand(conv, true);
     expect(alice!.limitRetryAt).toBeUndefined();
     expect(store.durable.pendingTimers(conv.id)).toEqual([]);
+    expect(memberReader(store, conv.id, agents[1]!.id)).toBe(readers.bob);
+    expect(memberReader(store, conv.id, agents[0]!.id)).not.toBe(readers.alice);
   });
 
   it('is never taken over a run a restart carries on, however the scheduler finds it due first', async () => {
@@ -1586,25 +1636,76 @@ describe("a fresh session's long history (Continue-As-New)", () => {
       two.remove();
       // Nothing to give: no folder.
       expect(turnInputs(store, null, {}, root)).toBeUndefined();
-      // Kept for a member across its turns: the same folder, and so the same denials, emptied after each.
-      const kept = turnInputs(store, null, { earlier: 'turn one', keep: 'chat-1:a' }, root)!;
+      // A member's own reader in a conversation: the same at each of its turns, and so the same denials; each turn's
+      // folder its own, made in it, and removed whole.
+      const reader = memberReader(store, 'chat-1', 'a', root)!;
+      expect(memberReader(store, 'chat-1', 'a', root)).toBe(reader);
+      const kept = turnInputs(store, null, { earlier: 'turn one', reader }, root)!;
+      expect(dirname(kept.cwd)).toBe(reader.files);
+      expect(kept.denied).toEqual(reader.denied);
       kept.remove();
-      expect(readdirSync(kept.cwd)).toEqual(['.git']);
-      const again = turnInputs(store, null, { earlier: 'turn two', keep: 'chat-1:a' }, root)!;
-      expect(again.cwd).toBe(kept.cwd);
+      expect(existsSync(kept.cwd)).toBe(false);
+      const again = turnInputs(store, null, { earlier: 'turn two', reader }, root)!;
+      expect(again.cwd).not.toBe(kept.cwd);
       expect(again.denied).toEqual(kept.denied);
       expect(readFileSync(again.earlierPath!, 'utf8')).toBe('turn two');
-      const theirs = turnInputs(store, null, { earlier: 'theirs', keep: 'chat-2:a' }, root)!;
-      expect(under(theirs.earlierPath!, again.denied)).toBe(true);
-      // Gone with its conversation, another's kept.
-      forgetTurnInputs(store, 'chat-1');
-      expect(existsSync(kept.cwd)).toBe(false);
-      expect(existsSync(theirs.cwd)).toBe(true);
+      // Another member's and another chat's: each kept from the others'.
+      const bob = memberReader(store, 'chat-1', 'b', root)!;
+      const theirs = memberReader(store, 'chat-2', 'a', root)!;
+      const theirsTurn = turnInputs(store, null, { earlier: 'theirs', reader: theirs }, root)!;
+      expect(under(theirsTurn.earlierPath!, again.denied)).toBe(true);
+      expect(under(again.earlierPath!, theirs.denied)).toBe(true);
+      expect(under(again.earlierPath!, bob.denied)).toBe(true);
+      expect(under(again.earlierPath!, reader.denied)).toBe(false);
+      again.remove();
+      theirsTurn.remove();
+      // A member that leaves is forgotten (a new reader if it comes back), as are a conversation's when it goes; the
+      // others' are kept.
+      forgetMemberReaders(store, 'chat-1', new Set(['a']));
+      expect(memberReader(store, 'chat-1', 'a', root)).toBe(reader);
+      expect(memberReader(store, 'chat-1', 'b', root)).not.toBe(bob);
+      forgetMemberReaders(store, 'chat-1');
+      expect(memberReader(store, 'chat-1', 'a', root)).not.toBe(reader);
+      expect(memberReader(store, 'chat-2', 'a', root)).toBe(theirs);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      // A link put in the place of a reader's folder is never followed: only the earlier messages, left out.
+      if (process.platform !== 'win32') {
+        const elsewhere = mkdtempSync(join(tmpdir(), 'relay-elsewhere-'));
+        try {
+          const linked = memberReader(store, 'chat-3', 'a', root)!;
+          rmSync(linked.files, { recursive: true });
+          symlinkSync(elsewhere, linked.files);
+          expect(turnInputs(store, null, { earlier: 'x', reader: linked }, root)).toBeUndefined();
+          expect(readdirSync(elsewhere)).toEqual([]);
+        } finally {
+          rmSync(elsewhere, { recursive: true, force: true });
+        }
+      }
       // Only the earlier messages, and no folder can be made for them: left out, the turn goes on.
       const blocked = join(root, 'a-file');
       writeFileSync(blocked, '');
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       expect(turnInputs(store, null, { earlier: 'x' }, blocked)).toBeUndefined();
+      // A project's chat: its goal's files, and its earlier messages left out when their file cannot be written (its
+      // name taken here); the project's files cannot be left out, and a turn that cannot have them does not start.
+      let failCopy = false;
+      const project = {
+        hasProjectFiles: () => true,
+        nextProjectInputGeneration: () => 1,
+        *storedFileData() {
+          for (const d of readdirSync(own.files)) mkdirSync(join(own.files, d, 'earlier-messages.txt'));
+          if (failCopy) throw new Error('the disk is full');
+          yield { name: 'brief.md', mimeType: 'text/markdown', bytes: Buffer.from('the brief') };
+        },
+      } as unknown as typeof store;
+      const own = memberReader(project, 'chat-p', 'a', root)!;
+      const withProject = turnInputs(project, 'group-p', { earlier: 'x', reader: own }, root)!;
+      expect(withProject.earlierPath).toBeUndefined();
+      expect(withProject.prompt).toContain('"name":"brief.md"');
+      expect(warn).toHaveBeenCalledWith('[inputs] could not write the earlier messages:', expect.any(String));
+      withProject.remove();
+      failCopy = true;
+      expect(() => turnInputs(project, 'group-p', { earlier: 'x', reader: own }, root)).toThrow('the disk is full');
+      expect(readdirSync(own.files)).toEqual([]);
       warn.mockRestore();
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1638,8 +1739,9 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(chat).not.toContain('question 0:');
     expect(chat).toContain('question 11:');
     expect(calls[0]!.prompt).toContain('and now?');
-    // The messages it summarized, whole, in a file of the turn's own folder, given to read, which every other turn's
-    // sandbox is kept from (the folder of all of them is not kept from this one, as it is from a turn with none).
+    // The messages it summarized, whole, in a file of the turn's own folder, made in the member's reader, given to read,
+    // which every other reader's sandbox is kept from (the folder of all of them is not kept from this one, as it is
+    // from a run with no reader).
     const first = given[0]!;
     expect(first.text).toContain('question 0:');
     expect(calls[0]!.prompt).toContain(first.path);
@@ -1649,15 +1751,15 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     // (On Windows no sandbox reads protected paths: none.)
     if (process.platform !== 'win32') expect(calls[0]!.protectedPaths?.some((p) => p.startsWith(projectInputsRoot() + sep))).toBe(true);
     expect(calls[0]!.attachmentsDir).toBeUndefined();
-    // Emptied when the turn ends.
-    expect(existsSync(first.path)).toBe(false);
-    const sandbox = { readDirs: calls[0]!.readDirs, protectedPaths: calls[0]!.protectedPaths };
+    // Removed when the turn ends.
+    expect(existsSync(dirname(first.path))).toBe(false);
+    const protectedPaths = calls[0]!.protectedPaths;
     const logged = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'history_compacted');
     expect(logged).toHaveLength(1);
     expect(logged[0]!.detail).toMatchObject({ agent: 'Alice' });
-    // Its next turn, in its session, gets only what is new, and those messages again, as the chat has them now, in the
-    // same folder: what its sandbox is told is the same at each turn, so a CLI that keeps a session only under the
-    // sandbox it began in (Grok, Muse) resumes it.
+    // Its next turn, in its session, gets only what is new, and those messages again, as the chat has them now, in a
+    // folder of its own made in the same reader: what its sandbox is told of the other readers is the same at each turn,
+    // so a CLI that keeps a session only under the sandbox it began in (Grok, Muse) resumes it.
     const opening = conv.messages.find((m) => m.author.kind === 'user')!;
     opening.parts = [{ type: 'text', text: 'question 0, edited' }];
     calls.length = 0;
@@ -1666,19 +1768,22 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(calls[0]!.prompt).not.toContain('question 0');
     expect(calls[0]!.prompt).not.toContain('<carry_over_snapshot messages=');
     const second = given[1]!;
-    expect(second.path).toBe(first.path);
-    expect({ readDirs: calls[0]!.readDirs, protectedPaths: calls[0]!.protectedPaths }).toEqual(sandbox);
+    expect(second.path).not.toBe(first.path);
+    expect(dirname(dirname(second.path))).toBe(dirname(dirname(first.path)));
+    expect(calls[0]!.protectedPaths).toEqual(protectedPaths);
+    expect(calls[0]!.readDirs).toContain(dirname(second.path));
     expect(calls[0]!.prompt).toContain(second.path);
     expect(second.text).toContain('question 0, edited');
-    expect(existsSync(second.path)).toBe(false);
+    expect(existsSync(dirname(second.path))).toBe(false);
     // A fresh session with no summary (a short chat): no file.
     const short = solo();
     await withLang('en', () => o.send(short.id, 'hello'));
     await finish(short.id);
     expect(given).toHaveLength(2);
-    // The folder goes with the chat.
+    // Its reader goes with the chat.
+    expect(memberReader(store, conv.id, 'a')!.files).toBe(dirname(dirname(first.path)));
     await o.deleteConversation(conv.id);
-    expect(existsSync(dirname(first.path))).toBe(false);
+    expect(memberReader(store, conv.id, 'a')!.files).not.toBe(dirname(dirname(first.path)));
   });
 });
 

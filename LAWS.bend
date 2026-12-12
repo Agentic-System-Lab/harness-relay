@@ -2266,6 +2266,35 @@ law durable_signal_settled_with_a_run_that_did_not_fail:
 law durable_signal_fails_with_a_run_that_failed_alone:
   {Dur.signal_fails_with_run(True{}, False{}, False{}, False{}) == True{} : Bool}
 
+# A carry-on's hold as it lets go of its chat: a Stop goes with its claim, so the run the user stopped starts nothing
+# after it; nor does a hold while something runs there, or when the server stops or the chat goes.
+law durable_stopped_hold_starts_nothing:
+  for r: Bool
+  for c: Bool
+  for d: Bool
+  {Dur.hold_release_starts(True{}, r, c, d) == False{} : Bool}
+
+law durable_hold_starts_nothing_while_a_run_goes:
+  for s: Bool
+  for c: Bool
+  for d: Bool
+  {Dur.hold_release_starts(s, True{}, c, d) == False{} : Bool}
+
+law durable_hold_starts_nothing_as_the_server_stops:
+  for s: Bool
+  for r: Bool
+  for d: Bool
+  {Dur.hold_release_starts(s, r, True{}, d) == False{} : Bool}
+
+law durable_hold_starts_nothing_in_a_chat_that_goes:
+  for s: Bool
+  for r: Bool
+  for c: Bool
+  {Dur.hold_release_starts(s, r, c, True{}) == False{} : Bool}
+
+law durable_hold_takes_up_what_waits:
+  {Dur.hold_release_starts(False{}, False{}, False{}, False{}) == True{} : Bool}
+
 law durable_continue_as_new_never_for_a_resumed_session:
   for en: Bool
   for ex: Bool

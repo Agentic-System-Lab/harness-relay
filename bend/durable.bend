@@ -323,6 +323,25 @@ def signal_fails_with_run(failed: Bool, stopped: Bool, waiting_user: Bool, put_o
             case False{}:
               Bool.not(put_off)
 
+# --- A carry-on's hold letting go of its chat -----------------------------------
+
+# Whether the hold starts what waits there (`holdReleaseStarts()`), as a run's end would: never when the user stopped the
+# run it held the chat for, nor while something runs there, nor when the server stops or the chat goes.
+def hold_release_starts(stopped: Bool, running: Bool, closing: Bool, deleting: Bool) -> Bool:
+  match stopped:
+    case True{}:
+      False{}
+    case False{}:
+      match running:
+        case True{}:
+          False{}
+        case False{}:
+          match closing:
+            case True{}:
+              False{}
+            case False{}:
+              Bool.not(deleting)
+
 # --- A fresh session's history cut down ---------------------------------------
 
 def should_continue_as_new(fresh: Bool, budget_enabled: Bool, exceeds_budget: Bool) -> Bool:

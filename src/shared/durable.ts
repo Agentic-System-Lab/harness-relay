@@ -255,6 +255,27 @@ export function signalFailsWithRun(i: SignalRunEndInput): boolean {
   return i.failed && !i.stopped && !i.waitingUser && !i.turnPutOff;
 }
 
+/** A carry-on's hold as it lets go of its chat (`Orchestrator.holdForCarryOn()`). */
+export interface HoldReleaseInput {
+  /** The user stopped the run the hold was for (the hold's claim, its start's too). */
+  stopped: boolean;
+  /** Something runs there now, or is being set up. */
+  running: boolean;
+  /** Harness Relay is stopping. */
+  closing: boolean;
+  /** The chat is being deleted. */
+  deleting: boolean;
+}
+
+/**
+ * Whether a carry-on's hold, as it lets go of its chat, starts what waits there (its queue, or a project's chat woken), as
+ * a run's end would: never when the user stopped the run it held the chat for (a Stop goes with its claim, never to
+ * what comes after), nor while something runs there, nor when the server stops or the chat goes.
+ */
+export function holdReleaseStarts(i: HoldReleaseInput): boolean {
+  return !i.stopped && !i.running && !i.closing && !i.deleting;
+}
+
 /** The wait before a signal's next try, after its `attempt`th (1-based) failed. */
 export function signalRetryDelayMs(attempt: number): number {
   const delays = DURABLE_LIMITS.signalRetryDelaysMs;

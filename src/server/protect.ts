@@ -315,6 +315,22 @@ function real(path: string): string {
  * differs. None on Windows, where Claude Code and Grok have no sandbox to enforce
  * them.
  */
+/**
+ * What a member's turn is kept from beyond its CLI's own defaults (`RunOptions.protectedPaths`): what every run is kept
+ * from (`protectedReads()` for an open agent, `agentProtectedReads()` for the others), with its reader's denials
+ * (`memberReader()`) in place of the folder of every reader's, and `denied` (the other chats' worktrees, the project's
+ * secret files). Whenever it has a reader, so that each attempt of its session is told the same, however little it had
+ * to read; none (the CLI's defaults, every reader's folder denied) only with no reader and nothing more to deny.
+ */
+export function turnProtectedPaths(
+  open: boolean,
+  readerDenied: readonly string[] | undefined,
+  denied: readonly string[],
+): string[] | undefined {
+  if (!readerDenied && !denied.length) return undefined;
+  return [...(open ? protectedReads : agentProtectedReads)({ projectInputDenials: readerDenied }), ...denied];
+}
+
 export function protectedReads(
   o: {
     platform?: NodeJS.Platform;

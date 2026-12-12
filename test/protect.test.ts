@@ -17,6 +17,7 @@ import {
   overlaps,
   patternPath,
   protectedReads,
+  turnProtectedPaths,
   relayDatabaseFiles,
   relayFolderOverlap,
   relayFolderRefusal,
@@ -578,5 +579,27 @@ describe("Windows' own folders, for a server the desktop app runs in WSL2", () =
     expect(driveFolderId(join(drive, 'gone'), [drive])).toBeUndefined();
     expect(driveFolderId(appData, [])).toBeUndefined();
     expect(driveFolderId(join(root, 'linux-home'), [drive])).toBeUndefined();
+  });
+});
+
+describe("a member's turn's protected paths", () => {
+  it("are its reader's denials, in place of every reader's folder, whenever it has a reader, and the CLI's defaults only with neither a reader nor anything else", () => {
+    // (Only paths that exist are protected: a reader's are made before its run starts.)
+    const base = mkdtempSync(join(tmpdir(), 'relay-reader-'));
+    try {
+      const reader = [join(base, 'files'), join(base, '0')];
+      for (const dir of reader) mkdirSync(dir);
+      const withReader = turnProtectedPaths(false, reader, [])!;
+      expect(withReader).toBeDefined();
+      if (process.platform !== 'win32') expect(withReader).toEqual(expect.arrayContaining(reader));
+      expect(withReader).toEqual(agentProtectedReads({ projectInputDenials: reader }));
+      expect(turnProtectedPaths(true, reader, [])).toEqual(protectedReads({ projectInputDenials: reader }));
+      expect(turnProtectedPaths(false, undefined, [])).toBeUndefined();
+      const other = join(DATA_DIR, 'worktrees', 'other-chat');
+      expect(turnProtectedPaths(false, undefined, [other])).toEqual([...agentProtectedReads(), other]);
+      expect(turnProtectedPaths(false, reader, [other])!.at(-1)).toBe(other);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });

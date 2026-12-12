@@ -2716,6 +2716,39 @@ def Laws.durable_signal_settled_with_a_run_that_did_not_fail(s, w, p):
 def Laws.durable_signal_fails_with_a_run_that_failed_alone():
   {==}
 
+def Laws.durable_stopped_hold_starts_nothing(r, c, d):
+  {==}
+
+def Laws.durable_hold_starts_nothing_while_a_run_goes(s, c, d):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_hold_starts_nothing_as_the_server_stops(s, r, d):
+  match s r:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.durable_hold_starts_nothing_in_a_chat_that_goes(s, r, c):
+  match s r c:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.durable_hold_takes_up_what_waits():
+  {==}
+
 def Laws.durable_continue_as_new_never_for_a_resumed_session(en, ex):
   {==}
 

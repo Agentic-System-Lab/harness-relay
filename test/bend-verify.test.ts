@@ -106,6 +106,7 @@ import {
   recoveryStep as durableRecoveryStep,
   shouldContinueAsNew,
   signalDisposition,
+  holdReleaseStarts,
   signalFailsWithRun,
   timerIsDue,
   usageResetWakeAt,
@@ -2430,6 +2431,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           for (const turnPutOff of [false, true])
             expect(signalFailsWithRun({ failed, stopped, waitingUser, turnPutOff })).toBe(
               dur.signal_fails_with_run!(failed, stopped, waitingUser, turnPutOff),
+            );
+
+    // A carry-on's hold letting go of its chat: every input.
+    for (const stopped of [false, true])
+      for (const running of [false, true])
+        for (const closing of [false, true])
+          for (const deleting of [false, true])
+            expect(holdReleaseStarts({ stopped, running, closing, deleting })).toBe(
+              dur.hold_release_starts!(stopped, running, closing, deleting),
             );
 
     for (const fresh of [false, true])
