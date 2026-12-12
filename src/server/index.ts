@@ -30,6 +30,7 @@ import { checkTrigger } from './watch';
 import { IdleWatcher } from './idle';
 import { GatewaySocketPathError, ToolGateway, outboxTool } from './gateway';
 import { jobTools } from './jobs';
+import { ContextWorkspaceStore, contextTools, defaultContextRunDeps } from './contextWorkspace';
 import { findBrowser } from './browser/find';
 import { BrowserService } from './browser/session';
 import { browserTools } from './browser/tools';
@@ -195,6 +196,7 @@ const orchestrator = new Orchestrator(
 // Harness Relay's (the gateway), and the outbox of what they asked to send.
 const teams = new TeamsGraph();
 const outbox = new Outbox(db);
+const contextWorkspace = new ContextWorkspaceStore(db);
 const gateway = new ToolGateway(DATA_DIR, relayTmpDir(), () => gatewayNode());
 const browser = new BrowserService({
   dataDir: DATA_DIR,
@@ -239,6 +241,15 @@ gateway.register([
   meetingTranscriptTool(meetings),
   // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
+  // Context workspace (Settings → Advanced → Tool library): local FTS5 indexing/search, sandboxed command filtering, and SSRF-safe web fetch.
+  ...contextTools({
+    store: contextWorkspace,
+    enabled: () => settings.contextWorkspaceOn(),
+    runDeps: defaultContextRunDeps({
+      protectedPaths: () => protectedReads(),
+      privateRoots: () => privateRoots(settings.openAgentHome('opencode'), undefined, settings.openAgentRoots()),
+    }),
+  }),
   ...browserTools(browser),
   ...computerTools(computer, () => relayTmpDir()),
   ...messagingTools(settings.slackPosting, teams),

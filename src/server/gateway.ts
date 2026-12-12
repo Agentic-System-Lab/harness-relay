@@ -51,6 +51,8 @@ export interface GatewayContext {
   messageId: string;
   /** The conversation's working directory, where a tool may write what the chat shows (a screenshot). */
   cwd: string;
+  /** All working directories of the turn (`[cwd, ...addDirs]`), when more than one is attached. */
+  cwds?: string[];
   permission: Permission;
   /** The turn's language: what a call shows the user (approval and outbox cards) is written in it. */
   lang?: Lang;

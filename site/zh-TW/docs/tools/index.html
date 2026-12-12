@@ -366,6 +366,7 @@
                       <li><a href="#memory">記憶</a></li>
                       <li><a href="#background-jobs">背景工作</a></li>
                       <li><a href="#interactive-replies">互動式回覆</a></li>
+                      <li><a href="#context-workspace">脈絡工作區</a></li>
                       <li><a href="#hooks">Hooks</a></li>
                       <li><a href="#default-team-checks">團隊檢查預設</a></li>
                     </ol>
@@ -684,7 +685,7 @@
             <h2 id="library-title">工具庫</h2>
             <p>按上方的<b>前往成員設定</b>，選擇成員即可調整<a href="#own-setup">它自行載入的工具</a>。</p>
             <p>
-              <b>設定 → 進階 → 工具庫</b>有七列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆（兩者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
+              <b>設定 → 進階 → 工具庫</b>有八列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆，<a href="#context-workspace"><b>脈絡工作區</b></a>透過本機全文索引與沙盒指令篩選避免大輸出塞爆脈絡視窗（三者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
             </p>
             <p><a href="../../../assets/media/docs/tools-library-desktop-zh-TW.webp">工具庫桌面版畫面</a> · <a href="../../../assets/media/docs/tools-library-phone-zh-TW.webp">工具庫手機版畫面</a></p>
           </section>
@@ -754,6 +755,33 @@
               </li>
               <li>
                 <b>安全與紀錄</b>：互動式回覆絕不會取代密鑰卡、核准卡或待送出匣，也不會向你要密碼。搜尋與複製對話時會包含卡片文字，分支對話時也能重新回答複製過來的決策卡。
+              </li>
+            </ul>
+          </section>
+
+          <section id="context-workspace" aria-labelledby="context-workspace-title">
+            <h2 id="context-workspace-title">脈絡工作區</h2>
+            <p>
+              <b>設定 → 進階 → 工具庫 → 脈絡工作區</b>的<b>讓成員使用脈絡工作區工具</b>開著時（預設開啟，取消勾選並按這一列的<b>儲存</b>，或啟動時設
+              <code>RELAY_CONTEXT_WORKSPACE=off</code> 才會關閉），成員會透過 Harness Relay 的 gateway 取得各對話專屬的本機
+              SQLite FTS5 索引與沙盒指令篩選工具，避免大型測試輸出、長檔案、JSON 或網頁塞爆脈絡視窗。
+            </p>
+            <ul>
+              <li>
+                <b>本機分段索引與排序搜尋</b>：<code>context_index</code> 將工作目錄內的 UTF-8 檔案（依 Markdown 標題並保留程式碼區塊、JSON
+                鍵值／分段或行數切塊）或純文字寫入 SQLite FTS5，只回傳精簡摘要與大綱；<code>context_search</code> 以 Porter BM25
+                排序搜尋，並自動降級到 trigram 與子字串比對（兼顧符號與中文檢索）；<code>context_list</code> 可列出索引來源或讀取指定片段。
+              </li>
+              <li>
+                <b>一律沙盒執行的指令篩選</b>：<code>context_run</code> 不論對話權限（含完全存取）皆在 Harness Relay 自己的 OS
+                沙箱內執行唯讀指令（工作目錄唯讀、零寫入、無網路，原生 Windows 等無法啟動沙箱的環境直接拒絕）。短輸出直接回傳，大輸出自動建索引並只回傳命中的相關片段。
+              </li>
+              <li>
+                <b>防 SSRF 的網頁擷取</b>：<code>context_fetch</code> 抓取公開的 HTTP(S) 網頁或 JSON API，每一跳重新導向都做 DNS／IP
+                固定檢查（封鎖本機、私有內網與雲端中繼資料位址），萃取出可讀純文字並建立本機索引，不把原始 HTML 塞進對話。
+              </li>
+              <li>
+                <b>溫和引導與嚴格隔離</b>：成員會透過簡報得知如何使用；在支援的 hook CLI 上遇到超大指令輸出時，也會附上不阻斷執行的提醒。所有索引依對話完全隔離、設有容量上限，刪除對話時一併清除。
               </li>
             </ul>
           </section>

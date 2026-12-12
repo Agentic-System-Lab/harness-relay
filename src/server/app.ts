@@ -92,6 +92,7 @@ import {
   CWD_MISSING,
   type Permission,
   type PermissionLevel,
+  type ContextWorkspaceSettingsView,
   type GenerativeUiSettingsView,
   type JobsSettingsView,
   UI_LIMITS,
@@ -886,6 +887,22 @@ export function createApp({
     if (typeof b.on !== 'boolean') throw new HttpError(400, t().invalidField('on'));
     settings.setGenerativeUi(b.on);
     return c.json(generativeUiView());
+  });
+
+  // --- Context workspace: Settings → Advanced → Tool library (`contextWorkspace.ts`) ---------------------
+  const contextWorkspaceView = async (): Promise<ContextWorkspaceSettingsView> => {
+    const sandbox = await orchestrator.contextRunStatus();
+    return {
+      ...settings.contextWorkspace(),
+      ...(sandbox.available ? {} : { sandboxUnavailable: sandbox.reason }),
+    };
+  };
+  app.get('/api/context/settings', async (c) => c.json(await contextWorkspaceView()));
+  app.put('/api/context/settings', async (c) => {
+    const b = await body<{ on?: unknown }>(c);
+    if (typeof b.on !== 'boolean') throw new HttpError(400, t().invalidField('on'));
+    settings.setContextWorkspace(b.on);
+    return c.json(await contextWorkspaceView());
   });
 
   app.post('/api/backends/endpoint-models', async (c) => {

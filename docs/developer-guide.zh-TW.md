@@ -111,6 +111,7 @@ src/
     gatewayShim.ts         CLI 為它們啟動的 MCP server（每一回合一份，和權杖一起放在 data/tmp）：stdio 上的 MCP，經 socket 轉送呼叫
     runCode.ts             run_code（設定 → 進階 → 實驗室）：agent 寫的、呼叫這一回合其他工具的 JavaScript，它的 runner 跑在 Harness Relay 自己沒有網路的沙箱裡，呼叫走它自己的 stdio，以及它的限制
     jobs.ts                背景工作：成員的長時間指令和回合分開執行（JobManager），在當時的上限內，結束時叫醒啟動它的成員
+    contextWorkspace.ts    脈絡工作區：各對話隔離的 SQLite FTS5 儲存層（porter + trigram）、一律在 OS 沙箱執行的唯讀 `context_run`、防 SSRF 的 `context_fetch`、安全檔案索引與非阻斷式軟性 hook 提醒（`withContextNudgeHooks`）
     llmQuery.ts            RLM 模式的子模型（設定 → 進階 → 實驗室）：用「設定」裡的模型連線做一次沒有工具的單純補全，是伺服器唯一自己發出的推論請求
     cliSubModel.ts         透過 CLI 問 RLM 模式的子模型（cli:<provider>[:<account>][/<model>]）：以使用者的某個帳號跑一回合沒有工具、唯讀的 Claude Code、Copilot 或 Muse Code，在它自己的空資料夾裡（RunOptions.toolless）
     outbox.ts              待送出匣，保存待寄的訊息、Google 文件變更與 Obsidian 筆記提案，各自等候使用者確認或捨棄
@@ -534,6 +535,7 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_SUGGESTIONS` | `on` | 在「設定 → 成員 → 首席成員」改過之前，首席 agent 要不要從使用者的對話主動提議探索的主題（`src/server/suggestions.ts` 的 `Suggestions.config`；使用者儲存的選擇，包括關閉，都會保留；讀取外部對話不論如何都預設開啟，直到使用者關掉，不先問就探索則要使用者開啟）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，主動提議探索的測試再把它打開 |
 | `RELAY_BACKGROUND_JOBS` | `on` | 在「設定 → 進階 → 工具庫 → 背景工作」改過之前，成員能不能啟動背景工作（`src/server/settings.ts` 的 `SettingsStore.jobsOn()`；使用者儲存的選擇，包括關閉，都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，背景工作的測試再把它打開 |
 | `RELAY_GENERATIVE_UI` | `on` | 在「設定 → 進階 → 工具庫 → 互動式回覆」改過之前，成員能不能回傳互動式回覆（`relay-ui` 原生卡片與 `relay-html` 沙盒畫布；`src/server/settings.ts` 的 `SettingsStore.generativeUiOn()`，使用者儲存的選擇都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動 |
+| `RELAY_CONTEXT_WORKSPACE` | `on` | 在「設定 → 進階 → 工具庫 → 脈絡工作區」改過之前，成員會不會取得脈絡工作區工具（`context_index`、`context_search`、`context_run`、`context_fetch`、`context_list`）與軟性 hook 提醒（`src/server/settings.ts` 的 `SettingsStore.contextWorkspaceOn()`，使用者儲存的選擇都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）與端對端測試伺服器（`e2e/support/relay.ts`）預設設為 `off`，由對應測試開啟 |
 | `RELAY_RENDER_API_URL` | `https://api.render.com/v1` | 發布應用程式時連到的 Render API，只供端對端測試用這台電腦上的替身（`127.0.0.1`、`localhost` 或 `[::1]`）：Render 的金鑰會送到那裡 |
 | `RELAY_NEON_API_URL` | `https://console.neon.tech/api/v2` | Neon API 的同一件事：只能是這台電腦上的替身 |
 | `RELAY_PUBLISH_GIT_DIR` | GitHub | 一個放 bare 儲存庫的資料夾（`<資料夾>/<owner>/<name>.git`），git 把發布的應用程式推到這裡而不是 GitHub，供端對端測試用（假的 `gh` 在這裡建立它們）：絕對路徑，或以 `~/` 開頭的路徑 |
@@ -812,6 +814,8 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `PUT /api/jobs/settings` | `{ on }` → `JobsSettingsView`：開啟或關閉背景工作（`SettingsStore.setJobs()`，`app_settings` 鍵 `background_jobs`），從此以它為準、不再看環境變數（`on` 不是布林值時回 400） |
 | `GET /api/generative-ui/settings` | → `GenerativeUiSettingsView`：「設定 → 進階 → 工具庫 → 互動式回覆」：`on` 與來源（`saved`、`env`：被 `RELAY_GENERATIVE_UI=off` 關閉，或 `default`：開啟） |
 | `PUT /api/generative-ui/settings` | `{ on }` → `GenerativeUiSettingsView`：開啟或關閉互動式回覆（`SettingsStore.setGenerativeUi()`，`app_settings` 鍵 `generative_ui`），從此以它為準、不再看環境變數（`on` 不是布林值時回 400） |
+| `GET /api/context/settings` | → `ContextWorkspaceSettingsView`：「設定 → 進階 → 工具庫 → 脈絡工作區」：`on`、來源（`saved`、`env`：被 `RELAY_CONTEXT_WORKSPACE=off` 關閉，或 `default`：開啟），以及這台電腦無法執行 `context_run` 時的 `sandboxUnavailable` 說明 |
+| `PUT /api/context/settings` | `{ on }` → `ContextWorkspaceSettingsView`：開啟或關閉脈絡工作區（`SettingsStore.setContextWorkspace()`，`app_settings` 鍵 `context_workspace`），從此以它為準、不再看環境變數（`on` 不是布林值時回 400） |
 | `POST /api/conversations/:id/messages/:messageId/ui-answer` | `{ partId, values }` → `{ queued, summary }`（202）：驗證並保存使用者對等待中 `relay-ui` 決策卡的回答（`Orchestrator.answerUi()`），持久化 `UiPart.answer` 與 `ChatMessage.uiReply`，並以 `<ui_response>` 喚醒提問成員（欄位無效回 400、找不到回 404、已回答／未等待／忙碌中回 409） |
 | `GET /api/conversations/:id/messages/:messageId/widget-file?path=` | → `{ html }`：讀取該則訊息媒體根目錄下的 `.html`/`.htm` 檔供沙盒畫布顯示（`resolveDownload()`，上限 `UI_LIMITS.htmlFileBytes` = 512 KiB；非 HTML、`.git` 或超出根目錄回 404，過大回 413） |
 | `PUT /api/backends/:id` | `{ apiKey }` → `ModelBackendsView`：把 API 來源的金鑰存進金鑰儲存區（`backend-<id>-api-key`）；`null` 或 `""` 移除。其他 id 回應 404 |
@@ -1087,7 +1091,7 @@ Notion 和 Heptabase 的官方 MCP 位址固定在 `src/shared/apps.ts`，沿用
 
 ## 用 Bend 做形式驗證
 
-Harness Relay 在 `bend/` 用 Bend 2 建模九個範圍：權限、專案、回合協調、團隊檢查、安全邊界、自動化、記憶和通知等成員功能、互動式回覆（`bend/generative_ui.bend`），以及重點閱讀（`bend/focus.bend`：收合能藏什麼、本輪重點列出什麼、審閱摘要從哪裡來、對話何時算讀過）。`LAWS.bend` 定義模型應滿足的不變量，`PROOF.bend` 收錄對應的證明。
+Harness Relay 在 `bend/` 用 Bend 2 建模十個範圍：權限、專案、回合協調、團隊檢查、安全邊界、自動化、記憶和通知等成員功能、互動式回覆（`bend/generative_ui.bend`）、重點閱讀（`bend/focus.bend`：收合能藏什麼、本輪重點列出什麼、審閱摘要從哪裡來、對話何時算讀過），以及脈絡工作區（`bend/context_workspace.bend`：fail-closed 沙盒 `context_run`、防 SSRF `context_fetch`、檔案索引邊界、對話隔離與非阻斷式軟性 hook 提醒）。`LAWS.bend` 定義模型應滿足的不變量，`PROOF.bend` 收錄對應的證明。
 
 安裝 [Bend 2](https://bend-lang.com/)（macOS、Linux、WSL：`curl -fsSL https://bend-lang.com/install.sh | sh`）後執行 `npm run bend:check`。腳本依序從 `BEND_BIN`、`$BEND_HOME/bin`（預設為 `~/.bend/bin`）、`PATH` 尋找執行檔，檢查證明，再把模型編譯成暫存的 ES 模組。證明裡不用 `@unsafe` 也不留 `?TODO`；`bend guide` 可複習 Bend 2 的語法（affine 數量、依綁定順序的 `match`、不能計算出 `match`）。若已安裝該 Bend 版本要求的 Lean 工具鏈，或已用 `BENDTT` 指定編譯好的核心，可執行 `npm run bend:check -- --verdict` 由 BendTT 核心複驗。
 
@@ -1291,6 +1295,7 @@ npx vitest test/store.test.ts
 - `test/orchestrator-jobs.test.ts`：對話裡的背景工作（替身 gateway 與程序）：期間已結束的回合不會開始工作；只有工具庫的背景工作開啟、而且對話可以修改檔案時才給工作工具（跟使用者的群組並列；唯讀對話沒有），新安裝、什麼都沒儲存且環境沒關掉時也會給，直到關掉為止，簡報說明工作在哪裡執行、每個對話同時能跑幾個；工作的卡片在回覆裡並保持更新，結束時叫醒啟動它的成員（一則 via="job" 的訊息，事件是工作的結果）；團隊在工作時叫醒訊息留在佇列裡，有空就送出，每一輪都會被告知哪些工作還在跑；成員要求不叫醒、按了停止（照 API 回 404 與 409）、或超過連續叫醒次數（附一則標上 `handBack: 'job-wakes'` 的說明，對話列為 `handedBack`）時都不叫醒；刪除對話時停止它的工作並刪掉資料夾，伺服器停止時停止所有工作；重新送出時被拿掉的回覆的工作會停止，不叫醒任何人，已經結束的工作的結束訊息也會從佇列拿掉；啟動工作的執行沒有人看著時，工作結束所啟動的執行也不問任何事（立刻啟動與從佇列啟動都是），自動任務的執行啟動的工作，聽到結束的那次執行也算自動任務的執行（它的互動指令卡片被擋下）；從佇列進入沒人看著的執行的工作結束訊息不會改變這一點；使用者回答時，提問的成員會繼續，即使旁邊有一則提到別的成員的工作結束訊息；只有工作結束訊息在等時，團隊檢查的自動修正會先走（沒通過的檢查會擋住那則訊息）；叫醒的成員拿到比卡片更多的輸出；執行啟動不了時不叫醒任何人；分支複製的卡片不能停止、也不能讀原對話裡繼續跑的工作；超過上限的工作以給代理的話拒絕；遵守環境變數設定的較低上限（每個對話一個，簡報也這樣說；連續叫醒三次）；在 WSL2 裡，桌面 App 指定的 Windows 資料夾（`RELAY_WINDOWS_PROTECTED`）在沙箱裡的工作的受保護路徑中（不存在的不列），原生 Windows 上不給工作工具；專案對話裡的工作在團隊的 worktree 裡執行，其他對話的 worktree 和專案的密鑰檔案在它的受保護路徑中（`[id]` 資料夾底下的用它自己的路徑，絕不改擋資料夾）；對話交還給使用者時結束的工作留在佇列、不會自己開始，按「繼續」時一起交給團隊並結束交還；團隊工作時達到連續叫醒上限，說明等執行結束、在它之後的回合之後才寫，期間未通過的團隊檢查也不會自己交回；被拒絕的工作結束標記在它的卡片上（資料庫裡也是），團隊工作時不寫說明；使用者之後說過話（排進佇列或插話進回合）或按了停止，結束時就不寫，分支複製的卡片也不會；重新啟動時保留，接著做的那次執行結束時寫下，沒有接著做時在啟動時寫；同一次執行已有接力的說明、或已經交還時，不寫第二則。
 - `test/jobs-api.test.ts`：背景工作的開關（設定 → 進階 → 工具庫 → 背景工作）：預設開啟，環境變數說關閉時關閉（`RELAY_BACKGROUND_JOBS`），在那裡存下的選擇優先於兩者（`SettingsStore.jobs()`、`jobsOn()`）；`GET`/`PUT /api/jobs/settings` 回報並保存它和它的來源（`on` 不是布林值時回 400），實驗室不再提到它，舊的路由也不在了；以及透過 HTTP API 按背景工作卡片上的「停止」：不認得的對話或工作回 404，已經結束的回 409。
 - `test/ui-expr.test.ts`、`test/ui.test.ts`、`test/widget.test.ts`、`test/orchestrator-ui.test.ts`：Generative UI：純 AST 表達式引擎（優先權、白名單函式、循環相依拒絕、原型與注入阻擋、上限、`seriesExpr`）、18 種宣告式 `relay-ui` 元件解析與驗證、`relay-html` 零連網 CSP 與橋接層、工具庫開關（`GET`/`PUT /api/generative-ui/settings`，預設開啟）、`/ui-answer` 與 `/widget-file` 端點、平行模式暫停隔離、分支重設、SQLite 持久化與搜尋，以及涵蓋全部 12 個 coding agent（`PROVIDERS`）的端對端矩陣測試。
+- `test/context-workspace.test.ts`：脈絡工作區（`src/server/contextWorkspace.ts`、`bend/context_workspace.bend`）：Markdown／JSON／行數切塊、單趟 HTML 文字萃取、FTS5 查詢清理、各對話隔離 SQLite FTS5 Porter BM25 + trigram／中文與 2 字元子字串搜尋、`ON DELETE CASCADE` FTS5 清除、FIFO 容量淘汰、檔案邊界／符號連結／`.git`／受保護路徑／二進位檔拒絕、SSRF／重新導向／IP 固定抓取檢查、永遠沙盒且 fail-closed 的 `context_run`、非阻斷式軟性 hook 提醒（`withContextNudgeHooks`），以及 `/api/context/settings` 與 orchestrator 整合。
 - `test/job-card.test.ts`：對話裡背景工作的卡片（`src/web/jobs.ts`）：它的色調、跑了多久、metrics 列成一列一列、輸出的行數；它在回覆片段裡的位置，回覆 pass 時也會顯示。
 - `test/labs.test.ts`：設定 → 進階 → 實驗室：沒選時關閉，在「設定」改過之前由環境變數（`RELAY_RUN_CODE`、`RELAY_RLM`）決定，之後以「設定」為準，只有 RLM 才保留模型（`SettingsStore.labs()`）；`GET`/`PUT /api/labs`：一次只能一種模式，RLM 必須帶寫成 `<backend>/<model>`、而且是目前已設定的模型連線的子模型（端點的模型名稱含 `/` 也可以），以及這些模式在這裡不能執行的原因；頁面的邏輯（`src/web/labs.ts`）：已設定的連線與模型欄位的建議、儲存時送出什麼或為什麼還不能存、有沒有東西可存（來自環境變數的模式一律可存）。 透過 CLI 帳號的 RLM：那個 CLI 有的帳號才接受，其他帳號、使用者自己端點的模型（頁面上也是 `cliModel`）與執行會保留工具的 CLI 都拒絕；清單上已經沒有的已存帳號保留為一個選項（`labMissingAccount()`）；在頁面上，已安裝的 CLI 的帳號列為來源、只列它們自己的模型、帶模型或用帳號預設時儲存送出什麼、讀回已存的設定。
 - `test/teams-runtime.test.ts` 檢查如何依平台選擇套件、解開套件前驗證雜湊值、測試能否啟動、失敗後清除暫存檔，以及系統缺少工具的處理。

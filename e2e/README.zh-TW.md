@@ -57,6 +57,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 45 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
 | [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [使用說明 → 背景工作](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
+| [脈絡工作區](#脈絡工作區) | [`context.spec.ts`](specs/context.spec.ts) | 3 | [使用說明 → 脈絡工作區](../docs/user-guide.zh-TW.md#脈絡工作區)、[架構 → 脈絡工作區](../docs/architecture.zh-TW.md#脈絡工作區context-workspace) |
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 32 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
 | [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 25 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
 | [發布應用程式](#發布應用程式) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [使用者說明 → 發布應用程式](../docs/user-guide.zh-TW.md#發布應用程式)、[架構 → 發布應用程式](../docs/architecture.zh-TW.md#發布應用程式) |
@@ -393,6 +394,16 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 在工具庫開啟後，工作卡片跟著工作，結束時叫醒啟動它的成員 | Claude Code | `#/settings/tools/jobs` 打開「設定 → 進階 → 工具庫 → **背景工作**」，上面說明環境變數讓它保持關閉；勾選**讓成員啟動背景工作**，用這一列自己的**儲存**（在那之前停用）存下後，這一列顯示**已儲存**，`GET /api/jobs/settings` 回報已開啟、來源是儲存；完全存取時不必問就啟動，卡片說明它不經沙箱執行，之後顯示**成功**和它的 `metrics.json`（`score`，0.9）；標著**Harness Relay 送出**的訊息叫醒 Claude，它的第二則回覆回應這則訊息，卡片顯示**已叫醒 Claude**。 |
 | 低於完全存取時先問使用者，工作在沙箱裡、沒有網路地執行，只寫入自己的結果 | Claude Code | 編輯模式的對話：核准卡片問要不要啟動背景工作；允許後，卡片說明它在 Harness Relay 的沙箱裡執行；它寫得進結果資料夾（`written`），但寫不進工作目錄，所以以**失敗**結束；因為要求不叫醒成員，卡片顯示**沒有叫醒成員**，也沒有第二則回覆。只在 Harness Relay 自己的沙箱能運作的地方執行。 |
 | 新的伺服器預設開啟，在工具庫關掉後就維持關閉 | — | 環境沒有設定 `RELAY_BACKGROUND_JOBS` 的伺服器（測試的伺服器都設成 `off`）：實驗室不提背景工作；它那一列寫著**預設開啟。**，**讓成員啟動背景工作**已勾選，沒有提到環境變數，`GET /api/jobs/settings` 回報預設開啟；取消勾選並儲存後，回報已關閉、來源是儲存，重新載入仍是未勾選。在原生 Windows 上，這一列改為說明這台電腦不能使用、要在 WSL2 裡執行 Harness Relay，勾選框未勾選且停用，**儲存**也停用；API 仍回報預設開啟，並附上不能執行的原因。 |
+
+## 脈絡工作區
+
+[`context.spec.ts`](specs/context.spec.ts)：成員透過 Harness Relay 的脈絡工作區 gateway 工具（`context_index`、`context_search`、`context_run`）將長檔案與大量輸出留在脈絡視窗外。預設開啟；測試伺服器預設設成 `RELAY_CONTEXT_WORKSPACE=off`（`support/relay.ts`）以免影響其他測試，最後一個測試以未設定該環境變數啟動伺服器。
+
+| 情境 | CLI | 檢查什麼 |
+| --- | --- | --- |
+| 在工具庫開啟後，成員能透過 gateway 索引並搜尋本機檔案 | Claude Code | `#/settings/tools/context` 展開「設定 → 進階 → 工具庫 → **脈絡工作區**」，顯示環境變數覆寫提示；勾選並儲存後存下 `on: true, source: 'saved'`；唯讀對話中以 `context_index` 索引 Markdown 檔，再用 `context_search` 查回繁體中文段落。 |
+| `context_run` 在 Harness Relay 沙箱中唯讀執行並自動索引大輸出 | Claude Code | 唯讀對話中，`context_run` 在 OS 沙箱內執行超過 4 KB 輸出的指令，自動寫入 SQLite FTS5 並回傳符合 `query` 的片段。原生 Windows 或無沙箱環境略過。 |
+| 新的伺服器預設開啟，在工具庫關掉後就維持關閉 | — | 未設定 `RELAY_CONTEXT_WORKSPACE` 時，`#/settings/tools/context` 顯示**預設開啟。**且勾選框已勾選，`GET /api/context/settings` 回報預設開啟；取消勾選並儲存後重新載入維持關閉。 |
 
 ## 檔案與修改
 

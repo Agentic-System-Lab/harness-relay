@@ -272,10 +272,11 @@ export const RELAY_TOOL_GROUPS = ['browser', 'computer', 'mail', 'calendar', 'dr
 export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
 /**
- * The gateway's groups: the tool groups the user gives to CLIs, and `jobs`, the background job tools,
- * which a turn gets while Settings → Advanced → Tool library has them on and its chat may edit files.
+ * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background jobs), `meeting`
+ * (local meeting transcripts), and `context` (Context Workspace: indexed search, sandboxed read-only
+ * execution, and SSRF-safe web fetching, on by default in Settings → Advanced → Tool library).
  */
-export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'context';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -5721,6 +5722,19 @@ export interface JobsSettingsView {
 export interface GenerativeUiSettingsView {
   on: boolean;
   source: 'saved' | 'env' | 'default';
+}
+
+/**
+ * Settings → Advanced → Tool library → Context workspace (`GET`/`PUT /api/context/settings`):
+ * whether agents get the local SQLite FTS5 indexing/search, sandboxed command filtering, and SSRF-safe
+ * web fetch tools to keep large outputs out of their context windows. On by default unless turned off
+ * there or by `RELAY_CONTEXT_WORKSPACE=off`.
+ */
+export interface ContextWorkspaceSettingsView {
+  on: boolean;
+  source: 'saved' | 'env' | 'default';
+  /** Why `context_run` (sandboxed command execution) is unavailable on this computer, in the request's language; undefined when available. */
+  sandboxUnavailable?: string;
 }
 
 /** `<backend>/<model>`. */

@@ -1106,6 +1106,28 @@ export class SettingsStore {
     this.saveAppSetting('generative_ui', on ? 'on' : 'off');
   }
 
+  /**
+   * Settings → Advanced → Tool library → Context workspace (`src/server/contextWorkspace.ts`): whether
+   * members get the local FTS5 indexing/search, sandboxed command filtering, and SSRF-safe web fetch
+   * tools. On by default: a saved choice stays; until then the environment's (`RELAY_CONTEXT_WORKSPACE=off`,
+   * `CONFIG.contextWorkspace`).
+   */
+  contextWorkspaceOn(byDefault: boolean = CONFIG.contextWorkspace): boolean {
+    return this.contextWorkspace(byDefault).on;
+  }
+
+  /** The Context workspace switch and where it comes from: saved in Settings, env off, or default (on). */
+  contextWorkspace(byDefault: boolean = CONFIG.contextWorkspace): { on: boolean; source: 'saved' | 'env' | 'default' } {
+    const saved = this.appSetting('context_workspace');
+    if (saved === 'on' || saved === 'off') return { on: saved === 'on', source: 'saved' };
+    return byDefault ? { on: true, source: 'default' } : { on: false, source: 'env' };
+  }
+
+  /** Keeps the Context workspace switch, over the environment's from now on. */
+  setContextWorkspace(on: boolean): void {
+    this.saveAppSetting('context_workspace', on ? 'on' : 'off');
+  }
+
   /** Saved runtime limit overrides from `app_settings` (`limits`), keeping only valid in-range integers. */
   private savedLimits(): Partial<ServerLimits> {
     const raw = parseJson(this.appSetting('limits') ?? 'null');

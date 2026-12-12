@@ -369,6 +369,7 @@
                       <li><a href="#memory">Memory</a></li>
                       <li><a href="#background-jobs">Background jobs</a></li>
                       <li><a href="#interactive-replies">Interactive replies</a></li>
+                      <li><a href="#context-workspace">Context workspace</a></li>
                       <li><a href="#hooks">Hooks</a></li>
                       <li><a href="#default-team-checks">Default team checks</a></li>
                     </ol>
@@ -744,7 +745,7 @@
             <h2 id="library-title">Tool library</h2>
             <p>At its top, choose <b>Open member settings</b> to select a member and manage <a href="#own-setup">the tools it loads itself</a>.</p>
             <p>
-              <b>Settings → Advanced → Tool library</b> opens with seven collapsed rows. Use <b>MCP servers</b>, <b>Skills</b> or <b>Memory</b> to add something to the members’ own setup, <a href="#background-jobs"><b>Background jobs</b></a> to let members hand long commands to run in the background, and <a href="#interactive-replies"><b>Interactive replies</b></a> to let members answer with interactive cards and visual canvases (both on by default). Use <b>Hooks</b> and <b>Default team checks</b> for rules that new chats and automations start with. Changes reach a member at its next turn.
+              <b>Settings → Advanced → Tool library</b> opens with eight collapsed rows. Use <b>MCP servers</b>, <b>Skills</b> or <b>Memory</b> to add something to the members’ own setup, <a href="#background-jobs"><b>Background jobs</b></a> to let members hand long commands to run in the background, <a href="#interactive-replies"><b>Interactive replies</b></a> to let members answer with interactive cards and visual canvases, and <a href="#context-workspace"><b>Context workspace</b></a> to keep large logs, files and web pages out of members’ context windows (all three on by default). Use <b>Hooks</b> and <b>Default team checks</b> for rules that new chats and automations start with. Changes reach a member at its next turn.
             </p>
             <p><a href="../../assets/media/docs/tools-library-desktop-en.webp">Tool library on desktop</a> · <a href="../../assets/media/docs/tools-library-phone-en.webp">Tool library on a phone</a></p>
           </section>
@@ -848,6 +849,43 @@
               <li>
                 <b>Safety</b>: interactive replies never replace secret cards, approval cards or the outbox, and never ask for
                 passwords. Card text is included in search and copy, and branching lets you answer a copied decision card afresh.
+              </li>
+            </ul>
+          </section>
+
+          <section id="context-workspace" aria-labelledby="context-workspace-title">
+            <h2 id="context-workspace-title">Context workspace</h2>
+            <p>
+              With <b>Let members use Context workspace tools</b> on in
+              <b>Settings → Advanced → Tool library → Context workspace</b> (on by default until you untick it and click the
+              row’s <b>Save</b>, or start with <code>RELAY_CONTEXT_WORKSPACE=off</code>), members get a per-conversation local
+              SQLite FTS5 index and sandboxed filtering tools through Harness Relay’s gateway so large test logs, files, JSON
+              payloads and web pages do not flood their context windows.
+            </p>
+            <ul>
+              <li>
+                <b>Local indexing &amp; ranked search</b>: <code>context_index</code> chunks local UTF-8 files (Markdown
+                heading-aware with fenced code blocks preserved, JSON by keys/slices, or line ranges) or raw text into SQLite
+                FTS5, returning only a compact summary and outline. <code>context_search</code> ranks matches with Porter BM25
+                and falls back automatically to trigram and substring matching for symbols and CJK queries; <code>context_list</code>
+                lists indexed sources or reads specific chunk ranges.
+              </li>
+              <li>
+                <b>Always-sandboxed command filtering</b>: <code>context_run</code> runs read-only inspection commands inside
+                Harness Relay’s own OS sandbox regardless of chat permission (read-only working directories, zero workspace
+                writes, no network, failing closed when the sandbox is unavailable such as on native Windows). Small output
+                returns directly; large output is auto-indexed so only relevant excerpts enter context.
+              </li>
+              <li>
+                <b>SSRF-safe web fetching</b>: <code>context_fetch</code> fetches public HTTP(S) pages or JSON endpoints with
+                DNS/IP pinning on every hop (blocking loopback, private LAN and metadata addresses), extracts readable text,
+                and indexes it locally without dumping raw HTML into the conversation.
+              </li>
+              <li>
+                <b>Soft guidance &amp; strict isolation</b>: members are guided via their briefing—and on supported hook CLIs
+                via a non-blocking post-tool tip when a raw command returns very large output—without ever refusing tool calls.
+                All indexed data is strictly isolated per conversation, bounded per chat, and deleted when the conversation is
+                deleted.
               </li>
             </ul>
           </section>

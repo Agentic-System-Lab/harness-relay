@@ -8,6 +8,7 @@ import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
+import ./bend/context_workspace.bend as CtxWs
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -2308,4 +2309,140 @@ def Laws.focus_reading_end_only_where_the_digest_is(l):
     case False{}:
       {==}
     case True{}:
+      {==}
+
+# --- Context Workspace proofs -----------------------------------------------
+
+def Laws.context_run_refused_on_native_windows(sandbox_ok, perm):
+  {==}
+
+def Laws.context_run_refused_without_sandbox(win, perm):
+  match win:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.context_run_sandboxed_even_in_full_access():
+  {==}
+
+def Laws.context_fetch_blocks_non_http(creds, nearby):
+  {==}
+
+def Laws.context_fetch_blocks_url_creds(http, nearby):
+  match http:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.context_fetch_blocks_nearby_addresses(http, creds):
+  match http creds:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.context_index_blocks_outside_root(n, g, p, w, r, b, s):
+  match n:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.context_index_blocks_dot_git(n, i, p, w, r, b, s):
+  match n i:
+    case True{} _:
+      {==}
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+
+def Laws.context_index_blocks_protected_paths(n, i, g, w, r, b, s):
+  match n i g:
+    case True{} _ _:
+      {==}
+    case False{} False{} _:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+
+def Laws.context_index_blocks_withheld_files(n, i, g, p, r, b, s):
+  match n i g p:
+    case True{} _ _ _:
+      {==}
+    case False{} False{} _ _:
+      {==}
+    case False{} True{} True{} _:
+      {==}
+    case False{} True{} False{} True{}:
+      {==}
+    case False{} True{} False{} False{}:
+      {==}
+
+def Laws.context_index_blocks_binary_files(n, i, g, p, w, r, s):
+  match n i g p w r:
+    case True{} _ _ _ _ _:
+      {==}
+    case False{} False{} _ _ _ _:
+      {==}
+    case False{} True{} True{} _ _ _:
+      {==}
+    case False{} True{} False{} True{} _ _:
+      {==}
+    case False{} True{} False{} False{} True{} _:
+      {==}
+    case False{} True{} False{} False{} False{} False{}:
+      {==}
+    case False{} True{} False{} False{} False{} True{}:
+      {==}
+
+def Laws.context_search_isolates_conversations():
+  {==}
+
+def Laws.context_nudge_never_refuses_without_team_hook(enabled, team_refused):
+  {==}
+
+def Laws.context_nudge_never_refuses_when_team_allows(enabled, has_team):
+  match has_team:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.context_nudge_silent_when_disabled(g, c, f, t, o, n):
+  {==}
+
+def Laws.context_nudge_silent_without_gateway(e, c, f, t, o, n):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.context_nudge_silent_for_context_tools(e, g, c, f, o, n):
+  match e g c f:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+
+def Laws.context_nudge_respects_turn_cap(e, g, f, t, o, n):
+  match e g:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
       {==}

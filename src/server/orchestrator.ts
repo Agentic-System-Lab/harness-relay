@@ -71,6 +71,8 @@ import {
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type { GatewayGroup, HandBackReason, JobPart, JobWake } from '../shared/types';
 import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
+import { withContextNudgeHooks } from './contextWorkspace';
+import { sandboxAvailable } from './relaySandbox';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
@@ -2448,6 +2450,14 @@ export class Orchestrator {
    */
   private jobsOn(conv: Conversation): boolean {
     return this.jobs.available() && this.settings.jobsOn() && conv.settings.permission !== 'read-only';
+  }
+
+  /** Whether `context_run` (sandboxed command execution) can run on this computer, with localized reason when not. */
+  async contextRunStatus(): Promise<{ available: boolean; reason?: string }> {
+    if (this.checkCommandDeps.platform === 'win32') return { available: false, reason: t().contextWorkspace.windows };
+    const avail = await sandboxAvailable();
+    if (!avail.ok) return { available: false, reason: t().contextWorkspace.noSandbox(avail.reason ?? '') };
+    return { available: true };
   }
 
   /** A conversation's job cards, the oldest first. */
@@ -10426,9 +10436,10 @@ export class Orchestrator {
             }
           : undefined;
       const turnSignal = AbortSignal.any([run.abort.signal, turnEnd.signal]);
-      const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
+      const teamHooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
       // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
       const jobsOn = this.jobsOn(conv);
+      const contextOn = this.settings.contextWorkspaceOn();
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
       const meetingDelta =
         hasMeeting && repair === undefined
@@ -10438,6 +10449,7 @@ export class Orchestrator {
         ...tools.relayGroups,
         ...(jobsOn ? (['jobs'] as const) : []),
         ...(hasMeeting ? (['meeting'] as const) : []),
+        ...(contextOn ? (['context'] as const) : []),
       ];
       const relay =
         this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
@@ -10448,6 +10460,7 @@ export class Orchestrator {
                 agentName: agent.name,
                 messageId: msg.id,
                 cwd,
+                ...(addDirs.length ? { cwds: [cwd, ...addDirs] } : {}),
                 permission: conv.settings.permission,
                 lang: currentLang(),
                 unattended: Boolean(run.refuseApprovals),
@@ -10480,6 +10493,11 @@ export class Orchestrator {
               { http: GATEWAY_OVER_HTTP.includes(agent.provider), fallback: full || !GATEWAY_SANDBOXED_MCP.includes(agent.provider) },
             )
           : undefined;
+      const hooks = withContextNudgeHooks(teamHooks, {
+        enabled: contextOn,
+        provider: agent.provider,
+        gatewayGranted: Boolean(relay),
+      });
       let inputs: ReturnType<typeof projectInputs>;
       try {
         if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id));
@@ -10500,6 +10518,7 @@ export class Orchestrator {
               ...tools,
               grantedGroups: relay ? tools.relayGroups : undefined,
               ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
+              ...(relay && contextOn ? { contextWorkspace: { runAvailable: (await this.contextRunStatus()).available } } : {}),
               ...(hasMeeting ? { meeting: true } : {}),
               longTerm: this.memory.forBriefing(conv),
               generativeUi: this.settings.generativeUiOn(),

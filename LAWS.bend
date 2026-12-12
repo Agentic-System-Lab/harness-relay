@@ -8,6 +8,7 @@ import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
+import ./bend/context_workspace.bend as CtxWs
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -1894,3 +1895,132 @@ law focus_reading_end_only_for_the_latest_review:
 law focus_reading_end_only_where_the_digest_is:
   for l: Bool
   {Focus.at_reading_end(False{}, l, False{}) == False{} : Bool}
+
+# --- Context Workspace (`bend/context_workspace.bend`) ----------------------
+
+law context_run_refused_on_native_windows:
+  for sandbox_ok: Bool
+  for perm: Perm.Permission
+  {CtxWs.context_run_outcome(True{}, sandbox_ok, perm) == CtxWs.CtxRunRefused{} : CtxWs.CtxRunOutcome}
+
+law context_run_refused_without_sandbox:
+  for win: Bool
+  for perm: Perm.Permission
+  {CtxWs.context_run_outcome(win, False{}, perm) == CtxWs.CtxRunRefused{} : CtxWs.CtxRunOutcome}
+
+law context_run_sandboxed_even_in_full_access:
+  {CtxWs.context_run_outcome(False{}, True{}, Perm.Full{}) == CtxWs.CtxRunSandboxed{} : CtxWs.CtxRunOutcome}
+
+law context_fetch_blocks_non_http:
+  for creds: Bool
+  for nearby: Bool
+  {CtxWs.context_fetch_allowed(False{}, creds, nearby) == False{} : Bool}
+
+law context_fetch_blocks_url_creds:
+  for http: Bool
+  for nearby: Bool
+  {CtxWs.context_fetch_allowed(http, True{}, nearby) == False{} : Bool}
+
+law context_fetch_blocks_nearby_addresses:
+  for http: Bool
+  for creds: Bool
+  {CtxWs.context_fetch_allowed(http, creds, True{}) == False{} : Bool}
+
+law context_index_blocks_outside_root:
+  for n: Bool
+  for g: Bool
+  for p: Bool
+  for w: Bool
+  for r: Bool
+  for b: Bool
+  for s: Bool
+  {CtxWs.context_index_file_allowed(n, False{}, g, p, w, r, b, s) == False{} : Bool}
+
+law context_index_blocks_dot_git:
+  for n: Bool
+  for i: Bool
+  for p: Bool
+  for w: Bool
+  for r: Bool
+  for b: Bool
+  for s: Bool
+  {CtxWs.context_index_file_allowed(n, i, True{}, p, w, r, b, s) == False{} : Bool}
+
+law context_index_blocks_protected_paths:
+  for n: Bool
+  for i: Bool
+  for g: Bool
+  for w: Bool
+  for r: Bool
+  for b: Bool
+  for s: Bool
+  {CtxWs.context_index_file_allowed(n, i, g, True{}, w, r, b, s) == False{} : Bool}
+
+law context_index_blocks_withheld_files:
+  for n: Bool
+  for i: Bool
+  for g: Bool
+  for p: Bool
+  for r: Bool
+  for b: Bool
+  for s: Bool
+  {CtxWs.context_index_file_allowed(n, i, g, p, True{}, r, b, s) == False{} : Bool}
+
+law context_index_blocks_binary_files:
+  for n: Bool
+  for i: Bool
+  for g: Bool
+  for p: Bool
+  for w: Bool
+  for r: Bool
+  for s: Bool
+  {CtxWs.context_index_file_allowed(n, i, g, p, w, r, True{}, s) == False{} : Bool}
+
+law context_search_isolates_conversations:
+  {CtxWs.context_search_visible(False{}) == False{} : Bool}
+
+law context_nudge_never_refuses_without_team_hook:
+  for enabled: Bool
+  for team_refused: Bool
+  {CtxWs.context_nudge_refuses_before(enabled, False{}, team_refused) == False{} : Bool}
+
+law context_nudge_never_refuses_when_team_allows:
+  for enabled: Bool
+  for has_team: Bool
+  {CtxWs.context_nudge_refuses_before(enabled, has_team, False{}) == False{} : Bool}
+
+law context_nudge_silent_when_disabled:
+  for g: Bool
+  for c: Bool
+  for f: Bool
+  for t: Bool
+  for o: Bool
+  for n: Bool
+  {CtxWs.context_nudge_fires(False{}, g, c, f, t, o, n) == False{} : Bool}
+
+law context_nudge_silent_without_gateway:
+  for e: Bool
+  for c: Bool
+  for f: Bool
+  for t: Bool
+  for o: Bool
+  for n: Bool
+  {CtxWs.context_nudge_fires(e, False{}, c, f, t, o, n) == False{} : Bool}
+
+law context_nudge_silent_for_context_tools:
+  for e: Bool
+  for g: Bool
+  for c: Bool
+  for f: Bool
+  for o: Bool
+  for n: Bool
+  {CtxWs.context_nudge_fires(e, g, c, f, True{}, o, n) == False{} : Bool}
+
+law context_nudge_respects_turn_cap:
+  for e: Bool
+  for g: Bool
+  for f: Bool
+  for t: Bool
+  for o: Bool
+  for n: Bool
+  {CtxWs.context_nudge_fires(e, g, False{}, f, t, o, n) == False{} : Bool}

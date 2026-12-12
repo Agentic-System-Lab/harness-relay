@@ -58,6 +58,16 @@ import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import { adjustmentTarget } from '../src/server/projectAdjustments';
 import { MeetingService } from '../src/server/meetings';
 import { resolveCloudApi, VoiceService } from '../src/server/voice';
+import {
+  CONTEXT_LIMITS,
+  ContextWorkspaceStore,
+  contextNudgeAfter,
+  fetchSafeUrl,
+  readIndexableFile,
+  runSandboxedContextCommand,
+  withContextNudgeHooks,
+  type ContextRunDeps,
+} from '../src/server/contextWorkspace';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
 import {
@@ -2227,6 +2237,162 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const hasGpu of [true, false]) {
       const bendTag = (featMod.recommended_decision_preset!(hasGpu) as { $: string }).$;
       expect(recommendedDecisionPreset(hasGpu)).toBe(bendTag === 'PresetWinnowE4b' ? 'winnow-e4b' : 'laya-auto');
+    }
+  });
+
+  it('matches Context Workspace security and soft-nudge invariants in Bend', async () => {
+    const ctxMod = await load('context_workspace');
+
+    // 1. context_run_outcome: always refused on win32 or unavailable sandbox, sandboxed otherwise
+    const perms = [{ $: 'ReadOnly' }, { $: 'Edit' }, { $: 'Full' }];
+    for (const isWin of [false, true]) {
+      for (const sandboxOk of [false, true]) {
+        const deps: ContextRunDeps = {
+          platform: isWin ? 'win32' : 'darwin',
+          env: {},
+          protectedPaths: () => [],
+          privateRoots: () => [],
+          available: () => (sandboxOk ? { ok: true } : { ok: false, reason: 'missing' }),
+          makeRunDirs: () => ({ root: '/tmp/r', tmp: '/tmp/r/t', hostTmp: '/tmp/r/h' }),
+          removeRunDirs: () => undefined,
+          sandboxCommand: (async (bin: string, args: string[], env: NodeJS.ProcessEnv) => ({
+            bin,
+            args,
+            env,
+            dispose: async () => undefined,
+          })) as unknown as ContextRunDeps['sandboxCommand'],
+          runProcess: async () => ({
+            code: 0,
+            signal: null,
+            stdout: 'ok',
+            stderr: '',
+            stdoutBytes: Buffer.from('ok'),
+            stdoutTruncated: false,
+            stdoutSize: 2,
+            timedOut: false,
+            aborted: false,
+          }),
+        };
+        let allowed = false;
+        try {
+          await runSandboxedContextCommand('echo hi', { cwd: '/tmp', timeoutSec: 5, signal: new AbortController().signal }, deps);
+          allowed = true;
+        } catch {
+          allowed = false;
+        }
+        for (const p of perms) {
+          const bendOutcome = (ctxMod.context_run_outcome!(isWin, sandboxOk, p) as { $: string }).$;
+          expect(allowed).toBe(bendOutcome === 'CtxRunSandboxed');
+        }
+      }
+    }
+
+    // 2. context_fetch_allowed: blocks non-http, url credentials, and nearby addresses
+    for (const isHttp of [false, true]) {
+      for (const hasCreds of [false, true]) {
+        for (const nearby of [false, true]) {
+          const url = `${isHttp ? 'https' : 'file'}://${hasCreds ? 'user:pass@' : ''}example.com/doc`;
+          let ok = false;
+          try {
+            await fetchSafeUrl(url, {
+              net: {
+                lookup: async () => [nearby ? '127.0.0.1' : '93.184.216.34'],
+                send: async () => new Response('hello', { status: 200, headers: { 'content-type': 'text/plain' } }),
+              },
+              own: [],
+            });
+            ok = true;
+          } catch {
+            ok = false;
+          }
+          expect(ok).toBe(ctxMod.context_fetch_allowed!(isHttp, hasCreds, nearby));
+        }
+      }
+    }
+
+    // 3. context_index_file_allowed: blocks outside root, .git, protected paths, binary
+    const root = mkdtempSync(join(tmpdir(), 'relay-bend-ctx-'));
+    const outside = mkdtempSync(join(tmpdir(), 'relay-bend-out-'));
+    try {
+      mkdirSync(join(root, '.git'));
+      mkdirSync(join(root, 'secret'));
+      writeFileSync(join(root, 'ok.txt'), 'hello');
+      writeFileSync(join(root, '.git', 'config'), 'x');
+      writeFileSync(join(root, 'secret', 'a.txt'), 'x');
+      writeFileSync(join(root, 'bin.dat'), Buffer.from([0, 1, 2, 3]));
+      writeFileSync(join(outside, 'escape.txt'), 'x');
+      const cases: [
+        string,
+        Parameters<typeof readIndexableFile>[2],
+        [boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean],
+      ][] = [
+        ['ok.txt', { protectedPaths: [join(root, 'secret')], withheld: new Set() }, [false, true, false, false, false, true, false, true]],
+        [join(outside, 'escape.txt'), { protectedPaths: [], withheld: new Set() }, [false, false, false, false, false, true, false, true]],
+        ['.git/config', { protectedPaths: [], withheld: new Set() }, [false, true, true, false, false, true, false, true]],
+        [
+          'secret/a.txt',
+          { protectedPaths: [join(root, 'secret')], withheld: new Set() },
+          [false, true, false, true, false, true, false, true],
+        ],
+        ['bin.dat', { protectedPaths: [], withheld: new Set() }, [false, true, false, false, false, true, true, true]],
+      ];
+      for (const [p, opts, flags] of cases) {
+        let allowed = false;
+        try {
+          readIndexableFile(p, [root], opts);
+          allowed = true;
+        } catch {
+          allowed = false;
+        }
+        expect(allowed).toBe(ctxMod.context_index_file_allowed!(...flags));
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+
+    // 4. context_search_visible: strict per-conversation isolation
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const mkConv = (id: string): Conversation => ({
+        id,
+        title: id,
+        createdAt: 1,
+        updatedAt: 1,
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 2, permission: 'read-only', cwd: '/tmp' },
+        agents: [],
+        agentState: {},
+        worktrees: {},
+        messages: [],
+      });
+      const c1 = mkConv('ctx_bend_c1');
+      const c2 = mkConv('ctx_bend_c2');
+      store.create(c1);
+      store.create(c2);
+      const cw = new ContextWorkspaceStore(db);
+      cw.index({ conversationId: c1.id, kind: 'text', title: 'secret', content: 'unique_isolation_token_xyz' });
+      expect(cw.search(c1.id, 'unique_isolation_token_xyz').length > 0).toBe(ctxMod.context_search_visible!(true));
+      expect(cw.search(c2.id, 'unique_isolation_token_xyz').length > 0).toBe(ctxMod.context_search_visible!(false));
+    } finally {
+      db.close();
+    }
+
+    // 5. context_nudge_refuses_before & context_nudge_fires
+    for (const enabled of [false, true]) {
+      const hooks = withContextNudgeHooks(undefined, { enabled, provider: 'claude', gatewayGranted: true });
+      const refused = Boolean(await hooks?.before({ kind: 'command', tool: 'Bash', command: 'ls' }));
+      expect(refused).toBe(ctxMod.context_nudge_refuses_before!(enabled, false, false));
+    }
+    const big = 'x'.repeat(CONTEXT_LIMITS.nudgeOutputChars + 10);
+    for (const failed of [false, true]) {
+      for (const isCtx of [false, true]) {
+        const res = contextNudgeAfter(
+          { kind: 'command', tool: isCtx ? 'mcp__relay__context_run' : 'Bash', output: big, failed },
+          { count: 0 },
+        );
+        expect(Boolean(res)).toBe(ctxMod.context_nudge_fires!(true, true, true, failed, isCtx, true, true));
+      }
     }
   });
 });
