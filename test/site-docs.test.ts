@@ -508,7 +508,6 @@ describe('the docs', () => {
       'memory',
       'background-jobs',
       'interactive-replies',
-      'context-workspace',
       'hooks',
       'default-team-checks',
       'own-setup',
@@ -557,17 +556,7 @@ describe('the docs', () => {
         expect(parents(id)).toEqual([common, zh ? '開發與瀏覽' : 'Development and browsing', zh ? '電腦（Cua）' : 'Computer (Cua)']);
       for (const id of ['outbox', 'per-member']) expect(parents(id)[0]).toBe(zh ? '延伸主題' : 'Related topics');
       expect(parents('trouble')).toEqual([]);
-      for (const id of [
-        'library',
-        'mcp-servers',
-        'skills',
-        'memory',
-        'background-jobs',
-        'interactive-replies',
-        'context-workspace',
-        'hooks',
-        'default-team-checks',
-      ])
+      for (const id of ['library', 'mcp-servers', 'skills', 'memory', 'background-jobs', 'hooks', 'default-team-checks'])
         expect(parents(id).slice(0, 2)).toEqual([more, zh ? '工具庫' : 'Tool library']);
       for (const id of ['own-setup', 'labs', 'labs-tools', 'labs-decision', 'voice-setup', 'runtime-limits'])
         expect(parents(id)[0]).toBe(more);

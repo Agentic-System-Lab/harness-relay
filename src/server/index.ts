@@ -30,7 +30,6 @@ import { checkTrigger } from './watch';
 import { IdleWatcher } from './idle';
 import { GatewaySocketPathError, ToolGateway, outboxTool } from './gateway';
 import { jobTools } from './jobs';
-import { ContextWorkspaceStore, contextTools, defaultContextRunDeps } from './contextWorkspace';
 import { findBrowser } from './browser/find';
 import { BrowserService } from './browser/session';
 import { browserTools } from './browser/tools';
@@ -196,7 +195,6 @@ const orchestrator = new Orchestrator(
 // Harness Relay's (the gateway), and the outbox of what they asked to send.
 const teams = new TeamsGraph();
 const outbox = new Outbox(db);
-const contextWorkspace = new ContextWorkspaceStore(db);
 const gateway = new ToolGateway(DATA_DIR, relayTmpDir(), () => gatewayNode());
 const browser = new BrowserService({
   dataDir: DATA_DIR,
@@ -236,25 +234,11 @@ const computer = new ComputerService({
   protectedPaths: () => [...agentProtectedReads(), cuaHomeDir()],
 });
 orchestrator.useMeetings(meetings);
-orchestrator.useContextWorkspace(contextWorkspace);
-// What a stopped server left half indexed goes; whether `context_run` can run is asked now, so that no turn waits for it.
-void contextWorkspace.purgeIncomplete(Date.now()).catch((err) => console.warn('[context] could not remove half-indexed sources:', err));
-if (settings.contextWorkspaceOn()) void orchestrator.contextRunStatus().catch(() => undefined);
 gateway.register([
   outboxTool((id) => outbox.list(id)),
   meetingTranscriptTool(meetings),
   // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
-  // Context workspace (Settings → Advanced → Tool library): what a chat set aside, searched; commands run in Harness Relay's
-  // own sandbox; web pages read only from public addresses, each new site asked about first.
-  ...contextTools({
-    store: contextWorkspace,
-    enabled: () => settings.contextWorkspaceOn(),
-    runDeps: defaultContextRunDeps({
-      protectedPaths: () => protectedReads(),
-      privateRoots: () => privateRoots(settings.openAgentHome('opencode'), undefined, settings.openAgentRoots()),
-    }),
-  }),
   ...browserTools(browser),
   ...computerTools(computer, () => relayTmpDir()),
   ...messagingTools(settings.slackPosting, teams),

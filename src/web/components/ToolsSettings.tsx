@@ -28,7 +28,6 @@ import { AppDependencyInstall } from './AppDependencyInstall';
 import { CommonApps } from './CommonApps';
 import { JobsSection } from './JobsSettings';
 import { GenerativeUiSection } from './GenerativeUiSettings';
-import { ContextWorkspaceSection } from './ContextWorkspaceSettings';
 import { AccountSignInProvider } from './OAuthAccounts';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
@@ -204,7 +203,6 @@ export function ToolsCard({
             <MemorySection lib={lib} change={change} />
             <JobsSection />
             <GenerativeUiSection />
-            <ContextWorkspaceSection />
             {settings && (
               <>
                 <ChecksDefaultSection part="hooks" defaults={settings.checksDefault} env={env} />
