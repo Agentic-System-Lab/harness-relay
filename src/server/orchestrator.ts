@@ -140,7 +140,7 @@ import { approvalKeys, exactLineRule, isAllowed } from './approvals';
 import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
-import { forgetMemberReaders, memberReader, turnInputs } from './projectInputs';
+import { memberReader, readsOwnInputs, turnInputs } from './projectInputs';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { editPlannedThread, needsPlanOpening, planEditable, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
@@ -259,7 +259,7 @@ import {
 } from '../shared/durable';
 import { compactFreshHistory, earlierKey, earlierMessages, earlierMessagesNote, isEarlierKey } from './continueAsNew';
 import { withOutputActivity } from './process';
-import { limitRetryTime, type TimerOptions } from './durableRuns';
+import { limitRetryTime, StartClaims, type TimerOptions } from './durableRuns';
 import { TurnHeartbeat } from './heartbeat';
 import { endpointModel } from './backends';
 import { checkModel } from './modelCheck';
@@ -647,11 +647,6 @@ interface TurnSteer {
   steer: SteerTurn;
   /** The turn took this message: it counts as seen by the member once the turn ends well. */
   took: (messageId: string) => void;
-}
-
-/** What holds a conversation while a run is set up there (`Orchestrator.claims`), with the user's Stop meanwhile. */
-interface StartClaim {
-  stopped: boolean;
 }
 
 interface StartOptions {
@@ -1516,7 +1511,7 @@ export class Orchestrator {
    * hold starts nothing as it lets go (`holdReleaseStarts()`). A claim goes with its owner, and its Stop with it: a
    * Stop never reaches a later run.
    */
-  private claims = new Map<string, Set<StartClaim>>();
+  private claims = new StartClaims();
   /** Conversations whose run (running or being set up) only designs the team: nobody is replying yet. */
   private designing = new Set<string>();
   /** Conversations whose run has the lead agent review the team's replies: the team has answered. */
@@ -6431,9 +6426,8 @@ export class Orchestrator {
     // workspace (or the optional keep-team gate) is prepared, and a delete waits for it; a message sent
     // meanwhile waits in the queue.
     const release = this.reserve(convId);
-    const claim = this.claim(convId);
+    const claim = this.claims.claim(convId, opts.restart?.runId);
     if (opts.reviewOnly) this.reviewOnly.add(convId);
-    if (sole) this.setSoleMember(conv, sole);
     // Messages queued from now on were sent after this one: they wait for the first turn. When the
     // user answers an agent's question, scheduled messages stay queued too: the run picks up where
     // the team stopped, so they wait for a turn of an agent they are for, or for a run of their own.
@@ -6446,7 +6440,9 @@ export class Orchestrator {
     let resume: Schedule | undefined;
     let tracking: TrackedRun | undefined;
     let runId: string | undefined;
+    // From here on, whatever throws lets go of the claim and the reservation (`finally`), a database write included.
     try {
+      if (sole) this.setSoleMember(conv, sole);
       const decCfg = this.settings.decisionModel();
       let preDecision: DecisionUsage | undefined;
       if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !opts.skillsDesign && conv.agents.length > 0 && text.trim()) {
@@ -6665,7 +6661,7 @@ export class Orchestrator {
       throw err;
     } finally {
       // Its claim goes, a Stop that found no run with it.
-      this.unclaim(convId, claim);
+      this.claims.unclaim(convId, claim);
       release();
       // No run after all: a hand-back that came meanwhile is written now (the run's end would have).
       if (!this.runs.has(convId)) this.takeHandBack(conv, false);
@@ -6905,7 +6901,7 @@ export class Orchestrator {
       this.runs.get(convId)?.abort.abort();
       this.checking.get(convId)?.abort();
       // A run being set up (one a restart carries on, held, too): stopped as soon as it is one.
-      for (const c of this.claims.get(convId) ?? []) c.stopped = true;
+      this.claims.stop(convId);
       return;
     }
     // Else a fixed command's run its cards follow (`commandRunning()`): the chat's Stop is there even where
@@ -6933,6 +6929,8 @@ export class Orchestrator {
   stopAll(): void {
     this.closing = true;
     for (const r of this.runs.values()) this.stoppedRuns.add(r.durableRunId);
+    // A run being set up (one a restart carries on, held) stops before any CLI of its ran: cleanly too.
+    for (const id of this.claims.runIds()) this.stoppedRuns.add(id);
     for (const r of this.runs.values()) r.abort.abort();
     for (const c of this.checking.values()) c.abort();
     for (const set of this.revisions.values()) for (const r of set) r.abort.abort();
@@ -9583,7 +9581,6 @@ export class Orchestrator {
     }
     rmSync(join(DATA_DIR, 'worktrees', conv.id), { recursive: true, force: true });
     removeAttachments(conv.id);
-    forgetMemberReaders(this.store, conv.id);
     const cwdRoots = await Promise.all(cwdsOf(conv.settings).map((cwd) => repoRoot(cwd).catch(() => null)));
     const roots = new Set([
       ...worktrees.map((w) => w.root),
@@ -10179,7 +10176,7 @@ export class Orchestrator {
     }
     if (!durable.carryOn(runId, { restart: true, detail: { step } })) return undefined;
     this.systemNote(conv, t().resumedAfterRestart(schedule.first.map((f) => `@${f.agent.name}`)));
-    const release = this.holdForCarryOn(conv.id);
+    const release = this.holdForCarryOn(conv.id, runId);
     return () => (this.closing ? Promise.resolve() : this.carryOnRun(conv, runId, cp, { schedule, cutOff })).finally(release);
   }
 
@@ -10191,12 +10188,12 @@ export class Orchestrator {
    * or it had nothing to carry on), the messages sent meanwhile are answered then, as at a run's end (a project's chat
    * woken as at a run's end too), unless the user stopped it (`holdReleaseStarts()`).
    */
-  private holdForCarryOn(convId: string): () => void {
+  private holdForCarryOn(convId: string, runId: string): () => void {
     const release = this.reserve(convId);
-    const claim = this.claim(convId);
+    const claim = this.claims.claim(convId, runId);
     return () => {
       release();
-      this.unclaim(convId, claim);
+      this.claims.unclaim(convId, claim);
       const conv = this.store.get(convId);
       const starts = holdReleaseStarts({
         stopped: claim.stopped,
@@ -10207,22 +10204,6 @@ export class Orchestrator {
       const next = conv && starts && (this.startQueued(conv) || this.wakeThread(convId));
       if (!next) this.emitStatus(convId);
     };
-  }
-
-  /** Claims a conversation while a run is set up there (`claims`): unstopped, whatever Stop came before. */
-  private claim(convId: string): StartClaim {
-    const claim: StartClaim = { stopped: false };
-    let held = this.claims.get(convId);
-    if (!held) this.claims.set(convId, (held = new Set()));
-    held.add(claim);
-    return claim;
-  }
-
-  /** Lets go of a claim, its Stop with it. */
-  private unclaim(convId: string, claim: StartClaim): void {
-    const held = this.claims.get(convId);
-    if (!held?.delete(claim) || held.size) return;
-    this.claims.delete(convId);
   }
 
   /** Starts the run a restart carries on, in its own record; a failure to start says why. */
@@ -10463,11 +10444,10 @@ export class Orchestrator {
   }
 
   /**
-   * The members who left the team: their turns put off until a usage limit resets are moot (`dropLimitRetry()`), and
-   * their readers are forgotten (`forgetMemberReaders()`).
+   * The members who left the team: their turns put off until a usage limit resets are moot (`dropLimitRetry()`). Their
+   * readers stay with the chat (`memberReader()`), as their sessions do: one that comes back resumes as it left.
    */
   private dropLeftMembers(conv: Conversation): void {
-    forgetMemberReaders(this.store, conv.id, new Set(conv.agents.map((a) => a.id)));
     for (const timer of this.store.durable.pendingTimers(conv.id)) {
       const agentId = timer.payload.agentId;
       if (timer.kind === 'usage_reset' && typeof agentId === 'string' && !this.agentById(conv, agentId)) this.dropLimitRetry(conv, agentId);
@@ -11522,10 +11502,12 @@ export class Orchestrator {
       try {
         // The project's files, and the messages its session's summary stands for: in a folder of the turn's own, made in
         // this member's reader in the conversation, whose denials are the same at each attempt of its session (a repair's
-        // too, which gets no folder): what its sandbox is told of the other readers stays the same, and its session resumes.
-        reader = memberReader(this.store, conv.id, agent.id);
+        // too, which gets no folder) and after a restart: what its sandbox is told of the other readers stays the same,
+        // and its session resumes. A member whose session reads nothing of its own is told of no reader.
+        const group = this.store.groupOf(conv.id);
+        reader = readsOwnInputs(this.store, group, state.seen) ? memberReader(this.store, conv.id, agent.id) : undefined;
         if (repair === undefined)
-          inputs = turnInputs(this.store, this.store.groupOf(conv.id), {
+          inputs = turnInputs(this.store, group, {
             ...(reader ? { reader } : {}),
             ...(earlierText === undefined ? {} : { earlier: earlierText }),
           });

@@ -865,3 +865,59 @@ export class DurableRunStore {
     });
   }
 }
+
+/** What holds a conversation while a run is set up there (`StartClaims`), with the user's Stop meanwhile. */
+export interface StartClaim {
+  /** The user stopped the chat while it was held. */
+  stopped: boolean;
+  /** The record of the run it holds the chat for, when there is one already (a run a restart carries on). */
+  readonly runId?: string;
+}
+
+/**
+ * The claims on each conversation while a run is set up there (`bend/durable.bend`'s `claim_stopped_by`): one for each
+ * start and each carry-on's hold, from the moment it is decided until its owner lets go. A Stop marks the claims held
+ * then, and only those (one made later starts unstopped); each owner reads its own, and its Stop goes with it, so a Stop
+ * never reaches a later run. The chat counts as busy while any claim holds it.
+ */
+export class StartClaims {
+  private readonly held = new Map<string, Set<StartClaim>>();
+
+  /** A new claim on `convId`, unstopped whatever Stop came before. */
+  claim(convId: string, runId?: string): StartClaim {
+    const claim: StartClaim = { stopped: false, ...(runId ? { runId } : {}) };
+    let set = this.held.get(convId);
+    if (!set) this.held.set(convId, (set = new Set()));
+    set.add(claim);
+    return claim;
+  }
+
+  /** Lets go of a claim, its Stop with it. */
+  unclaim(convId: string, claim: StartClaim): void {
+    const set = this.held.get(convId);
+    if (!set?.delete(claim) || set.size) return;
+    this.held.delete(convId);
+  }
+
+  /** The user's Stop: marks every claim on `convId` held now. */
+  stop(convId: string): void {
+    for (const c of this.held.get(convId) ?? []) c.stopped = true;
+  }
+
+  has(convId: string): boolean {
+    return this.held.has(convId);
+  }
+
+  keys(): IterableIterator<string> {
+    return this.held.keys();
+  }
+
+  get size(): number {
+    return this.held.size;
+  }
+
+  /** The run records the claims hold chats for: Harness Relay stopping meanwhile stops them cleanly. */
+  runIds(): string[] {
+    return [...this.held.values()].flatMap((set) => [...set].flatMap((c) => (c.runId ? [c.runId] : [])));
+  }
+}

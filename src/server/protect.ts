@@ -307,6 +307,26 @@ function real(path: string): string {
 }
 
 /**
+ * What a member's turn is kept from beyond its CLI's own defaults (`RunOptions.protectedPaths`): what every run is kept
+ * from (`protectedReads()` for an open agent, `agentProtectedReads()` for the others), with its reader's denials
+ * (`memberReader()`) in place of the folder of every reader's, and `denied` (the other chats' worktrees, the project's
+ * secret files). Whenever it has a reader (`readsOwnInputs()`), so that each attempt of its session is told the same,
+ * however little it had to read; none (the CLI's defaults, every reader's folder denied) with no reader and nothing more
+ * to deny, or nothing to tell at all (Windows).
+ */
+export function turnProtectedPaths(
+  open: boolean,
+  readerDenied: readonly string[] | undefined,
+  denied: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): string[] | undefined {
+  if (!readerDenied && !denied.length) return undefined;
+  const paths = [...(open ? protectedReads : agentProtectedReads)({ projectInputDenials: readerDenied, platform }), ...denied];
+  // None to tell (Windows, where no sandbox reads them): as with no reader.
+  return paths.length ? paths : undefined;
+}
+
+/**
  * The paths agents below full access may not read, as their sandboxes take them: the browsers'
  * folders (the desktop app's window's too), Harness Relay's database files and its own temporary
  * folder, Cua's home and the token of the computer beside Harness Relay, in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), and in WSL2 the
@@ -315,22 +335,6 @@ function real(path: string): string {
  * differs. None on Windows, where Claude Code and Grok have no sandbox to enforce
  * them.
  */
-/**
- * What a member's turn is kept from beyond its CLI's own defaults (`RunOptions.protectedPaths`): what every run is kept
- * from (`protectedReads()` for an open agent, `agentProtectedReads()` for the others), with its reader's denials
- * (`memberReader()`) in place of the folder of every reader's, and `denied` (the other chats' worktrees, the project's
- * secret files). Whenever it has a reader, so that each attempt of its session is told the same, however little it had
- * to read; none (the CLI's defaults, every reader's folder denied) only with no reader and nothing more to deny.
- */
-export function turnProtectedPaths(
-  open: boolean,
-  readerDenied: readonly string[] | undefined,
-  denied: readonly string[],
-): string[] | undefined {
-  if (!readerDenied && !denied.length) return undefined;
-  return [...(open ? protectedReads : agentProtectedReads)({ projectInputDenials: readerDenied }), ...denied];
-}
-
 export function protectedReads(
   o: {
     platform?: NodeJS.Platform;

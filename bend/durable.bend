@@ -342,6 +342,40 @@ def hold_release_starts(stopped: Bool, running: Bool, closing: Bool, deleting: B
             case False{}:
               Bool.not(deleting)
 
+# --- The claims on a chat while a run is set up there ----------------------------
+
+# Whether step `at`, counted from the claim's, is within its `live` steps more.
+def held_within(at: Nat, live: Nat) -> Bool:
+  match at:
+    case 0n:
+      True{}
+    case 1n+a:
+      match live:
+        case 0n:
+          False{}
+        case 1n+l:
+          held_within(a, l)
+
+# Whether a claim made at step `made`, held `live` steps more, is held at step `at`.
+def claim_held_at(made: Nat, at: Nat, live: Nat) -> Bool:
+  match made:
+    case 0n:
+      held_within(at, live)
+    case 1n+m:
+      match at:
+        case 0n:
+          False{}
+        case 1n+a:
+          claim_held_at(m, a, live)
+
+# A claim (`StartClaims`, one for each start and each carry-on's hold) is made at step `made` and held `live` steps
+# more: it is let go after step `made + live`. The user's Stop at step `stop` marks the claims held then
+# (`StartClaims.stop()`), and each owner reads its own: a start stops the run it registers, a hold starts nothing as it
+# lets go. Whether a Stop marks the claim (`claim_stopped_by`): never one made after it, never one let go before it,
+# always one held then, so a Stop reaches the run it was meant for and never a later one.
+def claim_stopped_by(made: Nat, live: Nat, stop: Nat) -> Bool:
+  claim_held_at(made, stop, live)
+
 # --- A fresh session's history cut down ---------------------------------------
 
 def should_continue_as_new(fresh: Bool, budget_enabled: Bool, exceeds_budget: Bool) -> Bool:

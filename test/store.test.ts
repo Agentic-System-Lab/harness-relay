@@ -991,6 +991,27 @@ describe('Store (SQLite)', () => {
     expect(new Store(reopen()).get(conv.id)!.messages[0]!.status).toBe('aborted');
   });
 
+  it("keeps each member's reader number in a chat (schema 71): the same after a restart, never another's, gone with the chat and never given again", () => {
+    const store = new Store(db);
+    const conv = sampleConversation();
+    store.create(conv);
+    const other = { ...sampleConversation(), id: 'conv-2' };
+    store.create(other);
+    const alice = store.memberReaderSlot(conv.id, 'a1');
+    expect(store.memberReaderSlot(conv.id, 'a1')).toBe(alice);
+    const restarted = new Store(reopen());
+    expect(restarted.memberReaderSlot(conv.id, 'a1')).toBe(alice);
+    const given = [alice, restarted.memberReaderSlot(conv.id, 'a2'), restarted.memberReaderSlot(other.id, 'a1')];
+    expect(new Set(given).size).toBe(3);
+    // Not a row of the member's session: its CLI session is as it was.
+    expect(new Store(db).get(conv.id)!.agentState.a1).toBeUndefined();
+    const fresh = new Store(db);
+    fresh.delete(conv.id);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM member_readers WHERE conversation_id = ?').get(conv.id)).toEqual({ n: 0 });
+    expect(() => fresh.memberReaderSlot(conv.id, 'a1')).toThrow();
+    expect(given).not.toContain(fresh.memberReaderSlot(other.id, 'a2'));
+  });
+
   it('marks the replies a stop of the server cut off (schema 67), and moves where turns stood and a run in flight into run records (schema 71)', () => {
     const store = new Store(db);
     const conv = sampleConversation();

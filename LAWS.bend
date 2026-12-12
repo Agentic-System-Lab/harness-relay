@@ -462,6 +462,17 @@ law other_slot_never_reads_goal_copy:
   for reader: Bool
   {Proj.may_read_goal_copy(reader, False{}) == False{} : Bool}
 
+law member_reader_keeps_its_slot:
+  for slot: Nat
+  for counter: Nat
+  {Proj.member_reader_slot(True{}, slot, counter) == slot : Nat}
+
+law member_reader_never_takes_a_slot_given_before:
+  for given: Nat
+  for since: Nat
+  for slot: Nat
+  {Nat.is_eq(given, Proj.member_reader_slot(False{}, slot, Nat.add(given, since))) == False{} : Bool}
+
 law scan_never_leaves_a_match_out:
   for within: Bool
   for ok: Bool
@@ -2347,6 +2358,37 @@ law durable_hold_starts_nothing_in_a_chat_that_goes:
 
 law durable_hold_takes_up_what_waits:
   {Dur.hold_release_starts(False{}, False{}, False{}, False{}) == True{} : Bool}
+
+# The claims on a chat while a run is set up there (`StartClaims`): the user's Stop marks the claims held when it is
+# pressed, and only those. A claim made after the Stop starts unstopped (so a Stop never reaches a later run); one let go
+# before it keeps no Stop; one held then is marked (so the run it was meant for stops as it starts).
+law durable_claim_held_within_its_life:
+  for k: Nat
+  for d: Nat
+  {Dur.held_within(k, Nat.add(k, d)) == True{} : Bool}
+
+law durable_claim_not_held_past_its_life:
+  for live: Nat
+  for d: Nat
+  {Dur.held_within(Nat.add(live, 1n+d), live) == False{} : Bool}
+
+law durable_stop_never_reaches_a_later_claim:
+  for stop: Nat
+  for d: Nat
+  for live: Nat
+  {Dur.claim_stopped_by(Nat.add(stop, 1n+d), live, stop) == False{} : Bool}
+
+law durable_stop_never_reaches_a_claim_let_go:
+  for made: Nat
+  for live: Nat
+  for d: Nat
+  {Dur.claim_stopped_by(made, live, Nat.add(made, Nat.add(live, 1n+d))) == False{} : Bool}
+
+law durable_stop_marks_a_claim_it_finds:
+  for made: Nat
+  for k: Nat
+  for d: Nat
+  {Dur.claim_stopped_by(made, Nat.add(k, d), Nat.add(made, k)) == True{} : Bool}
 
 law durable_continue_as_new_never_for_a_resumed_session:
   for en: Bool

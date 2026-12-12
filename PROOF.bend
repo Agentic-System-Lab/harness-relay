@@ -611,6 +611,16 @@ def Laws.ordinary_run_never_reads_goal_copy(same):
 def Laws.other_slot_never_reads_goal_copy(reader):
   and_false_r(reader)
 
+def Laws.member_reader_keeps_its_slot(slot, counter):
+  {==}
+
+def Laws.member_reader_never_takes_a_slot_given_before(given, since, slot):
+  match given:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.member_reader_never_takes_a_slot_given_before(p, since, slot)
+
 def Laws.scan_never_leaves_a_match_out(within, ok, covered):
   match within ok:
     case False{} _:
@@ -2814,6 +2824,41 @@ def Laws.durable_hold_starts_nothing_in_a_chat_that_goes(s, r, c):
 
 def Laws.durable_hold_takes_up_what_waits():
   {==}
+
+def Laws.durable_claim_held_within_its_life(k, d):
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_claim_held_within_its_life(p, d)
+
+def Laws.durable_claim_not_held_past_its_life(live, d):
+  match live:
+    case 0n:
+      {==}
+    case 1n+l:
+      Laws.durable_claim_not_held_past_its_life(l, d)
+
+def Laws.durable_stop_never_reaches_a_later_claim(stop, d, live):
+  match stop:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_stop_never_reaches_a_later_claim(p, d, live)
+
+def Laws.durable_stop_never_reaches_a_claim_let_go(made, live, d):
+  match made:
+    case 0n:
+      Laws.durable_claim_not_held_past_its_life(live, d)
+    case 1n+m:
+      Laws.durable_stop_never_reaches_a_claim_let_go(m, live, d)
+
+def Laws.durable_stop_marks_a_claim_it_finds(made, k, d):
+  match made:
+    case 0n:
+      Laws.durable_claim_held_within_its_life(k, d)
+    case 1n+m:
+      Laws.durable_stop_marks_a_claim_it_finds(m, k, d)
 
 def Laws.durable_continue_as_new_never_for_a_resumed_session(en, ex):
   {==}

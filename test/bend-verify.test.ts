@@ -2,7 +2,8 @@ import { existsSync, readFileSync, readdirSync, chmodSync, mkdirSync, mkdtempSyn
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { memberReader, prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
@@ -614,13 +615,43 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const profiles = (siblings?: string[]) =>
         [protectedReads, agentProtectedReads].map((paths) => paths({ platform: 'linux', dataDir, projectInputDenials: siblings }));
       const ordinary = profiles();
-      const readers = Array.from({ length: 4 }, (_, generation) => {
+      const turns = Array.from({ length: 4 }, (_, generation) => {
         const tree = new ProjectInputReaders(root, generation + 1);
         return Array.from({ length: 8 }, () => {
           const slot = tree.next();
           return { path: join(slot.files, 'brief'), profiles: profiles(slot.denied) };
         });
       }).flat();
+      // Members' readers (`memberReader()`), each chat's and each member's, through a real store: one asked for again
+      // after a restart (another store on the same database) is the same reader.
+      const db = openDatabase(':memory:');
+      const store = new Store(db);
+      for (const id of ['c1', 'c2', 'c3'])
+        store.create({
+          id,
+          title: id,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: dataDir },
+        });
+      const members = [
+        ['c1', 'a'],
+        ['c1', 'b'],
+        ['c2', 'a'],
+        ['c3', 'a'],
+        ['c3', 'b'],
+      ].map(([chat, member]) => {
+        const reader = memberReader(store, chat!, member!, root)!;
+        return { path: join(reader.files, 'brief'), profiles: profiles(reader.denied) };
+      });
+      const restarted = memberReader(new Store(db), 'c1', 'a', root)!;
+      expect(join(restarted.files, 'brief')).toBe(members[0]!.path);
+      expect(profiles(restarted.denied)).toEqual(members[0]!.profiles);
+      const readers = [...turns, ...members];
       for (const target of readers) {
         for (const [owner, rules] of [[undefined, ordinary], ...readers.map((r) => [r, r.profiles] as const)] as const) {
           for (const denied of rules) {
@@ -629,6 +660,43 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
+      // A member reader's number (`Store.memberReaderSlot()`) as the model gives it: kept, or the counter's next, a
+      // deleted chat's never given again.
+      const given = new Map<string, number>();
+      let counter = Math.max(...[...['c1', 'c2', 'c3']].flatMap((c) => ['a', 'b'].map((m) => store.memberReaderSlot(c, m))));
+      for (const c of ['c1', 'c2', 'c3']) for (const m of ['a', 'b']) given.set(`${c}/${m}`, store.memberReaderSlot(c, m));
+      const deleted = [given.get('c2/a')!, given.get('c2/b')!];
+      store.delete('c2');
+      for (const id of ['c4', 'c5'])
+        store.create({
+          id,
+          title: id,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: dataDir },
+        });
+      for (const [c, m] of [
+        ['c1', 'a'],
+        ['c4', 'a'],
+        ['c3', 'b'],
+        ['c5', 'c'],
+        ['c4', 'a'],
+        ['c1', 'c'],
+      ] as const) {
+        const kept = given.get(`${c}/${m}`);
+        const slot = new Store(db).memberReaderSlot(c, m);
+        expect(slot).toBe(Number(model.member_reader_slot!(kept !== undefined, kept ?? 0, counter)));
+        if (kept === undefined) {
+          counter = slot;
+          given.set(`${c}/${m}`, slot);
+          expect(deleted).not.toContain(slot);
+        }
+      }
+      db.close();
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -2511,6 +2579,39 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(signalFailsWithRun({ failed, stopped, waitingUser, turnPutOff })).toBe(
               dur.signal_fails_with_run!(failed, stopped, waitingUser, turnPutOff),
             );
+
+    // The claims on a chat while a run is set up there (`StartClaims`), on every timeline of two claims (made at a step,
+    // held some steps more) and a Stop at any step: each claim is marked exactly when the model says the Stop marks it,
+    // and the chat is held exactly while one of them is.
+    for (const [made1, live1, made2, live2] of [0, 1, 2, 3].flatMap((m1) =>
+      [0, 1, 2].flatMap((l1) => [0, 1, 2, 3].flatMap((m2) => [0, 1, 2].map((l2) => [m1, l1, m2, l2] as const))),
+    ))
+      for (const stop of [0, 1, 2, 3, 4, 5, 6]) {
+        const claims = new StartClaims();
+        const life = [
+          { made: made1, live: live1, claim: undefined as ReturnType<StartClaims['claim']> | undefined, stopped: false },
+          { made: made2, live: live2, claim: undefined as ReturnType<StartClaims['claim']> | undefined, stopped: false },
+        ];
+        for (let step = 0; step <= 8; step++) {
+          for (const c of life) if (c.made === step) c.claim = claims.claim('chat');
+          if (stop === step) claims.stop('chat');
+          expect(claims.has('chat')).toBe(life.some((c) => dur.claim_held_at!(c.made, step, c.live) as boolean));
+          for (const c of life)
+            if (c.made + c.live === step) {
+              c.stopped = c.claim!.stopped;
+              claims.unclaim('chat', c.claim!);
+            }
+        }
+        for (const c of life) expect(c.stopped).toBe(dur.claim_stopped_by!(c.made, c.live, stop));
+        expect(claims.has('chat')).toBe(false);
+      }
+    // A claim knows the run record it holds the chat for, so that Harness Relay stopping meanwhile stops it cleanly.
+    const held = new StartClaims();
+    const restart = held.claim('chat', 'run-1');
+    held.claim('other');
+    expect(held.runIds()).toEqual(['run-1']);
+    held.unclaim('chat', restart);
+    expect(held.runIds()).toEqual([]);
 
     // A carry-on's hold letting go of its chat: every input.
     for (const stopped of [false, true])

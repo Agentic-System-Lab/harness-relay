@@ -454,9 +454,22 @@ def wake_cap_hands_back(
           Bool.and(Bool.not(handed_back), Bool.and(Bool.not(Nat.is_lt(wakes, 3n)), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))))
 
 # The protected parent hides every goal copy from ordinary sandbox profiles. A reader's
-# sibling boundaries instead grant the uniquely numbered node that holds that run's files.
+# sibling boundaries instead grant the uniquely numbered node that holds its own files: a turn's
+# own reader (one per turn), or a member's in a conversation (`memberReader()`), each tree kept
+# from the other.
 def may_read_goal_copy(has_reader_slot: Bool, same_slot: Bool) -> Bool:
   Bool.and(has_reader_slot, same_slot)
+
+# A member's reader in a conversation (`Store.memberReaderSlot()`): the number it was given, kept
+# with the chat (the same after a restart, so what its runs are kept from is too), or, at its first
+# need, the next of a counter that only grows: never a number given before, a deleted chat's
+# included, so `same_slot` above holds for that member alone.
+def member_reader_slot(kept: Bool, slot: Nat, counter: Nat) -> Nat:
+  match kept:
+    case True{}:
+      slot
+    case False{}:
+      1n+counter
 
 # What a project's tasks depend on (`task_dependencies`, `TaskThread.dependsOn`, src/shared/taskDepends.ts).
 type DependsWriter is Data:

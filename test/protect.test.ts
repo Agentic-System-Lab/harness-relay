@@ -589,15 +589,21 @@ describe("a member's turn's protected paths", () => {
     try {
       const reader = [join(base, 'files'), join(base, '0')];
       for (const dir of reader) mkdirSync(dir);
-      const withReader = turnProtectedPaths(false, reader, [])!;
-      expect(withReader).toBeDefined();
-      if (process.platform !== 'win32') expect(withReader).toEqual(expect.arrayContaining(reader));
-      expect(withReader).toEqual(agentProtectedReads({ projectInputDenials: reader }));
-      expect(turnProtectedPaths(true, reader, [])).toEqual(protectedReads({ projectInputDenials: reader }));
+      for (const platform of ['darwin', 'linux'] as const) {
+        const withReader = turnProtectedPaths(false, reader, [], platform)!;
+        expect(withReader).toEqual(expect.arrayContaining(reader));
+        expect(withReader).toEqual(agentProtectedReads({ projectInputDenials: reader, platform }));
+        expect(turnProtectedPaths(true, reader, [], platform)).toEqual(protectedReads({ projectInputDenials: reader, platform }));
+      }
       expect(turnProtectedPaths(false, undefined, [])).toBeUndefined();
+      // On Windows nothing is told (no sandbox reads them): none, with a reader too, as before there were readers.
+      expect(turnProtectedPaths(false, reader, [], 'win32')).toBeUndefined();
+      expect(turnProtectedPaths(true, reader, [], 'win32')).toBeUndefined();
+      if (process.platform === 'win32') expect(turnProtectedPaths(false, reader, [])).toBeUndefined();
       const other = join(DATA_DIR, 'worktrees', 'other-chat');
       expect(turnProtectedPaths(false, undefined, [other])).toEqual([...agentProtectedReads(), other]);
       expect(turnProtectedPaths(false, reader, [other])!.at(-1)).toBe(other);
+      expect(turnProtectedPaths(false, reader, [other], 'win32')).toEqual([other]);
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
