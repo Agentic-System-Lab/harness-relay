@@ -1750,37 +1750,11 @@ export function claudeHookOutput(input: Record<string, any>): string {
  * which would skip the approval the permission asks for); after it, what the hooks said, which Claude
  * Code gives the model (`decision: block`, its `reason`), or nothing.
  */
-export function claudeHookAnswer(when: 'before' | 'after', said: string | undefined, replaced?: unknown): Record<string, unknown> {
-  if (when === 'before')
-    return said ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: said } } : {};
-  return {
-    ...(said ? { decision: 'block', reason: said } : {}),
-    ...(replaced !== undefined ? { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: replaced } } : {}),
-  };
-}
-
-/**
- * A call's result with its output replaced by `text` (`TurnHooks.replaceOutput`), in the shape the tool
- * gave it (`updatedToolOutput`): a shell's `stdout` (its `stderr` emptied, as it was in the output read),
- * or the text itself.
- */
-export function claudeReplacedOutput(input: Record<string, any>, text: string): unknown {
-  const r = input.tool_response;
-  if (r && typeof r === 'object' && !Array.isArray(r) && ('stdout' in r || 'stderr' in r)) return { ...r, stdout: text, stderr: '' };
-  return text;
-}
-
-/**
- * Whether Claude Code keeps a call's result as it is, never replaced (`updatedToolOutput`), as claude
- * 2.1.332 and 2.1.346 give it: one shown to the model as an image (Bash's `isImage`, for an output that is
- * a `data:image/…` URL), which text in its place would not be read as; and one it set aside itself
- * (`persistedOutputPath`, an output past its 30,000 characters, of which the hook gets only the start),
- * whose preview and file it gives the model already, while a capture would index its start alone.
- */
-export function claudeKeepsResult(input: Record<string, any>): boolean {
-  const r = input.tool_response;
-  if (!r || typeof r !== 'object' || Array.isArray(r)) return false;
-  return r.isImage === true || (typeof r.persistedOutputPath === 'string' && r.persistedOutputPath !== '');
+export function claudeHookAnswer(when: 'before' | 'after', said: string | undefined): Record<string, unknown> {
+  if (!said) return {};
+  return when === 'before'
+    ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: said } }
+    : { decision: 'block', reason: said };
 }
 
 /** The tools that start a subagent: `Agent`, and `Task`, the name it had before (Claude Code 2.1.330 keeps it as an alias). */
@@ -2326,19 +2300,10 @@ async function runClaudeTurn(
       }
       const input = (req.request.input ?? {}) as Record<string, any>;
       const call = claudeHookCall(input);
-      const result = { ...call, output: claudeHookOutput(input) };
-      // After it, the team's hooks and what replaces a long output (`replaceOutput`) both read it as it came;
-      // an image, or an output Claude Code set aside itself, is never replaced (`claudeKeepsResult()`).
-      const replaceable = !claudeKeepsResult(input);
-      const asked =
-        when === 'before'
-          ? hooks.before(call).then((said) => claudeHookAnswer('before', said))
-          : Promise.all([hooks.after(result), replaceable ? hooks.replaceOutput?.(result).catch(() => undefined) : undefined]).then(
-              ([said, text]) => claudeHookAnswer('after', said, text === undefined ? undefined : claudeReplacedOutput(input, text)),
-            );
+      const asked = when === 'before' ? hooks.before(call) : hooks.after({ ...call, output: claudeHookOutput(input) });
       // A hook that cannot be asked refuses the call before it (it fails closed), and says nothing after it.
       void asked.then(
-        (answer) => respond(req.requestId, answer),
+        (said) => respond(req.requestId, claudeHookAnswer(when, said)),
         (err) =>
           respond(
             req.requestId,

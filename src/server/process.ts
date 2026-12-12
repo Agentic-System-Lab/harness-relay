@@ -754,9 +754,7 @@ export async function killAll(graceMs = KILL_GRACE_MS): Promise<void> {
   stopping.clear();
 }
 
-// An OSC sequence's text stops at the next ESC (none holds one but its ST end): `[^\u0007]*` alone would scan to
-// the end of the output from each `ESC ]` with no end, which a page made to be slow repeats.
-const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(\u0007|\u001b\\)/g;
+const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(\u0007|\u001b\\)/g;
 /**
  * A short program the server waits for, such as a probe (`lsof`, `ps`, `chflags`, `node --version`):
  * started directly, never through a shell, and killed (SIGKILL, so one that ignores SIGTERM cannot hold

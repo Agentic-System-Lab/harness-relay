@@ -98,12 +98,11 @@ describe('client routes', () => {
       'browser',
       'computer',
     ]);
-    expect(LIBRARY_ITEMS).toEqual(['mcp', 'skills', 'memory', 'jobs', 'ui', 'context', 'hooks', 'checks']);
+    expect(LIBRARY_ITEMS).toEqual(['mcp', 'skills', 'memory', 'jobs', 'ui', 'hooks', 'checks']);
     expect(itemHref('computer')).toBe('#/settings/apps/computer');
     expect(itemHref('mcp')).toBe('#/settings/tools/mcp');
     expect(itemHref('jobs')).toBe('#/settings/tools/jobs');
     expect(itemHref('ui')).toBe('#/settings/tools/ui');
-    expect(itemHref('context')).toBe('#/settings/tools/context');
     expect(routeFromHash('#/settings/apps/computer')).toEqual({ page: 'settings', section: 'apps', item: 'computer' });
     expect(routeFromHash('#/settings/tools/hooks')).toEqual({ page: 'settings', section: 'tools', item: 'hooks' });
     const ids = new Set<string>();

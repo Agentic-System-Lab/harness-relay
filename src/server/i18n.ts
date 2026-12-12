@@ -973,11 +973,6 @@ const zhTW = {
     widgetNotFound: '找不到這個互動畫面檔案，或檔案不在對話資料夾內',
     widgetTooLarge: '這個互動畫面檔案太大，無法內嵌顯示',
   },
-  contextWorkspace: {
-    windows:
-      '原生 Windows 上沒有 Harness Relay 自己的沙箱。網頁與文字仍然可以存起來搜尋，檔案則只有在完全存取時；要執行指令並在其他權限讀取檔案，請在 WSL2 裡執行 Harness Relay（桌面 App 預設就把伺服器放在 WSL2 裡）。',
-    noSandbox: (why: string) => `Harness Relay 自己的沙箱無法啟動（${why}）。網頁與文字仍然可以存起來搜尋，檔案則只有在完全存取時。`,
-  },
   branchTitle: (title: string) => `分支 · ${title}`,
   badBranchKind: '請選擇子分支或新議題',
   branchOnlyReply: '只能從成員的回覆分支',
@@ -1575,7 +1570,6 @@ const zhTW = {
   gw: {
     open: (url: string) => `開啟 ${url}`,
     openReason: '在它自己的瀏覽器中開啟這個網頁',
-    fetchReason: '讀取這個網頁的文字，存在對話裡再搜尋',
     openNearbyReason: '在它自己的瀏覽器中開啟這個網頁。它在這台電腦或區域網路上：允許之後，它的網頁也能連到這個主機的這個 port。',
     mailSent: (id: string, host: string, answer: string) => `${host} 已收下 ${id}${answer ? `（${answer}）` : ''}`,
     inviteSent: (calendar: string) => `已加到「${calendar}」，邀請由行事曆寄出`,
@@ -2793,12 +2787,6 @@ const en: ServerMessages = {
     widgetNotFound: 'Interactive file not found or outside the conversation folder',
     widgetTooLarge: 'This interactive file is too large to embed',
   },
-  contextWorkspace: {
-    windows:
-      "Harness Relay's own sandbox does not run on native Windows. Web pages and text can still be set aside and searched, and files with full access; to run commands, and read files at other permissions, run Harness Relay in WSL2 (the desktop app runs its server there by default).",
-    noSandbox: (why: string) =>
-      `Harness Relay's own sandbox does not start (${why}). Web pages and text can still be set aside and searched, and files with full access.`,
-  },
   branchTitle: (title) => `Branch · ${title}`,
   badBranchKind: 'Choose a child branch or a new topic',
   branchOnlyReply: "Only a member's reply can be branched from",
@@ -3422,7 +3410,6 @@ const en: ServerMessages = {
   gw: {
     open: (url) => `Open ${url}`,
     openReason: 'Open this page in its own browser',
-    fetchReason: 'Read this page as text, set aside in the chat to search',
     openNearbyReason:
       'Open this page in its own browser. It is on this computer or the local network: once allowed, its pages can reach this host and port too.',
     mailSent: (id, host, answer) => `${id} accepted by ${host}${answer ? ` (${answer})` : ''}`,

@@ -191,7 +191,6 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
     memory: t.tools.memory,
     jobs: t.tools.jobs.title,
     ui: t.tools.generativeUi.title,
-    context: t.tools.contextWorkspace.title,
     hooks: t.checks.hooks,
     checks: t.tools.checksDefault,
   };
