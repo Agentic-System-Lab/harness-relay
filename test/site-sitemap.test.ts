@@ -3,7 +3,7 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 import { PAGE_FILES, SITE as ROOT, SITE_PAGES } from './site-pages';
 import { pagesStep, pagesWorkflow } from './workflow-steps';
 
@@ -176,7 +176,7 @@ const dated = (dates: Record<string, string>) =>
   );
 
 // The step's script runs in bash, which the Windows runners do not have as Linux's.
-describe.skipIf(process.platform === 'win32')('dating the pages in the sitemap', { timeout: slow(20_000) }, () => {
+describe.skipIf(process.platform === 'win32')('dating the pages in the sitemap', { timeout: stuck(20_000) }, () => {
   it('dates each page by the last commit that changed its HTML, in UTC, right after its address', () => {
     const r = date(checkout());
     expect(r.status, r.out).toBe(0);

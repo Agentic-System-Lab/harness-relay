@@ -96,6 +96,7 @@ import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import type { RelaySandboxCommand, RelaySandboxSpec } from '../src/server/relaySandbox';
 import { OPEN_AGENT_HOME_ENV } from '../src/server/settings';
+import { stuck } from './timeouts';
 
 /*
  * The OpenHands adapter (src/server/agents/openhands.ts), offline. Its turns are played by a stand-in
@@ -2261,13 +2262,17 @@ describe('turns replayed from the real CLI', () => {
       const at = Date.now();
       t.abort.abort();
       await expect(p).rejects.toMatchObject({ aborted: true });
-      expect(Date.now() - at).toBeLessThan(8000);
+      // Stopped by Harness Relay's own timers (the stand-in never ends by itself): SIGTERM 2 s after the
+      // cancel, SIGKILL 3 s later at most. Beyond those 5 s, room for a busy machine, longer on a CI
+      // runner (whose slow bursts took this to 9 s): a wait of some ten seconds added before the stop
+      // still goes past it (six here).
+      expect(Date.now() - at).toBeLessThan(5000 + stuck(3000));
       expect(sent(t, 'session/cancel')).toHaveLength(1);
       expect(t.events.filter((e) => e.type === 'tool_end')).toEqual([
         { type: 'tool_end', id: 'toolu_01GPZPF3HfUPbUF9zxPHDdeF', ok: false, error: 'Did not finish' },
       ]);
     },
-    20000,
+    stuck(20000),
   );
 
   it.skipIf(process.platform === 'win32')(
@@ -2282,7 +2287,7 @@ describe('turns replayed from the real CLI', () => {
       // Its "Conversation Paused" note is not shown.
       expect(t.events.some((e) => e.type === 'thinking' && /Paused/.test((e as { text: string }).text))).toBe(false);
     },
-    20000,
+    stuck(20000),
   );
 });
 

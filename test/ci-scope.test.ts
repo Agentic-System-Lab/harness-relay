@@ -21,7 +21,7 @@ import {
   type Git,
   type Scope,
 } from '../scripts/ci-scope';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 const ROOT = resolve(__dirname, '..');
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
@@ -272,7 +272,7 @@ describe('the script in GitHub Actions', () => {
       // A run by hand, and the Release workflow's call (its event), whoever started it.
       expect(outputsFor('workflow_dispatch', 'cyyeh')).toBe('windows=true\ndesktop=true\ne2e=true\n');
     },
-    slow(20_000),
+    stuck(20_000),
   );
 });
 

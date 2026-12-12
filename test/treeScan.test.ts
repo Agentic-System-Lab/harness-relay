@@ -27,6 +27,7 @@ import {
   type ScanJudge,
 } from '../src/server/treeScan';
 import { checkRandomScans, randomFrom } from './scanTrees';
+import { stuck } from './timeouts';
 
 let dir: string;
 beforeEach(() => {
@@ -241,53 +242,57 @@ describe('a walk of a folder', () => {
     },
   );
 
-  it('lets the event loop run while it reads, and while it covers what it found', async () => {
-    for (let i = 0; i < 40; i++) mkdirSync(join(dir, `f${i}`, 'a', 'b'), { recursive: true });
-    expect((await longestHold(() => scanTree(dir, judge))).ticks).toBeGreaterThan(10);
-    // One great folder (a dataset of 400,000 files) is judged a few thousand entries at a time, never at once.
-    const great = Array.from({ length: 400_000 }, (_, i) => fakeEntry(`f${i}.png`));
-    const judgeAll = () => {
-      for (const e of great) judge(e, join(dir, e.name));
-    };
-    judgeAll();
-    const judging = performance.now();
-    judgeAll();
-    const judgedAtOnce = performance.now() - judging;
-    const flat = await longestHold(() => scanTree(dir, judge, async (d) => (d === dir ? great : [])));
-    expect(flat.hold, `held ${flat.hold.toFixed(1)} ms of ${judgedAtOnce.toFixed(1)} ms at once`).toBeLessThan(
-      Math.max(judgedAtOnce / 4, 15),
-    );
-    // Covering a great many paths (a broad protected path in a large project) gives the event loop a turn too: it
-    // never holds it for long, where covering them at once would hold it for all of it.
-    const root = join(dir, 'proj');
-    const many = Array.from({ length: 150_000 }, (_, i) => join(root, `p${i % 300}`, `s${i % 7}`, `f${i}.env`));
-    // Measured warm, as a server covers turn after turn (a first, cold run is several times slower).
-    coverPaths(root, many, 400);
-    const started = performance.now();
-    coverPaths(root, many, 400);
-    const atOnce = performance.now() - started;
-    const { hold } = await longestHold(() => coverAll([{ root, paths: many }], 400));
-    expect(hold, `held ${hold.toFixed(1)} ms of ${atOnce.toFixed(1)} ms at once`).toBeLessThan(Math.max(atOnce / 4, 15));
-    // Shared between two folders, the covering never holds the loop for long either, nor does counting what each
-    // list costs a sandbox (each path with its folders), which gives the event loop turns as it goes.
-    const other = join(dir, 'old');
-    const two = [
-      { root, paths: many.slice(0, 75_000) },
-      { root: other, paths: many.slice(75_000).map((p) => join(other, p.slice(root.length + 1))) },
-    ];
-    coverAllSync(two, 400);
-    const twoStarted = performance.now();
-    coverAllSync(two, 400);
-    const twoAtOnce = performance.now() - twoStarted;
-    const shared = await longestHold(() => coverAll(two, 400));
-    expect(shared.hold, `held ${shared.hold.toFixed(1)} ms of ${twoAtOnce.toFixed(1)} ms at once`).toBeLessThan(
-      Math.max(twoAtOnce / 4, 15),
-    );
-    const counting = shareSteps(two, { paths: 400, nodes: Infinity, bytes: Infinity });
-    let turns = 0;
-    while (!counting.next().done) turns++;
-    expect(turns).toBeGreaterThanOrEqual(150_000 / 2_000);
-  }, 60_000);
+  it(
+    'lets the event loop run while it reads, and while it covers what it found',
+    async () => {
+      for (let i = 0; i < 40; i++) mkdirSync(join(dir, `f${i}`, 'a', 'b'), { recursive: true });
+      expect((await longestHold(() => scanTree(dir, judge))).ticks).toBeGreaterThan(10);
+      // One great folder (a dataset of 400,000 files) is judged a few thousand entries at a time, never at once.
+      const great = Array.from({ length: 400_000 }, (_, i) => fakeEntry(`f${i}.png`));
+      const judgeAll = () => {
+        for (const e of great) judge(e, join(dir, e.name));
+      };
+      judgeAll();
+      const judging = performance.now();
+      judgeAll();
+      const judgedAtOnce = performance.now() - judging;
+      const flat = await longestHold(() => scanTree(dir, judge, async (d) => (d === dir ? great : [])));
+      expect(flat.hold, `held ${flat.hold.toFixed(1)} ms of ${judgedAtOnce.toFixed(1)} ms at once`).toBeLessThan(
+        Math.max(judgedAtOnce / 4, 15),
+      );
+      // Covering a great many paths (a broad protected path in a large project) gives the event loop a turn too: it
+      // never holds it for long, where covering them at once would hold it for all of it.
+      const root = join(dir, 'proj');
+      const many = Array.from({ length: 150_000 }, (_, i) => join(root, `p${i % 300}`, `s${i % 7}`, `f${i}.env`));
+      // Measured warm, as a server covers turn after turn (a first, cold run is several times slower).
+      coverPaths(root, many, 400);
+      const started = performance.now();
+      coverPaths(root, many, 400);
+      const atOnce = performance.now() - started;
+      const { hold } = await longestHold(() => coverAll([{ root, paths: many }], 400));
+      expect(hold, `held ${hold.toFixed(1)} ms of ${atOnce.toFixed(1)} ms at once`).toBeLessThan(Math.max(atOnce / 4, 15));
+      // Shared between two folders, the covering never holds the loop for long either, nor does counting what each
+      // list costs a sandbox (each path with its folders), which gives the event loop turns as it goes.
+      const other = join(dir, 'old');
+      const two = [
+        { root, paths: many.slice(0, 75_000) },
+        { root: other, paths: many.slice(75_000).map((p) => join(other, p.slice(root.length + 1))) },
+      ];
+      coverAllSync(two, 400);
+      const twoStarted = performance.now();
+      coverAllSync(two, 400);
+      const twoAtOnce = performance.now() - twoStarted;
+      const shared = await longestHold(() => coverAll(two, 400));
+      expect(shared.hold, `held ${shared.hold.toFixed(1)} ms of ${twoAtOnce.toFixed(1)} ms at once`).toBeLessThan(
+        Math.max(twoAtOnce / 4, 15),
+      );
+      const counting = shareSteps(two, { paths: 400, nodes: Infinity, bytes: Infinity });
+      let turns = 0;
+      while (!counting.next().done) turns++;
+      expect(turns).toBeGreaterThanOrEqual(150_000 / 2_000);
+    },
+    stuck(60_000),
+  );
 });
 
 describe('the paths a walk is protected as', () => {
@@ -424,14 +429,18 @@ describe('the paths a walk is protected as', () => {
 });
 
 describe('the walks that protect something, on random trees', () => {
-  it('protect each match in a folder read, and every folder not read whole, and nothing else but the folders the user is told of', async () => {
-    const seen = await checkRandomScans((reach, matches, covered) => reach === 'UnreadFolder' || matches || covered, {
-      seed: 20261208,
-      trees: 24,
-    });
-    expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(5);
-    expect(Math.min(seen.readMatch, seen.unreadMatch, seen.readPlain, seen.deepMatch), JSON.stringify(seen)).toBeGreaterThan(20);
-  }, 120_000);
+  it(
+    'protect each match in a folder read, and every folder not read whole, and nothing else but the folders the user is told of',
+    async () => {
+      const seen = await checkRandomScans((reach, matches, covered) => reach === 'UnreadFolder' || matches || covered, {
+        seed: 20261208,
+        trees: 24,
+      });
+      expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(5);
+      expect(Math.min(seen.readMatch, seen.unreadMatch, seen.readPlain, seen.deepMatch), JSON.stringify(seen)).toBeGreaterThan(20);
+    },
+    stuck(120_000),
+  );
 });
 
 /** The longest the event loop was held while `work` ran (between two turns it was given), and how many turns it had. */

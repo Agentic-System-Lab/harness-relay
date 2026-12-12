@@ -86,7 +86,7 @@ import { MUSE_HOME_ENV, MUSE_KEY_ONLY_ENV } from '../src/server/settings';
 import { isEndpointCli, type ApprovalAnswer } from '../src/shared/types';
 import { endedAfterAsk } from './fake-acp';
 import { writeFakeMuse } from './fake-muse';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 /*
  * The Muse Code adapter (src/server/agents/muse.ts), against messages the real `muse acp` (1.4.18) sent
@@ -1522,7 +1522,7 @@ describe("Muse Code's models and what it loads by itself", () => {
 
 describe.skipIf(process.platform === 'win32')(
   'a Muse Code turn (with a stand-in muse replaying recorded messages)',
-  { timeout: slow(20_000) },
+  { timeout: stuck(20_000) },
   () => {
     let root: string;
     let bin: string;

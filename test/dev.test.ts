@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEV_COMMAND, DEV_SIGNALS, concurrentlyBin, passSignals } from '../scripts/dev/concurrently';
 import { DevPortError, LOCAL_BINDS, devEnv, devPorts, envPort, pickPort, portFree, tryListen, type PortDeps } from '../scripts/dev/ports';
 import { DEFAULT_PORT, DEV_API_PORT, DEV_PORT_TRIES, DEV_WEB_PORT } from '../src/server/ports';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 /** Ports that something listens on, and the addresses each check was asked about. */
 function fake(taken: number[], system: number[] = []): PortDeps & { asked: Array<[number, readonly string[]]> } {
@@ -186,7 +186,7 @@ describe('npm run dev: running the server and Vite', () => {
         vi.resetModules();
       }
     },
-    slow(20_000),
+    stuck(20_000),
   );
 });
 
@@ -296,7 +296,7 @@ describe('npm run dev: ports on this computer', () => {
       expect(run.stdout).not.toContain('[server]');
       expect(run.stdout).not.toContain('[web]');
     },
-    slow(40_000),
+    stuck(40_000),
   );
 
   it(
@@ -306,6 +306,6 @@ describe('npm run dev: ports on this computer', () => {
       expect(run.status).toBe(2);
       expect(run.stderr).toContain('npm run dev takes no arguments');
     },
-    slow(40_000),
+    stuck(40_000),
   );
 });

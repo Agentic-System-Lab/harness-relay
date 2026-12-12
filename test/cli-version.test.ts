@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { removeTree } from '../src/server/fsRemove';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 import { CHECKED_VERSIONS, MIN_VERSIONS, tooOldFor, versionBefore } from '../src/shared/cliVersions';
 import { PROVIDER_LABEL, PROVIDERS, isOpenProvider, type Provider } from '../src/shared/types';
 
@@ -241,7 +241,7 @@ posix("a CLI's version, read from its program", () => {
           }
         }
       },
-      slow(30_000),
+      stuck(30_000),
     );
 
     it("keeps every session a CLI reports for a run of Harness Relay's, as it reports it and as the run ends", async () => {

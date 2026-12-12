@@ -25,7 +25,7 @@ import {
 } from '../src/server/sandboxSetup';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-sandbox-setup-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -774,7 +774,7 @@ describe('the administrator’s script', () => {
         'apt-get -o DPkg::Lock::Timeout=120 update',
       ]);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 });
 
@@ -831,7 +831,7 @@ describe("the administrator's script and Ubuntu's own profile for bubblewrap", (
       expect(await run()).toEqual([`apparmor_parser -R ${ubuntu}`, `apparmor_parser -r ${claude}`]);
       expect(existsSync(file)).toBe(false);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 });
 

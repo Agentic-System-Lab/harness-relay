@@ -4,6 +4,7 @@ import { cleanupPreviewRuntimes, startPreviewRuntime } from '../src/server/previ
 import { runProcess } from '../src/server/process';
 import { isProgram } from '../src/server/executable';
 import { decodePreviewFiles, encodePreviewFiles } from '../src/server/previewDockerWire';
+import { stuck } from './timeouts';
 
 vi.mock('../src/server/process', async (load) => ({ ...(await load<typeof import('../src/server/process')>()), runProcess: vi.fn() }));
 vi.mock('../src/server/executable', async (load) => ({ ...(await load<typeof import('../src/server/executable')>()), isProgram: vi.fn() }));
@@ -165,21 +166,25 @@ it('round trips exact bytes with Unicode names and refuses unsafe or malformed b
   expect(() => decodePreviewFiles(encodePreviewFiles(new Map([['../outside.html', Buffer.alloc(0)]])))).toThrow();
   expect(() => decodePreviewFiles(encodePreviewFiles(files).subarray(0, -1))).toThrow();
 });
-it('cancels a stalled browser upload before running a forwarding process', async () => {
-  const { encodePreviewRequest } = await import('../src/server/previewDockerWire');
-  const ctrl = new AbortController();
-  let canceled = false;
-  const body = new ReadableStream<Uint8Array>({
-    cancel() {
-      canceled = true;
-    },
-  });
-  const req = new Request('http://preview/', { method: 'POST', body, duplex: 'half' } as RequestInit);
-  const pending = encodePreviewRequest(req, ctrl.signal);
-  ctrl.abort();
-  await expect(pending).rejects.toThrow();
-  expect(canceled).toBe(true);
-}, 1000);
+it(
+  'cancels a stalled browser upload before running a forwarding process',
+  async () => {
+    const { encodePreviewRequest } = await import('../src/server/previewDockerWire');
+    const ctrl = new AbortController();
+    let canceled = false;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        canceled = true;
+      },
+    });
+    const req = new Request('http://preview/', { method: 'POST', body, duplex: 'half' } as RequestInit);
+    const pending = encodePreviewRequest(req, ctrl.signal);
+    ctrl.abort();
+    await expect(pending).rejects.toThrow();
+    expect(canceled).toBe(true);
+  },
+  stuck(1000),
+);
 
 it('only transports the local path, application headers and binary body', async () => {
   const { encodePreviewRequest, decodePreviewResponse } = await import('../src/server/previewDockerWire');

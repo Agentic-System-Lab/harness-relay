@@ -36,7 +36,7 @@ import {
 import { GATEWAY_MAX_CALL } from '../src/server/gatewayShim';
 import type { LlmRequest } from '../src/server/llmQuery';
 import type { LabSettings, OutboxItem, TokenLimits } from '../src/shared/types';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-runcode-')));
 afterAll(() => removeTree(root));
@@ -200,7 +200,7 @@ return { hits, read, tools: relay.tools.map((t) => t.name), env: Object.keys(pro
       const forever = await runCode({ code: `await new Promise(() => {})`, timeout_sec: 1 }, ctx(), scope, deps());
       expect(forever.text).toMatch(/^<run_code_result status="timeout"/);
     },
-    slow(15_000),
+    stuck(15_000),
   );
 
   it('makes at most its calls, and at most its calls that ask the user or use the outbox, in one run', async () => {
@@ -316,7 +316,7 @@ return out;`,
       // What it printed is kept to its limit.
       expect(flood.text.length).toBeLessThan(RUN_CODE_LIMITS.output * 2);
     },
-    slow(15_000),
+    stuck(15_000),
   );
 
   it('passes on text only, saying how many images were left out', async () => {
@@ -739,7 +739,7 @@ posix('run_code in RLM mode (Settings → Advanced → Labs)', () => {
       expect(big.text).toContain(`state was not kept: it is larger than ${RLM_LIMITS.state / (1024 * 1024)} MB as JSON`);
       expect(valueOf(await t.run!({ code: `return 'big' in state` }, turn, scope))).toBe('false');
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   it('asks the sub-model with the prompt, system prompt and max_tokens the code gives, a few at once, and says what it cost', async () => {
@@ -993,7 +993,7 @@ await new Promise(() => {});`,
       // Still here to say so, and the next run works.
       expect(valueOf(await runCode({ code: 'return 2' }, ctx(), scope, deps()))).toBe('2');
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it("stops when its caller stops waiting for it, and caps the time it waits for the user's answers", async () => {

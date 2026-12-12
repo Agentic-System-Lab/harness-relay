@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PAGE_FILES, SITE as ROOT, SITE_PAGES } from './site-pages';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 import { jobsIn, pagesStep, pagesWorkflow, stepsOf } from './workflow-steps';
 
 // IndexNow (docs/developer-guide.md, "Website" → "Search engines"): after each deployment the Pages workflow tells
@@ -234,7 +234,7 @@ const edit = (dir: string, path: string, change: (text: string) => string) =>
   writeFileSync(join(dir, path), change(readFileSync(join(dir, path), 'utf8')));
 
 // The steps' scripts run in bash, which the Windows runners do not have as Linux's.
-describe.skipIf(process.platform === 'win32')('finding the pages the deployment changes', { timeout: slow(20_000) }, () => {
+describe.skipIf(process.platform === 'win32')('finding the pages the deployment changes', { timeout: stuck(20_000) }, () => {
   it('finds none when every page is the one live, reading each page and the live sitemap', () => {
     const r = step(FIND);
     expect(r.status, r.out).toBe(0);
@@ -302,7 +302,7 @@ describe.skipIf(process.platform === 'win32')('finding the pages the deployment 
   });
 });
 
-describe.skipIf(process.platform === 'win32')('telling IndexNow', { timeout: slow(20_000) }, () => {
+describe.skipIf(process.platform === 'win32')('telling IndexNow', { timeout: stuck(20_000) }, () => {
   const POST = `-sS --max-time 30 -o /dev/null -w %{http_code} -X POST -H Content-Type: application/json; charset=utf-8 --data-binary @`;
 
   it('tells it nothing when no page changed (the build job handed on none, or only empty lines)', () => {

@@ -2,7 +2,7 @@
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { vi } from 'vitest';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 // The developer's own Harness Relay variables, such as a team limit or a voice folder set in a shell
 // profile for the desktop app, must not change what the tests see (`src/server/config.ts` reads them
@@ -35,9 +35,10 @@ if (process.platform === 'win32') process.env.TEMP = process.env.TMP = realpathS
  */
 const WAIT_MS = 5_000;
 
-// On a slower system (Windows) every wait is as many times longer as a test (`slow`).
+// On a slower system (Windows) every wait is as many times longer as a test (`slow`), and on a CI runner
+// one given no time too (`stuck`): a time a test gives may be what it checks.
 const waitFor = vi.waitFor.bind(vi);
 vi.waitFor = ((callback, options) => {
   const o = typeof options === 'number' ? { timeout: options } : (options ?? {});
-  return waitFor(callback, { ...o, timeout: slow(o.timeout ?? WAIT_MS) });
+  return waitFor(callback, { ...o, timeout: o.timeout === undefined ? stuck(WAIT_MS) : slow(o.timeout) });
 }) as typeof vi.waitFor;

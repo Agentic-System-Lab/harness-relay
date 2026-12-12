@@ -10,7 +10,7 @@ import { findOnPath } from '../src/server/executable';
 import { portableInstallEnv } from '../src/server/portableInstall';
 import { t } from '../src/server/i18n';
 import { CommandNotFoundError, runProcess } from '../src/server/process';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 const pwsh = findOnPath('pwsh', process.env, process.platform);
 
@@ -127,7 +127,7 @@ describe('the Teams Graph PowerShell connection', () => {
   // A real pwsh: this ran in under a second on GitHub's Ubuntu runners, and takes 8 to over 15 s under
   // parallel test load on their ubuntu-26.04 images, past Vitest's own 5 s and the earlier 15 s process
   // limit. The test waits longer than the process may run.
-  it.skipIf(!pwsh)('rejects changed package bytes before extracting or importing them', { timeout: slow(60_000) }, async () => {
+  it.skipIf(!pwsh)('rejects changed package bytes before extracting or importing them', { timeout: stuck(60_000) }, async () => {
     const dir = await mkdtemp(join(tmpdir(), 'relay-graph-digest-'));
     try {
       const stage = join(dir, 'modules');

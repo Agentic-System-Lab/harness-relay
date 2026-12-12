@@ -15,7 +15,7 @@ import {
   pushSnapshot,
   repoRemote,
 } from '../src/server/publish/git';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 const work = realpathSync(mkdtempSync(join(tmpdir(), 'relay-publish-git-')));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -137,7 +137,7 @@ describe('the commit of the snapshot', () => {
       expect(git('ls-tree', '-r', '--name-only', 'main')).toBe('index.html');
       expect(readdirSync(tmp)).toEqual([]);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it('says when the push failed, with what git said', async () => {

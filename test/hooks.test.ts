@@ -24,7 +24,7 @@ import {
 import { currentLang, withLang } from '../src/server/i18n';
 import { runProcess, runShellScript, type SpawnResult } from '../src/server/process';
 import { removeTree } from '../src/server/fsRemove';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 let dir: string;
 beforeEach(() => {
@@ -265,7 +265,7 @@ describe.skipIf(process.platform === 'win32')('running the hooks of a turn', () 
       expect(Date.now() - t0).toBeLessThan(800);
       expect(Date.now() - started).toBeLessThan(10_000);
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   it('tells the agent what each after hook that failed said, and the user in a note', async () => {
@@ -436,7 +436,7 @@ describe.skipIf(process.platform === 'win32')('the hook program through the gate
       expect(existsSync(args[0]!)).toBe(false);
       expect(existsSync(args[2]!)).toBe(false);
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   it('runs the inline program with a hook-only token and revokes it with the turn', async () => {
@@ -478,7 +478,7 @@ describe.skipIf(process.platform === 'win32')('the hook program through the gate
       expect(over.stderr).toContain('This turn is over');
       expect(await runProgram([kept, args[1]!, token], 'after', '{}')).toEqual({ code: 0, stdout: '', stderr: '' });
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   it(
@@ -507,7 +507,7 @@ describe.skipIf(process.platform === 'win32')('the hook program through the gate
       expect((await runProgram(real.program.args, 'before', JSON.stringify({ tool_input: { command: long } }))).code).toBe(0);
       expect(seen).toEqual([{ tool_input: { command: long } }]);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it('gives no program while it is not listening, or without Node.js', async () => {

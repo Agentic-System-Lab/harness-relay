@@ -3,7 +3,7 @@ import { closeSync, ftruncateSync, mkdtempSync, openSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 import {
   exitAfterRunDatabaseReads,
   exitOnUncaughtException,
@@ -25,7 +25,7 @@ afterAll(async () => {
   // open file (EPERM), so the folder goes once every read has ended, and its removal is retried.
   await vi.waitFor(() => expect(runDatabaseReadsLeft()).toBe(0), { timeout: 60_000, interval: 100 });
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-}, slow(90_000));
+}, stuck(90_000));
 let n = 0;
 
 function database(sql: string): string {
@@ -90,24 +90,31 @@ describe("reading a run's database", () => {
     expect(Math.max(...gaps)).toBeLessThan(250);
   });
 
-  it('refuses a generated column in a table it reads, and starts no second read of a database while one has not answered', async () => {
-    const generated = database(
-      "CREATE TABLE a (id TEXT, v TEXT GENERATED ALWAYS AS (upper(id)) VIRTUAL); INSERT INTO a (id) VALUES ('x');",
-    );
-    expect(await readRunDatabase(generated, ['a'], [{ sql: 'SELECT id FROM a', needs: ['a'] }])).toBeUndefined();
-    const slow = database('CREATE TABLE a (id INTEGER);');
-    const long = 'WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < 10000000) SELECT count(*) AS c FROM r';
-    const first = readRunDatabase(slow, ['a'], [{ sql: long, needs: ['a'] }], 100);
-    expect(await readRunDatabase(slow, ['a'], [{ sql: 'SELECT 1 AS one' }])).toBeUndefined();
-    expect(await first).toBeUndefined();
-    // Given up on, it still holds the database's place until it ends.
-    expect(runDatabaseReadsLeft()).toBeGreaterThan(0);
-    expect(await readRunDatabase(slow, ['a'], [{ sql: 'SELECT 1 AS one' }])).toBeUndefined();
-    // Once it has ended, the database is read again.
-    await expect
-      .poll(async () => (await readRunDatabase(slow, ['a'], [{ sql: 'SELECT 1 AS one' }]))?.results[0], { timeout: 60_000, interval: 250 })
-      .toEqual([{ one: 1 }]);
-  }, 90_000);
+  it(
+    'refuses a generated column in a table it reads, and starts no second read of a database while one has not answered',
+    async () => {
+      const generated = database(
+        "CREATE TABLE a (id TEXT, v TEXT GENERATED ALWAYS AS (upper(id)) VIRTUAL); INSERT INTO a (id) VALUES ('x');",
+      );
+      expect(await readRunDatabase(generated, ['a'], [{ sql: 'SELECT id FROM a', needs: ['a'] }])).toBeUndefined();
+      const slow = database('CREATE TABLE a (id INTEGER);');
+      const long = 'WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < 10000000) SELECT count(*) AS c FROM r';
+      const first = readRunDatabase(slow, ['a'], [{ sql: long, needs: ['a'] }], 100);
+      expect(await readRunDatabase(slow, ['a'], [{ sql: 'SELECT 1 AS one' }])).toBeUndefined();
+      expect(await first).toBeUndefined();
+      // Given up on, it still holds the database's place until it ends.
+      expect(runDatabaseReadsLeft()).toBeGreaterThan(0);
+      expect(await readRunDatabase(slow, ['a'], [{ sql: 'SELECT 1 AS one' }])).toBeUndefined();
+      // Once it has ended, the database is read again.
+      await expect
+        .poll(async () => (await readRunDatabase(slow, ['a'], [{ sql: 'SELECT 1 AS one' }]))?.results[0], {
+          timeout: 60_000,
+          interval: 250,
+        })
+        .toEqual([{ one: 1 }]);
+    },
+    stuck(90_000),
+  );
 
   // Links need a privilege on Windows, and named pipes are made with mkfifo.
   it.skipIf(process.platform === 'win32')('never opens a link or a named pipe, as the database or a journal beside it', async () => {

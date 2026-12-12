@@ -116,6 +116,7 @@ import {
   type PendingStep,
 } from '../src/shared/durable';
 import type { DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus } from '../src/shared/types';
+import { stuck } from './timeouts';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -186,7 +187,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   beforeAll(() => {
     outDir = mkdtempSync(join(tmpdir(), 'relay-bend-test-'));
     compileBendModules(bendBin!, outDir);
-  }, 60_000);
+  }, stuck(60_000));
   afterAll(() => {
     if (outDir) rmSync(outDir, { recursive: true, force: true });
   });
@@ -735,25 +736,29 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('cross-checks every walk that protects something on random trees, limits and budgets: each match protected, or its folder whole, nothing else but what the user is told of', async () => {
-    const model = await load('projects');
-    // The same random trees `test/treeScan.test.ts` checks on every system, against the model's own rule here.
-    const seen = await checkRandomScans((reach, matches, covered) => model.scan_protects!({ $: reach }, matches, covered) as boolean, {
-      seed: 20261207,
-      trees: 24,
-    });
-    expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(5);
-    expect(Math.min(seen.readMatch, seen.unreadMatch, seen.readPlain, seen.deepMatch), JSON.stringify(seen)).toBeGreaterThan(20);
-    // The model's own reach of a folder, as the walk decides it.
-    expect((model.folder_reach!(true, true, false) as { $: string }).$).toBe('ReadFolder');
-    expect((model.folder_reach!(true, false, true) as { $: string }).$).toBe('GoneFolder');
-    for (const [within, ok] of [
-      [false, true],
-      [false, false],
-      [true, false],
-    ] as const)
-      expect((model.folder_reach!(within, ok, false) as { $: string }).$).toBe('UnreadFolder');
-  }, 120_000);
+  it(
+    'cross-checks every walk that protects something on random trees, limits and budgets: each match protected, or its folder whole, nothing else but what the user is told of',
+    async () => {
+      const model = await load('projects');
+      // The same random trees `test/treeScan.test.ts` checks on every system, against the model's own rule here.
+      const seen = await checkRandomScans((reach, matches, covered) => model.scan_protects!({ $: reach }, matches, covered) as boolean, {
+        seed: 20261207,
+        trees: 24,
+      });
+      expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(5);
+      expect(Math.min(seen.readMatch, seen.unreadMatch, seen.readPlain, seen.deepMatch), JSON.stringify(seen)).toBeGreaterThan(20);
+      // The model's own reach of a folder, as the walk decides it.
+      expect((model.folder_reach!(true, true, false) as { $: string }).$).toBe('ReadFolder');
+      expect((model.folder_reach!(true, false, true) as { $: string }).$).toBe('GoneFolder');
+      for (const [within, ok] of [
+        [false, true],
+        [false, false],
+        [true, false],
+      ] as const)
+        expect((model.folder_reach!(within, ok, false) as { $: string }).$).toBe('UnreadFolder');
+    },
+    stuck(120_000),
+  );
 
   it('cross-checks committing and rolling back imports into an existing worktree', async () => {
     const model = await load('projects');
