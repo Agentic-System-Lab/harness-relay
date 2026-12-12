@@ -47,11 +47,11 @@ export interface SettingsEntry {
 
 /** The lead member's folded rows, which have no link of their own: their element ids in its card. */
 export const LEAD_ROWS = {
+  config: 'settings-lead-config',
   chatTitles: 'settings-lead-titles',
   longTerm: 'settings-lead-memory',
   suggestions: 'settings-lead-suggestions',
   focus: 'settings-lead-focus',
-  config: 'settings-lead-config',
 } as const;
 
 /** Names a member's CLI also goes by (its program, its maker), the same in every language. */
@@ -102,11 +102,11 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       keywords: words(row),
       shared: [],
     });
+  leadRow('config', s.leadConfig.title, s.leadConfig.summary);
   leadRow('chatTitles', s.chatTitles, s.chatTitlesSummary);
   leadRow('longTerm', t.longTerm.title, t.longTerm.summary);
   leadRow('suggestions', t.suggestions.title, t.suggestions.summary);
   leadRow('focus', t.focus.title, t.focus.summary);
-  leadRow('config', s.leadConfig.title, s.leadConfig.summary);
   for (const p of [...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS]) {
     const open = isOpenProvider(p);
     entries.push({

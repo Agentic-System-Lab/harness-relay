@@ -980,6 +980,15 @@ function LeadCard({
       {/* What the lead member does by itself besides designing teams, each on unless turned off here: a folded row
           each, as the tool library's, opened on a click. */}
       <div className="library-categories lead-rows">
+        <LibraryCategory id={LEAD_ROWS.config} title={t.settings.leadConfig.title} hint={t.settings.leadConfig.summary}>
+          <LeadAgentConfigSection
+            provider={lead.provider}
+            account={accountSettings}
+            value={lead.native}
+            saved={saved.provider === lead.provider ? saved.native : undefined}
+            onChange={(native) => setLead({ ...lead, native })}
+          />
+        </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.chatTitles} title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
           <ChatTitlesSection on={titles} onChange={setTitles} />
         </LibraryCategory>
@@ -991,15 +1000,6 @@ function LeadCard({
         </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.focus} title={t.focus.title} hint={t.focus.summary}>
           <FocusReadingSection on={focus} onChange={setFocus} />
-        </LibraryCategory>
-        <LibraryCategory id={LEAD_ROWS.config} title={t.settings.leadConfig.title} hint={t.settings.leadConfig.summary}>
-          <LeadAgentConfigSection
-            provider={lead.provider}
-            account={accountSettings}
-            value={lead.native}
-            saved={saved.provider === lead.provider ? saved.native : undefined}
-            onChange={(native) => setLead({ ...lead, native })}
-          />
         </LibraryCategory>
       </div>
       {/* One Save for the whole card, at its bottom right, its "Saved" beside it. */}
