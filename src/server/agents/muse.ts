@@ -1034,6 +1034,10 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
       case 'tool_call_update': {
         const id = String(u.toolCallId ?? '');
         if (!id || ended.has(id)) break;
+        // A hook of the run's own (1.4.18: `postToolUse`, its `_meta` naming a `hookRun`): no call of the member's. One
+        // that answered `decision: block` (Harness Relay's, setting a long output aside or adding the hooks' words) says
+        // it failed, though the call went as it should.
+        if (u._meta?.['dev.muse']?.unknownItemKind === 'hookRun') break;
         closeText();
         const c = remember(id, u);
         if (!open.has(id)) start(id, c);

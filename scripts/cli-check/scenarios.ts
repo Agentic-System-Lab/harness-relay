@@ -322,9 +322,11 @@ const LARGE_OUTPUT = (c: Ctx) => `seq 1 4000 | sed 's/^/cli-check-line-/'; echo 
 /**
  * With the team's after hook on commands too: its words must reach the model beside the replacement.
  * Past what the CLIs keep of a long output themselves (`large`): Claude Code past 30,000 characters
- * sets the output aside itself and Harness Relay leaves it so (`claudeKeepsResult()`), so it is enough
+ * sets the output aside itself and Harness Relay leaves it so (`claudeKeepsResult()`), as it leaves Copilot's past
+ * about 20 KiB (`HookResult.keepsResult`), so it is enough
  * that the whole never reached the model; Pi 1.5.1 keeps its last 2,000 lines (50 KB), saving the whole
- * in a file it names, so what is captured is that end.
+ * in a file it names, so what is captured is that end; Muse Code 1.4.18 keeps its first 40,000 bytes, so
+ * what is captured is that start.
  */
 const hookContextCapture = (
   name: string,
@@ -346,11 +348,12 @@ const hookContextCapture = (
     const whole = reached(r, `CONTEXT-CAPTURED-${c.nonce} whole`);
     const middle = reached(r, `cli-check-line-${middleLine}\\n`) || reached(r, `cli-check-line-${middleLine}\n`);
     const team = reached(r, hookMark(c, 'after'));
-    const keptByCli = large && c.provider === 'claude' && !captured && !middle;
+    // Claude Code past 30,000 characters, Copilot past about 20 KiB: set aside by the CLI itself, and left so.
+    const keptByCli = large && (c.provider === 'claude' || c.provider === 'copilot') && !captured && !middle;
     return [
       calledShell(r),
       keptByCli
-        ? { ok: true, what: 'Claude Code set the output aside itself, and it was left so' }
+        ? { ok: true, what: `${PROVIDER_LABEL[c.provider]} set the output aside itself, and it was left so` }
         : { ok: captured, what: captured ? 'the replacement reached the model' : 'the replacement never reached the model' },
       !captured
         ? { ok: true, what: 'nothing was captured' }
@@ -358,7 +361,9 @@ const hookContextCapture = (
           ? { ok: true, what: 'the capture saw the output whole' }
           : large && c.provider === 'pi'
             ? { ok: 'warn', what: 'the capture saw what Pi kept of the output (its end): Pi cut the rest itself' }
-            : { ok: false, what: 'the capture saw only part of the output' },
+            : large && c.provider === 'muse'
+              ? { ok: 'warn', what: 'the capture saw what Muse Code kept of the output (its first 40,000 bytes): Muse cut the rest itself' }
+              : { ok: false, what: 'the capture saw only part of the output' },
       {
         ok: !middle,
         what: middle

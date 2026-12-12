@@ -567,6 +567,21 @@ describe('Muse Code session updates', () => {
     expect(h.call('nope')).toEqual({ toolCallId: 'nope' });
   });
 
+  it("shows no step for a hook of the run's own, which says it failed when it answered decision: block", () => {
+    const events: AgentEvent[] = [];
+    const h = createMuseUpdateHandler((e) => events.push(e));
+    // As muse 1.4.18 sends it over ACP after a hook set a result aside.
+    h.handle({
+      sessionUpdate: 'tool_call',
+      toolCallId: '01a26a2c-2714-7053-b0f2-d0d73524251c',
+      title: 'postToolUse',
+      kind: 'other',
+      status: 'failed',
+      _meta: { 'dev.muse': { unknownItemKind: 'hookRun', status: 'rejected' } },
+    });
+    expect(events).toEqual([]);
+  });
+
   it('shows its plan, a call reported only once it is over, and a call left waiting at the end of the turn', () => {
     const events: AgentEvent[] = [];
     const h = createMuseUpdateHandler((e) => events.push(e));
