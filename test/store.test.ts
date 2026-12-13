@@ -49,8 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 74 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_74 = 'ALTER TABLE conversations DROP COLUMN held_by_stop; ALTER TABLE schedules DROP COLUMN made_id;';
+/** What a rewind to before schema 75 takes away: its column, which cannot be added twice. */
+const UNDO_SCHEMA_75 = 'ALTER TABLE task_messages DROP COLUMN from_permission;';
+/** What a rewind to before schema 74 takes away: its columns, and what came after (75), which cannot be added twice. */
+const UNDO_SCHEMA_74 = `${UNDO_SCHEMA_75} ALTER TABLE conversations DROP COLUMN held_by_stop; ALTER TABLE schedules DROP COLUMN made_id;`;
 /** What a rewind to before schema 72 takes away: the columns added since, which cannot be added twice (72 and 74). */
 const UNDO_SINCE_SCHEMA_72 = `ALTER TABLE schedules DROP COLUMN held_event; ${UNDO_SCHEMA_74}`;
 /**

@@ -1069,6 +1069,8 @@ const zhTW = {
   taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
   taskWakeLimit: (n: number) =>
     `其他任務已連續自動觸發這個任務 ${n} 次，為避免無限循環先暫停交還給你。新傳來的專案訊息會先保留，可按「立即處理待讀訊息」或傳訊息讓團隊繼續。`,
+  taskWakePermission: (sender: Permission, receiver: Permission) =>
+    `權限較低的任務（${zhTW.permission[sender]}）傳來了專案訊息，因此不會自動啟動這個「${zhTW.permission[receiver]}」任務，已交還給你確認。確認訊息無誤後，可按「立即處理待讀訊息」或直接回覆讓團隊處理。`,
   // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
   taskUndoneAsked: (agent: string, n: number) =>
     `這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上；Harness Relay 已請 @${agent} 重寫。`,
@@ -2972,6 +2974,8 @@ const en: ServerMessages = {
   taskWakeMessage: (name) => `The project "${name}" has new messages for this chat: read them first, then carry on.`,
   taskWakeLimit: (n) =>
     `Other tasks triggered this task ${n} times in a row; paused to avoid a loop. Messages wait — press "Process pending messages now" or reply.`,
+  taskWakePermission: (sender, receiver) =>
+    `A lower-permission task (${en.permission[sender]}) sent project messages to this "${en.permission[receiver]}" task, so Relay did not wake it automatically. Review the messages, then press "Process pending messages now" or reply to continue.`,
   taskUndoneAsked: (agent, n) =>
     n === 1
       ? `Something this reply wrote for the project was not sent or applied (this reply's project card says why), so Harness Relay asked @${agent} to write it again.`

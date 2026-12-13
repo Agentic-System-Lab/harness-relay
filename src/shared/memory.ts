@@ -22,6 +22,26 @@ export type MemoryOp =
   | { kind: 'remember'; text: string; id?: string; scope?: 'everywhere' | 'project'; basis?: MemoryBasis }
   | { kind: 'forget'; id: string; reason?: string };
 
+/**
+ * Whether a memory write must enter `pending` status for user approval before taking effect
+ * (`memory_needs_review` in `bend/features.bend`):
+ * - User writes in Settings take effect immediately (`actor === 'user'`).
+ * - Any agent or lead-tidy write whose target scope is `everywhere` (`!cwd`) ALWAYS enters `pending`,
+ *   even when the user's `review` switch is off.
+ * - Any correction of a user-authored or user-pinned note ALWAYS enters `pending`.
+ * - Folder-scoped (`cwd` set) agent and lead-tidy writes follow `review`.
+ */
+export function memoryNeedsReview(o: {
+  actor: 'user' | 'agent' | 'lead';
+  cwd?: string;
+  review: boolean;
+  replacesUserNote?: boolean;
+}): boolean {
+  if (o.actor === 'user') return false;
+  if (!o.cwd) return true;
+  return o.review || Boolean(o.replacesUserNote);
+}
+
 /** A fence's opening or closing line: three or more backticks or tildes, indented at most three spaces. */
 const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 /** A fence line anywhere in a text (one a block must not run across). */

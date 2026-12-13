@@ -1093,11 +1093,22 @@ export function ChatView({
     if (!c) return;
     try {
       if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
-        // Shared as the board's Share is: what looked like a secret shown first, and shared only if the user says so.
+        // Shared as the board's Share is: secrets, check-config drift and failed team checks each ask before override.
         const k = tRef.current.taskGroup;
-        let r = await api.shareWithProject(c.id);
-        if (r.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? '')))
-          r = await api.shareWithProject(c.id, true);
+        let opts: { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean } = {};
+        let r = await api.shareWithProject(c.id, opts);
+        if (r.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? ''))) {
+          opts = { ...opts, force: true };
+          r = await api.shareWithProject(c.id, opts);
+        }
+        if (r.status === 'refused' && r.reason === 'check-config' && confirm(tRef.current.checks.confirmRunAsk(r.detail ?? ''))) {
+          opts = { ...opts, confirmChecks: true };
+          r = await api.shareWithProject(c.id, opts);
+        }
+        if (r.status === 'refused' && r.reason === 'checks' && confirm(k.shareAnywayChecks(r.detail ?? ''))) {
+          opts = { ...opts, skipChecks: true };
+          r = await api.shareWithProject(c.id, opts);
+        }
         return r.status === 'shared' ? k.part.shared(r.files?.length ?? 0) : k.part.notShared[r.reason ?? 'nothing'];
       }
       await api.applyAgent(c.id, agentId);
@@ -1295,7 +1306,20 @@ export function ChatView({
   }, []);
   const onApplyAnyway = useCallback(async (agentId: string, how: 'force' | 'confirm') => {
     const c = convRef.current;
-    if (c) await api.applyAgent(c.id, agentId, how === 'force' ? { force: true } : { confirm: true });
+    if (!c) return;
+    if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
+      const k = tRef.current.taskGroup;
+      let opts: { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean } =
+        how === 'force' ? { skipChecks: true } : { confirmChecks: true };
+      let r = await api.shareWithProject(c.id, opts);
+      if (r.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? ''))) {
+        opts = { ...opts, force: true };
+        r = await api.shareWithProject(c.id, opts);
+      }
+      if (r.status === 'refused') throw new Error(k.part.notShared[r.reason ?? 'failed']);
+      return;
+    }
+    await api.applyAgent(c.id, agentId, how === 'force' ? { force: true } : { confirm: true });
   }, []);
   const onFixChecks = useCallback(async (messageId: string, agentId: string) => {
     const c = convRef.current;

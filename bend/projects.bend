@@ -1,4 +1,5 @@
 import Base
+import ./permissions.bend as P
 
 # Formal model of Harness Relay Projects / Task Groups (`claude/awesome-fermi-s0qm50`).
 # Mirrors src/server/taskGroups.ts, src/server/projectFolders.ts, src/server/grouping.ts,
@@ -277,8 +278,64 @@ type ShareResult is Data:
   ShareSkippedNothing{}
   ShareSkippedNoFolder{}
   ShareRefusedSecret{}
+  ShareRefusedChecks{}
+  ShareRefusedCheckConfig{}
   ShareRefusedBusy{}
   ShareRefusedConflict{}
+
+# Whether a share decision writes to the project root (`applyPatch()` in `Orchestrator.shareInProject()`).
+def share_writes_project_root(r: ShareResult) -> Bool:
+  match r:
+    case ShareShared{}:
+      True{}
+    case _:
+      False{}
+
+# Pre-share team check gate (`sharePreCheckDecision()` in src/shared/checks.ts, `Orchestrator.shareInProject()`):
+# evaluates checks on a candidate merged copy BEFORE writing to the project root, bound to `<rootTree>:<tip>`.
+# An agent (`by_user = False{}`) NEVER skips checks or confirms check-config changes; a stale user override
+# (`version_matches = False{}`) NEVER bypasses failed checks or config drift on changed files.
+def share_precheck_after(
+  config_changed: Bool,
+  checks_blocking: Bool,
+  by_user: Bool,
+  version_matches: Bool,
+  user_confirm: Bool
+) -> ShareResult:
+  match config_changed checks_blocking by_user version_matches user_confirm:
+    case True{} True{} True{} True{} True{}:
+      ShareRefusedChecks{}
+    case True{} False{} True{} True{} True{}:
+      ShareShared{}
+    case True{} _ _ _ _:
+      ShareRefusedCheckConfig{}
+    case False{} True{} _ _ _:
+      ShareRefusedChecks{}
+    case False{} False{} _ _ _:
+      ShareShared{}
+
+def share_precheck_result(
+  has_checks: Bool,
+  config_changed: Bool,
+  checks_blocking: Bool,
+  by_user: Bool,
+  version_matches: Bool,
+  user_skip: Bool,
+  user_confirm: Bool
+) -> ShareResult:
+  match has_checks:
+    case False{}:
+      ShareShared{}
+    case True{}:
+      match by_user version_matches user_skip:
+        case True{} True{} True{}:
+          ShareShared{}
+        case True{} True{} False{}:
+          share_precheck_after(config_changed, checks_blocking, True{}, True{}, user_confirm)
+        case True{} False{} _:
+          share_precheck_after(config_changed, checks_blocking, True{}, False{}, user_confirm)
+        case False{} _ _:
+          share_precheck_after(config_changed, checks_blocking, False{}, False{}, user_confirm)
 
 def share_after_secret(has_conflict: Bool, root_busy: Bool) -> ShareResult:
   match has_conflict root_busy:
@@ -518,6 +575,42 @@ def wake_cap_hands_back(
           False{}
         case False{}:
           Bool.and(Bool.not(handed_back), Bool.and(Bool.not(Nat.is_lt(wakes, 3n)), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))))
+
+# Cross-thread wake authority ceiling (`wakePermissionCeiling()` in src/server/taskGroups.ts,
+# `Orchestrator.wakeThread()`): an agent-originated wake (`by_user = False{}`) is allowed only when the
+# receiver's file permission is NOT strictly higher than the lowest unread named agent sender's permission
+# (`ReadOnly < Edit < Full`). A user-originated board message (`by_user = True{}`) is explicitly authorized.
+def wake_permission_allowed(receiver: P.Permission, lowest_sender: P.Permission, by_user: Bool) -> Bool:
+  match by_user:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.not(P.permission_above(receiver, lowest_sender))
+
+# When an idle, ready project thread receives an agent-originated named wake that exceeds the sender's
+# permission ceiling, Harness Relay hands the chat back to the user (`handBack: 'task-permission'`) once,
+# never auto-waking it; never for a user board message, nor when already handed back.
+def wake_permission_hands_back(
+  receiver: P.Permission,
+  lowest_sender: P.Permission,
+  by_user: Bool,
+  is_running: Bool,
+  is_paused: Bool,
+  has_queue: Bool,
+  stopped_last: Bool,
+  handed_back: Bool,
+  has_team: Bool
+) -> Bool:
+  match by_user:
+    case True{}:
+      False{}
+    case False{}:
+      Bool.and(Bool.not(handed_back),
+        Bool.and(P.permission_above(receiver, lowest_sender),
+          Bool.and(Bool.not(is_running),
+            Bool.and(Bool.not(is_paused),
+              Bool.and(Bool.not(has_queue),
+                Bool.and(Bool.not(stopped_last), has_team))))))
 
 # The protected parent hides every goal copy from ordinary sandbox profiles. A reader's
 # sibling boundaries instead grant the uniquely numbered node that holds that run's files.

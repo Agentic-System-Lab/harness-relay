@@ -42,12 +42,20 @@ eachHalf((half) =>
         await expect(reply.locator('.markdown')).not.toContainText('<remember');
         const card = reply.getByRole('region', { name: 'Long-term memory' });
         await expect(card).toContainText(NOTE);
-        await expect(card).toContainText('In use');
+        // Global (everywhere) agent notes always wait for user approval, even with review off.
+        await expect(card).toContainText('Waiting for you');
       }
       await settled(relay, first);
-      // Each member saved the same note: it is kept once.
-      const view = await relay.api<MemoryView>('/api/memory');
+      // Each member saved the same note: it is kept once, pending until the user keeps it.
+      let view = await relay.api<MemoryView>('/api/memory');
       expect(view.notes).toHaveLength(1);
+      expect(view.notes[0]).toMatchObject({ text: NOTE, basis: 'user', state: 'pending', author: { kind: 'agent' } });
+
+      // Keeping it from the card activates it for later chats.
+      const firstCard = (await finishedReply(page, TEAM[0].name)).getByRole('region', { name: 'Long-term memory' });
+      await firstCard.getByRole('button', { name: 'Keep' }).click();
+      await expect(firstCard).toContainText('In use');
+      view = await relay.api<MemoryView>('/api/memory');
       expect(view.notes[0]).toMatchObject({ text: NOTE, basis: 'user', state: 'active', author: { kind: 'agent' } });
 
       // A later chat's agents are given it with a question it bears on.
@@ -72,6 +80,9 @@ test.describe('long-term memory', () => {
     await send(page, 'The release day is Friday e2e:remember');
     const card = (await finishedReply(page, claude.name)).getByRole('region', { name: 'Long-term memory' });
     await expect(card).toContainText('The release day is Friday');
+    await expect(card).toContainText('Waiting for you');
+    await card.getByRole('button', { name: 'Keep' }).click();
+    await expect(card).toContainText('In use');
     await card.getByRole('button', { name: 'Set aside' }).click();
     await expect(card).toContainText('Set aside');
     await card.getByRole('button', { name: 'Restore' }).click();
@@ -164,7 +175,7 @@ test.describe('long-term memory in a new install', () => {
     await send(page, 'The release day is Friday e2e:remember');
     const card = (await finishedReply(page, claude.name)).getByRole('region', { name: 'Long-term memory' });
     await expect(card).toContainText('The release day is Friday');
-    await expect(card).toContainText('In use');
+    await expect(card).toContainText('Waiting for you');
     await settled(relay, id);
 
     // In the lead member's card, a folded row each, with a few words, as the tool library's.

@@ -353,10 +353,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
       onApprove={() => act(() => api.approveTask(c.id))}
       onStartNow={() => act(() => api.openTaskNow(c.id))}
       held={heldBy(purposes.get(c.id), threads)}
-      onShare={async (force) => {
+      onShare={async (opts) => {
         let r: Extract<TaskPartAction, { kind: 'share' }> | undefined;
         await act(async () => {
-          r = await api.shareWithProject(c.id, force);
+          r = await api.shareWithProject(c.id, opts);
         });
         return r;
       }}
@@ -901,8 +901,10 @@ function ThreadRow({
   onStartNow: () => Promise<boolean>;
   /** What it waits for before it starts (`heldBy()`), when it waits. */
   held?: { review: boolean; titles: string[] };
-  /** Its folder shared with the project's (`force`: past what looked like a secret); what became of it. */
-  onShare: (force: boolean) => Promise<Extract<TaskPartAction, { kind: 'share' }> | undefined>;
+  /** Its folder shared with the project's (user overrides for secrets / check-config / failed checks); what became of it. */
+  onShare: (
+    opts: boolean | { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean },
+  ) => Promise<Extract<TaskPartAction, { kind: 'share' }> | undefined>;
 }) {
   const { t } = useI18n();
   const k = t.taskGroup;
@@ -915,9 +917,21 @@ function ThreadRow({
   const [shared, setShared] = useState<string | undefined>(undefined);
   const share = async () => {
     setBusy(true);
-    let r = await onShare(false);
+    let opts: { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean } = {};
+    let r = await onShare(opts);
     // What looked like a secret: shown, and shared only if the user says so.
-    if (r?.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? ''))) r = await onShare(true);
+    if (r?.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? ''))) {
+      opts = { ...opts, force: true };
+      r = await onShare(opts);
+    }
+    if (r?.status === 'refused' && r.reason === 'check-config' && confirm(t.checks.confirmRunAsk(r.detail ?? ''))) {
+      opts = { ...opts, confirmChecks: true };
+      r = await onShare(opts);
+    }
+    if (r?.status === 'refused' && r.reason === 'checks' && confirm(k.shareAnywayChecks(r.detail ?? ''))) {
+      opts = { ...opts, skipChecks: true };
+      r = await onShare(opts);
+    }
     setBusy(false);
     if (r) setShared(r.status === 'shared' ? k.part.shared(r.files?.length ?? 0) : k.part.notShared[r.reason ?? 'nothing']);
   };

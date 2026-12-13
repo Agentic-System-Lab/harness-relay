@@ -192,8 +192,8 @@ export function cardActions(
   const c = msg.checks;
   if (!c || running || c.status === 'running' || !latest) return none;
   const open = checksFailed(c) && !c.skippedAt;
-  // Checked before applying: applying it again checks it again, so the card has no Check again of its own.
-  if (c.when === 'apply')
+  // Checked before applying or sharing: trying again checks it again, so the card has no Check again of its own.
+  if (c.when === 'apply' || c.when === 'share')
     return { recheck: false, fix: open && c.outcomes.some(needsFix), skip: open && c.outcomes.some(blocking), confirm: false };
   // Commands the run's changes kept from running: Check again runs them once the user confirms; they
   // are nothing for a member to fix, nor is a command that was stopped or cannot run here.
@@ -207,7 +207,8 @@ export function cardActions(
  */
 export function applyAnyway(msg: ChatMessage, latest: boolean, running: boolean): string | undefined {
   const c = msg.checks;
-  if (!c || c.when !== 'apply' || !c.applyOf || c.applied || running || !latest || c.status === 'running') return undefined;
+  if (!c || (c.when !== 'apply' && c.when !== 'share') || !c.applyOf || c.applied || running || !latest || c.status === 'running')
+    return undefined;
   return c.outcomes.some(blocking) ? c.applyOf.agentId : undefined;
 }
 

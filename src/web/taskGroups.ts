@@ -158,8 +158,8 @@ export function taskFinished(
 
 /**
  * Whether a project task's chat offers to read its pending project messages directly on its active
- * `task-wakes` hand-back note: idle, connected, with a team, folder not held, nothing queued and no
- * other user decision waiting (matching the server's `readTaskMessages()` gate).
+ * `task-wakes` or `task-permission` hand-back note: idle, connected, with a team, folder not held,
+ * nothing queued and no other user decision waiting (matching the server's `readTaskMessages()` gate).
  */
 export function offersChatReadNow(o: {
   inProject: boolean;
@@ -176,7 +176,7 @@ export function offersChatReadNow(o: {
   reason: HandBackReason | undefined;
 }): boolean {
   return (
-    o.reason === 'task-wakes' &&
+    (o.reason === 'task-wakes' || o.reason === 'task-permission') &&
     o.inProject &&
     o.connected &&
     o.hasTeam &&
