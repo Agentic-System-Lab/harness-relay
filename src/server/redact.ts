@@ -100,12 +100,14 @@ function secretsOf(name: string, value: string): string[] {
 export function secretsInEnvFile(content: string): string[] {
   const out: string[] = [];
   for (const line of content.split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/.exec(line);
+    // The spaces after `=` taken at once: given back one by one, a line with a line break `.` does not pass took the
+    // square of its length.
+    const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(?=(\s*))\2(.*)$/.exec(line);
     if (!m) continue;
-    let value = m[2]!.trim();
+    let value = m[3]!.trim();
     const quote = value[0];
     if ((quote === '"' || quote === "'" || quote === '`') && value.indexOf(quote, 1) > 0) value = value.slice(1, value.indexOf(quote, 1));
-    else value = value.replace(/\s+#.*$/, '');
+    else value = value.replace(/(?<!\s)\s+#.*$/, '');
     out.push(...secretsOf(m[1]!, value));
   }
   return out;

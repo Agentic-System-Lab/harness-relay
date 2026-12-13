@@ -4,6 +4,7 @@
 
 import { splitAsk } from './ask';
 import { handBackNote, handBackOf } from './handBack';
+import { linkWords } from './links';
 import { stepsOfMessage } from './steps';
 import type {
   AlertKind,
@@ -174,9 +175,7 @@ export const ALERT_SNIPPET_MAX = 140;
 
 /** A reply's text as one short line: no ask marker, Markdown marks and runs of spaces. */
 export function snippet(text: string, max = ALERT_SNIPPET_MAX): string {
-  const line = splitAsk(text)
-    .text.replace(/```[\s\S]*?```/g, ' ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  const line = linkWords(splitAsk(text).text.replace(/```[\s\S]*?```/g, ' '))
     .replace(/[#>*_`~|]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

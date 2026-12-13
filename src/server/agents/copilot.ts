@@ -1201,7 +1201,14 @@ const KIND_NAME: Record<string, string> = {
 
 /** A command's output as Copilot reports it, without the line it ends with (`<shellId: 0 completed with exit code 0>`). */
 export function copilotCommandOutput(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(/\n?<shellId: [^>]*>\s*$/, '');
+  const out = text.replace(/\r\n/g, '\n');
+  // What `/\n?<shellId: [^>]*>\s*$/` took out, found once: the `>` before the spaces at the end, the first `<shellId: `
+  // after the `>` before it, and a line break before that. The expression looked for the `>` from each `<shellId: `.
+  const end = out.trimEnd();
+  if (!end.endsWith('>')) return out;
+  const tag = out.indexOf('<shellId: ', out.lastIndexOf('>', end.length - 2) + 1);
+  if (tag < 0 || tag + '<shellId: '.length > end.length - 1) return out;
+  return out.slice(0, out[tag - 1] === '\n' ? tag - 1 : tag);
 }
 
 /** The exit code a finished command's `rawOutput` gives (`contents[{ type: "shell_exit", exitCode }]`). */

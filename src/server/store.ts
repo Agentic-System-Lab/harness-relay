@@ -129,7 +129,7 @@ import { reviewText } from '../shared/review';
 import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
 import { replyBlocksGoal } from '../shared/tracking';
-import { handBackReason } from '../shared/handBack';
+import { handBackNote, handBackReason } from '../shared/handBack';
 import { builtinPresets } from './presets';
 
 /** Fixed SQL identifiers for the two kinds of uploads whose private originals survive a run. */
@@ -457,8 +457,17 @@ function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
   };
 }
 
+/**
+ * How a project message waits (`task_messages.held`): for the user's review of its sender's work (`HELD_REVIEW`), or for
+ * the reply that sends it to be done (`HELD_SENDING`, `Store.holdSending()`). No task reads one that waits, nor is woken
+ * by it (`held IS NULL` wherever they are read for a task).
+ */
+const HELD_REVIEW = 1;
+const HELD_SENDING = 2;
+
 interface TaskMessageRow {
   seq: number;
+  group_id: string;
   held: number | null;
   id: string;
   from_conversation_id: string | null;
@@ -482,7 +491,8 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
     createdAt: r.created_at,
-    ...(r.held === 1 ? { held: true as const } : {}),
+    // Waiting for the user's review; one waiting for its reply to be done is shown as any (it goes out in moments).
+    ...(r.held === HELD_REVIEW ? { held: true as const } : {}),
   };
 }
 
@@ -560,6 +570,11 @@ function toolDataJson(p: Extract<MessagePart, { type: 'tool' }>): string | null 
   return Object.keys(data).length ? JSON.stringify(data) : null;
 }
 
+/** A whole number not below zero, as a part keeps a count or an index. */
+function isCount(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0;
+}
+
 function toPart(r: PartRow): MessagePart {
   switch (r.type) {
     case 'tool':
@@ -574,10 +589,15 @@ function toPart(r: PartRow): MessagePart {
         ...(r.tool_output ? { output: r.tool_output } : {}),
       };
     case 'text': {
-      const route = parseJson<{ replyId?: unknown; name?: unknown; skill?: unknown; skills?: unknown; handBack?: unknown } | null>(
-        r.data,
-        null,
-      );
+      const route = parseJson<{
+        replyId?: unknown;
+        name?: unknown;
+        skill?: unknown;
+        skills?: unknown;
+        handBack?: unknown;
+        undone?: unknown;
+        approved?: unknown;
+      } | null>(r.data, null);
       const followUp =
         typeof route?.replyId === 'string' && typeof route.name === 'string' ? { replyId: route.replyId, name: route.name } : undefined;
       const skill = skillOf(route?.skill);
@@ -590,6 +610,8 @@ function toPart(r: PartRow): MessagePart {
         ...(skill ? { skill } : {}),
         ...(skills ? { skills } : {}),
         ...(handBack ? { handBack } : {}),
+        ...(isCount(route?.undone) && route.undone > 0 ? { undone: route.undone } : {}),
+        ...(route?.approved === true ? { approved: true as const } : {}),
       };
     }
     case 'thinking':
@@ -668,12 +690,14 @@ function toPart(r: PartRow): MessagePart {
       return { type: 'memory', notes: Array.isArray(notes) ? (notes as MemoryPartNote[]) : [] };
     }
     case 'task': {
-      const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown }>(r.data, {});
+      const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown; lang?: unknown; againFrom?: unknown }>(r.data, {});
       return {
         type: 'task',
         groupId: typeof d.groupId === 'string' ? d.groupId : '',
         name: typeof d.name === 'string' ? d.name : '',
         actions: Array.isArray(d.actions) ? (d.actions as TaskPartAction[]) : [],
+        ...(d.lang === 'en' || d.lang === 'zh-TW' ? { lang: d.lang } : {}),
+        ...(isCount(d.againFrom) ? { againFrom: d.againFrom } : {}),
       };
     }
     case 'steps': {
@@ -776,12 +800,14 @@ function partColumns(p: MessagePart): (string | null)[] {
         null,
         null,
         null,
-        p.followUp || p.skill || p.skills?.length || p.handBack
+        p.followUp || p.skill || p.skills?.length || p.handBack || p.undone || p.approved
           ? JSON.stringify({
               ...p.followUp,
               ...(p.skill ? { skill: p.skill } : {}),
               ...(p.skills?.length ? { skills: p.skills } : {}),
               ...(p.handBack ? { handBack: p.handBack } : {}),
+              ...(p.undone ? { undone: p.undone } : {}),
+              ...(p.approved ? { approved: true } : {}),
             })
           : null,
       ];
@@ -1334,6 +1360,12 @@ export interface TaskRequest {
   digest: string;
 }
 
+/** One reply's sending (`Store.holdSending()`): done once (`Store.releaseSending()`), however its turn ends. */
+export interface SendingHold {
+  readonly convId: string;
+  done: boolean;
+}
+
 /**
  * SQLite-backed persistence. Conversations being used are kept in memory (the orchestrator mutates
  * them while streaming); changes are written back explicitly, message writes debounced.
@@ -1391,6 +1423,12 @@ export class Store {
   private deleted = new Set<string>();
   /** The `agent_seen` rows in the database, per conversation and agent, so saves write only the difference. */
   private savedSeen = new Map<string, Set<string>>();
+  /**
+   * The project chats with a reply sending, and how many (members of a parallel run reply at once: `holdSending()`): what
+   * the chat sends meanwhile waits for them (`HELD_SENDING`), read by no task until the last is done (`releaseSending()`).
+   * In memory: a server that stops ends every reply.
+   */
+  private sending = new Map<string, number>();
 
   /** Underlying SQLite handle (shared with co-located services such as meeting notes). */
   get database(): Database {
@@ -1483,6 +1521,9 @@ export class Store {
         );
       }
     });
+    // A reply that was sending ended with the server: what it held goes out, read at each task's next turn (the chats it
+    // names woken at the start, `Orchestrator.wakePending()`).
+    this.releaseSending();
   }
 
   // Conversations ------------------------------------------------------------
@@ -1544,10 +1585,10 @@ export class Store {
     // Chats Harness Relay handed back to the user at one of its limits: a note of its own that says so, with a
     // reason this server knows (as `handBackOf()` reads it), after the latest message or reply (`handBackNote()`).
     // Ordered so the latest hand-back note and its first valid part win, matching `handBackReason()`.
-    const handedBackReasons = new Map<string, HandBackReason>();
+    const handedBackReasons = new Map<string, { reason: HandBackReason; undone: unknown }>();
     for (const r of this.db
       .prepare(
-        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason
+        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason, json_extract(p.data, '$.undone') AS undone
          FROM (SELECT conversation_id, MAX(CASE WHEN author_kind <> 'system' THEN seq END) AS l, MAX(seq) AS s
                FROM messages GROUP BY conversation_id) c
          JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.l, -1)
@@ -1557,8 +1598,8 @@ export class Store {
            AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?))
          ORDER BY m.seq ASC, p.idx DESC`,
       )
-      .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason }[]) {
-      handedBackReasons.set(r.conversation_id, r.reason);
+      .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason; undone: unknown }[]) {
+      handedBackReasons.set(r.conversation_id, { reason: r.reason, undone: r.undone });
     }
     // Team designs waiting for the user's confirmation (JSON.stringify writes the flag this way).
     const confirming = new Set(
@@ -1599,7 +1640,13 @@ export class Store {
       .map((r) => {
         const live = this.cache.get(r.id);
         const branch = live ? live.branch : branchOf(r.branch).branch;
-        const backReason = live ? handBackReason(live.messages) : handedBackReasons.get(r.id);
+        const backReason = live ? handBackReason(live.messages) : handedBackReasons.get(r.id)?.reason;
+        // What a task waiting for review did not pass on, as its note says (`outstandingBlocks()`).
+        const backUndone = live
+          ? handBackNote(live.messages)?.parts.find((p) => p.type === 'text' && p.handBack)
+          : { undone: handedBackReasons.get(r.id)?.undone };
+        const reviewUndone =
+          backReason === 'task-review' && backUndone && 'undone' in backUndone && isCount(backUndone.undone) ? backUndone.undone : 0;
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -1612,6 +1659,7 @@ export class Store {
           ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
           ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
+          ...(reviewUndone ? { reviewUndone } : {}),
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
@@ -1911,7 +1959,7 @@ export class Store {
       // Its task's cards are left to nobody; the messages it sent keep its title as it was, but those it held for the
       // user's review, which never went out.
       this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE conversation_id = ?').run(id);
-      this.db.prepare('DELETE FROM task_messages WHERE from_conversation_id = ? AND held = 1').run(id);
+      this.db.prepare(`DELETE FROM task_messages WHERE from_conversation_id = ? AND held = ${HELD_REVIEW}`).run(id);
       this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
       for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
@@ -2589,7 +2637,7 @@ export class Store {
     );
     const dropDepends = this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ? AND (conversation_id = ? OR depends_on = ?)');
     // What it held for the user's review never goes out, and a first message it waited with is not sent.
-    const dropHeld = this.db.prepare('DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = 1');
+    const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`);
     const dropOpening = this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
@@ -3277,11 +3325,14 @@ export class Store {
 
   /**
    * A project message. `held`: one of a task's for the other tasks, which waits for the user to approve its sender's work
-   * (`TaskMessage.held`, `releaseTaskMessages()`): no task reads it nor is woken by it until then.
+   * (`TaskMessage.held`, `releaseTaskMessages()`): no task reads it nor is woken by it until then. One a task's reply sends
+   * while it is sending (`holdSending()`) waits for that reply alike (`HELD_SENDING`, `releaseSending()`), so that no task
+   * reads part of what a reply sends.
    */
   addTaskMessage(groupId: string, m: Pick<TaskMessage, 'from' | 'to' | 'toUser' | 'text' | 'held'>, now = Date.now()): TaskMessage {
     const id = randomUUID();
-    const held = Boolean(m.held && m.from && !m.toUser);
+    const hold = m.from && !m.toUser ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
+    const held = hold !== null;
     return transaction(this.db, () => {
       this.db
         .prepare(
@@ -3301,7 +3352,7 @@ export class Store {
           now,
           // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
           m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
-          held ? 1 : null,
+          hold,
         );
       const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
       if (!m.toUser && !held) this.trimTaskHistory(groupId);
@@ -3317,37 +3368,95 @@ export class Store {
   releaseTaskMessages(groupId: string, from?: string, now = Date.now()): number {
     return transaction(this.db, () => {
       const rows = this.db
-        .prepare(`SELECT * FROM task_messages WHERE group_id = ? AND held = 1 ${from ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`)
+        .prepare(
+          `SELECT * FROM task_messages WHERE group_id = ? AND held = ${HELD_REVIEW} ${from ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`,
+        )
         .all(...(from ? [groupId, from] : [groupId])) as unknown as (TaskMessageRow & { created_at: number })[];
-      const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
-      const insert = this.db.prepare(
-        `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-      );
-      for (const r of rows) {
-        remove.run(r.seq);
-        insert.run(
-          r.id,
-          groupId,
-          r.from_conversation_id,
-          r.from_title,
-          r.from_name,
-          r.to_conversation_id,
-          r.to_title,
-          r.text,
-          now,
-          this.nextTaskHistoryOrder(groupId),
-        );
-      }
-      if (rows.length) this.trimTaskHistory(groupId);
+      this.sendOut(rows, now);
       return rows.length;
     });
+  }
+
+  /**
+   * A project chat's reply is sending: what the chat sends waits for it, read by no task (`addTaskMessage()`), until it is
+   * done (`releaseSending()`, given what this returns) and no other reply of the chat sends.
+   */
+  holdSending(convId: string): SendingHold {
+    this.sending.set(convId, (this.sending.get(convId) ?? 0) + 1);
+    return { convId, done: false };
+  }
+
+  /** Whether a reply of a project chat is sending (`holdSending()`). */
+  isSending(convId: string): boolean {
+    return this.sending.has(convId);
+  }
+
+  /**
+   * A reply is done sending (`hold`, done once however often it is told; none: every reply, at a new start): once no other
+   * reply of its chat sends, what the chat held goes out together, each the newest of its project's
+   * (`releaseTaskMessages()`), so that every task it is for reads it at its next turn. Those also held for the user's
+   * review stay held. Returns the chats those that went out name (`to`), which they wake (`Orchestrator.doneSending()`).
+   */
+  releaseSending(hold?: SendingHold, now = Date.now()): string[] {
+    if (hold) {
+      if (hold.done) return [];
+      hold.done = true;
+      const others = (this.sending.get(hold.convId) ?? 1) - 1;
+      if (others > 0) {
+        this.sending.set(hold.convId, others);
+        return [];
+      }
+      this.sending.delete(hold.convId);
+    }
+    return transaction(this.db, () => {
+      const rows = this.db
+        .prepare(`SELECT * FROM task_messages WHERE held = ${HELD_SENDING} ${hold ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`)
+        .all(...(hold ? [hold.convId] : [])) as unknown as (TaskMessageRow & { created_at: number })[];
+      return this.sendOut(rows, now);
+    });
+  }
+
+  /**
+   * Held messages go out: each the newest of its project's, after any the tasks read meanwhile (a read cursor never passes
+   * one); one whose reply is still sending waits for it instead (`HELD_SENDING`), as newest too. Returns the chats those
+   * that went out name (`to`).
+   */
+  private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
+    const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
+    const insert = this.db.prepare(
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+    );
+    const groups = new Set<string>();
+    const named = new Set<string>();
+    for (const r of rows) {
+      const hold = r.from_conversation_id && this.sending.has(r.from_conversation_id) ? HELD_SENDING : null;
+      remove.run(r.seq);
+      insert.run(
+        r.id,
+        r.group_id,
+        r.from_conversation_id,
+        r.from_title,
+        r.from_name,
+        r.to_conversation_id,
+        r.to_title,
+        r.text,
+        now,
+        hold === null ? this.nextTaskHistoryOrder(r.group_id) : null,
+        hold,
+      );
+      if (hold !== null) continue;
+      groups.add(r.group_id);
+      if (r.to_conversation_id) named.add(r.to_conversation_id);
+    }
+    for (const groupId of groups) this.trimTaskHistory(groupId);
+    return [...named];
   }
 
   /** How many messages a task holds for the user's review (`TaskMessage.held`). */
   heldTaskMessages(groupId: string, from: string): number {
     const row = this.db
-      .prepare('SELECT COUNT(*) AS n FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = 1')
+      .prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`)
       .get(groupId, from) as { n: number };
     return row.n;
   }
@@ -3496,6 +3605,25 @@ export class Store {
     if (!row) return undefined;
     const request = { scope: 'project-wake', id: row.id, digest: row.id };
     return row.byUser && !this.taskReceipt(request) ? { request } : {};
+  }
+
+  /**
+   * The project chats a project message sent by name waits for (`pendingTaskWake()`): at startup, those Harness Relay
+   * stopping kept from being woken (`Orchestrator.wakePending()`). `from`: the chat that sent the newest of them, when
+   * a chat did, whose reply says the language it was written in.
+   */
+  pendingTaskWakeThreads(): { id: string; from?: string }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, (SELECT m2.from_conversation_id FROM task_messages m2 WHERE m2.group_id = c.group_id
+                  AND m2.to_conversation_id = c.id AND m2.held IS NULL AND m2.seq > COALESCE(c.task_read_seq, 0)
+                  ORDER BY m2.seq DESC LIMIT 1) AS from_id
+         FROM conversations c
+         WHERE EXISTS (SELECT 1 FROM task_messages m WHERE m.group_id = c.group_id AND m.to_conversation_id = c.id
+                  AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0))`,
+      )
+      .all() as { id: string; from_id: string | null }[];
+    return rows.filter((r) => !this.deleted.has(r.id)).map((r) => ({ id: r.id, ...(r.from_id ? { from: r.from_id } : {}) }));
   }
 
   /** A task group's board as the user sees it. */

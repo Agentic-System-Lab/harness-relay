@@ -1065,13 +1065,23 @@ const zhTW = {
   taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
   taskWakeLimit: (n: number) =>
     `其他任務已連續自動觸發這個任務 ${n} 次，為避免無限循環先暫停交還給你。新傳來的專案訊息會先保留，可按「立即處理待讀訊息」或傳訊息讓團隊繼續。`,
+  // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
+  taskUndoneAsked: (agent: string, n: number) =>
+    `這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上；Harness Relay 已請 @${agent} 重寫。`,
+  taskUndone: (agent: string, n: number) =>
+    `@${agent} 的這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上。@${agent} 下一回合會知道；要現在重寫，直接在這裡說。`,
   // A project's task review (`TaskReview` `manual`, `Orchestrator.taskRunEnded()`)
   taskReview: {
-    note: (held: number, waiting: number) => {
+    // `untold`: the project blocks its replies did not send or apply since its last approval (`outstandingBlocks()`), which
+    // approving goes on without.
+    note: (held: number, waiting: number, untold = 0) => {
       const next = [held ? `它給其他任務的 ${held} 則訊息才會送出` : '', waiting ? `依賴它的 ${waiting} 個任務才會開始` : '']
         .filter(Boolean)
         .join('，');
-      return `這個任務完成了，等你審核。看過結果沒問題就按「確認，往下進行」${next ? `：${next}` : '，專案才往下進行'}。要修改的話，直接在這裡說。`;
+      const lost = untold
+        ? `它寫給專案的內容有 ${untold} 項沒有送出或套用（原因寫在回覆的專案卡片上），確認後專案會在沒有這些內容的情況下往下進行。`
+        : '';
+      return `這個任務完成了，等你審核。${lost}看過結果沒問題就按「確認，往下進行」${next ? `：${next}` : '，專案才往下進行'}。要${untold ? '它重寫這些內容或' : ''}修改的話，直接在這裡說。`;
     },
     approved: '你確認了這個任務的結果，專案往下進行。',
     gone: '這個任務沒有在等你審核。',
@@ -1688,6 +1698,7 @@ const zhTW = {
     `團隊檢查保護的檔案中，有 ${m.toLocaleString('zh-TW')} 個超過這一輪的沙箱能逐一指名的數量：能用路徑樣式的 CLI 仍會拒絕寫入，其餘的改動在團隊回答後的檢查裡一樣會被找出來。`,
   projectRootSet: '這個專案已經有資料夾了',
   projectShared: (n: number) => `分享到專案：${n} 個檔案`,
+  projectSharedMore: (n: number) => `，另外還有 ${n} 個檔案`,
   projectSecretName: (path: string) => `${path}：檔名看起來存著密鑰`,
   projectSecretLine: (path: string) => `${path}：新增的內容裡有看起來像密鑰的值`,
   projectCwdFixed: '這個對話在專案資料夾裡工作，不能換成或加上別的工作目錄',
@@ -2902,15 +2913,27 @@ const en: ServerMessages = {
   taskWakeMessage: (name) => `The project "${name}" has new messages for this chat: read them first, then carry on.`,
   taskWakeLimit: (n) =>
     `Other tasks triggered this task ${n} times in a row; paused to avoid a loop. Messages wait — press "Process pending messages now" or reply.`,
+  taskUndoneAsked: (agent, n) =>
+    n === 1
+      ? `Something this reply wrote for the project was not sent or applied (this reply's project card says why), so Harness Relay asked @${agent} to write it again.`
+      : `${n} things this reply wrote for the project were not sent or applied (this reply's project card says why), so Harness Relay asked @${agent} to write them again.`,
+  taskUndone: (agent, n) =>
+    n === 1
+      ? `Something @${agent}'s reply wrote for the project was not sent or applied (this reply's project card says why). @${agent} is told at its next turn; to have it written again now, say so here.`
+      : `${n} things @${agent}'s reply wrote for the project were not sent or applied (this reply's project card says why). @${agent} is told at its next turn; to have them written again now, say so here.`,
   taskReview: {
-    note: (held, waiting) => {
+    note: (held, waiting, untold = 0) => {
       const next = [
         held ? (held === 1 ? 'its message to the other tasks goes out' : `its ${held} messages to the other tasks go out`) : '',
         waiting ? (waiting === 1 ? 'the task that depends on it starts' : `the ${waiting} tasks that depend on it start`) : '',
       ]
         .filter(Boolean)
         .join(' and ');
-      return `This task is done and waits for your review. If the result looks right, press "Approve and continue"${next ? `: only then ${next}` : ', and the project goes on'}. To change something, say so here.`;
+      const them = untold === 1 ? 'it' : 'them';
+      const lost = untold
+        ? ` ${untold === 1 ? 'Something it wrote for the project was' : `${untold} things it wrote for the project were`} not sent or applied (its reply's project card says why): approving goes on without ${them}.`
+        : '';
+      return `This task is done and waits for your review.${lost} If the result looks right, press "Approve and continue"${next ? `: only then ${next}` : ', and the project goes on'}. To ${untold ? `have ${them} written again or ` : ''}change something, say so here.`;
     },
     approved: 'You approved this task’s result, and the project goes on.',
     gone: 'This task isn’t waiting for your review.',
@@ -3557,6 +3580,7 @@ const en: ServerMessages = {
     `The team checks protect ${m.toLocaleString('en')} more ${m === 1 ? 'file' : 'files'} than this turn's sandbox can be told of by name: a CLI that takes the protected paths as patterns still refuses writing them, and any change to the others is still found by the checks once the team has answered.`,
   projectRootSet: 'This project has a folder already',
   projectShared: (n: number) => (n === 1 ? 'Shared with the project: 1 file' : `Shared with the project: ${n} files`),
+  projectSharedMore: (n: number) => (n === 1 ? ', and 1 more' : `, and ${n} more`),
   projectSecretName: (path: string) => `${path}: its name says it holds secrets`,
   projectSecretLine: (path: string) => `${path}: an added line holds what looks like a secret`,
   projectCwdFixed: 'This chat works in the project’s folder: its working directory can’t change, and no other can be added',
@@ -3884,4 +3908,12 @@ export function isDefaultTitle(title: string): boolean {
 /** The title a branch of the conversation called `fromTitle` gets when it is made, in any language. */
 export function isBranchTitle(title: string, fromTitle: string): boolean {
   return LANGS.some((l) => MESSAGES[l].branchTitle(fromTitle).slice(0, 200) === title);
+}
+
+/**
+ * The note of a task the user approved, in any language: an older Harness Relay wrote it without its `approved` mark, which
+ * `outstandingBlocks()` reads it by.
+ */
+export function isApprovedTaskNote(text: string): boolean {
+  return LANGS.some((l) => MESSAGES[l].taskReview.approved === text);
 }

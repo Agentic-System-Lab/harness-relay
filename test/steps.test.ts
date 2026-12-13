@@ -3,6 +3,7 @@ import { askingReplies } from '../src/shared/ask';
 import { alertDetail } from '../src/shared/notify';
 import { splitSteps, stepsAnswerText, stepsBlock, stepsOfMessage, unmention, withoutStepsTail } from '../src/shared/steps';
 import { STEPS_LIMITS, type ChatMessage, type StepsWords } from '../src/shared/types';
+import { slow } from './timeouts';
 
 const steps = (text: string) => splitSteps(text).steps;
 
@@ -72,6 +73,16 @@ describe('splitSteps', () => {
     ]);
     expect(steps('<steps>\n1. Run `echo </steps>`\n</steps>')).toEqual(['Run `echo </steps>`']);
     expect(steps('<steps>\n1. Type ``a `</steps>` b`` there\n2. Done</steps>')).toEqual(['Type ``a `</steps>` b`` there', 'Done']);
+    // A run of backticks with none as long after it opens no code.
+    expect(steps('<steps>\n1. Type ``` or `x`\n2. Done ``</steps>')).toEqual(['Type ``` or `x`', 'Done ``']);
+  });
+
+  it('reads a long line of backticks or Markdown marks in linear time', () => {
+    // Inline code was looked for from every backtick, and the ask marker from every mark: minutes for these lines.
+    const started = performance.now();
+    for (const line of ['`'.repeat(300_000), '`a'.repeat(150_000), '**_'.repeat(100_000)])
+      splitSteps(`Do this:\n\n<steps>\n1. ${line}\n</steps>`);
+    expect(performance.now() - started).toBeLessThan(slow(1_000));
   });
 
   it('leaves a block among other code, or one running across a fence, as text', () => {

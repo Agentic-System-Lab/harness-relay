@@ -113,6 +113,39 @@ const shownWhole = (page: Page, title: string) =>
   });
 
 test.describe('projects', () => {
+  test('a message too long to send is asked for again in the same reply; its card says why and folds what it said, which scrolls inside', async ({
+    page,
+    relay,
+  }) => {
+    const { id, chats } = await projectWithChats(relay, 'Summaries', ['Hooks', 'Compare']);
+    // The board knows one message sent by name: the short one sent again, never the long one, nor one cut.
+    await sendInProject(relay, id, chats['Hooks']!, 'Here is the hooks summary e2e:tasklong=Compare', 1);
+    await page.goto(`${relay.base}/#/c/${chats['Hooks']}`);
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply).toContainText(
+      "Something this reply wrote for the project was not sent or applied (this reply's project card says why), so Harness Relay asked @Claude to write it again.",
+    );
+    const lines = reply.locator('.task-part li');
+    await expect(lines).toHaveCount(2);
+    await expect(lines.nth(0)).toContainText(
+      /^Not sent to "Compare": 5,6\d\d characters, over the 4,000 a message holds \(a message is never sent cut\)/,
+    );
+    await expect(lines.nth(1)).toContainText('Sent to "Compare"');
+    await expect(lines.nth(1)).toContainText('In short: the summary fits in one message now.');
+    // What it wrote, taken out of the reply's text, folded on its line.
+    await expect(reply).not.toContainText('<task-message');
+    const summary = lines.nth(0).locator('.task-part-fold > summary');
+    await expect(summary).toHaveText(/^Show what it wrote \(5,6\d\d characters\)$/);
+    const quote = lines.nth(0).locator('.task-part-fold > .task-part-quote');
+    await expect(quote).toBeHidden();
+    await summary.click();
+    await expect(quote).toBeVisible();
+    await expect(quote).toContainText('Here is the hooks summary');
+    expect((await quote.boundingBox())!.height).toBeLessThanOrEqual(260.5);
+    expect(await quote.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
   test('a member can send me an action and I can handle it from the project overview', async ({ page, relay }) => {
     const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Planning');
     const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'My actions' } });
@@ -1647,6 +1680,24 @@ test.describe('projects', () => {
   test.describe('on a phone, by touch', () => {
     const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
     test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
+
+    test('a message too long to send: its line on the reply’s card wraps, what it said folds under a line 44 to tap, the page never sideways', async ({
+      page,
+      relay,
+    }) => {
+      const { id, chats } = await projectWithChats(relay, '摘要', ['整理', '對比']);
+      await sendInProject(relay, id, chats['整理']!, '摘要好了 e2e:tasklong=對比', 1);
+      await page.goto(`${relay.base}/#/c/${chats['整理']}`);
+      const reply = await finishedReply(page, 'Claude');
+      const line = reply.locator('.task-part li').first();
+      await expect(line).toContainText(/^沒有傳給「對比」：訊息有 5,6\d\d 字，超過一則最多的 4,000 字，不會截斷送出/);
+      const summary = line.locator('.task-part-fold > summary');
+      await expect(summary).toHaveText(/^顯示它寫的內容（5,6\d\d 字）$/);
+      expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await summary.tap();
+      await expect(line.locator('.task-part-fold > .task-part-quote')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
 
     test('the map of tasks keeps its columns as on a desktop, scrolling sideways inside its own box by touch, its tasks and buttons 44 to tap, the page never sideways', async ({
       page,

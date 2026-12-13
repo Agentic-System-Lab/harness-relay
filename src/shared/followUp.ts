@@ -72,17 +72,24 @@ const common = new Set(
   ),
 );
 
-function evidence(text: string, phrases: boolean): Set<string> {
+/**
+ * The words in `text` (the user's question, `inferFollowUp()`) that name what was said before. A word or a dotted name
+ * is looked for only from where it starts (`(?<![a-zA-Z0-9])`, `(?<![a-z])`): tried from each of its letters, a long
+ * word took the square of its length. Exported for `test/linear-text.test.ts`.
+ */
+export function evidence(text: string, phrases: boolean): Set<string> {
   const keys = new Set<string>();
   for (const m of text.matchAll(/[`"「“]([^`"」”\n]{3,160})[`"」”]/gu)) keys.add(m[1]!.toLowerCase());
   for (const m of text.matchAll(/\bHTTP[ -]+[1-5]\d\d\b/gi)) keys.add(m[0].toLowerCase());
   // Preserve case until codes and camelCase test names have been identified.
-  for (const m of text.matchAll(/[a-zA-Z0-9]+(?:[._/-][a-zA-Z0-9]+)+|\b(?:E[A-Z]{2,}|[A-Z]+[0-9]+|[a-z]+(?:[A-Z][a-z0-9]+)+)\b/g)) {
+  for (const m of text.matchAll(
+    /(?<![a-zA-Z0-9])[a-zA-Z0-9]+(?:[._/-][a-zA-Z0-9]+)+|\b(?:E[A-Z]{2,}|[A-Z]+[0-9]+|[a-z]+(?:[A-Z][a-z0-9]+)+)\b/g,
+  )) {
     keys.add(m[0].toLowerCase());
   }
   if (!phrases) return keys;
   const query = text.toLowerCase();
-  for (const phrase of query.matchAll(/[a-z]+(?:[ -]+[a-z]+)+/g)) {
+  for (const phrase of query.matchAll(/(?<![a-z])[a-z]+(?:[ -]+[a-z]+)+/g)) {
     const words = phrase[0].split(/[ -]+/);
     for (let i = 1; i < words.length; i++) {
       if (!common.has(words[i - 1]!) && !common.has(words[i]!)) keys.add(words.slice(i - 1, i + 1).join(' '));

@@ -195,18 +195,52 @@ export function whisperLanguage(setting: VoiceLanguage, ui: Lang, model?: VoiceM
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。！？、；：「」『』（）]/u;
 
+/**
+ * `text` with each marker such as `[BLANK_AUDIO]` as a space: what `/\[[^\]]*\]/g` gives, in linear time. No `[`
+ * after the last `]` starts one, and that expression read each of those to the end, so it reads only up to there.
+ */
+function withoutMarkers(text: string): string {
+  const last = text.lastIndexOf(']');
+  return text.slice(0, last + 1).replace(/\[[^\]]*\]/g, ' ') + text.slice(last + 1);
+}
+
+const NOISE = /音樂|音乐|掌聲|掌声|music|applause|silence/iu;
+
+/**
+ * `text` with each note of a noise in parentheses, `(音樂)`, `(applause)`, as a space: what
+ * `/[(（][^)）]*(音樂|…|silence)[^)）]*[)）]/giu` gives, in linear time. A note runs to the first `)` after its `(`,
+ * read once: a `(` inside a note that names no noise starts a note that names none either.
+ */
+function withoutNoiseNotes(text: string): string {
+  let out = '';
+  let copied = 0;
+  for (let open = 0; open < text.length; open++) {
+    if (text[open] !== '(' && text[open] !== '（') continue;
+    let close = open + 1;
+    while (close < text.length && text[close] !== ')' && text[close] !== '）') close++;
+    if (close === text.length) break;
+    if (NOISE.test(text.slice(open + 1, close))) {
+      out += `${text.slice(copied, open)} `;
+      copied = close + 1;
+    }
+    open = close;
+  }
+  return out + text.slice(copied);
+}
+
 /** The text Whisper heard, as one line: no markers such as [BLANK_AUDIO], no spaces between CJK segments. */
 export function cleanTranscript(text: string): string {
-  const lines = text
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/[(（][^)）]*(音樂|音乐|掌聲|掌声|music|applause|silence)[^)）]*[)）]/giu, ' ')
+  const lines = withoutNoiseNotes(withoutMarkers(text))
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
   let out = '';
+  // The last character so far, kept apart: reading it from `out` while it grows copies all of `out` each time.
+  let last = '';
   for (const line of lines) {
     if (!out) out = line;
-    else out += CJK.test(out.at(-1)!) && CJK.test(line[0]!) ? line : ` ${line}`;
+    else out += CJK.test(last) && CJK.test(line[0]!) ? line : ` ${line}`;
+    last = line.at(-1)!;
   }
   // Whisper puts spaces between segments; keep them only where a Latin word meets another.
   return out.replace(new RegExp(`(?<=${CJK.source}) +(?=${CJK.source})`, 'gu'), '');

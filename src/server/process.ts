@@ -11,6 +11,7 @@ import { isAbsolute, posix, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { StringDecoder } from 'node:string_decoder';
 import type { Duplex } from 'node:stream';
+import { nextOf } from '../shared/scan';
 import { findOnPath, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
 import { windowsLaunch, type WindowsLaunch } from './winLaunch';
@@ -772,7 +773,8 @@ export async function killAll(graceMs = KILL_GRACE_MS): Promise<void> {
   stopping.clear();
 }
 
-const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(\u0007|\u001b\\)/g;
+/** A control sequence: `ESC [`, parameters, intermediates, a final byte (each class apart, so read once). */
+const CSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/y;
 /**
  * A short program the server waits for, such as a probe (`lsof`, `ps`, `chflags`, `node --version`):
  * started directly, never through a shell, and killed (SIGKILL, so one that ignores SIGTERM cannot hold
@@ -801,8 +803,35 @@ export function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/**
+ * `s` without its terminal escapes: control sequences, and operating system commands (`ESC ]` to the first BEL after
+ * it, or else to the last `ESC \\`). What `/\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(\u0007|\u001b\\)/g` takes out,
+ * in linear time: that expression read to the end again from every `ESC ]` with no BEL after it.
+ */
 export function stripAnsi(s: string): string {
-  return s.replace(ANSI, '');
+  if (!s.includes('\u001b')) return s;
+  const nextBel = nextOf(s, '\u0007');
+  const lastSt = s.lastIndexOf('\u001b\\');
+  let out = '';
+  let copied = 0;
+  for (let at = s.indexOf('\u001b'); at >= 0; at = s.indexOf('\u001b', at)) {
+    let end = -1;
+    if (s[at + 1] === '[') {
+      CSI.lastIndex = at;
+      if (CSI.test(s)) end = CSI.lastIndex;
+    } else if (s[at + 1] === ']') {
+      const bel = nextBel(at + 2);
+      end = bel >= 0 ? bel + 1 : lastSt >= at + 2 ? lastSt + 2 : -1;
+    }
+    if (end < 0) {
+      at++;
+      continue;
+    }
+    out += s.slice(copied, at);
+    copied = end;
+    at = end;
+  }
+  return out + s.slice(copied);
 }
 
 /**

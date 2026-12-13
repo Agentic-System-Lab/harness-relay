@@ -114,8 +114,10 @@ export function parseTitleReply(text: string, structured?: unknown): string | un
   const bare = (s: string) =>
     s
       .trim()
-      .replace(/[.。]+$/, '')
-      .replace(/^["'“”‘’「『《]+|["'“”‘’」』》]+$/g, '')
+      // Each run at the end only from where it starts (from each of its characters, the square of its length).
+      .replace(/(?<![.。])[.。]+$/, '')
+      .replace(/^["'“”‘’「『《]+/, '')
+      .replace(/(?<!["'“”‘’」』》])["'“”‘’」』》]+$/, '')
       .trim();
   const title = bare(bare(raw.replace(/\s+/g, ' ')));
   if (!title) return undefined;

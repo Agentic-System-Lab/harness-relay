@@ -158,6 +158,78 @@ def can_answer_steps_card(
     Bool.and(Bool.not(is_reviewing),
       Bool.and(is_waiting_on_card, Bool.not(already_answered))))
 
+# Whether a finished reply's member is asked once more, in the same reply (`asksAgain()` in src/server/handoffGaps.ts,
+# `Orchestrator.turn()`): never once its run was stopped, nor without the session it resumes; for a project block
+# Harness Relay did not send or apply (`undone`, `applyTaskOps()`) in any run, and for the cards the reply left out
+# (`card_gaps`, `handoffGaps()`) only where someone may answer them (not an unattended run, an automation's that asks
+# nothing). The run that asks is the reply's last: what it leaves is said, never asked again (`still_undone` in
+# bend/projects.bend).
+def asks_again(stopped: Bool, has_session: Bool, unattended: Bool, card_gaps: Bool, undone: Bool) -> Bool:
+  match stopped:
+    case True{}:
+      False{}
+    case False{}:
+      match has_session:
+        case False{}:
+          False{}
+        case True{}:
+          match undone:
+            case True{}:
+              True{}
+            case False{}:
+              Bool.and(card_gaps, Bool.not(unattended))
+
+# What keeps a hand-off card (a fixed command proposed, a command for the user to run) from being acted on from its card
+# (`handoffCardBlock()` in src/server/handoffGaps.ts, `Orchestrator.takeHandoffs()`): native Windows, where Harness
+# Relay's own sandbox does not run; an automation's run, which nobody watched. Each run of the reply (its own, and the one
+# asking it again for what it left out) takes its cards with the reply's run's `from_automation`, so that no run of an
+# automation's opens one (checked in test/bend-verify.test.ts against the orchestrator's calls).
+type CardBlock is Data:
+  CardOpen{}
+  CardBlockedWindows{}
+  CardBlockedAutomation{}
+
+def handoff_card_block(native_windows: Bool, from_automation: Bool) -> CardBlock:
+  match native_windows from_automation:
+    case True{} _:
+      CardBlockedWindows{}
+    case False{} True{}:
+      CardBlockedAutomation{}
+    case False{} False{}:
+      CardOpen{}
+
+# Mirrors `wakesBefore()` in src/server/handoffGaps.ts: the chats a finished reply's project messages name are woken before
+# the run that asks it again only when none of its project blocks is asked for again (`asks_blocks`: `asks_again` on its
+# blocks alone), so that none starts on part of what it was sent.
+def wakes_before(asks_blocks: Bool) -> Bool:
+  Bool.not(asks_blocks)
+
+# Mirrors `wakesAfter()`: they are woken once the asking is done when its blocks were asked for again, whatever became of
+# that run (what the reply sent goes all the same), and when it asked for cards alone (`asked`) and that run finished
+# (`repaired`), for what it sent then.
+def wakes_after(asks_blocks: Bool, asked: Bool, repaired: Bool) -> Bool:
+  Bool.or(asks_blocks, Bool.and(asked, repaired))
+
+# Where a reply's turn stands with its project blocks (`Orchestrator.turn()`): its blocks just taken (`ReplyTaken`), the
+# run that asks it again (`ReplyAsking`), or its wake settled (`ReplySettled`: woken, or owed no more however its turn ended).
+type ReplyStage is Data:
+  ReplyTaken{}
+  ReplyAsking{}
+  ReplySettled{}
+
+# Mirrors `Store.holdSending()` / `Orchestrator.doneSending()`: a reply sends from when its blocks are taken until its wake
+# is settled, so through the run that asks it again only when its blocks are asked for again (`asks_blocks`): its wake
+# owed then (`wakes_before` false) and its messages still to come. Asked for cards alone, its wake went before that run.
+# What it sends meanwhile waits for it (`hold_on_send` in bend/projects.bend).
+def reply_sending(asks_blocks: Bool, stage: ReplyStage) -> Bool:
+  match stage:
+    case ReplyTaken{}:
+      True{}
+    case ReplyAsking{}:
+      asks_blocks
+    case ReplySettled{}:
+      False{}
+
 # Reviewing a lead review's replies again from its card (`mayReviewAgain()` in src/shared/review.ts,
 # `Orchestrator.reviewAgain()`): the user's click, never Relay's own. Only for a review that failed or was
 # skipped (`unfinished`) and ends the chat (`last`), while the team does not work, waits for no answer of the
