@@ -245,6 +245,36 @@ describe('a reply’s project messages while it is asked again', () => {
     expect(store.taskMessages('g', 'all').map((m) => m.text)).toEqual(['Part A.']);
   });
 
+  it("leaves them waiting at the next start while the user's Stop holds the chat they name, until the user goes on there", async () => {
+    const [hooks, compare] = project(['Hooks', 'Compare']);
+    hooksReply(new Promise(() => {}));
+    await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
+    await vi.waitFor(() => expect(asked()).toBe(true));
+    // The user's Stop holds Compare (a card's command they stopped there, say), saved with the chat; then the server dies
+    // with the reply still sending.
+    const held = store.get(compare!.id)!;
+    held.heldByStop = true;
+    store.saveHeldByStop(held);
+    const next = restart();
+    const nextStore = (next as unknown as { store: InstanceType<typeof Store> }).store;
+    expect(nextStore.get(compare!.id)!.heldByStop).toBe(true);
+    orchestrator.stopAll();
+    await orchestrator.settled(10_000);
+    // The wake at the next start is Harness Relay's own: it waits for the user, nothing started, the messages kept.
+    await withLang('en', () => next.wakePending());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(next.isRunning(compare!.id)).toBe(false);
+    expect(tookHooks()).toEqual([]);
+    expect(nextStore.pendingTaskWakeThreads().map((t) => t.id)).toEqual([compare!.id]);
+    expect(nextStore.get(compare!.id)!.heldByStop).toBe(true);
+    // The user goes on there: their message ends the hold, and what was sent goes with that run.
+    await withLang('en', () => next.send(compare!.id, 'Go on'));
+    await vi.waitFor(() => expect(tookHooks()).toHaveLength(1));
+    await vi.waitFor(() => expect(next.isRunning(compare!.id)).toBe(false), { timeout: 20_000, interval: 50 });
+    expect(tookHooks()[0]!.prompt).toContain('Part A.');
+    expect(nextStore.get(compare!.id)!.heldByStop).toBeUndefined();
+  });
+
   it('wakes the chat an earlier message named, held for the user’s review and let go meanwhile, once the reply is done', async () => {
     const [hooks, compare] = project(['Hooks', 'Compare'], 'manual');
     const repair = gate();

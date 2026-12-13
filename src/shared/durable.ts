@@ -372,37 +372,24 @@ export function signalFailsWithRun(i: SignalRunEndInput): boolean {
 }
 
 /**
- * Who a run's start, or a message put in the queue, comes from, for the user's Stop (`Conversation.heldByStop`):
- * - `relay`: Harness Relay itself: the messages that wait, the step a restart takes, a retry of an automation's time or
- *   event, a turn put off until a usage limit reset, a job's end, a project's wake or planned first message, a fix the
- *   team checks start, the team a design made answering;
- * - `after`: the user or their automation, whose act came in after the Stop that holds the chat: their message, a click
- *   that starts a run (Retry, Fix, Skip, a team confirmed, Start now), an automation's time or event, Run once now;
- * - `before`: the same, whose act came in before that Stop and reaches the chat after it (a message steered into a turn
- *   the Stop ended, put in the queue instead; an automation's time that came due, or an event found, while the team was
- *   busy, tried again).
+ * Who a run's start, or a message put in the queue, comes from, for the user's Stop (`Conversation.heldByStop`), told by
+ * where it comes from, never by when:
+ * - `user`: the user acting, as it reaches the server: their message, a click that starts a run (Retry, Fix, Skip, a
+ *   team confirmed, Start now, Read), Run once now;
+ * - `relay`: everything else, which the Stop holds back as the chat waiting for the user's answer does: the messages
+ *   that wait (one steered into a turn the Stop ended, put in the queue instead), an automation's time, event or
+ *   webhook call, the step a restart takes, a retry, a turn put off until a usage limit reset, a job's end, a project's
+ *   wake or planned first message, a fix the team checks start, the team a design made answering.
  */
-export type StopActor = 'relay' | 'before' | 'after';
-
-/**
- * Who acts (`StopActor`), from when: an act that came in at `at` on Harness Relay's clock (`Orchestrator.actNow()`: the
- * user's, stamped once where it comes in; an automation's time, when it came due; its event, when first found), against
- * the Stop that holds the chat since `since` (`Conversation.heldByStop`, on the same clock, which never gives one moment
- * twice). No act: Harness Relay's own.
- */
-export function stopActor(at: number | undefined, since: number | undefined): StopActor {
-  if (at === undefined) return 'relay';
-  return since === undefined || at > since ? 'after' : 'before';
-}
+export type StopActor = 'relay' | 'user';
 
 /**
  * The user's Stop, one decision wherever a run would start (`Orchestrator.start()`), a message joins the queue
- * (`enqueue()`) or an automation's message goes (`deliverScheduled()`), and at a restart (`recoveryStep()`'s
- * `stopped`): while it holds the chat, only the user or their automation acting after it starts anything (`starts`), and
- * that ends the hold (`held`); Harness Relay's own starts wait, and so does what the user sent before it.
+ * (`enqueue()`) or an automation's message goes (`trySendScheduled()`): while it holds the chat, only the user acting
+ * starts anything (`starts`), and that ends the hold (`held`); everything else waits for them.
  */
 export function stopGate(held: boolean, by: StopActor): { starts: boolean; held: boolean } {
-  const goesOn = by === 'after';
+  const goesOn = by === 'user';
   return { starts: !held || goesOn, held: held && !goesOn };
 }
 

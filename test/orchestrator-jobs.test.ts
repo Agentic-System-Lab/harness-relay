@@ -451,13 +451,13 @@ describe('background jobs in a conversation', () => {
       release();
       fake.gate = Promise.resolve();
       await finish(conv.id);
-      expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
       // The job ends: Harness Relay's own message, it waits in the queue, and the Stop still holds the chat.
       runs[0]!.end({ code: 0 });
       const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
       await vi.waitFor(() => expect(cardOf(reply)!.woke).toBe('queued'));
       expect(conv.queue?.map((m) => m.eventSource)).toEqual(['job']);
-      expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
       await orchestrator.exclusive(conv.id, 'busy', async () => undefined);
       expect(orchestrator.isRunning(conv.id)).toBe(false);
       expect(calls).toHaveLength(2);

@@ -2635,7 +2635,7 @@ export function createApp({
     if (!b.agents && !b.settings) return save(); // renaming is fine while the team replies
     let confirmed = false;
     // The user acting now, for their Stop: the team set by hand answers as their act (`startConfirmed()`).
-    const act = orchestrator.actNow(conv.id);
+    const act = orchestrator.userAct(conv.id);
     // Reserved while the workspace is prepared, so no run starts with half-changed settings.
     const res = await orchestrator.exclusive(
       conv.id,
@@ -3012,7 +3012,7 @@ export function createApp({
       store.saveSchedule(store.get(id)!);
       orchestrator.emitConversation(store.get(id)!);
     }
-    // (A call comes after any Stop of the user's, so it is never held back by one: `held` is refused all the same.)
+    // Not taken (the user's Stop holding the chat too, `held`): 409, and the caller calls again later.
     if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed' || sent.result === 'held') {
       const reason = sent.reason ?? t().scheduleBusy;
       throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1));
@@ -3041,8 +3041,8 @@ export function createApp({
   // Send the schedule's message now, as it would be sent when it comes due (its times stay as they are).
   // `chatId`: the conversation it opened, for a schedule that opens a new one each time.
   app.post('/api/conversations/:id/schedule/run', async (c) => {
-    const sent = await orchestrator.sendScheduled(c.req.param('id'));
-    // (The user's own click comes after any Stop of theirs, so it is never held back by one: `held` is refused all the same.)
+    // The user's own click: it goes after their Stop and ends it (`stopGate()`), so it is never `held`.
+    const sent = await orchestrator.sendScheduled(c.req.param('id'), undefined, { byUser: true });
     if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed' || sent.result === 'held') {
       const reason = sent.reason ?? t().scheduleBusy;
       throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1), sent.result === 'failed' ? sent.code : undefined);

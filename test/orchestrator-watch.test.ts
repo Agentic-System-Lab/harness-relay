@@ -210,20 +210,19 @@ describe('automations that start when something happens', () => {
     expect(w(conv)!.lastUid).toBe(8);
   });
 
-  it("keeps mail found while the team was busy held by the user's Stop that came after it, however often it is checked again, and sends it once they go on", async () => {
+  it("keeps mail found while the team was busy held while the user's Stop holds the chat, however often it is checked, and sends it once they go on", async () => {
     reset();
     orchestrator.clock = () => now;
     const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
     watching(conv);
     newMail(5, 6);
     await scheduler().watchTick();
-    // Found while a request holds the chat: held, when it was found kept.
+    // Found while a request holds the chat: held.
     let release!: () => void;
     const busy = orchestrator.exclusive(conv.id, 'busy', () => new Promise<void>((r) => (release = r)));
     now = T0 + WATCH_LIMITS.checkMinutes * MIN;
-    const found = now;
     await scheduler().watchTick();
-    expect(w(conv)).toMatchObject({ lastUid: 5, held: expect.any(String), heldSince: found });
+    expect(w(conv)).toMatchObject({ lastUid: 5, held: expect.any(String) });
     release();
     await busy;
     // The user's run, stopped after it was found.
@@ -237,8 +236,8 @@ describe('automations that start when something happens', () => {
     go();
     fake.gate = Promise.resolve();
     await finish(conv.id);
-    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
-    // Its next checks: held by the Stop, the source not asked again, when it was found kept.
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // Its next checks: held by the Stop, the source not asked again.
     const asked = given.length;
     for (let i = 0; i < 3; i++) {
       now += WATCH_LIMITS.checkMinutes * MIN;
@@ -247,8 +246,8 @@ describe('automations that start when something happens', () => {
     }
     expect(given).toHaveLength(asked);
     expect(scheduled(conv)).toEqual([]);
-    expect(w(conv)).toMatchObject({ lastUid: 5, held: expect.stringContaining('You stopped the team'), heldSince: found });
-    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+    expect(w(conv)).toMatchObject({ lastUid: 5, held: expect.stringContaining('You stopped the team') });
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
     // The user goes on: the next check sends it.
     await withLang('en', () => orchestrator.send(conv.id, 'go on'));
     await finish(conv.id);
@@ -257,7 +256,6 @@ describe('automations that start when something happens', () => {
     await finish(conv.id);
     expect(scheduled(conv)).toHaveLength(1);
     expect(w(conv)!.held).toBeUndefined();
-    expect(w(conv)!.heldSince).toBeUndefined();
     expect(w(conv)!.lastUid).toBe(6);
   });
 
@@ -683,7 +681,7 @@ describe('automations that start when something happens', () => {
     expect(JSON.parse(sent[0]!.event!).files.map((f: { path: string }) => f.path)).toEqual(['invoice.pdf']);
   });
 
-  it("keeps a file found while the team was busy held by the user's Stop that came after it, though each check sends it again, and sends it once they go on", async () => {
+  it("keeps a file found while the team was busy held while the user's Stop holds the chat, though each check sends it again, and sends it once they go on", async () => {
     reset();
     const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
     watching(conv, { repeat: { kind: 'event', triggers: [{ source: 'file', pattern: '*.pdf' }] } });
@@ -693,15 +691,14 @@ describe('automations that start when something happens', () => {
     now = Date.now();
     orchestrator.clock = () => now;
     await s().check(conv.id);
-    // An invoice arrives while the team is busy: held, when it was found kept.
+    // An invoice arrives while the team is busy: held.
     writeFileSync(join(project, 'invoice.pdf'), 'pdf');
     utimesSync(join(project, 'invoice.pdf'), (now - 60_000) / 1000, (now - 60_000) / 1000);
     const busy = vi.spyOn(orchestrator, 'sendScheduled').mockResolvedValueOnce({ result: 'busy', reason: 'the team is busy' });
     now += 60_000;
-    const found = now;
     await s().check(conv.id);
     busy.mockRestore();
-    expect(w(conv)).toMatchObject({ held: 'the team is busy', heldSince: found });
+    expect(w(conv)).toMatchObject({ held: 'the team is busy' });
     // The user's run, stopped after it was found.
     let go!: () => void;
     fake.gate = new Promise((r) => (go = r));
@@ -713,16 +710,15 @@ describe('automations that start when something happens', () => {
     go();
     fake.gate = Promise.resolve();
     await finish(conv.id);
-    // Each check finds it again and tries to send it (a folder is looked at all the same): held each time, when it was
-    // found kept, nothing sent.
+    // Each check finds it again and tries to send it (a folder is looked at all the same): held each time, nothing sent.
     for (let i = 0; i < 3; i++) {
       now += 60_000;
       await s().check(conv.id);
       await finish(conv.id);
     }
     expect(scheduled(conv)).toEqual([]);
-    expect(w(conv)).toMatchObject({ held: expect.stringContaining('You stopped the team'), heldSince: found });
-    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+    expect(w(conv)).toMatchObject({ held: expect.stringContaining('You stopped the team') });
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
     // The user goes on: the next check sends it.
     await withLang('en', () => orchestrator.send(conv.id, 'go on'));
     await finish(conv.id);

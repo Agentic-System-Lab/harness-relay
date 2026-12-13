@@ -622,7 +622,7 @@ describe('a project that goes on by itself', () => {
     fake.gate = new Promise(() => undefined);
     const heldByStop = (id: string) => {
       const c = store.get(id)!;
-      c.heldByStop = Date.now();
+      c.heldByStop = true;
       store.saveHeldByStop(c);
     };
     for (const how of ['start', 'read'] as const) {
@@ -642,7 +642,7 @@ describe('a project that goes on by itself', () => {
         store.taskOpenings(g).map((o) => o.convId),
         how,
       ).toContain(api.id);
-      expect(store.get(api.id)!.heldByStop, how).toEqual(expect.any(Number));
+      expect(store.get(api.id)!.heldByStop, how).toBe(true);
       // The user's own act: sent, the hold ended.
       if (how === 'start') await orchestrator.openTaskNow(api.id);
       else {

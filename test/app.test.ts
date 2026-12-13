@@ -2837,7 +2837,7 @@ describe('a team design waiting for confirmation', () => {
       const conv = await waiting();
       // Held by the user's Stop (a card's command they stopped while the design waited, say).
       const live = store.get(conv.id)!;
-      live.heldByStop = Date.now();
+      live.heldByStop = true;
       store.saveHeldByStop(live);
       const res =
         how === 'confirm'
@@ -4895,6 +4895,25 @@ describe('schedules', () => {
     expect(live.messages[0]).toMatchObject({ scheduled: true });
     expect(live.queue).toEqual([expect.objectContaining({ scheduled: true })]);
     expect(live.schedule!.lastResult).toBeUndefined(); // running it by hand leaves the schedule's record as it is
+    orchestrator.stop(conv.id);
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+  });
+
+  it("runs the schedule now after the user's Stop: their own click, which goes and ends the hold", async () => {
+    const conv = await createConversation({ permission: 'read-only' });
+    const run = () => app.request(`/api/conversations/${conv.id}/schedule/run`, json('POST', {}, { 'x-relay-lang': 'en' }));
+    await put(conv.id, valid);
+    expect((await run()).status).toBe(202);
+    expect(orchestrator.isRunning(conv.id)).toBe(true);
+    orchestrator.stop(conv.id);
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // Not an automation acting on its own, which would wait: the user's click starts the run, and the chat is theirs.
+    const again = await run();
+    expect(again.status).toBe(202);
+    expect(await again.json()).toEqual({ ok: true, queued: false });
+    expect(orchestrator.isRunning(conv.id)).toBe(true);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
     orchestrator.stop(conv.id);
     await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
   });

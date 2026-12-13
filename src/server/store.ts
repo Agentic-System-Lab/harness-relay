@@ -1839,7 +1839,7 @@ export class Store {
       ...(c.allow_rules ? { allowRules: parseJson(c.allow_rules, []) } : {}),
       ...queueOf(c.queue, messages),
       ...pauseOf(c.pause),
-      ...(c.held_by_stop ? { heldByStop: c.held_by_stop } : {}),
+      ...(c.held_by_stop ? { heldByStop: true as const } : {}),
       ...(schedule ? { schedule } : {}),
       ...branchOf(c.branch),
     };
@@ -1992,19 +1992,19 @@ export class Store {
   /** Persist whether the user's Stop holds the chat, and since when (`Conversation.heldByStop`; 0: not held). */
   saveHeldByStop(conv: Conversation): void {
     if (this.deleted.has(conv.id)) return;
-    this.db.prepare('UPDATE conversations SET held_by_stop = ? WHERE id = ?').run(conv.heldByStop ?? 0, conv.id);
+    this.db.prepare('UPDATE conversations SET held_by_stop = ? WHERE id = ?').run(conv.heldByStop ? 1 : 0, conv.id);
   }
 
   /**
-   * The user's Stop (`Orchestrator.stopHold()`): the chat held from its time (`Conversation.heldByStop`) and, when it stops
-   * the team's run, that run's record marked as theirs (`DurableRunStore.markStopped()`), in one write: a restart finds
+   * The user's Stop (`Orchestrator.stopHold()`): the chat held (`Conversation.heldByStop`) and, when it stops the team's
+   * run (`runId`), that run's record marked as theirs (`DurableRunStore.markStopped()`), in one write: a restart finds
    * both or neither.
    */
-  saveStop(conv: Conversation, runs: boolean): void {
+  saveStop(conv: Conversation, runId: string | undefined): void {
     if (this.deleted.has(conv.id)) return;
     transaction(this.db, () => {
       this.saveHeldByStop(conv);
-      if (runs) this.durable.markStopped(conv.id);
+      if (runId) this.durable.markStopped(runId);
     });
   }
 

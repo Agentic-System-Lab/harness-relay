@@ -228,7 +228,7 @@ describe('secrets cards', () => {
     const { msg, part } = partOf(conv.id, 'secrets');
     // Held by the user's Stop (as one read back after a restart is).
     const held = store.get(conv.id)!;
-    held.heldByStop = Date.now();
+    held.heldByStop = true;
     store.saveHeldByStop(held);
     const refused = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new HttpError(409, 'busy'));
     await withLang('en', () => orchestrator.answerSecrets(conv.id, msg.id, part.id, { decline: true }));
@@ -597,7 +597,7 @@ describe('fixed command cards', () => {
       expect(offered.at(-1)).toBe(false);
       expect(held.at(-1)).toBe(false);
       // As when it stops the team, the chat's Stop holds the chat for the user until they go on (`heldByStop`).
-      expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
       await orchestrator.send(conv.id, 'go on');
       expect(store.get(conv.id)!.heldByStop).toBeUndefined();
       await finish(conv.id);
@@ -609,7 +609,7 @@ describe('fixed command cards', () => {
       orchestrator.stopCommand(conv.id, id);
       await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run).toMatchObject({ status: 'error', stopped: true }));
       expect(h.aborted).toBe(true);
-      expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
       await orchestrator.send(conv.id, 'go on again');
       expect(store.get(conv.id)!.heldByStop).toBeUndefined();
       await finish(conv.id);
@@ -1816,6 +1816,10 @@ describe('a schedule that runs a fixed command first', () => {
       expect(await pending).toEqual({ result: 'skipped', reason: 'the fixed command "check" was stopped before it ended' });
       expect(calls).toHaveLength(0);
       expect(store.get(conv.id)!.messages.some((m) => m.author.kind === 'user')).toBe(false);
+      // The user's Stop holds the chat: the automation's next time waits for them, its command not run.
+      const runs = ran.length;
+      expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toMatchObject({ result: 'held' });
+      expect(ran).toHaveLength(runs);
     } finally {
       orchestrator.fixedCommandDeps = deps;
     }
@@ -1828,8 +1832,9 @@ describe('a schedule that runs a fixed command first', () => {
     };
     try {
       play = () => ({ code: 0, stdout: 'Submitted' });
-      // Exit 0 sends nothing to the team, as ever; the chat's note names the hosts.
-      expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toEqual({ result: 'ran' });
+      // Exit 0 sends nothing to the team, as ever; the chat's note names the hosts. (The user's Run once now, which
+      // goes on after their Stop.)
+      expect(await withLang('en', () => orchestrator.sendScheduled(conv.id, undefined, { byUser: true }))).toEqual({ result: 'ran' });
       expect(calls).toHaveLength(0);
       const note = store.get(conv.id)!.messages.at(-1)!;
       expect(note.author.kind).toBe('system');

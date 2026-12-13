@@ -46,7 +46,7 @@ describe('schedules', () => {
   const T0 = Date.UTC(2026, 0, 5, 8, 0);
   let now = T0;
   const scheduler = () => new Scheduler(store, orchestrator, () => now);
-  // One clock, as on the server: the user's Stop and an automation's times are compared on it (`stopActor()`).
+  // One clock, as on the server.
   beforeEach(() => {
     orchestrator.clock = () => now;
   });
@@ -739,7 +739,7 @@ describe('schedules', () => {
     expect(told('Alice')).toEqual([false]);
   });
 
-  it('sends an earlier scheduled message left waiting after Stop at the next time, once', async () => {
+  it("skips the next time while the user's Stop holds the chat, and sends the earlier scheduled message left waiting with what they do next, once", async () => {
     const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
     schedule(conv);
     hold('Alice');
@@ -755,11 +755,16 @@ describe('schedules', () => {
     now = T0 + 2 * HOUR;
     await scheduler().tick();
     await finish(conv.id);
+    // Skipped, as while the chat waits for the user's answer; the earlier one still waits.
+    expect(conv.queue).toHaveLength(1);
+    expect(conv.schedule).toMatchObject({ lastResult: 'skipped', nextRunAt: T0 + 3 * HOUR });
+    expect(conv.schedule!.lastError).toContain('You stopped the team');
+    // The user goes on (Continue): it goes with that, once.
+    await orchestrator.send(conv.id, '');
+    await finish(conv.id);
     expect(conv.queue).toEqual([]);
     expect(conv.messages.filter((m) => m.scheduled)).toHaveLength(1);
     expect(said(conv).slice(-3)).toEqual(['scheduled check', '@Alice', '@Bob']);
-    expect(conv.schedule).toMatchObject({ lastResult: 'sent', nextRunAt: T0 + 3 * HOUR });
-    expect(notes(conv).some((n) => n.includes('still waiting'))).toBe(false);
   });
 
   it('sends its message while another conversation writes in the same folder: its team works in a worktree of its own', async () => {
@@ -959,8 +964,7 @@ describe('schedules', () => {
     expect(textOf(agentMessages(conv).at(-1)!)).toBe('Alice installed');
   });
 
-  it("asks when a scheduled send also delivers the user's own waiting message", async () => {
-    // Before its time: the user's Stop comes before it.
+  it("asks when a scheduled send (the user's Run once now) also delivers the user's own waiting message", async () => {
     now = T0;
     const conv = solo();
     schedule(conv);
@@ -973,8 +977,13 @@ describe('schedules', () => {
     expect(conv.queue).toHaveLength(1); // the user's, kept after Stop
 
     fake.gates = {};
+    // Its time, while the user's Stop holds the chat: skipped. Their Run once now goes, with what they wrote.
     now = T0 + HOUR;
     await scheduler().tick();
+    await finish(conv.id);
+    expect(conv.schedule).toMatchObject({ lastResult: 'skipped' });
+    expect(conv.queue).toHaveLength(1);
+    await orchestrator.sendScheduled(conv.id, now, { byUser: true });
     await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
     expect(said(conv).slice(-3)).toEqual(['please install', 'scheduled check', '@Alice']);
     orchestrator.stop(conv.id);
@@ -1206,7 +1215,7 @@ describe('schedules', () => {
       release();
       await finish(conv.id);
       const live = store.get(conv.id)!;
-      live.heldByStop = Date.now();
+      live.heldByStop = true;
       store.saveHeldByStop(live);
       calls.length = 0;
       orchestrator.confirmPlan(conv.id, planOf(conv).id);

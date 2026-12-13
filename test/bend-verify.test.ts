@@ -123,7 +123,6 @@ import {
   shouldContinueAsNew,
   signalDisposition,
   heldForUser,
-  stopActor,
   stopGate,
   stopHoldAfter,
   type StopActor,
@@ -2713,7 +2712,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('cross-checks the durable runs (records, restart recovery, timers, a turn put off for a usage limit, reminders, heartbeat, signals) against bend/durable.bend', async () => {
+  // Records, restart recovery, timers, a turn put off for a usage limit, reminders, heartbeat, signals, the Stop's hold.
+  it('cross-checks the durable runs against bend/durable.bend', { timeout: stuck(30_000) }, async () => {
     const dur = await load('durable');
     const tag = (v: unknown) => (v as { $: string }).$;
     const statuses: [DurableRunStatus, string][] = [
@@ -2899,7 +2899,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const waitingUser of [false, true])
         for (const tools of [0, 1, 2])
           for (const past of [false, true]) {
-            const ts = heartbeatExpired({ heartbeatMs: enabled ? 1000 : 0, elapsedMs: past ? 1000 : 999, waitingUser, activeTools: tools });
+            const ts = heartbeatExpired({
+              heartbeatMs: enabled ? 1000 : 0,
+              elapsedMs: past ? 1000 : 999,
+              waitingUser,
+              activeTools: tools,
+            });
             expect(ts).toBe(dur.heartbeat_expired!(enabled, waitingUser, tools > 0, past));
           }
 
@@ -3088,14 +3093,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               }
 
     // The user's Stop (`stopGate()`, the one decision `start()`, `enqueue()` and an automation's send apply), from either
-    // state, for whoever acts; then every run of up to four events (a Stop, Harness Relay's own start, the user acting
-    // before the latest Stop or after it), from either state, one at a time as the orchestrator applies them: the hold
-    // after it and how many of them start.
-    const actor: Record<StopActor, string> = { relay: 'ByRelay', before: 'ByUserBefore', after: 'ByUserAfter' };
+    // state, for whoever acts; then every run of up to four events (a Stop, any start but the user's, the user acting),
+    // from either state, one at a time as the orchestrator applies them: the hold after it and how many of them start.
+    const actor: Record<StopActor, string> = { relay: 'ByRelay', user: 'ByUser' };
     const bendEvent = (e: StopHoldEvent) => (e === 'stop' ? { $: 'HoldStop' } : { $: 'HoldAct', by: { $: actor[e] } });
-    const holdEvents: StopHoldEvent[] = ['stop', 'relay', 'before', 'after'];
+    const holdEvents: StopHoldEvent[] = ['stop', 'relay', 'user'];
     for (const held of [false, true]) {
-      for (const by of ['relay', 'before', 'after'] as const) {
+      for (const by of ['relay', 'user'] as const) {
         const b = dur.stop_gate!(held, { $: actor[by] }) as { held: boolean; starts: boolean };
         expect(stopGate(held, by)).toEqual({ starts: b.starts, held: b.held });
       }
@@ -3116,40 +3120,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(starts).toBe(Number(dur.starts_along!(list, from)));
         }
 
-    // Who acts, from when (`stopActor()`): every act's time (none: Harness Relay's own) against every hold (none: not
-    // held), as the model says (`stop_actor`).
-    const bendTime = (at: number | undefined) => (at === undefined ? { $: 'NoAct' } : { $: 'ActAt', t: at });
-    const bendSince = (since: number | undefined) => (since === undefined ? { $: 'NotHeld' } : { $: 'HeldAt', t: since });
-    for (const at of [undefined, 0, 1, 2, 3])
-      for (const since of [undefined, 0, 1, 2, 3])
-        expect(actor[stopActor(at, since)], JSON.stringify({ at, since })).toBe(tag(dur.stop_actor!(bendTime(at), bendSince(since))));
-
-    // Who acts, from when, as the orchestrator stamps it (`actNow()`, `tick()`, `stopHold()`, `actorOf()`), whatever the
-    // computer's clock does (standing still, going back, behind the saved Stop after a restart): an act stamped in a chat
-    // held or not, then every run of up to four events before it reaches the chat (a Stop, the user going on, Harness
-    // Relay's own start, Harness Relay started again with the chat as saved), as the model says (`stamp_stand`,
-    // `stand_after`, `stand_actor`, `stand_held`, `stand_gate`; a restart changes nothing there).
+    // The same, as the orchestrator keeps the hold (`stopHold()`, `userAct()`) and saves it: from a chat held or not, every
+    // run of up to five events (a Stop, the user acting, any other start, Harness Relay started again with the chat as
+    // saved), the hold in memory and as saved after each, as the model says (`hold_after`; a restart changes nothing).
     {
       const db = openDatabase(':memory:');
       try {
-        type Inner = {
-          actNow: (id: string) => { at: number };
-          actorOf: (conv: Conversation, act: { at: number } | undefined) => StopActor;
-          stopHold: (id: string, event: StopHoldEvent) => void;
-          clock: () => number;
-        };
+        type Inner = { userAct: (id: string) => 'user'; stopHold: (id: string, event: StopHoldEvent) => void };
         let store = new Store(db);
         let inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
-        const restart = () => {
-          store = new Store(db);
-          const clock = inner.clock;
-          inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
-          // Its computer's clock behind every moment stamped before.
-          inner.clock = () => clock() - 1_000_000;
-        };
         store.create({
-          id: 'stamps',
-          title: 'Stamps',
+          id: 'holds',
+          title: 'Holds',
           createdAt: 1,
           updatedAt: 1,
           agents: [],
@@ -3158,49 +3140,31 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           worktrees: {},
           settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: outDir },
         });
-        const kinds = ['stop', 'goOn', 'other', 'restart'] as const;
-        const bendBetween: Record<(typeof kinds)[number], string> = { stop: 'BStop', goOn: 'BGoOn', other: 'BOther', restart: 'BOther' };
+        const kinds = ['stop', 'user', 'other', 'restart'] as const;
         const traces = (n: number): (typeof kinds)[number][][] =>
           n === 0 ? [[]] : traces(n - 1).flatMap((r) => kinds.map((e) => [...r, e]));
-        for (const [clockName, clock] of [
-          ['still', () => () => 1_000],
-          [
-            'back',
-            () => {
-              let c = 1_000_000;
-              return () => (c -= 7);
-            },
-          ],
-        ] as const) {
-          inner.clock = clock();
-          for (let len = 0; len <= 4; len++)
-            for (const evs of traces(len))
-              for (const held of [false, true]) {
-                let conv = store.get('stamps')!;
-                // From a chat held (the user's Stop) or not (an act of theirs after it).
-                inner.stopHold(conv.id, held ? 'stop' : inner.actorOf(conv, inner.actNow(conv.id)));
-                expect(conv.heldByStop !== undefined).toBe(held);
-                const act = inner.actNow(conv.id);
-                for (const e of evs) {
-                  if (e === 'restart') {
-                    restart();
-                    conv = store.get('stamps')!;
-                  } else
-                    inner.stopHold(conv.id, e === 'stop' ? 'stop' : e === 'goOn' ? inner.actorOf(conv, inner.actNow(conv.id)) : 'relay');
+        for (let len = 0; len <= 5; len++)
+          for (const evs of traces(len))
+            for (const from of [false, true]) {
+              inner.stopHold('holds', from ? 'stop' : inner.userAct('holds'));
+              const model: unknown[] = [];
+              for (const e of evs) {
+                if (e === 'restart') {
+                  store = new Store(db);
+                  inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
+                  continue;
                 }
-                const by = inner.actorOf(conv, act);
-                const h = conv.heldByStop !== undefined;
-                const list = evs.reduceRight<unknown>((tail, e) => ({ $: 'Con', head: { $: bendBetween[e] }, tail }), { $: 'Nil' });
-                const stand = dur.stand_after!(list, dur.stamp_stand!(held));
-                const label = JSON.stringify({ clockName, held, evs });
-                expect(actor[by], label).toBe(tag(dur.stand_actor!(stand)));
-                expect(h, label).toBe(dur.stand_held!(stand));
-                const gate = dur.stand_gate!(stand) as { held: boolean; starts: boolean };
-                expect(stopGate(h, by), label).toEqual({ starts: gate.starts, held: gate.held });
-                // Saved as it is in memory.
-                expect(new Store(db).get(conv.id)!.heldByStop, label).toBe(conv.heldByStop);
+                const event: StopHoldEvent = e === 'stop' ? 'stop' : e === 'user' ? inner.userAct('holds') : 'relay';
+                inner.stopHold('holds', event);
+                model.push(bendEvent(event));
               }
-        }
+              const conv = store.get('holds')!;
+              const list = model.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+              const label = JSON.stringify({ from, evs });
+              expect(conv.heldByStop === true, label).toBe(dur.hold_after!(list, from));
+              // Saved as it is in memory.
+              expect(new Store(db).get(conv.id)!.heldByStop, label).toBe(conv.heldByStop);
+            }
       } finally {
         db.close();
       }

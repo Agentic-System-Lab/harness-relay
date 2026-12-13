@@ -327,33 +327,35 @@ describe('a schedule that tracks a goal', () => {
     expect(stopped.schedule!.nextRunAt).toBe(T0 + 25 * HOUR);
   });
 
-  it("leaves its retry waiting while the user's Stop holds the chat, Harness Relay's own try: neither sent, queued nor counted, sent at the next look once the user goes on", async () => {
+  it("skips its retry while the user's Stop holds the chat, as while the chat waits for their answer: not sent nor queued, a note says why, the next time comes as it would", async () => {
     const conv = tracked();
     const at = T0 + HOUR + 5 * MIN;
     conv.schedule!.tracking = { status: 'working', notes: [], retry: { due: T0 + HOUR, attempt: 1, at } };
     conv.schedule!.nextRunAt = at;
     store.saveSchedule(conv);
-    conv.heldByStop = T0;
+    conv.heldByStop = true;
     store.saveHeldByStop(conv);
-    // Looked at again and again, for longer than a busy time is and past being late (`BUSY_RETRY_MS`, `MISSED_AFTER_MS`):
-    // it waits, never given up.
+    now = at;
     const s = scheduler();
-    for (const later of [0, 10, 40, 90]) {
-      now = at + later * MIN;
-      await s.tick();
-      await finish(conv.id);
-    }
+    await s.tick();
+    await finish(conv.id);
     expect(calls).toEqual([]);
-    expect(store.get(conv.id)!.heldByStop).toBe(T0);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
     expect(store.get(conv.id)!.queue ?? []).toEqual([]);
-    expect(conv.schedule!.tracking!.retry).toEqual({ due: T0 + HOUR, attempt: 1, at });
-    expect(conv.schedule!.nextRunAt).toBe(at);
-    // The user goes on; the next look sends it.
+    expect(conv.schedule).toMatchObject({ lastResult: 'skipped', lastError: expect.stringContaining('You stopped the team') });
+    expect(conv.schedule!.tracking!.retry).toBeUndefined();
+    expect(conv.schedule!.nextRunAt).toBe(T0 + 25 * HOUR);
+    // Not tried again at a later look.
+    now = at + 10 * MIN;
+    await s.tick();
+    await finish(conv.id);
+    expect(calls).toEqual([]);
+    // The user goes on; the next time goes as it would.
     await orchestrator.send(conv.id, 'go on');
     await finish(conv.id);
     expect(calls).toHaveLength(1);
     expect(store.get(conv.id)!.heldByStop).toBeUndefined();
-    now += MIN;
+    now = T0 + 25 * HOUR;
     await s.tick();
     await finish(conv.id);
     expect(calls).toHaveLength(2);

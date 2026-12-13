@@ -710,7 +710,7 @@ describe('team checks: commands', () => {
     release();
     fake.gate = Promise.resolve();
     await finish(conv.id);
-    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
     // Check again; meanwhile the user writes: it waits for the commands' result, and they went on.
     let open!: () => void;
     orchestrator.checkCommandDeps = gated(new Promise((r) => (open = r)));
@@ -743,7 +743,7 @@ describe('team checks: commands', () => {
     await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
     await finish(conv.id);
     expect(calls).toHaveLength(before);
-    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
     expect(conv.queue?.map(textOf)).toEqual(['MEANWHILE']);
     await orchestrator.send(conv.id, 'go on');
     await finish(conv.id);
@@ -759,7 +759,7 @@ describe('team checks: commands', () => {
     await finish(conv.id);
     const card = lastCard(conv);
     const live = store.get(conv.id)!;
-    live.heldByStop = Date.now();
+    live.heldByStop = true;
     store.saveHeldByStop(live);
     fake.during = (name) => name === 'Bob' && writeFileSync(join(project, '.env'), 'A=1\n');
     calls.length = 0;
@@ -785,7 +785,7 @@ describe('team checks: commands', () => {
     expect(conv.queue?.map(textOf)).toEqual(['WAITING']);
     // Then the user's Stop holds the chat (one of a fixed command's, say).
     const live = store.get(conv.id)!;
-    live.heldByStop = Date.now();
+    live.heldByStop = true;
     store.saveHeldByStop(live);
     calls.length = 0;
     orchestrator.skipChecks(conv.id, lastCard(conv).id);

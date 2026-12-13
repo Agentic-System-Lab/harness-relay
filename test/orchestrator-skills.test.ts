@@ -783,7 +783,7 @@ describe('skills picked with /', () => {
       expect(held).toMatchObject({ result: 'busy', reason: expect.any(String) });
       expect(conv.queue ?? []).toHaveLength(0);
       // A watch's source is not checked meanwhile: what it found could not go now.
-      expect(orchestrator.scheduledHold(conv.id, undefined)).toBe((held as { reason: string }).reason);
+      expect(orchestrator.scheduledHold(conv.id)).toBe((held as { reason: string }).reason);
     } finally {
       release();
       await finish(conv.id);
@@ -927,7 +927,7 @@ describe('skills picked with /', () => {
     // again a little later instead, as the chat itself is, and a watch's source is not checked meanwhile.
     const held = await orchestrator.sendScheduled(conv.id);
     expect(held).toMatchObject({ result: 'busy', reason: expect.any(String) });
-    expect(orchestrator.scheduledHold(conv.id, undefined)).toBe((held as { reason: string }).reason);
+    expect(orchestrator.scheduledHold(conv.id)).toBe((held as { reason: string }).reason);
     expect(chats()).toBe(before);
     // Nor does its fixed command run meanwhile: what it found could not go to a team before the design.
     const command = vi
@@ -1348,7 +1348,7 @@ describe('skills picked with /', () => {
       { name: DOCTOR_SKILL, source: 'builtin', provider: 'claude', agentId: LEAD_SKILL_AGENT_ID, agentName: '首席成員' },
     ]);
     automation(conv, `/${DOCTOR_SKILL} weekly check`, created.skills);
-    expect(orchestrator.scheduledHold(conv.id, undefined)).toBeUndefined();
+    expect(orchestrator.scheduledHold(conv.id)).toBeUndefined();
     const sent = await orchestrator.sendScheduled(conv.id);
     expect(sent).toEqual({ result: 'sent' });
     await finish(conv.id);
@@ -1489,7 +1489,7 @@ describe('skills picked with /', () => {
     expect(textOf(note!)).not.toContain(LEAD_SKILL_AGENT_ID);
   });
 
-  it("keeps a skills time found busy before the user's Stop held after it, however late its next look, and sends it once they go on", async () => {
+  it("skips a skills time found busy once the user's Stop holds the chat, as while it waits for their answer, and sends the next one once they went on", async () => {
     withNative();
     librarySkills();
     const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
@@ -1509,35 +1509,33 @@ describe('skills picked with /', () => {
     now = T0;
     await withLang('en', () => s.tick());
     expect(store.get(conv.id)!.schedule!.nextRunAt).toBe(T0);
-    // The user stops the team after it came.
+    // The user stops the team.
     now = T0 + MIN;
     orchestrator.stop(conv.id);
     release();
     fake.gate = Promise.resolve();
     await finish(conv.id);
-    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
-    // Its next looks, long after: held, never sent, never skipped as busy or missed.
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // Its next look: skipped, as while the chat waits for the user's answer, never sent; its next time, a day on (counted
+    // from when the schedule was saved).
     calls.length = 0;
-    for (const later of [2, 30, 90]) {
-      now = T0 + later * MIN;
-      await withLang('en', () => s.tick());
-      await finish(conv.id);
-    }
+    now = T0 + 2 * MIN;
+    await withLang('en', () => s.tick());
+    await finish(conv.id);
     expect(calls).toEqual([]);
-    expect(store.get(conv.id)!.schedule).toMatchObject({ nextRunAt: T0 });
-    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
-    // The user goes on; its next look sends it, to its member.
+    expect(store.get(conv.id)!.schedule).toMatchObject({ lastResult: 'skipped', nextRunAt: T0 - MIN + 24 * 60 * MIN });
+    expect(store.get(conv.id)!.schedule!.lastError).toContain('You stopped the team');
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // The user goes on; that time goes as before, to its member.
     await withLang('en', () => orchestrator.send(conv.id, 'go on'));
     await finish(conv.id);
     expect(store.get(conv.id)!.heldByStop).toBeUndefined();
     calls.length = 0;
-    now += MIN;
+    now = T0 - MIN + 24 * 60 * MIN;
     await withLang('en', () => s.tick());
     await finish(conv.id);
     expect(calls.map((c) => c.name)).toEqual(['Bob']);
     expect(told(calls[0]!.prompt, 'alpha')).toBe(true);
-    // Its next time, a day on (counted from when the schedule was saved).
-    expect(store.get(conv.id)!.schedule!.nextRunAt).toBe(T0 - MIN + 24 * 60 * MIN);
   });
 
   it('re-enables auto-team design if mode changes while paused on a built-in skill in a teamless chat', async () => {

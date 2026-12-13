@@ -572,13 +572,13 @@ def signal_fails_with_run(failed: Bool, stopped: Bool, waiting_user: Bool, put_o
 
 # --- The user's Stop and what holds the chat for the user ---------------------------
 
-# Who a run's start, or a message put in the queue, comes from (`StopActor`): Harness Relay itself (what waits, a restart,
-# a retry, a turn put off, a job's end, a project's wake, a fix, a designed team answering), or the user or their
-# automation acting, before the chat's latest Stop (a message steered into a turn it ended) or after it.
+# Who a run's start, or a message put in the queue, comes from (`StopActor`), told by where it comes from, never by when:
+# the user acting (their message, a click that starts a run, Run once now), or anything else (what waits, a message
+# steered into a turn the Stop ended, an automation's time, event or webhook call, a restart, a retry, a turn put off, a
+# job's end, a project's wake, a fix, a designed team answering).
 type StopActor is Data:
   ByRelay{}
-  ByUserBefore{}
-  ByUserAfter{}
+  ByUser{}
 
 # What a start or a message put in the queue does under the Stop (`stopGate()`): the hold after it, and whether it
 # starts (a message put in the queue starts nothing itself: its run does).
@@ -586,8 +586,7 @@ type HoldStep is Data:
   HoldStep{held: Bool, starts: Bool}
 
 # Mirrors stopGate(): a chat the Stop does not hold starts anything and stays free; a held one starts only what the
-# user or their automation does after the Stop, which ends the hold; Harness Relay's own, and what came before the
-# Stop, wait, the hold on.
+# user does, which ends the hold; everything else waits, the hold on, as for an answer the chat waits for.
 def stop_gate(held: Bool, by: StopActor) -> HoldStep:
   match held:
     case False{}:
@@ -596,9 +595,7 @@ def stop_gate(held: Bool, by: StopActor) -> HoldStep:
       match by:
         case ByRelay{}:
           HoldStep{True{}, False{}}
-        case ByUserBefore{}:
-          HoldStep{True{}, False{}}
-        case ByUserAfter{}:
+        case ByUser{}:
           HoldStep{False{}, True{}}
 
 def held_of(s: HoldStep) -> Bool:
@@ -658,12 +655,10 @@ def starts_from(evs: List<&2, HoldEvent>, s: HoldStep) -> Nat:
 def starts_along(evs: List<&2, HoldEvent>, held: Bool) -> Nat:
   starts_from(evs, HoldStep{held, False{}})
 
-# What goes on while the user has not: Harness Relay's own starts, what the user sent before their latest Stop, and
-# Stops (`StopActor`), never the user or their automation acting after it.
+# What goes on while the user does nothing: every start but theirs (an automation's included), and Stops (`StopActor`).
 type Quiet is Data:
   QuietStop{}
   QuietRelay{}
-  QuietBefore{}
 
 def quiet_event(q: Quiet) -> HoldEvent:
   match q:
@@ -671,8 +666,6 @@ def quiet_event(q: Quiet) -> HoldEvent:
       HoldStop{}
     case QuietRelay{}:
       HoldAct{ByRelay{}}
-    case QuietBefore{}:
-      HoldAct{ByUserBefore{}}
 
 def quiet_events(qs: List<&2, Quiet>) -> List<&2, HoldEvent>:
   match qs:
@@ -680,151 +673,6 @@ def quiet_events(qs: List<&2, Quiet>) -> List<&2, HoldEvent>:
       Nil{}
     case Con{q, rest}:
       Con{quiet_event(q), quiet_events(rest)}
-
-# --- Who acts, from when: acts stamped on Harness Relay's clock -----------------------
-
-# An act's time on Harness Relay's clock as it came in (`Act.at`: the user's click or message, an automation's time or
-# what it found), none for Harness Relay's own; and the chat's hold (`Conversation.heldByStop`: the Stop's own time on
-# the same clock, which never gives one moment twice), none when it is not held.
-type ActTime is Data:
-  NoAct{}
-  ActAt{t: Nat}
-
-type HeldSince is Data:
-  NotHeld{}
-  HeldAt{t: Nat}
-
-# Whether `a` comes after `b`.
-def nat_gt(a: Nat, b: Nat) -> Bool:
-  match a:
-    case 0n:
-      False{}
-    case 1n+x:
-      match b:
-        case 0n:
-          True{}
-        case 1n+y:
-          nat_gt(x, y)
-
-def actor_by_order(later: Bool) -> StopActor:
-  match later:
-    case True{}:
-      ByUserAfter{}
-    case False{}:
-      ByUserBefore{}
-
-# Mirrors stopActor(): no time, Harness Relay's own; a chat not held, after; else after the Stop only when later than it.
-def stop_actor(at: ActTime, since: HeldSince) -> StopActor:
-  match at:
-    case NoAct{}:
-      ByRelay{}
-    case ActAt{t}:
-      match since:
-        case NotHeld{}:
-          ByUserAfter{}
-        case HeldAt{s}:
-          actor_by_order(nat_gt(t, s))
-
-# Where an act of the user's (or their automation's) stands to the chat's hold, from its stamping to its delivery: the
-# chat free (`StandFree`), held by a Stop from before the act (`StandAfter`), or by one pressed after it
-# (`StandBefore`). Stamped now (`Orchestrator.actNow()`: later than every Stop so far, and every Stop after it later
-# still: `tick()`), it stands after whatever holds the chat.
-type ActStand is Data:
-  StandFree{}
-  StandAfter{}
-  StandBefore{}
-
-def stamp_stand(held: Bool) -> ActStand:
-  match held:
-    case True{}:
-      StandAfter{}
-    case False{}:
-      StandFree{}
-
-# What can happen between an act's stamping and its delivery: a Stop of the user's, the user going on (an act of theirs
-# stamped then and delivered at once, which ends the hold), or anything else (Harness Relay's own start, held or not).
-type Between is Data:
-  BStop{}
-  BGoOn{}
-  BOther{}
-
-def stand_step(s: ActStand, b: Between) -> ActStand:
-  match b:
-    case BStop{}:
-      StandBefore{}
-    case BGoOn{}:
-      StandFree{}
-    case BOther{}:
-      s
-
-def stand_after(bs: List<&2, Between>, s: ActStand) -> ActStand:
-  match bs:
-    case Nil{}:
-      s
-    case Con{b, rest}:
-      stand_after(rest, stand_step(s, b))
-
-# Who the act is to the Stop at its delivery (`stopActor()`), and whether the chat is held then.
-def stand_actor(s: ActStand) -> StopActor:
-  match s:
-    case StandFree{}:
-      ByUserAfter{}
-    case StandAfter{}:
-      ByUserAfter{}
-    case StandBefore{}:
-      ByUserBefore{}
-
-def stand_held(s: ActStand) -> Bool:
-  match s:
-    case StandFree{}:
-      False{}
-    case StandAfter{}:
-      True{}
-    case StandBefore{}:
-      True{}
-
-# What the act does at its delivery: `stopGate()` given whether the chat is held (`stand_held()`) and who acts
-# (`stand_actor()`).
-def stand_gate(s: ActStand) -> HoldStep:
-  match s:
-    case StandFree{}:
-      stop_gate(False{}, ByUserAfter{})
-    case StandAfter{}:
-      stop_gate(True{}, ByUserAfter{})
-    case StandBefore{}:
-      stop_gate(True{}, ByUserBefore{})
-
-# What can happen after a Stop while it still holds the chat: more Stops, Harness Relay's own starts.
-type StillHeld is Data:
-  StillStop{}
-  StillOther{}
-
-def still_between(qs: List<&2, StillHeld>) -> List<&2, Between>:
-  match qs:
-    case Nil{}:
-      Nil{}
-    case Con{q, rest}:
-      match q:
-        case StillStop{}:
-          Con{BStop{}, still_between(rest)}
-        case StillOther{}:
-          Con{BOther{}, still_between(rest)}
-
-# What can happen with no Stop: the user going on, Harness Relay's own starts.
-type NoStop is Data:
-  NoStopGoOn{}
-  NoStopOther{}
-
-def no_stop_between(ns: List<&2, NoStop>) -> List<&2, Between>:
-  match ns:
-    case Nil{}:
-      Nil{}
-    case Con{n, rest}:
-      match n:
-        case NoStopGoOn{}:
-          Con{BGoOn{}, no_stop_between(rest)}
-        case NoStopOther{}:
-          Con{BOther{}, no_stop_between(rest)}
 
 # Mirrors heldForUser(): any one hold (the Stop's, an agent's question, a design to confirm or one that failed, checks that
 # did not pass, a hand-back) holds the chat for the user, and Harness Relay starts nothing there by itself.

@@ -282,36 +282,17 @@ export class DurableRunStore {
   }
 
   /**
-   * The latest moment Harness Relay's clock for the user's Stop gave (`Orchestrator.tick()`; `app_settings`, key
-   * `relay_clock`), so that it never gives one twice, nor goes back, across a restart too, whatever the computer's clock
-   * says then: a Stop pressed after the restart comes after every act stamped before it (an automation's time or find,
-   * kept with its schedule). 0 before the first.
+   * The user's Stop (`Store.saveStop()`, in its transaction): the run it stops, still going as its record is, is marked
+   * as one they stopped (`DurableCheckpoint.stopped`), so that a restart carries nothing of it on (`recoveryStep()`).
+   * That run alone: one that ended and hands over to the next (`DurableCheckpoint.outcome`) ends as it ended.
    */
-  clockFloor(): number {
-    const row = this.db.prepare("SELECT value FROM app_settings WHERE key = 'relay_clock'").get() as { value: string } | undefined;
-    const at = Number(row?.value);
-    return Number.isSafeInteger(at) && at > 0 ? at : 0;
-  }
-
-  /** Keeps `at` as the latest moment the clock gave (`clockFloor()`), never one before the kept one. */
-  raiseClockFloor(at: number): void {
-    if (!Number.isSafeInteger(at) || at <= this.clockFloor()) return;
-    this.db
-      .prepare("INSERT INTO app_settings (key, value) VALUES ('relay_clock', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .run(String(at));
-  }
-
-  /**
-   * The user's Stop (`Store.saveStop()`, in its transaction): the chat's run still going, as its record is, is marked as
-   * one they stopped (`DurableCheckpoint.stopped`), so that a restart carries nothing of it on (`recoveryStep()`).
-   */
-  markStopped(convId: string): void {
+  markStopped(runId: string): void {
     this.db
       .prepare(
         `UPDATE durable_runs SET checkpoint = json_set(checkpoint, '$.stopped', json('true')), updated_at = ?
-          WHERE conversation_id = ? AND status = 'running'`,
+          WHERE id = ? AND status = 'running'`,
       )
-      .run(this.now(), convId);
+      .run(this.now(), runId);
   }
 
   /**
@@ -914,15 +895,6 @@ export class DurableRunStore {
   }
 
   /**
-   * The signal's run failed, or could not start (a try too, counted now when no run took it): tried again after
-   * `signalRetryDelayMs()` while tries are left (a `signal_retry` timer), else given up (`dead_letter`, what it carried
-   * cleared). What `signalDisposition()` decided, and the timer. Called before the run's record ends, which would
-   * settle it otherwise. Either the run that took it failed (`runId`), or no run did, for a `reason` logged with it: the
-   * queue was full, the chat held it (busy, or the send skipped it), its run could not start, or a restart ended its run
-   * before any turn of it began (`signalAtRestart()`). `retryFirstMs`: the
-   * wait before its first retry, as the user's runtime limits have it now (`eventRetryMinutes`).
-   */
-  /**
    * A signal's try the user's Stop held back (`Orchestrator.retrySignal()`): not made, so not counted; its timer set
    * again for `wakeAt`, a look again that the run log does not repeat (`looksAgain()`).
    */
@@ -938,6 +910,15 @@ export class DurableRunStore {
     });
   }
 
+  /**
+   * The signal's run failed, or could not start (a try too, counted now when no run took it): tried again after
+   * `signalRetryDelayMs()` while tries are left (a `signal_retry` timer), else given up (`dead_letter`, what it carried
+   * cleared). What `signalDisposition()` decided, and the timer. Called before the run's record ends, which would
+   * settle it otherwise. Either the run that took it failed (`runId`), or no run did, for a `reason` logged with it: the
+   * queue was full, the chat held it (busy, or the send skipped it), its run could not start, or a restart ended its run
+   * before any turn of it began (`signalAtRestart()`). `retryFirstMs`: the wait before its first retry, as the
+   * user's runtime limits have it now (`eventRetryMinutes`).
+   */
   failSignal(
     signalId: string,
     opts: ({ runId: string; reason?: never } | { runId?: never; reason: 'queue full' | 'held' | 'not started' | 'restart' }) & {

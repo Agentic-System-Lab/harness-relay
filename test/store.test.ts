@@ -1886,9 +1886,10 @@ describe('Store (SQLite)', () => {
     expect(live.schedule.id).toEqual(expect.any(String));
     expect(live.schedule.id).not.toBe(first);
     // The Stop's hold, saved and read back; let go, not.
-    live.heldByStop = 1_234;
+    live.heldByStop = true;
     again.saveHeldByStop(live);
-    expect(new Store(reopen()).get(conv.id)!.heldByStop).toBe(1_234);
+    expect((db.prepare('SELECT held_by_stop AS h FROM conversations WHERE id = ?').get(conv.id) as { h: number }).h).toBe(1);
+    expect(new Store(reopen()).get(conv.id)!.heldByStop).toBe(true);
     const held = new Store(db).get(conv.id)!;
     delete held.heldByStop;
     new Store(db).saveHeldByStop(held);

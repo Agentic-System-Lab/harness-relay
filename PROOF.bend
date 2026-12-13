@@ -3235,7 +3235,7 @@ def Laws.durable_signal_retry_waits_at_least_a_minute(a, f):
 def Laws.durable_first_signal_retry_waits_the_set_time(f):
   {==}
 
-# Helper: through anything but the user going on, a held chat stays held.
+# Helper: through anything but the user acting, a held chat stays held.
 def quiet_keeps_hold(qs: List<&2, Dur.Quiet>) -> {Dur.hold_after(Dur.quiet_events(qs), True{}) == True{} : Bool}:
   match qs:
     case Nil{}:
@@ -3245,8 +3245,6 @@ def quiet_keeps_hold(qs: List<&2, Dur.Quiet>) -> {Dur.hold_after(Dur.quiet_event
         case Dur.QuietStop{}:
           quiet_keeps_hold(rest)
         case Dur.QuietRelay{}:
-          quiet_keeps_hold(rest)
-        case Dur.QuietBefore{}:
           quiet_keeps_hold(rest)
 
 def Laws.durable_stop_holds_until_the_user_goes_on(pre, h, qs):
@@ -3266,10 +3264,8 @@ def Laws.durable_stop_holds_the_chat_for_the_user(qs, p, pl, d, c, b):
           Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
         case Dur.QuietRelay{}:
           Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
-        case Dur.QuietBefore{}:
-          Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
 
-# Helper: from a held chat with nothing started, nothing but the user going on starts anything.
+# Helper: from a held chat with nothing started, nothing but the user acting starts anything.
 def quiet_starts_nothing(qs: List<&2, Dur.Quiet>) -> {Dur.starts_from(Dur.quiet_events(qs), Dur.HoldStep{True{}, False{}}) == 0n : Nat}:
   match qs:
     case Nil{}:
@@ -3279,8 +3275,6 @@ def quiet_starts_nothing(qs: List<&2, Dur.Quiet>) -> {Dur.starts_from(Dur.quiet_
         case Dur.QuietStop{}:
           quiet_starts_nothing(rest)
         case Dur.QuietRelay{}:
-          quiet_starts_nothing(rest)
-        case Dur.QuietBefore{}:
           quiet_starts_nothing(rest)
 
 def Laws.durable_nothing_starts_after_a_stop_until_the_user_goes_on(h, qs):
@@ -3293,8 +3287,8 @@ def Laws.durable_the_user_going_on_starts(h):
     case False{}:
       {==}
 
-# Helper: the user or their automation acting after the Stop leaves the chat free, held or not.
-def going_on_frees(h: Bool) -> {Dur.stop_hold_after(h, Dur.HoldAct{Dur.ByUserAfter{}}) == False{} : Bool}:
+# Helper: the user acting leaves the chat free, held or not.
+def going_on_frees(h: Bool) -> {Dur.stop_hold_after(h, Dur.HoldAct{Dur.ByUser{}}) == False{} : Bool}:
   match h:
     case True{}:
       {==}
@@ -3307,88 +3301,6 @@ def Laws.durable_the_user_going_on_ends_the_hold(pre, h):
       going_on_frees(h)
     case Con{e, rest}:
       Laws.durable_the_user_going_on_ends_the_hold(rest, Dur.stop_hold_after(h, e))
-
-def Laws.durable_an_act_stamped_now_goes_on(h):
-  match h:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
-
-def Laws.durable_an_act_stamped_now_ends_the_hold(h):
-  match h:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
-
-# Helper: an act a Stop outdated stays outdated through more Stops and Harness Relay's own starts: it starts nothing.
-def outdated_never_starts(qs: List<&2, Dur.StillHeld>) -> {Dur.starts_of(Dur.stand_gate(Dur.stand_after(Dur.still_between(qs), Dur.StandBefore{}))) == False{} : Bool}:
-  match qs:
-    case Nil{}:
-      {==}
-    case Con{q, rest}:
-      match q:
-        case Dur.StillStop{}:
-          outdated_never_starts(rest)
-        case Dur.StillOther{}:
-          outdated_never_starts(rest)
-
-def Laws.durable_an_act_from_before_a_stop_that_holds_never_starts(pre, s, qs):
-  match pre:
-    case Nil{}:
-      outdated_never_starts(qs)
-    case Con{b, rest}:
-      Laws.durable_an_act_from_before_a_stop_that_holds_never_starts(rest, Dur.stand_step(s, b), qs)
-
-# Helper: and the chat stays held.
-def outdated_keeps_the_hold(qs: List<&2, Dur.StillHeld>) -> {Dur.held_of(Dur.stand_gate(Dur.stand_after(Dur.still_between(qs), Dur.StandBefore{}))) == True{} : Bool}:
-  match qs:
-    case Nil{}:
-      {==}
-    case Con{q, rest}:
-      match q:
-        case Dur.StillStop{}:
-          outdated_keeps_the_hold(rest)
-        case Dur.StillOther{}:
-          outdated_keeps_the_hold(rest)
-
-def Laws.durable_an_act_from_before_a_stop_that_holds_keeps_the_hold(pre, s, qs):
-  match pre:
-    case Nil{}:
-      outdated_keeps_the_hold(qs)
-    case Con{b, rest}:
-      Laws.durable_an_act_from_before_a_stop_that_holds_keeps_the_hold(rest, Dur.stand_step(s, b), qs)
-
-def Laws.durable_an_act_with_no_stop_since_starts(ns, h):
-  match ns:
-    case Nil{}:
-      match h:
-        case True{}:
-          {==}
-        case False{}:
-          {==}
-    case Con{n, rest}:
-      match n:
-        case Dur.NoStopGoOn{}:
-          Laws.durable_an_act_with_no_stop_since_starts(rest, False{})
-        case Dur.NoStopOther{}:
-          Laws.durable_an_act_with_no_stop_since_starts(rest, h)
-
-def Laws.durable_an_act_with_no_stop_since_ends_the_hold(ns, h):
-  match ns:
-    case Nil{}:
-      match h:
-        case True{}:
-          {==}
-        case False{}:
-          {==}
-    case Con{n, rest}:
-      match n:
-        case Dur.NoStopGoOn{}:
-          Laws.durable_an_act_with_no_stop_since_ends_the_hold(rest, False{})
-        case Dur.NoStopOther{}:
-          Laws.durable_an_act_with_no_stop_since_ends_the_hold(rest, h)
 
 def Laws.durable_stopped_run_goes_no_further_at_restart(b, w, t, tl, n, c, r, l):
   match b:
