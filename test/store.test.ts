@@ -2778,6 +2778,16 @@ describe('SettingsStore accounts', () => {
     mkdirSync(join(earlier, 'grok-5e5e5e5e'));
     upgraded.makeSignInHomes();
     expect(upgraded.signInHomes()).not.toContain(join(earlier, 'grok-5e5e5e5e'));
+    // What is recorded: a folder's inode and birth time, never its device number, which a remount or a restored volume
+    // can change (every folder recorded before would then be forgotten).
+    const kept = join(dir, 'kept-across-remount');
+    mkdirSync(kept);
+    const st = statSync(kept, { bigint: true });
+    const recordedDb = openDatabase(':memory:');
+    recordedDb
+      .prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)')
+      .run('account_folders', JSON.stringify([`${st.ino}:${st.birthtimeNs}`]));
+    expect(new SettingsStore(recordedDb).isAccountFolder(kept)).toBe(true);
     // A new install records the first time too, even with nothing to record: a folder made in the data folder's for
     // accounts later (by a run, say) is never taken for an earlier version's.
     // (The file's earlier tests' folders moved aside meanwhile: none to record.)

@@ -330,6 +330,15 @@ posix("a CLI's version, read from its program", () => {
             permission: 'edit',
           });
           expect(given.slice(3)).toEqual([undefined, undefined]);
+          // A link planted at its path, leading to something else that is kept, is none of the account folders: nothing
+          // comes off its list.
+          const { runProtectedPaths } = await import('../src/server/agents/index');
+          const secret = join(root, 'kept-secret');
+          const planted = join(root, 'planted-home');
+          mkdirSync(secret);
+          symlinkSync(secret, planted);
+          const list = [secret, other!];
+          expect(runProtectedPaths('claude', { permission: 'edit', env: { CLAUDE_CONFIG_DIR: planted }, protectedPaths: list })).toBe(list);
         } finally {
           signInFolders.homes = undefined;
           signInFolders.homeVar = undefined;

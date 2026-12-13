@@ -203,14 +203,16 @@ def edit_allowed_in_folder(p: Permission, f: FolderKind) -> Bool:
 # in src/server/protect.ts): the user's Anthropic config folder (`userAnthropicDir()`, the default Claude Code
 # account's profile sign-ins), and each account folder Harness Relay keeps (any account's besides the default one, and
 # a default account's in the CLIs' own folder: `SettingsStore.signInHomes()`). A CLI's run gets its own account's
-# folder back (`runProtectedPaths()` in src/server/agents/index.ts, the folder its CLI's home variable names); every
+# folder back (`runProtectedPaths()` in src/server/agents/index.ts, the folder its CLI's home variable names, where it is
+# an account folder); every
 # other run (a background job, a fixed command, a team check's command, run_code, an open agent) gets none. Full access
-# runs without a sandbox. An account folder is one Harness Relay made, its identity on the disk recorded in its database
+# runs without a sandbox. An account folder is one Harness Relay made, its identity on its volume recorded in its database
 # (`SettingsStore.isAccountFolder()`), wherever the path to it leads. Outside the model, and documented: a folder kept
 # only once it exists (the Anthropic one made after a run started, an account added during one: from its next run); an
 # account folder whose path a CLI's own sandbox would read as a pattern (`*`, `?`, `[`), which only Harness Relay's own
 # sandbox and Antigravity keep; one Harness Relay did not record (an earlier version's copy where the CLIs' own folder no
-# longer is, or one moved to another disk); and a link changed between that check and a run's start.
+# longer is, one moved to another volume, one whose birth time changed); a CLIs' own folder where runs write (a temp
+# folder: warned about, not refused); and a link changed between that check and a run's start.
 type SignInFolder is Data:
   UserAnthropicFolder{}
   AccountFolder{own: Bool}

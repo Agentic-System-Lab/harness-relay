@@ -358,10 +358,13 @@ const slot = (p: Provider, account = '') => `${p}\0${account}`;
 export const ACCOUNTS_DIR = join(DATA_DIR, 'accounts');
 
 /**
- * A folder's identity on its volume (inode, birth time): what a path through a link to it shares, and what no other
- * folder has, nor a copy of it, nor anything a run could write. Not the device number, which a reboot, a remount or a
- * restored volume can change (every folder recorded before would then be forgotten); the birth time keeps folders on
- * different volumes with the same inode number apart (0 where a filesystem keeps none).
+ * A folder's identity on its volume (inode, birth time): what a path through a link to it shares, and what a copy of
+ * it does not have, nor anything a run could write. Not the device number, which a reboot, a remount or a restored
+ * volume can change (every folder recorded before would then be forgotten). Another folder may still match (one on
+ * another volume with the same inode number where neither keeps a birth time, a snapshot's copy, a reused inode
+ * number): a run cannot choose which, and a match only keeps that folder from runs too, or gives it back to the run
+ * of the account whose path leads there. Where Node gets no birth time from the system (Linux without `statx`), it
+ * gives the change time, so an account's folder written in drops off the list until it is recorded again.
  */
 function folderIdentity(st: BigIntStats): string {
   return `${st.ino}:${st.birthtimeNs}`;
@@ -796,9 +799,11 @@ export class SettingsStore {
    * each agent-home folder they have been in, and every folder there named as an account's is (`<cli>-<id>`), so that
    * the copy a removed account left in a folder it moved from is kept too (only as `addAccount()` names them: a user's
    * own `claude-code` there is not one). Each only where the folder its path leads to is one Harness Relay made, its
-   * identity recorded (`isAccountFolder()`): a link planted there or one folder up, or a folder a run made, leads to
-   * none, and keeps nothing it points at (a project, to deny it to its runs, or a protected secret, to take it off a
-   * CLI's list), while the user's own link to an account folder they moved on its disk still counts. Kept from every
+   * identity recorded (`isAccountFolder()`): in a folder the CLIs' own folder has left, a link planted there or one
+   * folder up, or a folder a run made, leads to none, nor does a copy anywhere, and none keeps what it points at (a
+   * project, to deny it to its runs, or a protected secret, to take it off a CLI's list), while the user's own link to
+   * an account folder they moved on its volume still counts. Where they are now, the folder at each account's path is
+   * Harness Relay's (`env()` records it), so the CLIs' own folder belongs where no run writes (`agentHomeInTemp()`). Kept from every
    * agent below full access but the run of that account
    * (`protectedReads()`, `protectSignInFolders()`; a CLI's run without those whose path its sandbox would read as a
    * pattern, `runProtectedPaths()`). Not a default account's usual home in the user's home folder (`~/.claude`), which
@@ -845,7 +850,7 @@ export class SettingsStore {
   /**
    * Whether a path leads to an account folder Harness Relay made, whichever way it gets there: the folder it really is,
    * through any link, has an identity Harness Relay recorded (`makeAccountFolder()`), in its database, which no run
-   * writes, of no folder but that one (a copy, or a folder moved to another disk, is another).
+   * writes, of no folder but that one (a copy, or a folder moved to another volume, is another).
    */
   isAccountFolder(path: string): boolean {
     try {

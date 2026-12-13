@@ -518,8 +518,10 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
       `[server] The data folder ${DATA_DIR} is in a temp folder, which agents' sandboxes may write in: set RELAY_DATA_DIR to a folder elsewhere.`,
     );
   }
-  const homeInTemp = agentHomeInTemp(settings.agentHome);
-  if (homeInTemp) console.warn(homeInTemp);
+  for (const [i, dir] of [settings.agentHome, ...settings.openAgentRoots().slice(1)].entries()) {
+    const inTemp = agentHomeInTemp(dir, i > 0);
+    if (inTemp) console.warn(inTemp);
+  }
   if (parent) {
     // The desktop app asks for a link each time it opens the chat (over its port: none goes to the
     // log, which agents could read), so no code is printed.
