@@ -86,19 +86,23 @@ export function stoppedLast(messages: readonly ChatMessage[]): boolean {
 /**
  * Cross-thread wake authority ceiling (`Orchestrator.wakeThread()`, `wake_permission_allowed` in `bend/projects.bend`):
  * an agent-originated wake (`!byUser`) is allowed only when the receiver's file permission is not strictly higher than
- * any unread named agent sender's permission (`read-only < edit < full`). A user-originated board message (`byUser`) is
- * explicitly authorized by the user and is not subject to the agent delegation ceiling.
+ * any unread named agent sender's permission (`read-only < edit < full`). A user-originated board message (`byUser`)
+ * authorizes waking for messages at or before it, but NEVER authorizes unread named agent messages sent AFTER that
+ * user message (`newerAgentPermissions`): a newer lower-permission agent message cannot piggyback on an earlier user
+ * board message.
  */
 export function wakePermissionCeiling(
   receiver: Permission,
   senderPermissions: readonly Permission[],
   byUser: boolean,
+  newerAgentPermissions: readonly Permission[] = [],
 ): { allowed: boolean; lowestSender?: Permission } {
+  const checked = byUser ? newerAgentPermissions : senderPermissions;
   let lowestSender: Permission | undefined;
-  for (const p of senderPermissions) {
+  for (const p of checked) {
     if (lowestSender === undefined || permissionAbove(lowestSender, p)) lowestSender = p;
   }
-  if (byUser || lowestSender === undefined) return { allowed: true, ...(lowestSender ? { lowestSender } : {}) };
+  if (lowestSender === undefined) return { allowed: true };
   return { allowed: !permissionAbove(receiver, lowestSender), lowestSender };
 }
 

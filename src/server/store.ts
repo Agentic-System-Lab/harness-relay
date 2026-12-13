@@ -132,6 +132,7 @@ import { overallStatus } from '../shared/checks';
 import { replyBlocksGoal } from '../shared/tracking';
 import { handBackNote, handBackReason } from '../shared/handBack';
 import { builtinPresets } from './presets';
+import { isPermission } from './taskGroups';
 
 /** Fixed SQL identifiers for the two kinds of uploads whose private originals survive a run. */
 const UPLOAD_TABLES = {
@@ -487,11 +488,8 @@ interface TaskMessageRow {
   created_at: number;
 }
 
-const asPermission = (v: string | null | undefined): Permission | undefined =>
-  v && (PERMISSION_ORDER as readonly string[]).includes(v) ? (v as Permission) : undefined;
-
 function messageOfRow(r: TaskMessageRow): TaskMessage {
-  const fromPermission = asPermission(r.from_permission);
+  const fromPermission = isPermission(r.from_permission) ? r.from_permission : undefined;
   return {
     id: r.id,
     seq: r.seq,
@@ -3712,40 +3710,48 @@ export class Store {
    * Whether a project message sent to this thread by name (not to every thread) waits for it: one its agents
    * have not taken yet, which starts its turn (`Orchestrator.wakeThread()`). Inspects all unread named messages
    * awaiting the thread so the wake authority ceiling (`wakePermissionCeiling()`) sees every unread agent sender's
-   * snapshotted permission (falling back to the sender's current permission for pre-migration rows, or `read-only`
-   * fail-closed if unknown).
+   * snapshotted permission (failing closed to `read-only` when `from_permission` is null or unknown) and separately
+   * tracks any unread named agent messages sent AFTER the newest unreceipted user board message (`newerAgentPermissions`)
+   * so newer lower-permission agent messages cannot piggyback on an earlier user send.
    */
-  pendingTaskWake(
-    convId: string,
-  ): { request?: TaskRequest; senderPermissions: Permission[]; lowestSenderPermission?: Permission } | undefined {
-    // The newest unread named user send authorizes one uncapped wake. Its receipt is saved in
-    // the same transaction as Relay's opening message, even if the subsequent CLI run fails.
+  pendingTaskWake(convId: string):
+    | {
+        request?: TaskRequest;
+        senderPermissions: Permission[];
+        newerAgentPermissions: Permission[];
+        lowestSenderPermission?: Permission;
+      }
+    | undefined {
+    // The newest unread named user send authorizes one uncapped wake for messages at or before its seq.
+    // Its receipt is saved in the same transaction as Relay's opening message, even if the subsequent CLI run fails.
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.from_conversation_id AS fromId, m.from_permission AS fromPerm, s.permission AS senderPerm
+        `SELECT m.id, m.seq, m.from_conversation_id AS fromId, m.from_permission AS fromPerm
        FROM task_messages m
        JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
-       LEFT JOIN conversations s ON s.id = m.from_conversation_id
        WHERE m.to_conversation_id = c.id AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
        ORDER BY (m.from_conversation_id IS NULL) DESC, m.seq DESC`,
       )
-      .all(convId) as { id: string; fromId: string | null; fromPerm: string | null; senderPerm: string | null }[];
+      .all(convId) as { id: string; seq: number; fromId: string | null; fromPerm: string | null }[];
     if (!rows.length) return undefined;
     const userRow = rows.find((r) => r.fromId === null);
     const req = userRow ? { scope: 'project-wake', id: userRow.id, digest: userRow.id } : undefined;
     const request = req && !this.taskReceipt(req) ? req : undefined;
     const senderPermissions: Permission[] = [];
+    const newerAgentPermissions: Permission[] = [];
     let lowestSenderPermission: Permission | undefined;
     for (const r of rows) {
       if (r.fromId === null) continue;
-      // Fail-closed: if neither snapshotted nor current sender permission is known, treat as `read-only`.
-      const perm = asPermission(r.fromPerm) ?? asPermission(r.senderPerm) ?? 'read-only';
+      // Fail-closed: pre-migration rows (`from_permission IS NULL`) or unknown values are treated as `read-only`.
+      const perm: Permission = isPermission(r.fromPerm) ? r.fromPerm : 'read-only';
       senderPermissions.push(perm);
+      if (request && userRow && r.seq > userRow.seq) newerAgentPermissions.push(perm);
       if (lowestSenderPermission === undefined || permissionAbove(lowestSenderPermission, perm)) lowestSenderPermission = perm;
     }
     return {
       ...(request ? { request } : {}),
       senderPermissions,
+      newerAgentPermissions,
       ...(lowestSenderPermission ? { lowestSenderPermission } : {}),
     };
   }

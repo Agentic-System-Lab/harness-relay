@@ -3756,7 +3756,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 }
   });
 
-  it('cross-checks cross-thread wake authority ceiling against wakePermissionCeiling and real Store.pendingTaskWake', async () => {
+  it('cross-checks cross-thread wake authority ceiling against wakePermissionCeiling, wake_permission_hands_back and real Store.pendingTaskWake', async () => {
     const permMod = await load('permissions');
     const projMod = await load('projects');
     const perms: [Permission, { $: string }][] = [
@@ -3768,13 +3768,43 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const [s, sBend] of perms) {
         expect(permissionAbove(r, s), `${r} > ${s}`).toBe(permMod.permission_above!(rBend, sBend));
         for (const byUser of [false, true]) {
-          expect(wakePermissionCeiling(r, [s], byUser).allowed, `${r} <- ${s} byUser=${byUser}`).toBe(
-            projMod.wake_permission_allowed!(rBend, sBend, byUser),
-          );
+          for (const hasNewerAgent of [false, true]) {
+            const realAllowed = wakePermissionCeiling(r, [s], byUser, hasNewerAgent ? [s] : []).allowed;
+            expect(realAllowed, `${r} <- ${s} byUser=${byUser} newer=${hasNewerAgent}`).toBe(
+              projMod.wake_permission_allowed!(rBend, sBend, byUser, hasNewerAgent),
+            );
+            // Cross-check wake_permission_hands_back across thread-readiness & hand-back states.
+            for (const isRunning of [false, true])
+              for (const isPaused of [false, true])
+                for (const hasQueue of [false, true])
+                  for (const stoppedLast of [false, true])
+                    for (const handedBack of [false, true])
+                      for (const hasTeam of [false, true]) {
+                        const ready = !isRunning && !isPaused && !hasQueue && !stoppedLast && hasTeam;
+                        const realHandsBack = ready && !handedBack && !realAllowed;
+                        expect(
+                          realHandsBack,
+                          `hb ${r}<-${s} u=${byUser} na=${hasNewerAgent} run=${isRunning} p=${isPaused} q=${hasQueue} st=${stoppedLast} hb=${handedBack} t=${hasTeam}`,
+                        ).toBe(
+                          projMod.wake_permission_hands_back!(
+                            rBend,
+                            sBend,
+                            byUser,
+                            hasNewerAgent,
+                            isRunning,
+                            isPaused,
+                            hasQueue,
+                            stoppedLast,
+                            handedBack,
+                            hasTeam,
+                          ),
+                        );
+                      }
+          }
         }
       }
     }
-    // Drive real Store.pendingTaskWake() with snapshotted sender permission: later escalating sender does not relax ceiling.
+    // Drive real Store.pendingTaskWake() with snapshotted sender permission & user-message piggyback prevention.
     const db = openDatabase(':memory:');
     try {
       const store = new Store(db);
@@ -3807,10 +3837,34 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       store.saveMeta(sConv);
       const pending = store.pendingTaskWake('recv')!;
       expect(pending.lowestSenderPermission).toBe('read-only');
-      expect(wakePermissionCeiling('full', pending.senderPermissions, Boolean(pending.request)).allowed).toBe(
-        projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, false),
+      expect(
+        wakePermissionCeiling('full', pending.senderPermissions, Boolean(pending.request), pending.newerAgentPermissions).allowed,
+      ).toBe(projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, false, false));
+      expect(wakePermissionCeiling('full', pending.senderPermissions, false, pending.newerAgentPermissions).allowed).toBe(false);
+
+      // User board message U1 authorizes older M1, then a NEWER read-only agent message M2 arrives after U1:
+      // M2 MUST NOT piggyback on U1's byUser authorization.
+      mkConv('ro2', 'Reader2', 'read-only');
+      store.addTaskMessage('g1', { to: { threadId: 'recv', title: 'Writer' }, text: 'User board request U1' });
+      const afterU1 = store.pendingTaskWake('recv')!;
+      expect(Boolean(afterU1.request)).toBe(true);
+      expect(afterU1.newerAgentPermissions).toEqual([]);
+      expect(wakePermissionCeiling('full', afterU1.senderPermissions, true, afterU1.newerAgentPermissions).allowed).toBe(
+        projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, true, false),
       );
-      expect(wakePermissionCeiling('full', pending.senderPermissions, false).allowed).toBe(false);
+
+      store.addTaskMessage('g1', {
+        from: { threadId: 'ro2', title: 'Reader2', name: 'Alice' },
+        to: { threadId: 'recv', title: 'Writer' },
+        text: 'Piggyback M2 after U1',
+      });
+      const afterM2 = store.pendingTaskWake('recv')!;
+      expect(Boolean(afterM2.request)).toBe(true);
+      expect(afterM2.newerAgentPermissions).toEqual(['read-only']);
+      expect(wakePermissionCeiling('full', afterM2.senderPermissions, true, afterM2.newerAgentPermissions).allowed).toBe(
+        projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, true, true),
+      );
+      expect(wakePermissionCeiling('full', afterM2.senderPermissions, true, afterM2.newerAgentPermissions).allowed).toBe(false);
     } finally {
       db.close();
     }

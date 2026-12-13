@@ -4110,4 +4110,81 @@ describe('Store schedules', () => {
     expect(migrated.newChat).toBe(false);
     expect(migrated.lastChatId).toBeUndefined();
   });
+
+  it('migrates schema 75 (task_messages.from_permission), snapshots sender permission, preserves it on release, fails closed on NULL, and isolates newer agent messages after user wakes', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g75', name: 'Schema 75' });
+    store.setTaskGroup('g75', true, 'Verify from_permission');
+    const mk = (id: string, title: string, permission: 'read-only' | 'edit' | 'full') => {
+      const c = sampleConversation();
+      c.id = id;
+      c.title = title;
+      c.settings.permission = permission;
+      store.create(c);
+      store.moveToGroup(id, 'g75');
+      return c;
+    };
+    const fullSender = mk('s-full', 'Full sender', 'full');
+    const editSender = mk('s-edit', 'Edit sender', 'edit');
+    const roSender = mk('s-ro', 'RO sender', 'read-only');
+    mk('recv-1', 'Receiver 1', 'full');
+    mk('recv-2', 'Receiver 2', 'full');
+    mk('recv-3', 'Receiver 3', 'full');
+
+    // 1. Rewind to schema 74, insert a pre-migration row (no from_permission column), and re-run migration 75.
+    db.exec(`${UNDO_SCHEMA_75}; PRAGMA user_version = 74;`);
+    db.prepare(
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, text, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('legacy-existing', 'g75', fullSender.id, 'Full sender', 'Claude', 'recv-1', 'Receiver 1', 'Pre-migration from full sender', 100);
+    db.prepare(
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, text, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('legacy-deleted', 'g75', 'deleted-conv', 'Deleted', 'Claude', 'recv-2', 'Receiver 2', 'Pre-migration from deleted sender', 101);
+
+    const migrated = new Store(reopen());
+    // Fail-closed: pre-migration NULL from_permission MUST be treated as read-only even if the sender currently has full permission.
+    const wake1 = migrated.pendingTaskWake('recv-1')!;
+    expect(wake1.senderPermissions).toEqual(['read-only']);
+    expect(wake1.lowestSenderPermission).toBe('read-only');
+    // Fail-closed for deleted sender too.
+    const wake2 = migrated.pendingTaskWake('recv-2')!;
+    expect(wake2.senderPermissions).toEqual(['read-only']);
+    expect(wake2.lowestSenderPermission).toBe('read-only');
+
+    // 2. addTaskMessage snapshots sender permission; held release via sendOut preserves from_permission even after sender edits.
+    const hold = migrated.holdSending(editSender.id);
+    const heldMsg = migrated.addTaskMessage('g75', {
+      from: { threadId: editSender.id, title: 'Edit sender', name: 'Claude' },
+      to: { threadId: 'recv-3', title: 'Receiver 3' },
+      text: 'Held edit message',
+      held: true,
+    });
+    expect(heldMsg.fromPermission).toBe('edit');
+    // Escalate sender before release: released message must keep snapshotted 'edit'.
+    const curEdit = migrated.get(editSender.id)!;
+    curEdit.settings.permission = 'full';
+    migrated.saveMeta(curEdit);
+    migrated.releaseSending(hold);
+    migrated.releaseTaskMessages('g75', editSender.id);
+    const wake3 = migrated.pendingTaskWake('recv-3')!;
+    expect(wake3.senderPermissions).toEqual(['edit']);
+    expect(wake3.lowestSenderPermission).toBe('edit');
+
+    // 3. User board message U1 followed by newer read-only agent message M2: newerAgentPermissions captures M2 only.
+    migrated.addTaskMessage('g75', { to: { threadId: 'recv-3', title: 'Receiver 3' }, text: 'User send U1' });
+    const afterU1 = migrated.pendingTaskWake('recv-3')!;
+    expect(afterU1.request).toBeDefined();
+    expect(afterU1.newerAgentPermissions).toEqual([]);
+    migrated.addTaskMessage('g75', {
+      from: { threadId: roSender.id, title: 'RO sender', name: 'Claude' },
+      to: { threadId: 'recv-3', title: 'Receiver 3' },
+      text: 'Newer RO message M2',
+    });
+    const afterM2 = migrated.pendingTaskWake('recv-3')!;
+    expect(afterM2.request).toBeDefined();
+    expect(afterM2.senderPermissions).toEqual(['read-only', 'edit']);
+    expect(afterM2.newerAgentPermissions).toEqual(['read-only']);
+    expect(afterM2.lowestSenderPermission).toBe('read-only');
+  });
 });

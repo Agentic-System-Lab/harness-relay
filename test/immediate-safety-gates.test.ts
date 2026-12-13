@@ -8,7 +8,7 @@
  *
  * The fake CLI and temporary git project are in ./orchestrator-harness.ts.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -28,6 +28,7 @@ import {
   withLang,
 } from './orchestrator-harness';
 import { createApp } from '../src/server/app';
+import { checkTreesDir } from '../src/server/checkCommands';
 import { ProviderService } from '../src/server/providers';
 import { sharePreCheckDecision, resolveShareOverrides } from '../src/shared/checks';
 import { handBackReason, handedBack } from '../src/shared/handBack';
@@ -314,6 +315,206 @@ describe('Item 1: Project pre-share verification (shareWork)', () => {
       }),
     ).toBe('refuse-checks');
   });
+
+  it('invalidates skipChecks when conv.settings.checks changes or a newer non-share check card supersedes it', async () => {
+    const conv = makeProjectFolderChat({
+      checks: { commands: [{ id: 'test', run: 'npm test' }] },
+    });
+    stubCheckCommands(() => ({ code: 1, stdout: 'FAIL' }));
+
+    fake.during = (_name, cwd) => writeFileSync(join(cwd, 'a.ts'), 'export const a = 1;\n');
+    fake.reply = () => 'Done.';
+    await withLang('en', () => orchestrator.send(conv.id, 'Write a.ts'));
+    await finish(conv.id);
+
+    // First attempt posts a `when: 'share'` failure card for the current checks config.
+    const first = await withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, {}));
+    expect(first).toMatchObject({ status: 'refused', reason: 'checks' });
+
+    // Adding a stricter check rule MUST invalidate the previous card's version digest!
+    const current = store.get(conv.id)!;
+    current.settings.checks = { ...current.settings.checks, protectedPaths: ['a.ts'] };
+    store.saveMeta(current);
+    const afterConfigEdit = await withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, { skipChecks: true }));
+    expect(afterConfigEdit).toMatchObject({ status: 'refused', reason: 'checks' });
+    expect(existsSync(join(projectDir, 'a.ts'))).toBe(false);
+
+    // Posting a newer non-share check card (`when: 'recheck'`) supersedes the `when: 'share'` card in `latestChecks()`:
+    // `skipChecks: true` MUST NOT match the older historical `when: 'share'` card!
+    const newerCard = {
+      id: 'newer-recheck',
+      author: { kind: 'system' as const },
+      createdAt: Date.now(),
+      status: 'done' as const,
+      parts: [],
+      checks: {
+        status: 'failed' as const,
+        when: 'recheck' as const,
+        checkedAt: Date.now(),
+        outcomes: [{ rule: 'paths' as const, status: 'failed' as const }],
+      },
+    };
+    current.messages.push(newerCard);
+    store.saveMessage(current.id, newerCard, true);
+    const afterSupersede = await withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, { skipChecks: true }));
+    expect(afterSupersede).toMatchObject({ status: 'refused', reason: 'checks' });
+    expect(existsSync(join(projectDir, 'a.ts'))).toBe(false);
+  });
+
+  it('rejects stale confirmChecks after worktree or project root mutation', async () => {
+    const conv = makeProjectFolderChat({
+      checks: { commands: [{ id: 'test', run: 'npm test' }] },
+    });
+    const executed = stubCheckCommands(() => ({ code: 0, stdout: 'PASS' }));
+
+    fake.during = (_name, cwd) => writeFileSync(join(cwd, 'vitest.config.ts'), 'export default { a: 1 };\n');
+    fake.reply = () => 'Done.';
+    await withLang('en', () => orchestrator.send(conv.id, 'Edit vitest config'));
+    await finish(conv.id);
+
+    const first = await withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, {}));
+    expect(first).toMatchObject({ status: 'refused', reason: 'check-config' });
+    expect(executed).toHaveLength(0);
+
+    // Mutate the worktree AFTER the check-config refusal -> confirmChecks is stale and MUST re-gate without running commands!
+    const wt = store.get(conv.id)!.worktrees[TEAM_WORKTREE]![0]!;
+    writeFileSync(join(wt.path, 'vitest.config.ts'), 'export default { a: 2 };\n');
+    const staleWorktreeConfirm = await withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, { confirmChecks: true }));
+    expect(staleWorktreeConfirm).toMatchObject({ status: 'refused', reason: 'check-config' });
+    expect(executed).toHaveLength(0);
+
+    // Mutate the project root AFTER the new check-config refusal -> confirmChecks is stale again!
+    writeFileSync(join(projectDir, 'concurrent.txt'), 'changed\n');
+    const staleRootConfirm = await withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, { confirmChecks: true }));
+    expect(staleRootConfirm).toMatchObject({ status: 'refused', reason: 'check-config' });
+    expect(executed).toHaveLength(0);
+    expect(existsSync(join(projectDir, 'vitest.config.ts'))).toBe(false);
+  });
+
+  it('tracks standalone shareWork in settled(), aborts cleanly on Stop, and cleans up temp check trees on pass, fail, and error', async () => {
+    const conv = makeProjectFolderChat({
+      checks: { commands: [{ id: 'test', run: 'npm test' }] },
+    });
+    fake.during = (_name, cwd) => writeFileSync(join(cwd, 'clean.ts'), 'export const c = 1;\n');
+    fake.reply = () => 'Done.';
+    await withLang('en', () => orchestrator.send(conv.id, 'Write clean.ts'));
+    await finish(conv.id);
+
+    const treesRoot = checkTreesDir();
+    const listTrees = () => (existsSync(treesRoot) ? readdirSync(treesRoot) : []);
+    const beforeTrees = listTrees();
+
+    // 1. Standalone shareWork is tracked in `settled()` and aborts cleanly when stopped.
+    let startedCheck!: () => void;
+    const checkStarted = new Promise<void>((r) => (startedCheck = r));
+    let seenCheckCwd = '';
+    orchestrator.checkCommandDeps = {
+      ...defaultCheckCommandDeps,
+      platform: 'darwin',
+      sandboxAvailable: async () => ({ ok: false, reason: 'test-unsandboxed' }),
+      runShellScript: async (_bin, _args, _script, opts) => {
+        seenCheckCwd = opts.cwd ?? '';
+        startedCheck();
+        await new Promise<void>((resolve) => {
+          if (opts.signal?.aborted) resolve();
+          else opts.signal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+        const stdoutBytes = Buffer.from('', 'utf8');
+        return {
+          code: null,
+          signal: 'SIGTERM',
+          stdout: '',
+          stdoutBytes,
+          stdoutTruncated: false,
+          stdoutSize: 0,
+          stderr: '',
+          timedOut: false,
+          aborted: true,
+        };
+      },
+    };
+    const sharePromise = withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, {}));
+    await checkStarted;
+    expect(existsSync(seenCheckCwd)).toBe(true);
+    let settledDone = false;
+    const settledPromise = orchestrator.settled(5000).then(() => {
+      settledDone = true;
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    // `settled()` MUST still be waiting for standalone `shareWork()`.
+    expect(settledDone).toBe(false);
+    // Stop aborts the check cleanly, leaves project root untouched, and removes the temp check tree.
+    orchestrator.stop(conv.id);
+    const abortedRes = await sharePromise;
+    await settledPromise;
+    expect(settledDone).toBe(true);
+    expect(abortedRes).toMatchObject({ status: 'refused', reason: 'failed' });
+    expect(existsSync(join(projectDir, 'clean.ts'))).toBe(false);
+    expect(existsSync(seenCheckCwd)).toBe(false);
+    expect(listTrees()).toEqual(beforeTrees);
+
+    // 2. Failure cleans up temp check tree.
+    stubCheckCommands(() => ({ code: 1, stdout: 'FAIL' }));
+    const failRes = await withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, {}));
+    expect(failRes).toMatchObject({ status: 'refused', reason: 'checks' });
+    expect(listTrees()).toEqual(beforeTrees);
+
+    // 3. Thrown error inside check command cleans up temp check tree.
+    orchestrator.checkCommandDeps = {
+      ...defaultCheckCommandDeps,
+      platform: 'darwin',
+      sandboxAvailable: async () => ({ ok: false, reason: 'test-unsandboxed' }),
+      runShellScript: async () => {
+        throw new Error('boom');
+      },
+    };
+    const errRes = await withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, {}));
+    expect(errRes).toMatchObject({ status: 'refused', reason: 'checks' });
+    expect(listTrees()).toEqual(beforeTrees);
+
+    // 4. Pass cleans up temp check tree and writes file to project root.
+    stubCheckCommands(() => ({ code: 0, stdout: 'PASS' }));
+    const passRes = await withLang('en', () => orchestrator.shareWork(conv.id, '', undefined, {}));
+    expect(passRes).toMatchObject({ status: 'shared' });
+    expect(existsSync(join(projectDir, 'clean.ts'))).toBe(true);
+    expect(listTrees()).toEqual(beforeTrees);
+  });
+
+  it('evaluates previewApp on same-turn agent <task-share> and refuses before writing unpreviewable app to project root', async () => {
+    const conv = makeProjectFolderChat({
+      checks: { previewApp: true, commands: [{ id: 'ok', run: 'true' }] },
+    });
+    stubCheckCommands(() => ({ code: 0, stdout: 'PASS' }));
+
+    fake.during = (_name, cwd) => {
+      mkdirSync(join(cwd, 'snake'), { recursive: true });
+      writeFileSync(join(cwd, 'snake', 'main.py'), 'print(1)\n');
+    };
+    fake.reply = (_name, prompt) =>
+      prompt.startsWith('Harness Relay checked your reply')
+        ? 'Will add a Dockerfile.'
+        : 'Built snake.\n\n<task-share>Added snake app</task-share>';
+    await withLang('en', () => orchestrator.send(conv.id, 'Build a snake app and share it'));
+    await finish(conv.id);
+
+    // Unpreviewable app MUST be refused BEFORE writing to project root!
+    expect(existsSync(join(projectDir, 'snake', 'main.py'))).toBe(false);
+    const latest = store.get(conv.id)!;
+    const shareCard = latest.messages.findLast((m) => m.checks?.when === 'share');
+    expect(shareCard?.checks?.status).toBe('failed');
+    expect(shareCard?.checks?.outcomes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          rule: 'preview',
+          status: 'failed',
+          findings: [expect.objectContaining({ path: 'snake' })],
+        }),
+      ]),
+    );
+    const taskPart = latest.messages.flatMap((m) => m.parts).find((p) => p.type === 'task');
+    const shareAction = taskPart?.type === 'task' ? taskPart.actions.find((a) => a.kind === 'share') : undefined;
+    expect(shareAction).toMatchObject({ status: 'refused', reason: 'checks' });
+  });
 });
 
 describe('Item 2: Cross-thread wake authority ceiling (all entry points)', () => {
@@ -386,6 +587,13 @@ describe('Item 2: Cross-thread wake authority ceiling (all entry points)', () =>
       shouldWake: false,
     },
     {
+      name: 'taskReviewChanged (manual -> auto) release wake (read-only -> full)',
+      senderPerm: 'read-only' as Permission,
+      receiverPerm: 'full' as Permission,
+      entry: 'review-change' as const,
+      shouldWake: false,
+    },
+    {
       name: 'startup recovery wake via wakePending (read-only -> full)',
       senderPerm: 'read-only' as Permission,
       receiverPerm: 'full' as Permission,
@@ -412,7 +620,7 @@ describe('Item 2: Cross-thread wake authority ceiling (all entry points)', () =>
         { title: 'Sender', permission: senderPerm },
         { title: 'Receiver', permission: receiverPerm },
       ],
-      entry === 'approval-release' ? 'manual' : undefined,
+      entry === 'approval-release' || entry === 'review-change' ? 'manual' : undefined,
     );
     const [sender, receiver] = threads as [Conversation, Conversation];
     const receiverCalls = () => calls.filter((c) => c.name === 'Alice' && c.prompt.includes('has new messages for this chat'));
@@ -439,6 +647,13 @@ describe('Item 2: Cross-thread wake authority ceiling (all entry points)', () =>
       await finish(sender.id);
       expect(handBackReason(store.get(sender.id)!.messages)).toBe('task-review');
       withLang('en', () => orchestrator.approveTask(sender.id));
+    } else if (entry === 'review-change') {
+      fake.reply = (_n, p) => (p.includes('Start sender') ? 'Hi.\n\n<task-message to="Receiver">Run after mode flip</task-message>' : 'OK');
+      await withLang('en', () => orchestrator.send(sender.id, 'Start sender'));
+      await finish(sender.id);
+      expect(handBackReason(store.get(sender.id)!.messages)).toBe('task-review');
+      store.setTaskGroup(groupId, true, 'Keep authority isolated', undefined, { review: 'auto' });
+      withLang('en', () => orchestrator.taskReviewChanged(groupId));
     } else if (entry === 'startup-recovery') {
       store.addTaskMessage(groupId, {
         from: { threadId: sender.id, title: sender.title, name: 'Alice' },
@@ -534,6 +749,63 @@ describe('Item 2: Cross-thread wake authority ceiling (all entry points)', () =>
     expect(withLang('en', () => orchestrator.wakeThread(target.id))).toBe(false);
     expect(handBackReason(store.get(target.id)!.messages)).toBe('task-permission');
   });
+
+  it('prevents a newer lower-permission agent message from piggybacking on an earlier unreceipted user board message', async () => {
+    const { groupId, threads } = setupThreads([
+      { title: 'Low', permission: 'read-only' },
+      { title: 'Target', permission: 'full' },
+    ]);
+    const [low, target] = threads as [Conversation, Conversation];
+
+    let releaseTarget!: () => void;
+    const targetBusy = new Promise<void>((r) => (releaseTarget = r));
+    fake.inTurn = async (_n, o) => {
+      if (o.prompt.includes('Busy initial run')) await targetBusy;
+    };
+    fake.reply = () => 'Done';
+
+    // 1. Target (full) is busy running a turn.
+    await withLang('en', () => orchestrator.send(target.id, 'Busy initial run'));
+    await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(1));
+
+    // 2. User sends board message U1 to Target while Target is busy (unreceipted).
+    store.addTaskMessage(groupId, {
+      to: { threadId: target.id, title: target.title },
+      text: 'User board message U1',
+    });
+
+    // 3. Read-only agent sends M2 to Target AFTER U1 while Target is STILL busy.
+    store.addTaskMessage(groupId, {
+      from: { threadId: low.id, title: low.title, name: 'Alice' },
+      to: { threadId: target.id, title: target.title },
+      text: 'Piggyback read-only message M2',
+    });
+
+    // 4. Target finishes its initial run -> end-of-run wakeThread() MUST NOT auto-wake on U1 because M2 arrived after U1!
+    releaseTarget();
+    await finish(target.id);
+
+    const afterFinish = store.get(target.id)!;
+    expect(afterFinish.messages.some((m) => m.taskWake)).toBe(false);
+    expect(handBackReason(afterFinish.messages)).toBe('task-permission');
+    expect(afterFinish.messages.filter((m) => m.parts.some((p) => p.type === 'text' && p.handBack === 'task-permission'))).toHaveLength(1);
+
+    // Repeated wake attempts while M2 is still newer than U1 must not wake OR duplicate the hand-back card.
+    expect(withLang('en', () => orchestrator.wakeThread(target.id))).toBe(false);
+    expect(
+      store.get(target.id)!.messages.filter((m) => m.parts.some((p) => p.type === 'text' && p.handBack === 'task-permission')),
+    ).toHaveLength(1);
+
+    // 5. Once the user sends a NEW board message U2 AFTER M2, U2 authorizes waking Target!
+    store.addTaskMessage(groupId, {
+      to: { threadId: target.id, title: target.title },
+      text: 'User board message U2 after M2',
+    });
+    expect(withLang('en', () => orchestrator.wakeThread(target.id))).toBe(true);
+    await vi.waitFor(() => expect(store.get(target.id)!.messages.some((m) => m.taskWake)).toBe(true));
+    await finish(target.id);
+    expect(handedBack(store.get(target.id)!.messages)).toBe(false);
+  });
 });
 
 describe('Item 3: Long-term memory everywhere scope defaults to pending review', () => {
@@ -573,6 +845,11 @@ describe('Item 3: Long-term memory everywhere scope defaults to pending review',
     ]);
     expect(editedGlobal).toMatchObject({ op: 'updated', status: 'pending' });
     expect(store.memoryNote(globalExplicit!.id!)?.text).toBe('Global explicit');
+
+    // 4b. User promoting a folder-scoped note to everywhere in Settings stays active immediately!
+    const promotedByUser = orchestrator.memory.edit(proj!.id!, { cwd: '' });
+    expect(promotedByUser).toMatchObject({ state: 'active' });
+    expect(promotedByUser.cwd).toBeUndefined();
 
     // 5. Lead tidy updating/merging everywhere notes with review=false -> pending proposals!
     const g1: MemoryNote = {

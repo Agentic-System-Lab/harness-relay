@@ -579,21 +579,26 @@ def wake_cap_hands_back(
 # Cross-thread wake authority ceiling (`wakePermissionCeiling()` in src/server/taskGroups.ts,
 # `Orchestrator.wakeThread()`): an agent-originated wake (`by_user = False{}`) is allowed only when the
 # receiver's file permission is NOT strictly higher than the lowest unread named agent sender's permission
-# (`ReadOnly < Edit < Full`). A user-originated board message (`by_user = True{}`) is explicitly authorized.
-def wake_permission_allowed(receiver: P.Permission, lowest_sender: P.Permission, by_user: Bool) -> Bool:
-  match by_user:
-    case True{}:
+# (`ReadOnly < Edit < Full`). A user-originated board message (`by_user = True{}`) authorizes messages at
+# or before it (`has_newer_agent = False{}`), but NEVER authorizes unread named agent messages sent AFTER
+# the user's board message (`has_newer_agent = True{}`): a newer lower-permission agent message cannot
+# piggyback on an earlier user send.
+def wake_permission_allowed(receiver: P.Permission, lowest_sender: P.Permission, by_user: Bool, has_newer_agent: Bool) -> Bool:
+  match by_user has_newer_agent:
+    case True{} False{}:
       True{}
-    case False{}:
+    case _ _:
       Bool.not(P.permission_above(receiver, lowest_sender))
 
-# When an idle, ready project thread receives an agent-originated named wake that exceeds the sender's
-# permission ceiling, Harness Relay hands the chat back to the user (`handBack: 'task-permission'`) once,
-# never auto-waking it; never for a user board message, nor when already handed back.
+# When an idle, ready project thread receives an unauthorized named wake that exceeds the sender's
+# permission ceiling (either an agent-only wake, or a newer lower-permission agent message arriving after
+# an unreceipted user board message), Harness Relay hands the chat back to the user (`handBack: 'task-permission'`)
+# once, never auto-waking it; never for a user board message with no newer agent message, nor when already handed back.
 def wake_permission_hands_back(
   receiver: P.Permission,
   lowest_sender: P.Permission,
   by_user: Bool,
+  has_newer_agent: Bool,
   is_running: Bool,
   is_paused: Bool,
   has_queue: Bool,
@@ -601,10 +606,10 @@ def wake_permission_hands_back(
   handed_back: Bool,
   has_team: Bool
 ) -> Bool:
-  match by_user:
-    case True{}:
+  match by_user has_newer_agent:
+    case True{} False{}:
       False{}
-    case False{}:
+    case _ _:
       Bool.and(Bool.not(handed_back),
         Bool.and(P.permission_above(receiver, lowest_sender),
           Bool.and(Bool.not(is_running),

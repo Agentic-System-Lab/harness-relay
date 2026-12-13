@@ -3037,33 +3037,50 @@ law refused_check_config_share_never_writes_root:
   {Proj.share_writes_project_root(Proj.ShareRefusedCheckConfig{}) == False{} : Bool}
 
 law lower_permission_agent_never_wakes_higher_edit:
-  {Proj.wake_permission_allowed(Perm.Edit{}, Perm.ReadOnly{}, False{}) == False{} : Bool}
+  for hna: Bool
+  {Proj.wake_permission_allowed(Perm.Edit{}, Perm.ReadOnly{}, False{}, hna) == False{} : Bool}
 
 law lower_permission_agent_never_wakes_higher_full_from_readonly:
-  {Proj.wake_permission_allowed(Perm.Full{}, Perm.ReadOnly{}, False{}) == False{} : Bool}
+  for hna: Bool
+  {Proj.wake_permission_allowed(Perm.Full{}, Perm.ReadOnly{}, False{}, hna) == False{} : Bool}
 
 law lower_permission_agent_never_wakes_higher_full_from_edit:
-  {Proj.wake_permission_allowed(Perm.Full{}, Perm.Edit{}, False{}) == False{} : Bool}
+  for hna: Bool
+  {Proj.wake_permission_allowed(Perm.Full{}, Perm.Edit{}, False{}, hna) == False{} : Bool}
+
+law newer_lower_permission_agent_never_piggybacks_on_user_board_wake_edit:
+  {Proj.wake_permission_allowed(Perm.Edit{}, Perm.ReadOnly{}, True{}, True{}) == False{} : Bool}
+
+law newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_readonly:
+  {Proj.wake_permission_allowed(Perm.Full{}, Perm.ReadOnly{}, True{}, True{}) == False{} : Bool}
+
+law newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_edit:
+  {Proj.wake_permission_allowed(Perm.Full{}, Perm.Edit{}, True{}, True{}) == False{} : Bool}
+
+law newer_lower_permission_agent_piggyback_hands_back_idle_thread:
+  {Proj.wake_permission_hands_back(Perm.Full{}, Perm.ReadOnly{}, True{}, True{}, False{}, False{}, False{}, False{}, False{}, True{}) == True{} : Bool}
 
 law equal_permission_agent_wake_allowed:
   for p: Perm.Permission
-  {Proj.wake_permission_allowed(p, p, False{}) == True{} : Bool}
+  for hna: Bool
+  {Proj.wake_permission_allowed(p, p, False{}, hna) == True{} : Bool}
 
 law user_board_wake_always_allowed_regardless_of_permissions:
   for r: Perm.Permission
   for s: Perm.Permission
-  {Proj.wake_permission_allowed(r, s, True{}) == True{} : Bool}
+  {Proj.wake_permission_allowed(r, s, True{}, False{}) == True{} : Bool}
 
 law wake_permission_ceiling_hands_back_once:
   for r: Perm.Permission
   for s: Perm.Permission
   for bu: Bool
+  for hna: Bool
   for run: Bool
   for p: Bool
   for q: Bool
   for st: Bool
   for team: Bool
-  {Proj.wake_permission_hands_back(r, s, bu, run, p, q, st, True{}, team) == False{} : Bool}
+  {Proj.wake_permission_hands_back(r, s, bu, hna, run, p, q, st, True{}, team) == False{} : Bool}
 
 law wake_permission_ceiling_never_hands_back_for_user:
   for r: Perm.Permission
@@ -3074,7 +3091,7 @@ law wake_permission_ceiling_never_hands_back_for_user:
   for st: Bool
   for hb: Bool
   for team: Bool
-  {Proj.wake_permission_hands_back(r, s, True{}, run, p, q, st, hb, team) == False{} : Bool}
+  {Proj.wake_permission_hands_back(r, s, True{}, False{}, run, p, q, st, hb, team) == False{} : Bool}
 
 law user_memory_write_never_waits_for_review:
   for sc: Feat.MemoryScopeKind

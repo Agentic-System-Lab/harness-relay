@@ -3851,22 +3851,52 @@ def Laws.refused_checks_share_never_writes_root():
 def Laws.refused_check_config_share_never_writes_root():
   {==}
 
-def Laws.lower_permission_agent_never_wakes_higher_edit():
-  {==}
-
-def Laws.lower_permission_agent_never_wakes_higher_full_from_readonly():
-  {==}
-
-def Laws.lower_permission_agent_never_wakes_higher_full_from_edit():
-  {==}
-
-def Laws.equal_permission_agent_wake_allowed(p):
-  match p:
-    case Perm.ReadOnly{}:
+def Laws.lower_permission_agent_never_wakes_higher_edit(hna):
+  match hna:
+    case True{}:
       {==}
-    case Perm.Edit{}:
+    case False{}:
       {==}
-    case Perm.Full{}:
+
+def Laws.lower_permission_agent_never_wakes_higher_full_from_readonly(hna):
+  match hna:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lower_permission_agent_never_wakes_higher_full_from_edit(hna):
+  match hna:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.newer_lower_permission_agent_never_piggybacks_on_user_board_wake_edit():
+  {==}
+
+def Laws.newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_readonly():
+  {==}
+
+def Laws.newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_edit():
+  {==}
+
+def Laws.newer_lower_permission_agent_piggyback_hands_back_idle_thread():
+  {==}
+
+def Laws.equal_permission_agent_wake_allowed(p, hna):
+  match p hna:
+    case Perm.ReadOnly{} True{}:
+      {==}
+    case Perm.ReadOnly{} False{}:
+      {==}
+    case Perm.Edit{} True{}:
+      {==}
+    case Perm.Edit{} False{}:
+      {==}
+    case Perm.Full{} True{}:
+      {==}
+    case Perm.Full{} False{}:
       {==}
 
 def Laws.user_board_wake_always_allowed_regardless_of_permissions(r, s):
@@ -3890,11 +3920,15 @@ def Laws.user_board_wake_always_allowed_regardless_of_permissions(r, s):
     case Perm.Full{} Perm.Full{}:
       {==}
 
-def Laws.wake_permission_ceiling_hands_back_once(r, s, bu, run, p, q, st, team):
-  match r s bu run p q st team:
-    case _ _ True{} _ _ _ _ _:
+def Laws.wake_permission_ceiling_hands_back_once(r, s, bu, hna, run, p, q, st, team):
+  match r s bu hna run p q st team:
+    case _ _ True{} False{} _ _ _ _ _:
       {==}
-    case _ _ False{} _ _ _ _ _:
+    case _ _ True{} True{} _ _ _ _ _:
+      {==}
+    case _ _ False{} True{} _ _ _ _ _:
+      {==}
+    case _ _ False{} False{} _ _ _ _ _:
       {==}
 
 def Laws.wake_permission_ceiling_never_hands_back_for_user(r, s, run, p, q, st, hb, team):
