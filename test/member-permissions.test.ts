@@ -6,6 +6,7 @@ import {
   effectiveMemberApprovals,
   effectiveMemberPermission,
   memberInheritsConvAllowRules,
+  normalizePlannedMemberPermission,
   permissionAbove,
   type AgentConfig,
   type Conversation,
@@ -19,7 +20,7 @@ import { gatewayDecision, ToolGateway } from '../src/server/gateway';
 import { Outbox } from '../src/server/outbox';
 import { AppPreviews } from '../src/server/appPreviews';
 import { previewObserveTool } from '../src/server/previewObserve';
-import { decideRevision, fromTemplate, sameTeam } from '../src/server/planner';
+import { buildPlannerPrompt, buildRevisePrompt, decidePlan, decideRevision, fromTemplate, sameTeam } from '../src/server/planner';
 import { calls, db, fake, finish, orchestrator, project, root, runners, settings, Store, store } from './orchestrator-harness';
 
 function mkAgent(name: string, permission?: Permission): AgentConfig {
@@ -438,5 +439,198 @@ describe('member-level permissions (single source of truth & all entry points)',
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('lead-member proactive per-member permission caps (planner)', () => {
+  const ctx = { available: ['claude' as const, 'codex' as const], catalog: [], presets: [] };
+  const lead = { provider: 'claude' as const };
+
+  it('normalizes planned member permissions without ever escalating above conversation permission', () => {
+    expect(normalizePlannedMemberPermission('read-only', undefined)).toBeUndefined();
+    expect(normalizePlannedMemberPermission('read-only', 'read-only')).toBeUndefined();
+    expect(normalizePlannedMemberPermission('read-only', 'edit')).toBeUndefined();
+    expect(normalizePlannedMemberPermission('read-only', 'full')).toBeUndefined();
+
+    expect(normalizePlannedMemberPermission('edit', undefined)).toBeUndefined();
+    expect(normalizePlannedMemberPermission('edit', 'read-only')).toBe('read-only');
+    expect(normalizePlannedMemberPermission('edit', 'edit')).toBeUndefined();
+    expect(normalizePlannedMemberPermission('edit', 'full')).toBeUndefined();
+
+    expect(normalizePlannedMemberPermission('full', undefined)).toBeUndefined();
+    expect(normalizePlannedMemberPermission('full', 'read-only')).toBe('read-only');
+    expect(normalizePlannedMemberPermission('full', 'edit')).toBe('edit');
+    expect(normalizePlannedMemberPermission('full', 'full')).toBeUndefined();
+  });
+
+  it('keeps a proposed read-only Reviewer in an edit chat while Builder inherits edit', () => {
+    const decision = decidePlan(
+      {
+        choice: 'custom',
+        name: 'Build and Review',
+        mode: 'roundtable',
+        rounds: 1,
+        agents: [
+          { name: 'Builder', provider: 'claude', role: 'Implement the feature.' },
+          { name: 'Reviewer', provider: 'codex', role: 'Inspect code, diffs, and previews.', permission: 'read-only' },
+        ],
+        reason: 'Keep the reviewer read-only.',
+      },
+      ctx,
+      lead,
+      undefined,
+      'edit',
+    );
+    expect(decision.agents.find((a) => a.name === 'Builder')?.permission).toBeUndefined();
+    expect(decision.agents.find((a) => a.name === 'Reviewer')?.permission).toBe('read-only');
+  });
+
+  it('clamps and omits escalation attempts in decidePlan() (full proposed in read-only or edit chat)', () => {
+    for (const convPerm of ['read-only', 'edit'] as const) {
+      const decision = decidePlan(
+        {
+          choice: 'custom',
+          name: 'Escalation Attempt',
+          mode: 'roundtable',
+          rounds: 1,
+          agents: [
+            { name: 'Member', provider: 'claude', role: 'Try full', permission: 'full' },
+            { name: 'Editor', provider: 'codex', role: 'Try edit', permission: 'edit' },
+          ],
+          reason: 'Attempted higher permission.',
+        },
+        ctx,
+        lead,
+        undefined,
+        convPerm,
+      );
+      for (const a of decision.agents) {
+        expect(a.permission).toBeUndefined();
+        expect(permissionAbove(effectiveMemberPermission(convPerm, a.permission), convPerm)).toBe(false);
+      }
+    }
+  });
+
+  it('shows existing member permission caps and guidance in buildPlannerPrompt() and buildRevisePrompt() when permission !== read-only', () => {
+    const currentTeam = {
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4 },
+      agents: [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')],
+    };
+    const editPrompt = buildPlannerPrompt(
+      'Build the feature and review it',
+      { mode: 'roundtable', rounds: 1, maxHops: 4, cwd: '/repo', permission: 'edit' },
+      ctx,
+      { current: currentTeam },
+    );
+    expect(editPrompt).toContain('"permission":"read-only"');
+    expect(editPrompt).toContain('stricter "permission" cap');
+    expect(editPrompt).toContain('never raise a member above "edit"');
+
+    const roPrompt = buildPlannerPrompt(
+      'Review the repo',
+      { mode: 'roundtable', rounds: 1, maxHops: 4, cwd: '/repo', permission: 'read-only' },
+      ctx,
+      { current: currentTeam },
+    );
+    // In a read-only conversation, a read-only member cap equals conversation permission so it is omitted,
+    // and proactive stricter-cap guidance is omitted.
+    expect(roPrompt).not.toContain('"permission":"read-only"');
+    expect(roPrompt).not.toContain('stricter "permission" cap');
+
+    const reviseEdit = buildRevisePrompt('Make Reviewer read-only', currentTeam, { permission: 'edit', cwd: '/repo' }, ctx);
+    expect(reviseEdit).toContain('"permission": "read-only"');
+    expect(reviseEdit).toContain('stricter "permission" cap');
+    expect(reviseEdit).toContain('clear a cap');
+
+    const reviseRo = buildRevisePrompt('Adjust roles', currentTeam, { permission: 'read-only', cwd: '/repo' }, ctx);
+    expect(reviseRo).not.toContain('stricter "permission" cap');
+  });
+
+  it('allows decideRevision() to add, tighten, preserve, or clear a member cap without ever exceeding convPermission', () => {
+    const draft = {
+      agents: [mkAgent('Builder'), mkAgent('Reviewer', 'edit')],
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4 },
+    };
+
+    // 1. Omit permission -> preserves existing cap (clamped to convPermission)
+    const preserved = decideRevision(
+      {
+        mode: 'roundtable',
+        rounds: 1,
+        maxHops: 4,
+        agents: [
+          { name: 'Builder', provider: 'claude' },
+          { name: 'Reviewer', provider: 'claude' },
+        ],
+        reason: 'No cap changes.',
+      },
+      draft,
+      ctx,
+      lead,
+      'full',
+    );
+    expect(preserved.agents[0]!.permission).toBeUndefined();
+    expect(preserved.agents[1]!.permission).toBe('edit');
+
+    // 2. Add a cap to Builder & tighten Reviewer from edit -> read-only
+    const tightened = decideRevision(
+      {
+        mode: 'roundtable',
+        rounds: 1,
+        maxHops: 4,
+        agents: [
+          { name: 'Builder', provider: 'claude', permission: 'edit' },
+          { name: 'Reviewer', provider: 'claude', permission: 'read-only' },
+        ],
+        reason: 'Tighten caps.',
+      },
+      draft,
+      ctx,
+      lead,
+      'full',
+    );
+    expect(tightened.agents[0]!.permission).toBe('edit');
+    expect(tightened.agents[1]!.permission).toBe('read-only');
+
+    // 3. Clear cap via null, empty string "", or same as conversation permission
+    for (const clearVal of [null, '', 'full'] as const) {
+      const cleared = decideRevision(
+        {
+          mode: 'roundtable',
+          rounds: 1,
+          maxHops: 4,
+          agents: [
+            { name: 'Builder', provider: 'claude' },
+            { name: 'Reviewer', provider: 'claude', permission: clearVal },
+          ],
+          reason: 'Clear Reviewer cap.',
+        },
+        draft,
+        ctx,
+        lead,
+        'full',
+      );
+      expect(cleared.agents[1]!.permission, `clearVal=${String(clearVal)}`).toBeUndefined();
+    }
+
+    // 4. Escalation attempt in an edit chat is clamped/omitted
+    const clamped = decideRevision(
+      {
+        mode: 'roundtable',
+        rounds: 1,
+        maxHops: 4,
+        agents: [
+          { name: 'Builder', provider: 'claude', permission: 'full' },
+          { name: 'Reviewer', provider: 'claude', permission: 'read-only' },
+        ],
+        reason: 'Try full on Builder.',
+      },
+      draft,
+      ctx,
+      lead,
+      'edit',
+    );
+    expect(clamped.agents[0]!.permission).toBeUndefined();
+    expect(clamped.agents[1]!.permission).toBe('read-only');
   });
 });

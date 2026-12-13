@@ -2155,6 +2155,36 @@ describe("the lead agent's answers in the shape its CLI is asked for", () => {
     // The plan's choices and the members' CLIs are those the reply may name.
     expect((PLAN_SCHEMA.properties as any).choice.enum).toEqual(['keep', 'template', 'adapted', 'custom']);
     expect((PLAN_SCHEMA.properties as any).agents.anyOf[0].items.properties.provider.enum).toEqual(PROVIDERS);
+    expect((PLAN_SCHEMA.properties as any).agents.anyOf[0].items.properties.permission.anyOf[0].enum).toEqual([
+      'read-only',
+      'edit',
+      'full',
+    ]);
+    expect((REVISION_SCHEMA.properties as any).agents.items.properties.permission.anyOf[0].enum).toEqual(['read-only', 'edit', 'full', '']);
+  });
+
+  it('preserves a member permission cap on structured null and clears it on "" in leadReply() + decideRevision()', () => {
+    const draft = {
+      agents: [{ id: 'a1', name: 'Reviewer', provider: 'claude' as const, role: 'Review code', permission: 'read-only' as const }],
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4 },
+    };
+    const keepReply = leadReply('', {
+      mode: 'roundtable',
+      rounds: 1,
+      maxHops: 4,
+      agents: [{ name: 'Reviewer', provider: 'claude', role: null, model: null, effort: null, permission: null, was: null }],
+      reason: 'Keep cap.',
+    });
+    expect(decideRevision(keepReply, draft, ctx, lead, 'edit').agents[0]!.permission).toBe('read-only');
+
+    const clearReply = leadReply('', {
+      mode: 'roundtable',
+      rounds: 1,
+      maxHops: 4,
+      agents: [{ name: 'Reviewer', provider: 'claude', role: null, model: null, effort: null, permission: '', was: null }],
+      reason: 'Clear cap.',
+    });
+    expect(decideRevision(clearReply, draft, ctx, lead, 'edit').agents[0]!.permission).toBeUndefined();
   });
 
   it('reads the structured answer without its nulls, and the text when there is none', () => {

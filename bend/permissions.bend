@@ -301,3 +301,21 @@ def member_inherits_conv_allow_rules(conv_perm: Permission, member_perm: MemberP
     case CapPerm{p}:
       perm_le(conv_perm, p)
 
+# Mirrors `normalizePlannedMemberPermission()` in src/shared/types.ts: clamps a proposed
+# per-member permission against `conv_perm` and returns `InheritConv{}` whenever the
+# clamped result equals `conv_perm` (never exceeding `conv_perm`).
+def normalize_planned_member_permission(conv_perm: Permission, proposed: MemberPerm) -> MemberPerm:
+  match conv_perm proposed:
+    case ReadOnly{} _:
+      InheritConv{}
+    case Edit{} CapPerm{ReadOnly{}}:
+      CapPerm{ReadOnly{}}
+    case Edit{} _:
+      InheritConv{}
+    case Full{} CapPerm{ReadOnly{}}:
+      CapPerm{ReadOnly{}}
+    case Full{} CapPerm{Edit{}}:
+      CapPerm{Edit{}}
+    case Full{} _:
+      InheritConv{}
+

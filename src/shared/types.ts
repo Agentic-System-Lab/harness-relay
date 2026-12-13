@@ -179,6 +179,19 @@ export function memberInheritsConvAllowRules(convPermission: Permission, memberP
 }
 
 /**
+ * Normalize an optional per-member permission proposed or carried into a conversation whose file
+ * permission is `convPermission`: clamps through `effectiveMemberPermission()` so a member can never
+ * exceed the conversation's permission, and returns `undefined` (inherit conversation permission) when
+ * the clamped permission equals `convPermission`.
+ * Mirrors `normalize_planned_member_permission` in `bend/permissions.bend`.
+ */
+export function normalizePlannedMemberPermission(convPermission: Permission, proposed?: Permission): Permission | undefined {
+  if (!proposed) return undefined;
+  const eff = effectiveMemberPermission(convPermission, proposed);
+  return eff === convPermission ? undefined : eff;
+}
+
+/**
  * What happens when an agent wants to do something its permission does not cover: the user is asked
  * in the chat (`ask`, the default), the lead agent reviews it first and only what it judges
  * potentially unsafe is asked (`auto`, "Approve for me": with Edit only), or it is refused (`deny`).

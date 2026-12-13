@@ -4167,3 +4167,74 @@ def Laws.member_inheriting_conv_inherits_allow_rules(c):
       {==}
     case Perm.Full{}:
       {==}
+
+def Laws.planned_member_perm_never_exceeds_conv(c, m):
+  match c m:
+    case Perm.ReadOnly{} Perm.InheritConv{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.planned_member_perm_preserves_effective_ceiling(c, m):
+  match c m:
+    case Perm.ReadOnly{} Perm.InheritConv{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.planned_member_perm_readonly_conv_always_inherits(m):
+  match m:
+    case Perm.InheritConv{}:
+      {==}
+    case Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.planned_member_perm_edit_conv_clamps_full_to_inherit():
+  {==}
+
+def Laws.planned_member_perm_edit_conv_keeps_readonly_cap():
+  {==}

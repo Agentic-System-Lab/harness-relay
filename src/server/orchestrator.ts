@@ -8920,7 +8920,7 @@ export class Orchestrator {
       if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
       Object.assign(planning, reportedUsage(result));
       const answer = leadReply(reply, result.structured);
-      decision = decidePlan(answer, ctx, lead, current);
+      decision = decidePlan(answer, ctx, lead, current, conv.settings.permission);
       rawSkills = answer.skills;
     } catch (err) {
       if (!run.abort.signal.aborted) {
@@ -10716,7 +10716,7 @@ export class Orchestrator {
     if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
     if (signal.aborted) throw stopped();
     try {
-      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead);
+      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead, place.permission);
       return {
         ...revised,
         meta: {

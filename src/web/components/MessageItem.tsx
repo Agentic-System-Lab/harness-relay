@@ -18,6 +18,7 @@ import {
   TASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
+  normalizePlannedMemberPermission,
   planSavable,
   type AgentConfig,
   type ApprovalAnswer,
@@ -26,6 +27,7 @@ import {
   type FixedCommand,
   type MessageMeta,
   type MessagePart,
+  type Permission,
   type PlanEntry,
   type ProgressStatus,
   type ReviewHighlight,
@@ -1036,6 +1038,8 @@ interface Props {
   convId: string;
   /** The conversation's working directory (whether Grok trusts it, for a team design to confirm). */
   cwd: string;
+  /** The conversation's file permission (for showing stricter per-member caps on team design cards). */
+  permission?: Permission;
   /** The team (the conversation's array, which only changes when the team does). */
   agents: AgentConfig[];
   /** Memoised list of the team's names. */
@@ -1151,6 +1155,7 @@ function MissedMentions({ text, names }: { text: string; names: string[] }) {
 function PlanCard({
   msg,
   cwd,
+  permission,
   agents,
   latestPlan,
   fallbackStatus,
@@ -1168,6 +1173,7 @@ function PlanCard({
   Props,
   | 'msg'
   | 'cwd'
+  | 'permission'
   | 'agents'
   | 'latestPlan'
   | 'answeredBy'
@@ -1376,24 +1382,32 @@ function PlanCard({
         </>
       )}
       <ul className="plan-members">
-        {plan.agents?.map((a) => (
-          <li key={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
-            <div className="plan-member-head">
-              <span className="avatar sm">{initials(a.name)}</span>
-              <strong>@{a.name}</strong>
-              <span className="provider-tag">{PROVIDER_LABEL[a.provider]}</span>
-              {/* The skills the user picked for the question that the lead member gave this member. */}
-              {plan.skills
-                ?.filter((k) => k.member === a.name)
-                .map((k) => (
-                  <span key={k.name} className="queued-tag plan-skill">
-                    /{k.name}
+        {plan.agents?.map((a) => {
+          const cap = permission ? normalizePlannedMemberPermission(permission, a.permission) : a.permission;
+          return (
+            <li key={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+              <div className="plan-member-head">
+                <span className="avatar sm">{initials(a.name)}</span>
+                <strong>@{a.name}</strong>
+                <span className="provider-tag">{PROVIDER_LABEL[a.provider]}</span>
+                {cap && (
+                  <span className="round-tag plan-perm" title={t.permissions[cap].hint}>
+                    {t.permissions[cap].label}
                   </span>
-                ))}
-            </div>
-            {a.role.trim() && <RoleText text={a.role.trim()} className="plan-member-role" />}
-          </li>
-        ))}
+                )}
+                {/* The skills the user picked for the question that the lead member gave this member. */}
+                {plan.skills
+                  ?.filter((k) => k.member === a.name)
+                  .map((k) => (
+                    <span key={k.name} className="queued-tag plan-skill">
+                      /{k.name}
+                    </span>
+                  ))}
+              </div>
+              {a.role.trim() && <RoleText text={a.role.trim()} className="plan-member-role" />}
+            </li>
+          );
+        })}
       </ul>
       {/* Lead review: the latest design has its box, for the conversation from now on. */}
       {latestPlan && onLeadReview && <LeadReviewBox on={Boolean(leadReview)} onChange={onLeadReview} />}
@@ -1950,6 +1964,7 @@ export const MessageItem = memo(function MessageItem({
   msg,
   convId,
   cwd,
+  permission,
   agents,
   mentionNames,
   showRound,
@@ -2025,6 +2040,7 @@ export const MessageItem = memo(function MessageItem({
         <PlanCard
           msg={msg}
           cwd={cwd}
+          permission={permission}
           agents={agents}
           latestPlan={latestPlan}
           fallbackStatus={fallbackStatus}

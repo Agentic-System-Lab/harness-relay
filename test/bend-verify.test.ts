@@ -31,6 +31,7 @@ import {
   effectiveMemberPermission,
   levelSettings,
   memberInheritsConvAllowRules,
+  normalizePlannedMemberPermission,
   permissionAbove,
   permissionLevel,
   taskCardEvidenceKindFor,
@@ -78,6 +79,7 @@ import { AlertTracker, alertFor, needsOf, suggestedAdjustments } from '../src/sh
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
 import { jobWakesInARow } from '../src/server/jobs';
 
+import { decidePlan, decideRevision, type PlannerContext } from '../src/server/planner';
 import { checkReorganize } from '../src/server/grouping';
 import { decodeAttachments } from '../src/server/attachments';
 import { notesKept, Store } from '../src/server/store';
@@ -4086,6 +4088,10 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(memberInheritsConvAllowRules(convPerm, undefined), `allowRules inherit conv=${convPerm}`).toBe(
         permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'InheritConv' }),
       );
+      const normInherit = normalizePlannedMemberPermission(convPerm, undefined);
+      const bendNormInherit = permMod.normalize_planned_member_permission!(bendConv, { $: 'InheritConv' }) as { $: string };
+      expect(normInherit).toBeUndefined();
+      expect(bendNormInherit.$).toBe('InheritConv');
       // Explicit member permission caps
       for (const [memPerm, bendMem] of perms) {
         const eff = effectiveMemberPermission(convPerm, memPerm);
@@ -4101,6 +4107,52 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(memberInheritsConvAllowRules(convPerm, memPerm), `allowRules conv=${convPerm} member=${memPerm}`).toBe(
           permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'CapPerm', perm: bendMem }),
         );
+        // Planned/revised member permission normalization matches Bend model and real planner functions.
+        const norm = normalizePlannedMemberPermission(convPerm, memPerm);
+        const bendNorm = permMod.normalize_planned_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as {
+          $: string;
+          perm?: { $: string };
+        };
+        const expectedFromBend = bendNorm.$ === 'InheritConv' ? undefined : bendNorm.perm!.$;
+        expect(norm ? permTag(norm) : undefined, `normalize conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+
+        const planCtx: PlannerContext = { available: ['claude'], catalog: [], presets: [] };
+        const leadCfg = { provider: 'claude' as const };
+        const planned = decidePlan(
+          {
+            choice: 'custom',
+            name: 'Team',
+            mode: 'roundtable',
+            rounds: 1,
+            agents: [{ name: 'Reviewer', provider: 'claude', role: 'Review code', permission: memPerm }],
+            reason: 'Check ceiling',
+          },
+          planCtx,
+          leadCfg,
+          undefined,
+          convPerm,
+        );
+        const planPerm = planned.agents[0]!.permission;
+        expect(planPerm ? permTag(planPerm) : undefined, `decidePlan conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+
+        const revised = decideRevision(
+          {
+            mode: 'roundtable',
+            rounds: 1,
+            maxHops: 4,
+            agents: [{ name: 'Reviewer', provider: 'claude', role: 'Review code', permission: memPerm }],
+            reason: 'Revise ceiling',
+          },
+          {
+            agents: [{ id: 'rev-1', name: 'Reviewer', provider: 'claude', role: 'Review code' }],
+            settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+          },
+          planCtx,
+          leadCfg,
+          convPerm,
+        );
+        const revPerm = revised.agents[0]!.permission;
+        expect(revPerm ? permTag(revPerm) : undefined, `decideRevision conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
       }
     }
 

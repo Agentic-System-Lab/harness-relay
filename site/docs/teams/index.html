@@ -428,6 +428,13 @@
               itself (Copilot from 1.0.119: on an older one, a member with a limit does not start its turn). Empty is no
               limit.
             </dd>
+            <dt>File permission (optional cap)</dt>
+            <dd>
+              By default a member follows the conversation's file permission. You—or the lead member during team design
+              and revision—can cap an individual member stricter (for example, keeping a reviewer or evaluator
+              <b>Read-only</b> in an <b>Allow file changes</b> or <b>Full access</b> chat); a member never exceeds the
+              conversation's permission, and capped members show a badge on the team design card and chat header.
+            </dd>
             <dt>Tools</dt>
             <dd>What this member gets from your tool library. <a href="../tools/">Tools</a></dd>
           </dl>
@@ -507,7 +514,9 @@
             Or let the lead member do it: say what you want under <b>Ask the lead member</b> at the top of
             <b>Team settings</b>, such as "add a tester on Codex", "switch to relay" or "have the Reviewer focus on
             security", and click <b>Ask the lead member</b>. It changes the team shown below and notes what it changed and
-            why; <b>Undo</b> puts it back, and <b>Save</b> uses it. It cannot change the permission: it says so instead.
+            why; <b>Undo</b> puts it back, and <b>Save</b> uses it. It cannot change the conversation's file permission or
+            raise a member above it, though it can cap an individual member stricter (such as <b>Read-only</b> for a
+            reviewer); if asked for something it cannot do, it says so instead.
           </p>
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-info" /></svg>

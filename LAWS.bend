@@ -3205,3 +3205,23 @@ law member_capped_edit_in_full_never_inherits_allow_rules:
 law member_inheriting_conv_inherits_allow_rules:
   for c: Perm.Permission
   {Perm.member_inherits_conv_allow_rules(c, Perm.InheritConv{}) == True{} : Bool}
+
+law planned_member_perm_never_exceeds_conv:
+  for c: Perm.Permission
+  for m: Perm.MemberPerm
+  {Perm.perm_le(Perm.effective_member_permission(c, Perm.normalize_planned_member_permission(c, m)), c) == True{} : Bool}
+
+law planned_member_perm_preserves_effective_ceiling:
+  for c: Perm.Permission
+  for m: Perm.MemberPerm
+  {Perm.effective_member_permission(c, Perm.normalize_planned_member_permission(c, m)) == Perm.effective_member_permission(c, m) : Perm.Permission}
+
+law planned_member_perm_readonly_conv_always_inherits:
+  for m: Perm.MemberPerm
+  {Perm.normalize_planned_member_permission(Perm.ReadOnly{}, m) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law planned_member_perm_edit_conv_clamps_full_to_inherit:
+  {Perm.normalize_planned_member_permission(Perm.Edit{}, Perm.CapPerm{Perm.Full{}}) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law planned_member_perm_edit_conv_keeps_readonly_cap:
+  {Perm.normalize_planned_member_permission(Perm.Edit{}, Perm.CapPerm{Perm.ReadOnly{}}) == Perm.CapPerm{Perm.ReadOnly{}} : Perm.MemberPerm}

@@ -1968,6 +1968,7 @@ export function ChatView({
                 msg={m}
                 convId={conv.id}
                 cwd={conv.settings.cwd}
+                permission={conv.settings.permission}
                 agents={conv.agents}
                 mentionNames={mentionNames}
                 showRound={conv.settings.mode !== 'relay' && conv.settings.rounds > 1}
