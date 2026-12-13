@@ -35,7 +35,7 @@ export class CliLogin {
     env: NodeJS.ProcessEnv,
     /** What in its output means the sign-in failed, whatever its exit code. */
     private failsWith: RegExp | undefined,
-    private onDone: () => void,
+    private onDone: (state: LoginState) => void,
   ) {
     this.child = spawnInteractive(bin, args, env);
     const onData = (chunk: Buffer) => {
@@ -60,7 +60,7 @@ export class CliLogin {
     this.state = state;
     this.exitCode = code;
     clearTimeout(this.timer);
-    this.onDone();
+    this.onDone(state);
   }
 
   write(text: string): void {

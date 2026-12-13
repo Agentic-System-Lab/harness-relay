@@ -89,14 +89,16 @@ export function readOnView(
   return undefined;
 }
 
-/** Where clicking a notification in the inbox opens: its chat, or its project's adjustments panel. */
-export function inboxHref(item: Pick<InboxItem, 'conversationId' | 'groupId'>): string {
+/** Where clicking a notification in the inbox opens: Settings for auth expiry, its project's adjustments, or its chat. */
+export function inboxHref(item: Pick<InboxItem, 'conversationId' | 'groupId'> & { kind?: AlertKind }): string {
+  if (item.kind === 'auth') return hashFor({ page: 'settings', section: 'members' });
   if (item.groupId) return hashFor({ page: 'task', id: item.groupId, adjustments: true });
   return hashFor({ page: 'chat', id: item.conversationId ?? '' });
 }
 
 /** The `POST /api/notifications/read` payload for opening one inbox item. */
-export function readPayloadFor(item: Pick<InboxItem, 'id' | 'conversationId' | 'groupId'>): InboxReadRequest {
+export function readPayloadFor(item: Pick<InboxItem, 'id' | 'conversationId' | 'groupId'> & { kind?: AlertKind }): InboxReadRequest {
+  if (item.kind === 'auth') return { ids: [item.id] };
   if (item.groupId) return { groupId: item.groupId };
   if (item.conversationId) return { conversationId: item.conversationId };
   return { ids: [item.id] };

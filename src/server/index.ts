@@ -7,7 +7,7 @@ import { startContainerPreview } from './previewContainer';
 import { cleanupPreviewRuntimes, startPreviewRuntime } from './previewRuntime';
 import { serve } from '@hono/node-server';
 import { AgentsViewSync } from './agentsview';
-import { AlertWatcher } from './alerts';
+import { AlertWatcher, authAccountDisplay } from './alerts';
 import { suggestedAdjustments } from '../shared/notify';
 import { Inbox } from './inbox';
 import { createApp } from './app';
@@ -29,7 +29,7 @@ import { PushService } from './push';
 import { Scheduler } from './scheduler';
 import { checkTrigger } from './watch';
 import { IdleWatcher } from './idle';
-import { GatewaySocketPathError, ToolGateway, outboxTool } from './gateway';
+import { GatewaySocketPathError, ToolGateway, guideTool, outboxTool } from './gateway';
 import { jobTools } from './jobs';
 import { findBrowser } from './browser/find';
 import { BrowserService } from './browser/session';
@@ -254,6 +254,7 @@ const computer = new ComputerService({
 orchestrator.useMeetings(meetings);
 gateway.register([
   outboxTool((id) => outbox.list(id)),
+  guideTool(),
   meetingTranscriptTool(meetings),
   // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
@@ -347,6 +348,7 @@ const alerts = new AlertWatcher({
     const plan = store.adjustmentPlan(groupId);
     return plan?.version === version && suggestedAdjustments(plan).length > 0;
   },
+  isAuthExpired: (provider, account) => Boolean(providers.runtimeExpiredInfo(provider, account)),
 });
 // The notification inbox (the sidebar's bell): every alert the team gives, kept whether or not a browser is open.
 const inbox = new Inbox({
@@ -377,6 +379,18 @@ orchestrator.onReminder = (convId) => {
   }
   void alerts.remind(convId).catch((err) => console.warn('[alerts] could not push a reminder:', err));
 };
+// Proactive auth / sign-in expiry alerts (deduplicated per provider+account in Orchestrator.authAlerts).
+orchestrator.onAuthExpired = (ev) => {
+  providers.markAuthExpired(ev.provider, ev.account, ev.detail);
+  try {
+    inbox.recordAuthExpired(ev.convId, authAccountDisplay(ev.provider, ev.accountLabel), ev.detail);
+  } catch (err) {
+    console.warn('[inbox] could not record auth expiry:', err);
+  }
+  void alerts.announceAuthExpired(ev).catch((err) => console.warn('[alerts] could not push auth expiry:', err));
+};
+orchestrator.onAuthRecovered = ({ provider, account }) => providers.clearAuthExpired(provider, account);
+providers.onAuthCleared = (provider, account) => orchestrator.clearAuthExpired(provider, account, 'signed_in');
 orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
 hub.subscribeAll(() => {

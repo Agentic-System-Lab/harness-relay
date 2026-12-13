@@ -18,7 +18,7 @@ import type {
 } from './types';
 
 /** The kinds that need the user, in the order the sidebar puts them. */
-export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments'];
+export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'auth'];
 
 /** Whether `kind` is one `prefs` asks for. */
 export function wanted(kind: AlertKind, prefs: Pick<AlertPrefs, 'done' | 'needs'>): boolean {
@@ -282,3 +282,9 @@ export const projectAdjustmentUrl = (groupId: string) => `/#/task/${encodeURICom
 
 /** One notification per project's adjustments: a newer proposal replaces the one before. */
 export const projectAdjustmentTag = (groupId: string) => `relay-project-adjustments-${groupId}`;
+
+/** Where a sign-in expired notification opens: Settings -> Members, where CLI sign-ins live. */
+export const authAlertUrl = () => '/#/settings/members';
+
+/** One notification per CLI provider+account sign-in expiry: a newer alert replaces the one before. */
+export const authAlertTag = (provider: string, account = '') => `relay-auth-${provider}${account ? `-${account}` : ''}`;

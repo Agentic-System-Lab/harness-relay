@@ -1,0 +1,118 @@
+import Base
+
+# Formal model of Harness Relay hierarchical soft budget limits and proactive
+# auth/sign-in expiry alerts.
+# Mirrors src/shared/budget.ts and src/shared/authAlert.ts.
+
+# --- 1. Hierarchical soft budget limits (Conversation -> Project -> Schedule) ---
+
+type BudgetScope is Data:
+  ScopeConversation{}
+  ScopeProject{}
+  ScopeSchedule{}
+
+type BudgetDecision is Data:
+  BudgetAllow{}
+  BudgetStop{scope: BudgetScope}
+
+def is_budget_allowed(d: BudgetDecision) -> Bool:
+  match d:
+    case BudgetAllow{}:
+      True{}
+    case BudgetStop{_}:
+      False{}
+
+# Whether a single scope has reached or exceeded its configured soft limit (`checkBudgetScope()`).
+def scope_exceeded(has_limit: Bool, used: Nat, limit: Nat) -> Bool:
+  match has_limit:
+    case False{}:
+      False{}
+    case True{}:
+      Bool.not(Nat.is_lt(used, limit))
+
+# Hierarchy check (`checkBudgetHierarchy()`): Conversation -> Project -> Schedule.
+# Any exceeded configured scope stops further autonomous turns and hands back to the user.
+def check_budget_hierarchy(conv_exceeded: Bool, proj_exceeded: Bool, sched_exceeded: Bool) -> BudgetDecision:
+  match conv_exceeded proj_exceeded sched_exceeded:
+    case True{} _ _:
+      BudgetStop{ScopeConversation{}}
+    case False{} True{} _:
+      BudgetStop{ScopeProject{}}
+    case False{} False{} True{}:
+      BudgetStop{ScopeSchedule{}}
+    case False{} False{} False{}:
+      BudgetAllow{}
+
+# Saturating subtraction (`Math.max(0, limit - used)`): remaining USD never goes negative.
+def remaining_usd(limit: Nat, used: Nat) -> Nat:
+  match limit used:
+    case 0n _:
+      0n
+    case 1n+l 0n:
+      1n+l
+    case 1n+l 1n+u:
+      remaining_usd(l, u)
+
+def nat_min(a: Nat, b: Nat) -> Nat:
+  match a b:
+    case 0n _:
+      0n
+    case 1n+_ 0n:
+      0n
+    case 1n+x 1n+y:
+      1n+nat_min(x, y)
+
+def nat_le(a: Nat, b: Nat) -> Bool:
+  match a b:
+    case 0n _:
+      True{}
+    case 1n+_ 0n:
+      False{}
+    case 1n+x 1n+y:
+      nat_le(x, y)
+
+# Effective per-attempt USD cap passed to Claude (`effectiveClaudeBudgetUsd()`):
+# min(scope_remaining, max(0, agent_limit - in_turn_spent)).
+def effective_turn_budget(scope_rem: Nat, agent_limit: Nat, in_turn_spent: Nat) -> Nat:
+  nat_min(scope_rem, remaining_usd(agent_limit, in_turn_spent))
+
+# --- 2. Proactive auth / sign-in expiry alerts & state ---
+
+type AuthAlertAction is Data:
+  AuthNone{}
+  AuthAlert{}
+  AuthSuppress{}
+
+# Whether a turn failure should emit a proactive sign-in expiry alert (`authAlertDecision()`).
+def auth_alert_action(
+  is_auth: Bool,
+  has_fallback: Bool,
+  already_alerted: Bool,
+  within_cooldown: Bool
+) -> AuthAlertAction:
+  match is_auth has_fallback already_alerted within_cooldown:
+    case False{} _ _ _:
+      AuthNone{}
+    case True{} True{} _ _:
+      AuthNone{}
+    case True{} False{} True{} True{}:
+      AuthSuppress{}
+    case True{} False{} True{} False{}:
+      AuthAlert{}
+    case True{} False{} False{} _:
+      AuthAlert{}
+
+type AuthEvent is Data:
+  AuthFailed{}
+  TurnSucceeded{}
+  SignedIn{}
+
+# Runtime expired-auth flag after an event (`authStateAfterEvent()`).
+def auth_state_after(was_expired: Bool, ev: AuthEvent) -> Bool:
+  match ev:
+    case AuthFailed{}:
+      True{}
+    case TurnSucceeded{}:
+      False{}
+    case SignedIn{}:
+      False{}

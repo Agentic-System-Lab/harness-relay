@@ -1064,6 +1064,7 @@ export const en: Messages = {
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
       'task-review': 'Done, waiting for your review: if the result looks right, approve it and the project goes on.',
+      budget: 'Back to you: a soft budget limit was reached; raise or clear it in settings to continue.',
     },
     decideIn: (action: string, task: string) => `${action}: ${task}`,
     wakeTag: (attempt, of) => `Relay, for project messages ${attempt}/${of}`,
@@ -3117,11 +3118,36 @@ export const en: Messages = {
       answer: (agent) => (agent ? `${agent} asked you something` : 'A member asked you something'),
       blocked: (agent) => (agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you"),
       handback: (_agent, reason) =>
-        reason === 'task-review' ? 'A task is done and waits for your review' : 'The team reached a limit and handed the chat back to you',
+        reason === 'task-review'
+          ? 'A task is done and waits for your review'
+          : reason === 'budget'
+            ? 'A budget limit was reached and the chat was handed back to you'
+            : 'The team reached a limit and handed the chat back to you',
       adjustments: () => 'The lead member suggested task adjustments',
+      auth: (agent) =>
+        agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
     },
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
+  },
+  budget: {
+    title: 'Soft budget limit',
+    hint: 'Checked before each turn, retry, and scheduled run. Stops and hands the chat back once reached.',
+    costLabel: 'Max cost (USD)',
+    costPlaceholder: 'No limit (e.g. 5.00)',
+    tokensLabel: 'Max total tokens',
+    tokensPlaceholder: 'No limit (e.g. 500000)',
+    coverageNote:
+      'USD tracking covers CLIs that report cost (such as Claude Code, Grok, and OpenCode); token, turn, and time caps still apply to every CLI.',
+    invalidCost: 'Max cost must be between $0.01 and $100,000 USD.',
+    invalidTokens: 'Max tokens must be a whole number of at least 1,000.',
+    scope: {
+      conversation: 'Chat budget',
+      project: 'Project budget',
+      schedule: 'Automation budget',
+    },
+    exceeded: 'Budget reached',
+    unreportedGap: (n: number) => `${n} replies did not report USD cost`,
   },
   homeScreen: {
     title: 'Open on another device',
@@ -4593,6 +4619,7 @@ export const en: Messages = {
       apiKey: 'Using an API key',
       loggedIn: 'Signed in',
       notLoggedIn: 'Not signed in',
+      signInExpired: 'Sign-in expired',
       unknown: 'Status unknown',
       openReady: 'Ready',
       openNotReady: 'Not ready',

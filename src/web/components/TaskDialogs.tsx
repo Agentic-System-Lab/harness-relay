@@ -26,6 +26,8 @@ import { useI18n, useT } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
 import { normalizeProjectStart, projectStartOptions, type TaskMove } from '../taskGroups';
 import { DialogClose, DialogShell } from './DialogShell';
+import { BudgetFields } from './BudgetFields';
+import { budgetToDraft, parseBudgetDraft, sameBudget } from '../budget';
 import { useDiscardGuard } from './DiscardConfirm';
 import { useDialog } from './useDialog';
 import '../taskBoard.css';
@@ -400,6 +402,13 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
   const [start, setStart] = useState<ProjectStart>(initialStart);
   const [review, setReview] = useState<TaskReview>(initialReview);
+  const [budgetDraft, setBudgetDraft] = useState(() => budgetToDraft(board.budget));
+  const parsedBudget = parseBudgetDraft(budgetDraft);
+  const budgetDetailsRef = useRef<HTMLDetailsElement>(null);
+  const [budgetDetailsOpenAtStart] = useState(() => Boolean(board.budget));
+  useEffect(() => {
+    if (parsedBudget.error && budgetDetailsRef.current) budgetDetailsRef.current.open = true;
+  }, [parsedBudget.error]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const trimmedName = name.trim();
@@ -410,9 +419,10 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
     permission: permission !== initialPermission,
     start: start !== initialStart,
     review: review !== initialReview,
+    budget: !parsedBudget.error && !sameBudget(parsedBudget.value, board.budget),
   };
-  const dirty = Object.values(changed).some(Boolean);
-  const ready = Boolean(trimmedName && trimmedGoal) && dirty;
+  const dirty = Object.values(changed).some(Boolean) || Boolean(parsedBudget.error);
+  const ready = Boolean(trimmedName && trimmedGoal) && !parsedBudget.error && dirty;
 
   const save = async () => {
     if (busy || !ready) return;
@@ -420,7 +430,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
     setError('');
     try {
       if (changed.name) await api.renameGroup(board.groupId, trimmedName);
-      if (changed.goal || changed.permission || changed.start || changed.review) {
+      if (changed.goal || changed.permission || changed.start || changed.review || changed.budget) {
         await api.setTaskGroup(
           board.groupId,
           true,
@@ -429,7 +439,11 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
           false,
           undefined,
           changed.permission ? permission : undefined,
-          { ...(changed.review ? { review } : {}), ...(changed.start ? { start } : {}) },
+          {
+            ...(changed.review ? { review } : {}),
+            ...(changed.start ? { start } : {}),
+            ...(changed.budget ? { budget: parsedBudget.value ?? null } : {}),
+          },
         );
       }
       // A new way to start: the lead member plans now (with tasks, it suggests changes for the user to decide on).
@@ -536,6 +550,22 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
             changed={changed.review}
             onChange={setReview}
           />
+          <details ref={budgetDetailsRef} className="field checks-editor" open={budgetDetailsOpenAtStart}>
+            <summary>
+              <span>{t.checks.advancedSettings}</span>
+            </summary>
+            <div className="checks-editor-body">
+              <BudgetFields
+                value={budgetDraft}
+                disabled={busy}
+                error={parsedBudget.error}
+                onChange={(next) => {
+                  setBudgetDraft(next);
+                  setError('');
+                }}
+              />
+            </div>
+          </details>
           <footer className="drawer-foot">
             {error && (
               <span className="error-line" role="alert">

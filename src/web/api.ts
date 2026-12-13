@@ -21,6 +21,9 @@ import type {
   AccountUsage,
   AlertPrefs,
   ApiBackend,
+  BudgetLimit,
+  BudgetStatus,
+  BudgetUsage,
   ModelBackendsView,
   DecisionPresetId,
   DecisionSetupStatus,
@@ -489,8 +492,12 @@ export const api = {
     /** Skills picked with `/` for the first message, each for a CLI (`newChatSkills()`'s menu). */
     skills?: SkillRequest[];
   }) => postTask<Conversation>('/api/conversations', b),
-  updateConversation: (id: string, b: Partial<Pick<Conversation, 'title' | 'agents' | 'settings'>> & { createCwd?: boolean }) =>
-    request<Conversation>('PATCH', `/api/conversations/${id}`, b),
+  updateConversation: (
+    id: string,
+    b: Partial<Pick<Conversation, 'title' | 'agents' | 'settings'>> & { budget?: BudgetLimit | null; createCwd?: boolean },
+  ) => request<Conversation>('PATCH', `/api/conversations/${id}`, b),
+  conversationBudget: (id: string) =>
+    request<{ budget: BudgetLimit | null; usage: BudgetUsage; statuses: BudgetStatus[] }>('GET', `/api/conversations/${id}/budget`),
   deleteConversation: (id: string) => request<{ ok: true }>('DELETE', `/api/conversations/${id}`),
   /**
    * `groupId: null` puts it in the default group ("Other"). A move into or out of a task group is refused
@@ -578,7 +585,7 @@ export const api = {
     createRoot = false,
     attachments?: AttachmentUpload[],
     permission?: PermissionLevel,
-    more: { review?: TaskReview; start?: ProjectStart } = {},
+    more: { review?: TaskReview; start?: ProjectStart; budget?: BudgetLimit | null } = {},
   ) =>
     request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
       task,
@@ -588,6 +595,7 @@ export const api = {
       ...(permission !== undefined ? { permission } : {}),
       ...(more.review !== undefined ? { review: more.review } : {}),
       ...(more.start !== undefined ? { start: more.start } : {}),
+      ...(more.budget !== undefined ? { budget: more.budget } : {}),
     }),
   taskBoard: (id: string) => request<TaskBoard>('GET', `/api/groups/${encodeURIComponent(id)}/task`),
   goalAttachment: async (id: string, fileId: string): Promise<Blob> => {

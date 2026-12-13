@@ -3,6 +3,7 @@ import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { keptDepends } from '../shared/taskDepends';
+import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
@@ -13,6 +14,8 @@ import type {
   MessageChanges,
   ChatMessage,
   Conversation,
+  BudgetLimit,
+  BudgetUsage,
   BranchPart,
   ConversationBranch,
   ConversationGroup,
@@ -236,6 +239,7 @@ interface ConversationRow {
   pause: string | null;
   held_by_stop: number;
   branch: string | null;
+  budget: string | null;
 }
 
 interface AgentRow {
@@ -284,6 +288,7 @@ interface MessageRow {
   asked: number | null;
   interrupted: number | null;
   scheduled: number | null;
+  schedule_id: string | null;
   tracked: string | null;
   event: string | null;
   event_source: string | null;
@@ -315,6 +320,7 @@ interface ScheduleRow {
   command_only: number;
   skills: string | null;
   made_id: string | null;
+  budget: string | null;
 }
 
 interface ChangeRow {
@@ -378,12 +384,13 @@ interface GroupRow {
   task_permission: string | null;
   task_review: string | null;
   task_start: string | null;
+  task_budget: string | null;
   cards_total: number;
   cards_done: number;
 }
 
 /** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_review, g.task_start,
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_review, g.task_start, g.task_budget,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
 
@@ -400,8 +407,14 @@ function parseProjectStart(value: string | null): ProjectStart | undefined {
   return PROJECT_STARTS.find((s) => s === value);
 }
 
+function parseBudget(value: string | null | undefined): BudgetLimit | undefined {
+  if (!value) return undefined;
+  return normalizeBudgetLimit(parseJson<unknown>(value, null));
+}
+
 function groupOfRow(r: GroupRow): ConversationGroup {
   const permission = parsePermissionLevel(r.task_permission);
+  const budget = parseBudget(r.task_budget);
   if (r.task_since !== null) {
     const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
     const root = r.task_root ? { root: r.task_root } : {};
@@ -417,6 +430,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
         ...(permission ? { permission } : {}),
         ...(parseTaskReview(r.task_review) === 'manual' ? { review: 'manual' as const } : {}),
         ...(start ? { start } : {}),
+        ...(budget ? { budget } : {}),
       },
     };
   }
@@ -426,6 +440,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     ...(r.task_goal ? { keptGoal: r.task_goal } : {}),
     ...(r.task_root ? { keptRoot: r.task_root } : {}),
     ...(permission ? { keptPermission: permission } : {}),
+    ...(budget ? { keptBudget: budget } : {}),
   };
 }
 
@@ -1035,6 +1050,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     asked: r.asked ? true : undefined,
     ...(r.interrupted ? { interrupted: true } : {}),
     scheduled: r.scheduled ? true : undefined,
+    ...(r.schedule_id ? { scheduleId: r.schedule_id } : {}),
     ...(r.event ? { event: r.event } : {}),
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
     ...trackedOf(r.tracked),
@@ -1071,6 +1087,7 @@ function toSchedule(r: ScheduleRow): ConversationSchedule | undefined {
     ...(watches ? { watches } : {}),
     ...(r.command ? { command: r.command, ...(r.command_only ? { commandOnly: true } : {}) } : {}),
     ...withSkills(r.command_only ? null : r.skills),
+    ...(parseBudget(r.budget) ? { budget: parseBudget(r.budget) } : {}),
   };
 }
 
@@ -1382,9 +1399,9 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
+                       asked, scheduled, schedule_id, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
                        interrupted)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1392,7 +1409,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    change_root = excluded.change_root, change_base = excluded.change_base, change_head = excluded.change_head,
    change_isolated = excluded.change_isolated, change_branch = excluded.change_branch,
    more_changes = excluded.more_changes, plan = excluded.plan, review = excluded.review,
-   queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, event = excluded.event,
+   queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, schedule_id = excluded.schedule_id, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
    ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted`;
@@ -1908,6 +1925,7 @@ export class Store {
       ...pauseOf(c.pause),
       ...(c.held_by_stop ? { heldByStop: true as const } : {}),
       ...(schedule ? { schedule } : {}),
+      ...(parseBudget(c.budget) ? { budget: parseBudget(c.budget) } : {}),
       ...branchOf(c.branch),
     };
   }
@@ -1940,8 +1958,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -1963,6 +1981,7 @@ export class Store {
         conv.branch ? JSON.stringify(conv.branch) : null,
         s.checks ? JSON.stringify(s.checks) : null,
         s.steer ? 1 : 0,
+        conv.budget ? JSON.stringify(conv.budget) : null,
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
@@ -1978,7 +1997,7 @@ export class Store {
         .prepare(
           `UPDATE conversations SET title = ?, updated_at = ?, mode = ?, rounds = ?, max_hops = ?, permission = ?, cwd = ?,
              extra_cwds = ?, auto_team = ?, auto_confirm = ?, lead_review = ?, approvals = ?, allow_rules = ?, pause = ?, branch = ?,
-             checks = ?, steer = ?
+             checks = ?, steer = ?, budget = ?
            WHERE id = ?`,
         )
         .run(
@@ -1999,6 +2018,7 @@ export class Store {
           conv.branch ? JSON.stringify(conv.branch) : null,
           s.checks ? JSON.stringify(s.checks) : null,
           s.steer ? 1 : 0,
+          conv.budget ? JSON.stringify(conv.budget) : null,
           conv.id,
         );
       this.writeAgents(conv);
@@ -2250,15 +2270,15 @@ export class Store {
       .prepare(
         `INSERT INTO schedules (conversation_id, text, repeat, time_zone, lang, enabled, approvals, missed, new_chat, updated_at,
                                 next_run_at, last_run_at, last_result, last_error, last_chat_id, goal, tracking, hook, watch, command,
-                                command_only, skills, made_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                command_only, skills, made_id, budget)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, repeat = excluded.repeat,
            time_zone = excluded.time_zone, lang = excluded.lang, enabled = excluded.enabled, approvals = excluded.approvals,
            missed = excluded.missed, new_chat = excluded.new_chat, updated_at = excluded.updated_at,
            next_run_at = excluded.next_run_at, last_run_at = excluded.last_run_at, last_result = excluded.last_result,
            last_error = excluded.last_error, last_chat_id = excluded.last_chat_id, goal = excluded.goal,
            tracking = excluded.tracking, hook = excluded.hook, watch = excluded.watch, command = excluded.command,
-           command_only = excluded.command_only, skills = excluded.skills,
+           command_only = excluded.command_only, skills = excluded.skills, budget = excluded.budget,
            held_event = CASE WHEN schedules.command IS excluded.command AND excluded.command_only = 0
                              THEN schedules.held_event END,
            made_id = COALESCE(schedules.made_id, excluded.made_id)
@@ -2288,6 +2308,7 @@ export class Store {
         s.command && s.commandOnly ? 1 : 0,
         s.skills?.length && !(s.command && s.commandOnly) ? JSON.stringify(s.skills) : null,
         s.id ?? randomUUID(),
+        s.budget ? JSON.stringify(s.budget) : null,
       ) as { made_id: string };
     s.id = saved.made_id;
     // A schedule without a webhook has no token either.
@@ -2501,6 +2522,7 @@ export class Store {
         m.queued ? 1 : null,
         m.asked ? 1 : null,
         m.scheduled ? 1 : null,
+        nul(m.scheduleId),
         nul(m.event),
         m.tracked ? JSON.stringify(m.tracked) : null,
         m.event !== undefined ? nul(m.eventSource) : null,
@@ -2976,6 +2998,7 @@ export class Store {
       permission?: PermissionLevel;
       review?: TaskReview;
       start?: ProjectStart;
+      budget?: BudgetLimit | null;
       attachments?: AttachmentData[];
     } = {},
   ): boolean {
@@ -3021,6 +3044,11 @@ export class Store {
       }
       if (options.start !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_start = ? WHERE id = ?').run(options.start, id);
+      }
+      if (options.budget !== undefined) {
+        this.db
+          .prepare('UPDATE conversation_groups SET task_budget = ? WHERE id = ?')
+          .run(options.budget ? JSON.stringify(options.budget) : null, id);
       }
       if (!was.task) {
         const newest = this.newestTaskSeq(id);
@@ -3965,7 +3993,91 @@ export class Store {
       ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
       ...(parseTaskReview(group.task_review) === 'manual' ? { review: 'manual' as const } : {}),
       ...(parseProjectStart(group.task_start) ? { start: parseProjectStart(group.task_start) } : {}),
+      ...(parseBudget(group.task_budget) ? { budget: parseBudget(group.task_budget) } : {}),
+      budgetUsage: this.projectUsage(groupId),
     };
+  }
+
+  // Cumulative budget usage queries ---------------------------------------------------------
+
+  private usageRowToBudgetUsage(
+    row: { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined,
+  ): BudgetUsage {
+    if (!row) return emptyBudgetUsage();
+    return {
+      costUsd: roundUsd(Number(row.cost_usd ?? 0)),
+      totalTokens: Math.max(0, Math.floor(Number(row.total_tokens ?? 0))),
+      costReportedReplies: Math.max(0, Math.floor(Number(row.reported ?? 0))),
+      costUnreportedReplies: Math.max(0, Math.floor(Number(row.unreported ?? 0))),
+    };
+  }
+
+  /** Cumulative recorded agent usage for one conversation (flushes any dirty message writes first). */
+  conversationUsage(convId: string): BudgetUsage {
+    this.flush(convId);
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+                SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+         FROM messages
+         WHERE conversation_id = ? AND author_kind = 'agent'`,
+      )
+      .get(convId) as
+      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+    return this.usageRowToBudgetUsage(row);
+  }
+
+  /** Cumulative recorded agent usage across all threads in a project (`groupId`). */
+  projectUsage(groupId: string): BudgetUsage {
+    if (this.dirty.size) this.flushAll();
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(m.cost_usd), 0) AS cost_usd,
+                COALESCE(SUM(COALESCE(m.input_tokens, 0) + COALESCE(m.output_tokens, 0)), 0) AS total_tokens,
+                SUM(CASE WHEN m.cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                SUM(CASE WHEN m.cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         WHERE c.group_id = ? AND m.author_kind = 'agent'`,
+      )
+      .get(groupId) as
+      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+    return this.usageRowToBudgetUsage(row);
+  }
+
+  /** Cumulative recorded agent usage across all runs produced by an automation (`schedules.made_id`). */
+  scheduleUsage(scheduleId: string): BudgetUsage {
+    if (this.dirty.size) this.flushAll();
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+                SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+         FROM messages
+         WHERE schedule_id = ? AND author_kind = 'agent'`,
+      )
+      .get(scheduleId) as
+      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+    return this.usageRowToBudgetUsage(row);
+  }
+
+  /** Find the owning conversation ID for an automation (`schedules.made_id`). */
+  scheduleSourceByMadeId(scheduleId: string): string | undefined {
+    const row = this.db.prepare('SELECT conversation_id FROM schedules WHERE made_id = ?').get(scheduleId) as
+      { conversation_id: string } | undefined;
+    return row?.conversation_id;
+  }
+
+  /** Find every conversation that has messages recorded under an automation (`messages.schedule_id`). */
+  conversationsByScheduleId(scheduleId: string): string[] {
+    if (this.dirty.size) this.flushAll();
+    const rows = this.db.prepare('SELECT DISTINCT conversation_id FROM messages WHERE schedule_id = ?').all(scheduleId) as {
+      conversation_id: string;
+    }[];
+    return rows.map((r) => r.conversation_id);
   }
 
   /** Automations saved on the project's tasks, in the tasks' order (live cache wins over disk). */

@@ -37,7 +37,7 @@ const PATTERNS: readonly (readonly [RunErrorKind, RegExp])[] = [
   [
     'auth',
     new RegExp(
-      `${status('401')}|unauthori[sz]ed|authentication (failed|error|required)|invalid (x-)?api[ _-]?key|api[ _-]?key (is )?(invalid|missing|not valid|expired)|incorrect api key|not (signed|logged) in|sign in again|log ?in again|please (run )?/login|token (has )?expired|credentials? (have |has )?(expired|invalid)`,
+      `${status('401')}|unauthori[sz]ed|authentication (failed|error|required)|invalid (x-)?api[ _-]?key|api[ _-]?key (is )?(invalid|missing|not valid|expired)|incorrect api key|not (signed|logged) in|sign in again|log ?in again|please (run )?/login|please (sign|log) in\\b|login required|re-?authenticat(e|ion)|invalid_grant|(access |oauth |refresh |auth(entication)? )?token (has |is )?(expired|invalid|revoked)|expired (access |oauth |refresh |auth )?token|failed to refresh (access |oauth )?token|session (has )?expired|credentials? (have |has )?(expired|invalid)`,
       'i',
     ),
   ],

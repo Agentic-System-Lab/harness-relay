@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
@@ -94,6 +94,10 @@ interface Props {
   only?: 'members' | 'checks';
   /** A chat of a project with a folder: Full access, which no sandbox holds, asks first (docs/architecture.md, "Project folders"). */
   inProject?: boolean;
+  /** Optional extra controls rendered inside the Advanced settings disclosure (e.g. soft budget limits). */
+  advancedExtra?: ReactNode;
+  /** Open the Advanced settings disclosure when true. */
+  openAdvanced?: boolean;
 }
 
 const NAME_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
@@ -180,6 +184,8 @@ export function TeamEditor({
   layout = 'cards',
   only,
   inProject,
+  advancedExtra,
+  openAdvanced,
 }: Props) {
   const t = useT();
   /** The team now: the lead agent's checks (or their Undo) land on it, not on the team as it was when they were asked for. */
@@ -346,6 +352,8 @@ export function TeamEditor({
       convId={template ? undefined : convId}
       cwds={template ? undefined : cwdsOf(settings)}
       onDrafting={onDrafting}
+      extra={template ? undefined : advancedExtra}
+      openExtra={template ? undefined : openAdvanced}
       onChange={(checks) => {
         const now = latest.current;
         const { checks: _old, ...rest } = now.settings;

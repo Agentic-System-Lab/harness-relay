@@ -95,6 +95,21 @@ export class Inbox {
     return this.deps.store.addNotification({ id: this.newId(), conversationId: convId, kind, ...detail, createdAt: this.now() });
   }
 
+  /**
+   * Record a proactive sign-in expiry notification in the inbox, naming the CLI/account and why the run stopped.
+   * Deduplication per provider+account is enforced upstream by `AuthAlertTracker`.
+   */
+  recordAuthExpired(convId: string, label: string, detail?: string): InboxItem | undefined {
+    return this.deps.store.addNotification({
+      id: this.newId(),
+      conversationId: convId,
+      kind: 'auth',
+      agent: label,
+      ...(detail ? { text: detail } : {}),
+      createdAt: this.now(),
+    });
+  }
+
   /** Reads the conversations' states and keeps a notification for each alert since the last read; returns those kept. */
   check(): InboxItem[] {
     if (this.started && !this.dirty && this.deps.busy !== undefined && !this.deps.busy()) return [];

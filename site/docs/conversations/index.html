@@ -574,6 +574,25 @@
                   across a restart. <a href="../automations/#unattended">While nobody is watching</a>
                 </td>
               </tr>
+              <tr>
+                <th scope="row">A member's sign-in expires</th>
+                <td>
+                  Instead of burning blind retries on an expired session, Harness Relay switches to another signed-in account
+                  on the same CLI if one is available. Otherwise it marks the account expired in <b>Settings → Members</b> and
+                  sends a single deduplicated inbox and push alert (6-hour cooldown per account) linking straight there; the
+                  alert clears automatically once you sign in again or a turn succeeds.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">A soft budget limit is reached</th>
+                <td>
+                  Optional cumulative USD and token caps can be set on a conversation, a project (across all its threads), or
+                  an automation (across all its runs). Before any new turn, retry or wake, Harness Relay checks Conversation →
+                  Project → Automation; once a cap is reached, the team stops, hands the chat back to you, and notifies you.
+                  Raise or clear the cap to continue. CLIs that do not report USD spend are noted in the budget indicator while
+                  token and turn limits still apply.
+                </td>
+              </tr>
             </tbody>
           </table>
           <p>

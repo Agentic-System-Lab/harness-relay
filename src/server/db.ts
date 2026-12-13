@@ -1026,6 +1026,14 @@ const MIGRATIONS: string[] = [
   ALTER TABLE task_messages ADD COLUMN handoff TEXT;
   ALTER TABLE conversation_agents ADD COLUMN permission TEXT;
   ALTER TABLE preset_agents ADD COLUMN permission TEXT;`,
+  // 77: soft spending limits (`BudgetLimit`, JSON) on conversations, projects (`conversation_groups.task_budget`),
+  // and automations (`schedules.budget`), plus `messages.schedule_id` (`schedules.made_id`) so cumulative
+  // automation usage is tracked across both in-chat and new-chat runs.
+  `ALTER TABLE conversations ADD COLUMN budget TEXT;
+  ALTER TABLE conversation_groups ADD COLUMN task_budget TEXT;
+  ALTER TABLE schedules ADD COLUMN budget TEXT;
+  ALTER TABLE messages ADD COLUMN schedule_id TEXT;
+  CREATE INDEX IF NOT EXISTS messages_by_schedule ON messages(schedule_id) WHERE schedule_id IS NOT NULL;`,
 ];
 
 /**

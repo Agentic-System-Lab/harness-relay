@@ -878,7 +878,10 @@ async function cursorTurn(o: RunOptions, configDir: string): Promise<RunResult> 
     updates.finish();
     updates.finishSubagents();
     if (userAborted) throw new AgentRunError(t().stopped, true);
-    if (updates.serviceError) throw new AgentRunError(t().cursorService(updates.serviceError));
+    if (updates.serviceError) {
+      const kind = /please sign in/i.test(updates.serviceError) ? 'auth' : undefined;
+      throw new AgentRunError(t().cursorService(updates.serviceError), false, undefined, kind);
+    }
     if (result?.stopReason === 'cancelled') throw new AgentRunError(t().cursorCancelled);
     return { sessionId };
   } catch (err) {

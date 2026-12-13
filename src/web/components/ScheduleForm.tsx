@@ -21,6 +21,8 @@ import { TaskInput } from './TaskInput';
 import type { SkillBox } from './SkillMenu';
 import { revealChosen } from './CliPicker';
 import { LeadAsk } from './LeadAsk';
+import { BudgetFields } from './BudgetFields';
+import { budgetToDraft, parseBudgetDraft } from '../budget';
 import { FlowChoices, FlowFill, FlowHead, FlowMore, FlowPills, FlowSummary } from './Flow';
 import {
   browserTimeZone,
@@ -581,6 +583,12 @@ export function ScheduleForm({
           </div>
         )}
         {runOptions}
+        <BudgetFields
+          value={draft.budget ?? budgetToDraft(undefined)}
+          onChange={(budget) => onEdit({ budget })}
+          disabled={disabled}
+          error={draft.budget ? parseBudgetDraft(draft.budget).error : undefined}
+        />
       </FlowMore>
     </>
   );
