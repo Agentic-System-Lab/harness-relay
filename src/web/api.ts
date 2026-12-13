@@ -641,7 +641,7 @@ export const api = {
   updateTaskCard: (
     id: string,
     cardId: string,
-    change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null },
+    change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null; approve?: boolean },
   ) => request<TaskCard>('PATCH', `/api/groups/${encodeURIComponent(id)}/task/cards/${encodeURIComponent(cardId)}`, change),
   deleteTaskCard: (id: string, cardId: string) =>
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/cards/${encodeURIComponent(cardId)}`),
@@ -1068,6 +1068,11 @@ export const api = {
       `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/run`,
       command === undefined ? {} : { command },
     ),
+  /** Reports a preview iframe runtime/console error so read-only agent preview observation can inspect it. */
+  appPreviewConsoleError: (id: string, session: string, message: string) =>
+    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/console`, {
+      message,
+    }),
   /** What publishing a running preview would do (Render, Neon), for the dialog. */
   publishPlan: (id: string, session: string) =>
     request<PublishPlan>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/publish/plan`, {}),

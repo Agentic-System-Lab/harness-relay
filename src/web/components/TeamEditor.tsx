@@ -1,15 +1,19 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   PERMISSION_LEVELS,
+  PERMISSION_ORDER,
   PROVIDERS,
   PROVIDER_LABEL,
   catalogFor,
   cwdsOf,
+  effectiveMemberPermission,
   isOpenProvider,
   inheritedEffort,
   levelSettings,
+  permissionAbove,
   permissionLevel,
   type AgentConfig,
+  type Permission,
   type RelayToolGroup,
   type ConversationSchedule,
   type ConversationSettings,
@@ -292,6 +296,32 @@ export function TeamEditor({
 
         <AgentLimitField key={`limit|${a.provider}`} agent={a} onChange={(limits) => updateAgent(a.id, { limits })} />
 
+        <label className="field">
+          <span>{t.team.memberPermission}</span>
+          <select
+            value={a.permission ?? ''}
+            onChange={(e) => {
+              const v = e.target.value as Permission | '';
+              updateAgent(a.id, { permission: v || undefined });
+            }}
+          >
+            <option value="">{t.team.memberPermissionInherit}</option>
+            {PERMISSION_ORDER.map((p) => {
+              const above = !template && permissionAbove(p, settings.permission);
+              return (
+                <option key={p} value={p} disabled={above}>
+                  {t.permissions[p].label}
+                </option>
+              );
+            })}
+          </select>
+          <span className="small muted">
+            {!template && a.permission && permissionAbove(a.permission, settings.permission)
+              ? t.team.memberPermissionCapped(t.permissions[effectiveMemberPermission(settings.permission, a.permission)].label)
+              : t.team.memberPermissionHint}
+          </span>
+        </label>
+
         <AgentTools agent={a} items={tools} error={toolsError} onChange={(next) => updateAgent(a.id, { tools: next })} />
 
         {state !== 'ok' && status && (
@@ -403,6 +433,15 @@ export function TeamEditor({
                       <span className="member-row-name">
                         <strong>@{a.name}</strong>
                         <span className="muted small">{PROVIDER_LABEL[a.provider]}</span>
+                        {(template
+                          ? a.permission
+                          : effectiveMemberPermission(settings.permission, a.permission) !== settings.permission
+                            ? effectiveMemberPermission(settings.permission, a.permission)
+                            : undefined) && (
+                          <span className="badge small">
+                            {t.permissions[template ? a.permission! : effectiveMemberPermission(settings.permission, a.permission)].label}
+                          </span>
+                        )}
                       </span>
                       <span className={`member-row-role small ${role ? '' : 'muted'}`} title={a.role.trim() || undefined}>
                         {role || f.noRole}

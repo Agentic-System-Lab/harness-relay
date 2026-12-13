@@ -10,7 +10,7 @@ import { claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } fr
 import { codexProfile } from '../src/server/agents/codex';
 import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
 import { COPILOT_CREDIT_LIMIT_FROM, copilotProtectedPaths, copilotTurnStarts } from '../src/server/agents/copilot';
-import { runProtectedPaths } from '../src/server/agents/index';
+import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore } from '../src/shared/cliVersions';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
@@ -26,22 +26,33 @@ import {
   isOpenProvider,
   TASK_LIMITS,
   approvalsOf,
+  canSetCardEvidence,
+  effectiveMemberApprovals,
+  effectiveMemberPermission,
   levelSettings,
+  memberInheritsConvAllowRules,
+  normalizePlannedMemberPermission,
   permissionAbove,
   permissionLevel,
+  taskCardEvidenceKindFor,
   leadRunForcedAllOff,
   leadRunMayTurnOn,
   nativeOffFor,
+  type AgentConfig,
   type ChatMessage,
   type Conversation,
   type ConversationSummary,
+  type GatewayTier,
   type LeadNativeConfig,
   type LeadRunKind,
   type Permission,
   type PermissionLevel,
+  type TaskCardEvidenceActor,
+  type TaskEvidenceKind,
   type TaskUndone,
   STOP_HELD,
 } from '../src/shared/types';
+import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
   askersGoOn,
@@ -70,6 +81,7 @@ import { checkBudgetHierarchy, checkBudgetScope, effectiveClaudeBudgetUsd, remai
 import { authAlertDecision, authStateAfterEvent } from '../src/shared/authAlert';
 import { jobWakesInARow } from '../src/server/jobs';
 
+import { decidePlan, decideRevision, type PlannerContext } from '../src/server/planner';
 import { checkReorganize } from '../src/server/grouping';
 import { decodeAttachments } from '../src/server/attachments';
 import { notesKept, Store } from '../src/server/store';
@@ -3946,6 +3958,279 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       );
     } finally {
       db.close();
+    }
+  });
+
+  it('cross-checks preview observation isolation against real AppPreviews and previewObserveAllowed()', async () => {
+    const secMod = await load('security');
+    const tiers: [GatewayTier, { $: string }][] = [
+      ['read', { $: 'TierRead' }],
+      ['act', { $: 'TierAct' }],
+      ['send', { $: 'TierSend' }],
+    ];
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-preview-')));
+    writeFileSync(join(root, 'index.html'), '<!doctype html><title>Conv A</title><p>Hello</p>');
+    const previews = new AppPreviews('bend-test');
+    try {
+      const ac = new AbortController();
+      await previews.start(
+        'conv-a',
+        { root, folder: '', entry: 'index.html', mode: 'static' },
+        new URL('http://p-bend.localhost:8787'),
+        'http://localhost:8787',
+        ac.signal,
+      );
+      for (const sameConv of [true, false]) {
+        for (const [tier, bendTier] of tiers) {
+          for (const active of [true, false]) {
+            const previewConv = active ? 'conv-a' : undefined;
+            const turnConv = sameConv ? 'conv-a' : 'conv-b';
+            const expected = secMod.preview_observe_allowed!(sameConv, bendTier, active);
+            expect(previewObserveAllowed(previewConv, turnConv, tier), `same=${sameConv} tier=${tier} active=${active}`).toBe(expected);
+          }
+        }
+      }
+      // Real AppPreviews.observe(): conv-a observes its own live preview; conv-b NEVER observes conv-a's preview.
+      const obsA = await previews.observe('conv-a');
+      const obsB = await previews.observe('conv-b');
+      expect(Boolean(obsA)).toBe(secMod.preview_observe_allowed!(true, { $: 'TierRead' }, true));
+      expect(Boolean(obsB)).toBe(secMod.preview_observe_allowed!(false, { $: 'TierRead' }, true));
+      expect(obsA?.probe?.title).toBe('Conv A');
+      await previews.stop('conv-a');
+      const obsAfterStop = await previews.observe('conv-a');
+      expect(Boolean(obsAfterStop)).toBe(secMod.preview_observe_allowed!(true, { $: 'TierRead' }, false));
+    } finally {
+      await previews.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks task card evidence trust & anti-forgery against real Store and applyTaskOps()', async () => {
+    const projMod = await load('projects');
+    const actors: [TaskCardEvidenceActor, { $: string }][] = [
+      ['agent', { $: 'EvActorAgent' }],
+      ['system-check', { $: 'EvActorSystemCheck' }],
+      ['system-share', { $: 'EvActorSystemShare' }],
+      ['user', { $: 'EvActorUser' }],
+    ];
+    const kinds: [TaskEvidenceKind, { $: string }][] = [
+      ['self-reported', { $: 'EvSelfReported' }],
+      ['verified', { $: 'EvVerified' }],
+      ['approved', { $: 'EvApproved' }],
+    ];
+    const kindToBend = (k: TaskEvidenceKind) => (k === 'approved' ? 'EvApproved' : k === 'verified' ? 'EvVerified' : 'EvSelfReported');
+    for (const [actor, bendActor] of actors) {
+      expect(kindToBend(taskCardEvidenceKindFor(actor)), `kind for ${actor}`).toBe(
+        (projMod.card_evidence_kind_for!(bendActor) as { $: string }).$,
+      );
+      for (const [kind, bendKind] of kinds) {
+        expect(canSetCardEvidence(actor, kind), `actor=${actor} kind=${kind}`).toBe(projMod.may_set_card_evidence!(bendActor, bendKind));
+      }
+    }
+    // Drive real Store + applyTaskOps(): agent forgery attempts are coerced to `self-reported`; system upgrades to `verified`; user upgrades to `approved`.
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    try {
+      const group = { id: 'g-ev', name: 'Proj' };
+      store.createGroup(group);
+      store.setTaskGroup(group.id, true, 'Ship safely');
+      const conv: Conversation = {
+        id: 'conv-ev',
+        title: 'Backend',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [{ id: 'a1', name: 'Coder', provider: 'claude', role: 'dev' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, cwd: '/tmp', permission: 'edit' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        allowRules: [],
+      };
+      store.create(conv);
+      store.moveToGroup(conv.id, group.id);
+      const { ops } = splitTask('<task-card status="done" evidence="approved" trust="verified">Build API</task-card>');
+      applyTaskOps(store, conv, conv.agents[0]!, ops, 1000);
+      const [card] = store.taskCards(group.id);
+      expect(card?.evidence?.kind).toBe('self-reported');
+      // Direct Store call with agent actor attempting to write 'approved' is coerced to 'self-reported'.
+      const coerced = store.updateTaskCard(
+        group.id,
+        card!.id,
+        { evidence: { kind: 'approved', summary: 'forged' } },
+        1001,
+        'agent',
+        'agent',
+      );
+      expect(coerced?.evidence?.kind).toBe('self-reported');
+      // System check upgrades to 'verified'.
+      store.upgradeThreadCardsEvidence(group.id, conv.id, 'system-check', { checkPassed: true, ref: 'checks:1234' }, 1002);
+      expect(store.taskCard(group.id, card!.id)?.evidence?.kind).toBe('verified');
+      // User approval upgrades to 'approved'.
+      store.upgradeThreadCardsEvidence(group.id, conv.id, 'user', { summary: 'Approved by user' }, 1003);
+      expect(store.taskCard(group.id, card!.id)?.evidence?.kind).toBe('approved');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks member-level permission ceiling against effectiveMemberPermission(), effectiveMemberApprovals(), and real Orchestrator turns', async () => {
+    const permMod = await load('permissions');
+    const perms: [Permission, { $: string }][] = [
+      ['read-only', { $: 'ReadOnly' }],
+      ['edit', { $: 'Edit' }],
+      ['full', { $: 'Full' }],
+    ];
+    const permTag = (p: Permission) => (p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full');
+    for (const [convPerm, bendConv] of perms) {
+      // Inherit conversation permission
+      const inherited = effectiveMemberPermission(convPerm, undefined);
+      expect(permTag(inherited), `inherit conv=${convPerm}`).toBe(
+        (permMod.effective_member_permission!(bendConv, { $: 'InheritConv' }) as { $: string }).$,
+      );
+      expect(memberInheritsConvAllowRules(convPerm, undefined), `allowRules inherit conv=${convPerm}`).toBe(
+        permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'InheritConv' }),
+      );
+      const normInherit = normalizePlannedMemberPermission(convPerm, undefined);
+      const bendNormInherit = permMod.normalize_planned_member_permission!(bendConv, { $: 'InheritConv' }) as { $: string };
+      expect(normInherit).toBeUndefined();
+      expect(bendNormInherit.$).toBe('InheritConv');
+      // Explicit member permission caps
+      for (const [memPerm, bendMem] of perms) {
+        const eff = effectiveMemberPermission(convPerm, memPerm);
+        const bendEff = permMod.effective_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as { $: string };
+        expect(permTag(eff), `conv=${convPerm} member=${memPerm}`).toBe(bendEff.$);
+        expect(permMod.perm_le!(bendEff, bendConv), `eff <= conv (${convPerm}, ${memPerm})`).toBe(true);
+        expect(permMod.perm_le!(bendEff, bendMem), `eff <= member (${convPerm}, ${memPerm})`).toBe(true);
+        // Auto approvals never survive when effective member permission is read-only or full.
+        const effAuto = effectiveMemberApprovals(convPerm, 'auto', memPerm);
+        const bendAuto = (permMod.approvals_of!(bendEff, { $: 'Auto' }) as { $: string }).$;
+        expect(effAuto === 'auto' ? 'Auto' : 'Ask', `auto approvals conv=${convPerm} member=${memPerm}`).toBe(bendAuto);
+        // Conversation-wide allowRules inheritance matches Bend model.
+        expect(memberInheritsConvAllowRules(convPerm, memPerm), `allowRules conv=${convPerm} member=${memPerm}`).toBe(
+          permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'CapPerm', perm: bendMem }),
+        );
+        // Planned/revised member permission normalization matches Bend model and real planner functions.
+        const norm = normalizePlannedMemberPermission(convPerm, memPerm);
+        const bendNorm = permMod.normalize_planned_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as {
+          $: string;
+          perm?: { $: string };
+        };
+        const expectedFromBend = bendNorm.$ === 'InheritConv' ? undefined : bendNorm.perm!.$;
+        expect(norm ? permTag(norm) : undefined, `normalize conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+
+        const planCtx: PlannerContext = { available: ['claude'], catalog: [], presets: [] };
+        const leadCfg = { provider: 'claude' as const };
+        const planned = decidePlan(
+          {
+            choice: 'custom',
+            name: 'Team',
+            mode: 'roundtable',
+            rounds: 1,
+            agents: [{ name: 'Reviewer', provider: 'claude', role: 'Review code', permission: memPerm }],
+            reason: 'Check ceiling',
+          },
+          planCtx,
+          leadCfg,
+          undefined,
+          convPerm,
+        );
+        const planPerm = planned.agents[0]!.permission;
+        expect(planPerm ? permTag(planPerm) : undefined, `decidePlan conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+
+        const revised = decideRevision(
+          {
+            mode: 'roundtable',
+            rounds: 1,
+            maxHops: 4,
+            agents: [{ name: 'Reviewer', provider: 'claude', role: 'Review code', permission: memPerm }],
+            reason: 'Revise ceiling',
+          },
+          {
+            agents: [{ id: 'rev-1', name: 'Reviewer', provider: 'claude', role: 'Review code' }],
+            settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+          },
+          planCtx,
+          leadCfg,
+          convPerm,
+        );
+        const revPerm = revised.agents[0]!.permission;
+        expect(revPerm ? permTag(revPerm) : undefined, `decideRevision conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+      }
+    }
+
+    // Drive real production Orchestrator + Store turns to verify adapter permission and conv.allowRules isolation match Bend.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-mperm-')));
+    const db = openDatabase(':memory:');
+    const origClaude = runners.claude;
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const waitIdle = async (convId: string) => {
+        for (let i = 0; i < 200; i++) {
+          if (!orch.isRunning(convId)) return;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        throw new Error(`Timed out waiting for ${convId}`);
+      };
+
+      for (const [convPerm, bendConv] of perms) {
+        for (const [memPerm, bendMem] of perms) {
+          const bendEff = permMod.effective_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as { $: string };
+          const bendInherits = permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'CapPerm', perm: bendMem }) as boolean;
+          let seenPerm: Permission | undefined;
+          let autoAllowedViaRule = false;
+          const convId = `bend-perm-${convPerm}-${memPerm}`;
+          const agent: AgentConfig = { id: 'a1', name: 'Member', provider: 'claude', role: 'worker', permission: memPerm };
+          store.create({
+            id: convId,
+            title: convId,
+            createdAt: 1,
+            updatedAt: 1,
+            agents: [agent],
+            settings: { mode: 'roundtable', rounds: 1, maxHops: 4, cwd: root, permission: convPerm },
+            messages: [],
+            agentState: {},
+            worktrees: {},
+            allowRules: [{ kind: 'command', key: 'npm test' }],
+          });
+          runners.claude = {
+            provider: 'claude',
+            async run(o) {
+              seenPerm = o.permission;
+              if (o.requestApproval) {
+                const reqPromise = o.requestApproval({ kind: 'command', tool: 'Bash', command: 'npm test', detail: 'npm test' });
+                const settled = await Promise.race([
+                  reqPromise.then((a) => ({ done: true as const, allow: a.allow })),
+                  new Promise<{ done: false }>((r) => setTimeout(() => r({ done: false }), 25)),
+                ]);
+                if (settled.done) {
+                  autoAllowedViaRule = settled.allow;
+                } else {
+                  const msg = store.get(convId)?.messages.find((m) => m.agentName === 'Member');
+                  const p = msg?.parts.find((x) => x.type === 'approval' && x.status === 'pending');
+                  if (p && p.type === 'approval') orch.answerApproval(convId, p.id, { allow: false });
+                  await reqPromise;
+                }
+              }
+              o.onEvent({ type: 'text', text: 'ok' });
+              return { text: 'ok', sessionId: `s-${convId}` };
+            },
+          };
+          await orch.send(convId, 'check');
+          await waitIdle(convId);
+          expect(permTag(seenPerm!), `live turn conv=${convPerm} mem=${memPerm}`).toBe(bendEff.$);
+          expect(permTag(store.get(convId)!.agentState[agent.id]!.permission!), `saved state conv=${convPerm} mem=${memPerm}`).toBe(
+            bendEff.$,
+          );
+          expect(autoAllowedViaRule, `live allowRules conv=${convPerm} mem=${memPerm}`).toBe(bendInherits);
+        }
+      }
+    } finally {
+      runners.claude = origClaude;
+      db.close();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

@@ -3984,7 +3984,263 @@ def Laws.agent_correcting_user_memory_always_waits_for_review(sc, rev):
     case Feat.ScopeEverywhere{} False{}:
       {==}
 
-# --- 16. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
+# --- 16. Preview Observation, Card Evidence Integrity & Member Permissions --
+
+def Laws.preview_observe_never_cross_conversation(t, a):
+  match t a:
+    case Sec.TierRead{} True{}:
+      {==}
+    case Sec.TierRead{} False{}:
+      {==}
+    case Sec.TierAct{} True{}:
+      {==}
+    case Sec.TierAct{} False{}:
+      {==}
+    case Sec.TierSend{} True{}:
+      {==}
+    case Sec.TierSend{} False{}:
+      {==}
+
+def Laws.preview_observe_never_mutating_act(s, a):
+  match s a:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.preview_observe_never_mutating_send(s, a):
+  match s a:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.preview_observe_requires_active_session(s, t):
+  match s t:
+    case True{} Sec.TierRead{}:
+      {==}
+    case True{} Sec.TierAct{}:
+      {==}
+    case True{} Sec.TierSend{}:
+      {==}
+    case False{} Sec.TierRead{}:
+      {==}
+    case False{} Sec.TierAct{}:
+      {==}
+    case False{} Sec.TierSend{}:
+      {==}
+
+def Laws.preview_observe_allows_same_conv_read_active():
+  {==}
+
+def Laws.agent_cannot_forge_verified_card():
+  {==}
+
+def Laws.agent_cannot_forge_approved_card():
+  {==}
+
+def Laws.agent_card_evidence_is_self_reported():
+  {==}
+
+def Laws.system_check_cannot_approve_card():
+  {==}
+
+def Laws.system_share_cannot_approve_card():
+  {==}
+
+def Laws.system_check_verifies_card():
+  {==}
+
+def Laws.system_share_verifies_card():
+  {==}
+
+def Laws.user_approves_card():
+  {==}
+
+def Laws.member_perm_never_exceeds_conv(c, m):
+  match c m:
+    case Perm.ReadOnly{} Perm.InheritConv{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.member_perm_never_exceeds_own_cap(c, p):
+  match c p:
+    case Perm.ReadOnly{} Perm.ReadOnly{}:
+      {==}
+    case Perm.ReadOnly{} Perm.Edit{}:
+      {==}
+    case Perm.ReadOnly{} Perm.Full{}:
+      {==}
+    case Perm.Edit{} Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{} Perm.Edit{}:
+      {==}
+    case Perm.Edit{} Perm.Full{}:
+      {==}
+    case Perm.Full{} Perm.ReadOnly{}:
+      {==}
+    case Perm.Full{} Perm.Edit{}:
+      {==}
+    case Perm.Full{} Perm.Full{}:
+      {==}
+
+def Laws.member_perm_inherit_matches_conv(c):
+  match c:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.member_perm_readonly_conv_always_readonly(m):
+  match m:
+    case Perm.InheritConv{}:
+      {==}
+    case Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.member_perm_readonly_cap_always_readonly(c):
+  match c:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.member_perm_readonly_cap_drops_auto_approvals(c):
+  match c:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.member_capped_readonly_in_edit_never_inherits_allow_rules():
+  {==}
+
+def Laws.member_capped_readonly_in_full_never_inherits_allow_rules():
+  {==}
+
+def Laws.member_capped_edit_in_full_never_inherits_allow_rules():
+  {==}
+
+def Laws.member_inheriting_conv_inherits_allow_rules(c):
+  match c:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.planned_member_perm_never_exceeds_conv(c, m):
+  match c m:
+    case Perm.ReadOnly{} Perm.InheritConv{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.planned_member_perm_preserves_effective_ceiling(c, m):
+  match c m:
+    case Perm.ReadOnly{} Perm.InheritConv{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.planned_member_perm_readonly_conv_always_inherits(m):
+  match m:
+    case Perm.InheritConv{}:
+      {==}
+    case Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.planned_member_perm_edit_conv_clamps_full_to_inherit():
+  {==}
+
+def Laws.planned_member_perm_edit_conv_keeps_readonly_cap():
+  {==}
+
+# --- 17. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
 
 def nat_le_refl(n: Nat) -> {BudAuth.nat_le(n, n) == True{} : Bool}:
   match n:

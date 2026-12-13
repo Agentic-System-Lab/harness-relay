@@ -203,6 +203,50 @@ export function ProjectMessages({ id, recent, pending, titleOf, children }: Prop
                           tabIndex={-1}
                         >
                           <MessageHeading row={row} terms={chosen ? terms : []} stamp={formats.stamp} clock={formats.clock} />
+                          {message.handoff && (
+                            <dl className="task-handoff-meta small">
+                              {message.handoff.owner && (
+                                <div className="task-handoff-item">
+                                  <dt>{k.handoff.owner}</dt>
+                                  <dd>{message.handoff.owner}</dd>
+                                </div>
+                              )}
+                              {message.handoff.scope && (
+                                <div className="task-handoff-item">
+                                  <dt>{k.handoff.scope}</dt>
+                                  <dd>{message.handoff.scope}</dd>
+                                </div>
+                              )}
+                              {message.handoff.criteria && (
+                                <div className="task-handoff-item">
+                                  <dt>{k.handoff.criteria}</dt>
+                                  <dd>{message.handoff.criteria}</dd>
+                                </div>
+                              )}
+                              {message.handoff.risks && (
+                                <div className="task-handoff-item">
+                                  <dt>{k.handoff.risks}</dt>
+                                  <dd>{message.handoff.risks}</dd>
+                                </div>
+                              )}
+                              {message.handoff.artifact && (
+                                <div className="task-handoff-item">
+                                  <dt>{k.handoff.artifact}</dt>
+                                  <dd>
+                                    <code>{message.handoff.artifact}</code>{' '}
+                                    <span
+                                      className={`task-tag ${message.handoff.artifactVerified ? 'task-evidence-verified' : 'task-evidence-self-reported'}`}
+                                    >
+                                      {message.handoff.artifactVerified ? k.handoff.verified : k.handoff.selfReported}
+                                    </span>
+                                    {message.handoff.changedFiles !== undefined && (
+                                      <span className="muted"> · {k.handoff.changedFiles(message.handoff.changedFiles)}</span>
+                                    )}
+                                  </dd>
+                                </div>
+                              )}
+                            </dl>
+                          )}
                           <p className="task-message-text">{chosen ? <Highlight text={message.text} terms={terms} /> : message.text}</p>
                           {chosen && (
                             <button type="button" className="ghost small-button" onClick={showResults}>

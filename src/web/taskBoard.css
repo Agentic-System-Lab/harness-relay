@@ -895,6 +895,76 @@ a.task-new-chat:hover {
   color: color-mix(in srgb, var(--info) 70%, var(--muted));
 }
 
+.task-card-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-evidence-self-reported {
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+.task-evidence-verified {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border));
+}
+
+.task-evidence-approved {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.task-card-approve {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+@media (pointer: coarse) {
+  .task-card-approve {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+}
+
+.task-handoff-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-subtle, color-mix(in srgb, var(--border) 22%, transparent));
+  border: 1px solid var(--border);
+}
+
+.task-handoff-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.task-handoff-item dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.task-handoff-item dt::after {
+  content: ':';
+}
+
+.task-handoff-item dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .task-card-actions {
   display: flex;
   flex-wrap: wrap;

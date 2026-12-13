@@ -145,6 +145,56 @@ export function permissionAbove(a: Permission, b: Permission): boolean {
 }
 
 /**
+ * The effective file-system permission for a member's turn: the stricter (lower) of the
+ * conversation's permission and the member's own optional permission under
+ * `read-only < edit < full`. A member can NEVER exceed the conversation's permission.
+ * Mirrors `effective_member_permission` in `bend/permissions.bend`.
+ */
+export function effectiveMemberPermission(convPermission: Permission, memberPermission?: Permission): Permission {
+  if (!memberPermission) return convPermission;
+  const convIdx = PERMISSION_ORDER.indexOf(convPermission);
+  const memIdx = PERMISSION_ORDER.indexOf(memberPermission);
+  if (convIdx < 0 || memIdx < 0) return 'read-only';
+  return PERMISSION_ORDER[Math.min(convIdx, memIdx)]!;
+}
+
+/**
+ * Effective approval policy for a member's turn: `"auto"` ("Approve for me") only applies when
+ * the member's effective permission is `'edit'`; otherwise it degrades via `approvalsOf()`.
+ */
+export function effectiveMemberApprovals(
+  convPermission: Permission,
+  convApprovals: Approvals | undefined,
+  memberPermission?: Permission,
+): Approvals | undefined {
+  const eff = effectiveMemberPermission(convPermission, memberPermission);
+  return approvalsOf(convApprovals, eff).approvals;
+}
+
+/**
+ * Whether a member may inherit conversation-wide `conv.allowRules` (and persist new conversation-wide
+ * "always allow" rules). False whenever the member is capped stricter than the conversation, so a
+ * higher-tier conversation allow rule can never bypass a read-only or lower-privilege member's cap.
+ * Mirrors `member_inherits_conv_allow_rules` in `bend/permissions.bend`.
+ */
+export function memberInheritsConvAllowRules(convPermission: Permission, memberPermission?: Permission): boolean {
+  return effectiveMemberPermission(convPermission, memberPermission) === convPermission;
+}
+
+/**
+ * Normalize an optional per-member permission proposed or carried into a conversation whose file
+ * permission is `convPermission`: clamps through `effectiveMemberPermission()` so a member can never
+ * exceed the conversation's permission, and returns `undefined` (inherit conversation permission) when
+ * the clamped permission equals `convPermission`.
+ * Mirrors `normalize_planned_member_permission` in `bend/permissions.bend`.
+ */
+export function normalizePlannedMemberPermission(convPermission: Permission, proposed?: Permission): Permission | undefined {
+  if (!proposed) return undefined;
+  const eff = effectiveMemberPermission(convPermission, proposed);
+  return eff === convPermission ? undefined : eff;
+}
+
+/**
  * What happens when an agent wants to do something its permission does not cover: the user is asked
  * in the chat (`ask`, the default), the lead agent reviews it first and only what it judges
  * potentially unsafe is asked (`auto`, "Approve for me": with Edit only), or it is refused (`deny`).
@@ -215,6 +265,12 @@ export interface AgentConfig {
   tools?: Record<string, boolean>;
   /** This member's own limits, for the CLIs that have one (`AGENT_LIMITS`); absent = none. */
   limits?: AgentLimits;
+  /**
+   * Optional per-member file-system permission cap (`read-only` | `edit` | `full`).
+   * Always bounded above by the conversation's permission via `effectiveMemberPermission()`.
+   * Absent means inherit the conversation's permission.
+   */
+  permission?: Permission;
 }
 
 // --- A member's own limits: what one turn (or session) of its CLI may spend --------------------
@@ -326,10 +382,11 @@ export const RELAY_TOOL_GROUPS = ['browser', 'computer', 'mail', 'calendar', 'dr
 export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
 /**
- * The gateway's groups: the tool groups the user gives to CLIs, and `jobs`, the background job tools,
- * which a turn gets while Settings → Advanced → Tool library has them on and its chat may edit files.
+ * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background job tools, while
+ * Settings → Advanced → Tool library has them on and the member may edit files), `meeting` (local meeting
+ * notes transcript tool), and `preview` (read-only observation of this conversation's app preview).
  */
-export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -4716,6 +4773,71 @@ export type TaskCardStatus = (typeof TASK_CARD_STATUSES)[number];
 /** Who wrote a card or a task message: the user, or an agent of one of the task's threads. */
 export type TaskAuthor = { kind: 'user' } | { kind: 'agent'; name: string; threadId: string };
 
+/**
+ * Trust tier of a task card's completion/verification evidence (`TaskCard.evidence`).
+ * - `self-reported`: claimed by an agent via `<task-card>` (agents can never forge `verified` or `approved`).
+ * - `verified`: backed by objective system verification (passing team checks or an authoritative `shareWork()` ref).
+ * - `approved`: explicitly confirmed by the human user (`approveTask()` or board verification).
+ */
+export const TASK_EVIDENCE_KINDS = ['self-reported', 'verified', 'approved'] as const;
+export type TaskEvidenceKind = (typeof TASK_EVIDENCE_KINDS)[number];
+
+/** Who wrote or upgraded a task card's evidence. */
+export type TaskCardEvidenceActor = 'agent' | 'system-check' | 'system-share' | 'user';
+
+/**
+ * Objective trust & verification evidence attached to a `done` task card (`TaskCard.evidence`).
+ */
+export interface TaskCardEvidence {
+  kind: TaskEvidenceKind;
+  summary?: string;
+  ref?: string;
+  checkPassed?: boolean;
+  verifiedAt?: number;
+  verifiedBy?: string;
+}
+
+/**
+ * The only trust tier an actor may stamp on a task card's evidence.
+ * Mirrors `card_evidence_kind_for` in `bend/projects.bend`.
+ */
+export function taskCardEvidenceKindFor(actor: TaskCardEvidenceActor): TaskEvidenceKind {
+  if (actor === 'user') return 'approved';
+  if (actor === 'system-check' || actor === 'system-share') return 'verified';
+  return 'self-reported';
+}
+
+/**
+ * Whether `actor` is permitted to write card evidence of `kind`: agents can ONLY produce
+ * `'self-reported'` (never `'verified'` or `'approved'`); system checks/shares produce `'verified'`;
+ * only explicit user actions produce `'approved'`.
+ * Mirrors `may_set_card_evidence` in `bend/projects.bend`.
+ */
+export function canSetCardEvidence(actor: TaskCardEvidenceActor, kind: TaskEvidenceKind): boolean {
+  return kind === taskCardEvidenceKindFor(actor);
+}
+
+/**
+ * Optional structured handoff metadata on a cross-thread `<task-message>` or an authoritative
+ * `shareWork()` delivery message. Plain `<task-message>` blocks omit it for full compatibility.
+ */
+export interface TaskMessageHandoff {
+  /** Responsible thread or member for the handoff/deliverable. */
+  owner?: string;
+  /** Acceptance criteria for the handed-off work. */
+  criteria?: string;
+  /** Execution scope or boundaries. */
+  scope?: string;
+  /** Open questions or risks the receiving thread should weigh. */
+  risks?: string;
+  /** Deliverable artifact or commit/snapshot version ref. */
+  artifact?: string;
+  /** True only when Harness Relay itself verified and attached `artifact` (e.g. `shareWork()`); never settable by an agent. */
+  artifactVerified?: true;
+  /** Authoritative count of changed files when attached by `shareWork()`. */
+  changedFiles?: number;
+}
+
 /** One card of a task board. */
 export interface TaskCard {
   id: string;
@@ -4728,6 +4850,8 @@ export interface TaskCard {
   threadId?: string;
   /** The thread and message that created or last updated this card, when an agent wrote it. */
   source?: { threadId: string; messageId: string };
+  /** Completion trust & verification evidence (set when `status === 'done'`). */
+  evidence?: TaskCardEvidence;
   author: TaskAuthor;
   createdAt: number;
   updatedAt: number;
@@ -4752,6 +4876,8 @@ export interface TaskMessage {
   /** The specific thread it is for (its title then); without either address it goes to every thread. */
   to?: { threadId: string; title: string };
   text: string;
+  /** Optional structured handoff metadata (owner, criteria, scope, risks, artifact/version). */
+  handoff?: TaskMessageHandoff;
   createdAt: number;
   /**
    * Sent by a task of a project whose tasks the user reviews (`TaskReview` `manual`): it goes out to the other tasks once
@@ -4970,6 +5096,8 @@ export type TaskPartAction =
       to?: string;
       /** What it says (secrets blanked); for one not sent, what the agent wrote, whole, which its reply's text no longer has. */
       text: string;
+      /** Optional structured handoff metadata sent with the message. */
+      handoff?: TaskMessageHandoff;
       /** `skipped`: not sent (`reason`), its writer asked to send it again in the same reply (`asksAgain()`) or told at its next turn. */
       status: 'sent' | 'skipped';
       /**
@@ -5134,6 +5262,8 @@ export const TASK_LIMITS = {
    * (`ChatMessage.taskWake`), with no message of the user's between them; then it waits for the user.
    */
   wakes: 3,
+  /** The longest value of each optional structured handoff attribute on `<task-message>` (UTF-16 units). */
+  handoffFieldChars: 500,
   /** The most tasks one task depends on (`TaskThread.dependsOn`). */
   dependsOn: 10,
 } as const;

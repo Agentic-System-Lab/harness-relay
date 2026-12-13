@@ -49,9 +49,11 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 76 takes away: its columns and index, which cannot be added twice. */
-const UNDO_SCHEMA_76 =
+/** What a rewind to before schema 77 takes away: its columns and index, which cannot be added twice. */
+const UNDO_SCHEMA_77 =
   'DROP INDEX IF EXISTS messages_by_schedule; ALTER TABLE conversations DROP COLUMN budget; ALTER TABLE conversation_groups DROP COLUMN task_budget; ALTER TABLE schedules DROP COLUMN budget; ALTER TABLE messages DROP COLUMN schedule_id;';
+/** What a rewind to before schema 76 takes away: its columns, and what came after (77), which cannot be added twice. */
+const UNDO_SCHEMA_76 = `${UNDO_SCHEMA_77} ALTER TABLE task_cards DROP COLUMN evidence; ALTER TABLE task_messages DROP COLUMN handoff; ALTER TABLE conversation_agents DROP COLUMN permission; ALTER TABLE preset_agents DROP COLUMN permission;`;
 /** What a rewind to before schema 75 takes away: its column, and what came after (76), which cannot be added twice. */
 const UNDO_SCHEMA_75 = `${UNDO_SCHEMA_76} ALTER TABLE task_messages DROP COLUMN from_permission;`;
 /** What a rewind to before schema 74 takes away: its columns, and what came after (75–76), which cannot be added twice. */
@@ -4191,17 +4193,65 @@ describe('Store schedules', () => {
     expect(afterM2.lowestSenderPermission).toBe('read-only');
   });
 
-  it('upgrades cleanly from schema 75 to schema 76 preserving existing rows and enabling hierarchical budget storage', () => {
+  it('migrates schema 75 to 76 (task_cards.evidence, task_messages.handoff, conversation_agents.permission, preset_agents.permission)', () => {
     const store = new Store(db);
-    const group = { id: 'g-mig-76', name: 'Mig 76 Project' };
+    store.createGroup({ id: 'g76', name: 'Schema 76' });
+    store.setTaskGroup('g76', true, 'Verify schema 76');
+    const conv = sampleConversation();
+    conv.id = 'c76';
+    store.create(conv);
+    store.moveToGroup(conv.id, 'g76');
+    store.savePreset({
+      id: 'p76',
+      name: 'Preset 76',
+      agents: [{ id: 'pa1', name: 'Reviewer', provider: 'claude', role: 'review' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit' },
+    });
+
+    // Rewind to schema 75 and re-run migrations 76..77 cleanly.
+    db.exec(`${UNDO_SCHEMA_76} PRAGMA user_version = 75;`);
+    const migrated = new Store(reopen());
+    const c = migrated.get('c76')!;
+    c.agents[0]!.permission = 'read-only';
+    migrated.saveMeta(c);
+    expect(new Store(db).get('c76')!.agents[0]!.permission).toBe('read-only');
+
+    const card = migrated.addTaskCard('g76', {
+      title: 'Migrated card',
+      status: 'done',
+      threadId: 'c76',
+      author: { kind: 'agent', name: 'Claude', threadId: 'c76' },
+    })!;
+    expect(card.evidence?.kind).toBe('self-reported');
+    const msg = migrated.addTaskMessage('g76', {
+      from: { threadId: 'c76', title: c.title, name: 'Claude' },
+      fromPermission: 'read-only',
+      text: 'Handoff',
+      handoff: { owner: 'c76', artifact: 'abc123456789', artifactVerified: true, changedFiles: 2 },
+    });
+    expect(msg.handoff?.artifactVerified).toBe(true);
+    expect(msg.fromPermission).toBe('read-only');
+    // Preset permission column round-trips cleanly after schema 76 migration too.
+    migrated.savePreset({
+      id: 'p76',
+      name: 'Preset 76',
+      agents: [{ id: 'pa1', name: 'Reviewer', provider: 'claude', role: 'review', permission: 'read-only' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit' },
+    });
+    expect(migrated.listPresets().find((p) => p.id === 'p76')?.agents[0]?.permission).toBe('read-only');
+  });
+
+  it('upgrades cleanly from schema 76 to schema 77 preserving existing rows and enabling hierarchical budget storage', () => {
+    const store = new Store(db);
+    const group = { id: 'g-mig-77', name: 'Mig 77 Project' };
     store.createGroup(group);
     store.setTaskGroup(group.id, true, 'Keep running', Date.now());
-    const conv = { ...sampleConversation(), id: 'c-mig-76', schedule: { ...schedule, text: 'daily check' } };
+    const conv = { ...sampleConversation(), id: 'c-mig-77', schedule: { ...schedule, text: 'daily check' } };
     store.create(conv);
     store.moveToGroup(conv.id, group.id);
     store.saveSchedule(conv);
     const reply: ChatMessage = {
-      id: 'm-mig-76',
+      id: 'm-mig-77',
       author: { kind: 'agent', agentId: 'a1' },
       agentName: 'Builder',
       provider: 'claude',
@@ -4213,13 +4263,13 @@ describe('Store schedules', () => {
     conv.messages.push(reply);
     store.saveMessage(conv.id, reply, true);
 
-    // Rewind to schema 75 (removing migration 76 columns & index)
-    db.exec(`${UNDO_SCHEMA_76} PRAGMA user_version = 75;`);
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(75);
+    // Rewind to schema 76 (removing migration 77 columns & index)
+    db.exec(`${UNDO_SCHEMA_77} PRAGMA user_version = 76;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(76);
 
-    // Reopen to trigger migration 75 -> 76
+    // Reopen to trigger migration 76 -> 77
     const upgraded = new Store(reopen());
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(76);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(77);
     // Index exists
     const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'messages_by_schedule'").get() as
       { name: string } | undefined;
@@ -4245,7 +4295,7 @@ describe('Store schedules', () => {
     upgraded.saveSchedule(loaded);
     const taggedReply: ChatMessage = {
       ...reply,
-      id: 'm-mig-76-sched',
+      id: 'm-mig-77-sched',
       scheduleId: loaded.schedule.id,
       meta: { costUsd: 0.25, inputTokens: 400, outputTokens: 100 },
     };

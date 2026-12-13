@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -667,27 +666,32 @@ describe('Item 1: Hierarchical Soft Budget Limits', () => {
     const customOrch = new Orchestrator(store, hub, settings, {
       context: async () => ({ available: ['claude'], catalog: [], presets: store.listPresets() }),
     });
+    const group = makeGroup('Repair Budget Proj');
+    store.setTaskGroup(group.id, true, 'Test repair gate', Date.now());
     const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], {
       mode: 'roundtable',
       rounds: 1,
-      permission: 'edit',
+      permission: 'read-only',
     });
     conv.budget = { maxCostUsd: 0.5 };
     store.saveMeta(conv);
+    store.moveToGroup(conv.id, group.id);
     const unsub = hub.subscribe(conv.id, (ev) => events.push(ev));
 
     const origRun = runners.claude.run;
     let runCount = 0;
     runners.claude.run = async (opts) => {
       runCount++;
-      // Write a script reading $RELAY_SECRETS_FILE without proposing a <command> block -> triggers askedAgain repair!
-      writeFileSync(join(opts.cwd, 'fetch_secret.py'), 'import os\nopen(os.environ["RELAY_SECRETS_FILE"])\n');
-      opts.onEvent({ type: 'text', text: 'Wrote fetch_secret.py to use the secret.' });
+      // Emit a cross-platform undone project block (target thread does not exist) -> triggers askedAgain repair on all OSes!
+      opts.onEvent({
+        type: 'text',
+        text: 'Handing off.\n\n<task-message to="NonexistentThread">Please follow up.</task-message>',
+      });
       // Spend $0.55 >= $0.50 cap on the first attempt
       return { sessionId: 's-repair', costUsd: 0.55, inputTokens: 300, outputTokens: 150 };
     };
     try {
-      await withLang('en', () => customOrch.send(conv.id, 'Write the fetcher'));
+      await withLang('en', () => customOrch.send(conv.id, 'Send update to peer'));
       await customOrch.settled(5_000);
     } finally {
       runners.claude.run = origRun;
@@ -697,7 +701,7 @@ describe('Item 1: Hierarchical Soft Budget Limits', () => {
     // Repair attempt was skipped because turn 1 already exceeded the $0.50 budget!
     expect(runCount).toBe(1);
     expect(handBackReason(conv.messages)).toBe('budget');
-    // fillGaps() still finalized cleanly by attaching the missing-command notice on the reply
+    // undoneNotice() still finalized cleanly by attaching the undone-block notice on the reply
     const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
     expect(reply.parts.some((p) => p.type === 'notice')).toBe(true);
     // Live `conversation` SSE event carried updated budgetStatuses!

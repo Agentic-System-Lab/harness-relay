@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   MAX_CWDS,
+  PERMISSION_ORDER,
   PROVIDERS,
   PROVIDER_LABEL,
   accountUsable,
@@ -11,6 +12,7 @@ import {
   isApiBackend,
   isEndpointCli,
   isOpenProvider,
+  normalizePlannedMemberPermission,
   parseBackendModel,
   toolKey,
   type AccountUsage,
@@ -581,12 +583,12 @@ const MODE_HELP: Record<Mode, string> = {
 };
 
 /** A template as the lead sees it: everything in it, roles in full, so it can be reused or adapted. */
-function templateForLead(p: TeamPreset, library?: LibraryItem[]): Record<string, unknown> {
+function templateForLead(p: TeamPreset, library?: LibraryItem[], convPermission?: Permission): Record<string, unknown> {
   return {
     id: p.id,
     name: p.name,
     ...(p.description ? { description: p.description } : {}),
-    ...teamForLead(p.settings, p.agents, library),
+    ...teamForLead(p.settings, p.agents, library, convPermission),
   };
 }
 
@@ -595,17 +597,20 @@ function teamForLead(
   s: Pick<ConversationSettings, 'mode' | 'rounds' | 'maxHops'>,
   agents: AgentConfig[],
   library?: LibraryItem[],
+  convPermission?: Permission,
 ): Record<string, unknown> {
   return {
     mode: s.mode,
     ...(s.mode === 'relay' ? { maxHops: s.maxHops } : { rounds: s.rounds }),
     agents: agents.map((a) => {
       const tools = library?.length ? memberLibraryTools(a, library) : undefined;
+      const perm = convPermission ? normalizePlannedMemberPermission(convPermission, a.permission) : a.permission;
       return {
         name: a.name,
         provider: a.provider,
         ...(a.model ? { model: a.model } : {}),
         ...(a.effort ? { effort: a.effort } : {}),
+        ...(perm ? { permission: perm } : {}),
         ...(tools ? { fromToolLibrary: tools } : {}),
         role: a.role.trim(),
       };
@@ -679,7 +684,7 @@ const PROVIDER_CHOICES = PROVIDERS.map((p) => `"${p}"`).join(' | ');
 
 const TEAM_FIELDS =
   '"name": "<short team name>", "description": "<one line>", "mode": "roundtable" | "parallel" | "relay", "rounds": <1-5>, "maxHops": <1-30>, ' +
-  `"agents": [{"name": "<Name>", "provider": ${PROVIDER_CHOICES}, "role": "<instructions>", "model": "<optional>", "effort": "<optional>"}]`;
+  `"agents": [{"name": "<Name>", "provider": ${PROVIDER_CHOICES}, "role": "<instructions>", "model": "<optional>", "effort": "<optional>", "permission": "<optional: stricter cap than conversation permission>"}]`;
 
 /** At most `max` names, then how many more there are. */
 function names(list: string[], max = TOOL_NAMES_MAX): string {
@@ -920,12 +925,12 @@ export function buildPlannerPrompt(
 ): string {
   const guides = roleGuidesForLead(familiesForLead(ctx), settings.permission);
   const agents = agentsForLead(ctx, Boolean(guides));
-  const templates = JSON.stringify(usablePresets(ctx).map((p) => templateForLead(p, ctx.library)));
+  const templates = JSON.stringify(usablePresets(ctx).map((p) => templateForLead(p, ctx.library, settings.permission)));
   const current = conv.current?.agents.length ? conv.current : undefined;
   const canKeep = current && current.agents.every((a) => memberAvailable(ctx, a));
   const history = conv.history?.trim();
   // Like a template, without an id: it is not one.
-  const currentTeam = current && JSON.stringify(teamForLead(current.settings, current.agents, ctx.library));
+  const currentTeam = current && JSON.stringify(teamForLead(current.settings, current.agents, ctx.library, settings.permission));
   const scheduled = conv.schedule;
   // Names a schedule's message @mentions that no member has yet: the members it is for, most likely.
   // (Only for a schedule: an ordinary question's @-words are as often code, like decorators.)
@@ -997,7 +1002,11 @@ ${ctx.staffing ? 'Some models or accounts may be unavailable because their quota
 Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
 
-The user already chose the file permission "${settings.permission}" and ${workingDirectories(settings)}; you cannot change them.${budgetForLead(conv.budgets, current?.agents)}
+The user already chose the file permission "${settings.permission}" and ${workingDirectories(settings)}; you cannot change them.${
+    settings.permission !== 'read-only'
+      ? ` You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator${settings.permission === 'full' ? ', or "edit" on a member that should stay inside the working directory' : ''}) so non-writing roles stay read-only while still inspecting files, diffs, and app previews; omit "permission" (or set null) to inherit "${settings.permission}". You can never raise a member above "${settings.permission}".`
+      : ''
+  }${budgetForLead(conv.budgets, current?.agents)}
 
 Templates (built-in and saved by the user), in full:
 <templates>
@@ -1014,7 +1023,11 @@ For an adapted or custom team:
 ${STAFFING}
 ${ROLE_RULE("each member's role", guides)}
 - Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. A member who stays on from the current team keeps its name and coding agent, so it keeps what it learned.
-- Give "model" and "effort" (from the lists above) only when the member's work needs other than its coding agent's default.
+- Give "model" and "effort" (from the lists above) only when the member's work needs other than its coding agent's default.${
+    settings.permission !== 'read-only'
+      ? `\n- Give "permission" only when a member should be capped stricter than "${settings.permission}" (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator); leave it out to inherit "${settings.permission}".`
+      : ''
+  }
 ${guides}
 Write the reason (and for a new team its name, description and roles) in the language of the user's question. Do not use tools unless the choice depends on the files in the working directory.
 
@@ -1124,6 +1137,7 @@ export const strictObject = (properties: Record<string, unknown>, description?: 
   additionalProperties: false,
 });
 
+const PERMISSIONS: Permission[] = [...PERMISSION_ORDER];
 const MODE_SCHEMA = { type: 'string', enum: MODES };
 
 /** A member of a new or adapted team, as TEAM_FIELDS has it. */
@@ -1133,6 +1147,10 @@ const PLAN_MEMBER_SCHEMA = strictObject({
   role: { type: 'string' },
   model: orNull('string', "null for its coding agent's default"),
   effort: orNull('string', "null for its coding agent's default"),
+  permission: {
+    anyOf: [{ type: 'string', enum: PERMISSIONS }, { type: 'null' }],
+    description: 'null to inherit the conversation permission; or a stricter level (e.g. "read-only") to cap this member',
+  },
 });
 
 /** The team design (`buildPlannerPrompt()`, `decidePlan()`): one object for every choice, the others' fields null. */
@@ -1173,6 +1191,10 @@ export const REVISION_SCHEMA: OutputSchema = strictObject({
       role: orNull('string', 'Only for a new member or a role you rewrite; null keeps it'),
       model: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
       effort: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
+      permission: {
+        anyOf: [{ type: 'string', enum: [...PERMISSIONS, ''] }, { type: 'null' }],
+        description: 'null keeps what it has; "" or the conversation permission clears a cap; a stricter level caps this member',
+      },
       was: orNull('string', 'Its current name: only for a member you renamed or moved to another coding agent'),
     }),
   },
@@ -1334,6 +1356,17 @@ function staffingReason(reason: string, ctx: PlannerContext, requested: AgentCon
   return adjusted ? [reason, t().planAssignmentsAdjusted].filter(Boolean).join(' ') : reason;
 }
 
+/** Normalize each member's optional permission against the conversation's ceiling. */
+function clampPlanAgents(agents: AgentConfig[], convPermission?: Permission): AgentConfig[] {
+  if (!convPermission) return agents;
+  return agents.map((a) => {
+    const perm = normalizePlannedMemberPermission(convPermission, a.permission);
+    if (perm === a.permission) return a;
+    const { permission: _old, ...rest } = a;
+    return perm ? { ...rest, permission: perm } : rest;
+  });
+}
+
 /** A template's team, as it is. */
 function templateDecision(
   preset: TeamPreset,
@@ -1342,10 +1375,11 @@ function templateDecision(
   ctx: PlannerContext,
   lead: LeadAgentSettings,
   staying?: AgentConfig[],
+  convPermission?: Permission,
 ): PlanDecision {
   // A fallback template may be larger when the team limit is low.
   const requested = preset.agents.slice(0, teamLimit(ctx));
-  const agents = fitAgents(requested, ctx, lead, staying, false);
+  const agents = clampPlanAgents(fitAgents(requested, ctx, lead, staying, false), convPermission);
   return {
     source,
     presetId: preset.id,
@@ -1357,7 +1391,7 @@ function templateDecision(
   };
 }
 
-/** The same members (names, CLIs, roles, models, efforts) working the same way. */
+/** The same members (names, CLIs, roles, models, efforts, permissions) working the same way. */
 export function sameTeam(preset: TeamPreset, settings: PlanDecision['settings'], agents: AgentConfig[]): boolean {
   const s = preset.settings;
   if (s.mode !== settings.mode) return false;
@@ -1371,7 +1405,8 @@ export function sameTeam(preset: TeamPreset, settings: PlanDecision['settings'],
         p.provider === a.provider &&
         p.role.trim() === a.role.trim() &&
         (p.model || undefined) === (a.model || undefined) &&
-        (p.effort || undefined) === (a.effort || undefined)
+        (p.effort || undefined) === (a.effort || undefined) &&
+        (p.permission || undefined) === (a.permission || undefined)
       );
     })
   );
@@ -1398,6 +1433,7 @@ export function decidePlan(
   ctx: PlannerContext,
   lead: LeadAgentSettings,
   current?: PlanConversation['current'],
+  convPermission?: Permission,
 ): PlanDecision {
   const reason = String(raw.reason ?? '')
     .trim()
@@ -1413,27 +1449,34 @@ export function decidePlan(
     if (!preset) throw new Error(t().planUnknownTemplate(id));
     // Not offered to the lead (one saved before the limit was lowered), but named all the same.
     if (preset.agents.length > teamLimit(ctx)) throw new Error(t().planTemplateTooBig(preset.name, teamLimit(ctx)));
-    return templateDecision(preset, 'template', reason || t().planTemplateFits(preset.name), ctx, lead, current?.agents);
+    return templateDecision(preset, 'template', reason || t().planTemplateFits(preset.name), ctx, lead, current?.agents, convPermission);
   }
   const listed = Array.isArray(raw.agents) ? raw.agents.slice(0, newTeamLimit(ctx)) : [];
-  const agents = validateAgents(
-    listed.map((a: any) => ({
-      name: String(a?.name ?? '').replace(/\s+/g, '_'),
-      provider: String(a?.provider ?? '').toLowerCase(),
-      role: String(a?.role ?? ''),
-      model: a?.model ? String(a.model) : undefined,
-      effort: a?.effort ? String(a.effort).toLowerCase() : undefined,
-    })),
+  const rawAgents = validateAgents(
+    listed.map((a: any) => {
+      const p = typeof a?.permission === 'string' ? a.permission.trim() : '';
+      return {
+        name: String(a?.name ?? '').replace(/\s+/g, '_'),
+        provider: String(a?.provider ?? '').toLowerCase(),
+        role: String(a?.role ?? ''),
+        model: a?.model ? String(a.model) : undefined,
+        effort: a?.effort ? String(a.effort).toLowerCase() : undefined,
+        ...(PERMISSIONS.includes(p as Permission) ? { permission: p as Permission } : {}),
+      };
+    }),
     teamLimit(ctx),
   );
+  const agents = clampPlanAgents(rawAgents, convPermission);
   const mode: Mode = MODES.includes(raw.mode) ? raw.mode : 'roundtable';
   const settings = { mode, rounds: clampInt(raw.rounds, 1, 5, 1), maxHops: clampInt(raw.maxHops, 1, 30, 8) };
   // A "new" team that is exactly a template is that template: nothing new to save. The lead's
   // reason would describe changes that were not made, so the card says plainly what happened.
   const same = usablePresets(ctx).find((p) => sameTeam(p, settings, agents));
-  if (same) return templateDecision(same, 'template', t().planTemplateFits(same.name), ctx, lead, current?.agents);
+  if (same) return templateDecision(same, 'template', t().planTemplateFits(same.name), ctx, lead, current?.agents, convPermission);
   const base = raw.choice === 'adapted' ? usablePresets(ctx).find((p) => p.id === String(raw.baseTemplateId ?? '')) : undefined;
-  const requested = base ? fromTemplate(agents, base) : agents;
+  // Pass rawAgents to fromTemplate so an explicit permission equal to convPermission clears the template's
+  // stricter cap before clampPlanAgents strips redundant caps equal to convPermission.
+  const requested = clampPlanAgents(base ? fromTemplate(rawAgents, base) : agents, convPermission);
   const fitted = fitAgents(requested, ctx, lead, current?.agents);
   return {
     source: base ? 'adapted' : 'custom',
@@ -1508,7 +1551,17 @@ export function keepMemberIds(next: AgentConfig[], current: AgentConfig[], keepA
 function memberKey(a: AgentConfig): string {
   const tools = Object.entries(a.tools ?? {}).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0));
   const limits = Object.entries(a.limits ?? {}).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0));
-  return JSON.stringify([a.name, a.provider, a.role.trim(), a.model || '', a.effort || '', a.account || '', tools, limits]);
+  return JSON.stringify([
+    a.name,
+    a.provider,
+    a.role.trim(),
+    a.model || '',
+    a.effort || '',
+    a.account || '',
+    a.permission || '',
+    tools,
+    limits,
+  ]);
 }
 
 /**
@@ -1551,6 +1604,7 @@ export function fromTemplate(agents: AgentConfig[], template: TeamPreset): Agent
           ...(was.tools ? { tools: was.tools } : {}),
           ...(was.limits ? { limits: was.limits } : {}),
           ...(was.account ? { account: was.account } : {}),
+          ...(was.permission && !a.permission ? { permission: was.permission } : {}),
         }
       : a;
   });
@@ -1593,8 +1647,6 @@ export interface ReviseConversation {
   /** Active hierarchical soft budgets (Conversation / Project / Schedule), read-only for staffing guidance. */
   budgets?: readonly BudgetStatus[];
 }
-
-const PERMISSIONS: Permission[] = ['read-only', 'edit', 'full'];
 
 /** "the working directory X", or "the working directories X, Y" for a conversation with several. */
 function workingDirectories(s: Pick<ConversationSettings, 'cwd' | 'extraCwds'>): string {
@@ -1665,7 +1717,7 @@ ${history}
 }
 The team now (members in speaking order):
 <team>
-${JSON.stringify(teamForLead(team.settings, team.agents, ctx.library), null, 2)}
+${JSON.stringify(teamForLead(team.settings, team.agents, ctx.library, settings.permission), null, 2)}
 </team>
 ${
   scheduled
@@ -1692,6 +1744,10 @@ Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
 
 The file permission "${settings.permission}" and ${workingDirectories(settings)} are the user's to set; you cannot change them.${
+    settings.permission !== 'read-only'
+      ? ` You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator${settings.permission === 'full' ? ', or "edit" on a member that should stay inside the working directory' : ''}); you can never raise a member above "${settings.permission}".`
+      : ''
+  }${
     conv.savedCwd && conv.savedCwd !== settings.cwd
       ? ` The user has not saved that working directory yet: you are running in the one saved now, ${conv.savedCwd}.`
       : ''
@@ -1700,7 +1756,7 @@ The file permission "${settings.permission}" and ${workingDirectories(settings)}
 Templates (built-in and saved by the user), in full, in case the user refers to one:
 <templates>
 ${JSON.stringify(
-  usablePresets(ctx).map((p) => templateForLead(p, ctx.library)),
+  usablePresets(ctx).map((p) => templateForLead(p, ctx.library, settings.permission)),
   null,
   2,
 )}
@@ -1711,14 +1767,18 @@ How to change the team:
 - A member who stays keeps its name and coding agent: then it keeps what it learned in this conversation. Rename a member or move it to another coding agent only when the user asks for it, and then give its current name as "was", so it stays the same member with its settings (moved to another coding agent, it reads this conversation afresh). "was" is only for that: never for a new member, even one based on another.
 ${ROLE_RULE('a new or rewritten role', guides)}
 - Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. At most ${memberCount(teamLimit(ctx))}.
-- "model" and "effort": for a member who stays, leave them out to keep what it has, or give "" for its coding agent's default. For a new member, give them (from the lists above) only when its work needs other than its coding agent's default.
+- "model" and "effort": for a member who stays, leave them out to keep what it has, or give "" for its coding agent's default. For a new member, give them (from the lists above) only when its work needs other than its coding agent's default.${
+    settings.permission !== 'read-only'
+      ? `\n- "permission": for a member who stays, leave it out to keep its current cap, give "" or "${settings.permission}" to clear a cap and inherit "${settings.permission}", or give a stricter level (e.g. "read-only") to cap it. For a new member, give it only when it should be capped stricter than "${settings.permission}".`
+      : ''
+  }
 ${STAFFING}
 - When the request cannot be done this way (for example, it asks to change the file permission, or to clear a member's role, which the user does in the editor), return the team as it is and say why in the reason.
 ${guides}
 Write the reason (and any new or rewritten roles) in the language of the user's request. Do not use tools unless the change depends on the files in the folder you are running in.
 
 Reply with only this JSON object, in a \`\`\`json code block, with the whole team (every member, in speaking order):
-{"mode": "roundtable" | "parallel" | "relay", "rounds": <1-5>, "maxHops": <1-30>, "agents": [{"name": "<Name>", "provider": ${PROVIDER_CHOICES}, "role": "<instructions: only for a new member or a role you rewrite>", "model": "<optional>", "effort": "<optional>", "was": "<its current name: only for a member you renamed or moved to another coding agent>"}], "reason": "<what you changed and why: one or two sentences for the user>"}`;
+{"mode": "roundtable" | "parallel" | "relay", "rounds": <1-5>, "maxHops": <1-30>, "agents": [{"name": "<Name>", "provider": ${PROVIDER_CHOICES}, "role": "<instructions: only for a new member or a role you rewrite>", "model": "<optional>", "effort": "<optional>", "permission": "<optional>", "was": "<its current name: only for a member you renamed or moved to another coding agent>"}], "reason": "<what you changed and why: one or two sentences for the user>"}`;
 }
 
 /**
@@ -1747,6 +1807,7 @@ export function decideRevision(
   draft: TeamDraft,
   ctx: PlannerContext,
   lead: LeadAgentSettings,
+  convPermission?: Permission,
 ): TeamDraft & { reason: string } {
   const reason = String(raw.reason ?? '')
     .trim()
@@ -1806,9 +1867,30 @@ export function decideRevision(
       m[key] !== undefined && m[key] !== null ? String(m[key]) : sameCli ? (same?.[key] ?? '') : '';
     // A new member based on another (a misused "was") starts from that one's role.
     const role = given ?? same?.role ?? basedOn[i]?.role ?? '';
+    // Per-member permission: omitted (`undefined`, including structured-output `null` stripped by
+    // `leadReply()`) preserves `same.permission`; explicit `null` / `""` clears a cap; a valid
+    // permission level applies it, always clamped against `convPermission` so it can never escalate.
+    let permission: Permission | undefined;
+    if (m.permission === undefined) {
+      permission = same?.permission;
+    } else if (m.permission === null || m.permission === '') {
+      permission = undefined;
+    } else if (typeof m.permission === 'string' && PERMISSIONS.includes(m.permission.trim() as Permission)) {
+      permission = m.permission.trim() as Permission;
+    } else {
+      permission = same?.permission;
+    }
+    if (convPermission) permission = normalizePlannedMemberPermission(convPermission, permission);
     return {
       // Its tools and limits stay as the user set them: the lead does not change them.
-      ...(same ? { id: same.id, ...(same.tools ? { tools: same.tools } : {}), ...(same.limits ? { limits: same.limits } : {}) } : {}),
+      ...(same
+        ? {
+            id: same.id,
+            ...(same.tools ? { tools: same.tools } : {}),
+            ...(same.limits ? { limits: same.limits } : {}),
+          }
+        : {}),
+      ...(permission ? { permission } : {}),
       // Its account stays while it stays on the same CLI.
       ...(sameCli && same?.account ? { account: same.account } : {}),
       name,

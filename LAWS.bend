@@ -3119,7 +3119,115 @@ law agent_correcting_user_memory_always_waits_for_review:
   for rev: Bool
   {Feat.memory_needs_review(Feat.MemActorAgent{}, sc, rev, True{}) == True{} : Bool}
 
-# --- 16. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
+# --- 16. Preview Observation, Card Evidence Integrity & Member Permissions --
+
+law preview_observe_never_cross_conversation:
+  for t: Sec.GatewayTier
+  for a: Bool
+  {Sec.preview_observe_allowed(False{}, t, a) == False{} : Bool}
+
+law preview_observe_never_mutating_act:
+  for s: Bool
+  for a: Bool
+  {Sec.preview_observe_allowed(s, Sec.TierAct{}, a) == False{} : Bool}
+
+law preview_observe_never_mutating_send:
+  for s: Bool
+  for a: Bool
+  {Sec.preview_observe_allowed(s, Sec.TierSend{}, a) == False{} : Bool}
+
+law preview_observe_requires_active_session:
+  for s: Bool
+  for t: Sec.GatewayTier
+  {Sec.preview_observe_allowed(s, t, False{}) == False{} : Bool}
+
+law preview_observe_allows_same_conv_read_active:
+  {Sec.preview_observe_allowed(True{}, Sec.TierRead{}, True{}) == True{} : Bool}
+
+law agent_cannot_forge_verified_card:
+  {Proj.may_set_card_evidence(Proj.EvActorAgent{}, Proj.EvVerified{}) == False{} : Bool}
+
+law agent_cannot_forge_approved_card:
+  {Proj.may_set_card_evidence(Proj.EvActorAgent{}, Proj.EvApproved{}) == False{} : Bool}
+
+law agent_card_evidence_is_self_reported:
+  {Proj.card_evidence_kind_for(Proj.EvActorAgent{}) == Proj.EvSelfReported{} : Proj.EvidenceKind}
+
+law system_check_cannot_approve_card:
+  {Proj.may_set_card_evidence(Proj.EvActorSystemCheck{}, Proj.EvApproved{}) == False{} : Bool}
+
+law system_share_cannot_approve_card:
+  {Proj.may_set_card_evidence(Proj.EvActorSystemShare{}, Proj.EvApproved{}) == False{} : Bool}
+
+law system_check_verifies_card:
+  {Proj.may_set_card_evidence(Proj.EvActorSystemCheck{}, Proj.EvVerified{}) == True{} : Bool}
+
+law system_share_verifies_card:
+  {Proj.may_set_card_evidence(Proj.EvActorSystemShare{}, Proj.EvVerified{}) == True{} : Bool}
+
+law user_approves_card:
+  {Proj.may_set_card_evidence(Proj.EvActorUser{}, Proj.EvApproved{}) == True{} : Bool}
+
+law member_perm_never_exceeds_conv:
+  for c: Perm.Permission
+  for m: Perm.MemberPerm
+  {Perm.perm_le(Perm.effective_member_permission(c, m), c) == True{} : Bool}
+
+law member_perm_never_exceeds_own_cap:
+  for c: Perm.Permission
+  for p: Perm.Permission
+  {Perm.perm_le(Perm.effective_member_permission(c, Perm.CapPerm{p}), p) == True{} : Bool}
+
+law member_perm_inherit_matches_conv:
+  for c: Perm.Permission
+  {Perm.effective_member_permission(c, Perm.InheritConv{}) == c : Perm.Permission}
+
+law member_perm_readonly_conv_always_readonly:
+  for m: Perm.MemberPerm
+  {Perm.effective_member_permission(Perm.ReadOnly{}, m) == Perm.ReadOnly{} : Perm.Permission}
+
+law member_perm_readonly_cap_always_readonly:
+  for c: Perm.Permission
+  {Perm.effective_member_permission(c, Perm.CapPerm{Perm.ReadOnly{}}) == Perm.ReadOnly{} : Perm.Permission}
+
+law member_perm_readonly_cap_drops_auto_approvals:
+  for c: Perm.Permission
+  {Perm.approvals_of(Perm.effective_member_permission(c, Perm.CapPerm{Perm.ReadOnly{}}), Perm.Auto{}) == Perm.Ask{} : Perm.ApprovalPolicy}
+
+law member_capped_readonly_in_edit_never_inherits_allow_rules:
+  {Perm.member_inherits_conv_allow_rules(Perm.Edit{}, Perm.CapPerm{Perm.ReadOnly{}}) == False{} : Bool}
+
+law member_capped_readonly_in_full_never_inherits_allow_rules:
+  {Perm.member_inherits_conv_allow_rules(Perm.Full{}, Perm.CapPerm{Perm.ReadOnly{}}) == False{} : Bool}
+
+law member_capped_edit_in_full_never_inherits_allow_rules:
+  {Perm.member_inherits_conv_allow_rules(Perm.Full{}, Perm.CapPerm{Perm.Edit{}}) == False{} : Bool}
+
+law member_inheriting_conv_inherits_allow_rules:
+  for c: Perm.Permission
+  {Perm.member_inherits_conv_allow_rules(c, Perm.InheritConv{}) == True{} : Bool}
+
+law planned_member_perm_never_exceeds_conv:
+  for c: Perm.Permission
+  for m: Perm.MemberPerm
+  {Perm.perm_le(Perm.effective_member_permission(c, Perm.normalize_planned_member_permission(c, m)), c) == True{} : Bool}
+
+law planned_member_perm_preserves_effective_ceiling:
+  for c: Perm.Permission
+  for m: Perm.MemberPerm
+  {Perm.effective_member_permission(c, Perm.normalize_planned_member_permission(c, m)) == Perm.effective_member_permission(c, m) : Perm.Permission}
+
+law planned_member_perm_readonly_conv_always_inherits:
+  for m: Perm.MemberPerm
+  {Perm.normalize_planned_member_permission(Perm.ReadOnly{}, m) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law planned_member_perm_edit_conv_clamps_full_to_inherit:
+  {Perm.normalize_planned_member_permission(Perm.Edit{}, Perm.CapPerm{Perm.Full{}}) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law planned_member_perm_edit_conv_keeps_readonly_cap:
+  {Perm.normalize_planned_member_permission(Perm.Edit{}, Perm.CapPerm{Perm.ReadOnly{}}) == Perm.CapPerm{Perm.ReadOnly{}} : Perm.MemberPerm}
+
+# --- 17. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
 
 law budget_conv_exceeded_stops:
   for proj: Bool
