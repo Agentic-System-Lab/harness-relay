@@ -428,6 +428,15 @@
               itself (Copilot from 1.0.119: on an older one, a member with a limit does not start its turn). Empty is no
               limit.
             </dd>
+            <dt>Member file permission</dt>
+            <dd>
+              Defaults to <b>Inherit conversation permission</b>. Optionally lower an individual member below the
+              conversation’s permission—for example, keeping a reviewer or evaluator <b>Read-only</b> in an
+              <b>Allow file changes</b> or <b>Full access</b> chat. A member’s effective permission never exceeds the
+              conversation’s, capped members do not inherit the conversation’s always-allow rules, and a read-only
+              evaluator can still inspect teammates’ diffs and observe the running app preview (<code>preview_observe</code>)
+              without write access. <a href="../permissions/#levels">Permission levels</a>
+            </dd>
             <dt>Tools</dt>
             <dd>What this member gets from your tool library. <a href="../tools/">Tools</a></dd>
           </dl>
@@ -493,9 +502,9 @@
         <section id="change-the-team" aria-labelledby="change-the-team-title">
           <h2 id="change-the-team-title">Change the team mid-chat</h2>
           <p>
-            Click <b>⋯ → Team settings</b> in the chat's header to change roles, models, effort, the mode, the permission or
-            the folder. Changes apply from the next turn. While the team is replying, they cannot be saved (except the lead review
-            and steering boxes).
+            Click <b>⋯ → Team settings</b> in the chat's header to change roles, models, effort, per-member permissions, the mode, the permission or
+            the folder, or open <b>Advanced settings</b> for team checks and the chat's <b>Soft budget limit</b>. Changes apply from the next turn. While the team is replying, they cannot be saved (except the lead review,
+            steering and soft budget fields).
           </p>
           <p>
             <b>Send messages into running turns while the team works</b>, off by default, sends a message you write while
@@ -532,6 +541,10 @@
             <li>
               To compare several solutions, use parallel mode with Allow file changes: each member gets its own copy, and you
               apply the one you like. For plan, build, review, use relay, so each one builds on the last one's changes.
+            </li>
+            <li>
+              For an independent reviewer or evaluator in an editing chat, cap their <b>Member file permission</b> to
+              <b>Read-only</b> so they verify diffs and app previews without editing files.
             </li>
             <li>
               Save the teams that work well as templates, and give each template a description: the lead member reads it
@@ -627,6 +640,12 @@
               can fix the result and retry, or choose <b>Apply anyway</b>. If the result changes settings the commands read,
               review them and choose <b>Confirm, run the commands and apply if they pass</b>.
               <a href="../permissions/#changes">Reviewing and applying changes</a>
+            </p>
+            <p>
+              In a <a href="../projects/">project</a>, Harness Relay runs the same pre-apply checks on an isolated candidate
+              copy before sharing a task’s work into the project folder—never writing unverified changes to the project folder
+              first. If checks fail or the change edits files that check commands read, the share is refused and the task’s team
+              is asked to fix it; only you can explicitly override or confirm checks from the share card or project board.
             </p>
             <p>
               In <b>Settings → Advanced → Tool library</b>, <b>Hooks</b> and <b>Default team checks</b> hold the rules every new chat and automation starts with.
