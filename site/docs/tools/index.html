@@ -672,6 +672,15 @@
             library's defaults for that member's program, and Harness Relay's browser, mail and calendar are there too once you
             gave them to any member. So you can give your mail to one member only.
           </p>
+          <p>
+            Two built-in read-only Harness Relay tools are also supplied automatically through Harness Relay’s gateway when
+            available for that member (in <b>Full access</b> only for Grok, Muse Code and open-source members other than
+            OpenCode): <code>preview_observe</code> inspects this conversation’s <a href="../conversations/#app-preview">app preview</a>
+            (including static entrypoint diagnostics before a preview starts, plus running status, recent container logs, captured
+            console errors and an optional read-only HTTP probe scoped to that preview, with secrets masked), and
+            <code>relay_guide</code> returns detailed handoff-card syntax (<code>"handoffs"</code>: secret, fixed-command and
+            interactive cards) and app preview rules (<code>"preview"</code>) on demand so regular turn briefings stay compact.
+          </p>
         </section>
 
         <section id="trouble" aria-labelledby="trouble-title">

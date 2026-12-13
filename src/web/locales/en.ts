@@ -5158,7 +5158,7 @@ export const en: Messages = {
       },
       {
         title: 'Start a chat',
-        body: 'Type a request, tap an example, or start meeting notes; folders and access sit in More settings. Use local or cloud voice input or attach files, then send; branch from any reply.',
+        body: 'Ask a question, tap an example or start meeting notes. Set folders and access in More settings, cap a member read-only in Team settings, use local or cloud voice input or attach files.',
         action: 'Start a new chat',
       },
       {
@@ -5172,7 +5172,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Open the project to check progress, search cards and messages, and handle requests from members.',
+        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Track verified cards, set a project budget under Advanced settings, and handle requests from members.',
       },
       {
         title: 'Open on another device',
@@ -5181,7 +5181,7 @@ export const en: Messages = {
       },
       {
         title: 'Automations',
-        body: 'Give the team a task on a schedule, or when something happens: a new mail, a new pull request and more.',
+        body: 'Give the team a task on a schedule, or when something happens: a new mail, a pull request and more. Add a soft budget limit in More settings to cap unattended spend.',
         action: 'New automation',
       },
       {
