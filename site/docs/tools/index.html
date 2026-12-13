@@ -617,7 +617,9 @@
               <code>cua</code> of your own, select <b>Download the desktop image</b>. Without it, the very first start on this
               computer downloads Cua's Linux runtime and the desktop image, about 2 GB, once, and goes on in the background
               however long it takes; every computer after it starts in seconds. It is suspended after 30 minutes
-              unused. Deleting a chat leaves the computer to the folder's other chats: delete it from the
+              unused, its memory and disk kept, and wakes in a moment. One that stopped instead (Cua's virtual machine or Docker
+              shut down with your computer, say) starts again from cold: the programs open on it are closed, and its files stay
+              (on Linux under gVisor, only when gVisor is set up to keep them). Deleting a chat leaves the computer to the folder's other chats: delete it from the
               row in Settings, which lists each folder's computer and how many chats use it. <b>Remove Cua</b> in the same row
               takes it all away: Relay's computers, the images Cua downloaded, Cua's own Linux virtual machine on macOS (on Linux, Cua's images in Docker) when no other
               Cua sandbox needs it (on Windows, Settings says how to remove Cua's WSL distribution), and the Cua that Relay installed (one you installed yourself stays).</p>

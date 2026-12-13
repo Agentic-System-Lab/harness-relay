@@ -27,6 +27,7 @@ const dataDir = await vi.hoisted(async () => {
 afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
 
 import {
+  COPILOT_CREDIT_LIMIT_FROM,
   COPILOT_AGENT_MODE,
   COPILOT_NO_TOOL,
   COPILOT_NO_TOOL_NOTICE,
@@ -72,8 +73,11 @@ import {
   readCopilotJson,
   type CopilotToolCall,
   copilotGuardArgs,
+  copilotProtectedPaths,
 } from '../src/server/agents/copilot';
+import { acpTokens } from '../src/server/agents/acp';
 import { copilotHookCall, copilotHooksListed, copilotTeamHooks } from '../src/server/agents/copilotHooks';
+import { forgetVersions } from '../src/server/cliVersion';
 import { turnHooks } from '../src/server/hooks';
 import { AgentRunError, type AgentEvent, type ApprovalRequest, type RunOptions } from '../src/server/agents/types';
 import { t, withLang } from '../src/server/i18n';
@@ -91,7 +95,10 @@ import { writeFakeCopilot } from './fake-copilot';
  * models (`real-*`), scrubbed (the working directory is /work/app, the protected folder /work/secret,
  * another folder /work/outside), replayed through a stand-in (test/fake-copilot.ts). Its listings
  * (`mcp list --json`…) are recorded too (test/fixtures/copilot/cli/), and so is the policy copilot
- * 1.0.112 printed on Linux for a read-only run's settings (`policy-read-only.txt`).
+ * 1.0.112 printed on Linux for a read-only run's settings (`policy-read-only.txt`), and 1.0.125 on macOS
+ * (`policy-read-only-1.0.125.txt`). `usage-events.json` holds the `assistant.usage` events and the
+ * prompt's answer of Copilot 1.0.103, 1.0.117 and 1.0.125 on a stand-in for OpenAI's and Anthropic's APIs
+ * that reported cache reads and writes (their usage fields only).
  */
 const FIX = fileURLToPath(new URL('./fixtures/copilot/', import.meta.url));
 const CLI = join(FIX, 'cli');
@@ -223,6 +230,18 @@ const call = (kind: string, rawInput: Record<string, unknown>, title = ''): Copi
 });
 
 describe('Copilot permission policy (its commands run in its own sandbox below full access)', () => {
+  it("denies its sandbox the protected paths once each, with team hooks Harness Relay's temporary folder too, none at full access", () => {
+    const hooks = {} as NonNullable<Parameters<typeof copilotProtectedPaths>[0]['hooks']>;
+    const tmp = relayTmpDir();
+    expect(copilotProtectedPaths({ permission: 'edit', protectedPaths: ['/p/a', '/p/a', '/p/b'] })).toEqual(['/p/a', '/p/b']);
+    for (const permission of ['read-only', 'edit'] as const) {
+      const paths = copilotProtectedPaths({ permission, protectedPaths: ['/p/a'], hooks });
+      expect(paths).toEqual(expect.arrayContaining(['/p/a', tmp]));
+      expect(copilotProtectedPaths({ permission, protectedPaths: ['/p/a'] })).not.toContain(tmp);
+    }
+    expect(copilotProtectedPaths({ permission: 'full', protectedPaths: ['/p/a'], hooks })).toEqual([]);
+  });
+
   const add = ['/work/other'];
   const protectedPaths = ['/work/secret'];
   const decide = (permission: 'read-only' | 'edit' | 'full', c: CopilotToolCall) =>
@@ -876,13 +895,13 @@ describe("Copilot's home and settings for one run", () => {
     expect(copilotArgs({ permission: 'edit', maxAiCredits: 120 }).slice(-2)).toEqual(['--max-ai-credits', '120']);
   });
 
-  it("counts its model calls' usage once each, the cache with the input, and the credits only where reported", () => {
+  it("counts its model calls' usage once each, the input as it is (the cache in it), and the credits only where reported", () => {
     const u = createCopilotUsage();
     expect(u.tokens).toEqual({});
     expect(u.aiCredits).toBeUndefined();
     u.add({ type: 'assistant.turn_start', data: {} });
     u.add({ type: 'assistant.usage' });
-    u.add({ type: 'assistant.usage', id: 'a', data: { model: 'm', inputTokens: 10, cacheReadTokens: 90, outputTokens: 4 } });
+    u.add({ type: 'assistant.usage', id: 'a', data: { model: 'm', inputTokens: 100, cacheReadTokens: 90, outputTokens: 4 } });
     expect(u.tokens).toEqual({ inputTokens: 100, outputTokens: 4 });
     expect(u.aiCredits).toBeUndefined();
     u.add({ type: 'assistant.usage', id: 'a', data: { model: 'm', inputTokens: 10, outputTokens: 4 } });
@@ -897,6 +916,28 @@ describe("Copilot's home and settings for one run", () => {
     });
     expect(u.tokens).toEqual({ inputTokens: 105, outputTokens: 5 });
     expect(u.aiCredits).toBeCloseTo(0.2);
+  });
+
+  it('counts a model call as the prompt’s answer does, by the events Copilot sent (its cache in its input)', () => {
+    const recorded = JSON.parse(readFileSync(join(FIX, 'usage-events.json'), 'utf8')) as Array<{
+      version: string;
+      api: string;
+      answerUsage: Record<string, number>;
+      event: Record<string, unknown>;
+    }>;
+    expect(recorded.map((r) => `${r.version} ${r.api}`)).toEqual([
+      '1.0.103 openai',
+      '1.0.103 anthropic',
+      '1.0.117 anthropic',
+      '1.0.125 anthropic',
+    ]);
+    for (const r of recorded) {
+      const u = createCopilotUsage();
+      u.add({ type: 'assistant.usage', id: 'e', data: r.event });
+      expect(u.tokens, `${r.version} ${r.api}`).toEqual(acpTokens(r.answerUsage));
+    }
+    // Anthropic's 20 new, 100 read and 30 written: 150, not 280.
+    expect(recorded[1]!.event).toMatchObject({ inputTokens: 150, cacheReadTokens: 100, cacheWriteTokens: 30 });
   });
 
   it('starts it over ACP: in its sandbox below full access, allowing all with full access, with what the run leaves out', () => {
@@ -1253,6 +1294,32 @@ describe("Copilot's sandbox policy, checked before each turn below full access",
     expect(copilotPolicyProblem(printed, { ...given, addDirs: ['/work/other'] })).toBe('/work/other is not among its read-only paths');
     // Edit mode wants the other ones read-write, as before: the read-only policy does not do.
     expect(copilotPolicyProblem(printed, { ...given, permission: 'edit' })).toBe('/work/outside is not among its read-write paths');
+  });
+
+  it('reads the policy as copilot 1.0.125 prints it: the paths in force, never the configured ones by system alone', () => {
+    // What copilot 1.0.125 printed on macOS for the CLI check's read-only run, its paths scrubbed: an "Execution OS"
+    // line, the configured paths per system ("Configured filesystem", indented further), then "Effective configured
+    // paths" where 1.0.112 had "User-configured paths", with four settings files of its own among the denied ones.
+    const printed = readFileSync(join(FIX, 'policy-read-only-1.0.125.txt'), 'utf8');
+    const given = { ...readOnly, protectedPaths: ['/relay/data/relay.db', '/relay/data/secrets.key', '/relay/data/tmp'] };
+    expect(copilotPolicyProblem(printed, given)).toBeUndefined();
+    expect(copilotPolicyPaths(printed).denied).toContain('/work/app/.claude/settings.json');
+    // A protected path configured but not among the paths in force: refused.
+    const onlyConfigured = printed.replace('\n    /relay/data/secrets.key\n', '\n');
+    expect(onlyConfigured).toContain('\n      /relay/data/secrets.key\n');
+    expect(copilotPolicyProblem(onlyConfigured, given)).toBe('/relay/data/secrets.key is not among its denied paths');
+    // The working directory read-write too, as an edit run's policy lists it: refused in a read-only run.
+    const writable = printed.replace(
+      '\u001b[1mSystem:',
+      '\u001b[1mWorking directory:\u001b[22m\n  Read-write paths (1):\n    /work/app\n\n\u001b[1mSystem:',
+    );
+    expect(copilotPolicyProblem(writable, given)).toBe('/work/app is among its read-write paths');
+    // Another working directory edit mode wants read-write, which this read-only policy does not have.
+    expect(copilotPolicyProblem(printed, { ...given, permission: 'edit', addDirs: ['/work/outside'] })).toBe(
+      '/work/outside is not among its read-write paths',
+    );
+    // Its dev tools' section, read by name, is still there.
+    expect(copilotPolicyPaths(printed, 'Dev tools')['read-only']).toContain('/usr/local/bin');
   });
 
   it('names a working directory its sandbox keeps writable by itself (a temporary folder) in a read-only run', () => {
@@ -1740,7 +1807,8 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
         id: 'u-1',
         data: {
           model: 'gpt-6',
-          inputTokens: 100,
+          // The 900 read and 50 written among them, as Copilot counts them.
+          inputTokens: 1050,
           cacheReadTokens: 900,
           cacheWriteTokens: 50,
           outputTokens: 40,
@@ -1752,7 +1820,8 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
         id: 'u-1',
         data: {
           model: 'gpt-6',
-          inputTokens: 100,
+          // The 900 read and 50 written among them, as Copilot counts them.
+          inputTokens: 1050,
           cacheReadTokens: 900,
           cacheWriteTokens: 50,
           outputTokens: 40,
@@ -1779,10 +1848,17 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
     expect(await copilotRunner.run(none.o)).toMatchObject({ inputTokens: 1060, outputTokens: 45, aiCredits: 1.75 });
   });
 
+  /** The `copilot --acp` a run started, past the `--version` asked before a turn with a credit limit. */
+  const acp = (log: { argv?: string[] }[]) => log.find((l) => l.argv?.includes('--acp')) as { argv: string[] } | undefined;
+
   it("gives Copilot the member's AI credit limit, but not on the user's own endpoint", async () => {
-    const r = run(undefined, { permission: 'full', limits: { aiCredits: 50 } });
+    forgetVersions();
+    onTestFinished(forgetVersions); // the version read stays cached for the bin otherwise
+    const r = run(undefined, { permission: 'full', limits: { aiCredits: 50 } }, undefined, {
+      FAKE_COPILOT_VERSION: COPILOT_CREDIT_LIMIT_FROM,
+    });
     await copilotRunner.run(r.o);
-    expect(r.log()[0]!.argv.slice(-2)).toEqual(['--max-ai-credits', '50']);
+    expect(acp(r.log())!.argv.slice(-2)).toEqual(['--max-ai-credits', '50']);
     const other = run(undefined, { permission: 'full', limits: { usd: 5 } });
     await copilotRunner.run(other.o);
     expect(other.log()[0]!.argv).not.toContain('--max-ai-credits');
@@ -1794,6 +1870,38 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
     const own = run(undefined, { permission: 'full', limits: { aiCredits: 50 }, model: 'homelab/gemma4', backends });
     await copilotRunner.run(own.o);
     expect(own.log()[0]!.argv).not.toContain('--max-ai-credits');
+  });
+
+  it('starts no turn with an AI credit limit on a Copilot older than 1.0.119, whose --acp would run past it', async () => {
+    forgetVersions();
+    onTestFinished(forgetVersions);
+    const old = { FAKE_COPILOT_VERSION: '1.0.118' };
+    const capped = run(undefined, { permission: 'full', limits: { aiCredits: 50 } }, undefined, old);
+    const err = (await withLang('en', () => copilotRunner.run(capped.o)).catch((e: unknown) => e)) as AgentRunError;
+    expect(err).toBeInstanceOf(AgentRunError);
+    expect(err.message).toBe(
+      "Copilot 1.0.118 would not keep this member's AI credit limit (it does from 1.0.119), so this turn did not start. Update it, or install a current one in Settings → Copilot; or remove the limit in the team editor.",
+    );
+    expect(acp(capped.log())).toBeUndefined();
+    // Without a limit, or on the user's own endpoint (no AI credits), it runs as before.
+    const free = run(undefined, { permission: 'full' }, undefined, old);
+    await copilotRunner.run(free.o);
+    expect(acp(free.log())!.argv).not.toContain('--max-ai-credits');
+    const backends = {
+      apis: {},
+      endpoints: [{ id: 'homelab', name: 'Homelab', baseUrl: 'http://127.0.0.1:11434/v1', models: ['gemma4'] }],
+    };
+    const own = run(undefined, { permission: 'full', limits: { aiCredits: 50 }, model: 'homelab/gemma4', backends }, undefined, old);
+    await copilotRunner.run(own.o);
+    expect(acp(own.log())).toBeDefined();
+    // Refused before anything is asked: a project's hooks, which the user would approve for nothing.
+    const hooked = run(undefined, { limits: { aiCredits: 50 } }, () => ({ allow: true }), old);
+    mkdirSync(join(hooked.o.cwd, '.git'));
+    mkdirSync(join(hooked.o.cwd, '.github', 'hooks'), { recursive: true });
+    writeFileSync(join(hooked.o.cwd, '.github', 'hooks', 'h.json'), '{"version":1,"hooks":{}}');
+    await expect(withLang('en', () => copilotRunner.run(hooked.o))).rejects.toThrow(/would not keep this member's AI credit limit/);
+    expect(hooked.approvals).toEqual([]);
+    expect(acp(hooked.log())).toBeUndefined();
   });
 
   it("resumes a session with session/load, and what it replays is not this turn's", async () => {

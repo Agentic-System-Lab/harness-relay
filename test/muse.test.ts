@@ -84,7 +84,7 @@ import { discoverModels, discoverMuse, MUSE_CATALOG } from '../src/server/models
 import { museHooks, museMcpServers, parseMuseSkills } from '../src/server/native';
 import { relayTmpDir, RUN_TMP_PREFIXES } from '../src/server/protect';
 import { MUSE_HOME_ENV, MUSE_KEY_ONLY_ENV } from '../src/server/settings';
-import { isEndpointCli, type ApprovalAnswer } from '../src/shared/types';
+import { inheritedEffort, isEndpointCli, type ApprovalAnswer, type ProviderModels } from '../src/shared/types';
 import { endedAfterAsk } from './fake-acp';
 import { writeFakeMuse } from './fake-muse';
 import { stuck } from './timeouts';
@@ -1436,7 +1436,14 @@ describe("Muse Code's models and what it loads by itself", () => {
     mkdirSync(join(home, 'data', 'muse', 'model-catalog'), { recursive: true });
     copyFileSync(join(FIX, 'cli', 'model-catalog.json'), join(home, 'data', MUSE_CATALOG));
     const listed = discoverMuse(env);
-    expect(listed).toMatchObject({ source: 'cli', cliDefaultModel: 'muse-spark-1.3-contributor', cliDefaultEffort: 'high' });
+    expect(listed).toMatchObject({ source: 'cli', cliDefaultModel: 'muse-spark-1.3-contributor' });
+    // Muse's own effort is then each model's top one up to max (what it sent the Meta API without one):
+    // no account-wide default to show, each model its own.
+    expect(listed.cliDefaultEffort).toBeUndefined();
+    expect(listed.models.map((m) => m.defaultEffort)).toEqual(['max', 'max', 'max', 'max', 'xhigh', 'xhigh']);
+    const runs = { ...listed, defaultModel: listed.cliDefaultModel } as ProviderModels;
+    expect(inheritedEffort(runs)).toBe('max');
+    expect(inheritedEffort(runs, 'muse-spark-1.2')).toBe('xhigh');
     expect(listed.models.map((m) => m.id)).toEqual([
       'muse-wonder-1.0',
       'muse-ember-1.0',
@@ -1453,6 +1460,13 @@ describe("Muse Code's models and what it loads by itself", () => {
     mkdirSync(join(home, 'config', 'muse'), { recursive: true });
     writeFileSync(join(home, 'config', 'muse', 'settings.json'), JSON.stringify({ model: 'muse-ember-1.0' }));
     expect(discoverMuse(env).cliDefaultModel).toBe('muse-ember-1.0');
+    // Its own effort, set, is every model's; a model the catalog does not list takes high without it.
+    writeFileSync(join(home, 'config', 'muse', 'settings.json'), JSON.stringify({ model: 'muse-next', reasoning_effort: 'low' }));
+    const set = discoverMuse(env);
+    expect(set.cliDefaultEffort).toBe('low');
+    expect(inheritedEffort({ ...set, defaultEffort: set.cliDefaultEffort } as ProviderModels, 'muse-spark-1.3')).toBe('low');
+    writeFileSync(join(home, 'config', 'muse', 'settings.json'), JSON.stringify({ model: 'muse-next' }));
+    expect(discoverMuse(env).models.at(-1)).toEqual({ id: 'muse-next', defaultEffort: 'high' });
     // A catalog it cannot read, or without a visible model: the fixed list.
     writeFileSync(join(home, 'data', MUSE_CATALOG), '{"rows":[{"model_id":"x","visibility":"hidden"}]}');
     expect(discoverMuse(env).source).toBe('builtin');

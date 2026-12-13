@@ -49,8 +49,10 @@ import {
   agentProtectedReads,
   clearRunTmp,
   cuaHomeDir,
+  agentHomeWarnings,
   dataDirInTemp,
   makeCodespaceGhDir,
+  protectSignInFolders,
   protectedReads,
   relayTmpDir,
   voiceDirProblem,
@@ -133,6 +135,8 @@ try {
   process.exit(1);
 }
 const settings = new SettingsStore(db, secrets);
+// Every account folder kept from agents but from its own account's runs, made before any run.
+protectSignInFolders(settings);
 const store = new Store(db);
 // What each Muse Code session was made with, in the database: a session resumes after a restart under the same.
 keepMuseGrantsIn(store.sessionGrants('muse'));
@@ -536,6 +540,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
       `[server] The data folder ${DATA_DIR} is in a temp folder, which agents' sandboxes may write in: set RELAY_DATA_DIR to a folder elsewhere.`,
     );
   }
+  for (const said of agentHomeWarnings(settings)) console.warn(said);
   if (parent) {
     // The desktop app asks for a link each time it opens the chat (over its port: none goes to the
     // log, which agents could read), so no code is printed.

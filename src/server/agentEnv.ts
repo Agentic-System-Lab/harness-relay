@@ -16,8 +16,8 @@ export { ENV_NAME_RE, MAX_PASS_ENV };
  * others are withheld unless the user passes them on for that CLI (`SettingsStore.passEnv()`).
  * Only keys and tokens are withheld: addresses (base URLs, a host, a project) are not secrets, and
  * GitHub's tokens (`GH_TOKEN`, `GITHUB_TOKEN`) and the cloud's (`AWS_*`, but Amazon Bedrock's API key,
- * `AWS_BEARER_TOKEN_BEDROCK`, which is Claude Code's) stay, since agents' git, gh and cloud tools use
- * them. The open agents are not concerned: they get no key of the server's at all
+ * `AWS_BEARER_TOKEN_BEDROCK`, which is Claude Code's; Google Cloud's project and location; Cloudflare's
+ * `CLOUDFLARE_API_KEY`) stay, since agents' git, gh and cloud tools use them. The open agents are not concerned: they get no key of the server's at all
  * (`INHERITED_BACKEND_VARS`), only their run's backend's.
  *
  * This keeps the keys out of the environment a CLI's commands inherit, so that a tool which picks a
@@ -68,6 +68,33 @@ export const MODEL_KEY_VARS = [
   'ZAI_API_KEY',
   'LITELLM_API_KEY',
   'OLLAMA_API_KEY',
+  'ANTHROPIC_OAUTH_TOKEN',
+  'AI_GATEWAY_API_KEY',
+  'ANT_LING_API_KEY',
+  'BASETEN_API_KEY',
+  'GOOGLE_CLOUD_API_KEY',
+  'KIMI_API_KEY',
+  'MINIMAX_API_KEY',
+  'MINIMAX_CN_API_KEY',
+  'OPENCODE_API_KEY',
+  'RADIUS_API_KEY',
+  'TYPESAFE_API_KEY',
+  'XIAOMI_API_KEY',
+  'XIAOMI_TOKEN_PLAN_AMS_API_KEY',
+  'XIAOMI_TOKEN_PLAN_CN_API_KEY',
+  'XIAOMI_TOKEN_PLAN_SGP_API_KEY',
+  'ZAI_CODING_CN_API_KEY',
+  'QWEN_TOKEN_PLAN_API_KEY',
+  'QWEN_TOKEN_PLAN_CN_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY',
+  'QWEN_TOKEN_PLAN_TEAM_API_KEY',
+  'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY',
+  'ANTHROPIC_IDENTITY_TOKEN',
+  'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+  'ANTHROPIC_FOUNDRY_API_KEY',
+  'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
+  'ANTHROPIC_AWS_API_KEY',
   'AWS_BEARER_TOKEN_BEDROCK',
   'CURSOR_API_KEY',
   'CURSOR_AUTH_TOKEN',
@@ -79,7 +106,7 @@ export const MODEL_KEY_VARS = [
 
 /**
  * The variables of `INHERITED_BACKEND_VARS` that are not keys: addresses, a project, a key file's path,
- * a sign-in's kind. No CLI's runs lose these.
+ * a sign-in's kind or the identities it signs in as. No CLI's runs lose these.
  */
 export const MODEL_ADDRESS_VARS = [
   'OPENAI_BASE_URL',
@@ -97,22 +124,70 @@ export const MODEL_ADDRESS_VARS = [
   'AZURE_OPENAI_ENDPOINT',
   'AZURE_API_BASE',
   'OLLAMA_HOST',
+  'ANTHROPIC_IDENTITY_TOKEN_FILE',
+  'ANTHROPIC_FEDERATION_RULE_ID',
+  'ANTHROPIC_ORGANIZATION_ID',
+  'ANTHROPIC_SERVICE_ACCOUNT_ID',
+  'ANTHROPIC_WORKSPACE_ID',
+  'ANTHROPIC_PROFILE',
   'AGY_ADC_AUTH',
   'COPILOT_PROVIDER_BASE_URL',
 ] as const;
+
+/**
+ * Claude Code's switches to a model provider other than Anthropic's API (Amazon Bedrock and its Mantle,
+ * Google Vertex, Microsoft Foundry, Anthropic on AWS and on Google Cloud, an organization's gateway),
+ * each taken ahead of any key or sign-in when on (`1`, `true`): those of Claude Code 2.1.346. A switch is
+ * every `CLAUDE_CODE_USE_*` but the few that switch on something else (`CLAUDE_FEATURE_SWITCHES`), so that
+ * one a newer version adds is left out of another account and of an endpoint's turn too
+ * (`claudeProviderSwitch()`).
+ */
+export const CLAUDE_PROVIDER_SWITCHES = [
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_USE_ANTHROPIC_AWS',
+  'CLAUDE_CODE_USE_MANTLE',
+  'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+  'CLAUDE_CODE_USE_GATEWAY',
+] as const;
+
+/** Claude Code's `CLAUDE_CODE_USE_*` variables that choose no model provider (2.1.346): a tool, a transport. */
+export const CLAUDE_FEATURE_SWITCHES: readonly string[] = [
+  'CLAUDE_CODE_USE_POWERSHELL_TOOL',
+  'CLAUDE_CODE_USE_NATIVE_FILE_SEARCH',
+  'CLAUDE_CODE_USE_COWORK_PLUGINS',
+  'CLAUDE_CODE_USE_CCR_V2',
+];
+
+/** Whether a variable (named in capitals) is one of Claude Code's switches to a model provider: see `CLAUDE_PROVIDER_SWITCHES`. */
+export function claudeProviderSwitch(name: string): boolean {
+  return name.startsWith('CLAUDE_CODE_USE_') && !CLAUDE_FEATURE_SWITCHES.includes(name);
+}
 
 /** The CLIs with a sign-in of their own: the ones whose runs are given keys of the server's environment. */
 export type SignInProvider = Exclude<Provider, OpenProvider>;
 
 /**
  * The keys of `MODEL_KEY_VARS` each CLI signs in or reaches its models with, which its runs keep:
- * its own sign-in by key (`CREDENTIAL_ENV`); Claude Code's Amazon Bedrock key too; Copilot's key for a
+ * its own sign-in by key (`CREDENTIAL_ENV`); Claude Code's keys for its other providers too (Amazon
+ * Bedrock's, Foundry's, Anthropic on AWS's), its OAuth refresh token and federation's identity token; Copilot's key for a
  * model provider of the user's (BYOK). Antigravity keeps its Gemini API key only (`GOOGLE_API_KEY` does
  * not change the key agy uses; its other sign-ins and routes are dropped, `antigravityOtherSignIn()`). Codex also keeps the keys its
  * `config.toml` names (`codexConfigKeys()`).
  */
 export const OWN_KEY_VARS: Record<SignInProvider, readonly string[]> = {
-  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'AWS_BEARER_TOKEN_BEDROCK'],
+  claude: [
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+    'AWS_BEARER_TOKEN_BEDROCK',
+    'ANTHROPIC_IDENTITY_TOKEN',
+    'ANTHROPIC_FOUNDRY_API_KEY',
+    'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
+    'ANTHROPIC_AWS_API_KEY',
+  ],
   codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
   grok: ['XAI_API_KEY'],
   cursor: ['CURSOR_API_KEY', 'CURSOR_AUTH_TOKEN'],
@@ -124,17 +199,19 @@ export const OWN_KEY_VARS: Record<SignInProvider, readonly string[]> = {
 /**
  * Where each CLI with a sign-in takes it from in the server's environment, the first one set winning
  * (`envSignIn()`): Claude Code's cloud providers before any key (its own docs, and `claudeEndpointEnv()`),
- * then `ANTHROPIC_AUTH_TOKEN` before `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`; Copilot's
+ * then `ANTHROPIC_AUTH_TOKEN` before `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, then a profile
+ * `ANTHROPIC_PROFILE` names, then workload identity federation (its rule and organization; Claude Code
+ * 2.1.346 with a stand-in for Anthropic's API, which saw each take the next one's place); Copilot's
  * `COPILOT_GITHUB_TOKEN` before `GH_TOKEN` and `GITHUB_TOKEN`; the others as `CREDENTIAL_ENV` lists them.
  */
 export const SIGN_IN_ORDER: Record<SignInProvider, readonly string[]> = {
   claude: [
-    'CLAUDE_CODE_USE_BEDROCK',
-    'CLAUDE_CODE_USE_VERTEX',
-    'CLAUDE_CODE_USE_FOUNDRY',
+    ...CLAUDE_PROVIDER_SWITCHES,
     'ANTHROPIC_AUTH_TOKEN',
     'ANTHROPIC_API_KEY',
     'CLAUDE_CODE_OAUTH_TOKEN',
+    'ANTHROPIC_PROFILE',
+    'ANTHROPIC_FEDERATION_RULE_ID',
   ],
   codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
   grok: ['XAI_API_KEY'],
@@ -145,7 +222,7 @@ export const SIGN_IN_ORDER: Record<SignInProvider, readonly string[]> = {
 };
 
 /** Claude Code's switches to a cloud provider, which count only when on (`1`, `true`), not `0`. */
-const SWITCHES = new Set(['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']);
+const SWITCHES = new Set<string>(CLAUDE_PROVIDER_SWITCHES);
 
 /**
  * The variable of `env` a CLI's default account signs in with, ahead of the sign-in kept in its home:
@@ -158,7 +235,10 @@ export function envSignIn(p: Provider, env: NodeJS.ProcessEnv, stored?: string):
   for (const k of SIGN_IN_ORDER[p]) {
     if (k === stored) return undefined;
     const v = env[k]?.trim();
-    if (v && !(SWITCHES.has(k) && /^(0|false|no|off)$/i.test(v))) return k;
+    if (!v || (SWITCHES.has(k) && /^(0|false|no|off)$/i.test(v))) continue;
+    // Federation signs Claude Code in only with its organization too: alone, its rule does nothing.
+    if (k === 'ANTHROPIC_FEDERATION_RULE_ID' && !env.ANTHROPIC_ORGANIZATION_ID?.trim()) continue;
+    return k;
   }
   return undefined;
 }

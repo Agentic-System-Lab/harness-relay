@@ -158,6 +158,7 @@ describe('preview snapshots', () => {
       'project/cli-home',
       'project/accounts',
       'project/old-homes',
+      'project/moved-account',
       'project/relay-data',
       'project/relay-data/worktrees/chat/member',
     ]) {
@@ -170,13 +171,15 @@ describe('preview snapshots', () => {
       agentHome: '',
       accountsDir: join(base, 'project/accounts'),
       openAgentRoots: () => [join(base, 'project/old-homes')],
+      formerAgentHomes: () => [join(base, 'project/old-homes')],
+      signInHomes: () => [join(base, 'project/moved-account')],
       bin: () => 'missing-test-binary',
       env: () => ({ PATH: '' }),
     };
     try {
       const protect = previewPrivatePath(settings, [], privateData);
       expect([...(await previewSnapshot(base, 'project', 'server', undefined, protect)).keys()]).toEqual(['auth.json']);
-      for (const dir of ['cli-home', 'accounts', 'old-homes', 'relay-data', 'relay-data/worktrees/chat/member']) {
+      for (const dir of ['cli-home', 'accounts', 'old-homes', 'moved-account', 'relay-data', 'relay-data/worktrees/chat/member']) {
         await expect(previewSnapshot(join(base, 'project', dir), '', 'server', undefined, protect)).rejects.toMatchObject({ status: 404 });
       }
       const permitMember = previewPrivatePath(settings, [member], privateData);

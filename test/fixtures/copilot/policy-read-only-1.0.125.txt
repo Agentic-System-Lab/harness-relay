@@ -1,0 +1,92 @@
+Effective sandbox policy for /work/app
+  Execution OS: macOS
+
+[1mConfigured filesystem (session configuration):[22m
+  All OSes (common):
+    Read-only paths (3):
+      /work/app
+      /work/app/.git/config
+      /work/app/.git/hooks
+    Read-write paths: none configured
+    Denied paths (3):
+      /relay/data/relay.db
+      /relay/data/secrets.key
+      /relay/data/tmp
+
+[1mEffective configured paths:[22m
+  Read-only paths (3):
+    /work/app
+    /work/app/.git/config
+    /work/app/.git/hooks
+  Denied paths (7):
+    /relay/data/relay.db
+    /relay/data/secrets.key
+    /relay/data/tmp
+    /work/app/.claude/settings.json
+    /work/app/.claude/settings.local.json
+    /work/app/.github/copilot/settings.json
+    /work/app/.github/copilot/settings.local.json
+
+[1mSystem:[22m
+  Read-only paths (6):
+    /bin
+    /opt/homebrew
+    /System
+    /usr/bin
+    /usr/lib
+    /usr/local
+  Read-write paths (1):
+    /relay/tmp
+
+[1mCurrent session:[22m
+  Read-write paths (2):
+    /home/user/.copilot/session-state/eb49c30b-15c7-432a-a18a-a2e6b8eb47d6/files
+    /home/user/.copilot/session-state/eb49c30b-15c7-432a-a18a-a2e6b8eb47d6/research
+
+[1mPersonal skill roots:[22m
+  Read-only paths (1):
+    /home/user/Library/Caches/copilot/pkg/darwin-arm64/1.0.125/builtin
+
+[1mDev tools:[22m
+  Tools detected in this directory: (none)
+  A command can bring in more: run /sandbox policy <command> to resolve those.
+  Read-only paths (18):
+    /Library/Apple/usr/bin
+    /opt/homebrew/bin
+    /opt/homebrew/sbin
+    /System/Cryptexes/App/usr/bin
+    /home/user/.bun/bin
+    /home/user/.cargo/bin
+    /home/user/.grok/bin
+    /home/user/.local/bin
+    /home/user/.nvm/versions/node/v22.22.2/bin
+    /home/user/.nvm/versions/node/v24.22.3/bin
+    /home/user/.nvm/versions/node/v24.22.3/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin
+    /home/user/.orbstack/bin
+    /home/user/.pyenv/shims
+    /home/user/bin
+    /home/user/src/harness-relay-worktree/node_modules/.bin
+    /home/user/src/harness-relay/node_modules/.bin
+    /home/user/google-cloud-sdk/bin
+    /usr/local/bin
+
+[1mNetwork:[22m
+  Outbound: allowed
+  Local network: allowed
+
+[1mCapabilities:[22m
+  Allow sandbox bypass: no
+  Sandbox MCP servers: not sandboxed
+  Sandbox LSP servers: sandboxed
+  Sandbox extensions: sandboxed
+  Authenticate git (sandbox setting): off
+  Authenticate gh (sandbox setting): off
+  Allow keychain access: off
+  Denial capture: off
+
+[1mNotes:[22m
+  - inherited read-only path "/relay/data/tmp/copilot-pgbVZu/logs" is at or below denied path "/relay/data/tmp"; ignoring it.
+
+[1mAuthentication:[22m
+  GitHub credentials for gh: none
+

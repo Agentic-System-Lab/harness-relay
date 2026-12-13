@@ -1,6 +1,17 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +20,8 @@ import { dataLockFile, lockDataDir, openDatabase, transaction, type Database } f
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { projectInputsRoot, protectedReads } from '../src/server/protect';
 import type { SecretStore } from '../src/server/secrets';
-import { OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
+import { ACCOUNTS_DIR, OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
+import { envSignIn, MODEL_KEY_VARS } from '../src/server/agentEnv';
 import { Store } from '../src/server/store';
 
 let dir: string;
@@ -2803,11 +2815,13 @@ describe('SettingsStore (SQLite)', () => {
     const blocker = join(dir, 'a-file');
     writeFileSync(blocker, '');
     const s = new SettingsStore(db);
-    s.setAgentHome(blocker); // a file: its subfolders cannot be made
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
+      s.setAgentHome(blocker); // a file: its subfolders cannot be made
       expect(s.env('codex').CODEX_HOME).toBe(join(blocker, 'codex'));
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not create'));
+      expect(s.env('codex').CODEX_HOME).toBe(join(blocker, 'codex'));
+      // Said once for each folder, not again on every run.
+      expect(warn.mock.calls.filter(([m]) => String(m).includes(`could not create ${join(blocker, 'codex')}`))).toHaveLength(1);
     } finally {
       warn.mockRestore();
     }
@@ -2951,6 +2965,185 @@ describe('SettingsStore (SQLite)', () => {
 });
 
 describe('SettingsStore accounts', () => {
+  it('names every account folder it keeps, where they are and were, and makes them before they sign in', () => {
+    const s = new SettingsStore(db);
+    const mode = (d: string) => statSync(d).mode & 0o777;
+    // No CLIs' own folder: the other accounts' folders in Harness Relay's data folder, made owner-only as each is added
+    // and recorded as Harness Relay's (beside those the file's earlier tests left there, recorded the first time).
+    s.makeSignInHomes();
+    const before = new Set(s.signInHomes());
+    const work = s.addAccount('claude', 'Work');
+    expect(s.signInHomes().filter((h) => !before.has(h))).toEqual([join(ACCOUNTS_DIR, `claude-${work}`)]);
+    expect(s.isAccountFolder(join(ACCOUNTS_DIR, `claude-${work}`))).toBe(true);
+    if (process.platform !== 'win32') expect(mode(join(ACCOUNTS_DIR, `claude-${work}`))).toBe(0o700);
+    // In the CLIs' own folder, each default account's too (not the open agents', which are no accounts), made as it is set.
+    const home = join(dir, 'agents');
+    s.setAgentHome(home);
+    for (const d of ['claude', 'codex', 'grok', `claude-${work}`]) {
+      expect(s.isAccountFolder(join(home, d)), d).toBe(true);
+      if (process.platform !== 'win32') expect(mode(join(home, d)), d).toBe(0o700);
+    }
+    expect(existsSync(join(home, 'opencode'))).toBe(false);
+    const second = s.addAccount('codex', 'Second');
+    expect(s.signInHomes()).toEqual(
+      expect.arrayContaining([join(home, 'claude'), join(home, 'codex'), join(home, `claude-${work}`), join(home, `codex-${second}`)]),
+    );
+    expect(s.signInHomes()).not.toContain(join(home, 'opencode'));
+    // Moved elsewhere: the folders where they were stay on the list.
+    const moved = join(dir, 'agents-moved');
+    s.setAgentHome(moved);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, 'claude'), join(moved, 'claude'), join(moved, `codex-${second}`)]));
+    // A removed account's copy left where the folder was: still on the list (Harness Relay made it). Nothing else there:
+    // a user's own `claude-code`, a folder named as an account's a run made (`grok-3c3c3c3c`), a copy of an account's
+    // folder (its files, not its identity), a link planted there pointing at a project; but the user's own link to an
+    // account folder, by both names (`protectedReads()` adds the real one).
+    s.removeAccount('codex', second);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, `codex-${second}`), join(ACCOUNTS_DIR, `claude-${work}`)]));
+    const project = join(dir, 'project');
+    mkdirSync(project);
+    const others = [
+      'notes',
+      'claude-Old Notes',
+      'opencode-1a2b3c4d',
+      'claude-code',
+      'codex-cli',
+      'grok-1',
+      'claude-1A2B3C4D',
+      'grok-3c3c3c3c',
+    ];
+    for (const d of others) mkdirSync(join(home, d), { recursive: true });
+    cpSync(join(home, 'claude'), join(home, 'claude-6f6f6f6f'), { recursive: true });
+    others.push('claude-6f6f6f6f');
+    if (process.platform !== 'win32') {
+      symlinkSync(project, join(home, 'codex-0badc0de'));
+      others.push('codex-0badc0de');
+      symlinkSync(join(home, 'grok'), join(home, 'grok-7a7a7a7a'));
+      expect(s.signInHomes()).toContain(join(home, 'grok-7a7a7a7a'));
+    }
+    for (const d of others) expect(s.signInHomes(), d).not.toContain(join(home, d));
+    expect(s.isAccountFolder(project)).toBe(false);
+    // As the server starts: one of the folders it makes, replaced by a link (to a project), is not recorded through it.
+    rmSync(join(moved, 'cursor'), { recursive: true, force: true });
+    if (process.platform !== 'win32') {
+      symlinkSync(project, join(moved, 'cursor'));
+      new SettingsStore(db).makeSignInHomes();
+      expect(new SettingsStore(db).signInHomes()).not.toContain(join(moved, 'cursor'));
+    }
+    // A folder gone while the server runs, made again (by the CLI, or now): recorded as it is now, as its account runs,
+    // a default account's in the CLIs' own folder alike.
+    for (const [folder, id] of [
+      [`claude-${work}`, work],
+      ['grok', ''],
+    ] as const) {
+      rmSync(join(moved, folder), { recursive: true, force: true });
+      mkdirSync(join(moved, folder));
+      expect(s.isAccountFolder(join(moved, folder)), folder).toBe(false);
+      s.env(id ? 'claude' : 'grok', id);
+      expect(s.isAccountFolder(join(moved, folder)), folder).toBe(true);
+    }
+    // The first time (an earlier version's folders, none recorded yet): those in the CLIs' own folder and the data
+    // folder's for accounts are recorded, removed accounts' copies among them (folders, not links); never one in a folder
+    // the CLIs' own folder has left, nor one made there later.
+    const upgradedDb = openDatabase(':memory:');
+    const earlier = join(dir, 'earlier');
+    const left = join(dir, 'left-before'); // a folder the CLIs' own folder was in before, as an earlier version recorded
+    upgradedDb.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('open_agent_roots', JSON.stringify([left]));
+    const upgraded = new SettingsStore(upgradedDb);
+    const [inRoot, inData, gone, inLeft] = [
+      join(earlier, 'grok-1a1a1a1a'),
+      join(ACCOUNTS_DIR, 'cursor-2b2b2b2b'),
+      join(earlier, 'codex-4d4d4d4d'),
+      join(left, 'codex-8e8e8e8e'),
+    ];
+    for (const d of [inRoot, inData, inLeft, join(earlier, 'claude'), join(left, 'claude')]) mkdirSync(d, { recursive: true });
+    if (process.platform !== 'win32') symlinkSync(project, gone);
+    upgraded.setAgentHome(earlier);
+    expect(upgraded.signInHomes()).toEqual(expect.arrayContaining([inRoot, inData, join(earlier, 'claude')]));
+    for (const d of [gone, inLeft, join(left, 'claude')]) expect(upgraded.signInHomes(), d).not.toContain(d);
+    mkdirSync(join(earlier, 'grok-5e5e5e5e'));
+    upgraded.makeSignInHomes();
+    expect(upgraded.signInHomes()).not.toContain(join(earlier, 'grok-5e5e5e5e'));
+    // The folders the CLIs' own folder was in before, but those in use now (compared as folders on disk, not by
+    // spelling alone, and never the data folder's own for open agents or accounts while those are in use).
+    const formerStore = new SettingsStore(openDatabase(':memory:'));
+    const [firstHome, secondHome] = [join(dir, 'former-1'), join(dir, 'former-2')];
+    formerStore.setAgentHome(firstHome);
+    formerStore.setAgentHome(secondHome);
+    expect(formerStore.formerAgentHomes()).toEqual([firstHome]);
+    formerStore.setAgentHome('');
+    expect(formerStore.formerAgentHomes()).toEqual([firstHome, secondHome]);
+    // Another spelling of the same folder (a link, or letter case on macOS/Windows) is not a former folder of itself,
+    // nor listed twice once moved on.
+    if (process.platform !== 'win32') {
+      const aliasStore = new SettingsStore(openDatabase(':memory:'));
+      const realFirst = join(dir, 'SameCase');
+      const linkFirst = join(dir, 'same-case-link');
+      mkdirSync(realFirst, { recursive: true });
+      symlinkSync(realFirst, linkFirst);
+      aliasStore.setAgentHome(linkFirst);
+      aliasStore.setAgentHome(realFirst);
+      expect(aliasStore.formerAgentHomes()).toEqual([]);
+      if (process.platform === 'darwin') {
+        aliasStore.setAgentHome(join(dir, 'samecase'));
+        expect(aliasStore.formerAgentHomes()).toEqual([]);
+      }
+      aliasStore.setAgentHome(secondHome);
+      expect(aliasStore.formerAgentHomes()).toEqual([linkFirst]);
+      // Non-existent folders beneath a symlinked parent (or different letter case on macOS) match via canonicalPath().
+      const goneStore = new SettingsStore(openDatabase(':memory:'));
+      goneStore.setAgentHome(join(linkFirst, 'not-created-yet'));
+      goneStore.setAgentHome(join(realFirst, 'not-created-yet'));
+      expect(goneStore.formerAgentHomes()).toEqual([]);
+      if (process.platform === 'darwin') {
+        goneStore.setAgentHome(join(realFirst, 'Not-Created-Yet'));
+        expect(goneStore.formerAgentHomes()).toEqual([]);
+      }
+    }
+    // Setting the CLIs' own folder to `<data>/agent-homes` (or `<data>/accounts`) and later clearing it never lists
+    // the open agents' or accounts' current homes as a former folder to delete.
+    const dataHomesStore = new SettingsStore(openDatabase(':memory:'));
+    dataHomesStore.setAgentHome(OPEN_HOMES_DIR);
+    dataHomesStore.setAgentHome(ACCOUNTS_DIR);
+    dataHomesStore.setAgentHome('');
+    expect(dataHomesStore.formerAgentHomes()).toEqual([]);
+    // What is recorded: a folder's inode and birth time, never its device number, which a remount or a restored volume
+    // can change (every folder recorded before would then be forgotten).
+    const kept = join(dir, 'kept-across-remount');
+    mkdirSync(kept);
+    const st = statSync(kept, { bigint: true });
+    const recordedDb = openDatabase(':memory:');
+    recordedDb
+      .prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)')
+      .run('account_folders', JSON.stringify([`${st.ino}:${st.birthtimeNs}`]));
+    expect(new SettingsStore(recordedDb).isAccountFolder(kept)).toBe(true);
+    // A new install records the first time too, even with nothing to record: a folder made in the data folder's for
+    // accounts later (by a run, say) is never taken for an earlier version's.
+    // (The file's earlier tests' folders moved aside meanwhile: none to record.)
+    renameSync(ACCOUNTS_DIR, `${ACCOUNTS_DIR}.aside`);
+    try {
+      const freshDb = openDatabase(':memory:');
+      new SettingsStore(freshDb).makeSignInHomes();
+      const later = join(ACCOUNTS_DIR, 'copilot-9f9f9f9f');
+      mkdirSync(later, { recursive: true });
+      const restarted = new SettingsStore(freshDb);
+      restarted.makeSignInHomes();
+      expect(restarted.signInHomes()).not.toContain(later);
+    } finally {
+      rmSync(ACCOUNTS_DIR, { recursive: true, force: true });
+      renameSync(`${ACCOUNTS_DIR}.aside`, ACCOUNTS_DIR);
+    }
+    // Never a default account's usual home, the user's own CLI's.
+    for (const usual of ['.claude', '.codex', '.grok', '.copilot']) expect(s.signInHomes()).not.toContain(join(homedir(), usual));
+    // A CLIs' own folder that is the data folder's own for accounts: the default accounts' there too.
+    s.setAgentHome(ACCOUNTS_DIR);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(ACCOUNTS_DIR, 'claude'), join(ACCOUNTS_DIR, `claude-${work}`)]));
+    // One a CLI's sandbox would read as a pattern (set before Settings refused it): on the list all the same, for
+    // Harness Relay's own sandbox, which takes it as a name (a CLI's run leaves it out: `runProtectedPaths()`).
+    const pattern = join(dir, 'agents [work]');
+    s.setAgentHome(pattern);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(pattern, 'claude'), join(home, 'claude')]));
+  });
+
   it("gives each account besides a CLI's default one its own home and its own key, and keeps them", () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-from-the-shell');
     vi.stubEnv('CLAUDE_CONFIG_DIR', '/users/me/.claude');
@@ -3036,6 +3229,25 @@ describe('SettingsStore accounts', () => {
       ANTHROPIC_API_KEY: 'sk-ant-shell',
       ANTHROPIC_AUTH_TOKEN: 'shell-bearer',
       CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-shell',
+      // Claude Code's other sign-ins: a profile of Anthropic's, and workload identity federation.
+      ANTHROPIC_PROFILE: 'work',
+      ANTHROPIC_CONFIG_DIR: join(dir, 'anthropic-config'),
+      ANTHROPIC_FEDERATION_RULE_ID: 'fdrl_shell',
+      ANTHROPIC_ORGANIZATION_ID: 'org-shell',
+      ANTHROPIC_WORKSPACE_ID: 'wrkspc-shell',
+      ANTHROPIC_SERVICE_ACCOUNT_ID: 'svac-shell',
+      ANTHROPIC_IDENTITY_TOKEN: 'jwt-shell',
+      ANTHROPIC_IDENTITY_TOKEN_FILE: join(dir, 'token.jwt'),
+      // Its other model providers: every switch to one (a newer version's too), their keys; and a tool's switch.
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '1',
+      CLAUDE_CODE_USE_SOMETHING_NEW: '1',
+      CLAUDE_CODE_USE_POWERSHELL_TOOL: '1',
+      AWS_BEARER_TOKEN_BEDROCK: 'bedrock-shell',
+      ANTHROPIC_FOUNDRY_API_KEY: 'foundry-shell',
+      ANTHROPIC_FOUNDRY_AUTH_TOKEN: 'foundry-token-shell',
+      ANTHROPIC_AWS_API_KEY: 'aws-shell',
+      CLAUDE_CODE_OAUTH_REFRESH_TOKEN: 'refresh-shell',
       CODEX_API_KEY: 'codex-shell',
       OPENAI_API_KEY: 'sk-openai-shell',
       XAI_API_KEY: 'xai-shell',
@@ -3054,15 +3266,73 @@ describe('SettingsStore accounts', () => {
         );
       // The default accounts keep the credentials the server was started with that are their own
       // (another provider's keys are withheld from every account: test/agent-env.test.ts).
-      expect(pick(s.env('claude'))).toEqual({
-        ANTHROPIC_API_KEY: 'sk-ant-shell',
-        ANTHROPIC_AUTH_TOKEN: 'shell-bearer',
-        CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-shell',
-      });
-      expect(pick(s.env('codex'))).toEqual({ CODEX_API_KEY: 'codex-shell', OPENAI_API_KEY: 'sk-openai-shell' });
-      // The others: nothing that would sign them in as someone else, only their own key.
+      const anthropic = Object.fromEntries(Object.entries(inherited).filter(([k]) => !/^(CODEX|OPENAI|XAI)_/.test(k)));
+      expect(pick(s.env('claude'))).toEqual(anthropic);
+      // Another CLI's: no Anthropic key or token (withheld, test/agent-env.test.ts); what is not one stays.
+      const notKeys = Object.fromEntries(Object.entries(anthropic).filter(([k]) => !(MODEL_KEY_VARS as readonly string[]).includes(k)));
+      expect(pick(s.env('codex'))).toEqual({ CODEX_API_KEY: 'codex-shell', OPENAI_API_KEY: 'sk-openai-shell', ...notKeys });
+      // The others: nothing that would sign them in as someone else, only their own key; a Claude Code
+      // account its own Anthropic config folder, where Claude Code looks for the profile it signs in with.
       const others = (['claude', 'codex', 'grok'] as const).map((p) => [p, pick(s.env(p, ids[p]))]);
-      expect(Object.fromEntries(others)).toEqual({ claude: {}, codex: {}, grok: { XAI_API_KEY: 'xai-own-key' } });
+      expect(Object.fromEntries(others)).toEqual({
+        claude: { ANTHROPIC_CONFIG_DIR: join(dir, 'agents', `claude-${ids.claude}`, 'anthropic'), CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' },
+        codex: notKeys,
+        grok: { ...notKeys, XAI_API_KEY: 'xai-own-key' },
+      });
+      // Nothing of the environment signs a Claude Code account in, as the default one's sign-in order has it.
+      expect(envSignIn('claude', s.env('claude'))).toBe('CLAUDE_CODE_USE_BEDROCK');
+      expect(envSignIn('claude', s.env('claude', ids.claude))).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("gives the default Claude Code account in the CLIs' own folder an Anthropic config folder of its own, unless the environment names one or a profile", () => {
+    for (const k of ['ANTHROPIC_CONFIG_DIR', 'ANTHROPIC_PROFILE']) vi.stubEnv(k, '');
+    try {
+      const s = new SettingsStore(db);
+      // In the user's own home (`~/.claude`): the user's own Anthropic folder, as Claude Code takes it.
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe('');
+      // In Harness Relay's: its own, as its sign-in is.
+      s.setAgentHome(join(dir, 'agents'));
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'agents', 'claude', 'anthropic'));
+      // Unless the server's environment names a folder, or a profile, for it (spaces name none).
+      vi.stubEnv('ANTHROPIC_PROFILE', ' ');
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'agents', 'claude', 'anthropic'));
+      vi.stubEnv('ANTHROPIC_PROFILE', 'work');
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe('');
+      vi.stubEnv('ANTHROPIC_PROFILE', '');
+      vi.stubEnv('ANTHROPIC_CONFIG_DIR', join(dir, 'mine'));
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'mine'));
+      // Another CLI keeps what the server's environment has: no sign-in of its own.
+      expect(s.env('codex').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'mine'));
+      vi.stubEnv('ANTHROPIC_CONFIG_DIR', '');
+      expect(s.env('codex').ANTHROPIC_CONFIG_DIR).toBe('');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // Windows' variable names are the same in any letter case, and the copy of the environment keeps the
+  // spelling they had.
+  it.skipIf(process.platform !== 'win32')("leaves a credential out of another account's environment in any letter case", () => {
+    vi.stubEnv('Anthropic_Profile', 'work');
+    vi.stubEnv('anthropic_api_key', 'sk-ant-shell');
+    vi.stubEnv('Claude_Code_Use_Bedrock', '1');
+    vi.stubEnv('ClaudeCode', '1');
+    try {
+      const s = new SettingsStore(db);
+      const work = s.addAccount('claude', 'Work');
+      const names = (env: NodeJS.ProcessEnv) => Object.keys(env).map((k) => k.toUpperCase());
+      expect(names(s.env('claude'))).toEqual(expect.arrayContaining(['ANTHROPIC_PROFILE', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK']));
+      for (const k of ['ANTHROPIC_PROFILE', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK'])
+        expect(names(s.env('claude', work))).not.toContain(k);
+      // Claude Code's nesting variables, and an open agent's inherited keys, alike.
+      expect(names(s.env('claude'))).not.toContain('CLAUDECODE');
+      expect(names(s.env('opencode'))).not.toContain('ANTHROPIC_API_KEY');
+      // Cursor's key, however it is spelled, keeps its sign-in to the run.
+      vi.stubEnv('Cursor_Api_Key', 'key_shell');
+      expect(s.env('cursor').AGENT_CLI_CREDENTIAL_STORE).toBe('memory');
     } finally {
       vi.unstubAllEnvs();
     }
@@ -3086,6 +3356,10 @@ describe('SettingsStore accounts', () => {
       s.updateAccount('cursor', '', { apiKey: 'key_default' });
       expect(s.env('cursor')).toMatchObject({ CURSOR_API_KEY: 'key_default', AGENT_CLI_CREDENTIAL_STORE: 'memory' });
       s.updateAccount('cursor', '', { apiKey: null });
+      // Even a key of spaces, whatever Cursor makes of it.
+      vi.stubEnv('CURSOR_API_KEY', '  ');
+      expect(store()).toBe('memory');
+      vi.stubEnv('CURSOR_API_KEY', '');
       vi.stubEnv('CURSOR_AUTH_TOKEN', 'shell-token');
       expect(store()).toBe('memory');
       // The server's own credentials are the default account's only.

@@ -48,8 +48,9 @@ export const API_BACKEND_HOST: Record<ApiBackend, string> = {
  * Variables the server may have inherited from the user's shell that would hand an open agent another
  * model provider's key, a sign-in, or another address for one: taken out of the open agents'
  * environment, which gets only the run's own backend (`BackendRun.env`). The well-known model APIs'
- * keys and base URLs; what else the shell holds (`PATH`, `HOME`, `GITHUB_TOKEN`, `AWS_*`, an SSH agent)
- * still reaches the agent, as it does the other CLIs. Those CLIs lose the keys among these that are
+ * keys and base URLs; what else the shell holds (`PATH`, `HOME`, `GITHUB_TOKEN`, the cloud's: `AWS_*`,
+ * Google Cloud's project and location, `CLOUDFLARE_API_KEY`; an SSH agent) still reaches the agent, as
+ * it does the other CLIs. Those CLIs lose the keys among these that are
  * not their own (`MODEL_KEY_VARS` in `agentEnv.ts`), but not the addresses.
  */
 export const INHERITED_BACKEND_VARS = [
@@ -104,6 +105,44 @@ export const INHERITED_BACKEND_VARS = [
   'LITELLM_API_KEY',
   'OLLAMA_HOST',
   'OLLAMA_API_KEY',
+  // The other model APIs Pi reads a key from (its package's `env-api-keys.js`, Pi 1.10.0; checked against
+  // it by `scripts/cli-check.ts`), its Anthropic sign-in by token among them.
+  'ANTHROPIC_OAUTH_TOKEN',
+  'AI_GATEWAY_API_KEY',
+  'ANT_LING_API_KEY',
+  'BASETEN_API_KEY',
+  'GOOGLE_CLOUD_API_KEY',
+  'KIMI_API_KEY',
+  'MINIMAX_API_KEY',
+  'MINIMAX_CN_API_KEY',
+  'OPENCODE_API_KEY',
+  'RADIUS_API_KEY',
+  'TYPESAFE_API_KEY',
+  'XIAOMI_API_KEY',
+  'XIAOMI_TOKEN_PLAN_AMS_API_KEY',
+  'XIAOMI_TOKEN_PLAN_CN_API_KEY',
+  'XIAOMI_TOKEN_PLAN_SGP_API_KEY',
+  'ZAI_CODING_CN_API_KEY',
+  'QWEN_TOKEN_PLAN_API_KEY',
+  'QWEN_TOKEN_PLAN_CN_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY',
+  'QWEN_TOKEN_PLAN_TEAM_API_KEY',
+  'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY',
+  // Claude Code's keys for Microsoft Foundry and Anthropic on AWS, and its OAuth refresh token.
+  'ANTHROPIC_FOUNDRY_API_KEY',
+  'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
+  'ANTHROPIC_AWS_API_KEY',
+  'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+  // Anthropic's workload identity federation: its identity token (Claude Code reads it), and a token
+  // file's path and the identities it signs in as; and the profile of Anthropic's to sign in with.
+  'ANTHROPIC_IDENTITY_TOKEN',
+  'ANTHROPIC_IDENTITY_TOKEN_FILE',
+  'ANTHROPIC_FEDERATION_RULE_ID',
+  'ANTHROPIC_ORGANIZATION_ID',
+  'ANTHROPIC_SERVICE_ACCOUNT_ID',
+  'ANTHROPIC_WORKSPACE_ID',
+  'ANTHROPIC_PROFILE',
   // Amazon Bedrock's API key (other `AWS_*` variables stay, as for the other CLIs).
   'AWS_BEARER_TOKEN_BEDROCK',
   // Cursor's sign-in by key.

@@ -3672,3 +3672,72 @@ def Laws.durable_continue_as_new_never_when_off(fr, ex):
 
 def Laws.durable_continue_as_new_for_a_fresh_session_over_the_limit():
   {==}
+
+# --- 14. Agent CLI Accounts, Sign-in Folders & Member Limits ----------------
+
+def Laws.other_account_never_gets_server_sign_in():
+  {==}
+
+def Laws.default_account_keeps_server_sign_in():
+  {==}
+
+def Laws.other_cli_key_withheld_unless_passed(d):
+  match d:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.endpoint_turn_never_switches_provider(k, s):
+  match k s:
+    case True{} Sec.SwitchOn{}:
+      {==}
+    case True{} Sec.SwitchOff{}:
+      {==}
+    case True{} Sec.SwitchAbsent{}:
+      {==}
+    case False{} Sec.SwitchOn{}:
+      {==}
+    case False{} Sec.SwitchOff{}:
+      {==}
+    case False{} Sec.SwitchAbsent{}:
+      {==}
+
+def Laws.user_anthropic_folder_unread_in_read_only():
+  {==}
+
+def Laws.user_anthropic_folder_unread_in_edit():
+  {==}
+
+def Laws.other_account_folder_unread_in_read_only():
+  {==}
+
+def Laws.other_account_folder_unread_in_edit():
+  {==}
+
+def Laws.own_account_folder_readable(p):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.copilot_credit_limit_never_on_an_older_copilot():
+  {==}
+
+def Laws.copilot_turn_without_credit_limit_starts(e, c):
+  match e c:
+    case True{} Feat.CliVersionUnread{}:
+      {==}
+    case True{} Feat.CliBeforeCreditLimit{}:
+      {==}
+    case True{} Feat.CliKeepsCreditLimit{}:
+      {==}
+    case False{} Feat.CliVersionUnread{}:
+      {==}
+    case False{} Feat.CliBeforeCreditLimit{}:
+      {==}
+    case False{} Feat.CliKeepsCreditLimit{}:
+      {==}

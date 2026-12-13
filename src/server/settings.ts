@@ -1,7 +1,7 @@
 import { addWindowsGitToPath } from './gitProcess';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, type BigIntStats } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   ACCOUNT_ID_RE,
   MAX_ACCOUNT_LABEL,
@@ -56,10 +56,11 @@ import {
   type VoiceModelId,
 } from '../shared/types';
 import type { RunBackends } from './agents/types';
-import { codexHomeFor, codexHomeKeys, envSignIn, passEnvList, withheldEnv } from './agentEnv';
+import { claudeProviderSwitch, codexHomeFor, codexHomeKeys, envSignIn, passEnvList, withheldEnv } from './agentEnv';
 import { INHERITED_BACKEND_VARS, ModelBackendStore, backendEnv } from './backends';
 import { CONFIG, ENV_LIMITS, limitsOf, type ServerConfig } from './config';
 import { transaction, type Database } from './db';
+import { onWindowsDrive, wslDrives } from './executable';
 import { t } from './i18n';
 import { devRunVars } from './ports';
 import { maskSecret, type SecretStore } from './secrets';
@@ -131,7 +132,8 @@ export const API_KEY_ENV: Partial<Record<Provider, string>> = {
 /**
  * The variables each CLI takes a sign-in from ahead of the one kept in its home: Claude Code reads
  * `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`)
- * before its own sign-in, Codex an API key from `CODEX_API_KEY` or `OPENAI_API_KEY`, Grok from
+ * before its own sign-in, then a profile `ANTHROPIC_PROFILE` names and workload identity federation
+ * (`ANTHROPIC_FEDERATION_RULE_ID`, with the rest of `ACCOUNT_DROPPED_ENV`), Codex an API key from `CODEX_API_KEY` or `OPENAI_API_KEY`, Grok from
  * `XAI_API_KEY`, Cursor from `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`, Antigravity from `GEMINI_API_KEY`
  * (ahead of the Google sign-in agy keeps, which its adapter makes it use: `antigravityRunSettings`),
  * Copilot from `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN` (a GitHub token, in that order), Muse
@@ -140,7 +142,7 @@ export const API_KEY_ENV: Partial<Record<Provider, string>> = {
  * agents have no sign-in, nor accounts: their keys are the model backends' (`INHERITED_BACKEND_VARS`).
  */
 export const CREDENTIAL_ENV: Record<Provider, readonly string[]> = {
-  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
+  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_PROFILE', 'ANTHROPIC_FEDERATION_RULE_ID'],
   codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
   grok: ['XAI_API_KEY'],
   cursor: ['CURSOR_API_KEY', 'CURSOR_AUTH_TOKEN'],
@@ -153,6 +155,53 @@ export const CREDENTIAL_ENV: Record<Provider, readonly string[]> = {
   openhands: [],
   pi: [],
 };
+
+/**
+ * What else of the server's environment an account besides the default one does not get, with its
+ * `CREDENTIAL_ENV`: what goes with a sign-in there. Claude Code's workload identity federation (its
+ * organization, workspace, service account and identity token, which sign it in once the federation's
+ * rule comes too), its OAuth refresh token, its keys for its other model providers (each taken with its
+ * switch, every one of which such an account loses too: `claudeProviderSwitch()`), and Anthropic's
+ * config folder, where Claude Code finds its profiles, the active one (`active_config`) signing it in
+ * ahead of the sign-in in its home: such an account gets one of its own (`ANTHROPIC_CONFIG_DIR` in its
+ * home, `env()`), or the user's (`ANTHROPIC_CONFIG_DIR`, else `$XDG_CONFIG_HOME/anthropic` or
+ * `~/.config/anthropic`) would sign every account in as its profile. Claude Code 2.1.346, tried with a
+ * stand-in for Anthropic's API.
+ */
+export const ACCOUNT_DROPPED_ENV: Partial<Record<Provider, readonly string[]>> = {
+  claude: [
+    'ANTHROPIC_ORGANIZATION_ID',
+    'ANTHROPIC_WORKSPACE_ID',
+    'ANTHROPIC_SERVICE_ACCOUNT_ID',
+    'ANTHROPIC_IDENTITY_TOKEN',
+    'ANTHROPIC_IDENTITY_TOKEN_FILE',
+    'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+    'AWS_BEARER_TOKEN_BEDROCK',
+    'ANTHROPIC_FOUNDRY_API_KEY',
+    'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
+    'ANTHROPIC_AWS_API_KEY',
+    'ANTHROPIC_CONFIG_DIR',
+  ],
+};
+
+/**
+ * `env` without the variables `drop` names (in capitals), in any letter case on Windows, whose
+ * variable names are the same in any letter case (a copy of its environment keeps the spelling they had).
+ */
+function dropVars(env: NodeJS.ProcessEnv, drop: (name: string) => boolean): void {
+  const name = (k: string) => (process.platform === 'win32' ? k.toUpperCase() : k);
+  for (const k of Object.keys(env)) if (drop(name(k))) delete env[k];
+}
+
+/**
+ * Whether `env` has `name` (in capitals) set, in any letter case on Windows: to more than spaces, or with `blank`, to
+ * anything at all.
+ */
+function hasVar(env: NodeJS.ProcessEnv, name: string, blank = false): boolean {
+  return Object.keys(env).some(
+    (k) => (process.platform === 'win32' ? k.toUpperCase() : k) === name && Boolean(blank ? env[k] : env[k]?.trim()),
+  );
+}
 
 /** The program each CLI is started as when Settings names no executable path: its name on the PATH. */
 export const DEFAULT_BIN: Record<Provider, string> = {
@@ -300,6 +349,64 @@ function parseJson(text: string): unknown {
 /** Name of an account's API key in the credential store (the default account's: `<provider>-api-key`). */
 const keyName = (p: Provider, account = '') => (account ? `${p}-api-key-${account}` : `${p}-api-key`);
 
+/** Real path of `path`, or of its longest existing prefix with the rest appended (O(log m) realpath calls). */
+export function canonicalPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    if (dirname(path) === path) return path;
+  }
+  const prefixes: string[] = [];
+  for (let p = dirname(path); ; p = dirname(p)) {
+    prefixes.push(p);
+    if (dirname(p) === p) break;
+  }
+  let resolved: string | undefined;
+  let foundAt = prefixes.length - 1;
+  try {
+    resolved = realpathSync.native(prefixes[0]);
+    foundAt = 0;
+  } catch {
+    let lo = 1;
+    let hi = prefixes.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      try {
+        resolved = realpathSync.native(prefixes[mid]);
+        foundAt = mid;
+        hi = mid - 1;
+      } catch {
+        lo = mid + 1;
+      }
+    }
+  }
+  let out = resolved ?? prefixes[prefixes.length - 1];
+  for (let i = foundAt - 1; i >= 0; i--) out = join(out, basename(prefixes[i]));
+  return join(out, basename(path));
+}
+
+/**
+ * Whether `a` and `b` name the same folder, however they are spelled (a link on the way such as
+ * `/var` against `/private/var`, or letter case on macOS, Windows and WSL's Windows drives).
+ */
+function sameFolder(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const ra = resolve(a);
+  const rb = resolve(b);
+  if (ra === rb) return true;
+  try {
+    const sa = statSync(ra, { bigint: true });
+    const sb = statSync(rb, { bigint: true });
+    if (sa.ino !== 0n && sb.ino !== 0n) return sa.dev === sb.dev && sa.ino === sb.ino;
+  } catch {
+    // One or both do not exist: compare their canonical paths (real path of the nearest existing parent).
+  }
+  const drives = wslDrives();
+  const fold = (p: string) =>
+    process.platform === 'darwin' || process.platform === 'win32' || (drives.length > 0 && onWindowsDrive(p, drives)) ? p.toLowerCase() : p;
+  return fold(canonicalPath(ra)) === fold(canonicalPath(rb));
+}
+
 /** One account of one CLI, as a key of a set. */
 const slot = (p: Provider, account = '') => `${p}\0${account}`;
 
@@ -308,6 +415,19 @@ const slot = (p: Provider, account = '') => `${p}\0${account}`;
  * CLIs' own (`agentHome`): Harness Relay's data folder.
  */
 export const ACCOUNTS_DIR = join(DATA_DIR, 'accounts');
+
+/**
+ * A folder's identity on its volume (inode, birth time): what a path through a link to it shares, and what a copy of
+ * it does not have, nor anything a run could write. Not the device number, which a reboot, a remount or a restored
+ * volume can change (every folder recorded before would then be forgotten). Another folder may still match (one on
+ * another volume with the same inode number where neither keeps a birth time, a snapshot's copy, a reused inode
+ * number): a run cannot choose which, and a match only keeps that folder from runs too, or gives it back to the run
+ * of the account whose path leads there. Where Node gets no birth time from the system (Linux without `statx`), it
+ * gives the change time, so an account's folder written in drops off the list until it is recorded again.
+ */
+function folderIdentity(st: BigIntStats): string {
+  return `${st.ino}:${st.birthtimeNs}`;
+}
 
 /**
  * Provider settings and app-wide settings, stored in SQLite and cached in memory.
@@ -339,7 +459,7 @@ export class SettingsStore {
   private agentsView: string;
   /** Where "Open AgentsView" goes, when not to `agentsView`. */
   private agentsViewLinkValue: string;
-  /** Agent homes already created (env() runs for every CLI start and status check). */
+  /** The account folders that could not be made, each said once (env() runs for every CLI start and status check). */
   private madeHomes = new Set<string>();
   /** With a keyring: accounts (`slot`) whose key is still in the database because moving it failed. */
   private keysLeftInDb = new Set<string>();
@@ -614,6 +734,7 @@ export class SettingsStore {
     this.agentHomeDir = dir;
     this.saveAppSetting('agent_home', dir);
     this.rememberOpenAgentRoot();
+    this.makeSignInHomes();
   }
 
   /** The folder the open agents' homes are in now: the agent-home folder, else the data folder's. */
@@ -621,22 +742,47 @@ export class SettingsStore {
     return this.agentHomeDir || OPEN_HOMES_DIR;
   }
 
-  /** The agent-home folders the open agents' homes have been in (kept in `app_settings`). */
+  /** `agentRootsUsed()` as read, until `rememberOpenAgentRoot()` adds one. */
+  private rootsUsed?: string[];
+
+  /** The agent-home folders the open agents' homes have been in (kept in `app_settings`, read once). */
   private agentRootsUsed(): string[] {
+    if (this.rootsUsed) return [...this.rootsUsed];
     let used: unknown;
     try {
       used = JSON.parse(this.appSetting('open_agent_roots') ?? '[]');
     } catch {
       used = [];
     }
-    return Array.isArray(used) ? used.filter((r): r is string => typeof r === 'string' && r !== '') : [];
+    this.rootsUsed = Array.isArray(used) ? used.filter((r): r is string => typeof r === 'string' && r !== '') : [];
+    return [...this.rootsUsed];
+  }
+
+  /**
+   * The folders the CLIs' own folder was in before, but those in use now (its current folder, and
+   * the data folder's own for open agents or accounts when those are in use), compared as folders on
+   * disk rather than by spelling alone (links such as `/var` vs `/private/var`, letter case on macOS
+   * and Windows): each may still hold the account folders it had there (`signInHomes()` keeps them).
+   */
+  formerAgentHomes(): string[] {
+    const active = [this.openAgentRoot(), this.accountsDir];
+    const seen: string[] = [];
+    for (const root of this.agentRootsUsed()) {
+      if (active.some((dir) => sameFolder(root, dir))) continue;
+      if (seen.some((dir) => sameFolder(root, dir))) continue;
+      seen.push(root);
+    }
+    return seen;
   }
 
   /** Keeps an agent-home folder the open agents' homes are in now among those they have been in. */
   private rememberOpenAgentRoot(): void {
     const used = this.agentRootsUsed();
-    if (this.agentHomeDir && !used.includes(this.agentHomeDir))
-      this.saveAppSetting('open_agent_roots', JSON.stringify([...used, this.agentHomeDir]));
+    if (this.agentHomeDir && !used.includes(this.agentHomeDir)) {
+      const next = [...used, this.agentHomeDir];
+      this.saveAppSetting('open_agent_roots', JSON.stringify(next));
+      this.rootsUsed = next;
+    }
   }
 
   /**
@@ -723,6 +869,131 @@ export class SettingsStore {
     return PROVIDERS.flatMap((p) => this.accountList[p].map((a) => join(this.accountsDir, `${p}-${a.id}`)));
   }
 
+  /**
+   * Every account folder Harness Relay keeps for a CLI with a sign-in, with its sign-in, settings and sessions: each
+   * account's besides the default one, and each default one's in the CLIs' own folder, where they are now and in
+   * each agent-home folder they have been in, and every folder there named as an account's is (`<cli>-<id>`), so that
+   * the copy a removed account left in a folder it moved from is kept too (only as `addAccount()` names them: a user's
+   * own `claude-code` there is not one). Each only where the folder its path leads to is one Harness Relay made, its
+   * identity recorded (`isAccountFolder()`): in a folder the CLIs' own folder has left, a link planted there or one
+   * folder up, or a folder a run made, leads to none, nor does a copy anywhere, and none keeps what it points at (a
+   * project, to deny it to its runs, or a protected secret, to take it off a CLI's list), while the user's own link to
+   * an account folder they moved on its volume still counts. Where they are now, the folder at each account's path is
+   * Harness Relay's (`env()` records it), so the CLIs' own folder belongs where no run writes (`agentHomeInTemp()`). Kept from every
+   * agent below full access but the run of that account
+   * (`protectedReads()`, `protectSignInFolders()`; a CLI's run without those whose path its sandbox would read as a
+   * pattern, `runProtectedPaths()`). Not a default account's usual home in the user's home folder (`~/.claude`), which
+   * is the user's own CLI's, and which some CLIs read by themselves whatever their home.
+   */
+  signInHomes(): string[] {
+    const signIn = PROVIDERS.filter((p) => !isOpenProvider(p));
+    const named = new RegExp(`^(${signIn.join('|')})-[0-9a-f]{8}$`);
+    const homes = (root: string, defaults: boolean): string[] => {
+      let found: string[] = [];
+      try {
+        found = readdirSync(root, { withFileTypes: true })
+          .filter((d) => (d.isDirectory() || d.isSymbolicLink()) && named.test(d.name))
+          .map((d) => join(root, d.name));
+      } catch {
+        // Not there (yet): what its accounts would be named still counts.
+      }
+      return [
+        ...(defaults ? signIn.map((p) => join(root, p)) : []),
+        ...signIn.flatMap((p) => this.accountList[p].map((a) => join(root, `${p}-${a.id}`))),
+        ...found,
+      ];
+    };
+    const roots = [...new Set([...(this.agentHomeDir ? [this.agentHomeDir] : []), ...this.agentRootsUsed()])];
+    const all = [...roots.flatMap((root) => homes(root, true)), ...(roots.includes(ACCOUNTS_DIR) ? [] : homes(ACCOUNTS_DIR, false))];
+    return [...new Set(all)].filter((home) => this.isAccountFolder(home));
+  }
+
+  /** The identities of the account folders Harness Relay made (`makeAccountFolder()`, kept in `app_settings`, read once). */
+  private accountIdSet?: Set<string>;
+
+  private accountFolderIds(): Set<string> {
+    if (this.accountIdSet) return this.accountIdSet;
+    let ids: unknown;
+    try {
+      ids = JSON.parse(this.appSetting('account_folders') ?? '[]');
+    } catch {
+      ids = [];
+    }
+    this.accountIdSet = new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
+    return this.accountIdSet;
+  }
+
+  /**
+   * Whether a path leads to an account folder Harness Relay made, whichever way it gets there: the folder it really is,
+   * through any link, has an identity Harness Relay recorded (`makeAccountFolder()`), in its database, which no run
+   * writes, of no folder but that one (a copy, or a folder moved to another volume, is another).
+   */
+  isAccountFolder(path: string): boolean {
+    try {
+      const st = statSync(path, { bigint: true });
+      return st.isDirectory() && this.accountFolderIds().has(folderIdentity(st));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Make an account folder, owner-only, where missing, and record it as Harness Relay's (`isAccountFolder()`): only a
+   * folder that is one itself where it is, never through a link there (planted in place of one, pointing at a project,
+   * which would then count as an account's). Its identity is the one read at that place, so a link swapped in after it
+   * leads elsewhere, to a folder that is not recorded.
+   */
+  private makeAccountFolder(home: string): void {
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const st = lstatSync(home, { bigint: true });
+    if (!st.isDirectory()) return;
+    const ids = this.accountFolderIds();
+    const id = folderIdentity(st);
+    if (ids.has(id)) return;
+    ids.add(id);
+    this.saveAppSetting('account_folders', JSON.stringify([...ids]));
+  }
+
+  /**
+   * The account folders as they are now, made owner-only where missing and recorded as Harness Relay's
+   * (`makeAccountFolder()`): there before any run, so that a turn already running when an account first signs in is
+   * kept from its sign-in too (a sandbox keeps only what exists as it starts). Each is otherwise made when the account
+   * runs (`env()`). Once, the first time (none recorded yet), the folders an earlier version made in the CLIs' own folder
+   * and the data folder's for accounts are recorded too, the copies removed accounts left among them included (folders
+   * there, not links); never one in a folder the CLIs' own folder has left, nor one a run makes there later.
+   */
+  makeSignInHomes(): void {
+    const signIn = PROVIDERS.filter((p) => !isOpenProvider(p));
+    const named = new RegExp(`^(${signIn.join('|')})-[0-9a-f]{8}$`);
+    const first = this.appSetting('account_folders') === undefined;
+    const left = first
+      ? [...new Set([this.accountsDir, ACCOUNTS_DIR])].flatMap((root) => {
+          try {
+            return readdirSync(root, { withFileTypes: true })
+              .filter((d) => d.isDirectory() && named.test(d.name))
+              .map((d) => join(root, d.name));
+          } catch {
+            return [];
+          }
+        })
+      : [];
+    const homes = [...signIn.flatMap((p) => this.agentHomeFor(p) ?? []), ...this.accountHomes()];
+    for (const home of [...homes, ...left]) this.keepAccountFolder(home);
+    // Recorded now, even with none: from here on only the folders Harness Relay makes.
+    if (first) this.saveAppSetting('account_folders', JSON.stringify([...this.accountFolderIds()]));
+  }
+
+  /** `makeAccountFolder()`, saying once a folder it could not make. */
+  private keepAccountFolder(home: string): void {
+    try {
+      this.makeAccountFolder(home);
+    } catch (err) {
+      if (this.madeHomes.has(home)) return;
+      this.madeHomes.add(home);
+      console.warn(`[settings] could not create ${home}: ${(err as Error).message}`);
+    }
+  }
+
   private saveAccount(p: Provider, a: AccountSettings): void {
     const position = this.accountList[p].indexOf(a);
     this.db
@@ -759,6 +1030,8 @@ export class SettingsStore {
     const account: AccountSettings = { id, label: label.trim().slice(0, MAX_ACCOUNT_LABEL), apiKey: '', ...freshRun() };
     this.accountList[p].push(account);
     this.saveAccount(p, account);
+    // Its folder, there before it signs in: kept from the runs that start from now on (`signInHomes()`).
+    if (!isOpenProvider(p)) this.makeSignInHomes();
     return id;
   }
 
@@ -1451,7 +1724,8 @@ export class SettingsStore {
    *
    * `account`: one of the CLI's accounts besides its default one (an unknown one is the default
    * account). Its home is a folder of its own, and it gets its own key only: the credentials the
-   * server was started with (`CREDENTIAL_ENV`) are the default account's.
+   * server was started with (`CREDENTIAL_ENV`, and what goes with them: `ACCOUNT_DROPPED_ENV`) are
+   * the default account's. A Claude Code account's Anthropic config folder is in its home too.
    *
    * An open agent gets the configured model backends' keys instead of any the server inherited, and
    * `OPEN_AGENT_HOME_ENV` names its home (always one of Harness Relay's own).
@@ -1459,11 +1733,12 @@ export class SettingsStore {
   env(p: Provider, account?: string): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
     if (process.platform === 'win32') addWindowsGitToPath(env);
-    for (const k of NESTED_AGENT_VARS) delete env[k];
-    for (const k of devRunVars()) delete env[k];
+    const outside = new Set<string>([...NESTED_AGENT_VARS, ...devRunVars()]);
+    dropVars(env, (k) => outside.has(k));
     if (isOpenProvider(p)) {
       // Only the backends set up in Settings: not a key or an address the server inherited.
-      for (const k of INHERITED_BACKEND_VARS) delete env[k];
+      const inherited = new Set<string>(INHERITED_BACKEND_VARS);
+      dropVars(env, (k) => inherited.has(k));
       Object.assign(env, backendEnv(this.backends.forRun()), {
         [OPEN_AGENT_HOME_ENV]: this.openAgentHome(p),
         [OPEN_AGENT_ROOTS_ENV]: JSON.stringify(this.openAgentRoots().slice(1)),
@@ -1471,30 +1746,35 @@ export class SettingsStore {
       return env;
     }
     const id = this.resolveAccount(p, account);
-    // Windows' variable names are the same in any letter case; the copy keeps the spelling they had.
     const withheld = new Set(this.withheldEnv(p, id));
-    const name = (k: string) => (process.platform === 'win32' ? k.toUpperCase() : k);
-    for (const k of Object.keys(env)) if (withheld.has(name(k))) delete env[k];
+    dropVars(env, (k) => withheld.has(k));
     const keyVar = API_KEY_ENV[p];
     const key = this.apiKey(p, id);
-    if (id) for (const k of CREDENTIAL_ENV[p]) delete env[k];
+    // The default Claude Code account keeps the user's Anthropic config folder when the server's environment
+    // names one, or a profile in it (`ANTHROPIC_CONFIG_DIR`, `ANTHROPIC_PROFILE`): read before the drops below.
+    const userAnthropic = p === 'claude' && !id && (hasVar(env, 'ANTHROPIC_CONFIG_DIR') || hasVar(env, 'ANTHROPIC_PROFILE'));
+    // The server's own sign-ins are the default account's (a Claude Code switch to a model provider too,
+    // whatever its name: it would take the account's place).
+    if (id) {
+      const dropped = new Set([...CREDENTIAL_ENV[p], ...(ACCOUNT_DROPPED_ENV[p] ?? [])]);
+      dropVars(env, (k) => dropped.has(k) || (p === 'claude' && claudeProviderSwitch(k)));
+    }
     if (keyVar && key) env[keyVar] = key;
-    if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => env[k]))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
+    // Even a key of spaces: whatever Cursor makes of it, it never goes over the computer user's one sign-in.
+    if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => hasVar(env, k, true)))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
     if (p === 'antigravity') for (const k of Object.keys(env)) if (antigravityOtherSignIn(k)) delete env[k];
     if (p === 'antigravity' && id) env[ANTIGRAVITY_KEY_ONLY_ENV] = '1';
     if (p === 'muse' && id) env[MUSE_KEY_ONLY_ENV] = '1';
     const home = this.accountHome(p, id);
     if (home) {
-      // Codex refuses a CODEX_HOME that does not exist.
-      if (!this.madeHomes.has(home)) {
-        try {
-          mkdirSync(home, { recursive: true, mode: 0o700 });
-          this.madeHomes.add(home);
-        } catch (err) {
-          console.warn(`[settings] could not create ${home}: ${(err as Error).message}`);
-        }
-      }
+      // Codex refuses a CODEX_HOME that does not exist. Each time: a folder gone since (made again by the CLI, or now)
+      // is recorded as it is now.
+      this.keepAccountFolder(home);
       env[AGENT_HOME_ENV[p]] = home;
+      // Anthropic's config folder of a Claude Code home of Harness Relay's own (another account's, or the
+      // default one's in the CLIs' own folder): its own, as its sign-in is (`ACCOUNT_DROPPED_ENV`). The
+      // default account's is the one the server's environment names, or the profile it names is in.
+      if (p === 'claude' && !userAnthropic) env.ANTHROPIC_CONFIG_DIR = join(home, 'anthropic');
     }
     return env;
   }

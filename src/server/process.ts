@@ -10,6 +10,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { accessSync, closeSync, constants as fsConstants, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import type { Duplex } from 'node:stream';
 import { nextOf } from '../shared/scan';
 import { findOnPath, searchDirs, wslDrives } from './executable';
@@ -57,7 +58,10 @@ export interface SpawnOptions {
   timeoutMs?: number;
   /** Called for every stdout line (without the trailing newline). A line is held whole until it ends: not for output that may have no line breaks. */
   onLine?: (line: string) => void;
-  /** Called for every stderr line, as `onLine` is for stdout's (a program's log, read as it goes). */
+  /**
+   * Called for every stderr line (a program's log, read as it goes), without its line break. A line ends at
+   * `\n` only (`lfLines()`): a lone `\r` stays in it.
+   */
   onStderrLine?: (line: string) => void;
   /** Called with each chunk of stdout as it comes, raw (nothing held: a line may be split across chunks, a character too). */
   onStdout?: (chunk: Buffer) => void;
@@ -532,7 +536,21 @@ function supervise(
         })
         .on('error', () => undefined);
     if (o.onLine) lines(child.stdout!, o.onLine);
-    if (o.onStderrLine) lines(child.stderr!, o.onStderrLine);
+    if (o.onStderrLine) {
+      const handler = o.onStderrLine;
+      const split = lfLines((line) => {
+        try {
+          handler(line);
+        } catch (err) {
+          console.error('[process] line handler failed:', err);
+        }
+      });
+      child.stderr!.on('data', (chunk: Buffer) => split.push(chunk));
+      // Its end; or its close alone, when it broke off (destroyed, which ends no stream). Either comes before
+      // the child's own close, which waits for its output streams to close; `end()` passes what is left on once.
+      child.stderr!.on('end', () => split.end());
+      child.stderr!.on('close', () => split.end());
+    }
 
     if (o.stdin !== undefined && !o.keepStdinOpen) {
       child.stdin!.on('error', () => {
@@ -840,6 +858,61 @@ export function stripAnsi(s: string): string {
     at = end;
   }
   return out + s.slice(copied);
+}
+
+/**
+ * Splits a stream into lines at `\n` only, without the line break (`\r\n` or `\n`): `onStderrLine`'s. A lone
+ * `\r` stays in its line, as it is in a log record that holds one: readline would end a line there, and pass
+ * the record's rest on as a line of its own, without the record's header. cua's records of Docker's pull
+ * stream hold one when a read of that stream (`\r\n` between its lines) ends between a line and its `\r`.
+ * A line longer than `max` UTF-16 units is passed on in pieces of about that length (never between the two
+ * halves of a surrogate pair, though a character of several code points, an emoji with a modifier, may be
+ * cut; and with no empty piece once its end comes), so one never ended (a progress bar redrawn with `\r`)
+ * is not held whole; `end()` passes on what is left, once.
+ */
+export function lfLines(handler: (line: string) => void, max = 64 * 1024): { push(chunk: Buffer | string): void; end(): void } {
+  const decoder = new StringDecoder('utf8');
+  let held = '';
+  // The line held was passed on in pieces already: its end, empty (or a `\r`), is not a line of its own.
+  let pieced = false;
+  let ended = false;
+  const pass = (line: string) => {
+    const text = line.endsWith('\r') ? line.slice(0, -1) : line;
+    if (text || !pieced) handler(text);
+    pieced = false;
+  };
+  const take = (text: string) => {
+    // What is held has no line break: only the new text is looked through.
+    let at = text.indexOf('\n');
+    if (at >= 0) at += held.length;
+    held += text;
+    let start = 0;
+    for (; at >= 0; at = held.indexOf('\n', start)) {
+      pass(held.slice(start, at));
+      start = at + 1;
+    }
+    held = held.slice(start);
+    while (held.length > max) {
+      let cut = max;
+      const last = held.charCodeAt(cut - 1);
+      // A pair's first half goes with its second: in this piece, or in the next one when it would be alone.
+      if (last >= 0xd800 && last <= 0xdbff) cut = cut > 1 ? cut - 1 : cut + 1;
+      handler(held.slice(0, cut));
+      held = held.slice(cut);
+      pieced = true;
+    }
+  };
+  return {
+    push: (chunk) => {
+      if (!ended) take(typeof chunk === 'string' ? chunk : decoder.write(chunk));
+    },
+    end: () => {
+      take(decoder.end());
+      ended = true;
+      if (held) pass(held);
+      held = '';
+    },
+  };
 }
 
 export function tail(s: string, n = 600): string {

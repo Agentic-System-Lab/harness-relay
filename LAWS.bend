@@ -2956,3 +2956,44 @@ law durable_continue_as_new_never_when_off:
 
 law durable_continue_as_new_for_a_fresh_session_over_the_limit:
   {Dur.should_continue_as_new(True{}, True{}, True{}) == True{} : Bool}
+
+# --- 14. Agent CLI Accounts, Sign-in Folders & Member Limits ----------------
+
+law other_account_never_gets_server_sign_in:
+  {Sec.account_env_keeps(False{}, Sec.OwnSignIn{}) == False{} : Bool}
+
+law default_account_keeps_server_sign_in:
+  {Sec.account_env_keeps(True{}, Sec.OwnSignIn{}) == True{} : Bool}
+
+law other_cli_key_withheld_unless_passed:
+  for d: Bool
+  {Sec.account_env_keeps(d, Sec.OtherCliKey{False{}}) == False{} : Bool}
+
+law endpoint_turn_never_switches_provider:
+  for k: Bool
+  for s: Sec.ProviderSwitch
+  {Sec.switch_is_on(Sec.endpoint_turn_switch(k, s)) == False{} : Bool}
+
+law user_anthropic_folder_unread_in_read_only:
+  {Perm.run_may_read_sign_in_folder(Perm.ReadOnly{}, Perm.UserAnthropicFolder{}) == False{} : Bool}
+
+law user_anthropic_folder_unread_in_edit:
+  {Perm.run_may_read_sign_in_folder(Perm.Edit{}, Perm.UserAnthropicFolder{}) == False{} : Bool}
+
+law other_account_folder_unread_in_read_only:
+  {Perm.run_may_read_sign_in_folder(Perm.ReadOnly{}, Perm.AccountFolder{False{}}) == False{} : Bool}
+
+law other_account_folder_unread_in_edit:
+  {Perm.run_may_read_sign_in_folder(Perm.Edit{}, Perm.AccountFolder{False{}}) == False{} : Bool}
+
+law own_account_folder_readable:
+  for p: Perm.Permission
+  {Perm.run_may_read_sign_in_folder(p, Perm.AccountFolder{True{}}) == True{} : Bool}
+
+law copilot_credit_limit_never_on_an_older_copilot:
+  {Feat.copilot_turn_starts(False{}, True{}, Feat.CliBeforeCreditLimit{}) == False{} : Bool}
+
+law copilot_turn_without_credit_limit_starts:
+  for e: Bool
+  for c: Feat.CreditLimitCli
+  {Feat.copilot_turn_starts(e, False{}, c) == True{} : Bool}

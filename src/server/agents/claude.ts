@@ -39,6 +39,7 @@ import {
 } from './types';
 import { t } from '../i18n';
 import { overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
+import { CLAUDE_PROVIDER_SWITCHES, claudeProviderSwitch } from '../agentEnv';
 import { HOOK_WAIT, type HookCall, type TurnHooks } from '../hooks';
 import { guardGlobs, guardedNow, type WriteGuard } from '../writeGuard';
 import { antigravityProjectFingerprint } from './antigravity';
@@ -960,7 +961,8 @@ export function claudeEndpointUrl(baseUrl: string): string {
  * server (vLLM, Ollama, LM Studio and llama.cpp serve one):
  * - its address and its key as a bearer token (`ANTHROPIC_AUTH_TOKEN`, which Claude Code takes before
  *   an `ANTHROPIC_API_KEY`, an `apiKeyHelper` or the user's sign-in), or `CLAUDE_ENDPOINT_NO_KEY`;
- * - no Anthropic key or sign-in token, and none of the cloud providers (Bedrock, Vertex, Foundry),
+ * - no Anthropic key or sign-in token, and none of its other model providers (`CLAUDE_PROVIDER_SWITCHES`;
+ *   any other switch to one is taken out of the process's environment, `claudeEndpointProcessEnv`),
  *   which Claude Code would take first;
  * - the model for everything it runs: the turn, its background requests and its subagents;
  * - its context window and output limit, when Settings knows them (`claudeEndpointLimitsEnv`).
@@ -973,9 +975,7 @@ export function claudeEndpointEnv(run: EndpointModel): Record<string, string> {
     ANTHROPIC_AUTH_TOKEN: run.endpoint.apiKey || CLAUDE_ENDPOINT_NO_KEY,
     ANTHROPIC_API_KEY: '',
     CLAUDE_CODE_OAUTH_TOKEN: '',
-    CLAUDE_CODE_USE_BEDROCK: '0',
-    CLAUDE_CODE_USE_VERTEX: '0',
-    CLAUDE_CODE_USE_FOUNDRY: '0',
+    ...Object.fromEntries(CLAUDE_PROVIDER_SWITCHES.map((s) => [s, '0'])),
     ANTHROPIC_MODEL: m,
     ANTHROPIC_DEFAULT_OPUS_MODEL: m,
     ANTHROPIC_DEFAULT_SONNET_MODEL: m,
@@ -1003,9 +1003,14 @@ export function claudeEndpointLimitsEnv(run: EndpointModel): Record<string, stri
   };
 }
 
-/** The process environment of a turn on an endpoint: the user's, with `claudeEndpointEnv` over it (an empty value unset). */
+/**
+ * The process environment of a turn on an endpoint: the user's, without a switch to one of Claude Code's
+ * other model providers, whatever its name (`claudeProviderSwitch()`, in any letter case), with
+ * `claudeEndpointEnv` over it (an empty value unset).
+ */
 export function claudeEndpointProcessEnv(env: NodeJS.ProcessEnv, endpointEnv: Record<string, string>): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...env };
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) if (!claudeProviderSwitch(process.platform === 'win32' ? k.toUpperCase() : k)) out[k] = v;
   for (const [k, v] of Object.entries(endpointEnv)) {
     if (v) out[k] = v;
     else delete out[k];
@@ -1085,6 +1090,33 @@ export function claudeNativeEnv(off: readonly NativePart[] = []): Record<string,
 export function claudeFeatureEnv(on: readonly NativeOnPart[] = [], turnMs: number = TURN_TIMEOUT_MS): Record<string, string> {
   if (!on.includes('workflows')) return { CLAUDE_CODE_DISABLE_WORKFLOWS: '1' };
   return { CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(Math.max(60_000, turnMs - CLAUDE_BG_WAIT_MARGIN_MS)) };
+}
+
+/**
+ * Whether Claude Code stopped because the session it was asked to resume was made by another account or API key
+ * (`-p` from 2.1.341, as it rolls out): its words tell to add `--allow-account-switch`, which no earlier version
+ * has, and say to sign in again (2.1.346: "Nothing was sent: this session can't continue on your current sign-in.
+ * To continue it here, sign in again with the account or API key it began with. To keep your current sign-in,
+ * start a new session. To continue on the current sign-in, add --allow-account-switch (same session)"). Not a
+ * sign-in that failed, but a session this sign-in does not continue, so read only for a turn that resumed one: the
+ * turn is tried once more in a fresh session with the whole chat (kind `other`, `freshSessionRetry()`). Harness
+ * Relay passes neither that flag, which 2.1.332 refuses, nor `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`, which would
+ * carry on the other account's session.
+ */
+export function claudeOtherAccountSession(text: string): boolean {
+  return /--allow-account-switch\b/.test(text);
+}
+
+/**
+ * What Claude Code itself wrote of a run, as kept: its stderr, and the lines of its stdout that are not stream-json
+ * (the model's text and the tools' results are all in those, and may quote anything, its own words included). Stdout
+ * cut to its end (`stdoutTruncated`, `runProcess()` keeps 64 KiB) starts inside a line, which may be one of those: left out.
+ */
+export function claudeOwnText(res: { stdout?: string; stderr?: string; stdoutTruncated?: boolean }): string {
+  const lines = (res.stdout ?? '').split('\n');
+  if (res.stdoutTruncated) lines.shift();
+  const own = lines.filter((line) => !line.trimStart().startsWith('{'));
+  return `${res.stderr ?? ''}\n${own.join('\n')}`;
 }
 
 /**
@@ -2460,7 +2492,9 @@ async function runClaudeTurn(
     const why = tail(res.stderr || res.stdout);
     // `failIfUnavailable`: Claude Code stops at start when its sandbox cannot run here.
     if (sandboxed && why && /sandbox/i.test(why)) throw new AgentRunError(t().claudeSandbox(why));
-    throw new AgentRunError(why || t().exitedWithoutReply('claude', res.code));
+    // Read in full, Claude Code's own words on both streams: the refusal may come on either, with more after it than `tail()` keeps.
+    const otherAccount = o.sessionId && claudeOtherAccountSession(claudeOwnText(res)) ? 'other' : undefined;
+    throw new AgentRunError(why || t().exitedWithoutReply('claude', res.code), false, undefined, otherAccount);
   }
   const usage = claudeTurnUsage(r, before);
   // A shape it could not answer in after its retries: the turn's text is read instead.
@@ -2469,7 +2503,8 @@ async function runClaudeTurn(
     if (r.subtype === 'error_max_budget_usd' && run.maxBudgetUsd)
       throw new AgentRunError(t().claudeBudgetReached(run.maxBudgetUsd), false, usage);
     const detail = typeof r.result === 'string' && r.result ? r.result : (r.errors ?? []).join('\n') || r.subtype;
-    throw new AgentRunError(String(detail || t().claudeError), false, usage);
+    const otherAccount = o.sessionId && claudeOtherAccountSession(`${detail ?? ''}\n${claudeOwnText(res)}`) ? 'other' : undefined;
+    throw new AgentRunError(String(detail || t().claudeError), false, usage, otherAccount);
   }
   return {
     sessionId: parser.sessionId ?? newSessionId ?? o.sessionId,

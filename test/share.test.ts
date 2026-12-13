@@ -1,8 +1,7 @@
-import { basename } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { stuck } from './timeouts';
 import { GH_MIN_VERSION, GH_MISSING, GH_SIGNED_OUT } from '../src/shared/types';
@@ -526,7 +525,16 @@ describe('the files a shared page takes along', () => {
 
   it("makes its clones in Harness Relay's own data folder, never the system's temporary folder", () => {
     expect(shareTmpRoot()).toBe(join(DATA_DIR, 'tmp'));
-    expect(shareTmpRoot().startsWith(tmpdir())).toBe(false);
+    // Not taken from the system's temporary folder (where each test file's data folder is made, `test/setup.ts`): the
+    // same with that folder moved elsewhere.
+    const elsewhere = resolve('/relay-not-the-temp-folder');
+    for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, elsewhere);
+    try {
+      expect(tmpdir()).toBe(elsewhere);
+      expect(shareTmpRoot()).toBe(join(DATA_DIR, 'tmp'));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('signs git in through gh, and in no other way', () => {

@@ -58,7 +58,7 @@ import { t, withLang } from '../src/server/i18n';
 import type { RelaySandboxCommand, RelaySandboxSpec } from '../src/server/relaySandbox';
 import { OPEN_AGENT_HOME_ENV } from '../src/server/settings';
 import { writeFakeCline } from './fake-cline';
-import { stuck } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 /*
  * The Cline adapter (src/server/agents/cline.ts), offline: its config, environment and arguments for
@@ -262,12 +262,14 @@ describe('its home and the config written for each run', () => {
       disabledTools: ['skills', 'fetch_web_content'],
       disabledPlugins: ['/p/a.js'],
     });
-    // Its subagents: the spawn_agent tool, once.
+    // Its subagents: the spawn_agent tool and ux_verifier (Cline 3.0.75's, offered only beside it), each once.
     expect(clineGlobalSettings({ nativeOff: ['subagents'], nativeItems: { tools: ['spawn_agent'] } })).toEqual({
       telemetryOptOut: true,
       autoUpdateEnabled: false,
-      disabledTools: ['spawn_agent'],
+      disabledTools: ['spawn_agent', 'ux_verifier'],
     });
+    // Picked alone, ux_verifier only.
+    expect(clineGlobalSettings({ nativeItems: { tools: ['ux_verifier'] } }).disabledTools).toEqual(['ux_verifier']);
   });
 
   it('writes the tool library in its MCP settings file, stdio and HTTP', () => {
@@ -571,7 +573,11 @@ describe('its tool calls', () => {
       kind: 'read',
       title: 'skills: relay-skill',
     });
-    expect(clineCallInfo(call('spawn_agent: x', 'think', {}))).toEqual({ tool: 'spawn_agent', title: 'spawn_agent', kind: 'think' });
+    // Its subagents run every tool without asking: no thinking, which read-only would run by itself.
+    expect(clineCallInfo(call('spawn_agent: x', 'think', {}))).toEqual({ tool: 'spawn_agent', title: 'spawn_agent', kind: 'other' });
+    expect(clineCallInfo(call('ux_verifier: x', 'other', {}))).toEqual({ tool: 'ux_verifier', title: 'ux_verifier', kind: 'other' });
+    for (const tool of ['spawn_agent', 'ux_verifier'])
+      expect(acpPermissionDecision('read-only', acpCallInfo(call(`${tool}: x`, 'think', {}), clineCallInfo), 'Cline').allow).toBe(false);
     expect(clineCallInfo(call('relayecho__relay_echo: {"text":"ping"}', 'other', { text: 'ping' }))).toEqual({
       tool: 'relayecho__relay_echo',
       title: 'relayecho__relay_echo',
@@ -711,6 +717,64 @@ describe('its errors and usage', () => {
       expect(clineError(rpc('Cannot connect to API: Unable to connect.'), run).message).toMatch(/cannot reach the model backend "openai"/);
       expect(clineError(new Error('Internal error: something odd'), run).message).toBe(t().clineFailed('something odd'));
       expect(clineError('plain', run).message).toBe(t().clineFailed('plain'));
+      // A reasoning setting the model refused: the effort Cline sent, or thinking off when none was set
+      // (OpenAI's words for a model before gpt-5.1, which takes no "none"). Another effort or model, not another key.
+      const none =
+        "Unsupported value: 'reasoning.effort' does not support 'none' with this model. Supported values are: 'minimal', 'low', 'medium', and 'high'.";
+      const off = clineError(rpc(none), run);
+      expect(off.message).toBe(t().clineBadEffort('gpt-5.4-mini', undefined, none));
+      expect(off.message).toContain('has no reasoning effort set');
+      expect(off.kind).toBe('model');
+      const xhigh = "Invalid value for 'reasoning_effort': 'xhigh' is not supported with this model.";
+      expect(clineError(rpc(xhigh), run, 'xhigh').message).toBe(t().clineBadEffort('gpt-5.4-mini', 'xhigh', xhigh));
+      expect(clineError(rpc('thinking.type.enabled is not supported for this model'), run, 'high').kind).toBe('model');
+      // The same in other providers' words: Anthropic's (whose error type would pass for a bad key), Gemini's, vLLM's,
+      // an OpenAI model that has no reasoning setting at all.
+      for (const refused of [
+        '400 {"type":"error","error":{"type":"invalid_request_error","message":"`max_tokens` must be greater than `thinking.budget_tokens`."}}',
+        'thinking.enabled.budget_tokens: Input should be greater than or equal to 1024',
+        'reasoning_effort must be one of low, medium, high',
+        'Budget 0 is invalid. This model only works in thinking mode.',
+        'Unrecognized request argument supplied: reasoning_effort',
+        "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+      ]) {
+        const e = clineError(rpc(refused), run, 'high');
+        expect([e.kind, e.message]).toEqual(['model', t().clineBadEffort('gpt-5.4-mini', 'high', refused)]);
+      }
+      // A key error stays one, its words about tokens included.
+      expect(clineError(rpc('Invalid authentication token: thinking budget unchanged'), run, 'high').kind).toBe('auth');
+      for (const key of [
+        'invalid_token',
+        'Invalid bearer token',
+        'Invalid OAuth token',
+        'invalid or expired token',
+        'Invalid token.',
+        'Invalid authorization token',
+        'Invalid OAuth access token.',
+        'invalid refresh token',
+        'Invalid JWT token',
+        'Invalid personal access token',
+        'Invalid proxy server token passed',
+      ])
+        expect(clineError(rpc(key), run).kind, key).toBe('auth');
+      // A model's limits, in words about tokens, are no key: Cline's own reason, its kind left to the turn's reading.
+      for (const limit of [
+        '400 {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 210000 tokens > 200000 maximum"}}',
+        '400 {"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 64000 > 32000, which is the maximum allowed number of output tokens"}}',
+        "Invalid 'max_output_tokens': integer below minimum value.",
+      ]) {
+        const e = clineError(rpc(limit), run);
+        expect([e.kind, e.message], limit).toEqual([undefined, t().clineFailed(limit)]);
+      }
+      // A long reason is read only as far as a reason goes: in a moment, whatever it holds (these took seconds whole).
+      const started = performance.now();
+      for (const long of ['invalid '.repeat(40_000), 'model '.repeat(50_000), 'reasoning effort '.repeat(20_000)])
+        expect(clineError(rpc(long), run).kind).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(slow(1000));
+      // A word about reasoning that is no refusal is Cline's own reason, as before.
+      expect(clineError(rpc('reasoning effort high used 3 seconds'), run, 'high').message).toBe(
+        t().clineFailed('reasoning effort high used 3 seconds'),
+      );
       // An endpoint without a name is named by its id.
       const nameless = { ...endpoint, endpoint: { ...endpoint.endpoint!, name: '' } };
       expect(clineError(rpc('401 Unauthorized'), nameless).message).toBe(t().clineBadKey('homelab', '401 Unauthorized'));
@@ -1024,6 +1088,24 @@ describe('a whole turn, replayed from the real CLI', () => {
     );
   });
 
+  it.skipIf(process.platform === 'win32')(
+    "names the member's reasoning effort when the model refuses it, or thinking off without one",
+    async () => {
+      // The recorded refused key, with OpenAI's words for a reasoning setting its model does not take instead.
+      const refused = "Unsupported value: 'reasoning.effort' does not support 'xhigh' with this model.";
+      const recorded = readFileSync(fixture('bad-key-openai'), 'utf8');
+      const key = /Incorrect API key provided: [^"]*?(?=")/.exec(recorded)![0];
+      const file = join(root, 'effort-refused-openai.jsonl');
+      writeFileSync(file, recorded.split(key).join(refused));
+      const high = run({ FAKE_CLINE_FIXTURE: file }, { effort: 'xhigh' });
+      const e1 = (await withLang('en', () => acpTurn(high.o, clineAcp, deps())).catch((e: unknown) => e)) as AgentRunError;
+      expect([e1.kind, e1.message]).toEqual(['model', withLang('en', () => t().clineBadEffort('gpt-5.4-mini', 'xhigh', refused))]);
+      const off = run({ FAKE_CLINE_FIXTURE: file });
+      const e2 = (await withLang('en', () => acpTurn(off.o, clineAcp, deps())).catch((e: unknown) => e)) as AgentRunError;
+      expect(e2.message).toBe(withLang('en', () => t().clineBadEffort('gpt-5.4-mini', undefined, refused)));
+    },
+  );
+
   it.skipIf(process.platform === 'win32')('fails with the end of what it said when it exits in the middle of the prompt', async () => {
     const r = run({ FAKE_CLINE_FIXTURE: fixture('text-openai'), FAKE_CLINE_EXIT_ON: 'session/prompt' });
     await expect(withLang('en', () => acpTurn(r.o, clineAcp, deps()))).rejects.toThrow(/crashed on session\/prompt/);
@@ -1243,6 +1325,13 @@ describe('its catalog and what it loads by itself', () => {
       ['read_files', false],
     ]);
     expect(marked.plugins!.map((x) => Boolean(x.leftOut))).toEqual([false, true, false]);
+    // Subagents left out: both tools that start one show as left out.
+    const tools = { ...lists, builtinTools: CLINE_BUILTIN_TOOLS.map((name) => ({ name, id: name })) };
+    expect(
+      clineLeftOut(tools, ['subagents'])
+        .builtinTools!.filter((x) => x.leftOut)
+        .map((x) => x.id),
+    ).toEqual(['spawn_agent', 'ux_verifier']);
   });
 
   it.skipIf(process.platform === 'win32')(

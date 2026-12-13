@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { smoke } from '../desktop/scripts/smoke';
 import { withFakeClis, withoutOwnSettings } from '../desktop/src/selftest';
 import { installFakeClis } from '../e2e/support/fake-cli';
+import { openDatabase } from '../src/server/db';
 import { desktopParent, PARENT_LINE } from '../src/server/parent';
 import { ParentLines } from '../desktop/src/wsl';
 import { slow, stuck } from './timeouts';
@@ -225,6 +226,64 @@ describe('a server the desktop app runs in WSL2, over its stdio', () => {
         expect(await exited).toBe(0);
       } finally {
         if (child.exitCode === null) child.kill();
+      }
+    },
+    stuck(60_000),
+  );
+
+  it(
+    'warns at start when the data folder, the CLIs’ own folder, or an existing former one is in a temp folder',
+    async () => {
+      const data = join(dir, 'warn-data');
+      const current = join(dir, 'warn-agents-now');
+      const kept = join(dir, 'warn-agents-kept');
+      const gone = join(dir, 'warn-agents-gone');
+      for (const d of [data, current, kept]) mkdirSync(d, { recursive: true });
+      const db = openDatabase(join(data, 'relay.db'));
+      db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('agent_home', current);
+      db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('open_agent_roots', JSON.stringify([gone, kept, current]));
+      db.close();
+      const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/index.ts'], {
+        env: {
+          ...process.env,
+          HOST: '127.0.0.1',
+          PORT: '0',
+          RELAY_DATA_DIR: data,
+          RELAY_KEYRING: 'off',
+          RELAY_WEB_DIR: join(dir, 'no-web'),
+          RELAY_PARENT: 'stdio',
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const lines = new ParentLines();
+      const messages: { type: string; [k: string]: unknown }[] = [];
+      let stderr = '';
+      child.stdout.on('data', (b: Buffer) => {
+        messages.push(...(lines.push(b.toString('utf8')).messages as { type: string }[]));
+      });
+      child.stderr.on('data', (b: Buffer) => {
+        stderr += b.toString('utf8');
+      });
+      const exited = new Promise<number | null>((r) => child.on('exit', r));
+      const until = async (type: string) => {
+        for (let i = 0; i < 600 && !messages.some((m) => m.type === type); i++) await new Promise((r) => setTimeout(r, 50));
+        return messages.find((m) => m.type === type);
+      };
+      try {
+        expect(await until('listening')).toMatchObject({ type: 'listening', host: '127.0.0.1' });
+        child.stdin.end();
+        expect(await exited).toBe(0);
+      } finally {
+        if (child.exitCode === null) child.kill();
+      }
+      if (process.platform === 'win32') {
+        expect(stderr).not.toContain('in a temp folder');
+      } else {
+        expect(stderr).toContain(`[server] The data folder ${data} is in a temp folder`);
+        expect(stderr).toContain(`[settings] The CLIs' own folder ${current} is in a temp folder`);
+        expect(stderr).toContain(`[settings] ${kept}, a folder the CLIs' own folder was in`);
+        expect(stderr).toContain('may still hold');
+        expect(stderr).not.toContain(gone);
       }
     },
     stuck(60_000),

@@ -89,7 +89,8 @@ const flag = (name) => { const i = args.indexOf(name); return i < 0 ? undefined 
 const has = (name) => args.includes(name);
 if (process.env.FAKE_CLAUDE_EARLY_EXIT && has('-p')) {
   record({ earlyExit: true });
-  process.stderr.write('private diagnostic detail');
+  if (process.env.FAKE_CLAUDE_EARLY_EXIT_STDOUT) process.stdout.write(process.env.FAKE_CLAUDE_EARLY_EXIT_STDOUT);
+  process.stderr.write(process.env.FAKE_CLAUDE_EARLY_EXIT_TEXT || 'private diagnostic detail');
   process.exit(1);
 }
 if (process.env.FAKE_CLAUDE_REJECT && has(process.env.FAKE_CLAUDE_REJECT)) {
@@ -317,6 +318,8 @@ input.on('line', async (line) => {
     const schema = flag('--json-schema');
     if (schema) record({ jsonSchema: JSON.parse(schema) });
     const shaped = schema && process.env.FAKE_CLAUDE_STRUCTURED ? { result: '', structured_output: JSON.parse(process.env.FAKE_CLAUDE_STRUCTURED) } : {};
+    if (process.env.FAKE_CLAUDE_RESULT_STDERR) process.stderr.write(process.env.FAKE_CLAUDE_RESULT_STDERR + '\\n');
+    if (process.env.FAKE_CLAUDE_RESULT_STDOUT) process.stdout.write(process.env.FAKE_CLAUDE_RESULT_STDOUT);
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 'fake-session', total_cost_usd: 0.25, usage: { input_tokens: 1, output_tokens: 1 }, ...shaped, ...JSON.parse(process.env.FAKE_CLAUDE_RESULT || '{}') });
   }
 });
