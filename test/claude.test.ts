@@ -1184,6 +1184,9 @@ describe("Claude Code's sandbox below full access", () => {
     const newer = claudeEndpointProcessEnv({ CLAUDE_CODE_USE_SOMETHING_NEW: '1', CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' }, env);
     expect(newer).not.toHaveProperty('CLAUDE_CODE_USE_SOMETHING_NEW');
     expect(newer.CLAUDE_CODE_USE_POWERSHELL_TOOL).toBe('1');
+    // On Windows, whatever its letter case (the variables' names are the same there in any).
+    if (process.platform === 'win32')
+      expect(claudeEndpointProcessEnv({ Claude_Code_Use_Mantle: '1' }, env)).not.toHaveProperty('Claude_Code_Use_Mantle');
     expect(claudeRunSettings('full', [], [], {}, 'linux', [], env)).toEqual({ env });
     expect(claudeRunSettings('edit', ['hooks'], [], {}, 'linux', [], env)).toEqual({ disableAllHooks: true, ...sandbox, env });
     const args = claudeArgs({
@@ -1333,24 +1336,6 @@ describe("Claude Code's sandbox below full access", () => {
           },
         }),
       );
-    });
-
-    it("keeps the user's Anthropic config folder from it when its own is another (Claude Code's sandbox keeps only its own)", async () => {
-      const xdg = join(dir, 'xdg');
-      mkdirSync(join(xdg, 'anthropic', 'credentials'), { recursive: true });
-      vi.stubEnv('ANTHROPIC_CONFIG_DIR', '');
-      vi.stubEnv('XDG_CONFIG_HOME', xdg);
-      try {
-        const own = run('edit', { ANTHROPIC_CONFIG_DIR: join(dir, 'account', 'anthropic') });
-        await own.result;
-        expect(own.start()!.settings.sandbox.filesystem.denyRead).toEqual([join(xdg, 'anthropic')]);
-        // The user's own: Claude Code keeps it from its commands itself.
-        const users = run('edit', { ANTHROPIC_CONFIG_DIR: join(xdg, 'anthropic') });
-        await users.result;
-        expect(users.start()!.settings.sandbox.filesystem.denyRead).toBeUndefined();
-      } finally {
-        vi.unstubAllEnvs();
-      }
     });
 
     it("does not start when a protected path would be read as a pattern, or the user's settings open one again", async () => {

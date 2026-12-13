@@ -192,9 +192,9 @@ function dropVars(env: NodeJS.ProcessEnv, drop: (name: string) => boolean): void
   for (const k of Object.keys(env)) if (drop(name(k))) delete env[k];
 }
 
-/** Whether `env` has `name` (in capitals) set, in any letter case on Windows. */
+/** Whether `env` has `name` (in capitals) set to more than spaces, in any letter case on Windows. */
 function hasVar(env: NodeJS.ProcessEnv, name: string): boolean {
-  return Object.keys(env).some((k) => (process.platform === 'win32' ? k.toUpperCase() : k) === name && Boolean(env[k]));
+  return Object.keys(env).some((k) => (process.platform === 'win32' ? k.toUpperCase() : k) === name && Boolean(env[k]?.trim()));
 }
 
 /** The program each CLI is started as when Settings names no executable path: its name on the PATH. */
@@ -1520,9 +1520,11 @@ export class SettingsStore {
     dropVars(env, (k) => withheld.has(k));
     const keyVar = API_KEY_ENV[p];
     const key = this.apiKey(p, id);
+    // The default Claude Code account keeps the user's Anthropic config folder when the server's environment
+    // names one, or a profile in it (`ANTHROPIC_CONFIG_DIR`, `ANTHROPIC_PROFILE`): read before the drops below.
+    const userAnthropic = p === 'claude' && !id && (hasVar(env, 'ANTHROPIC_CONFIG_DIR') || hasVar(env, 'ANTHROPIC_PROFILE'));
     // The server's own sign-ins are the default account's (a Claude Code switch to a model provider too,
     // whatever its name: it would take the account's place).
-    const userAnthropic = p === 'claude' && !id && (hasVar(env, 'ANTHROPIC_CONFIG_DIR') || hasVar(env, 'ANTHROPIC_PROFILE'));
     if (id) {
       const dropped = new Set([...CREDENTIAL_ENV[p], ...(ACCOUNT_DROPPED_ENV[p] ?? [])]);
       dropVars(env, (k) => dropped.has(k) || (p === 'claude' && claudeProviderSwitch(k)));

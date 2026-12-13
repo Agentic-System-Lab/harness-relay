@@ -8,7 +8,6 @@ import {
   agentProtectedReads,
   appBrowserDirs,
   browserDataDirs,
-  claudeUserAnthropicReads,
   userAnthropicDir,
   clearRunTmp,
   cliFolder,
@@ -584,27 +583,43 @@ describe("Windows' own folders, for a server the desktop app runs in WSL2", () =
 });
 
 describe("the user's Anthropic config folder (Claude Code's profiles)", () => {
-  it('is the one ANTHROPIC_CONFIG_DIR names, else $XDG_CONFIG_HOME/anthropic, else ~/.config/anthropic', () => {
-    expect(userAnthropicDir({ ANTHROPIC_CONFIG_DIR: '/cfg/anth', XDG_CONFIG_HOME: '/xdg' }, '/home/me')).toBe('/cfg/anth');
-    expect(userAnthropicDir({ XDG_CONFIG_HOME: '/xdg' }, '/home/me')).toBe(join('/xdg', 'anthropic'));
-    expect(userAnthropicDir({ XDG_CONFIG_HOME: ' ' }, '/home/me')).toBe(join('/home/me', '.config', 'anthropic'));
+  it('is the one ANTHROPIC_CONFIG_DIR names, else $XDG_CONFIG_HOME/anthropic, else ~/.config/anthropic; a relative one not counted', () => {
+    const home = resolve('/home/me');
+    expect(userAnthropicDir({ ANTHROPIC_CONFIG_DIR: resolve('/cfg/anth'), XDG_CONFIG_HOME: resolve('/xdg') }, home)).toBe(
+      resolve('/cfg/anth'),
+    );
+    expect(userAnthropicDir({ XDG_CONFIG_HOME: resolve('/xdg') }, home)).toBe(join(resolve('/xdg'), 'anthropic'));
+    expect(userAnthropicDir({ XDG_CONFIG_HOME: ' ' }, home)).toBe(join(home, '.config', 'anthropic'));
+    expect(userAnthropicDir({ ANTHROPIC_CONFIG_DIR: 'rel/anth', XDG_CONFIG_HOME: 'rel' }, home)).toBe(join(home, '.config', 'anthropic'));
   });
 
-  it('is kept from a Claude Code run whose own is another, when it is there, but on Windows', () => {
-    const home = realpathSync(mkdtempSync(join(tmpdir(), 'relay-anthropic-')));
+  // A link needs a privilege on Windows; protectedReads() keeps nothing there anyway (above).
+  it.skipIf(process.platform === 'win32')('is kept from every agent below full access when it is there, but on Windows', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-anthropic-')));
     try {
+      const home = join(root, 'home');
+      const data = join(root, 'no-data');
       const user = join(home, '.config', 'anthropic');
-      const o = { env: {}, home, platform: 'darwin' as const };
+      const reads = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv = {}) =>
+        protectedReads({ platform, home, dataDir: data, env, computerTokenFile: undefined }).map((p) => resolve(p));
       // Not there yet: nothing to keep.
-      expect(claudeUserAnthropicReads({ ANTHROPIC_CONFIG_DIR: join(home, 'acct') }, o)).toEqual([]);
-      mkdirSync(user, { recursive: true });
-      expect(claudeUserAnthropicReads({ ANTHROPIC_CONFIG_DIR: join(home, 'acct') }, o)).toEqual([user]);
-      // The run's own is the user's, or the run names none: Claude Code keeps it itself.
-      expect(claudeUserAnthropicReads({ ANTHROPIC_CONFIG_DIR: user + '/' }, o)).toEqual([]);
-      expect(claudeUserAnthropicReads({}, o)).toEqual([]);
-      expect(claudeUserAnthropicReads({ ANTHROPIC_CONFIG_DIR: join(home, 'acct') }, { ...o, platform: 'win32' })).toEqual([]);
+      expect(reads('darwin')).not.toContain(user);
+      mkdirSync(join(user, 'configs'), { recursive: true });
+      expect(reads('darwin')).toContain(user);
+      expect(reads('linux')).toContain(user);
+      // Where the environment puts it, and through a link by both its names.
+      const named = join(root, 'named');
+      mkdirSync(named);
+      const link = join(root, 'link');
+      symlinkSync(named, link);
+      expect(reads('linux', { ANTHROPIC_CONFIG_DIR: link })).toEqual(expect.arrayContaining([link, named]));
+      expect(reads('linux', { ANTHROPIC_CONFIG_DIR: link })).not.toContain(user);
+      expect(
+        agentProtectedReads({ platform: 'linux', home, dataDir: data, env: {}, computerTokenFile: undefined }).map((p) => resolve(p)),
+      ).toContain(user);
+      expect(reads('win32')).toEqual([]);
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

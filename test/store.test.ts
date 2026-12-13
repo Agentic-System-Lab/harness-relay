@@ -2768,6 +2768,7 @@ describe('SettingsStore accounts', () => {
       CLAUDE_CODE_USE_POWERSHELL_TOOL: '1',
       AWS_BEARER_TOKEN_BEDROCK: 'bedrock-shell',
       ANTHROPIC_FOUNDRY_API_KEY: 'foundry-shell',
+      ANTHROPIC_FOUNDRY_AUTH_TOKEN: 'foundry-token-shell',
       ANTHROPIC_AWS_API_KEY: 'aws-shell',
       CLAUDE_CODE_OAUTH_REFRESH_TOKEN: 'refresh-shell',
       CODEX_API_KEY: 'codex-shell',
@@ -2818,7 +2819,9 @@ describe('SettingsStore accounts', () => {
       // In Harness Relay's: its own, as its sign-in is.
       s.setAgentHome(join(dir, 'agents'));
       expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'agents', 'claude', 'anthropic'));
-      // Unless the server's environment names a folder, or a profile, for it.
+      // Unless the server's environment names a folder, or a profile, for it (spaces name none).
+      vi.stubEnv('ANTHROPIC_PROFILE', ' ');
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'agents', 'claude', 'anthropic'));
       vi.stubEnv('ANTHROPIC_PROFILE', 'work');
       expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe('');
       vi.stubEnv('ANTHROPIC_PROFILE', '');
@@ -2850,6 +2853,9 @@ describe('SettingsStore accounts', () => {
       // Claude Code's nesting variables, and an open agent's inherited keys, alike.
       expect(names(s.env('claude'))).not.toContain('CLAUDECODE');
       expect(names(s.env('opencode'))).not.toContain('ANTHROPIC_API_KEY');
+      // Cursor's key, however it is spelled, keeps its sign-in to the run.
+      vi.stubEnv('Cursor_Api_Key', 'key_shell');
+      expect(s.env('cursor').AGENT_CLI_CREDENTIAL_STORE).toBe('memory');
     } finally {
       vi.unstubAllEnvs();
     }

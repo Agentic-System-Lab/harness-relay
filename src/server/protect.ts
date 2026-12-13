@@ -343,40 +343,32 @@ export function protectedReads(
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).
   const xdgConfig = (o.env ?? process.env).XDG_CONFIG_HOME ?? '';
   const windows = platform === 'linux' ? windowsProtectedDirs(o.env) : [];
-  const paths = [...browserDataDirs(platform, o.home, xdgConfig), ...appBrowserDirs(o.env), ...relay, ...codespace, ...windows].filter(
-    (p) => existsSync(p),
-  );
+  // The sign-ins of Anthropic's profiles: the default Claude Code account's, which no other account's
+  // run, other CLI or job reads (an Anthropic key in the environment is withheld from them alike).
+  const anthropic = userAnthropicDir(o.env, o.home);
+  const paths = [
+    ...browserDataDirs(platform, o.home, xdgConfig),
+    ...appBrowserDirs(o.env),
+    ...relay,
+    ...codespace,
+    ...windows,
+    anthropic,
+  ].filter((p) => existsSync(p));
   return [...new Set(paths.flatMap((p) => [p, real(p)]))];
 }
 
 /**
  * The user's Anthropic config folder (`ANTHROPIC_CONFIG_DIR`, else `$XDG_CONFIG_HOME/anthropic`, else
- * `~/.config/anthropic`), where Claude Code keeps the profiles it signs in with (`ant auth login`, a
- * Console sign-in) and their tokens, and which its own sandbox keeps from its commands: only the folder
- * its `ANTHROPIC_CONFIG_DIR` names. A Claude Code home of Harness Relay's own has a folder of its own
- * (`SettingsStore.env()`), so its runs keep the user's from its commands themselves
- * (`claudeUserAnthropicReads()`). `env`: the server's.
+ * `~/.config/anthropic`; a relative value, a folder for each working directory, not counted), where
+ * Claude Code and Anthropic's `ant` keep the profiles they sign in with (`ant auth login`, a Console
+ * sign-in) and their tokens: kept from every agent below full access (`protectedReads()`), as Claude
+ * Code's own sandbox keeps it from its commands, but only the folder its `ANTHROPIC_CONFIG_DIR` names,
+ * which for a Claude Code home of Harness Relay's own is that home's (`SettingsStore.env()`). `env`: the server's.
  */
 export function userAnthropicDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string {
-  const xdg = env.XDG_CONFIG_HOME?.trim();
-  return env.ANTHROPIC_CONFIG_DIR?.trim() || (xdg ? join(xdg, 'anthropic') : join(home, '.config', 'anthropic'));
-}
-
-/**
- * What a Claude Code run may not read of the user's Anthropic config folder (`userAnthropicDir()`): all of
- * it, when the run's own folder is another (`runEnv.ANTHROPIC_CONFIG_DIR`), as its sandbox keeps only its
- * own. None when it is the user's, which Claude Code keeps from its commands itself, on Windows (no
- * `protectedReads()` there), or when the folder is not there.
- */
-export function claudeUserAnthropicReads(
-  runEnv: NodeJS.ProcessEnv,
-  o: { env?: NodeJS.ProcessEnv; home?: string; platform?: NodeJS.Platform } = {},
-): string[] {
-  if ((o.platform ?? process.platform) === 'win32') return [];
-  const own = runEnv.ANTHROPIC_CONFIG_DIR?.trim();
-  const user = userAnthropicDir(o.env, o.home);
-  if (!own || resolve(own) === resolve(user) || !existsSync(user)) return [];
-  return [...new Set([user, real(user)])];
+  const named = (v?: string) => (v?.trim() && isAbsolute(v.trim()) ? v.trim() : undefined);
+  const xdg = named(env.XDG_CONFIG_HOME);
+  return named(env.ANTHROPIC_CONFIG_DIR) ?? (xdg ? join(xdg, 'anthropic') : join(home, '.config', 'anthropic'));
 }
 
 /**

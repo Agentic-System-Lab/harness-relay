@@ -38,7 +38,7 @@ import {
   type SteerTurn,
 } from './types';
 import { t } from '../i18n';
-import { overlaps, patternPath, agentProtectedReads, claudeUserAnthropicReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
+import { overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { CLAUDE_PROVIDER_SWITCHES, claudeProviderSwitch } from '../agentEnv';
 import { HOOK_WAIT, type HookCall, type TurnHooks } from '../hooks';
 import { guardGlobs, guardedNow, type WriteGuard } from '../writeGuard';
@@ -2164,8 +2164,7 @@ async function runClaude(given: Parameters<AgentRunner['run']>[0], mcpConfig?: s
     o.onEvent({ type: 'notice', text: t().claudeProjectSetupLeftOut(choice.leftOut.files.join(', '), choice.leftOut.why) });
   const pluginIds = await pluginIdsForRun(o);
   const nativeItems = claudeItemsBesideLibrary(o.nativeItems ?? {}, o.mcpServers ?? []);
-  // With the user's Anthropic config folder, when the run's own is another: Claude Code's sandbox keeps only its own.
-  const protectedPaths = [...new Set([...(o.protectedPaths ?? agentProtectedReads()), ...claudeUserAnthropicReads(o.env)])];
+  const protectedPaths = o.protectedPaths ?? agentProtectedReads();
   if (claudeSandboxSettings(o.permission)) {
     // Paths a sandbox would read as patterns, and the user's own settings opening them again, would
     // leave them unprotected: the run does not start.
