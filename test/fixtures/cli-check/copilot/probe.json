@@ -1,9 +1,14 @@
 {
   "provider": "copilot",
-  "version": "1.0.117",
+  "version": "1.0.125",
   "shapes": {
     "probe": {
       "kinds": {
+        "from-cli account.authChanged": [
+          "jsonrpc:string",
+          "method=account.authChanged",
+          "params:{}"
+        ],
         "from-cli account.getCurrentAuth result": [
           "id:number",
           "jsonrpc:string",
@@ -26,6 +31,7 @@
         "from-cli initialize result": [
           "id:number",
           "jsonrpc:string",
+          "result._meta.steering.supported:boolean",
           "result.agentCapabilities.auth.logout:{}",
           "result.agentCapabilities.loadSession:boolean",
           "result.agentCapabilities.mcpCapabilities.http:boolean",
@@ -106,6 +112,7 @@
         "--available-tools",
         "--banner",
         "--bash-env",
+        "--blind",
         "--choice",
         "--connect",
         "--context",
@@ -123,6 +130,7 @@
         "--enable-memory",
         "--excluded-tools",
         "--experimental",
+        "--extension-preload",
         "--extension-sdk-path",
         "--fleet",
         "--help",

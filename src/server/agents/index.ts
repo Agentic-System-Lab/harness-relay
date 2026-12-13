@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { PROVIDER_LABEL, isOpenProvider, type OpenProvider, type Provider } from '../../shared/types';
 import { beingReplaced } from '../cliReplacing';
 import { CliKilledError, CliTooOldError, tooOld } from '../cliVersion';
@@ -15,7 +16,8 @@ import { openHomeEnv, type OpenAgentDefinition } from './open';
 import { opencodeAgent } from './opencode';
 import { openhandsAgent } from './openhands';
 import { piAgent } from './pi';
-import { AgentRunError, type AgentRunner } from './types';
+import { agentProtectedReads, realPath, signInFolders } from '../protect';
+import { AgentRunError, type AgentRunner, type RunOptions } from './types';
 
 /** The open agents (OpenCode, Goose, Cline, OpenHands, Pi): each adapter's definition, from its own file. */
 export const openAgents: Record<OpenProvider, OpenAgentDefinition> = {
@@ -29,6 +31,46 @@ export const openAgents: Record<OpenProvider, OpenAgentDefinition> = {
 /** The environment a CLI's version is asked in (`--version`): an open agent's own home, not the user's. */
 export function versionEnv(p: Provider, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return isOpenProvider(p) ? openHomeEnv(openAgents[p].process, env) : env;
+}
+
+/**
+ * The CLIs whose own sandbox reads a protected path as a pattern, and which refuse to run for one that looks like it
+ * (`patternPath()`). Antigravity matches its protected paths by name, as Harness Relay's own sandbox does.
+ */
+export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['claude', 'codex', 'copilot', 'cursor', 'grok', 'muse']);
+
+/**
+ * What a CLI's run may not read, as its own sandbox takes it: every account folder Harness Relay keeps is kept from
+ * agents (`protectedReads()`, `signInFolders`), but the run's own, which its home variable names (`AGENT_HOME_ENV`,
+ * set by `SettingsStore.env()`), in any spelling, where it is one of them (a link planted at its path, leading to
+ * something else that is kept, gives nothing back); and, for a CLI whose sandbox reads them as patterns
+ * (`PATTERN_SANDBOXES`), the spellings of the others with `*`, `?` or `[` (`patternPath()` would refuse every run for
+ * one), which Harness Relay's own sandbox and Antigravity, taking every path as a name, keep from their runs all the
+ * same. The list as given (undefined for the adapter's own default) where nothing is left out, and always for an open
+ * agent's run (an open agent is no account, and runs in that sandbox), one at full access (no sandbox), or with the
+ * server not telling which folders (tests).
+ */
+export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permission' | 'env' | 'protectedPaths'>): string[] | undefined {
+  const variable = signInFolders.homeVar?.(provider);
+  if (isOpenProvider(provider) || o.permission === 'full' || !variable) return o.protectedPaths;
+  // However each is spelled: through a link, or a folder that is one (`/var` on macOS).
+  const at = (p: string) => resolve(realPath(p));
+  const own = o.env[variable]?.trim();
+  const given = o.protectedPaths ?? agentProtectedReads();
+  // Nothing kept (Windows: `protectedReads()`): nothing to give back.
+  if (!given.length) return o.protectedPaths;
+  const patterns = PATTERN_SANDBOXES.has(provider) && given.some((p) => /[*?[]/.test(p));
+  if (!own && !patterns) return o.protectedPaths;
+  const accounts = new Set((signInFolders.homes?.() ?? []).map(at));
+  const mine = own && accounts.has(at(own)) ? at(own) : undefined;
+  if (!mine && !patterns) return o.protectedPaths;
+  const kept = given.filter((p) => {
+    const real = at(p);
+    return real !== mine && !(/[*?[]/.test(p) && accounts.has(real));
+  });
+  // The list as given when nothing was left out: Grok names its sandbox profile after a list it is given, and resumes a
+  // session only under the profile it began with.
+  return kept.length === given.length ? o.protectedPaths : kept;
 }
 
 /**
@@ -53,7 +95,9 @@ export function newEnoughOnly(provider: Provider, runner: () => AgentRunner): Ag
         if (e.type === 'session') logSession(provider, e.sessionId);
         o.onEvent(e);
       };
-      const result = await runner().run({ ...o, onEvent });
+      // Every account folder kept from it, but its own (`runProtectedPaths()`).
+      const protectedPaths = runProtectedPaths(provider, o);
+      const result = await runner().run({ ...o, onEvent, ...(protectedPaths ? { protectedPaths } : {}) });
       if (result.sessionId) logSession(provider, result.sessionId);
       return result;
     },

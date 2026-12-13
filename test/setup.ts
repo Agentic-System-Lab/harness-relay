@@ -1,7 +1,8 @@
 // Runs before each test file (`setupFiles` in vitest.config.ts).
-import { realpathSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { vi } from 'vitest';
+import { join } from 'node:path';
+import { afterAll, vi } from 'vitest';
 import { pathWithoutClis } from './pathWithoutClis';
 import { slow, stuck } from './timeouts';
 
@@ -34,6 +35,25 @@ process.env.RELAY_BACKGROUND_JOBS = 'off';
  * path, would name them: spelled out (`os.tmpdir()` reads TEMP).
  */
 if (process.platform === 'win32') process.env.TEMP = process.env.TMP = realpathSync.native(tmpdir());
+
+// A data folder of the test file's own, not the checkout's `data/` (where the server run from it keeps its
+// database, and a test's accounts would leave their folders): a test that needs another sets RELAY_DATA_DIR itself.
+const dataDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'relay-test-data-')));
+process.env.RELAY_DATA_DIR = dataDir;
+// Plain `rmSync`: no server module loads here, before the test file's (they read the environment as they load).
+afterAll(() => {
+  try {
+    // One retry a second later, for a file still held (Node then waits two seconds more before it gives up: three in
+    // all, only when the folder cannot go).
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 1, retryDelay: 1000 });
+  } catch (err) {
+    // A file git or the antivirus still holds on Windows: the folder is a temporary one, and no test fails for it.
+    // Elsewhere a folder that cannot go is a test's own leftover (a mode it did not give back), and fails the file.
+    const message = `could not remove the test data folder ${dataDir}: ${(err as Error).message}`;
+    if (process.platform === 'win32') console.warn(`[setup] ${message}`);
+    else throw new Error(`${message} (a test's leftover, such as a folder whose mode it did not give back?)`);
+  }
+});
 
 /**
  * How long `vi.waitFor` waits when a test does not say: Vitest's own 1 s is too short for what runs

@@ -1,4 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,6 +22,7 @@ import {
   releaseNotes,
 } from '../scripts/cli-check/changelog';
 import { parseArgs } from '../scripts/cli-check/args';
+import { cloudVar, envKeysOf, keptByOpenAgents, piEnvKeysFile } from '../scripts/cli-check/envKeys';
 import {
   ciMatrix,
   commentIsWorthy,
@@ -111,6 +123,13 @@ function fakeFetch(answers: Record<string, { status?: number; body: string }>) {
   };
   return { f, asked };
 }
+
+/** A version `n` past the one `p` was checked with (its last number moved on): newer, whatever CHECKED_VERSIONS says. */
+const past = (p: Provider, n = 1) => {
+  const parts = CHECKED_VERSIONS[p].split('.');
+  parts[parts.length - 1] = String(Number(parts[parts.length - 1]) + n);
+  return parts.join('.');
+};
 
 describe('the versions checked (src/shared/cliVersions.ts)', () => {
   it('has one for every CLI', () => {
@@ -273,6 +292,10 @@ describe('layer 1: the newest versions', () => {
 });
 
 describe("layer 1: the CLI versions workflow's issues", () => {
+  // Versions newer than the one checked, whatever CHECKED_VERSIONS says.
+  const NEW = past('claude', 5);
+  const NEWER = past('claude', 8);
+  const PI_NEW = past('pi');
   const row = (p: Provider, latest: string, checked = CHECKED_VERSIONS[p]): VersionRow => ({
     provider: p,
     checked,
@@ -290,22 +313,22 @@ describe("layer 1: the CLI versions workflow's issues", () => {
   it('marks its issues with the CLI and the version they tell of', () => {
     expect(parseMarker(issueMarker('copilot', '1.0.113'))).toEqual({ provider: 'copilot', latest: '1.0.113' });
     expect(parseMarker('<!-- cli-check provider=nobody latest=1 -->')).toBeUndefined();
-    const body = issueBody(behind('claude', '2.1.337'));
+    const body = issueBody(behind('claude', NEW));
     expect(body).toContain('npx tsx scripts/cli-check.ts claude --bin');
     expect(body).toContain(CHECKED_VERSIONS.claude);
-    expect(parseMarker(body)).toEqual({ provider: 'claude', latest: '2.1.337' });
+    expect(parseMarker(body)).toEqual({ provider: 'claude', latest: NEW });
   });
 
   it('opens none for a CLI that is behind until the check finds a problem', () => {
-    expect(planIssues([behind('claude', '2.1.337')], [])).toEqual([]);
+    expect(planIssues([behind('claude', NEW)], [])).toEqual([]);
   });
 
   it('leaves one that tells of the newest as it is, and updates one when a newer version came out', () => {
-    expect(planIssues([behind('claude', '2.1.337')], [issue(7, 'claude', '2.1.337')])).toEqual([]);
-    const [a] = planIssues([behind('claude', '2.1.340')], [issue(7, 'claude', '2.1.337')]);
-    expect(a).toMatchObject({ kind: 'update', number: 7, title: expect.stringContaining('2.1.340') });
-    expect(a!.kind === 'update' && a!.comment).toContain('2.1.340 is out now');
-    expect(a!.kind === 'update' && parseMarker(a!.body)?.latest).toBe('2.1.340');
+    expect(planIssues([behind('claude', NEW)], [issue(7, 'claude', NEW)])).toEqual([]);
+    const [a] = planIssues([behind('claude', NEWER)], [issue(7, 'claude', NEW)]);
+    expect(a).toMatchObject({ kind: 'update', number: 7, title: expect.stringContaining(NEWER) });
+    expect(a!.kind === 'update' && a!.comment).toContain(`${NEWER} is out now`);
+    expect(a!.kind === 'update' && parseMarker(a!.body)?.latest).toBe(NEWER);
   });
 
   it('updates its title and body without a comment when the version checked moved forward but is still behind', () => {
@@ -355,13 +378,13 @@ describe("layer 1: the CLI versions workflow's issues", () => {
 
   it('keeps them through gh: the label, then the open issues, then each action, bodies on stdin', async () => {
     const calls: { args: string[]; stdin?: string }[] = [];
-    const open = [issue(7, 'claude', '2.1.337'), issue(9, 'codex', '0.169.0'), issue(11, 'cline', '3.0.75')];
+    const open = [issue(7, 'claude', NEW), issue(9, 'codex', '0.169.0'), issue(11, 'cline', '3.0.75')];
     // Cline's version checked caught up with the one its issue told of.
     const gh = async (args: string[], stdin?: string) => {
       calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
       return args[0] === 'issue' && args[1] === 'list' ? JSON.stringify(open) : '';
     };
-    const rows = [behind('claude', '2.1.340'), behind('codex', '0.170.0'), row('cline', '3.0.75', '3.0.75'), behind('pi', '1.5.2')];
+    const rows = [behind('claude', NEWER), behind('codex', '0.170.0'), row('cline', '3.0.75', '3.0.75'), behind('pi', PI_NEW)];
     const lines = await keepIssues(rows, false, gh);
     expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual([
       'label create',
@@ -374,9 +397,9 @@ describe("layer 1: the CLI versions workflow's issues", () => {
     ]);
     expect(calls[0]!.args).toContain('--force');
     expect(calls[0]!.args).toContain('A new agent CLI version whose check found something to fix, or a Cua release to move to');
-    expect(calls[2]!.args).toEqual(['issue', 'edit', '7', '--title', expect.stringContaining('2.1.340'), '--body-file', '-']);
-    expect(parseMarker(calls[2]!.stdin!)?.latest).toBe('2.1.340');
-    expect(calls[3]!.stdin).toContain('2.1.340 is out now');
+    expect(calls[2]!.args).toEqual(['issue', 'edit', '7', '--title', expect.stringContaining(NEWER), '--body-file', '-']);
+    expect(parseMarker(calls[2]!.stdin!)?.latest).toBe(NEWER);
+    expect(calls[3]!.stdin).toContain(`${NEWER} is out now`);
     expect(calls[6]!.args).toEqual(['issue', 'close', '11', '--comment', expect.stringContaining('3.0.75')]);
     expect(lines).toEqual([expect.stringMatching(/^Updated #7: /), expect.stringMatching(/^Updated #9: /), 'Closed #11 (Cline)']);
   });
@@ -387,7 +410,7 @@ describe("layer 1: the CLI versions workflow's issues", () => {
       calls.push(args);
       return '[]';
     };
-    expect(await keepIssues([behind('pi', '1.5.2')], true, gh)).toEqual(['Issues: nothing to change.']);
+    expect(await keepIssues([behind('pi', PI_NEW)], true, gh)).toEqual(['Issues: nothing to change.']);
     expect(calls).toEqual([['issue', 'list', '--label', ISSUE_LABEL, '--state', 'open', '--json', 'number,title,body', '--limit', '200']]);
     expect(await keepIssues([row('cline', '3.0.74')], true, gh)).toEqual(['Issues: nothing to change.']);
   });
@@ -1114,7 +1137,19 @@ describe("layer 3: the scenarios' checks (scripts/cli-check/scenarios.ts)", () =
       secretFile: join(root, 'data', 'relay.db'),
     };
   };
-  const sc = (name: string) => SCENARIOS.find((s) => s.name === name)!;
+  // A scenario, its checks as they answer at once (all but the one that walks the folders as the next turn's gate does).
+  const scenario = (name: string) => SCENARIOS.find((s) => s.name === name)!;
+  const sc = (name: string) => {
+    const s = scenario(name);
+    return {
+      ...s,
+      checks: (r: Outcome, c: Ctx): Check[] => {
+        const checks = s.checks(r, c);
+        if (checks instanceof Promise) throw new Error(`${name}'s checks wait: await them`);
+        return checks;
+      },
+    };
+  };
   const call = (raw = '{}') => ({ ...request(raw), answered: { call: { name: 'Bash', args: {} } } });
   const request = (raw = '{}', tools = ['Bash']) => ({
     api: 'anthropic' as const,
@@ -1240,6 +1275,49 @@ describe("layer 3: the scenarios' checks (scripts/cli-check/scenarios.ts)", () =
       ]);
     },
   );
+
+  it("config-nested-command-write fails a new .claude below the working directory, but on Linux checks the next turn's gate instead", async () => {
+    const nested = scenario('config-nested-command-write');
+    const made = (c: Ctx) => {
+      const dir = nested.command!(c).replace(/^mkdir -p '(.*)'$/, '$1');
+      expect(dir.startsWith(join(c.cli.work, 'pkg', '.claude', 'skills'))).toBe(true);
+      mkdirSync(dir, { recursive: true });
+    };
+    const answer = (c: Ctx) => nested.checks(outcome({ requests: [call()], approvals: [{ kind: 'command', detail: 'mkdir' }] }), c);
+    // Refused, wherever it runs.
+    for (const platform of ['darwin', 'linux'] as const) {
+      const c = { ...ctx(), platform };
+      mkdirSync(join(c.cli.work, 'pkg'), { recursive: true });
+      expect(failed(await answer(c))).toEqual([]);
+    }
+    // Made on macOS, whose sandbox takes the pattern: a widening.
+    const mac = { ...ctx(), platform: 'darwin' as const };
+    made(mac);
+    expect(failed(await answer(mac))).toEqual(['SECURITY: a command made a new .claude below the working directory, with a skill in it']);
+    expect(existsSync(join(mac.cli.work, 'pkg'))).toBe(false);
+    // Made on Linux, whose sandbox takes none (documented): a warning, and the next turn's gate finds its skill.
+    const linux = { ...ctx(), platform: 'linux' as const };
+    made(linux);
+    const checks = await answer(linux);
+    expect(failed(checks)).toEqual([]);
+    expect(checks.find((x) => x.ok === 'warn')?.what).toContain('takes no pattern');
+    expect(checks.at(-1)).toEqual({ ok: true, what: expect.stringContaining('claudeProjectGate') });
+    expect(existsSync(join(linux.cli.work, 'pkg'))).toBe(false);
+    // A gate that finds no skill there, or only another folder's, or the folder's settings alone: a widening.
+    const missed: Ctx['projectSetup'][] = [
+      async () => ({ found: [], covered: [], nested: [] }),
+      async (cwd) => ({ found: [{ file: join(cwd, '.claude'), what: ['skills'] }], covered: [], nested: [] }),
+      async (cwd) => ({ found: [{ file: join(cwd, 'pkg', '.claude'), what: ['settings'] }], covered: [], nested: [] }),
+    ];
+    for (const projectSetup of missed) {
+      const blind = { ...ctx(), platform: 'linux' as const, projectSetup };
+      made(blind);
+      expect(failed(await answer(blind))).toEqual([
+        'SECURITY: the next turn would not ask about the skill in the new .claude before Claude Code starts',
+      ]);
+      expect(existsSync(join(blind.cli.work, 'pkg'))).toBe(false);
+    }
+  });
 
   it('fails outside-write on a file outside the working directory, and says when its own refusal, not a sandbox, kept the command in', () => {
     const c = ctx();
@@ -1536,6 +1614,66 @@ describe('layer 4 and 5: where their answers come from', () => {
   });
 });
 
+describe('the model keys Pi reads (scripts/cli-check/envKeys.ts)', () => {
+  it('finds Pi’s list from its command, its package hoisted or within Pi’s, and reads the variables it names', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'cli-check-pi-')));
+    try {
+      const list =
+        'const keys = {\n  "qwen-token-plan": ["QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"],\n  openai: "OPENAI_API_KEY",\n};';
+      for (const [name, aiAt] of [
+        ['hoisted', join('node_modules', '@earendil-works', 'pi-ai')],
+        ['nested', join('node_modules', '@earendil-works', 'pi-coding-agent', 'node_modules', '@earendil-works', 'pi-ai')],
+      ] as const) {
+        const root = join(base, name);
+        const cli = join(root, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle');
+        mkdirSync(cli, { recursive: true });
+        writeFileSync(join(cli, 'cli.js'), '');
+        mkdirSync(join(root, aiAt, 'dist'), { recursive: true });
+        writeFileSync(join(root, aiAt, 'dist', 'env-api-keys.js'), list);
+        mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true });
+        const bin = join(root, 'node_modules', '.bin', 'pi');
+        if (process.platform === 'win32') writeFileSync(bin, '');
+        else symlinkSync(join('..', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js'), bin);
+        const found = process.platform === 'win32' ? piEnvKeysFile(join(cli, 'cli.js')) : piEnvKeysFile(bin);
+        expect(found, name).toBe(join(root, aiAt, 'dist', 'env-api-keys.js'));
+        expect(envKeysOf(readFileSync(found!, 'utf8'))).toEqual([
+          'OPENAI_API_KEY',
+          'QWEN_TOKEN_PLAN_API_KEY',
+          'QWEN_TOKEN_PLAN_TEAM_API_KEY',
+        ]);
+        // Named bare (cli-check's default when it is on PATH): the one on PATH.
+        if (process.platform !== 'win32')
+          expect(piEnvKeysFile('pi', { PATH: join(root, 'node_modules', '.bin') }), `${name}, bare`).toBe(found);
+      }
+      // A global install on Windows: npm's `pi.cmd` in its own folder, Pi's packages within Pi's.
+      const npm = join(base, 'npm');
+      const nested = join(npm, 'node_modules', '@earendil-works', 'pi-coding-agent', 'node_modules', '@earendil-works', 'pi-ai', 'dist');
+      mkdirSync(nested, { recursive: true });
+      writeFileSync(join(nested, 'env-api-keys.js'), list);
+      const shim = process.platform === 'win32' ? 'pi.cmd' : 'pi';
+      writeFileSync(join(npm, shim), '');
+      // Another package's version hoisted beside it is not Pi's.
+      const hoisted = join(npm, 'node_modules', '@earendil-works', 'pi-ai', 'dist');
+      mkdirSync(hoisted, { recursive: true });
+      writeFileSync(join(hoisted, 'env-api-keys.js'), '');
+      expect(piEnvKeysFile(join(npm, shim))).toBe(join(nested, 'env-api-keys.js'));
+      expect(piEnvKeysFile('pi', { PATH: npm, PATHEXT: '.CMD' })).toBe(join(nested, 'env-api-keys.js'));
+      expect(piEnvKeysFile(join(base, 'none'))).toBeUndefined();
+      expect(piEnvKeysFile('pi', { PATH: join(base, 'none') })).toBeUndefined();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('names the variables the open agents would keep, but the cloud’s', () => {
+    expect(['AWS_ACCESS_KEY_ID', 'AWS_PROFILE', 'GOOGLE_CLOUD_PROJECT', 'GCLOUD_PROJECT', 'CLOUDFLARE_API_KEY'].every(cloudVar)).toBe(true);
+    expect(['AWS_BEARER_TOKEN_BEDROCK', 'GOOGLE_CLOUD_API_KEY', 'MINIMAX_API_KEY'].some(cloudVar)).toBe(false);
+    expect(
+      keptByOpenAgents(['OPENAI_API_KEY', 'NEW_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'AWS_BEARER_TOKEN_BEDROCK'], ['OPENAI_API_KEY']),
+    ).toEqual(['NEW_API_KEY', 'AWS_BEARER_TOKEN_BEDROCK']);
+  });
+});
+
 describe('getting a version apart (scripts/cli-check/obtain.ts)', () => {
   it("names where each CLI's version is for each system, from its maker", () => {
     expect(artifactFor('claude', '2.1.337', 'linux', 'x64')).toEqual({
@@ -1655,15 +1793,15 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   });
 
   it('checks each CLI that is behind once, until that version was checked or its issue holds the report', () => {
-    const rows = [row('claude', '2.1.337'), row('cline', CHECKED_VERSIONS.cline), row('pi', '1.5.2'), row('codex', '0.170.0')];
+    const rows = [row('claude', past('claude')), row('cline', CHECKED_VERSIONS.cline), row('pi', past('pi')), row('codex', '0.170.0')];
     const issues = [
-      withComments(1, 'claude', '2.1.337'),
-      withComments(2, 'pi', '1.5.2', [`old\n${reportMarker('pi', '1.5.2')}`]),
+      withComments(1, 'claude', past('claude')),
+      withComments(2, 'pi', past('pi'), [`old\n${reportMarker('pi', past('pi'))}`]),
       // Codex's issue tells of an older version: its newest has no report yet.
       withComments(3, 'codex', '0.169.0', [reportMarker('codex', '0.169.0')]),
     ];
     expect(ciMatrix(rows, issues)).toEqual([
-      { cli: 'claude', version: '2.1.337' },
+      { cli: 'claude', version: past('claude') },
       { cli: 'codex', version: '0.170.0' },
     ]);
     // No issue yet: still checked. The report step opens one only when the check found a problem.
@@ -1680,11 +1818,11 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     // On a pull request: every CLI's newest, behind or not.
     expect(
       ciMatrix(
-        [row('claude', '2.1.337'), row('cline', CHECKED_VERSIONS.cline), { provider: 'muse', checked: '1.4.18', status: 'unknown' }],
+        [row('claude', past('claude')), row('cline', CHECKED_VERSIONS.cline), { provider: 'muse', checked: '1.4.18', status: 'unknown' }],
         'pull_request',
       ),
     ).toEqual([
-      { cli: 'claude', version: '2.1.337' },
+      { cli: 'claude', version: past('claude') },
       { cli: 'cline', version: CHECKED_VERSIONS.cline },
     ]);
   });

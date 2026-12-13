@@ -54,6 +54,7 @@ const { createApp, hookHash } = await import('../src/server/app');
 const { AppPreviews } = await import('../src/server/appPreviews');
 const { openDatabase, withholdFile } = await import('../src/server/db');
 const { Hub } = await import('../src/server/hub');
+const { t } = await import('../src/server/i18n');
 const { Orchestrator } = await import('../src/server/orchestrator');
 const { ProviderService } = await import('../src/server/providers');
 const { SettingsStore } = await import('../src/server/settings');
@@ -1445,10 +1446,20 @@ describe('settings', () => {
   it("sets the CLIs' own folder: created when missing, never the home folder itself", async () => {
     const put = (body: unknown) => app.request('/api/settings', json('PUT', body));
     const home = join(project, 'relay-agents');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const set = await put({ agentHome: home });
     expect(set.status).toBe(200);
     expect(((await set.json()) as SettingsView).agentHome).toBe(home);
     expect(statSync(home).isDirectory()).toBe(true);
+    // In a temp folder (as the tests' are), where any run may write: said in the server's log (none on Windows).
+    const said = warn.mock.calls.flat().filter((m) => String(m).includes(`The CLIs' own folder ${home} is in a temp folder`));
+    expect(said.length).toBe(process.platform === 'win32' ? 0 : 1);
+    // Moved on: the folder just left, still there and still holding its accounts' folders, said too.
+    warn.mockClear();
+    expect((await put({ agentHome: join(project, 'relay-agents-2') })).status).toBe(200);
+    const left = warn.mock.calls.flat().filter((m) => String(m).includes(`${home}, a folder the CLIs' own folder was in`));
+    warn.mockRestore();
+    expect(left.length).toBe(process.platform === 'win32' ? 0 : 1);
 
     expect((await put({ agentHome: '~' })).status).toBe(400);
     expect((await put({ agentHome: '/' })).status).toBe(400);
@@ -1456,6 +1467,16 @@ describe('settings', () => {
     const file = join(project, 'plain.txt');
     writeFileSync(file, '');
     expect((await put({ agentHome: file })).status).toBe(400);
+    // A path the CLIs' sandboxes would read as a pattern, in the account folders they keep from one another: never made.
+    // Taken on Windows, where no CLI keeps a path from a run (and `*` and `?` name no file).
+    if (process.platform === 'win32') expect((await put({ agentHome: join(project, 'agents [work]') })).status).toBe(200);
+    else
+      for (const name of ['agents [work]', 'agents*', 'agents?']) {
+        const res = await put({ agentHome: join(project, name) });
+        expect(res.status, name).toBe(400);
+        expect(((await res.json()) as { error: string }).error, name).toBe(t().agentHomePattern(join(project, name)));
+        expect(existsSync(join(project, name)), name).toBe(false);
+      }
 
     const off = (await (await put({ agentHome: '  ' })).json()) as SettingsView;
     expect(off.agentHome).toBe('');

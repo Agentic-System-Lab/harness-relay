@@ -224,7 +224,7 @@ export function piSettings(compaction?: Record<string, { reserveTokens: number; 
   };
 }
 
-/** The tokens Pi keeps for one answer by default (`maxTokens`), and its compaction's (`reserveTokens`, `keepRecentTokens`; Pi 1.5.1). */
+/** The tokens Pi keeps for one answer by default (`maxTokens`), and its compaction's (`reserveTokens`, `keepRecentTokens`; Pi 1.5.1, the same in 1.10.0). */
 export const PI_DEFAULTS = { maxTokens: 16_384, reserveTokens: 16_384, keepRecentTokens: 20_000 };
 
 /**

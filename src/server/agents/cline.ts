@@ -26,8 +26,8 @@ import { openAgentHome, type OpenAgentDefinition, type OpenCatalog, type OpenRun
 import { AgentRunError, webSearchDetail, type McpServerSpec, type RunOptions, type RunResult } from './types';
 
 /*
- * Cline: `cline` (npm `cline`) over ACP, `cline --acp`, checked with 3.0.74 (its source at the tag
- * `cli-v3.0.74`, and the real CLI with isolated homes). The `cline` on PATH is a small Node launcher
+ * Cline: `cline` (npm `cline`) over ACP, `cline --acp`, checked with 3.0.76 (its source at the tag
+ * `cli-v3.0.76`, and the real CLI with isolated homes). The `cline` on PATH is a small Node launcher
  * that starts the Bun-compiled CLI next to it. See docs/open-agents.md, "Cline".
  *
  * What it does with ACP, and what this adapter does about it:
@@ -163,10 +163,12 @@ const flagsFile = (data: string) => join(data, 'cache', 'feature-flags.json');
 
 /** Its global settings: telemetry and updates off, and the tools and plugins left out of the run. */
 export function clineGlobalSettings(o: Pick<RunOptions, 'nativeOff' | 'nativeItems'> = {}): Record<string, unknown> {
-  // Its subagents: the `spawn_agent` tool, which its ACP settings have on (`enableSpawnAgent`, Cline 3.0.74).
+  // Its subagents: the `spawn_agent` tool, which its ACP settings have on (`enableSpawnAgent`, Cline 3.0.74), and
+  // `ux_verifier` (3.0.75), a subagent of its own that it offers only beside `spawn_agent`: both left out, whatever
+  // it gates on which.
   const tools = [
     ...(o.nativeOff?.includes('skills') ? ['skills'] : []),
-    ...(o.nativeOff?.includes('subagents') ? ['spawn_agent'] : []),
+    ...(o.nativeOff?.includes('subagents') ? CLINE_SUBAGENT_TOOLS : []),
     ...(o.nativeItems?.tools ?? []),
   ];
   const plugins = o.nativeItems?.plugins ?? [];
@@ -214,13 +216,14 @@ export function clineApiKey(run: BackendRun): string {
   return run.env[API_BACKEND_ENV[run.kind]] ?? '';
 }
 
+/** The reasoning effort a run gives Cline as `--thinking`; undefined: none, so thinking is off. */
+export const clineEffort = (o: Pick<RunOptions, 'effort'>): string | undefined =>
+  o.effort && CLINE_EFFORTS.includes(o.effort) ? o.effort : undefined;
+
 /** Its arguments: ACP, always-approve with full access, the reasoning effort as `--thinking`. */
 export function clineArgs(o: Pick<RunOptions, 'permission' | 'effort'>): string[] {
-  return [
-    '--acp',
-    ...(o.permission === 'full' ? ['--auto-approve', 'true'] : []),
-    ...(o.effort && CLINE_EFFORTS.includes(o.effort) ? ['--thinking', o.effort] : []),
-  ];
+  const effort = clineEffort(o);
+  return ['--acp', ...(o.permission === 'full' ? ['--auto-approve', 'true'] : []), ...(effort ? ['--thinking', effort] : [])];
 }
 
 function writeJson(path: string, value: unknown): void {
@@ -367,7 +370,11 @@ function inputFacts(
   }
 }
 
-/** Cline's tools whose ACP kind is wrong or missing for the permission: `apply_patch` edits, `skills` only reads its instructions. */
+/**
+ * Cline's tools whose ACP kind is wrong or missing for the permission: `apply_patch` edits, `skills` only reads its
+ * instructions, and its subagents are no thinking (Cline sends `think` for `spawn_agent`): theirs run every tool
+ * without asking, so read-only never runs one by itself (it asks), should one be offered despite `CLINE_SUBAGENT_TOOLS`.
+ */
 const KIND: Record<string, string> = {
   run_commands: 'execute',
   read_files: 'read',
@@ -376,7 +383,8 @@ const KIND: Record<string, string> = {
   editor: 'edit',
   apply_patch: 'edit',
   skills: 'read',
-  spawn_agent: 'think',
+  spawn_agent: 'other',
+  ux_verifier: 'other',
 };
 
 /**
@@ -491,25 +499,41 @@ function rpcText(err: unknown): string {
   return raw.replace(/^Internal error:\s*/i, '').trim();
 }
 
-/** A prompt Cline failed, in words the user can act on: the key, the model, the endpoint, or Cline's own reason. */
-export function clineError(err: unknown, run: Pick<BackendRun, 'kind' | 'backend' | 'model' | 'endpoint'>): AgentRunError {
+/**
+ * A prompt Cline failed, in words the user can act on: the key, the model, the reasoning effort it sent (`effort`,
+ * `clineEffort()`), the endpoint, or Cline's own reason.
+ */
+export function clineError(err: unknown, run: Pick<BackendRun, 'kind' | 'backend' | 'model' | 'endpoint'>, effort?: string): AgentRunError {
   const detail = rpcText(err);
   const where = run.endpoint?.name || run.backend;
   const code = err instanceof RpcError ? err.code : undefined;
-  if (
+  // What is read of it, as `classifyRunError()` reads: a reason is short, and some of these expressions take longer than
+  // linear time on a long one.
+  const text = detail.slice(0, 4000);
+  // A key, or a token, it names as refused ("invalid_token", "Invalid bearer token"; never "invalid_request_error" or
+  // "max_tokens", which a model's limits and reasoning settings are refused in).
+  const keyRefused =
     code === -32000 ||
-    /api[ _-]?key|unauthori[sz]ed|authenticat|\b401\b|\b403\b|forbidden|permission denied|invalid.*token/i.test(detail)
-  ) {
-    return new AgentRunError(t().clineBadKey(where, detail), false, undefined, 'auth');
-  }
+    /api[ _-]?key|unauthori[sz]ed|authenticat|\b401\b|\b403\b|forbidden|permission denied/i.test(text) ||
+    /\binvalid[ _-]?(?:or[ _-]expired[ _-]?)?(?:(?:api|auth|authori[sz]ation|access|bearer|oauth|session|refresh|jwt|id|user|personal|proxy|server)[ _-]?){0,3}(?:token|key)\b/i.test(
+      text,
+    );
+  // The model refused the reasoning setting Cline sent: `--thinking`, or without one thinking off, which Cline sends
+  // as effort "none" for a reasoning model it does not list (OpenAI's before gpt-5.1 take no "none").
   if (
-    /model\b.*(does not exist|not found|not_found|unknown|invalid|not supported|no access)|no such model|unknown model|\b404\b/i.test(
-      detail,
-    )
+    !keyRefused &&
+    /reasoning[._ ]?effort|thinking[._ ]?(type|budget|config|level|mode)|budget[._ ]?tokens/i.test(text) &&
+    /unsupported|not supported|does not support|invalid|not allowed|supported values|unrecognized|must be|should be/i.test(text)
+  ) {
+    return new AgentRunError(t().clineBadEffort(run.model, effort, detail), false, undefined, 'model');
+  }
+  if (keyRefused) return new AgentRunError(t().clineBadKey(where, detail), false, undefined, 'auth');
+  if (
+    /model\b.*(does not exist|not found|not_found|unknown|invalid|not supported|no access)|no such model|unknown model|\b404\b/i.test(text)
   ) {
     return new AgentRunError(t().clineBadModel(run.model, where, detail), false, undefined, 'model');
   }
-  if (/cannot connect|unable to connect|econnrefused|enotfound|fetch failed|getaddrinfo|connection refused|timed? ?out/i.test(detail)) {
+  if (/cannot connect|unable to connect|econnrefused|enotfound|fetch failed|getaddrinfo|connection refused|timed? ?out/i.test(text)) {
     return new AgentRunError(t().clineUnreachable(run.endpoint ? run.endpoint.baseUrl : where, detail), false, undefined, 'connection');
   }
   return new AgentRunError(t().clineFailed(detail));
@@ -604,7 +628,7 @@ export function wrapClineConnection(conn: JsonRpcConnection, sessionId: string, 
       result = await request(method, params);
     } catch (err) {
       if (signal.aborted || err instanceof AgentRunError) throw err;
-      throw clineError(err, ctx.run);
+      throw clineError(err, ctx.run, clineEffort(ctx.o));
     }
     let after = readClineUsage(file);
     for (let waited = 0; sameUsage(after, before) && waited < waitMs && !signal.aborted; waited += 100) {
@@ -737,8 +761,8 @@ type ClineItem = {
 
 /**
  * The built-in tools of Cline's ACP sessions, by the name `disabledTools` takes. OpenAI models get
- * `apply_patch` where the others get `editor`; `skills` only when there are skills. (`cline config`
- * lists `ask_question` and the agent-team tools too, which ACP sessions never offer.)
+ * `apply_patch` where the others get `editor`; `skills` only when there are skills; `ux_verifier` (3.0.75) only beside
+ * `spawn_agent`. (`cline config` lists `ask_question` and the agent-team tools too, which ACP sessions never offer.)
  */
 export const CLINE_BUILTIN_TOOLS = [
   'read_files',
@@ -749,7 +773,11 @@ export const CLINE_BUILTIN_TOOLS = [
   'apply_patch',
   'skills',
   'spawn_agent',
+  'ux_verifier',
 ];
+
+/** Its tools that start a subagent, which gets no tool policy and no approval callback: left out together. */
+export const CLINE_SUBAGENT_TOOLS = ['spawn_agent', 'ux_verifier'];
 
 /** The kinds `cline config <kind> --json` lists, as the native probe asks them. */
 export const CLINE_CONFIG_KINDS = ['rules', 'skills', 'hooks', 'agents', 'plugins'] as const;

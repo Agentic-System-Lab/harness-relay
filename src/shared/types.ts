@@ -936,8 +936,8 @@ export function nativeOffFor(provider: Provider, parts: readonly string[]): Nati
  * check sees no path for them; Grok's run in the background and wake it once done, and whether that turn
  * reaches Harness Relay over ACP (which its turn now waits for) still needs a live run;
  * OpenCode's would wait on a question no one is asked; OpenHands' act without asking, and so do
- * Cline's: its `spawn_agent` gives the subagent no tool policy and no approval callback, so its
- * policy check asks about nothing (`@cline/core` and `@cline/agents` in Cline 3.0.75). Settings' switch
+ * Cline's: its `spawn_agent` (and `ux_verifier`, offered beside it from 3.0.75) gives the subagent no tool policy
+ * and no approval callback, so its policy check asks about nothing (`@cline/core` and `@cline/agents` in Cline 3.0.75). Settings' switch
  * then reaches their runs at full access only.
  */
 export const SUBAGENTS_FULL_ACCESS_ONLY: readonly Provider[] = ['codex', 'grok', 'opencode', 'openhands', 'cline'];

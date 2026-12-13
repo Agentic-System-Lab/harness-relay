@@ -118,7 +118,7 @@ describe('the computer over the HTTP API', () => {
         },
         close: () => undefined,
       }),
-      found: () => (available ? { bin: '/x/cua', version: '0.31.7', own: true } : undefined),
+      found: () => (available ? { bin: '/x/cua', version: '0.31.22', own: true } : undefined),
       ...kept,
       ...(direct ? { direct: { ref: 'direct:computer:3211', address: 'computer:3211' } } : {}),
       dataDir: join(root, 'data'),
@@ -232,7 +232,7 @@ describe('the computer over the HTTP API', () => {
     const settings = (await (await app.request('/api/computer', { headers })).json()) as { computers: unknown[]; installs: string };
     const name = computerName(join(root, 'data'), folderKey(root));
     expect(settings).toMatchObject({
-      cua: { version: '0.31.7' },
+      cua: { version: '0.31.22' },
       computers: [{ name, folder: folderKey(root), chats: ['Try the app'], status: 'ready' }],
     });
     const del = (path: string) => app.request(path, { method: 'DELETE', headers: { ...headers, 'content-type': 'application/json' } });

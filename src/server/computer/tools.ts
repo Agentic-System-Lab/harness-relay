@@ -20,6 +20,16 @@ function coordinate(args: Record<string, unknown>, key: string): number {
   return n;
 }
 
+/**
+ * The button of a click: right or middle, else none (the left one). A double click is with the left one only:
+ * Cua's `computer_double_click` takes no button, so one of another would be a left one.
+ */
+function clickButton(args: Record<string, unknown>): 'right' | 'middle' | undefined {
+  const button = args.button === 'right' || args.button === 'middle' ? args.button : undefined;
+  if (args.double === true && button) throw new Error('a double click is with the left button only');
+  return button;
+}
+
 const KEYS = /^(?:[a-z0-9_]{1,16}|[-=[\];'`,./\\])(?:\+(?:[a-z0-9_]{1,16}|[-=[\];'`,./\\])){0,4}$/;
 
 /** A key, or keys joined by `+`, as Cua names them; or why not. */
@@ -52,24 +62,25 @@ export function computerTools(computer: ComputerService, tmpDir: () => string): 
       group: 'computer',
       tier: 'act',
       description:
-        "Click at a point of the computer's screen, in the latest screenshot's pixels (left button by default; double for a double click). Asked about first below full access. Take a screenshot afterwards to see what it did.",
+        "Click at a point of the computer's screen, in the latest screenshot's pixels (left button by default; double for a double click, with the left button only). Asked about first below full access. Take a screenshot afterwards to see what it did.",
       inputSchema: {
         type: 'object',
         properties: {
           x: at('Pixels from the left of the latest screenshot.'),
           y: at('Pixels from the top of the latest screenshot.'),
           button: { type: 'string', enum: ['left', 'right', 'middle'] },
-          double: { type: 'boolean', description: 'A double click.' },
+          double: { type: 'boolean', description: 'A double click, with the left button only.' },
         },
         required: ['x', 'y'],
         additionalProperties: false,
       },
-      describe: (a) => ({ title: t().computer.gw.click(Number(a.x), Number(a.y), a.double === true, String(a.button ?? 'left')) }),
+      // Refused before anything is asked (the gateway takes a description's error for a refusal), and again when run.
+      describe: (a) => ({ title: t().computer.gw.click(Number(a.x), Number(a.y), a.double === true, clickButton(a) ?? 'left') }),
       unavailable,
       run: async (a, ctx) => {
         const x = coordinate(a, 'x');
         const y = coordinate(a, 'y');
-        const button = a.button === 'right' || a.button === 'middle' ? a.button : undefined;
+        const button = clickButton(a);
         const what = () => t().computer.gw.click(x, y, a.double === true, button ?? 'left');
         return computer.call(
           ctx,

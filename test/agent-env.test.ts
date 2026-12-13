@@ -1,14 +1,17 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../src/shared/types';
 import {
   MAX_PASS_ENV,
+  CLAUDE_FEATURE_SWITCHES,
+  CLAUDE_PROVIDER_SWITCHES,
   MODEL_ADDRESS_VARS,
   MODEL_KEY_VARS,
   OWN_KEY_VARS,
   SIGN_IN_ORDER,
+  claudeProviderSwitch,
   codexConfigKeys,
   codexHomeFor,
   codexHomeKeys,
@@ -17,6 +20,8 @@ import {
   withheldEnv,
   type SignInProvider,
 } from '../src/server/agentEnv';
+import { cloudVar, keptByOpenAgents } from '../scripts/cli-check/envKeys';
+import { SHAPES_DIR } from '../scripts/cli-check/layers';
 import { INHERITED_BACKEND_VARS } from '../src/server/backends';
 import { openDatabase, type Database } from '../src/server/db';
 import type { SecretStore } from '../src/server/secrets';
@@ -73,6 +78,23 @@ describe('the lists of model keys', () => {
     expect(addresses.size).toBe(MODEL_ADDRESS_VARS.length);
   });
 
+  it('takes every model key Pi reads out of the open agents’ environment, but the cloud’s, as its package lists them', () => {
+    // Recorded by `scripts/cli-check.ts pi --accept` from Pi's own list (its package's `env-api-keys.js`).
+    const shape = JSON.parse(readFileSync(join(SHAPES_DIR, 'pi', 'probe.json'), 'utf8')) as {
+      version: string;
+      shapes: { probe: { results: Record<string, string[]> } };
+    };
+    const listed = shape.shapes.probe.results.envKeys!;
+    expect(listed).toContain('fact:list=read');
+    expect(listed.filter((e) => e.startsWith('fact:kept='))).toEqual([]);
+    const names = listed.filter((e) => e.startsWith('env:')).map((e) => e.slice(4));
+    expect(names.length).toBeGreaterThan(50);
+    expect(names).toEqual(expect.arrayContaining(['QWEN_TOKEN_PLAN_API_KEY', 'MINIMAX_API_KEY', 'AWS_ACCESS_KEY_ID']));
+    expect(keptByOpenAgents(names, INHERITED_BACKEND_VARS)).toEqual([]);
+    // The cloud's stay, as for every CLI: none of them is a model key withheld from the others.
+    for (const name of names.filter(cloudVar)) expect(INHERITED_BACKEND_VARS as readonly string[], name).not.toContain(name);
+  });
+
   it("counts each CLI's own sign-in among the keys, and keeps it its own", () => {
     for (const p of SIGN_IN) {
       for (const k of CREDENTIAL_ENV[p]) {
@@ -94,6 +116,17 @@ describe('the lists of model keys', () => {
   });
 });
 
+describe("Claude Code's switches to a model provider", () => {
+  it('counts every CLAUDE_CODE_USE_ variable but those of a tool or a transport, so that a newer one is one too', () => {
+    for (const s of CLAUDE_PROVIDER_SWITCHES) expect(claudeProviderSwitch(s), s).toBe(true);
+    for (const s of CLAUDE_FEATURE_SWITCHES) expect(claudeProviderSwitch(s), s).toBe(false);
+    expect(claudeProviderSwitch('CLAUDE_CODE_USE_SOMETHING_NEW')).toBe(true);
+    expect(claudeProviderSwitch('ANTHROPIC_BASE_URL')).toBe(false);
+    // Each known one is what the default account runs on when on, ahead of any key.
+    for (const s of CLAUDE_PROVIDER_SWITCHES) expect(envSignIn('claude', { ANTHROPIC_API_KEY: 'k', [s]: '1' }), s).toBe(s);
+  });
+});
+
 describe('the sign-in a default account runs on (envSignIn)', () => {
   it('lists every variable each CLI takes a sign-in from, in its order', () => {
     for (const p of SIGN_IN) for (const k of CREDENTIAL_ENV[p]) expect(SIGN_IN_ORDER[p], `${p}: ${k}`).toContain(k);
@@ -109,6 +142,17 @@ describe('the sign-in a default account runs on (envSignIn)', () => {
       'ANTHROPIC_API_KEY',
     );
     expect(envSignIn('copilot', { GITHUB_TOKEN: 'g', GH_TOKEN: 'h' })).toBe('GH_TOKEN');
+    // Then a profile it is told to use, then workload identity federation, which takes its organization
+    // too (Claude Code 2.1.346 with a stand-in for Anthropic's API: each took the next one's place).
+    const org = { ANTHROPIC_ORGANIZATION_ID: 'org', ANTHROPIC_IDENTITY_TOKEN_FILE: '/run/token' };
+    expect(envSignIn('claude', { CLAUDE_CODE_OAUTH_TOKEN: 'o', ANTHROPIC_PROFILE: 'work' })).toBe('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(envSignIn('claude', { ANTHROPIC_PROFILE: 'work', ANTHROPIC_FEDERATION_RULE_ID: 'fdrl', ...org })).toBe('ANTHROPIC_PROFILE');
+    expect(envSignIn('claude', { ANTHROPIC_FEDERATION_RULE_ID: 'fdrl', ...org })).toBe('ANTHROPIC_FEDERATION_RULE_ID');
+    expect(envSignIn('claude', { ANTHROPIC_FEDERATION_RULE_ID: 'fdrl' })).toBeUndefined();
+    expect(envSignIn('claude', org)).toBeUndefined();
+    expect(
+      envSignIn('claude', { ANTHROPIC_PROFILE: 'work', ANTHROPIC_FEDERATION_RULE_ID: 'fdrl', ...org }, 'ANTHROPIC_API_KEY'),
+    ).toBeUndefined();
     expect(envSignIn('grok', {})).toBeUndefined();
     expect(envSignIn('opencode', { OPENAI_API_KEY: 'k' })).toBeUndefined();
   });

@@ -633,6 +633,8 @@ const zhTW = {
   copilotRejectedMode: (err: string) => `Copilot 無法切換到 agent 模式，或照權限設定 allow-all：${err}`,
   copilotSignIn: (err: string) => `Copilot 尚未登入（${err}）。請到「設定」的 Copilot 登入 GitHub，或設定 GitHub token。`,
   copilotConfigFailed: (err: string) => `無法替這一輪準備 Copilot 的設定：${err}`,
+  copilotCreditLimitTooOld: (version: string, from: string) =>
+    `Copilot ${version} 不會遵守這位成員的 AI 點數上限（要 ${from} 起才會），所以這一輪沒有開始。請更新它，或到「設定 → Copilot」安裝新版，也可以在團隊設定移除這個上限。`,
   copilotSandbox: (problem: string) =>
     `這一輪沒有開始：Copilot 的沙箱不是 Harness Relay 設定的樣子（${problem}），所以低於完整權限時它的指令不能執行。請更新 Copilot CLI，確認這台電腦能執行它的沙箱（Linux 需要 bubblewrap 等工具），或改用完全存取。`,
   copilotKeptWritable: (dir: string) =>
@@ -718,7 +720,9 @@ const zhTW = {
   pushTaken: '這個推播訂閱屬於另一個已登入的瀏覽器。',
   pushGone: '瀏覽器的推播服務說這個訂閱已經不存在：請重新訂閱。',
   cwdHoldsAgents: (dir: string, folder: string) =>
-    `資料夾「${dir}」包含或位於「${folder}」，那裡的檔案決定成員怎麼執行（家目錄裡的設定、CLI 自己的資料夾或它的程式）。在「允許修改檔案」下，成員不經詢問就能修改這些檔案，也就能繞過自己的沙箱。請改用專案的資料夾，或唯讀模式。`,
+    `資料夾「${dir}」包含、位於或經由連結通往「${folder}」，那裡的檔案決定成員怎麼執行（家目錄裡的設定、CLI 自己的資料夾或它的程式）。在「允許修改檔案」下，成員不經詢問就能修改這些檔案，也就能繞過自己的沙箱。請改用專案的資料夾，或唯讀模式。`,
+  cwdHoldsFormerAgents: (dir: string, folder: string) =>
+    `資料夾「${dir}」包含、位於或經由連結通往「${folder}」，那是各 CLI 自己的資料夾以前待過的地方（或留下的帳號資料夾），裡面可能還留著各帳號的登入狀態與設定。在「允許修改檔案」下，成員不經詢問就能搬動或修改它們。不需要它時，刪除「${folder}」即可解除這個限制；否則請改用其他資料夾，或改用唯讀模式。`,
   protectedPattern: (path: string) =>
     `Harness Relay 無法保護「${path}」：它的名稱含有 *、? 或 [，成員的沙箱會把它當成樣式。請改名或搬到別處，或改用完全存取。`,
   grokSettingsChanged: (names: string) =>
@@ -792,6 +796,10 @@ const zhTW = {
     `Cline 的模型來源「${where}」拒絕了 API key：${e}。請到「設定 → 成員 → 模型連線」檢查這把 key。`,
   clineBadModel: (model: string, where: string, e: string) =>
     `模型來源「${where}」沒有 Cline 要用的模型「${model}」：${e}。請改選這個來源提供的模型。`,
+  clineBadEffort: (model: string, effort: string | undefined, e: string) =>
+    effort
+      ? `模型「${model}」不接受 Cline 送出的推理強度「${effort}」：${e}。請在團隊設定為這位成員改選推理強度，或改用別的模型。`
+      : `模型「${model}」不接受關閉思考（成員沒有設定推理強度時，Cline 會要求關閉）：${e}。請在團隊設定為這位成員選一個推理強度，或改用別的模型。`,
   clineUnreachable: (where: string, e: string) =>
     `Cline 連不上模型來源「${where}」：${e}。請確認端點正在執行、網址正確（設定 → 成員 → 模型連線）。`,
   clineFailed: (e: string) => `Cline 沒有完成這一輪：${e}`,
@@ -1741,6 +1749,7 @@ const zhTW = {
     `${cli} 只會拿到「設定 → 成員 → 模型連線」裡它這次用的金鑰，不會拿到啟動 Harness Relay 的環境裡的任何金鑰。`,
   desktopLangNotHere: '只有在執行 Harness Relay 的這台電腦上，桌面 app 自己的視窗才能設定它選單的語言。',
   agentHomeTooBroad: (dir: string) => `請用一個專用的資料夾（例如 ~/.relay-agents），不要用 ${dir}`,
+  agentHomePattern: (dir: string) => `請用路徑裡沒有 *、? 或 [ 的資料夾：各 CLI 的沙箱會把 ${dir} 當成樣式，擋不住帳號彼此的資料夾`,
   agentHomeCreateFailed: (dir: string, reason: string) => `無法建立資料夾 ${dir}（${reason}）`,
   agentHomeNotAbsolute: (dir: string) => `請填完整路徑，或以 ~ 開頭的路徑（例如 ~/.relay-agents），不要用 ${dir}`,
   agentHomeInside: (dir: string, folder: string) =>
@@ -1796,7 +1805,9 @@ const zhTW = {
     worktreeReadOnly: '成員的 worktree 在這裡只能檢視：要改動資料夾，請套用它的結果。',
     relayFolder: '「檔案」不會改動這個資料夾：裡面有 Harness Relay 本身、它的資料或語音輸入的資料夾。',
     agentFolder: (folder: string) =>
-      `「檔案」不會改動這個資料夾：它包含 ${folder}，那裡決定成員怎麼執行（家目錄或某個 CLI 自己的資料夾）。`,
+      `「檔案」不會改動這個資料夾：它包含、位於或經由連結通往 ${folder}，那裡決定成員怎麼執行（家目錄或某個 CLI 自己的資料夾）。`,
+    formerAgentFolder: (folder: string) =>
+      `「檔案」不會改動這個資料夾：它包含、位於或經由連結通往 ${folder}，那是各 CLI 自己的資料夾以前待過的地方（或留下的帳號資料夾），裡面可能還留著各帳號的登入狀態與設定。不需要它時，刪除它即可解除這個限制。`,
     link: '「檔案」不會透過符號連結寫入：請到它實際所在的位置開啟。',
     protectedPath: '「檔案」不會寫入這裡：Harness Relay 不讓成員碰這個位置（它的資料、瀏覽器的設定檔或存放權杖的檔案）。',
     isFolder: (name: string) => `這裡已經有一個叫「${name}」的資料夾。`,
@@ -2458,6 +2469,8 @@ const en: ServerMessages = {
   copilotRejectedMode: (err) => `Copilot could not switch to its agent mode, or set allow-all as the permission says: ${err}`,
   copilotSignIn: (err) => `Copilot is not signed in (${err}). Sign in to GitHub under Copilot in Settings, or set a GitHub token.`,
   copilotConfigFailed: (err) => `Could not prepare Copilot's settings for this turn: ${err}`,
+  copilotCreditLimitTooOld: (version, from) =>
+    `Copilot ${version} would not keep this member's AI credit limit (it does from ${from}), so this turn did not start. Update it, or install a current one in Settings → Copilot; or remove the limit in the team editor.`,
   copilotSandbox: (problem) =>
     `The turn did not start: Copilot's sandbox is not as Harness Relay set it up (${problem}), so its commands may not run below full access. Update Copilot CLI, check that this computer can run its sandbox (on Linux it needs bubblewrap and a few other tools), or use full access.`,
   copilotKeptWritable: (dir) =>
@@ -2548,7 +2561,9 @@ const en: ServerMessages = {
   pushTaken: 'This push subscription belongs to another signed-in browser.',
   pushGone: "The browser's push service says this subscription is gone: subscribe again.",
   cwdHoldsAgents: (dir, folder) =>
-    `The folder ${dir} holds or is inside ${folder}, where files decide how the members run (the settings in your home folder, a CLI's own folder or its program). With "Allow file changes", members change files there without asking, so they could get around their sandbox. Choose your project's folder instead, or read-only.`,
+    `The folder ${dir} holds, is inside, or has a link on the way to ${folder}, where files decide how the members run (the settings in your home folder, a CLI's own folder or its program). With "Allow file changes", members change files there without asking, so they could get around their sandbox. Choose your project's folder instead, or read-only.`,
+  cwdHoldsFormerAgents: (dir, folder) =>
+    `The folder ${dir} holds, is inside, or has a link on the way to ${folder}, a folder the CLIs' own folder was in before (or an account folder left from it) that may still hold its accounts' sign-ins and settings. With "Allow file changes", members could move or change them without asking. Delete ${folder} when you no longer need it to lift this refusal, or choose another folder or read-only.`,
   protectedPattern: (path) =>
     `Harness Relay cannot protect ${path}: its name has *, ? or [, which the members' sandboxes read as a pattern. Rename or move it, or use full access.`,
   grokSettingsChanged: (names) =>
@@ -2622,6 +2637,10 @@ const en: ServerMessages = {
     `The model backend "${where}" refused Cline's API key: ${e}. Check the key in Settings → Members → Model connections.`,
   clineBadModel: (model, where, e) =>
     `The model backend "${where}" has no model "${model}" for Cline: ${e}. Pick a model this backend offers.`,
+  clineBadEffort: (model, effort, e) =>
+    effort
+      ? `The model "${model}" does not take the reasoning effort "${effort}" Cline sent: ${e}. Pick another effort for this member in the team editor, or another model.`
+      : `The model "${model}" does not take thinking off, which Cline asks for when the member has no reasoning effort set: ${e}. Pick an effort for this member in the team editor, or another model.`,
   clineUnreachable: (where, e) =>
     `Cline cannot reach the model backend "${where}": ${e}. Check that the endpoint is running and its URL is right (Settings → Members → Model connections).`,
   clineFailed: (e) => `Cline did not finish this turn: ${e}`,
@@ -3615,6 +3634,8 @@ const en: ServerMessages = {
     `${cli} gets only its run's key from Settings → Members → Model connections, never one of the environment Harness Relay was started with.`,
   desktopLangNotHere: "Only the desktop app's own window, on the computer that runs Harness Relay, sets the language of its menus.",
   agentHomeTooBroad: (dir) => `Use a folder of its own (for example ~/.relay-agents), not ${dir}`,
+  agentHomePattern: (dir) =>
+    `Use a folder whose path has no *, ? or [: the CLIs' sandboxes would read ${dir} as a pattern, and could not keep the accounts' folders from one another`,
   agentHomeCreateFailed: (dir, reason) => `Could not create the folder ${dir} (${reason})`,
   agentHomeNotAbsolute: (dir) => `Enter a full path, or one that starts with ~ (for example ~/.relay-agents), not ${dir}`,
   agentHomeInside: (dir, folder) =>
@@ -3671,7 +3692,9 @@ const en: ServerMessages = {
     worktreeReadOnly: "A member's worktree is read-only here: apply its result to change the folder.",
     relayFolder: 'Files does not change this folder: it holds Harness Relay itself, its data or voice input’s folder.',
     agentFolder: (folder) =>
-      `Files does not change this folder: it holds ${folder}, which decides how the members run (the home folder or a CLI's own folder).`,
+      `Files does not change this folder: it holds, is inside, or has a link on the way to ${folder}, which decides how the members run (the home folder or a CLI's own folder).`,
+    formerAgentFolder: (folder) =>
+      `Files does not change this folder: it holds, is inside, or has a link on the way to ${folder}, a folder the CLIs' own folder was in before (or an account folder left from it) that may still hold its accounts' sign-ins and settings. Delete it when you no longer need it to lift this.`,
     link: 'Files does not write through a symbolic link: open the file where it really is.',
     protectedPath:
       "Files does not write here: Harness Relay keeps this place from the members (its data, a browser's profile or a file of tokens).",

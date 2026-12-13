@@ -442,7 +442,10 @@ export function withEndpointModels(p: EndpointCli, d: DiscoveredModels, endpoint
 /**
  * Muse Code's models: those of the catalog it keeps once signed in (`museCatalog`), else a fixed list
  * (`MUSE_MODELS`); the account's own default model and effort from its `settings.json` (`model`,
- * `reasoning_effort`), else the catalog's default model and Muse's effort (`high`).
+ * `reasoning_effort`), else the catalog's default model and Muse's own effort. Muse's own is `high`
+ * without a catalog, and with one each model's top effort of it up to `max` (`high` for a model it lists
+ * none of): `muse --help` 1.4.28, "default: high, or Meta's top served tier up to max", and what muse
+ * 1.4.18 and 1.4.28 sent a stand-in for the Meta API (`max` for Spark 1.3 once the catalog was there).
  */
 export function discoverMuse(env: NodeJS.ProcessEnv): DiscoveredModels {
   let own: Record<string, unknown> = {};
@@ -453,17 +456,18 @@ export function discoverMuse(env: NodeJS.ProcessEnv): DiscoveredModels {
   }
   const model = typeof own.model === 'string' && own.model.trim() ? own.model.trim() : undefined;
   const effort =
-    typeof own.reasoning_effort === 'string' && MUSE_EFFORT_LIST.includes(own.reasoning_effort as never) ? own.reasoning_effort : 'high';
+    typeof own.reasoning_effort === 'string' && MUSE_EFFORT_LIST.includes(own.reasoning_effort as never) ? own.reasoning_effort : undefined;
   const catalog = museCatalog(env);
   const listed = catalog?.models ?? MUSE_MODELS;
-  const models = model && !listed.some((m) => m.id === model) ? [...listed, { id: model }] : listed;
+  const models: ModelOption[] = model && !listed.some((m) => m.id === model) ? [...listed, { id: model }] : listed;
   const def = model ?? catalog?.defaultModel;
   return {
     provider: 'muse',
-    models,
+    // With a catalog, each model's own default (`MUSE_EFFORTS` goes up to `max`: its top one is that).
+    models: catalog ? models.map((m) => ({ ...m, defaultEffort: m.efforts?.at(-1) ?? 'high' })) : models,
     efforts: MUSE_EFFORT_LIST,
     ...(def ? { cliDefaultModel: def } : {}),
-    cliDefaultEffort: effort,
+    ...(effort || !catalog ? { cliDefaultEffort: effort ?? 'high' } : {}),
     source: catalog ? 'cli' : 'builtin',
   };
 }

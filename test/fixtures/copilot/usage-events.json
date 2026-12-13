@@ -1,0 +1,102 @@
+[
+  {
+    "version": "1.0.103",
+    "api": "openai",
+    "apiReported": "prompt_tokens 120, 100 of them cached",
+    "answerUsage": {
+      "inputTokens": 120,
+      "outputTokens": 6,
+      "totalTokens": 126,
+      "cachedReadTokens": 100,
+      "cachedWriteTokens": 0
+    },
+    "event": {
+      "model": "standin",
+      "inputTokens": 120,
+      "outputTokens": 6,
+      "cacheReadTokens": 100,
+      "cacheWriteTokens": 0,
+      "initiator": "user",
+      "modelProvider": "other",
+      "accounting": {
+        "usageId": "c1",
+        "sequence": 1
+      }
+    }
+  },
+  {
+    "version": "1.0.103",
+    "api": "anthropic",
+    "apiReported": "input_tokens 20, cache_read_input_tokens 100, cache_creation_input_tokens 30",
+    "answerUsage": {
+      "inputTokens": 150,
+      "outputTokens": 6,
+      "totalTokens": 156,
+      "cachedReadTokens": 100,
+      "cachedWriteTokens": 30
+    },
+    "event": {
+      "model": "claude-standin",
+      "inputTokens": 150,
+      "outputTokens": 6,
+      "cacheReadTokens": 100,
+      "cacheWriteTokens": 30,
+      "initiator": "user",
+      "modelProvider": "anthropic",
+      "accounting": {
+        "usageId": "msg_1",
+        "sequence": 1
+      }
+    }
+  },
+  {
+    "version": "1.0.117",
+    "api": "anthropic",
+    "apiReported": "input_tokens 20, cache_read_input_tokens 100, cache_creation_input_tokens 0",
+    "answerUsage": {
+      "inputTokens": 120,
+      "outputTokens": 6,
+      "totalTokens": 126,
+      "cachedReadTokens": 100,
+      "cachedWriteTokens": 0
+    },
+    "event": {
+      "model": "claude-standin",
+      "inputTokens": 120,
+      "outputTokens": 6,
+      "cacheReadTokens": 100,
+      "cacheWriteTokens": 0,
+      "initiator": "user",
+      "modelProvider": "anthropic",
+      "accounting": {
+        "usageId": "msg_1",
+        "sequence": 1
+      }
+    }
+  },
+  {
+    "version": "1.0.125",
+    "api": "anthropic",
+    "apiReported": "input_tokens 20, cache_read_input_tokens 100, cache_creation_input_tokens 30",
+    "answerUsage": {
+      "inputTokens": 150,
+      "outputTokens": 6,
+      "totalTokens": 156,
+      "cachedReadTokens": 100,
+      "cachedWriteTokens": 30
+    },
+    "event": {
+      "model": "claude-standin",
+      "inputTokens": 150,
+      "outputTokens": 6,
+      "cacheReadTokens": 100,
+      "cacheWriteTokens": 30,
+      "initiator": "user",
+      "modelProvider": "anthropic",
+      "accounting": {
+        "usageId": "msg_1",
+        "sequence": 1
+      }
+    }
+  }
+]
