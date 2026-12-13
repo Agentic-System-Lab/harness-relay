@@ -128,6 +128,17 @@ describe('the sign-in a default account runs on (envSignIn)', () => {
       'ANTHROPIC_API_KEY',
     );
     expect(envSignIn('copilot', { GITHUB_TOKEN: 'g', GH_TOKEN: 'h' })).toBe('GH_TOKEN');
+    // Then a profile it is told to use, then workload identity federation, which takes its organization
+    // too (Claude Code 2.1.346 with a stand-in for Anthropic's API: each took the next one's place).
+    const org = { ANTHROPIC_ORGANIZATION_ID: 'org', ANTHROPIC_IDENTITY_TOKEN_FILE: '/run/token' };
+    expect(envSignIn('claude', { CLAUDE_CODE_OAUTH_TOKEN: 'o', ANTHROPIC_PROFILE: 'work' })).toBe('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(envSignIn('claude', { ANTHROPIC_PROFILE: 'work', ANTHROPIC_FEDERATION_RULE_ID: 'fdrl', ...org })).toBe('ANTHROPIC_PROFILE');
+    expect(envSignIn('claude', { ANTHROPIC_FEDERATION_RULE_ID: 'fdrl', ...org })).toBe('ANTHROPIC_FEDERATION_RULE_ID');
+    expect(envSignIn('claude', { ANTHROPIC_FEDERATION_RULE_ID: 'fdrl' })).toBeUndefined();
+    expect(envSignIn('claude', org)).toBeUndefined();
+    expect(
+      envSignIn('claude', { ANTHROPIC_PROFILE: 'work', ANTHROPIC_FEDERATION_RULE_ID: 'fdrl', ...org }, 'ANTHROPIC_API_KEY'),
+    ).toBeUndefined();
     expect(envSignIn('grok', {})).toBeUndefined();
     expect(envSignIn('opencode', { OPENAI_API_KEY: 'k' })).toBeUndefined();
   });

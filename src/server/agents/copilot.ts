@@ -1581,9 +1581,9 @@ const NANO_AIU = 1e9;
  * A turn's model calls as its `assistant.usage` events report them (session-events schema, Copilot
  * 1.0.112), each counted once: the input and the output as they are (the input holds the cache reads and
  * writes, which an event gives apart too, and the output the reasoning); and the AI credits of the calls
- * that report them (`copilotUsage.totalNanoAiu`). Copilot 1.0.103, 1.0.117 and 1.0.125 reported an
- * `inputTokens` of 150 for Anthropic's 20 new, 100 read and 30 written, as the prompt's answer does
- * (`test/fixtures/copilot/usage-events.json`).
+ * that report them (`copilotUsage.totalNanoAiu`). Each event's `inputTokens` is the prompt's answer's
+ * input with its cache (`test/fixtures/copilot/usage-events.json`): 150 for Anthropic's 20 new, 100 read
+ * and 30 written in Copilot 1.0.103 and 1.0.125, 120 for 20 new and 100 read in 1.0.117 and for OpenAI's.
  */
 export function createCopilotUsage() {
   const seen = new Set<string>();

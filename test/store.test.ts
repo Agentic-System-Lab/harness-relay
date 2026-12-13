@@ -10,6 +10,7 @@ import { prepareProjectInputs, ProjectInputReaders } from '../src/server/project
 import { projectInputsRoot, protectedReads } from '../src/server/protect';
 import type { SecretStore } from '../src/server/secrets';
 import { OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
+import { envSignIn } from '../src/server/agentEnv';
 import { Store } from '../src/server/store';
 
 let dir: string;
@@ -2751,6 +2752,15 @@ describe('SettingsStore accounts', () => {
       ANTHROPIC_API_KEY: 'sk-ant-shell',
       ANTHROPIC_AUTH_TOKEN: 'shell-bearer',
       CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-shell',
+      // Claude Code's other sign-ins: a profile of Anthropic's, and workload identity federation.
+      ANTHROPIC_PROFILE: 'work',
+      ANTHROPIC_CONFIG_DIR: join(dir, 'anthropic-config'),
+      ANTHROPIC_FEDERATION_RULE_ID: 'fdrl_shell',
+      ANTHROPIC_ORGANIZATION_ID: 'org-shell',
+      ANTHROPIC_WORKSPACE_ID: 'wrkspc-shell',
+      ANTHROPIC_SERVICE_ACCOUNT_ID: 'svac-shell',
+      ANTHROPIC_IDENTITY_TOKEN: 'jwt-shell',
+      ANTHROPIC_IDENTITY_TOKEN_FILE: join(dir, 'token.jwt'),
       CODEX_API_KEY: 'codex-shell',
       OPENAI_API_KEY: 'sk-openai-shell',
       XAI_API_KEY: 'xai-shell',
@@ -2769,15 +2779,39 @@ describe('SettingsStore accounts', () => {
         );
       // The default accounts keep the credentials the server was started with that are their own
       // (another provider's keys are withheld from every account: test/agent-env.test.ts).
-      expect(pick(s.env('claude'))).toEqual({
-        ANTHROPIC_API_KEY: 'sk-ant-shell',
-        ANTHROPIC_AUTH_TOKEN: 'shell-bearer',
-        CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-shell',
-      });
-      expect(pick(s.env('codex'))).toEqual({ CODEX_API_KEY: 'codex-shell', OPENAI_API_KEY: 'sk-openai-shell' });
-      // The others: nothing that would sign them in as someone else, only their own key.
+      const anthropic = Object.fromEntries(Object.entries(inherited).filter(([k]) => k.startsWith('ANTHROPIC_')));
+      expect(pick(s.env('claude'))).toEqual({ ...anthropic, CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-shell' });
+      // Another CLI's: no Anthropic key or token (withheld, test/agent-env.test.ts); what is not one stays.
+      const notKeys = Object.fromEntries(Object.entries(anthropic).filter(([k]) => !/_(KEY|TOKEN)$/.test(k)));
+      expect(pick(s.env('codex'))).toEqual({ CODEX_API_KEY: 'codex-shell', OPENAI_API_KEY: 'sk-openai-shell', ...notKeys });
+      // The others: nothing that would sign them in as someone else, only their own key; a Claude Code
+      // account its own Anthropic config folder, where Claude Code looks for the profile it signs in with.
       const others = (['claude', 'codex', 'grok'] as const).map((p) => [p, pick(s.env(p, ids[p]))]);
-      expect(Object.fromEntries(others)).toEqual({ claude: {}, codex: {}, grok: { XAI_API_KEY: 'xai-own-key' } });
+      expect(Object.fromEntries(others)).toEqual({
+        claude: { ANTHROPIC_CONFIG_DIR: join(dir, 'agents', `claude-${ids.claude}`, 'anthropic') },
+        codex: notKeys,
+        grok: { ...notKeys, XAI_API_KEY: 'xai-own-key' },
+      });
+      // Nothing of the environment signs a Claude Code account in, as the default one's sign-in order has it.
+      expect(envSignIn('claude', s.env('claude'))).toBe('ANTHROPIC_AUTH_TOKEN');
+      expect(envSignIn('claude', s.env('claude', ids.claude))).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // Windows' variable names are the same in any letter case, and the copy of the environment keeps the
+  // spelling they had.
+  it.skipIf(process.platform !== 'win32')("leaves a credential out of another account's environment in any letter case", () => {
+    vi.stubEnv('Anthropic_Profile', 'work');
+    vi.stubEnv('anthropic_api_key', 'sk-ant-shell');
+    try {
+      const s = new SettingsStore(db);
+      const work = s.addAccount('claude', 'Work');
+      const names = (env: NodeJS.ProcessEnv) => Object.keys(env).map((k) => k.toUpperCase());
+      expect(names(s.env('claude'))).toEqual(expect.arrayContaining(['ANTHROPIC_PROFILE', 'ANTHROPIC_API_KEY']));
+      expect(names(s.env('claude', work))).not.toContain('ANTHROPIC_PROFILE');
+      expect(names(s.env('claude', work))).not.toContain('ANTHROPIC_API_KEY');
     } finally {
       vi.unstubAllEnvs();
     }

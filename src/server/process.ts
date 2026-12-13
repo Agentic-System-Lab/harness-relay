@@ -519,7 +519,9 @@ function supervise(
         }
       });
       child.stderr!.on('data', (chunk: Buffer) => split.push(chunk));
+      // Its end, or its close when it broke off (which ends no stream): either way before the child's own close.
       child.stderr!.on('end', () => split.end());
+      child.stderr!.on('close', () => split.end());
     }
 
     if (o.stdin !== undefined && !o.keepStdinOpen) {
@@ -807,31 +809,49 @@ export function stripAnsi(s: string): string {
  * `\r` stays in its line, as it is in a log record that holds one: readline would end a line there, and pass
  * the record's rest on as a line of its own, without the record's header. cua's records of Docker's pull
  * stream hold one when a read of that stream (`\r\n` between its lines) ends between a line and its `\r`.
- * A line longer than `max` characters is passed on in pieces of that length, so one never ended (a progress
- * bar redrawn with `\r`) is not held whole; `end()` passes on what is left.
+ * A line longer than `max` characters is passed on in pieces of about that length (never within a character,
+ * and with no empty piece once its end comes), so one never ended (a progress bar redrawn with `\r`) is not
+ * held whole; `end()` passes on what is left, once.
  */
 export function lfLines(handler: (line: string) => void, max = 64 * 1024): { push(chunk: Buffer | string): void; end(): void } {
   const decoder = new StringDecoder('utf8');
   let held = '';
+  // The line held was passed on in pieces already: its end, empty (or a `\r`), is not a line of its own.
+  let pieced = false;
+  let ended = false;
+  const pass = (line: string) => {
+    const text = line.endsWith('\r') ? line.slice(0, -1) : line;
+    if (text || !pieced) handler(text);
+    pieced = false;
+  };
   const take = (text: string) => {
+    // What is held has no line break: only the new text is looked through.
+    let at = text.indexOf('\n');
+    if (at >= 0) at += held.length;
     held += text;
     let start = 0;
-    for (let at = held.indexOf('\n'); at >= 0; at = held.indexOf('\n', start)) {
-      const line = held.slice(start, at);
+    for (; at >= 0; at = held.indexOf('\n', start)) {
+      pass(held.slice(start, at));
       start = at + 1;
-      handler(line.endsWith('\r') ? line.slice(0, -1) : line);
     }
     held = held.slice(start);
     while (held.length > max) {
-      handler(held.slice(0, max));
-      held = held.slice(max);
+      let cut = max;
+      const last = held.charCodeAt(cut - 1);
+      if (cut > 1 && last >= 0xd800 && last <= 0xdbff) cut--;
+      handler(held.slice(0, cut));
+      held = held.slice(cut);
+      pieced = true;
     }
   };
   return {
-    push: (chunk) => take(typeof chunk === 'string' ? chunk : decoder.write(chunk)),
+    push: (chunk) => {
+      if (!ended) take(typeof chunk === 'string' ? chunk : decoder.write(chunk));
+    },
     end: () => {
       take(decoder.end());
-      if (held) handler(held.endsWith('\r') ? held.slice(0, -1) : held);
+      ended = true;
+      if (held) pass(held);
       held = '';
     },
   };

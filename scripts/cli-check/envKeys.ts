@@ -4,20 +4,31 @@
  * shows in its shape, and so does one the open agents' environment would keep (`INHERITED_BACKEND_VARS`).
  */
 import { existsSync, realpathSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { findOnPath } from '../../src/server/executable';
 
 const PI_ENV_KEYS = join('@earendil-works', 'pi-ai', 'dist', 'env-api-keys.js');
 
-/** Pi's list of them, found from its command (`pi`, a link to its package's script): in a `node_modules` above it. */
-export function piEnvKeysFile(bin: string): string | undefined {
+/**
+ * Pi's list of them, found from its command: a bare name (`pi`, cli-check's default) on PATH first, then,
+ * from where it leads (a link to its package's script, or npm's `.cmd` on Windows), in a `node_modules`
+ * above it, hoisted or within Pi's own package (as a global install puts it).
+ */
+export function piEnvKeysFile(bin: string, env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): string | undefined {
+  const command = isAbsolute(bin) || /[\\/]/.test(bin) ? bin : findOnPath(bin, env, platform);
+  if (!command) return undefined;
   let dir: string;
   try {
-    dir = dirname(realpathSync(bin));
+    dir = dirname(realpathSync(command));
   } catch {
     return undefined;
   }
   for (;;) {
-    const places = [join(dir, 'node_modules', PI_ENV_KEYS), ...(basename(dir) === 'node_modules' ? [join(dir, PI_ENV_KEYS)] : [])];
+    const places = [
+      join(dir, 'node_modules', PI_ENV_KEYS),
+      join(dir, 'node_modules', '@earendil-works', 'pi-coding-agent', 'node_modules', PI_ENV_KEYS),
+      ...(basename(dir) === 'node_modules' ? [join(dir, PI_ENV_KEYS)] : []),
+    ];
     const found = places.find((f) => existsSync(f));
     if (found) return found;
     const up = dirname(dir);

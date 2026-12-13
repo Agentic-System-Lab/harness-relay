@@ -48,8 +48,9 @@ export const API_BACKEND_HOST: Record<ApiBackend, string> = {
  * Variables the server may have inherited from the user's shell that would hand an open agent another
  * model provider's key, a sign-in, or another address for one: taken out of the open agents'
  * environment, which gets only the run's own backend (`BackendRun.env`). The well-known model APIs'
- * keys and base URLs; what else the shell holds (`PATH`, `HOME`, `GITHUB_TOKEN`, `AWS_*`, an SSH agent)
- * still reaches the agent, as it does the other CLIs. Those CLIs lose the keys among these that are
+ * keys and base URLs; what else the shell holds (`PATH`, `HOME`, `GITHUB_TOKEN`, the cloud's: `AWS_*`,
+ * Google Cloud's project and location, `CLOUDFLARE_API_KEY`; an SSH agent) still reaches the agent, as
+ * it does the other CLIs. Those CLIs lose the keys among these that are
  * not their own (`MODEL_KEY_VARS` in `agentEnv.ts`), but not the addresses.
  */
 export const INHERITED_BACKEND_VARS = [
@@ -128,12 +129,15 @@ export const INHERITED_BACKEND_VARS = [
   'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY',
   'QWEN_TOKEN_PLAN_TEAM_API_KEY',
   'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY',
-  // Anthropic's workload identity federation (a token file's path and the identities it signs in as).
+  // Anthropic's workload identity federation: its identity token (Claude Code reads it), and a token
+  // file's path and the identities it signs in as; and the profile of Anthropic's to sign in with.
+  'ANTHROPIC_IDENTITY_TOKEN',
   'ANTHROPIC_IDENTITY_TOKEN_FILE',
   'ANTHROPIC_FEDERATION_RULE_ID',
   'ANTHROPIC_ORGANIZATION_ID',
   'ANTHROPIC_SERVICE_ACCOUNT_ID',
   'ANTHROPIC_WORKSPACE_ID',
+  'ANTHROPIC_PROFILE',
   // Amazon Bedrock's API key (other `AWS_*` variables stay, as for the other CLIs).
   'AWS_BEARER_TOKEN_BEDROCK',
   // Cursor's sign-in by key.

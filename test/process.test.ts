@@ -128,6 +128,26 @@ describe('runProcess', () => {
     expect(errors).toEqual(['DEBUG read: \r{"a":1}', 'next', 'last']);
   });
 
+  it('passes on the line a stderr that broke off was in, before the run ends', async () => {
+    const errors: string[] = [];
+    const res = await runProcess({
+      bin: process.execPath,
+      args: ['-e', "process.stderr.write('cut short'); setTimeout(() => {}, 1000)"],
+      env: process.env,
+      onStderrLine: (l) => errors.push(l),
+      // Its stream destroyed once that came (it closes, and never ends), then the child stopped.
+      onSpawn: (child) =>
+        child.stderr!.once('data', () =>
+          setImmediate(() => {
+            child.stderr!.destroy();
+            child.kill();
+          }),
+        ),
+    });
+    expect(res.code === 0).toBe(false);
+    expect(errors).toEqual(['cut short']);
+  });
+
   it('splits lines at newlines only, across chunks and characters cut between them, and passes a never-ended one on in pieces', () => {
     const lines: string[] = [];
     const split = lfLines((l) => lines.push(l), 8);
@@ -144,6 +164,24 @@ describe('runProcess', () => {
     long.end();
     expect(lines.slice(2)).toEqual(['fghij', 'end']);
     expect(lines.join('')).toBe('0123456789\rabcdefghijend');
+    // A line passed on in pieces gets no empty one when its end comes (with its `\r` or without), and a
+    // character of two units is never cut; an empty line of its own still goes on; and it ends once.
+    lines.length = 0;
+    const edges = lfLines((l) => lines.push(l), 4);
+    edges.push('abcdefgh\r');
+    edges.push('\n');
+    edges.push('ijklmnop');
+    edges.push('\n\nxyz😀w');
+    edges.end();
+    edges.push('late\n');
+    edges.end();
+    expect(lines).toEqual(['abcd', 'efgh', 'ijkl', 'mnop', '', 'xyz', '😀w']);
+    // Pieces of one unit still go on.
+    lines.length = 0;
+    const one = lfLines((l) => lines.push(l), 1);
+    one.push('a\rb');
+    one.end();
+    expect(lines.join('')).toBe('a\rb');
   });
 
   it('hands each chunk of stdout to onStdout as it comes, raw, also a long one with no line break', async () => {

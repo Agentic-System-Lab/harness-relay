@@ -131,7 +131,8 @@ export const API_KEY_ENV: Partial<Record<Provider, string>> = {
 /**
  * The variables each CLI takes a sign-in from ahead of the one kept in its home: Claude Code reads
  * `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`)
- * before its own sign-in, Codex an API key from `CODEX_API_KEY` or `OPENAI_API_KEY`, Grok from
+ * before its own sign-in, then a profile `ANTHROPIC_PROFILE` names and workload identity federation
+ * (`ANTHROPIC_FEDERATION_RULE_ID`, with the rest of `ACCOUNT_DROPPED_ENV`), Codex an API key from `CODEX_API_KEY` or `OPENAI_API_KEY`, Grok from
  * `XAI_API_KEY`, Cursor from `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN`, Antigravity from `GEMINI_API_KEY`
  * (ahead of the Google sign-in agy keeps, which its adapter makes it use: `antigravityRunSettings`),
  * Copilot from `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN` (a GitHub token, in that order), Muse
@@ -140,7 +141,7 @@ export const API_KEY_ENV: Partial<Record<Provider, string>> = {
  * agents have no sign-in, nor accounts: their keys are the model backends' (`INHERITED_BACKEND_VARS`).
  */
 export const CREDENTIAL_ENV: Record<Provider, readonly string[]> = {
-  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
+  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_PROFILE', 'ANTHROPIC_FEDERATION_RULE_ID'],
   codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
   grok: ['XAI_API_KEY'],
   cursor: ['CURSOR_API_KEY', 'CURSOR_AUTH_TOKEN'],
@@ -152,6 +153,26 @@ export const CREDENTIAL_ENV: Record<Provider, readonly string[]> = {
   cline: [],
   openhands: [],
   pi: [],
+};
+
+/**
+ * What else of the server's environment an account besides the default one does not get, with its
+ * `CREDENTIAL_ENV`: what goes with a sign-in there. Claude Code's workload identity federation (its
+ * organization, workspace, service account and identity token, which sign it in once the federation's
+ * rule comes too), and Anthropic's config folder, where Claude Code finds its profiles, the active one
+ * (`active_config`) signing it in ahead of the sign-in in its home: such an account gets one of its own
+ * (`ANTHROPIC_CONFIG_DIR` in its home, `env()`), or the user's (`~/.config/anthropic`) would sign every
+ * account in as its profile. Claude Code 2.1.346, tried with a stand-in for Anthropic's API.
+ */
+export const ACCOUNT_DROPPED_ENV: Partial<Record<Provider, readonly string[]>> = {
+  claude: [
+    'ANTHROPIC_ORGANIZATION_ID',
+    'ANTHROPIC_WORKSPACE_ID',
+    'ANTHROPIC_SERVICE_ACCOUNT_ID',
+    'ANTHROPIC_IDENTITY_TOKEN',
+    'ANTHROPIC_IDENTITY_TOKEN_FILE',
+    'ANTHROPIC_CONFIG_DIR',
+  ],
 };
 
 /** The program each CLI is started as when Settings names no executable path: its name on the PATH. */
@@ -1451,7 +1472,8 @@ export class SettingsStore {
    *
    * `account`: one of the CLI's accounts besides its default one (an unknown one is the default
    * account). Its home is a folder of its own, and it gets its own key only: the credentials the
-   * server was started with (`CREDENTIAL_ENV`) are the default account's.
+   * server was started with (`CREDENTIAL_ENV`, and what goes with them: `ACCOUNT_DROPPED_ENV`) are
+   * the default account's. A Claude Code account's Anthropic config folder is in its home too.
    *
    * An open agent gets the configured model backends' keys instead of any the server inherited, and
    * `OPEN_AGENT_HOME_ENV` names its home (always one of Harness Relay's own).
@@ -1477,7 +1499,10 @@ export class SettingsStore {
     for (const k of Object.keys(env)) if (withheld.has(name(k))) delete env[k];
     const keyVar = API_KEY_ENV[p];
     const key = this.apiKey(p, id);
-    if (id) for (const k of CREDENTIAL_ENV[p]) delete env[k];
+    if (id) {
+      const dropped = new Set([...CREDENTIAL_ENV[p], ...(ACCOUNT_DROPPED_ENV[p] ?? [])]);
+      for (const k of Object.keys(env)) if (dropped.has(name(k))) delete env[k];
+    }
     if (keyVar && key) env[keyVar] = key;
     if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => env[k]))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
     if (p === 'antigravity') for (const k of Object.keys(env)) if (antigravityOtherSignIn(k)) delete env[k];
@@ -1495,6 +1520,7 @@ export class SettingsStore {
         }
       }
       env[AGENT_HOME_ENV[p]] = home;
+      if (p === 'claude' && id) env.ANTHROPIC_CONFIG_DIR = join(home, 'anthropic');
     }
     return env;
   }

@@ -1366,10 +1366,22 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       rich,
       { current },
     );
+    // The account's default effort comes before a model's own (inheritedEffort()): only it is said.
     expect(prompt).toContain(
-      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude), haiku (efforts low/medium; guide: Claude)",
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; guide: Claude), haiku (efforts low/medium; guide: Claude)",
     );
     expect(prompt).toContain('  Default model fable, effort medium');
+    // With none, each model's own (Muse Code with its catalog: each model's top effort).
+    const own = buildPlannerPrompt(
+      'Fix the login bug',
+      { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'edit', cwd: '/w' },
+      { ...rich, catalog: [{ ...rich.catalog![0]!, defaultEffort: undefined }] },
+      { current },
+    );
+    expect(own).toContain(
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude), haiku (efforts low/medium; guide: Claude)",
+    );
+    expect(own).toContain('  Default model fable\n');
     // As its new members run it: the models and defaults of the account they get.
     const work = buildPlannerPrompt(
       'Fix the login bug',

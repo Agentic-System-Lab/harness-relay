@@ -20,6 +20,16 @@ function coordinate(args: Record<string, unknown>, key: string): number {
   return n;
 }
 
+/**
+ * The button of a click: right or middle, else none (the left one). A double click is with the left one only:
+ * Cua's `computer_double_click` takes no button, so one of another would be a left one.
+ */
+function clickButton(args: Record<string, unknown>): 'right' | 'middle' | undefined {
+  const button = args.button === 'right' || args.button === 'middle' ? args.button : undefined;
+  if (args.double === true && button) throw new Error('a double click is with the left button only');
+  return button;
+}
+
 const KEYS = /^(?:[a-z0-9_]{1,16}|[-=[\];'`,./\\])(?:\+(?:[a-z0-9_]{1,16}|[-=[\];'`,./\\])){0,4}$/;
 
 /** A key, or keys joined by `+`, as Cua names them; or why not. */
@@ -64,14 +74,13 @@ export function computerTools(computer: ComputerService, tmpDir: () => string): 
         required: ['x', 'y'],
         additionalProperties: false,
       },
-      describe: (a) => ({ title: t().computer.gw.click(Number(a.x), Number(a.y), a.double === true, String(a.button ?? 'left')) }),
+      // Refused before anything is asked (the gateway takes a description's error for a refusal), and again when run.
+      describe: (a) => ({ title: t().computer.gw.click(Number(a.x), Number(a.y), a.double === true, clickButton(a) ?? 'left') }),
       unavailable,
       run: async (a, ctx) => {
         const x = coordinate(a, 'x');
         const y = coordinate(a, 'y');
-        const button = a.button === 'right' || a.button === 'middle' ? a.button : undefined;
-        // Cua's double click has no button: one of another button would be a left one.
-        if (a.double === true && button) throw new Error('a double click is with the left button only');
+        const button = clickButton(a);
         const what = () => t().computer.gw.click(x, y, a.double === true, button ?? 'left');
         return computer.call(
           ctx,

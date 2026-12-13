@@ -2450,8 +2450,14 @@ describe('the computer tools', () => {
     for (const keys of ['', 'ctrl+', '+c', 'a b', 'ctrl+c;rm', 'x'.repeat(40)]) expect(() => keysOf({ keys }), keys).toThrow();
     await expect(byName.get('computer_click')!.run!({ x: -1, y: 0 }, ctx())).rejects.toThrow(/whole number/);
     // Cua's double click has no button: one of another button would be a left one.
-    for (const button of ['right', 'middle'])
+    for (const button of ['right', 'middle']) {
+      // Before the user is asked (the gateway refuses a call it cannot describe), and when run.
+      expect(() => byName.get('computer_click')!.describe({ x: 1, y: 2, double: true, button })).toThrow(/left button only/);
       await expect(byName.get('computer_click')!.run!({ x: 1, y: 2, double: true, button }, ctx())).rejects.toThrow(/left button only/);
+    }
+    expect(withLang('en', () => byName.get('computer_click')!.describe({ x: 1, y: 2, double: true, button: 'left' }).title)).toBe(
+      'Double-click at (1, 2) on the computer',
+    );
     expect(await byName.get('computer_type')!.run!({ text: '' }, ctx())).toMatchObject({ isError: true });
     expect(await byName.get('computer_hand_over')!.run!({ reason: ' ' }, ctx())).toMatchObject({ isError: true });
   });

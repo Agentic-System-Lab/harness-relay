@@ -1641,8 +1641,21 @@ describe('the model keys Pi reads (scripts/cli-check/envKeys.ts)', () => {
           'QWEN_TOKEN_PLAN_API_KEY',
           'QWEN_TOKEN_PLAN_TEAM_API_KEY',
         ]);
+        // Named bare (cli-check's default when it is on PATH): the one on PATH.
+        if (process.platform !== 'win32')
+          expect(piEnvKeysFile('pi', { PATH: join(root, 'node_modules', '.bin') }), `${name}, bare`).toBe(found);
       }
+      // A global install on Windows: npm's `pi.cmd` in its own folder, Pi's packages within Pi's.
+      const npm = join(base, 'npm');
+      const nested = join(npm, 'node_modules', '@earendil-works', 'pi-coding-agent', 'node_modules', '@earendil-works', 'pi-ai', 'dist');
+      mkdirSync(nested, { recursive: true });
+      writeFileSync(join(nested, 'env-api-keys.js'), list);
+      const shim = process.platform === 'win32' ? 'pi.cmd' : 'pi';
+      writeFileSync(join(npm, shim), '');
+      expect(piEnvKeysFile(join(npm, shim))).toBe(join(nested, 'env-api-keys.js'));
+      expect(piEnvKeysFile('pi', { PATH: npm, PATHEXT: '.CMD' })).toBe(join(nested, 'env-api-keys.js'));
       expect(piEnvKeysFile(join(base, 'none'))).toBeUndefined();
+      expect(piEnvKeysFile('pi', { PATH: join(base, 'none') })).toBeUndefined();
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
