@@ -26,7 +26,9 @@ const UNAPPLIED_WHY: Record<TaskBlockMiss, (a: UnappliedBlock) => string> = {
         ? 'its opening tag was not closed on its line'
         : a.why === 'unclosed'
           ? 'a code fence (```) before it never closes, so all after it reads as code'
-          : 'not written as a block of its own (in a list, a quote or a sentence, not closed, with text after its closing tag, or with a code fence or another project block inside)',
+          : a.why === 'code'
+            ? 'the chat may show it as code or math there (after a fence in a list item, or a code span or math the line before leaves open), and an example is never applied'
+            : 'not written as a block of its own (in a list, a quote or a sentence, not closed, with text after its closing tag, or with a code fence or another project block inside)',
   'too-many': (a) => `past the ${a.max} project blocks one answer may hold (shares aside)`,
   unfinished: () => 'the reply did not finish',
   failed: () => 'Harness Relay could not apply it',
@@ -1578,6 +1580,7 @@ export const en: Messages = {
     diagramFit: 'Fit to width',
     diagramFailed: 'This Mermaid diagram could not be drawn, so its source is shown.',
     mathFailed: 'This formula could not be typeset, so its source is shown.',
+    markdownPlain: 'This text is too complex to format, so it is shown as plain text.',
     retry: 'Retry',
     followUp: (name, lead = false) => `Ask ${lead ? name : `@${name}`} a follow-up question`,
     retryTitle: 'Let this member answer again',

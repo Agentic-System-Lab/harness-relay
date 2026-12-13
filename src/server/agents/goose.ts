@@ -1870,10 +1870,12 @@ export function goosePlan(u: Record<string, any>): PlanEntry[] | undefined {
   if (typeof content !== 'string') return undefined;
   const entries: PlanEntry[] = [];
   for (const line of content.split('\n')) {
-    const m = line.match(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[([ xX~>-])\]\s*)?(.*\S)\s*$/);
+    // The spaces after the marker and the box taken at once (`(?=(\s+))\1`): given back one by one to `.*`, a line
+    // with a line break it does not pass took the square of its length.
+    const m = line.match(/^\s*(?:[-*+]|\d+[.)])(?=(\s+))\1(?:\[([ xX~>-])\](?=(\s*))\3)?(.*\S)\s*$/);
     if (!m) continue;
-    const mark = m[1];
-    entries.push({ text: m[2]!, status: mark === 'x' || mark === 'X' ? 'completed' : mark && mark !== ' ' ? 'in_progress' : 'pending' });
+    const mark = m[2];
+    entries.push({ text: m[4]!, status: mark === 'x' || mark === 'X' ? 'completed' : mark && mark !== ' ' ? 'in_progress' : 'pending' });
   }
   return entries.length ? entries : undefined;
 }

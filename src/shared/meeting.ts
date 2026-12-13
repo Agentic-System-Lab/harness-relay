@@ -10,6 +10,7 @@ import {
   type MeetingSummaryTemplate,
   type MeetingView,
 } from './types';
+import { replaceLinks } from './links';
 
 /** Formats a millisecond offset as `MM:SS`, or `H:MM:SS` once an hour has passed. */
 export function formatMeetingTime(ms: number): string {
@@ -113,6 +114,13 @@ export function meetingNoticeText(lang: Lang, cloudLabel?: string): string {
 }
 
 /**
+ * `Name: text`: the spaces after the colon taken all at once (`(?=(\s*))\2`), since giving them back one at a time
+ * to `.+`, which cannot pass a line break, could only fail again: tried every way, a line of spaces before a line
+ * break took the square of its length.
+ */
+const SPEAKER = /^([^:：]{1,40})[:：](?=(\s*))\2(.+)$/;
+
+/**
  * Parses pasted plain text, WebVTT or SRT into structured segments for post-meeting import.
  */
 export function parseImportedTranscript(
@@ -142,16 +150,17 @@ export function parseImportedTranscript(
         .trim();
       if (!body) continue;
       // VTT voice tag `<v Name>text</v>` or `Name: text`
-      const vTag = /^<v\s+([^>]+)>([\s\S]*?)(?:<\/v>)?$/i.exec(body);
+      // One space, then the name (trimmed after): `\s+` before it tried each way of sharing the spaces with the name.
+      const vTag = /^<v\s([^>]+)>([\s\S]*?)(?:<\/v>)?$/i.exec(body);
       if (vTag) {
         out.push({ stream: 'them', speaker: vTag[1]!.trim(), startMs, endMs, text: vTag[2]!.trim() });
         continue;
       }
-      const colon = /^([^:：]{1,40})[:：]\s*(.+)$/.exec(body);
+      const colon = SPEAKER.exec(body);
       if (colon) {
         const sp = colon[1]!.trim();
         const stream = sp === '我' || sp.toLowerCase() === 'me' ? 'me' : 'them';
-        out.push({ stream, speaker: stream === 'me' ? undefined : sp, startMs, endMs, text: colon[2]!.trim() });
+        out.push({ stream, speaker: stream === 'me' ? undefined : sp, startMs, endMs, text: colon[3]!.trim() });
       } else {
         out.push({ stream: 'them', startMs, endMs, text: body });
       }
@@ -166,22 +175,22 @@ export function parseImportedTranscript(
     if (!line) continue;
     let rest = line;
     let startMs = cursorMs;
-    const ts = /^\[?(\d{1,2}:\d{2}(?::\d{2})?)\]?\s*(.+)$/.exec(rest);
+    const ts = /^\[?(\d{1,2}:\d{2}(?::\d{2})?)\]?(?=(\s*))\2(.+)$/.exec(rest);
     if (ts) {
       const parsed = parseMeetingTime(ts[1]!);
       if (parsed !== undefined) {
         startMs = parsed;
-        rest = ts[2]!.trim();
+        rest = ts[3]!.trim();
       }
     }
-    const colon = /^([^:：]{1,40})[:：]\s*(.+)$/.exec(rest);
+    const colon = SPEAKER.exec(rest);
     let speaker: string | undefined;
     let stream: 'me' | 'them' = 'them';
     if (colon) {
       const sp = colon[1]!.trim();
       if (sp === '我' || sp.toLowerCase() === 'me') stream = 'me';
       else speaker = sp;
-      rest = colon[2]!.trim();
+      rest = colon[3]!.trim();
     }
     if (!rest) continue;
     const endMs = startMs + 5_000;
@@ -216,6 +225,22 @@ export function isDefaultMeetingTitle(title: string | undefined): boolean {
 }
 
 /**
+ * A heading without a summary word at its end and the spaces and separator before it (`… — Meeting Summary`): what
+ * `/\s*[:：\-—|｜]?\s*(?:會議紀錄|會議紀要|會議摘要|Meeting\s+Summary|Meeting\s+Notes)$/i` took out, in linear time.
+ * That expression tried every way of sharing a run of spaces between its two `\s*`, from each of them.
+ */
+function withoutSummaryWord(heading: string): string {
+  const word = /(?:會議紀錄|會議紀要|會議摘要|Meeting\s+Summary|Meeting\s+Notes)$/i.exec(heading);
+  if (!word) return heading;
+  let start = word.index;
+  const space = (i: number) => i > 0 && /\s/.test(heading[i - 1]!);
+  while (space(start)) start--;
+  if (start > 0 && ':：-—|｜'.includes(heading[start - 1]!)) start--;
+  while (space(start)) start--;
+  return heading.slice(0, start);
+}
+
+/**
  * Extracts a concise, specific meeting title from an AI-generated summary reply (first Markdown
  * heading or standalone bold title line), returning `undefined` when only generic headings appear.
  */
@@ -226,13 +251,16 @@ export function extractMeetingSummaryTitle(replyText: string): string | undefine
     if (bold) headingMatches.push(bold[1]!.trim());
   }
   for (const raw of headingMatches) {
-    let cleaned = raw
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-      .replace(/[*_`~]/g, '')
-      .replace(/\s*\[\d{1,2}:\d{2}(?::\d{2})?\]\s*/g, ' ')
-      .replace(/^(?:會議紀錄|會議紀要|會議摘要|會議筆記|Meeting\s+Summary|Meeting\s+Notes|Summary)\s*[:：\-—|｜]\s*/i, '')
-      .replace(/\s*[:：\-—|｜]?\s*(?:會議紀錄|會議紀要|會議摘要|Meeting\s+Summary|Meeting\s+Notes)$/i, '')
-      .replace(/^["'「『【]+|["'」』】]+$/g, '')
+    let cleaned = withoutSummaryWord(
+      replaceLinks(raw, (_link, words) => words, { image: false, empty: false })
+        .replace(/[*_`~]/g, '')
+        // Spaces before a time only from where they start: tried from each of a run of them, its square.
+        .replace(/(?:(?<!\s)\s+)?\[\d{1,2}:\d{2}(?::\d{2})?\]\s*/g, ' ')
+        .replace(/^(?:會議紀錄|會議紀要|會議摘要|會議筆記|Meeting\s+Summary|Meeting\s+Notes|Summary)\s*[:：\-—|｜]\s*/i, ''),
+    )
+      // Quotes at the start, then at the end from where they start (from each of a run of them, its square).
+      .replace(/^["'「『【]+/, '')
+      .replace(/(?<!["'」』】])["'」』】]+$/, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (!cleaned || cleaned.length < 2) continue;

@@ -40,8 +40,10 @@ const DIRECTIVES = {
   fail: 'exit with an error on stderr',
   error: "fail the turn inside the CLI's protocol (Claude's error result, a failed Codex turn, a JSON-RPC error over ACP)",
   flaky: 'fail the first time this message is answered, answer the next time (a retry)',
-  long: 'answer with forty short paragraphs, before what `e2e:markdown` writes (a reply taller than the window)',
+  long: 'answer with forty short paragraphs (`=<count>` for another number), before what `e2e:markdown` writes (a reply taller than the window)',
   markdown: 'answer with a heading, a list, a table and a code block',
+  heavymarkdown:
+    'end the reply with text the Markdown parser takes minutes to read (`**_` thirty thousand times, after a paragraph saying so), which the chat shows as plain text; `=strike` for `~~_` fifteen thousand times, seconds to read',
   links:
     "end the reply with the Markdown links and embeds (`![…](…)`) in the user's message as a list, one item each, in their order (the quote of the message runs them together on one line); `=table` as a table's rows instead",
   mermaid: 'answer with a Mermaid diagram (a ```mermaid code block)',
@@ -635,13 +637,18 @@ function plan(prompt, turn) {
     const names = d.env.split(',').filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
     text += ` My environment: ${names.map((k) => `${k} is ${process.env[k] ? 'set' : 'not set'}`).join(', ')}.`;
   }
-  if (d.long) text += Array.from({ length: 40 }, (_, i) => `\n\nPadding paragraph ${i + 1} of a long reply.`).join('');
+  if (d.long) {
+    const paragraphs = Number(d.long) > 0 ? Number(d.long) : 40;
+    text += Array.from({ length: paragraphs }, (_, i) => `\n\nPadding paragraph ${i + 1} of a long reply.`).join('');
+  }
   if (d.markdown) {
     text +=
       '\n\n## Fake findings\n\n- first point\n- second point\n\n| CLI | Fake |\n| --- | --- |\n| ' +
       self.label() +
       ' | yes |\n\n```js\nconst answer = 42;\n```';
   }
+  if (d.heavymarkdown)
+    text += `\n\nThe rest is hard to format.\n\n${d.heavymarkdown === 'strike' ? '~~_'.repeat(15_000) : '**_'.repeat(30_000)}`;
   if (d.links) {
     const found = [...user.matchAll(/!?\[[^\]\n]*\]\([^()\s]+\)/g)].map((m) => m[0]);
     const rows = d.links === 'table' ? ['| File |', '| --- |', ...found.map((l) => `| ${l} |`)] : found.map((l) => `- ${l}`);

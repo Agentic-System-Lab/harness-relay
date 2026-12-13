@@ -852,26 +852,50 @@ def Laws.finished_reply_always_woken(b, a, r):
 def Laws.unasked_reply_woken_once(r):
   {==}
 
-def Laws.taken_reply_holds_wakes(a, b):
-  match a:
+def Laws.sending_message_unread(r):
+  match r:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.asked_reply_holds_wakes(a):
-  match a:
+def Laws.taken_reply_unread(r, b):
+  match r:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.settled_reply_holds_nothing(a, b):
-  match a:
+def Laws.asked_reply_unread(r):
+  match r:
     case True{}:
       {==}
     case False{}:
       {==}
+
+def Laws.review_release_waits_for_reply(r):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.sent_message_read_when_done(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.reviewed_message_read_when_done(s, t):
+  match t:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.review_hold_outlasts_reply(s):
+  {==}
 
 def Laws.reply_sends_while_wake_owed(b):
   match b:

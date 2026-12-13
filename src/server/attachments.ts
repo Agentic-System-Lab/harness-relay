@@ -68,7 +68,7 @@ function safeSegment(name: string): string {
   // whitespace it ends in, cut: what is left has none of them to lose, so made safe again it is the same.
   const fit = (n: string) =>
     cutName(n.trim())
-      .replace(/[\s.]+$/u, '')
+      .replace(/(?<![\s.])[\s.]+$/u, '')
       .trim() || '_';
   const safe = fit(name.replace(/[\u0000-\u001f\u007f<>:"|?*\\]/g, '_'));
   // Checked once its trailing dots and spaces are gone (`con .` is `con` on Windows).
@@ -84,7 +84,7 @@ const isGitName = (name: string) =>
   name
     .replace(/\p{Cf}/gu, '')
     .trim()
-    .replace(/[\s.]+$/u, '')
+    .replace(/(?<![\s.])[\s.]+$/u, '')
     .toLowerCase() === '.git';
 
 /** A path inside an attached folder made safe (`/` between its names, none of them empty), or undefined when it has none. */

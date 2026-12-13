@@ -217,9 +217,10 @@ type ReplyStage is Data:
   ReplyAsking{}
   ReplySettled{}
 
-# Mirrors `Orchestrator.sending` (`doneSending()`): a reply sends from when its blocks are taken until its wake is settled,
-# so through the run that asks it again only when its blocks are asked for again (`asks_blocks`): its wake owed then
-# (`wakes_before` false) and its messages still to come. Asked for cards alone, its wake went before that run.
+# Mirrors `Store.holdSending()` / `Orchestrator.doneSending()`: a reply sends from when its blocks are taken until its wake
+# is settled, so through the run that asks it again only when its blocks are asked for again (`asks_blocks`): its wake
+# owed then (`wakes_before` false) and its messages still to come. Asked for cards alone, its wake went before that run.
+# What it sends meanwhile waits for it (`hold_on_send` in bend/projects.bend).
 def reply_sending(asks_blocks: Bool, stage: ReplyStage) -> Bool:
   match stage:
     case ReplyTaken{}:
@@ -228,13 +229,6 @@ def reply_sending(asks_blocks: Bool, stage: ReplyStage) -> Bool:
       asks_blocks
     case ReplySettled{}:
       False{}
-
-# Mirrors the hold in `Orchestrator.wakeThread()`: a project chat's wake that all else allows (`allowed`: `can_wake_thread`
-# in bend/projects.bend) starts only when no message the chat would take comes from a reply still sending (`from_sending`),
-# whatever woke it (its own run's end, another reply's, the user's approval, the start); held, it is tried again once
-# that reply is done (`doneSending()`). So no chat starts on part of what a reply sends it.
-def project_wake_starts(allowed: Bool, from_sending: Bool) -> Bool:
-  Bool.and(allowed, Bool.not(from_sending))
 
 # Reviewing a lead review's replies again from its card (`mayReviewAgain()` in src/shared/review.ts,
 # `Orchestrator.reviewAgain()`): the user's click, never Relay's own. Only for a review that failed or was

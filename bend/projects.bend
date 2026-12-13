@@ -313,6 +313,65 @@ def share_work_decision(
     case True{} True{} False{} _ _:
       share_after_secret(has_conflict, root_busy)
 
+# How a project message waits (`task_messages.held`: `HELD_REVIEW`, `HELD_SENDING` in src/server/store.ts): not at all
+# (`HoldNone`: every task it is for reads it), for the user's review of its sender's work (`HoldReview`), or for the
+# reply that sends it to be done (`HoldSending`), so that no task reads part of what a reply sends.
+type MessageHold is Data:
+  HoldNone{}
+  HoldReview{}
+  HoldSending{}
+
+# Mirrors `Store.addTaskMessage()`: held for the user's review when its task's review holds its messages (`review`), else
+# while its reply sends (`sending`: `reply_sending` in bend/orchestrator.bend).
+def hold_on_send(review: Bool, sending: Bool) -> MessageHold:
+  match review:
+    case True{}:
+      HoldReview{}
+    case False{}:
+      match sending:
+        case True{}:
+          HoldSending{}
+        case False{}:
+          HoldNone{}
+
+# Mirrors `Store.releaseTaskMessages()` (`sendOut()`): what the user's review held goes out (the task approved, or the
+# project no longer asking for reviews); to wait for its reply instead while that still sends (`sending`).
+def hold_on_review_release(hold: MessageHold, sending: Bool) -> MessageHold:
+  match hold:
+    case HoldReview{}:
+      match sending:
+        case True{}:
+          HoldSending{}
+        case False{}:
+          HoldNone{}
+    case HoldNone{}:
+      HoldNone{}
+    case HoldSending{}:
+      HoldSending{}
+
+# Mirrors `Store.releaseSending()`: the reply done (or, every reply's, a new server start: a stop ends every reply), what
+# waited for it goes out together; what waits for the user's review still does.
+def hold_on_done(hold: MessageHold) -> MessageHold:
+  match hold:
+    case HoldSending{}:
+      HoldNone{}
+    case HoldNone{}:
+      HoldNone{}
+    case HoldReview{}:
+      HoldReview{}
+
+# Mirrors every read of the project's messages for a task (`held IS NULL`): its turns (`taskMessagesFor()`), its wakes
+# (`pendingTaskWake()`, `pendingTaskWakeThreads()`) and what waits for it (`taskWaiting()`): only a message that waits
+# for nothing. (The board shows them all to the user.)
+def task_reads(hold: MessageHold) -> Bool:
+  match hold:
+    case HoldNone{}:
+      True{}
+    case HoldReview{}:
+      False{}
+    case HoldSending{}:
+      False{}
+
 # Inter-chat wake-up bounds (`Orchestrator.wakeThread()` + `wakesInARow()`).
 # Synthetic non-user messages (JobWake, AutoFix) MUST be skipped when counting
 # consecutive agent task wakes so they can never reset the cap.
@@ -560,8 +619,8 @@ def task_finished(settled: Bool, handed_back: Bool) -> Bool:
 
 # What becomes of a project block a reply wrote (`blockApplied()`, `applyTaskOps()` in src/server/taskGroups.ts): applied
 # only when its reply finished (`finished`: not failed, not stopped), it was taken as a block (`well_formed`: on lines of
-# its own, closed, nothing after its closing tag, no code fence or other task tag in it; one that is not is still found,
-# `splitTask()`'s strays, never left unsaid) and it comes within the blocks a reply may hold (`within_blocks`,
+# its own, closed, nothing after its closing tag, no code fence or other task tag in it, where the chat certainly shows it
+# as text; one that is not is still found, `splitTask()`'s strays, never left unsaid) and it comes within the blocks a reply may hold (`within_blocks`,
 # `TASK_LIMITS.blocksPerReply`, shares aside). Otherwise it is not applied, its line on the reply's card saying why.
 type BlockFate is Data:
   Applied{}

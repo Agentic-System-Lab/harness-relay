@@ -120,6 +120,14 @@ describe('web language', () => {
     expect(zhTW.taskGroup.part.unapplied(unclosed)).toBe(
       '沒有更新這個任務負責什麼：它前面的程式碼區塊（```）沒有結尾，之後的內容都被當成程式碼',
     );
+    // One the chat may show as code: never applied as an example.
+    const code = { block: 'message' as const, reason: 'malformed' as const, why: 'code' as const, to: 'API', max: 20 };
+    expect(en.taskGroup.part.unapplied(code)).toMatch(
+      /: the chat may show it as code or math there \(after a fence in a list item, or a code span or math the line before leaves open\), and an example is never applied$/,
+    );
+    expect(zhTW.taskGroup.part.unapplied(code)).toMatch(
+      /：聊天可能把它顯示成程式碼或數學式（前面有清單項目裡的程式碼區塊，或前一行有沒結束的行內程式碼或數學式），範例不會被套用$/,
+    );
     const failed = { block: 'card' as const, reason: 'failed' as const, title: 'Lost', max: 20 };
     expect(en.taskGroup.part.unapplied(failed)).toBe('Card "Lost" not added or changed: Harness Relay could not apply it');
     expect(zhTW.taskGroup.part.unapplied(failed)).toBe('沒有新增或修改卡片「Lost」：Harness Relay 沒能套用');

@@ -6,8 +6,12 @@ import type { ChatMessage, RunPause } from './types';
  */
 export const ASK_TOKEN = '[ASK_USER]';
 
-/** The marker at the very end of a reply, also when wrapped in Markdown emphasis or code, or followed by punctuation. */
-const ASK_AT_END = /[*_`]*\[ASK_USER\][*_`]*[\s.。!！]*$/i;
+/**
+ * The marker at the very end of a reply, also when wrapped in Markdown emphasis or code, or followed by punctuation.
+ * Tried only where a run of marks starts (the lookbehind): from every place in a long run, as without it, a reply of
+ * `**_` repeated took quadratic time (18 s for 90 KB).
+ */
+const ASK_AT_END = /(?<![*_`])[*_`]*\[ASK_USER\][*_`]*[\s.。!！]*$/i;
 
 /**
  * A reply's text without a final ask marker, and whether it asks: only a reply that says something

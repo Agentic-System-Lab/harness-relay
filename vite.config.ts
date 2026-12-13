@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { defineConfig, type Plugin, type Rolldown } from 'vite';
 import react from '@vitejs/plugin-react';
 import { oauthGuides } from './scripts/oauth-guides.ts';
@@ -103,6 +104,17 @@ function languagePreload(): Plugin {
 export default defineConfig({
   root: 'src/web',
   plugins: [react(), oauthGuides(), katexWoff2Only(), startupChunkLimit(STARTUP_CHUNK_LIMIT_KB), languagePreload()],
+  resolve: {
+    alias: [
+      // The Markdown parser's entity decoder as Node has it (a table), never its browser copy, which decodes through
+      // `document`: a worker has none (the Markdown check, src/web/markdownCheck.worker.ts), and the page and the
+      // check then read a text with the same code, its time included (the browser copy's goes through the DOM).
+      {
+        find: /^decode-named-character-reference$/,
+        replacement: createRequire(import.meta.url).resolve('decode-named-character-reference'),
+      },
+    ],
+  },
   server: {
     // The port scripts/dev.ts found free (5173, else the next free one), and only that one: the server's
     // sign-in link and the relay sandbox name it, so Vite never moves to another by itself.

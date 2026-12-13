@@ -457,8 +457,17 @@ function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
   };
 }
 
+/**
+ * How a project message waits (`task_messages.held`): for the user's review of its sender's work (`HELD_REVIEW`), or for
+ * the reply that sends it to be done (`HELD_SENDING`, `Store.holdSending()`). No task reads one that waits, nor is woken
+ * by it (`held IS NULL` wherever they are read for a task).
+ */
+const HELD_REVIEW = 1;
+const HELD_SENDING = 2;
+
 interface TaskMessageRow {
   seq: number;
+  group_id: string;
   held: number | null;
   id: string;
   from_conversation_id: string | null;
@@ -482,7 +491,8 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
     createdAt: r.created_at,
-    ...(r.held === 1 ? { held: true as const } : {}),
+    // Waiting for the user's review; one waiting for its reply to be done is shown as any (it goes out in moments).
+    ...(r.held === HELD_REVIEW ? { held: true as const } : {}),
   };
 }
 
@@ -1407,6 +1417,11 @@ export class Store {
   private deleted = new Set<string>();
   /** The `agent_seen` rows in the database, per conversation and agent, so saves write only the difference. */
   private savedSeen = new Map<string, Set<string>>();
+  /**
+   * The project chats whose reply is sending (`holdSending()`): what it sends meanwhile waits for it (`HELD_SENDING`), read
+   * by no task until it is done (`releaseSending()`). In memory: a server that stops ends every reply.
+   */
+  private sending = new Set<string>();
 
   /** Underlying SQLite handle (shared with co-located services such as meeting notes). */
   get database(): Database {
@@ -1499,6 +1514,9 @@ export class Store {
         );
       }
     });
+    // A reply that was sending ended with the server: what it held goes out, read at each task's next turn (the chats it
+    // names woken at the start, `Orchestrator.wakePending()`).
+    this.releaseSending();
   }
 
   // Conversations ------------------------------------------------------------
@@ -1934,7 +1952,7 @@ export class Store {
       // Its task's cards are left to nobody; the messages it sent keep its title as it was, but those it held for the
       // user's review, which never went out.
       this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE conversation_id = ?').run(id);
-      this.db.prepare('DELETE FROM task_messages WHERE from_conversation_id = ? AND held = 1').run(id);
+      this.db.prepare(`DELETE FROM task_messages WHERE from_conversation_id = ? AND held = ${HELD_REVIEW}`).run(id);
       this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
       for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
@@ -2612,7 +2630,7 @@ export class Store {
     );
     const dropDepends = this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ? AND (conversation_id = ? OR depends_on = ?)');
     // What it held for the user's review never goes out, and a first message it waited with is not sent.
-    const dropHeld = this.db.prepare('DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = 1');
+    const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`);
     const dropOpening = this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
@@ -3300,11 +3318,14 @@ export class Store {
 
   /**
    * A project message. `held`: one of a task's for the other tasks, which waits for the user to approve its sender's work
-   * (`TaskMessage.held`, `releaseTaskMessages()`): no task reads it nor is woken by it until then.
+   * (`TaskMessage.held`, `releaseTaskMessages()`): no task reads it nor is woken by it until then. One a task's reply sends
+   * while it is sending (`holdSending()`) waits for that reply alike (`HELD_SENDING`, `releaseSending()`), so that no task
+   * reads part of what a reply sends.
    */
   addTaskMessage(groupId: string, m: Pick<TaskMessage, 'from' | 'to' | 'toUser' | 'text' | 'held'>, now = Date.now()): TaskMessage {
     const id = randomUUID();
-    const held = Boolean(m.held && m.from && !m.toUser);
+    const hold = m.from && !m.toUser ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
+    const held = hold !== null;
     return transaction(this.db, () => {
       this.db
         .prepare(
@@ -3324,7 +3345,7 @@ export class Store {
           now,
           // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
           m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
-          held ? 1 : null,
+          hold,
         );
       const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
       if (!m.toUser && !held) this.trimTaskHistory(groupId);
@@ -3340,37 +3361,77 @@ export class Store {
   releaseTaskMessages(groupId: string, from?: string, now = Date.now()): number {
     return transaction(this.db, () => {
       const rows = this.db
-        .prepare(`SELECT * FROM task_messages WHERE group_id = ? AND held = 1 ${from ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`)
+        .prepare(
+          `SELECT * FROM task_messages WHERE group_id = ? AND held = ${HELD_REVIEW} ${from ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`,
+        )
         .all(...(from ? [groupId, from] : [groupId])) as unknown as (TaskMessageRow & { created_at: number })[];
-      const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
-      const insert = this.db.prepare(
-        `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
-      );
-      for (const r of rows) {
-        remove.run(r.seq);
-        insert.run(
-          r.id,
-          groupId,
-          r.from_conversation_id,
-          r.from_title,
-          r.from_name,
-          r.to_conversation_id,
-          r.to_title,
-          r.text,
-          now,
-          this.nextTaskHistoryOrder(groupId),
-        );
-      }
-      if (rows.length) this.trimTaskHistory(groupId);
+      this.sendOut(rows, now);
       return rows.length;
     });
+  }
+
+  /** A project chat's reply is sending: what it sends waits for it, read by no task (`addTaskMessage()`). */
+  holdSending(convId: string): void {
+    this.sending.add(convId);
+  }
+
+  /** Whether a project chat's reply is sending (`holdSending()`). */
+  isSending(convId: string): boolean {
+    return this.sending.has(convId);
+  }
+
+  /**
+   * A reply is done sending (`convId`'s; none: every reply's, at a new start): what it held goes out together, each the
+   * newest of its project's (`releaseTaskMessages()`), so that every task it is for reads it at its next turn. Those also
+   * held for the user's review stay held. Returns how many went out.
+   */
+  releaseSending(convId?: string, now = Date.now()): number {
+    if (convId) this.sending.delete(convId);
+    return transaction(this.db, () => {
+      const rows = this.db
+        .prepare(`SELECT * FROM task_messages WHERE held = ${HELD_SENDING} ${convId ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`)
+        .all(...(convId ? [convId] : [])) as unknown as (TaskMessageRow & { created_at: number })[];
+      this.sendOut(rows, now);
+      return rows.length;
+    });
+  }
+
+  /**
+   * Held messages go out: each the newest of its project's, after any the tasks read meanwhile (a read cursor never passes
+   * one); one whose reply is still sending waits for it instead (`HELD_SENDING`), as newest too.
+   */
+  private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): void {
+    const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
+    const insert = this.db.prepare(
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+    );
+    const groups = new Set<string>();
+    for (const r of rows) {
+      const hold = r.from_conversation_id && this.sending.has(r.from_conversation_id) ? HELD_SENDING : null;
+      remove.run(r.seq);
+      insert.run(
+        r.id,
+        r.group_id,
+        r.from_conversation_id,
+        r.from_title,
+        r.from_name,
+        r.to_conversation_id,
+        r.to_title,
+        r.text,
+        now,
+        hold === null ? this.nextTaskHistoryOrder(r.group_id) : null,
+        hold,
+      );
+      if (hold === null) groups.add(r.group_id);
+    }
+    for (const groupId of groups) this.trimTaskHistory(groupId);
   }
 
   /** How many messages a task holds for the user's review (`TaskMessage.held`). */
   heldTaskMessages(groupId: string, from: string): number {
     const row = this.db
-      .prepare('SELECT COUNT(*) AS n FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = 1')
+      .prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`)
       .get(groupId, from) as { n: number };
     return row.n;
   }

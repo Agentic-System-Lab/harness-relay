@@ -1,12 +1,27 @@
 /*
- * A project message starts the chat it names only once the reply that sent it is done: while that reply's writer is
- * asked again in the same reply (`asksAgain()`), its other messages still to come, no chat starts on part of them,
- * however its wake comes (its own run ending, another task's reply, the user's approval).
+ * A reply's project messages go out together: while that reply is sending (its blocks taken, its writer asked again in
+ * the same reply for those it did not send, `asksAgain()`), no task reads any of them, in a turn it starts itself, the
+ * user starts or a wake starts, nor is woken by them (`Store.holdSending()`); once it is done they all go out at once
+ * (`Store.releaseSending()`), the chats they name woken, also after Harness Relay stops while it is asked again.
  *
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
  */
 // The harness first: it sets the data folder (where team worktrees go) before any server module reads it.
-import { agentMessages, calls, conversation, fake, finish, orchestrator, store, textOf } from './orchestrator-harness';
+import {
+  Hub,
+  Orchestrator,
+  SettingsStore,
+  Store,
+  agentMessages,
+  calls,
+  conversation,
+  db,
+  fake,
+  finish,
+  orchestrator,
+  store,
+  textOf,
+} from './orchestrator-harness';
 import { describe, expect, it, vi } from 'vitest';
 import { withLang } from '../src/server/i18n';
 
@@ -36,30 +51,44 @@ function gate() {
 }
 
 const runs = () => calls.filter((c) => c.name === 'Alice');
-/** The runs given the project's messages to Compare (a wake's, or any turn's). */
-const tookMessages = () => runs().filter((c) => /Part A\.|The notes are ready\./.test(c.prompt));
+/** The runs given Hooks' messages, or Notes' (a wake's, or any turn's), among the project's messages for their task. */
+const tookHooks = () => runs().filter((c) => c.prompt.includes(`<task_message from="thread 'Hooks'`));
+const tookNotes = () => runs().filter((c) => c.prompt.includes(`<task_message from="thread 'Notes'`));
+const asked = () => runs().some((c) => c.prompt.startsWith(REPAIR));
 
 /**
- * Hooks' reply sends Compare "Part A." and a message too long; asked again in the same reply, it sends "Part B.", held
- * at `repair` until opened. What else a turn says: `others`, by what its prompt holds.
+ * Hooks' reply sends Compare (or every task: `toAll`) "Part A." and a message too long; asked again in the same reply, it
+ * sends "Part B.", its run held at `repair` until opened (or stopped). What else a turn says: `others`, by its prompt.
  */
-function hooksReply(repair: Promise<void>, others: Record<string, string> = {}) {
+function hooksReply(repair: Promise<void>, o: { others?: Record<string, string>; toAll?: boolean } = {}) {
+  const tag = o.toAll ? '<task-message>' : '<task-message to="Compare">';
   fake.reply = (_name, prompt) => {
-    if (prompt.startsWith(REPAIR)) return '<task-message to="Compare">Part B.</task-message>';
-    if (prompt.includes('Sum up the hooks'))
-      return `Done.\n\n<task-message to="Compare">Part A.</task-message>\n<task-message to="Compare">${SUMMARY}</task-message>`;
-    for (const [asked, said] of Object.entries(others)) if (prompt.includes(asked)) return said;
+    if (prompt.startsWith(REPAIR)) return `${tag}Part B.</task-message>`;
+    if (prompt.includes('Sum up the hooks')) return `Done.\n\n${tag}Part A.</task-message>\n${tag}${SUMMARY}</task-message>`;
+    for (const [said, reply] of Object.entries(o.others ?? {})) if (prompt.includes(said)) return reply;
     return 'Read.';
   };
-  fake.inTurn = async (_name, o) => {
+  fake.inTurn = async (_name, run) => {
     // Like a real CLI, it ends when it is stopped.
-    if (o.prompt.startsWith(REPAIR))
-      await Promise.race([repair, new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }))]);
+    if (run.prompt.startsWith(REPAIR))
+      await Promise.race([repair, new Promise((r) => run.signal?.addEventListener('abort', r, { once: true }))]);
   };
 }
 
-describe('a project message’s wake while the reply that sent it is asked again', () => {
-  it('does not start the chat it names when that chat’s own run ends meanwhile: it starts once, with all the reply sent', async () => {
+/** Both of Hooks' messages, in one prompt. */
+const both = (prompt: string) => prompt.includes('Part A.') && prompt.includes('Part B.');
+
+/** A new server on the same data, as a start after a stop (`test/orchestrator-recovery.test.ts`). */
+function restart(): InstanceType<typeof Orchestrator> {
+  const o = new Orchestrator(new Store(db), new Hub(), new SettingsStore(db), {
+    context: async () => ({ available: ['claude'], catalog: [], presets: [] }),
+  });
+  o.retryWaitMs = () => 0;
+  return o;
+}
+
+describe('a reply’s project messages while it is asked again', () => {
+  it('starts not the chat they name when its own run ends meanwhile: none is there for it yet; once, with both, after', async () => {
     const [hooks, compare] = project(['Hooks', 'Compare']);
     const repair = gate();
     const busy = gate();
@@ -73,47 +102,70 @@ describe('a project message’s wake while the reply that sent it is asked again
     await withLang('en', () => orchestrator.send(compare!.id, 'Look around'));
     await vi.waitFor(() => expect(runs()).toHaveLength(1));
     await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
-    // Hooks is asked again, and waits there.
-    await vi.waitFor(() => expect(runs().some((c) => c.prompt.startsWith(REPAIR))).toBe(true));
-    expect(store.pendingTaskWake(compare!.id)).toBeDefined();
-    // Compare's run ends meanwhile: it does not start on "Part A." alone.
+    await vi.waitFor(() => expect(asked()).toBe(true));
+    // "Part A." is on the board, and waits for no task yet: none reads it, nor is woken by it.
+    expect(store.taskMessages('g').map((m) => m.text)).toEqual(['Part A.']);
+    expect(store.pendingTaskWake(compare!.id)).toBeUndefined();
+    expect(store.taskWaiting('g')).toEqual({});
     busy.open();
     await finish(compare!.id);
-    expect(tookMessages()).toEqual([]);
+    expect(tookHooks()).toEqual([]);
     expect(orchestrator.wakeThread(compare!.id)).toBe(false);
-    // Hooks' reply done: Compare starts once, with both.
+    // Hooks' reply done: both go out, and Compare starts once, with both.
     repair.open();
     await finish(hooks!.id);
-    await vi.waitFor(() => expect(tookMessages()).toHaveLength(1));
+    await vi.waitFor(() => expect(tookHooks()).toHaveLength(1));
     await finish(compare!.id);
-    expect(tookMessages()).toHaveLength(1);
-    expect(tookMessages()[0]!.prompt).toContain('Part A.');
-    expect(tookMessages()[0]!.prompt).toContain('Part B.');
+    expect(tookHooks()).toHaveLength(1);
+    expect(both(tookHooks()[0]!.prompt)).toBe(true);
     expect(store.get(compare!.id)!.messages.filter((m) => m.taskWake)).toHaveLength(1);
   });
 
-  it('does not start it when another task’s reply wakes the project’s chats meanwhile: once, with both replies’ messages', async () => {
+  it('gives a chat another task’s reply wakes meanwhile that reply’s message alone; both of its at its next wake', async () => {
     const [hooks, compare, notes] = project(['Hooks', 'Compare', 'Notes']);
     const repair = gate();
-    hooksReply(repair.shut, { 'Write the notes': 'Noted.\n\n<task-message to="Compare">The notes are ready.</task-message>' });
+    hooksReply(repair.shut, { others: { 'Write the notes': 'Noted.\n\n<task-message to="Compare">The notes are ready.</task-message>' } });
     await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
-    await vi.waitFor(() => expect(runs().some((c) => c.prompt.startsWith(REPAIR))).toBe(true));
-    // Notes sends Compare a message by name, and its reply is done while Hooks is asked again.
+    await vi.waitFor(() => expect(asked()).toBe(true));
+    // Notes sends Compare a message by name, and its reply is done while Hooks is asked again: Compare starts with it.
     await withLang('en', () => orchestrator.send(notes!.id, 'Write the notes'));
     await finish(notes!.id);
-    expect(tookMessages()).toEqual([]);
-    expect(orchestrator.isRunning(compare!.id)).toBe(false);
+    await vi.waitFor(() => expect(tookNotes()).toHaveLength(1));
+    await finish(compare!.id);
+    expect(tookHooks()).toEqual([]);
+    // Hooks' reply done: Compare starts again, with both of its messages, and Notes' not again.
     repair.open();
     await finish(hooks!.id);
-    await vi.waitFor(() => expect(tookMessages()).toHaveLength(1));
+    await vi.waitFor(() => expect(tookHooks()).toHaveLength(1));
     await finish(compare!.id);
-    expect(tookMessages()).toHaveLength(1);
-    for (const said of ['Part A.', 'Part B.', 'The notes are ready.']) expect(tookMessages()[0]!.prompt).toContain(said);
+    expect(both(tookHooks()[0]!.prompt)).toBe(true);
+    expect(tookHooks()[0]!.prompt).not.toContain('The notes are ready.');
   });
 
-  it('does not start it when the project stops waiting for the user’s review meanwhile: what was held goes out, and it starts once, with all', async () => {
+  it('gives a turn the user starts meanwhile none of them, and its next turn both', async () => {
+    const [hooks, notes] = project(['Hooks', 'Notes']);
+    const repair = gate();
+    // To every task: Notes is given them at its turns.
+    hooksReply(repair.shut, { toAll: true });
+    await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
+    await vi.waitFor(() => expect(asked()).toBe(true));
+    // The user writes in Notes while Hooks is asked again: its turn reads none of Hooks' messages.
+    await withLang('en', () => orchestrator.send(notes!.id, 'What is new?'));
+    await finish(notes!.id);
+    const during = runs().find((c) => c.prompt.includes('What is new?'))!;
+    expect(during.prompt).not.toMatch(/Part [AB]\./);
+    repair.open();
+    await finish(hooks!.id);
+    // To every task: they start nobody, and Notes reads both at its next turn.
+    expect(orchestrator.isRunning(notes!.id)).toBe(false);
+    await withLang('en', () => orchestrator.send(notes!.id, 'And now?'));
+    await finish(notes!.id);
+    expect(both(runs().find((c) => c.prompt.includes('And now?'))!.prompt)).toBe(true);
+  });
+
+  it('keeps what the user’s review held waiting for the reply when the project stops asking for reviews meanwhile', async () => {
     const [hooks, compare, notes] = project(['Hooks', 'Compare', 'Notes'], 'manual');
-    // Notes' message to Compare waits for the user's review, as does what Hooks sends.
+    // Notes' message to Compare waits for the user's review, as do Hooks'.
     fake.reply = (_name, prompt) =>
       prompt.includes('Write the notes') ? 'Noted.\n\n<task-message to="Compare">The notes are ready.</task-message>' : undefined;
     await withLang('en', () => orchestrator.send(notes!.id, 'Write the notes'));
@@ -121,64 +173,75 @@ describe('a project message’s wake while the reply that sent it is asked again
     const repair = gate();
     hooksReply(repair.shut);
     await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
-    await vi.waitFor(() => expect(runs().some((c) => c.prompt.startsWith(REPAIR))).toBe(true));
+    await vi.waitFor(() => expect(asked()).toBe(true));
     expect([store.heldTaskMessages('g', notes!.id), store.heldTaskMessages('g', hooks!.id)]).toEqual([1, 1]);
-    // The project stops asking for reviews while Hooks is asked again: all that was held goes out, "Part A." too, and
-    // Compare waits for the rest of Hooks' reply.
+    // The project stops asking for reviews while Hooks is asked again: Notes' message goes out, and Compare starts with it;
+    // Hooks' "Part A." waits for Hooks' reply, no longer for the user.
     store.setTaskGroup('g', true, undefined, undefined, { review: 'auto' });
     await withLang('en', () => orchestrator.taskReviewChanged('g'));
     expect([store.heldTaskMessages('g', notes!.id), store.heldTaskMessages('g', hooks!.id)]).toEqual([0, 0]);
-    expect(store.pendingTaskWake(compare!.id)).toBeDefined();
-    expect(orchestrator.isRunning(compare!.id)).toBe(false);
+    await vi.waitFor(() => expect(tookNotes()).toHaveLength(1));
+    await finish(compare!.id);
+    expect(tookHooks()).toEqual([]);
     repair.open();
     await finish(hooks!.id);
-    await vi.waitFor(() => expect(tookMessages()).toHaveLength(1));
+    await vi.waitFor(() => expect(tookHooks()).toHaveLength(1));
     await finish(compare!.id);
-    expect(tookMessages()).toHaveLength(1);
-    for (const said of ['Part A.', 'Part B.', 'The notes are ready.']) expect(tookMessages()[0]!.prompt).toContain(said);
+    expect(both(tookHooks()[0]!.prompt)).toBe(true);
   });
 
-  it('starts a chat whose wake it kept waiting once it is done, though it named nobody: every chat it kept is tried again', async () => {
-    const [hooks, compare, notes] = project(['Hooks', 'Compare', 'Notes']);
-    const repair = gate();
-    hooksReply(repair.shut, { 'Write the notes': 'Noted.\n\n<task-message to="Compare">The notes are ready.</task-message>' });
-    // Hooks writes to every task, never to one by name.
-    const reply = fake.reply!;
-    fake.reply = (name, prompt) => {
-      const said = reply(name, prompt);
-      return prompt.includes('Write the notes') ? said : said?.replaceAll('<task-message to="Compare">', '<task-message>');
-    };
-    await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
-    await vi.waitFor(() => expect(runs().some((c) => c.prompt.startsWith(REPAIR))).toBe(true));
-    // Notes' reply wakes Compare by name while Hooks is asked again: Compare would take "Part A." too, so it waits.
-    await withLang('en', () => orchestrator.send(notes!.id, 'Write the notes'));
-    await finish(notes!.id);
-    expect(orchestrator.isRunning(compare!.id)).toBe(false);
-    repair.open();
-    await finish(hooks!.id);
-    // Compare's runs: the one given Notes' message (Notes' own turn, which the user started, read "Part A." as any turn does).
-    const compares = () => runs().filter((c) => c.prompt.includes('The notes are ready.'));
-    await vi.waitFor(() => expect(compares()).toHaveLength(1));
-    await finish(compare!.id);
-    expect(compares()).toHaveLength(1);
-    for (const said of ['Part A.', 'Part B.']) expect(compares()[0]!.prompt).toContain(said);
-    expect(store.get(compare!.id)!.messages.filter((m) => m.taskWake)).toHaveLength(1);
-  });
-
-  it('starts it as before once the reply asked again is stopped', async () => {
+  it('sends them as before once the run asking it again is stopped', async () => {
     const [hooks, compare] = project(['Hooks', 'Compare']);
     const repair = gate();
     hooksReply(repair.shut);
     await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
-    await vi.waitFor(() => expect(runs().some((c) => c.prompt.startsWith(REPAIR))).toBe(true));
+    await vi.waitFor(() => expect(asked()).toBe(true));
     // The user stops the run that asks.
     orchestrator.stop(hooks!.id);
     await finish(hooks!.id);
     expect(agentMessages(store.get(hooks!.id)!).at(-1)!.status).toBe('done');
     // What it sent goes on: Compare takes "Part A." up.
-    await vi.waitFor(() => expect(tookMessages()).toHaveLength(1));
+    await vi.waitFor(() => expect(tookHooks()).toHaveLength(1));
     await finish(compare!.id);
-    expect(tookMessages()[0]!.prompt).toContain('Part A.');
+    expect(tookHooks()[0]!.prompt).toContain('Part A.');
     expect(textOf(agentMessages(store.get(compare!.id)!).at(-1)!)).toBe('Read.');
+  });
+
+  it('sends them when Harness Relay stops while it is asked again: the chat they name starts with them at the next start', async () => {
+    const [hooks, compare] = project(['Hooks', 'Compare']);
+    hooksReply(new Promise(() => {}));
+    await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
+    await vi.waitFor(() => expect(asked()).toBe(true));
+    orchestrator.stopAll();
+    await orchestrator.settled(10_000);
+    // The reply ended with the server: what it sent went out, and nothing started while Harness Relay stopped.
+    expect(store.isSending(hooks!.id)).toBe(false);
+    expect(store.pendingTaskWakeThreads().map((t) => t.id)).toEqual([compare!.id]);
+    expect(tookHooks()).toEqual([]);
+    const next = restart();
+    await withLang('en', () => next.resumeInterrupted());
+    await vi.waitFor(() => expect(tookHooks()).toHaveLength(1));
+    await vi.waitFor(() => expect(next.isRunning(compare!.id)).toBe(false), { timeout: 20_000, interval: 50 });
+    expect(tookHooks()[0]!.prompt).toContain('Part A.');
+  });
+
+  it('sends them at the next start when the server died while it was asked again (its replies never ended)', async () => {
+    const [hooks, compare] = project(['Hooks', 'Compare']);
+    hooksReply(new Promise(() => {}));
+    await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
+    await vi.waitFor(() => expect(asked()).toBe(true));
+    expect(store.pendingTaskWakeThreads()).toEqual([]);
+    // The server dies with the reply still sending: the next one, on the same data, sends what it held. (This test's first
+    // server, still running, is stopped first: it wakes nobody while it stops, and has nothing left to send.)
+    const next = restart();
+    expect(store.pendingTaskWakeThreads().map((t) => t.id)).toEqual([compare!.id]);
+    orchestrator.stopAll();
+    await orchestrator.settled(10_000);
+    expect(tookHooks()).toEqual([]);
+    await withLang('en', () => next.wakePending());
+    await vi.waitFor(() => expect(tookHooks()).toHaveLength(1));
+    await vi.waitFor(() => expect(next.isRunning(compare!.id)).toBe(false), { timeout: 20_000, interval: 50 });
+    expect(tookHooks()[0]!.prompt).toContain('Part A.');
+    expect(store.taskMessages('g', 'all').map((m) => m.text)).toEqual(['Part A.']);
   });
 });

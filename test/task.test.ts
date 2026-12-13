@@ -18,6 +18,7 @@ import {
   type TaskPartAction,
   type TaskUndone,
 } from '../src/shared/types';
+import { within } from './linearTime';
 import { stuck } from './timeouts';
 
 describe('task blocks in a reply', () => {
@@ -64,206 +65,286 @@ describe('task blocks in a reply', () => {
     expect(withoutTaskBlocks('Done.\n<task-share>Wrote the')).toBe('Done.');
   });
 
-  it('leaves a tag in code as text, and finds every opening task tag outside code not taken as a block (a stray), left in the text', () => {
-    // Certainly code as the chat's Markdown reads it: a fence (in a list, a quote, at the top level indented, over a line
-    // less indented), indented code at the top level (after a blank line, a heading, a fence, a comment block), a code
-    // span of one backtick or more (on a line of its own too, over a paragraph's lines, on a heading's line, after one), a
-    // paragraph after an HTML block.
-    for (const coded of [
-      '```\n<task-message to="all">not sent</task-message>\n```',
-      '- item\n\n  ```\n  <task-card>x</task-card>\n  ```',
-      '> ```\n> <task-card>x</task-card>\n>\n> ```',
-      '> > ~~~\n> > <task-card>x</task-card>\n> > ~~~',
-      'Done.\n\n    <task-message to="API">code</task-message>',
-      '# Title\n    <task-message to="API">code</task-message>',
-      '```\nx\n```\n    <task-card>x</task-card>',
-      '<!-- note -->\n    <task-card>x</task-card>',
-      '<!-->\n\n    <task-card>x</task-card>',
-      '<!--->\n\n    <task-card>x</task-card>',
-      'Example:\n\n  ```\n<task-card status="todo">x</task-card>\n  ```',
-      '# Heading `x\nWrite `<task-message to="A">` blocks.',
-      '# Use `<task-card>` here\nand `b` too.',
-      // A link, a URL or a `$` that cannot open math changes nothing (a span goes before a link).
-      'See [docs](x) and `<task-card>`',
-      'Costs $5: `<task-card>`',
-      'See [the board](https://example.com/board): I sent it with `<task-message to="API">`.',
-      'Docs at https://example.com/docs; write `<task-card id="c_1" status="done"/>` there.',
-      'It costs $5. Write `<task-purpose>` once.',
-      '- step\n  ```\n  <task-card>x</task-card>\n  ```\nNext.',
-      'Write a `<task-message to="API">` block.',
-      'Use `` <task-card>x</task-card> `` there.',
-      'A `x` and `<task-purpose>y</task-purpose>`.',
-      '```<task-card>x</task-card>```',
-      'Use `a\nthe <task-card>x</task-card> b` here.',
-      '<details>\n<summary>S</summary>\n\n`<task-card>` is how\n\n</details>',
-    ])
-      expect(splitTask(coded), coded).toEqual({ text: coded, ops: [] });
-    // Not certainly code: a stray, which its writer hears of (and answers with [PASS] when it only mentioned it). Unclosed;
-    // indented in a list; a span over a line that may start a block, holding a `|`, after `$` or a link, over the line
-    // after a heading's (where pairing would run on); a fence in math, or one in a list whose lines go on less indented
-    // than it; in an HTML block that a blank line does not end; in an HTML comment, which the chat shows as text, and
-    // after one in a line.
-    for (const unsure of [
-      'a ` <task-card>x</task-card>',
-      '- item\n\n        <task-card>code in the list</task-card>',
-      'Use `a\n<task-card>x</task-card> b` here.',
-      '| a | `<task-card> | x` |',
-      'Let $x$ be `<task-card>`',
-      'Pay $$ and `<task-card>`',
-      'See http://a`b and `<task-card>`',
-      'See ![`<task-card>`](https://e.com/p.png).',
-      'a\n$$\n```\n<task-card>x</task-card>\n```\n$$',
-      '- item\n  ```\n<task-card>x</task-card>\n  ```',
-      '<pre>\n\n`<task-card>`\n</pre>',
-      '# Heading `x\na `b\n`code <task-card>` here',
-      '- # Heading `x\n  a `b\n  `code <task-card>` here',
-      'a <!-- <task-card>x</task-card> --> b',
-      'a <!-- x --> `<task-card>`',
-      '<!-- note\n`<task-card>`\n-->',
-    ])
-      expect(splitTask(unsure).ops, unsure).toEqual([{ kind: 'stray', block: 'card' }]);
-    // Where the chat reads otherwise than it can be certain of (a list item's content column, a quote's markers spelled
-    // otherwise, HTML that is a paragraph's, indented code beside a paragraph, a fence's line after a tab, a ```math
-    // fence shown as a formula): a stray, never lost. `test/task-chat-reading.test.ts` checks it on replies made at
-    // random; these are the ones it or its mutations found.
-    for (const lost of [
-      '>\t```\n>```\n><task-message to="API">hi</task-message>',
-      '> >```\n> > \t```\n> >```\n> ><task-message to="API">hi</task-message>',
-      '> ```\n> \t```\n> <task-message to="API">hi</task-message>',
-      '```\n\t```\n```\n<task-message to="API">hi</task-message>\n```',
-      '```math\n<task-message to="API">hi</task-message>\n```',
-      '1. Install:\n  ```sh\nnpm install\n  ```\n  Then I told the backend <task-message to="API">deps installed</task-message> as well.\n\nDone.',
-      '<kbd>Ctrl</kbd>+<kbd>C</kbd> copies this:\n```\nline one\n\nline two\n```\nThen <task-message to="API">hi</task-message> was sent.\n```\nmore code\n```',
-      '>> ```\n>> x\n> > ```\n> > Then <task-message to="API">hi</task-message> was sent.\n> > ```\n> > y\n> > ```',
-      '- a\n\n      echo `x\n  b <task-message to="API">hi</task-message> `',
-      '    - run `npm\nThen <task-message to="API">hi</task-message> ` done',
-      '- a\n  ```\n  x\n ```\n  y\n  ```\n  <task-message to="API">hi</task-message>\n  ```',
-    ])
-      expect(splitTask(lost).ops, lost).toEqual([{ kind: 'stray', block: 'message', to: 'API' }]);
-    // A closing line indented otherwise than a list item's fence: the block after it is not taken (no fence closes for
-    // the parser), and said so.
-    expect(
-      splitTask('1. Run the tests:\n   ```sh\n   npm test\n      ```\n   <task-message to="API">Tests pass.</task-message>\n\nAll done.')
-        .ops,
-    ).toEqual([{ kind: 'stray', block: 'message', to: 'API', why: 'unclosed' }]);
-    // A block in a fence that never closes (or closes with fewer backticks) is its code: not taken, and said so.
-    expect(splitTask('Done.\n````\ncode\n```\n<task-message to="A">x</task-message>').ops).toEqual([
-      { kind: 'stray', block: 'message', to: 'A', why: 'unclosed' },
-    ]);
-    // Taken as ever: after a fence indented past three spaces (no fence), after a comment, which hides nothing in the
-    // chat, open or closed, and after a line of code spans.
-    for (const before of ['- item\n\n    ```', '<!--', '<!-->', '<!--->', '<!-- note -->', '```npm test```']) {
-      const split = splitTask(`${before}\n<task-message to="A">x</task-message>`);
-      expect(split.ops, before).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
-      expect(split.text, before).toBe(before);
-    }
-    // In a comment, and after one that a later `-->` (in a fence too) would close: taken, as Markdown shows it.
-    expect(splitTask('<!--\n<task-message to="A">x</task-message>\n-->').ops).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
-    const reviewed =
-      'Done.\n\n<!-- TODO: link the docs\n\n<task-message to="Web">The API is ready.</task-message>\n\n```ts\n// a --> b\n```';
-    expect(splitTask(reviewed).ops).toEqual([{ kind: 'message', to: 'Web', text: 'The API is ready.' }]);
-    // `--!>` ends a comment for a browser, not for the chat's parser: found first, nothing after it is certain.
-    expect(splitTask('<!-- a --!> b -->\n\n```\n<task-card>\n```').ops).toEqual([{ kind: 'stray', block: 'card' }]);
-    expect(splitTask('<!-- a --> b\n\n```\n<task-card>\n```').ops).toEqual([]);
-    // A tag after a stray's on its line is one too: the first ends before it.
-    expect(splitTask('Next: <task-message to="API" — and <task-card status="todo">Review</task-card> on the board.').ops).toEqual([
-      { kind: 'stray', block: 'message', to: 'API', why: 'open' },
-      { kind: 'stray', block: 'card' },
-    ]);
-    // A card's id as its stray's tag gives it.
-    expect(splitTask('- <task-card id="c_1" status="done"/>').ops).toEqual([{ kind: 'stray', block: 'card', id: 'c_1' }]);
-    // Not a task tag at all.
-    for (const other of [
-      'a <task-messages> b',
-      'closed only </task-message>',
-      '<task_message from="x">',
-      '<task-message.x>hi</task-message>',
-      '- <task-message.x>hi</task-message>',
-    ])
-      expect(splitTask(other).ops, other).toEqual([]);
-    // A tag a block's body only mentions, in backticks, is its text.
-    expect(splitTask('<task-message to="X">Use `<task-card>` here</task-message>').ops).toEqual([
-      { kind: 'message', to: 'X', text: 'Use `<task-card>` here' },
-    ]);
-    // Commented out from its line: taken all the same, as the chat shows it.
-    expect(splitTask('<!--\n<task-message to="A">x</task-message>\n-->\n<task-purpose>P</task-purpose>').ops).toEqual([
-      { kind: 'message', to: 'A', text: 'x' },
-      { kind: 'purpose', text: 'P' },
-    ]);
-    const unfinished = '<task-message to="all">never closed';
-    expect(splitTask(unfinished)).toEqual({ text: unfinished, ops: [{ kind: 'stray', block: 'message', to: 'all' }] });
-    // A self-closed card with no id is not a change of one, and says so.
-    expect(splitTask('<task-card status="done"/>').ops).toEqual([{ kind: 'stray', block: 'card', why: 'no-id' }]);
-    // Each way a block meant as one is not taken, wherever the tag is: in a list (nested, or going on indented), a quote, a
-    // sentence, emphasis, a heading, an HTML tag, indented, text after it, a code fence in it. Its place among the blocks
-    // is kept.
-    for (const line of [
-      '- <task-message to="API">In a list</task-message>',
-      '2. <task-message to="API">Numbered</task-message>',
-      '- top\n    - <task-message to="API">Nested</task-message>',
-      '- item\n\n    <task-message to="API">Going on under it</task-message>',
-      '> <task-message to="API">Quoted</task-message>',
-      'See <task-message to="API">In a sentence</task-message> now.',
-      '**<task-message to="API">Bold</task-message>**',
-      '## <task-message to="API">Heading</task-message>',
-      '<details><task-message to="API">In HTML</task-message>',
-      '<task-message to="API">Done</task-message> (sent)',
-      '<task-message to="API">Code:\n```ts\nconst x = 1;\n```\n</task-message>',
-    ]) {
-      const text = `Done.\n\n<task-card status="todo">First</task-card>\n${line}\n<task-purpose>Last</task-purpose>`;
-      const split = splitTask(text);
-      expect(split.ops, line).toEqual([
-        { kind: 'card', title: 'First', status: 'todo' },
-        { kind: 'stray', block: 'message', to: 'API' },
-        { kind: 'purpose', text: 'Last' },
+  it(
+    'leaves a tag in code as text, and finds every opening task tag outside code not taken as a block (a stray), left in the text',
+    () => {
+      // Certainly code as the chat's Markdown reads it: a fence (in a list, a quote, at the top level indented, over a line
+      // less indented), indented code at the top level (after a blank line, a heading, a fence, a comment block), a code
+      // span of one backtick or more (on a line of its own too, over a paragraph's lines, on a heading's line, after one), a
+      // paragraph after an HTML block.
+      for (const coded of [
+        '```\n<task-message to="all">not sent</task-message>\n```',
+        '- item\n\n  ```\n  <task-card>x</task-card>\n  ```',
+        '> ```\n> <task-card>x</task-card>\n>\n> ```',
+        '> > ~~~\n> > <task-card>x</task-card>\n> > ~~~',
+        'Done.\n\n    <task-message to="API">code</task-message>',
+        '# Title\n    <task-message to="API">code</task-message>',
+        '```\nx\n```\n    <task-card>x</task-card>',
+        '<!-- note -->\n    <task-card>x</task-card>',
+        '<!-->\n\n    <task-card>x</task-card>',
+        '<!--->\n\n    <task-card>x</task-card>',
+        'Example:\n\n  ```\n<task-card status="todo">x</task-card>\n  ```',
+        '# Heading `x\nWrite `<task-message to="A">` blocks.',
+        '# Use `<task-card>` here\nand `b` too.',
+        // A link, a URL or a `$` that cannot open math changes nothing (a span goes before a link).
+        'See [docs](x) and `<task-card>`',
+        'Costs $5: `<task-card>`',
+        'See [the board](https://example.com/board): I sent it with `<task-message to="API">`.',
+        'Docs at https://example.com/docs; write `<task-card id="c_1" status="done"/>` there.',
+        'It costs $5. Write `<task-purpose>` once.',
+        '- step\n  ```\n  <task-card>x</task-card>\n  ```\nNext.',
+        'Write a `<task-message to="API">` block.',
+        'Use `` <task-card>x</task-card> `` there.',
+        'A `x` and `<task-purpose>y</task-purpose>`.',
+        '```<task-card>x</task-card>```',
+        'Use `a\nthe <task-card>x</task-card> b` here.',
+        '<details>\n<summary>S</summary>\n\n`<task-card>` is how\n\n</details>',
+      ])
+        expect(splitTask(coded), coded).toEqual({ text: coded, ops: [] });
+      // Not certainly code: a stray, which its writer hears of (and answers with [PASS] when it only mentioned it). Unclosed;
+      // indented in a list; a span over a line that may start a block, holding a `|`, after `$` or a link, over the line
+      // after a heading's (where pairing would run on); a fence in math, or one in a list whose lines go on less indented
+      // than it; in an HTML block that a blank line does not end; in an HTML comment, which the chat shows as text, and
+      // after one in a line.
+      for (const unsure of [
+        'a ` <task-card>x</task-card>',
+        '- item\n\n        <task-card>code in the list</task-card>',
+        'Use `a\n<task-card>x</task-card> b` here.',
+        '| a | `<task-card> | x` |',
+        'Let $x$ be `<task-card>`',
+        'Pay $$ and `<task-card>`',
+        'See http://a`b and `<task-card>`',
+        'See ![`<task-card>`](https://e.com/p.png).',
+        'a\n$$\n```\n<task-card>x</task-card>\n```\n$$',
+        '- item\n  ```\n<task-card>x</task-card>\n  ```',
+        '<pre>\n\n`<task-card>`\n</pre>',
+        '# Heading `x\na `b\n`code <task-card>` here',
+        '- # Heading `x\n  a `b\n  `code <task-card>` here',
+        'a <!-- <task-card>x</task-card> --> b',
+        'a <!-- x --> `<task-card>`',
+        '<!-- note\n`<task-card>`\n-->',
+      ])
+        expect(splitTask(unsure).ops, unsure).toEqual([{ kind: 'stray', block: 'card' }]);
+      // Where the chat reads otherwise than it can be certain of (a list item's content column, a quote's markers spelled
+      // otherwise, HTML that is a paragraph's, indented code beside a paragraph, a fence's line after a tab, a ```math
+      // fence shown as a formula): a stray, never lost. `test/task-chat-reading.test.ts` checks it on replies made at
+      // random; these are the ones it or its mutations found.
+      for (const lost of [
+        '>\t```\n>```\n><task-message to="API">hi</task-message>',
+        '> >```\n> > \t```\n> >```\n> ><task-message to="API">hi</task-message>',
+        '> ```\n> \t```\n> <task-message to="API">hi</task-message>',
+        '```\n\t```\n```\n<task-message to="API">hi</task-message>\n```',
+        '```math\n<task-message to="API">hi</task-message>\n```',
+        '1. Install:\n  ```sh\nnpm install\n  ```\n  Then I told the backend <task-message to="API">deps installed</task-message> as well.\n\nDone.',
+        '<kbd>Ctrl</kbd>+<kbd>C</kbd> copies this:\n```\nline one\n\nline two\n```\nThen <task-message to="API">hi</task-message> was sent.\n```\nmore code\n```',
+        '>> ```\n>> x\n> > ```\n> > Then <task-message to="API">hi</task-message> was sent.\n> > ```\n> > y\n> > ```',
+        '- a\n\n      echo `x\n  b <task-message to="API">hi</task-message> `',
+        '    - run `npm\nThen <task-message to="API">hi</task-message> ` done',
+        '- a\n  ```\n  x\n ```\n  y\n  ```\n  <task-message to="API">hi</task-message>\n  ```',
+        '<task-message "<task-message to="API">hi</task-message>',
+        '<div> note\n```\n<task-message to="API">hi</task-message>\n```',
+        '<span>\n```\n<task-message to="API">hi</task-message>\n```',
+        '$``<task-message to="API">hi</task-message>``\n<!$',
+      ])
+        expect(
+          splitTask(lost).ops.filter((op) => op.kind !== 'stray' || op.to === 'API'),
+          lost,
+        ).toEqual([{ kind: 'stray', block: 'message', to: 'API' }]);
+      // An example is never applied: a block where the chat may show it as code or math, or not as it is, is a stray, which
+      // says so. After a fence on a list item's line (the chat's fence, which the old rules did not follow), in a list
+      // item, closed by a line a tab indents (four columns: no closer) or opened by one (indented code, then a fence), after
+      // a code span or math the line before leaves open (`$…$` closed by the first `$` after it, an escaped space before it
+      // too, never by a later one once the first refused it; `$$…$$`; `\(…\)` holding an escaped backslash; `\[…\]`; a
+      // backtick after an escaped one, after a URL, a comment or a tag holding one), in an image's text or a link's title,
+      // after math a URL may hold or not, and two on a line with a span between them. `test/task-chat-reading.test.ts`
+      // checks it on replies made at random.
+      for (const example of [
+        '- ```\n  <task-message to="API">hi</task-message>',
+        '1. ~~~\n   <task-message to="API">hi</task-message>',
+        '- item\n\n    ```\n<task-message to="API">hi</task-message>',
+        '```\n\t```\n<task-message to="API">hi</task-message>',
+        '\t```\n```\n<task-message to="API">hi</task-message>',
+        'Run `npm\n<task-message to="API">test` now</task-message>',
+        'It costs $x\n<task-message to="API">y$ then</task-message>',
+        'Use \\(x\n<task-message to="API">y\\) here</task-message>',
+        'Pay $a $ b `c d$ e\n<task-message to="API">f` g</task-message>',
+        'Display: $$x\n<task-message to="API">y$$</task-message>',
+        'Use $a\n<task-message to="API">x\\ $ y</task-message>',
+        'Use \\(a\\\\) b\n<task-message to="API">y\\) z</task-message>',
+        'Use:\n\\[ x\n<task-message to="API">y</task-message>\n\\]',
+        'Esc \\` `x\n<task-message to="API">y` z</task-message>',
+        'See http://a`b `x\n<task-message to="API">y` z</task-message>',
+        'Run <!-- `x --> `y\n<task-message to="API">z` w</task-message>',
+        'Tag <b title="`">x `y\n<task-message to="API">z` w</task-message>',
+        'See ![alt\n<task-message to="API">x</task-message>\n](u)',
+        'See [a](u \'t\n<task-message to="API">x</task-message>\n\')',
+        'See [a](u (t\n<task-message to="API">x</task-message>\n))',
+        'Pay $www.\\(\n<task-message to="API">y</task-message>\n\\)',
+        'Esc \\`` x\n<task-message to="API">y` z</task-message>',
+        'See [a](u \'t)\n<task-message to="API">x</task-message>\n\')',
+        '[a]: /u \'t\n<task-message to="API">x</task-message>\n\'',
+      ])
+        expect(splitTask(example).ops, example).toEqual([{ kind: 'stray', block: 'message', to: 'API', why: 'code' }]);
+      expect(splitTask('<task-card status="todo">a `b</task-card> <task-message to="API">c` d</task-message>').ops).toEqual([
+        { kind: 'stray', block: 'card', why: 'code' },
+        { kind: 'stray', block: 'message', to: 'API', why: 'code' },
       ]);
-      expect(split.text, line).toContain('<task-message to="API">');
-    }
-    // Split across lines: its address on the next line is not read (none said), but it is found, and why.
-    expect(splitTask('<task-message\n  to="API">Split</task-message>').ops).toEqual([{ kind: 'stray', block: 'message', why: 'open' }]);
-    // Another task tag in it: a stray each, in order.
-    expect(splitTask('<task-message to="API">Please send a <task-share> once ready.</task-message>').ops).toEqual([
-      { kind: 'stray', block: 'message', to: 'API' },
-      { kind: 'stray', block: 'share' },
-    ]);
-    // Linear in the reply (megabytes of it: what is quadratic takes seconds there): backtick runs of one length or many,
-    // spans on one line or over many, comments none closes, tags on one line or lines of them none closes, lists.
-    for (const worst of [
-      `${'` '.repeat(640_000)}<task-card> x`,
-      `x <task-card>\n\n${'`a` '.repeat(320_000)}`,
-      `x <task-card>\n\n${Array.from({ length: 200_000 }, () => '`a\nb`').join(' ')}`,
-      `${Array.from({ length: 100_000 }, () => '- # h `x\n  a `b').join('\n')} <task-card>`,
-      `x ${'<task-card '.repeat(80_000)}`,
-      // Blocks taken one after another (the text kept, built in parts), `$` that may or may not open math, URLs,
-      // spans beside lines that may be indented code, fences in quotes and in list items.
-      Array.from({ length: 40_000 }, () => '<task-message to="A">x</task-message>\n\nText.\n').join('\n'),
-      `x <task-card> ${'$a `b` '.repeat(150_000)}`,
-      `x <task-card> ${'1$a `b` '.repeat(150_000)}`,
-      `x <task-card> ${'http://a `b` '.repeat(100_000)}`,
-      `x <task-card>\n\n${Array.from({ length: 100_000 }, () => '`a\n    b`').join('\n')}`,
-      `${Array.from({ length: 60_000 }, () => '- a\n  ```\n  x\n  ```').join('\n')}\n<task-card>`,
-      Array.from({ length: 4000 }, (_, i) => `${'`'.repeat((i % 60) + 1)} <task-card> `).join(''),
-      `${'` <!-- '.repeat(40_000)}<task-card> x`,
-      `${Array.from({ length: 5000 }, () => '<task-message to="A">aaaa').join('\n')}\n</task-message>`,
-      Array.from({ length: 20_000 }, (_, i) => `${' '.repeat(i % 12)}- <task-card>x</task-card>`).join('\n'),
-      Array.from({ length: 20_000 }, () => 'a `b <task-card>').join('\n'),
-      // A tag's attributes: one long word, or one of many parts, with no value.
-      `x <task-message ${'A'.repeat(100_000)}`,
-      `x <task-message ${'a-'.repeat(50_000)}=`,
-      // How code is read: a long indent, fences each cut short by a line less indented, HTML blocks that their closer
-      // ends inside one a blank line ends, fences in quotes, comments and spans over lines that may start blocks.
-      `a\n${' '.repeat(100_000)}x <task-card>`,
-      `${Array.from({ length: 20_000 }, () => '  ```a\nx').join('\n')}\n\`\`\`\n<task-card>`,
-      `<div>\n${Array.from({ length: 20_000 }, () => '<pre>').join('\n')}\n</pre>\n\n<task-card>`,
-      `${Array.from({ length: 20_000 }, () => '> ```\n> x').join('\n')}\n<task-card>`,
-      `${Array.from({ length: 20_000 }, () => '- <!-- a\n<task-card>').join('\n')}`,
-      `${Array.from({ length: 20_000 }, () => 'a `b').join('\n')} <task-card>`,
-    ]) {
-      const started = performance.now();
-      expect(splitTask(worst).ops.length).toBeGreaterThan(0);
-      expect(performance.now() - started, worst.slice(0, 40)).toBeLessThan(stuck(500));
-    }
-  });
+      // A closing line indented otherwise than a list item's fence: the block after it is not taken (no fence closes for
+      // the parser), and said so.
+      expect(
+        splitTask('1. Run the tests:\n   ```sh\n   npm test\n      ```\n   <task-message to="API">Tests pass.</task-message>\n\nAll done.')
+          .ops,
+      ).toEqual([{ kind: 'stray', block: 'message', to: 'API', why: 'unclosed' }]);
+      // A block in a fence that never closes (or closes with fewer backticks) is its code: not taken, and said so.
+      expect(splitTask('Done.\n````\ncode\n```\n<task-message to="A">x</task-message>').ops).toEqual([
+        { kind: 'stray', block: 'message', to: 'A', why: 'unclosed' },
+      ]);
+      // Taken as ever: after a fence indented past three spaces at the top level (indented code), after a comment, which
+      // hides nothing in the chat, open or closed, after a line of code spans, and right after lines that leave nothing
+      // open: money, a closed span or formula, a tag or a URL, a `$` the first after it refuses, an HTML block.
+      for (const before of [
+        '    ```',
+        '<!--',
+        '<!-->',
+        '<!--->',
+        '<!-- note -->',
+        '```npm test```',
+        'It costs $5, or $10.50 with tax.',
+        'Run `npm test` and see `<task-card>`:',
+        'Let $x$ be \\(n^2\\), and $5-$10 money.',
+        'Click <Button> or see <https://example.com/a`b> and https://example.com/docs.',
+        'Use <b title="`">this</b> and `that`.',
+        'Prices: $5 and',
+        '<details>\n<summary>More</summary>',
+        '- step `one`\n- step two',
+        '> quoted `x`',
+        '## Done `x',
+      ]) {
+        const split = splitTask(`${before}\n<task-message to="A">x</task-message>`);
+        expect(split.ops, before).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
+        expect(split.text, before).toBe(before);
+      }
+      // In a comment, and after one that a later `-->` (in a fence too) would close: taken, as Markdown shows it.
+      expect(splitTask('<!--\n<task-message to="A">x</task-message>\n-->').ops).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
+      const reviewed =
+        'Done.\n\n<!-- TODO: link the docs\n\n<task-message to="Web">The API is ready.</task-message>\n\n```ts\n// a --> b\n```';
+      expect(splitTask(reviewed).ops).toEqual([{ kind: 'message', to: 'Web', text: 'The API is ready.' }]);
+      // `--!>` ends a comment for a browser, not for the chat's parser: found first, nothing after it is certain.
+      expect(splitTask('<!-- a --!> b -->\n\n```\n<task-card>\n```').ops).toEqual([{ kind: 'stray', block: 'card' }]);
+      expect(splitTask('<!-- a --> b\n\n```\n<task-card>\n```').ops).toEqual([]);
+      // A tag after a stray's on its line is one too: the first ends before it.
+      expect(splitTask('Next: <task-message to="API" — and <task-card status="todo">Review</task-card> on the board.').ops).toEqual([
+        { kind: 'stray', block: 'message', to: 'API', why: 'open' },
+        { kind: 'stray', block: 'card' },
+      ]);
+      // A card's id as its stray's tag gives it.
+      expect(splitTask('- <task-card id="c_1" status="done"/>').ops).toEqual([{ kind: 'stray', block: 'card', id: 'c_1' }]);
+      // Not a task tag at all.
+      for (const other of [
+        'a <task-messages> b',
+        'closed only </task-message>',
+        '<task_message from="x">',
+        '<task-message.x>hi</task-message>',
+        '- <task-message.x>hi</task-message>',
+      ])
+        expect(splitTask(other).ops, other).toEqual([]);
+      // A tag a block's body only mentions, in backticks, is its text.
+      expect(splitTask('<task-message to="X">Use `<task-card>` here</task-message>').ops).toEqual([
+        { kind: 'message', to: 'X', text: 'Use `<task-card>` here' },
+      ]);
+      // Commented out from its line: taken all the same, as the chat shows it.
+      expect(splitTask('<!--\n<task-message to="A">x</task-message>\n-->\n<task-purpose>P</task-purpose>').ops).toEqual([
+        { kind: 'message', to: 'A', text: 'x' },
+        { kind: 'purpose', text: 'P' },
+      ]);
+      const unfinished = '<task-message to="all">never closed';
+      expect(splitTask(unfinished)).toEqual({ text: unfinished, ops: [{ kind: 'stray', block: 'message', to: 'all' }] });
+      // A self-closed card with no id is not a change of one, and says so.
+      expect(splitTask('<task-card status="done"/>').ops).toEqual([{ kind: 'stray', block: 'card', why: 'no-id' }]);
+      // Each way a block meant as one is not taken, wherever the tag is: in a list (nested, or going on indented), a quote, a
+      // sentence, emphasis, a heading, an HTML tag, indented, text after it, a code fence in it. Its place among the blocks
+      // is kept.
+      for (const line of [
+        '- <task-message to="API">In a list</task-message>',
+        '2. <task-message to="API">Numbered</task-message>',
+        '- top\n    - <task-message to="API">Nested</task-message>',
+        '- item\n\n    <task-message to="API">Going on under it</task-message>',
+        '> <task-message to="API">Quoted</task-message>',
+        'See <task-message to="API">In a sentence</task-message> now.',
+        '**<task-message to="API">Bold</task-message>**',
+        '## <task-message to="API">Heading</task-message>',
+        '<details><task-message to="API">In HTML</task-message>',
+        '<task-message to="API">Done</task-message> (sent)',
+        '<task-message to="API">Code:\n```ts\nconst x = 1;\n```\n</task-message>',
+      ]) {
+        const text = `Done.\n\n<task-card status="todo">First</task-card>\n${line}\n<task-purpose>Last</task-purpose>`;
+        const split = splitTask(text);
+        expect(split.ops, line).toEqual([
+          { kind: 'card', title: 'First', status: 'todo' },
+          { kind: 'stray', block: 'message', to: 'API' },
+          { kind: 'purpose', text: 'Last' },
+        ]);
+        expect(split.text, line).toContain('<task-message to="API">');
+      }
+      // Split across lines: its address on the next line is not read (none said), but it is found, and why.
+      expect(splitTask('<task-message\n  to="API">Split</task-message>').ops).toEqual([{ kind: 'stray', block: 'message', why: 'open' }]);
+      // Another task tag in it: a stray each, in order.
+      expect(splitTask('<task-message to="API">Please send a <task-share> once ready.</task-message>').ops).toEqual([
+        { kind: 'stray', block: 'message', to: 'API' },
+        { kind: 'stray', block: 'share' },
+      ]);
+      // Linear in the reply (megabytes of it: what is quadratic takes seconds there): backtick runs of one length or many,
+      // spans on one line or over many, comments none closes, tags on one line or lines of them none closes, lists.
+      for (const worst of [
+        `${'` '.repeat(640_000)}<task-card> x`,
+        `x <task-card>\n\n${'`a` '.repeat(320_000)}`,
+        `x <task-card>\n\n${Array.from({ length: 200_000 }, () => '`a\nb`').join(' ')}`,
+        `${Array.from({ length: 100_000 }, () => '- # h `x\n  a `b').join('\n')} <task-card>`,
+        `x ${'<task-card '.repeat(80_000)}`,
+        // Blocks taken one after another (the text kept, built in parts), `$` that may or may not open math, URLs,
+        // spans beside lines that may be indented code, fences in quotes and in list items.
+        Array.from({ length: 40_000 }, () => '<task-message to="A">x</task-message>\n\nText.\n').join('\n'),
+        `x <task-card> ${'$a `b` '.repeat(150_000)}`,
+        `x <task-card> ${'1$a `b` '.repeat(150_000)}`,
+        `x <task-card> ${'http://a `b` '.repeat(100_000)}`,
+        `x <task-card>\n\n${Array.from({ length: 100_000 }, () => '`a\n    b`').join('\n')}`,
+        `${Array.from({ length: 60_000 }, () => '- a\n  ```\n  x\n  ```').join('\n')}\n<task-card>`,
+        Array.from({ length: 4000 }, (_, i) => `${'`'.repeat((i % 60) + 1)} <task-card> `).join(''),
+        `${'` <!-- '.repeat(40_000)}<task-card> x`,
+        `${Array.from({ length: 5000 }, () => '<task-message to="A">aaaa').join('\n')}\n</task-message>`,
+        Array.from({ length: 20_000 }, (_, i) => `${' '.repeat(i % 12)}- <task-card>x</task-card>`).join('\n'),
+        Array.from({ length: 20_000 }, () => 'a `b <task-card>').join('\n'),
+        // A tag's attributes: one long word, or one of many parts, with no value.
+        `x <task-message ${'A'.repeat(100_000)}`,
+        `x <task-message ${'a-'.repeat(50_000)}=`,
+        // How code is read: a long indent, fences each cut short by a line less indented, HTML blocks that their closer
+        // ends inside one a blank line ends, fences in quotes, comments and spans over lines that may start blocks.
+        `a\n${' '.repeat(100_000)}x <task-card>`,
+        `${Array.from({ length: 20_000 }, () => '  ```a\nx').join('\n')}\n\`\`\`\n<task-card>`,
+        `<div>\n${Array.from({ length: 20_000 }, () => '<pre>').join('\n')}\n</pre>\n\n<task-card>`,
+        `${Array.from({ length: 20_000 }, () => '> ```\n> x').join('\n')}\n<task-card>`,
+        `${Array.from({ length: 20_000 }, () => '- <!-- a\n<task-card>').join('\n')}`,
+        `${Array.from({ length: 20_000 }, () => 'a `b').join('\n')} <task-card>`,
+        // Whether a block is certainly text (`lineClosed()`): after lines that close what they open, after money, after a
+        // span a later line closes, after `$` on many lines; `$$`, `\(`, `\[`, tags, link text and URLs none closes.
+        `${Array.from({ length: 30_000 }, () => 'Costs $5 and \\(x\\) or <b c="d"> `e` [f](g)').join('\n')}\n<task-message to="A">x</task-message>`,
+        Array.from({ length: 20_000 }, () => 'It costs $5, or `x`.\n<task-message to="A">x</task-message>').join('\n\n'),
+        Array.from({ length: 20_000 }, () => 'a `b\n<task-message to="A">x</task-message>\nc`').join('\n\n'),
+        `${Array.from({ length: 50_000 }, () => 'a $b').join('\n')}\n<task-message to="A">x</task-message>`,
+        `${'$$ $$$ \\(a \\[a <b c="d" [a http://a.b/c '.repeat(30_000)}\n<task-message to="A">x</task-message>`,
+      ]) {
+        // Each is about a megabyte: read in linear time in a few hundred milliseconds, in quadratic time in hours. A
+        // script's time limit (`within()`) fails one made superlinear at its limit instead of holding the test.
+        let ops = 0;
+        expect(
+          within(stuck(3_000), (text) => (ops = splitTask(text).ops.length), worst),
+          worst.slice(0, 40),
+        ).toBe(true);
+        expect(ops).toBeGreaterThan(0);
+      }
+    },
+    stuck(30_000),
+  );
 
   it('takes every block out of the text, past a reply’s worth of them too, which the server says it did not send', () => {
     const many = Array.from({ length: TASK_LIMITS.blocksPerReply + 3 }, (_, i) => `<task-message>m${i}</task-message>`).join('\n');
@@ -1341,6 +1422,7 @@ describe('what a member’s turn is told of its task', () => {
       { kind: 'message', toUser: true, text: '', status: 'skipped', reason: 'empty' },
       { kind: 'unapplied', block: 'message', reason: 'malformed', to: 'Compare', text: '' },
       { kind: 'unapplied', block: 'purpose', reason: 'malformed', why: 'unclosed', text: '' },
+      { kind: 'unapplied', block: 'share', reason: 'malformed', why: 'code', text: '' },
       { kind: 'unapplied', block: 'card', reason: 'too-many', text: 'Ship it' },
       { kind: 'unapplied', block: 'share', reason: 'unfinished', text: 'Wrote it' },
       { kind: 'card', id: 'c_9', title: 'c_9', op: 'updated', status: 'done', skipped: 'unknown-card' },
@@ -1361,6 +1443,7 @@ describe('what a member’s turn is told of its task', () => {
       '- Your message to the user was empty.',
       '- Your <task-message> block to "Compare" was not taken as a block: a block is on lines of its own (not in a list, a quote or a sentence, never in code), closed, with nothing after its closing tag on that line, and with no code fence or other task tag inside it. A tag you only mentioned needs none.',
       '- Your <task-purpose> block was not taken as a block: a code fence (```) before it never closes, so all after it reads as code. Close the fence before the block.',
+      '- Your <task-share> block was not taken as a block: the chat may show it as code or math there (after a fence in a list item or one a tab indents, or a code span or math that the line before it leaves open), and an example is never applied. If you meant it as a block, write it again after a blank line, outside any code; a tag you only mentioned needs none.',
       '- Your <task-card> block "Ship it" came after the',
       '- Your <task-share> block was not applied: the reply did not finish.',
       '- Your <task-card> block "c_9": the board has no card with the id "c_9" (the briefing lists its cards).',

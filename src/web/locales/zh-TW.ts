@@ -119,7 +119,9 @@ const UNAPPLIED_WHY: Record<TaskBlockMiss, (a: UnappliedBlock) => string> = {
         ? '開頭標籤沒有在同一行結束'
         : a.why === 'unclosed'
           ? '它前面的程式碼區塊（```）沒有結尾，之後的內容都被當成程式碼'
-          : '沒有寫成獨立的區塊（在清單、引用或句子裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
+          : a.why === 'code'
+            ? '聊天可能把它顯示成程式碼或數學式（前面有清單項目裡的程式碼區塊，或前一行有沒結束的行內程式碼或數學式），範例不會被套用'
+            : '沒有寫成獨立的區塊（在清單、引用或句子裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
   'too-many': (a) => `超過一次回答最多 ${a.max} 個專案區塊的上限（分享不算）`,
   unfinished: () => '回覆沒有完成',
   failed: () => 'Harness Relay 沒能套用',
@@ -1641,6 +1643,7 @@ export const zhTW = {
     diagramFit: '縮放至符合寬度',
     diagramFailed: '這張 Mermaid 圖無法繪製，因此顯示原始碼。',
     mathFailed: '這個數學式無法排版，因此顯示原始碼。',
+    markdownPlain: '這段文字的格式太複雜，無法排版，因此以純文字顯示。',
     retry: '重試',
     followUp: (name: string, lead = false) => `追問 ${lead ? name : `@${name}`}`,
     retryTitle: '讓這位成員重新回答',

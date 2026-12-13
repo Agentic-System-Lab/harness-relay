@@ -196,7 +196,8 @@ export function gatewayDecision(tier: GatewayTier, permission: Permission, canAs
 export function dataBody(text: string, tags: readonly string[]): string {
   if (!tags.length) return text;
   const names = tags.map((t) => t.replace(/[^A-Za-z0-9_-]/g, '')).join('|');
-  return text.replace(new RegExp(`<(?=\\s*\\/?\\s*(?:${names})(?![A-Za-z0-9_-]))`, 'gi'), '<\\');
+  // Spaces, then a `/` and spaces: one way only to read them, as `\s*\/?\s*` read a run of spaces every way it could.
+  return text.replace(new RegExp(`<(?=\\s*(?:\\/\\s*)?(?:${names})(?![A-Za-z0-9_-]))`, 'gi'), '<\\');
 }
 
 /** One row or header line of a data block: its line breaks become spaces. */

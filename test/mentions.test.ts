@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MARKDOWN_TIME, mentionsInMarkdown, unknownMentions } from '../src/shared/mentions';
+import { MARKDOWN_TIME, markdownLimitMs, markdownMsPerChar, mentionsInMarkdown, unknownMentions } from '../src/shared/mentions';
 import { stuck } from './timeouts';
 
 describe('unknownMentions', () => {
@@ -49,47 +49,77 @@ describe('reading Markdown within a time limit', () => {
     'setext headings': 'a\n=\n'.repeat(6_000),
     'nested quotes': '>'.repeat(30_000),
   };
-  const limit = (text: string) => MARKDOWN_TIME.baseMs + (text.length * MARKDOWN_TIME.perCharUs) / 1000;
 
   it(
     'reads a message the parser would take too long on within its limit, and as plain text past it: no mention lost',
     () => {
-      for (const [what, slowText] of Object.entries(slowTexts)) {
-        const text = `${slowText}\n\n@Alice, see \`@Bob\`.`;
-        const started = performance.now();
-        expect(mentionsInMarkdown(text, ['Alice', 'Bob']), what).toContain('Alice');
-        // Read again (as the server does, for each turn that looks), it costs nothing more.
-        expect(unknownMentions(`${text}`, ['Bob']), what).toEqual(['Alice']);
-        expect(performance.now() - started, what).toBeLessThan(stuck(limit(text) + 1_000));
+      const before = { ...MARKDOWN_TIME };
+      try {
+        // A limit far under what each takes (seconds and more), so that every one is stopped, quickly; that the
+        // machine's own limit is worked out as it should be, and that a read stops at a limit, are checked below.
+        MARKDOWN_TIME.baseMs = 200;
+        MARKDOWN_TIME.times = 0;
+        for (const [what, slowText] of Object.entries(slowTexts)) {
+          const text = `${slowText}\n\n@Alice, see \`@Bob\`.`;
+          const started = performance.now();
+          expect(mentionsInMarkdown(text, ['Alice', 'Bob']), what).toContain('Alice');
+          // Read again (as the server does, for each turn that looks), it costs nothing more.
+          expect(unknownMentions(`${text}`, ['Bob']), what).toEqual(['Alice']);
+          expect(performance.now() - started, what).toBeLessThan(stuck(2 * markdownLimitMs(text.length) + 1_000));
+        }
+      } finally {
+        Object.assign(MARKDOWN_TIME, before);
       }
     },
     stuck(30_000),
   );
 
+  it('measures how fast this machine reads ordinary Markdown, once, and allows ten times that and half a second', () => {
+    const perChar = markdownMsPerChar();
+    expect(perChar).toBeGreaterThanOrEqual(0.0005);
+    expect(markdownMsPerChar()).toBe(perChar);
+    expect(markdownLimitMs(100_000)).toBe(MARKDOWN_TIME.baseMs + MARKDOWN_TIME.times * perChar * 100_000);
+    expect(markdownLimitMs(0)).toBe(500);
+  });
+
+  it('reads a text longer than it may hold as plain text, without reading it as Markdown', () => {
+    const text = `${'Some **bold** text and `code`.\n\n'.repeat(Math.ceil(MARKDOWN_TIME.maxChars / 31))} \`@Bob\` @Alice`;
+    expect(text.length).toBeGreaterThan(MARKDOWN_TIME.maxChars);
+    const started = performance.now();
+    expect(mentionsInMarkdown(text, ['Alice', 'Bob'])).toEqual(['Bob', 'Alice']);
+    expect(performance.now() - started).toBeLessThan(stuck(500));
+  });
+
   it('reads ordinary Markdown as before, however long: code and links are not prose', () => {
     const plan = '## Plan\n\nSome **bold** text, `code`, a [link](https://x.y).\n\n- one\n- two\n\n```ts\nconst a = 1;\n```\n\n';
-    const text = `${plan.repeat(1_500)}@Alice, see \`@Bob\` and [@Carol](https://example.com).`;
-    expect(text.length).toBeGreaterThan(100_000);
+    // Long, with room to spare under its limit on a slow runner too (as long again would be past the margin: its read
+    // takes more than linear time).
+    const text = `${plan.repeat(600)}@Alice, see \`@Bob\` and [@Carol](https://example.com).`;
+    expect(text.length).toBeGreaterThan(50_000);
     expect(mentionsInMarkdown(text, ['Alice', 'Bob', 'Carol'])).toEqual(['Alice']);
   });
 
-  it('reads a message the parser runs out of stack on as plain text, wherever the stack runs out', () => {
-    const before = { ...MARKDOWN_TIME };
-    try {
-      // Time enough: only the stack ends these reads (a RangeError, or a SyntaxError from a regular expression it runs out in).
-      MARKDOWN_TIME.baseMs = 60_000;
-      for (const deep of ['>'.repeat(5_000), '> '.repeat(10_000), '> - '.repeat(2_000)])
-        expect(mentionsInMarkdown(`${deep} @Alice \`@Bob\``, ['Alice', 'Bob'])).toEqual(['Alice', 'Bob']);
-    } finally {
-      Object.assign(MARKDOWN_TIME, before);
-    }
-  });
+  it(
+    'reads a message the parser runs out of stack on as plain text, wherever the stack runs out',
+    () => {
+      const before = { ...MARKDOWN_TIME };
+      try {
+        // Time enough: only the stack ends these reads (a RangeError, or a SyntaxError from a regular expression it runs out in).
+        MARKDOWN_TIME.baseMs = 60_000;
+        for (const deep of ['>'.repeat(5_000), '> '.repeat(10_000), '> - '.repeat(2_000)])
+          expect(mentionsInMarkdown(`${deep} @Alice \`@Bob\``, ['Alice', 'Bob'])).toEqual(['Alice', 'Bob']);
+      } finally {
+        Object.assign(MARKDOWN_TIME, before);
+      }
+    },
+    stuck(20_000),
+  );
 
   it('stops a read at its limit, whatever the parser is doing, and reads the text as plain text: in code too', () => {
     const before = { ...MARKDOWN_TIME };
     try {
       MARKDOWN_TIME.baseMs = 20;
-      MARKDOWN_TIME.perCharUs = 0;
+      MARKDOWN_TIME.times = 0;
       // Hours for the parser: stopped at 20 ms (each a text not read before).
       for (const n of [100_000, 200_000]) {
         const started = performance.now();

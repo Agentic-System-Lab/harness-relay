@@ -4660,9 +4660,11 @@ export type TaskBlockMiss = 'malformed' | 'too-many' | 'unfinished' | 'failed';
 /**
  * What was wrong with a block not taken (`malformed`), when its tag says it: `no-id`, a `<task-card/>` closing itself with
  * no id (only a card's change does, naming the card); `open`, its opening tag not closed on its line (its attributes, its
- * address too, then unread); `unclosed`, after a code fence that never closes (all after it is its code).
+ * address too, then unread); `unclosed`, after a code fence that never closes (all after it is its code); `code`, a block
+ * written as one where it may be code as the chat reads it (a fence in a list item, a code span or math running on from
+ * the line before), so not applied: an example is never.
  */
-export type TaskStrayWhy = 'no-id' | 'open' | 'unclosed';
+export type TaskStrayWhy = 'no-id' | 'open' | 'unclosed' | 'code';
 /** Why a card block applied was not done (`TaskPartAction` of kind `card`). */
 export type TaskCardSkip = 'unknown-card' | 'unknown-thread' | 'empty' | 'full' | 'too-long';
 /** Why a purpose block applied was not done (`TaskPartAction` of kind `purpose`). */

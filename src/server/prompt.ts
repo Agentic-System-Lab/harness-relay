@@ -557,6 +557,8 @@ export function undoneLine(a: TaskUndone, whose: 'Your' | 'The' = 'Your'): strin
             return `- ${subject} was not taken as a block: its opening tag was not closed on its line. A block is ${BLOCK_SHAPE}.`;
           if (a.why === 'unclosed')
             return `- ${subject} was not taken as a block: a code fence (\`\`\`) before it never closes, so all after it reads as code. Close the fence before the block.`;
+          if (a.why === 'code')
+            return `- ${subject} was not taken as a block: the chat may show it as code or math there (after a fence in a list item or one a tab indents, or a code span or math that the line before it leaves open), and an example is never applied. If you meant it as a block, write it again after a blank line, outside any code; a tag you only mentioned needs none.`;
           return `- ${subject} was not taken as a block: a block is ${BLOCK_SHAPE}. A tag you only mentioned needs none.`;
         case 'too-many':
           return `- ${subject} came after the ${TASK_LIMITS.blocksPerReply} project blocks one answer may hold (its <task-share> blocks aside), so it was not applied.`;
@@ -1223,7 +1225,9 @@ function findingText(f: CheckFinding): string {
 
 /** Text from elsewhere (a command's output) put in a block: the block's own tags in it cannot end it. */
 function asData(text: string): string {
-  return text.replace(/<(\s*\/?\s*(?:command_output|team_checks)\b)/gi, '&lt;$1');
+  // Spaces, then a `/` and spaces: one way only to read them (with two runs of spaces side by side, a `<` before many
+  // spaces was tried every way of sharing them out).
+  return text.replace(/<(\s*(?:\/\s*)?(?:command_output|team_checks)\b)/gi, '&lt;$1');
 }
 
 /**

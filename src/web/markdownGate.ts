@@ -1,0 +1,343 @@
+import type { Root } from 'hast';
+import { MARKDOWN_TIME, markdownLimitMs, setMarkdownReadable } from '../shared/mentions';
+
+/*
+ * The page does only linear work on its main thread to show a long Markdown text. The parser (micromark, under
+ * react-markdown) takes more than linear time on some text: runs of emphasis markers, nested lists or quotes,
+ * comments never closed (seconds for kilobytes, hours for a megabyte), and runs out of stack on deep nesting; a
+ * browser cannot stop a read on its main thread. So a long text is read in a worker (`markdownCheck.worker.ts`:
+ * react-markdown's steps and the chat's plugins, `readMarkdown()`), which sends back the HTML syntax tree (hast) the
+ * page then draws (`drawTree()` in `components/Markdown.tsx`: react-markdown's last step, linear). The worker is
+ * stopped past its limit: the server's (`markdownLimitMs()`: ten times what dense ordinary Markdown of that length
+ * takes, and half a second), with this device's speed, so that the chat and the server take the same texts for
+ * Markdown. A text past it, one the parser fails on, and one longer than `MARKDOWN_TIME.maxChars` (never read) are
+ * shown as plain text, with a note. Short texts (`DIRECT_CHARS`) are read at once, by react-markdown itself: their
+ * worst is short. While a text waits for its tree, its message shows what it showed last (a reply streaming in), or
+ * the text as it is.
+ */
+
+/** What a text is shown as: read at once (short), plain text, or the tree the worker read; undefined while it waits. */
+export type MarkdownShown = 'direct' | 'plain' | Root;
+
+/**
+ * Up to this many characters, a text is read at once: at worst about 50 ms on a laptop (nested lists, lists in
+ * quotes, nested quotes, measured with the chat's plugins on 2026-12-13), some 250 ms on a phone five times slower.
+ */
+export const DIRECT_CHARS = 2_000;
+
+/** How many workers in a row may fail to load before the page stops trying. */
+const LOAD_TRIES = 3;
+
+/** The most characters of texts whose trees are kept, and the most trees (the least recently shown go first). */
+const TREE_CHARS = 1_000_000;
+const TREES = 200;
+
+/** The most characters of texts kept as shown plain (the oldest go first). */
+const PLAIN_CHARS = 4_000_000;
+
+/** The options a Markdown text is read with (`remarkRelay`'s). */
+export interface MarkdownFlags {
+  media?: boolean;
+  files?: boolean;
+  notebook?: boolean;
+  breaks?: boolean;
+}
+
+/** The options a Markdown text is read with, with the names it highlights (`remarkRelay`'s). */
+export interface MarkdownOptions extends MarkdownFlags {
+  mentions: readonly string[];
+}
+
+/** What the page asks the worker: read `text` with `options`. */
+export interface CheckRequest {
+  id: number;
+  text: string;
+  options: MarkdownOptions;
+}
+
+/**
+ * What the worker says: once loaded, how fast this device reads dense ordinary Markdown (`markdownMsPerChar()`, ms
+ * a character); then, of each text, its tree, or that it could not read it.
+ */
+export type CheckReply = { ready: true; rate: number } | { id: number; tree: Root } | { id: number; failed: true };
+
+/** The few parts of a Worker the gate uses. */
+export interface CheckWorker {
+  postMessage(message: CheckRequest): void;
+  terminate(): void;
+  onmessage: ((event: { data: CheckReply }) => void) | null;
+  onerror: ((event: unknown) => void) | null;
+  /** A message the page could not take (a tree too deep to copy back). */
+  onmessageerror: ((event: unknown) => void) | null;
+}
+
+export interface GateOptions {
+  makeWorker: () => CheckWorker;
+  setTimer: (fn: () => void, ms: number) => unknown;
+  clearTimer: (handle: unknown) => void;
+  /** How many workers read at once. */
+  workers: number;
+}
+
+export interface MarkdownGate {
+  /** What `text`, read with `options`, is shown as, when known (a long one once its worker is done). */
+  shown(text: string, options: MarkdownOptions): MarkdownShown | undefined;
+  /**
+   * Has the worker read `text` (for `owner`, a message on the page): resolves with what it is shown as, or with
+   * undefined once `owner` no longer waits for it (`release()`). The newest texts asked for are read first.
+   */
+  check(text: string, options: MarkdownOptions, owner: string): Promise<MarkdownShown | undefined>;
+  /** `owner` no longer waits for the texts it asked for: those nobody else waits for are not read. */
+  release(owner: string): void;
+  /** A tree no message shows any more (a reply that has grown since): not kept. */
+  drop(text: string, options: MarkdownOptions): void;
+  /** A text that could not be drawn (out of stack): plain from now on. */
+  markPlain(text: string, options: MarkdownOptions): void;
+  /** Resolves once no text waits for the worker. */
+  settled(): Promise<void>;
+}
+
+interface Job {
+  key: string;
+  text: string;
+  options: MarkdownOptions;
+  waiters: { owner: string; resolve: (v: MarkdownShown | undefined) => void }[];
+}
+
+interface Slot {
+  worker: CheckWorker;
+  ready: boolean;
+  job?: Job;
+  id?: number;
+  timer?: unknown;
+}
+
+/** The key a text read with `options` is kept under. */
+const keyOf = (text: string, options: MarkdownOptions) =>
+  `${JSON.stringify([options.mentions, options.media, options.files, options.notebook, options.breaks])}\u0000${text}`;
+
+export function createMarkdownGate(o: GateOptions): MarkdownGate {
+  // The trees kept, least recently shown first, and the texts shown plain, oldest first, by `keyOf()`.
+  const trees = new Map<string, { tree: Root; chars: number }>();
+  let treeChars = 0;
+  const plain = new Map<string, number>();
+  let plainChars = 0;
+  // How fast this device reads dense ordinary Markdown (ms a character), from the first worker that loaded.
+  let rate: number | undefined;
+  // Workers that failed to load in a row; at `LOAD_TRIES`, none will: nothing long is read, all of it plain.
+  let loadFailures = 0;
+  let broken = false;
+  const queue: Job[] = [];
+  const jobs = new Map<string, Job>();
+  const slots: Slot[] = [];
+  let nextId = 1;
+  let settledWaiters: (() => void)[] = [];
+
+  const forgetTree = (key: string) => {
+    const kept = trees.get(key);
+    if (!kept) return;
+    trees.delete(key);
+    treeChars -= kept.chars;
+  };
+
+  const keepTree = (key: string, tree: Root, chars: number) => {
+    forgetTree(key);
+    trees.set(key, { tree, chars });
+    treeChars += chars;
+    for (const [old] of trees) {
+      if ((treeChars <= TREE_CHARS && trees.size <= TREES) || old === key) break;
+      forgetTree(old);
+    }
+  };
+
+  const keepPlain = (key: string, chars: number) => {
+    forgetTree(key);
+    if (plain.has(key)) return;
+    plain.set(key, chars);
+    plainChars += chars;
+    for (const [old, n] of plain) {
+      if (plainChars <= PLAIN_CHARS || old === key) break;
+      plain.delete(old);
+      plainChars -= n;
+    }
+  };
+
+  const busy = () => queue.length > 0 || slots.some((s) => s.job);
+  const maybeSettled = () => {
+    if (busy()) return;
+    const waiting = settledWaiters;
+    settledWaiters = [];
+    waiting.forEach((w) => w());
+  };
+
+  const decide = (job: Job, tree: Root | undefined) => {
+    jobs.delete(job.key);
+    if (tree) keepTree(job.key, tree, job.text.length);
+    else keepPlain(job.key, job.text.length);
+    job.waiters.forEach((w) => w.resolve(tree ?? 'plain'));
+  };
+
+  const spawn = (): Slot => {
+    const slot: Slot = { worker: o.makeWorker(), ready: false };
+    slot.worker.onmessage = ({ data }) => {
+      if ('ready' in data) {
+        slot.ready = true;
+        loadFailures = 0;
+        rate ??= data.rate;
+        pump();
+        return;
+      }
+      if (slot.job && data.id === slot.id) finish(slot, 'tree' in data ? data.tree : undefined);
+    };
+    slot.worker.onerror = () => {
+      if (!slot.ready) {
+        slot.worker.terminate();
+        slots.splice(slots.indexOf(slot), 1);
+        // None loads: the long texts are shown plain rather than read on the page.
+        if (++loadFailures >= LOAD_TRIES) {
+          broken = true;
+          for (const job of queue.splice(0)) decide(job, undefined);
+          maybeSettled();
+          return;
+        }
+        pump();
+        return;
+      }
+      // It failed reading: as the parser failing.
+      if (slot.job) finish(slot, undefined);
+    };
+    // Its tree could not reach the page: as the parser failing too.
+    slot.worker.onmessageerror = () => {
+      if (slot.job) finish(slot, undefined);
+    };
+    slots.push(slot);
+    return slot;
+  };
+
+  const finish = (slot: Slot, tree: Root | undefined) => {
+    o.clearTimer(slot.timer);
+    const job = slot.job!;
+    slot.job = undefined;
+    slot.id = undefined;
+    decide(job, tree);
+    pump();
+    maybeSettled();
+  };
+
+  const start = (slot: Slot, job: Job) => {
+    const id = nextId++;
+    slot.job = job;
+    slot.id = id;
+    slot.worker.postMessage({ id, text: job.text, options: job.options });
+    slot.timer = o.setTimer(
+      () => {
+        // Past its limit: stopped where it is, and a new worker takes its place.
+        slot.worker.terminate();
+        slots.splice(slots.indexOf(slot), 1);
+        spawn();
+        const late = slot.job!;
+        slot.job = undefined;
+        slot.id = undefined;
+        decide(late, undefined);
+        pump();
+        maybeSettled();
+      },
+      markdownLimitMs(job.text.length, rate!),
+    );
+  };
+
+  const pump = () => {
+    if (broken) return;
+    while (slots.length < o.workers) spawn();
+    for (const slot of slots) {
+      if (!slot.ready || slot.job) continue;
+      const job = queue.pop();
+      if (!job) break;
+      start(slot, job);
+    }
+  };
+
+  // Its workers start at once: the first long reply need not wait for one to load.
+  pump();
+
+  const shown = (text: string, options: MarkdownOptions, key?: string): MarkdownShown | undefined => {
+    // One that could not be drawn (`markPlain()`), however short, stays plain.
+    if (plain.size && plain.has((key ??= keyOf(text, options)))) return 'plain';
+    if (text.length <= DIRECT_CHARS) return 'direct';
+    if (text.length > MARKDOWN_TIME.maxChars || broken) return 'plain';
+    const kept = trees.get((key ??= keyOf(text, options)));
+    if (!kept) return undefined;
+    // Shown again: the last to go.
+    trees.delete(key);
+    trees.set(key, kept);
+    return kept.tree;
+  };
+
+  return {
+    shown: (text, options) => shown(text, options),
+    check(text, options, owner) {
+      const key = keyOf(text, options);
+      const known = shown(text, options, key);
+      if (known) return Promise.resolve(known);
+      let job = jobs.get(key);
+      if (!job) {
+        job = { key, text, options, waiters: [] };
+        jobs.set(key, job);
+        queue.push(job);
+      }
+      const asked = job;
+      const result = new Promise<MarkdownShown | undefined>((resolve) => asked.waiters.push({ owner, resolve }));
+      pump();
+      return result;
+    },
+    release(owner) {
+      for (let i = queue.length - 1; i >= 0; i--) {
+        const job = queue[i]!;
+        const mine = job.waiters.filter((w) => w.owner === owner);
+        if (!mine.length) continue;
+        job.waiters = job.waiters.filter((w) => w.owner !== owner);
+        mine.forEach((w) => w.resolve(undefined));
+        if (!job.waiters.length) {
+          queue.splice(i, 1);
+          jobs.delete(job.key);
+        }
+      }
+      maybeSettled();
+    },
+    drop: (text, options) => forgetTree(keyOf(text, options)),
+    markPlain: (text, options) => keepPlain(keyOf(text, options), text.length),
+    settled() {
+      if (!busy()) return Promise.resolve();
+      return new Promise((resolve) => settledWaiters.push(resolve));
+    },
+  };
+}
+
+let shared: MarkdownGate | null | undefined;
+
+/**
+ * The page's gate, its workers started at once; null where there are no workers (the tests, which render on Node):
+ * every text is read on the spot there. It also has the @mention rule (`src/shared/mentions.ts`) read a long text as
+ * plain text in the browser: no worker reads it for that, and the page reads no long text itself.
+ */
+export function markdownGate(): MarkdownGate | null {
+  if (shared !== undefined) return shared;
+  if (typeof Worker === 'undefined') return (shared = null);
+  const gate = createMarkdownGate({
+    makeWorker: () => new Worker(new URL('./markdownCheck.worker.ts', import.meta.url), { type: 'module' }) as unknown as CheckWorker,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    workers: Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 2) - 1)),
+  });
+  setMarkdownReadable((text) => text.length <= DIRECT_CHARS);
+  return (shared = gate);
+}
+
+/** Resolves once every text on the page is drawn as it will be (a shared page copies what is shown). */
+export async function markdownSettled(): Promise<void> {
+  const gate = markdownGate();
+  if (!gate) return;
+  await gate.settled();
+  // React draws what came back in a later frame.
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}

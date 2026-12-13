@@ -1073,20 +1073,38 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(source).toContain('const taken = await this.takeTask(conv, msg, agent, false, left?.from ?? 0);');
     expect(source.match(/\bstillUndone\(false, false, taken\.undone, \[\]\)/g)).toHaveLength(1);
     expect(source.match(/\bstillUndone\(true, repaired, first, (?:repairTask\.undone|undoneAgain)\)/g)).toHaveLength(2);
-    // Woken through them alone, as the reply stops sending (`doneSending()`, `reply_sending`): before the run that asks,
-    // once the asking is done, what is owed should the turn fail, and, whatever else, as its turn ends. Sending from
-    // before its blocks are taken (`ReplyTaken`); a wake held while a reply sends (`project_wake_starts`).
+    // Woken through them alone, as the reply stops sending (`doneSending()`, `reply_sending`), what it held going out then:
+    // before the run that asks, once the asking is done, what is owed should the turn fail, and, whatever else, as its
+    // turn ends. Sending from before its blocks are taken (`ReplyTaken`), its messages held meanwhile (`hold_on_send`).
     expect(source.match(/\bwakeRecipients\(conv, msg\)/g)).toHaveLength(1);
+    expect(source).toContain('this.store.releaseSending(conv.id);\n    if (wake) this.wakeRecipients(conv, msg);');
     expect(source.match(/\bthis\.doneSending\(/g)).toHaveLength(4);
-    expect(source).toContain('this.sending.add(conv.id);\n      const task = await this.takeTask(conv, msg, agent, true);');
+    expect(source).toContain('this.store.holdSending(conv.id);\n      const task = await this.takeTask(conv, msg, agent, true);');
     expect(source).toContain('if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, true);');
     expect(source).toContain('const wake = wakesAfter(asksBlocks, askedAgain, repaired);');
-    expect(source).toContain('if (this.sending.has(conv.id) || wake) this.doneSending(conv, msg, wake);');
+    expect(source).toContain('if (this.store.isSending(conv.id) || wake) this.doneSending(conv, msg, wake);');
     expect(source).toContain('wake: wakesAfter(asksBlocks, true, repaired),');
-    expect(source).toContain('if (this.sending.has(conv.id) || left?.wake) this.doneSending(conv, msg, Boolean(left?.wake));');
-    expect(source).toContain('if (this.sending.has(conv.id)) this.doneSending(conv, msg, false);');
-    expect(source.match(/\bthis\.sending\.add\(/g)).toHaveLength(1);
-    expect(source).toContain('if (this.waitsForSending(convId, group.id)) {');
+    expect(source).toContain('if (this.store.isSending(conv.id) || left?.wake) this.doneSending(conv, msg, Boolean(left?.wake));');
+    expect(source).toContain('if (this.store.isSending(conv.id)) this.doneSending(conv, msg, false);');
+    expect(source.match(/\bthis\.store\.holdSending\(/g)).toHaveLength(1);
+    // Every read of the project's messages for a task waits for what is held (`task_reads`), and a new start sends what a
+    // stopped server's replies held (`hold_on_done`).
+    const stored = readFileSync(join(process.cwd(), 'src', 'server', 'store.ts'), 'utf8');
+    for (const name of ['taskMessagesFor', 'taskWaiting', 'pendingTaskWake', 'pendingTaskWakeThreads']) {
+      const body = stored.slice(stored.indexOf(`  ${name}(`), stored.indexOf('\n  }\n', stored.indexOf(`  ${name}(`)));
+      // Each query: its own `held IS NULL`, or the function's `where`, which has it.
+      const queries = body
+        .split('FROM task_messages')
+        .slice(1)
+        .map((q) => q.slice(0, q.indexOf('`')));
+      expect(queries.length, name).toBeGreaterThan(0);
+      for (const q of queries)
+        expect(
+          q.includes('held IS NULL') || (q.includes('${where}') && /const where = `[^`]*held IS NULL/.test(body)),
+          `${name}: ${q}`,
+        ).toBe(true);
+    }
+    expect(stored).toContain('    });\n    // A reply that was sending ended with the server');
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
     expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished)');
     expect(source).toContain('attempt(false, replyRepairPrompt(');
@@ -1946,58 +1964,72 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
-      // A wake all else allows (or not: no team) while a message the chat would take, to it or to every chat, comes from
-      // a reply still sending (`project_wake_starts`, `reply_sending`): held, then tried again once that reply is done.
-      const sending = (orchestrator as unknown as { sending: Set<string> }).sending;
-      const done = (convId: string) =>
-        (orchestrator as unknown as { doneSending: (c: { id: string }, m: { parts: [] }, w: boolean) => void }).doneSending(
-          { id: convId },
-          { parts: [] },
-          false,
-        );
-      for (const team of bools)
-        for (const toAll of bools)
-          for (const stage of ['ReplyTaken', 'ReplyAsking', 'ReplySettled'] as const)
-            for (const asksBlocks of bools) {
-              const id = `held-${team}-${toAll}-${stage}-${asksBlocks}`;
-              store.create({
-                id,
-                title: id,
-                createdAt: 1,
-                updatedAt: 1,
-                agents: team ? [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }] : [],
-                messages: [mkUser({ id: `${id}-user` }), { ...reply, id: `${id}-reply` }],
-                agentState: {},
-                worktrees: {},
-                settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmpdir() },
-              });
-              store.moveToGroup(id, 'project');
-              const writer = `${id}-writer`;
-              // Named by another chat's reply, which is done; and the reply at `stage`, to it or to every chat.
-              store.addTaskMessage('project', {
-                from: { threadId: `${id}-other`, title: 'Other', name: 'Bob' },
-                to: { threadId: id, title: id },
-                text: 'Ready',
-              });
-              store.addTaskMessage('project', {
-                from: { threadId: writer, title: 'Writer', name: 'Alice' },
-                ...(toAll ? {} : { to: { threadId: id, title: id } }),
-                text: 'Part A.',
-              });
-              const fromSending = orchMod.reply_sending!(asksBlocks, { $: stage }) as boolean;
-              if (fromSending) sending.add(writer);
-              const allowed = projMod.can_wake_thread!({ $: 'ToThread' }, false, 0, false, false, false, false, false, team) as boolean;
-              start.mockClear();
-              const at = JSON.stringify({ team, toAll, stage, asksBlocks });
-              expect(orchestrator.wakeThread(id), at).toBe(orchMod.project_wake_starts!(allowed, fromSending));
-              expect(start, at).toHaveBeenCalledTimes(orchMod.project_wake_starts!(allowed, fromSending) ? 1 : 0);
-              // The reply done: what it held starts, as all else allows.
-              if (fromSending) {
-                done(writer);
-                expect(sending.has(writer), at).toBe(false);
-                expect(start, at).toHaveBeenCalledTimes(allowed ? 1 : 0);
+      // How a message waits (`hold_on_send`, `hold_on_review_release`, `hold_on_done`, `task_reads`): one its reply sends while
+      // it sends (`reply_sending`), or held for the user's review, is read by no task, in a turn, a wake, what waits for it
+      // or the start's wakes, until its reply is done (or a new server starts) and the review lets it go.
+      const reads = (s: InstanceType<typeof Store>, id: string, at: string) => {
+        const { read, joined } = s.taskCursor(id);
+        const turn = s.taskMessagesFor('project', id, Math.max(read, joined), -1).messages.length > 0;
+        const others = [
+          s.pendingTaskWake(id) !== undefined,
+          Boolean(s.taskWaiting('project')[id]),
+          s.pendingTaskWakeThreads().some((thread) => thread.id === id),
+        ];
+        expect(others, at).toEqual([turn, turn, turn]);
+        return turn;
+      };
+      for (const review of bools)
+        for (const stage of ['ReplyTaken', 'ReplyAsking', 'ReplySettled'] as const)
+          for (const asksBlocks of bools)
+            for (const reviewFirst of bools)
+              for (const restart of bools) {
+                const id = `hold-${review}-${stage}-${asksBlocks}-${reviewFirst}-${restart}`;
+                const at = (step: string) => JSON.stringify({ review, stage, asksBlocks, reviewFirst, restart, step });
+                store.create({
+                  id,
+                  title: id,
+                  createdAt: 1,
+                  updatedAt: 1,
+                  agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+                  messages: [mkUser({ id: `${id}-user` })],
+                  agentState: {},
+                  worktrees: {},
+                  settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmpdir() },
+                });
+                store.moveToGroup(id, 'project');
+                const writer = `${id}-writer`;
+                const sending = orchMod.reply_sending!(asksBlocks, { $: stage }) as boolean;
+                if (sending) store.holdSending(writer);
+                store.addTaskMessage('project', {
+                  from: { threadId: writer, title: 'Writer', name: 'Alice' },
+                  to: { threadId: id, title: id },
+                  text: 'Part A.',
+                  ...(review ? { held: true as const } : {}),
+                });
+                let hold = projMod.hold_on_send!(review, sending);
+                expect(reads(store, id, at('sent')), at('sent')).toBe(projMod.task_reads!(hold));
+                // The review lets it go (approved, or no longer asked for) while the reply still sends, or after it is done.
+                const reviewed = () => {
+                  store.releaseTaskMessages('project', writer);
+                  hold = projMod.hold_on_review_release!(hold, store.isSending(writer));
+                  expect(reads(store, id, at('reviewed')), at('reviewed')).toBe(projMod.task_reads!(hold));
+                };
+                if (review && reviewFirst) reviewed();
+                // The reply done: by itself, or with the server (a new one on the same data sends what every reply held).
+                if (restart) {
+                  const next = new Store(db);
+                  hold = projMod.hold_on_done!(hold);
+                  expect(reads(next, id, at('restarted')), at('restarted')).toBe(projMod.task_reads!(hold));
+                  // The stopped server's memory went with it.
+                  expect(store.releaseSending(writer), at('restarted')).toBe(0);
+                } else {
+                  store.releaseSending(writer);
+                  hold = projMod.hold_on_done!(hold);
+                  expect(reads(store, id, at('done')), at('done')).toBe(projMod.task_reads!(hold));
+                }
+                if (review && !reviewFirst) reviewed();
+                expect(store.isSending(writer), at('end')).toBe(false);
               }
-            }
     } finally {
       db.close();
     }

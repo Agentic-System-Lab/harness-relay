@@ -1400,8 +1400,9 @@ export function frontmatter(text: string): Record<string, string> {
   if (!m) return {};
   const out: Record<string, string> = {};
   for (const line of m[1]!.split(/\r?\n/)) {
-    const kv = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
-    if (kv) out[kv[1]!] = kv[2]!.replace(/^["']|["']$/g, '').trim();
+    // The spaces after the colon taken at once (given back one by one, a line break later took their square).
+    const kv = /^([A-Za-z_][\w-]*):(?=(\s*))\2(.*)$/.exec(line);
+    if (kv) out[kv[1]!] = kv[3]!.replace(/^["']|["']$/g, '').trim();
   }
   return out;
 }

@@ -14,15 +14,50 @@ import { mathFromMarkdown, mathSyntax } from './math';
  *
  * The parser (micromark) takes more than linear time on some text: nested lists or quotes, runs of emphasis
  * markers, comments never closed (seconds for kilobytes, hours for a megabyte), and runs out of stack on deep
- * nesting. Where Node reads (the server reads every message: who is addressed), a read has a time limit that
- * grows with the text (`MARKDOWN_TIME`), at least five times what ordinary Markdown of that length takes. Past
- * it, or where the parser cannot read it (its stack runs out), the text is read as plain text, all of it prose: a
- * mention is never lost, only one in code or a link counted too. The browser has no way to stop a read; it reads
- * as the chat shows the message.
+ * nesting; even ordinary Markdown takes more than linear time when long (157 KB in 0.7 s, 627 KB in 7 s on an M-series
+ * Mac). So a text longer than `MARKDOWN_TIME.maxChars` is read as plain text unread, and where Node reads (the
+ * server reads every message: who is addressed) a read has a time limit (`markdownLimitMs()`): ten times what dense,
+ * ordinary Markdown of that length takes on this machine (measured once, `markdownMsPerChar()`), and half a second.
+ * Past it, or where the parser cannot read it (its stack runs out), the text is read as plain text, all of it prose: a
+ * mention is never lost, only one in code or a link counted too. The browser has no way to stop a read on its page:
+ * there only a short text is read (`setMarkdownReadable()`, `src/web/markdownGate.ts`, which has a worker read a long
+ * one for the chat), and a long one is read as plain text.
  */
 
-/** A Markdown read's time limit where Node reads: `baseMs`, and `perCharUs` for each character of the text. */
-export const MARKDOWN_TIME = { baseMs: 250, perCharUs: 10 };
+/**
+ * What a Markdown read may take: a text longer than `maxChars` is not read (plain text); one read has `baseMs`, and
+ * `times` what dense, ordinary Markdown of its length takes here (`markdownLimitMs()`).
+ */
+export const MARKDOWN_TIME = { maxChars: 256_000, baseMs: 500, times: 10 };
+
+/** Dense, ordinary Markdown, as agents write it: what a read's time limit is measured against. */
+const ORDINARY =
+  '## Step\n\n1. Run `npm test` and **check** the [log](https://e.com/a?b=1).\n   - *Note*: see $x^2$ and https://x.y/z\n\n' +
+  '| a | b |\n| - | - |\n| `c` | **d** |\n\n> Quote with `code` and _emphasis_.\n\n```sh\nnpm i\n```\n\n';
+let msPerChar: number | undefined;
+
+/**
+ * How long, in milliseconds a character, dense ordinary Markdown takes to read on this machine: measured once, the
+ * faster of two reads of about 8 KB of it (the first one warms the parser up), at least half a microsecond.
+ */
+export function markdownMsPerChar(): number {
+  if (msPerChar === undefined) {
+    const sample = ORDINARY.repeat(40);
+    let best = Infinity;
+    for (let i = 0; i < 2; i++) {
+      const started = performance.now();
+      readTree(sample);
+      best = Math.min(best, performance.now() - started);
+    }
+    msPerChar = Math.max(best / sample.length, 0.0005);
+  }
+  return msPerChar;
+}
+
+/** How long a read of a text of `chars` characters may take (`MARKDOWN_TIME`), given how fast this machine reads. */
+export function markdownLimitMs(chars: number, perChar = markdownMsPerChar()): number {
+  return MARKDOWN_TIME.baseMs + MARKDOWN_TIME.times * perChar * chars;
+}
 
 /** Node's `vm`, whose time limit stops whatever runs (`withinTime()`); none in the browser. */
 const vm = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process?.getBuiltinModule?.('node:vm') as
@@ -47,6 +82,18 @@ function withinTime<T>(fn: () => T, ms: number): T | undefined {
 
 /** The last texts read as plain text (`parse()`): read again, they cost their time limit once only. */
 const plainTexts = new Set<string>();
+
+/**
+ * In the browser, where no `vm` can stop a read, whether a text may be read as Markdown on the page: only a short one
+ * (`src/web/markdownGate.ts`), a longer one is read as plain text instead. None set (the server): every text is read,
+ * within `MARKDOWN_TIME`.
+ */
+let mayRead: ((text: string) => boolean) | undefined;
+
+/** Sets the browser's check of what may be read (`mayRead`), as the page starts. */
+export function setMarkdownReadable(check: ((text: string) => boolean) | undefined): void {
+  mayRead = check;
+}
 
 const ASCII_WORD = /[A-Za-z0-9_-]/;
 
@@ -95,26 +142,26 @@ export function proseTexts(node: MentionNode): MentionNode[] {
   return out;
 }
 
+/** Markdown `text` as a syntax tree, read as the UI reads it (GFM, math, bare URLs ended by `endBareUrls`), with no limit. */
+function readTree(text: string): LinkNode {
+  const read = fromMarkdown(text, {
+    extensions: [gfm(), mathSyntax()],
+    mdastExtensions: [gfmFromMarkdown(), ...mathFromMarkdown()],
+  }) as LinkNode;
+  endBareUrls(read);
+  return read;
+}
+
 /**
  * Markdown `text` as a syntax tree, read as the UI reads it (GFM, math, bare URLs ended by `endBareUrls`), within its time
  * limit; past it, or out of stack, plain text (the module's comment).
  */
 function parse(text: string): MentionNode {
   const plain = { type: 'root', children: [{ type: 'text', value: text }] };
-  if (plainTexts.has(text)) return plain;
+  if (text.length > MARKDOWN_TIME.maxChars || plainTexts.has(text) || (mayRead && !mayRead(text))) return plain;
   let tree: LinkNode | undefined;
   try {
-    tree = withinTime(
-      () => {
-        const read = fromMarkdown(text, {
-          extensions: [gfm(), mathSyntax()],
-          mdastExtensions: [gfmFromMarkdown(), ...mathFromMarkdown()],
-        }) as LinkNode;
-        endBareUrls(read);
-        return read;
-      },
-      MARKDOWN_TIME.baseMs + (text.length * MARKDOWN_TIME.perCharUs) / 1000,
-    );
+    tree = withinTime(() => readTree(text), markdownLimitMs(text.length));
   } catch {
     // The parser could not read it: out of stack (a `RangeError`, or a `SyntaxError` from a regular expression it ran out in).
   }

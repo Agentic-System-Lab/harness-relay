@@ -10,7 +10,7 @@ export function patchFilePaths(patch: unknown, cwd: string): string[] {
   for (const raw of patch.split('\n')) {
     // Inside Update File, leading spaces mark context lines. Elsewhere Codex trims the header
     // before reading its marker. Neither case trims the path following the marker.
-    const endTrimmed = raw.replace(/\p{White_Space}+$/u, '');
+    const endTrimmed = raw.replace(/(?<!\p{White_Space})\p{White_Space}+$/u, '');
     const line = inUpdate ? endTrimmed : endTrimmed.replace(/^\p{White_Space}+/u, '');
     const header = /^\*\*\* (Add|Delete|Update) File: (.+)$/su.exec(line);
     if (line === '*** End Patch') break;

@@ -9,14 +9,14 @@ import { stuck } from './timeouts';
 /*
  * The server's reading of task tags (`src/shared/task.ts`) against the chat's own (`Markdown.tsx`), on replies made at
  * random from a fixed seed: lists, quotes and footnotes, fences at every indent (tabs too), indented code, HTML,
- * comments, code spans, math, links, images, URLs, tables and `$`. Its promise: no project block goes unsaid. Each
- * opening task tag left in a reply's text that the chat shows other than as code (as text, raw HTML, math or an image's
- * text) is a stray, reported where it is. A reply that breaks it is shrunk to the shortest that still does, and that is
- * what fails.
+ * comments, code spans, math, links, images, URLs, tables and `$`. Its two promises, both ways:
  *
- * Not checked: a tag the chat shows as code may still be taken as a block, where taking blocks does not follow a fence
- * (one opened on a list item's marker line, or one a tab indents: `takeBlocks()` keeps its rules). That takes a block
- * the agent may have meant as an example, and never leaves one unsaid.
+ * - No project block goes unsaid: each opening task tag left in a reply's text that the chat shows other than as code
+ *   (as text, raw HTML, math or an image's text) is a stray, reported where it is.
+ * - No example is applied: each block taken is one the chat shows as text where it was (put back alone in the text
+ *   without the blocks, its opening tags are text or raw HTML), never in code, math, an image or a definition.
+ *
+ * A reply that breaks either is shrunk to the shortest that still does, and that is what fails.
  */
 
 /** Replies of many lines, nested as agents nest them; and short ones of the lines most often misread. */
@@ -44,6 +44,8 @@ const TAGS = [
   (n: number) => `<task-card status="todo">c${n}</task-card>`,
   (n: number) => `<task-message to="x${n}" "`,
   (n: number) => `<task-share>s${n}</task-share>`,
+  (n: number) => `<task-card status="todo">a \`b${n}</task-card>`,
+  (n: number) => `<task-message to="x${n}">$y</task-message>`,
 ];
 /** How a tag sits in its line: as it is, or in a code span, a link, an image, math, emphasis, HTML or a comment. */
 const WRAPS: Array<(t: string) => string> = [
@@ -73,6 +75,9 @@ const WORDS = [
   '<!-- c -->',
   '![a](b)',
   '[a](b)',
+  '[a](b',
+  "[a](b '",
+  '[a](b (',
   '<https://x>',
   '\\`',
   'word',
@@ -164,14 +169,16 @@ function reply(rnd: () => number): string {
       out.push('');
     } else if (r < 0.55) {
       out.push(sp(ind) + pick(LINES));
-    } else if (r < 0.65) {
+    } else if (r < 0.62) {
       out.push(sp(ind) + tag());
+    } else if (r < 0.65) {
+      out.push(sp(ind) + tag() + pick([' ', '', '  ']) + tag());
     } else {
       out.push(sp(ind) + text());
     }
     if (rnd() < 0.08) col = 0;
   }
-  return out.map((l) => (quote && l ? quote + l : quote.trimEnd())).join('\n');
+  return out.map((l) => (!quote ? l : l ? quote + l : quote.trimEnd())).join('\n');
 }
 
 const CONTAINERS = ['> ', '>', '- ', '1. ', '[^1]: ', '>\t', ' > '];
@@ -230,7 +237,7 @@ function short(rnd: () => number): string {
     }
     let prefix = quote;
     for (let k = rnd() < 0.5 ? 0 : 1 + Math.floor(rnd() * 2); k > 0; k--) prefix += pick(CONTAINERS);
-    const body = r < 0.4 ? tag() : r < 0.5 ? pick(BODIES) + ' ' + tag() : pick(BODIES);
+    const body = r < 0.35 ? tag() : r < 0.4 ? tag() + ' ' + tag() : r < 0.5 ? pick(BODIES) + ' ' + tag() : pick(BODIES);
     lines.push(prefix + pick(INDENTS) + body);
   }
   if (!tags) lines.push(quote + tag());
@@ -257,8 +264,17 @@ function shownAs(text: string): (at: number) => Shown {
   }) as MdNode;
   return (at) => {
     for (let node: MdNode = tree; ;) {
-      const child = node.children?.find((c) => c.position && c.position.start.offset! <= at && at < c.position.end.offset!);
-      if (!child) return 'hidden';
+      const kids = node.children ?? [];
+      const child = kids.find((c) => c.position && c.position.start.offset! <= at && at < c.position.end.offset!);
+      if (!child) {
+        // GFM's literal autolinks (`www.`, `http://`) split a text node into text and links that carry no position: a
+        // place between the positioned children around such a child is in it, shown as text.
+        let after = 0;
+        while (after < kids.length && !(kids[after]!.position && kids[after]!.position!.start.offset! > at)) after++;
+        let before = after - 1;
+        while (before >= 0 && !kids[before]!.position) before--;
+        return kids.slice(before + 1, after).some((c) => !c.position) ? 'text' : 'hidden';
+      }
       switch (child.type) {
         case 'text':
           return 'text';
@@ -285,22 +301,45 @@ function shownAs(text: string): (at: number) => Shown {
 /** An opening task tag, as `splitTask()` finds strays. */
 const TAG = /<task-(?:message|card|purpose|share)(?=[\s/>]|$)/gi;
 
-/** What of `src` breaks the promise: each tag shown but unsaid. Counts in `seen` how the chat shows each tag left in the text. */
-function broken(src: string, seen?: Record<Shown, number>): string[] {
+/** How the chat showed the tags of the replies checked: those left in the text, and those of the blocks taken. */
+interface Seen {
+  left: Record<Shown, number>;
+  taken: number;
+}
+
+/**
+ * What of `src` breaks a promise: each tag shown but unsaid, and each block taken whose opening tag the chat would not
+ * show as text where it was (its lines put back alone; a tag in a block's own text may be code, as an example there).
+ */
+function broken(src: string, seen?: Seen): string[] {
   const taken = takeBlocks(src);
-  const strays = new Set(straysIn(taken.text, taken.unclosed).map((s) => s.at));
+  const strays = new Set(straysIn(taken.text, taken.unclosed, taken.doubtful).map((s) => s.at));
   const left = shownAs(taken.text);
   const out: string[] = [];
   for (const m of taken.text.matchAll(TAG)) {
     const as = left(m.index);
-    if (seen) seen[as]++;
+    if (seen) seen.left[as]++;
     if (as !== 'code' && as !== 'hidden' && !strays.has(m.index))
       out.push(`shown as ${as}, unsaid: ${taken.text.slice(m.index, m.index + 30)}`);
+  }
+  let run = -1;
+  let start = 0;
+  let back = left;
+  for (const { at, from, to } of taken.ops) {
+    // The blocks of a run of lines share where it ends; its lines start the line of its first one's opening tag.
+    if (to !== run) {
+      run = to;
+      start = src.lastIndexOf('\n', from - 1) + 1;
+      back = shownAs(taken.text.slice(0, at) + src.slice(start, to) + taken.text.slice(at));
+    }
+    const as = back(at + from - start);
+    if (seen) seen.taken++;
+    if (as !== 'text' && as !== 'html') out.push(`shown as ${as}, taken: ${src.slice(from, from + 30)}`);
   }
   return out;
 }
 
-/** The shortest reply, made from `src` by leaving out lines, words or characters, that still breaks the promise. */
+/** The shortest reply, made from `src` by leaving out lines, words or characters, that still breaks a promise. */
 function shrink(src: string): string {
   let cur = src;
   for (let changed = true; changed;) {
@@ -325,7 +364,7 @@ describe('task tags as the chat shows them', () => {
   /** Checks `count` replies made by `make`, and returns how the chat showed their tags. */
   const check = (make: (rnd: () => number) => string, count: number) => {
     const rnd = random(SEED);
-    const seen: Record<Shown, number> = { text: 0, html: 0, code: 0, math: 0, image: 0, hidden: 0 };
+    const seen: Seen = { left: { text: 0, html: 0, code: 0, math: 0, image: 0, hidden: 0 }, taken: 0 };
     for (let i = 0; i < count; i++) {
       const src = make(rnd);
       if (broken(src, seen).length) {
@@ -337,20 +376,22 @@ describe('task tags as the chat shows them', () => {
   };
 
   it(
-    'reports every tag the chat shows other than as code, in replies nested as agents nest them',
+    'reports every tag the chat shows other than as code, and takes only blocks it shows as text, in replies nested as agents nest them',
     () => {
       const seen = check(reply, REPLIES);
-      // The replies made reach every way the chat shows a tag (a generator that stopped would check nothing).
-      for (const kind of ['text', 'html', 'code', 'math', 'image'] as const) expect(seen[kind], kind).toBeGreaterThan(20);
+      // The replies made reach every way the chat shows a tag, and blocks taken (a generator that stopped would check nothing).
+      for (const kind of ['text', 'html', 'code', 'math', 'image'] as const) expect(seen.left[kind], kind).toBeGreaterThan(20);
+      expect(seen.taken).toBeGreaterThan(200);
     },
     stuck(30_000),
   );
 
   it(
-    'reports every tag the chat shows other than as code, in short replies of the lines most often misread',
+    'reports every tag the chat shows other than as code, and takes only blocks it shows as text, in short replies of the lines most often misread',
     () => {
       const seen = check(short, SHORT);
-      for (const kind of ['text', 'html', 'code', 'math', 'image'] as const) expect(seen[kind], kind).toBeGreaterThan(20);
+      for (const kind of ['text', 'html', 'code', 'math', 'image'] as const) expect(seen.left[kind], kind).toBeGreaterThan(20);
+      expect(seen.taken).toBeGreaterThan(200);
     },
     stuck(30_000),
   );

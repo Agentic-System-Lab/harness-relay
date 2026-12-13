@@ -613,7 +613,7 @@ export function cleanLog(text: string): string {
   return stripAnsi(text)
     .split('\n')
     .map((line) => {
-      const shown = line.replace(/\r+$/, '');
+      const shown = line.replace(/(?<!\r)\r+$/, '');
       return shown.slice(shown.lastIndexOf('\r') + 1);
     })
     .join('\n');
