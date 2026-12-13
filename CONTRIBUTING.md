@@ -134,6 +134,18 @@ Tests also have to pass on Windows, where CI runs them too: build paths with `jo
 
 For changes to modeled invariants, update the Bend 2 model in `bend/`, its law in `LAWS.bend`, its proof in `PROOF.bend`, and the corresponding TypeScript tests. Run `npm run bend:check` alongside the tests. See [Formal verification with Bend](docs/developer-guide.md#formal-verification-with-bend).
 
+### A rule many code paths share
+
+Some rules are kept by many code paths at once: what the user's Stop calls off, who may start a run, what a permission allows. When your change sets one, settle it as a whole rather than one review finding at a time:
+
+- write the rule down first as a table of every entry point (each route, button, background start, retry, timer), listed from the code, and what it must do, in the feature's proposal (`docs/proposals/`) or the architecture;
+- put it in one function (or one middleware every route passes) that every entry point applies first, before any other check or side effect;
+- test it with one table-driven test over every entry point that also checks nothing else happened (nothing saved, no event to the browser, no command run), and take each check out once to see that a test fails without it;
+- when Bend covers the rule, cross-check its model by driving the real code, not values written in the test;
+- keep it in a pull request of its own, and agree with the maintainer, before the first review, when its reviews end: for example, once a review finds no serious (HIGH or MEDIUM) problem, the rest goes to a follow-up issue and is fixed there. Without such an agreement, every problem a review finds is fixed in the pull request.
+
+The [developer guide](docs/developer-guide.md#a-rule-many-code-paths-share) says why, with an example.
+
 ## Before you open a pull request
 
 Run the same checks as CI:
