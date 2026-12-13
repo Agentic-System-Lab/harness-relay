@@ -1579,9 +1579,11 @@ const NANO_AIU = 1e9;
 
 /**
  * A turn's model calls as its `assistant.usage` events report them (session-events schema, Copilot
- * 1.0.112), each counted once: the input with the cache reads and writes added, which Copilot keeps
- * apart (it prices each of them apart: `copilot help billing`), and the output as it is (the reasoning
- * is part of it); and the AI credits of the calls that report them (`copilotUsage.totalNanoAiu`).
+ * 1.0.112), each counted once: the input and the output as they are (the input holds the cache reads and
+ * writes, which an event gives apart too, and the output the reasoning); and the AI credits of the calls
+ * that report them (`copilotUsage.totalNanoAiu`). Copilot 1.0.103, 1.0.117 and 1.0.125 reported an
+ * `inputTokens` of 150 for Anthropic's 20 new, 100 read and 30 written, as the prompt's answer does
+ * (`test/fixtures/copilot/usage-events.json`).
  */
 export function createCopilotUsage() {
   const seen = new Set<string>();
@@ -1602,7 +1604,7 @@ export function createCopilotUsage() {
         seen.add(id);
       }
       calls++;
-      input += num(d.inputTokens) + num(d.cacheReadTokens) + num(d.cacheWriteTokens);
+      input += num(d.inputTokens);
       output += num(d.outputTokens);
       const aiu = d.copilotUsage?.totalNanoAiu;
       if (typeof aiu === 'number' && Number.isFinite(aiu) && aiu >= 0) {

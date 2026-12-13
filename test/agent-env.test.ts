@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,8 @@ import {
   withheldEnv,
   type SignInProvider,
 } from '../src/server/agentEnv';
+import { cloudVar, keptByOpenAgents } from '../scripts/cli-check/envKeys';
+import { SHAPES_DIR } from '../scripts/cli-check/layers';
 import { INHERITED_BACKEND_VARS } from '../src/server/backends';
 import { openDatabase, type Database } from '../src/server/db';
 import type { SecretStore } from '../src/server/secrets';
@@ -71,6 +73,23 @@ describe('the lists of model keys', () => {
     for (const k of [...keys, ...addresses]) expect(INHERITED_BACKEND_VARS as readonly string[], k).toContain(k);
     expect(keys.size).toBe(MODEL_KEY_VARS.length);
     expect(addresses.size).toBe(MODEL_ADDRESS_VARS.length);
+  });
+
+  it('takes every model key Pi reads out of the open agents’ environment, but the cloud’s, as its package lists them', () => {
+    // Recorded by `scripts/cli-check.ts pi --accept` from Pi's own list (its package's `env-api-keys.js`).
+    const shape = JSON.parse(readFileSync(join(SHAPES_DIR, 'pi', 'probe.json'), 'utf8')) as {
+      version: string;
+      shapes: { probe: { results: Record<string, string[]> } };
+    };
+    const listed = shape.shapes.probe.results.envKeys!;
+    expect(listed).toContain('fact:list=read');
+    expect(listed.filter((e) => e.startsWith('fact:kept='))).toEqual([]);
+    const names = listed.filter((e) => e.startsWith('env:')).map((e) => e.slice(4));
+    expect(names.length).toBeGreaterThan(50);
+    expect(names).toEqual(expect.arrayContaining(['QWEN_TOKEN_PLAN_API_KEY', 'MINIMAX_API_KEY', 'AWS_ACCESS_KEY_ID']));
+    expect(keptByOpenAgents(names, INHERITED_BACKEND_VARS)).toEqual([]);
+    // The cloud's stay, as for every CLI: none of them is a model key withheld from the others.
+    for (const name of names.filter(cloudVar)) expect(INHERITED_BACKEND_VARS as readonly string[], name).not.toContain(name);
   });
 
   it("counts each CLI's own sign-in among the keys, and keeps it its own", () => {

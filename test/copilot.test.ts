@@ -74,6 +74,7 @@ import {
   type CopilotToolCall,
   copilotGuardArgs,
 } from '../src/server/agents/copilot';
+import { acpTokens } from '../src/server/agents/acp';
 import { copilotHookCall, copilotHooksListed, copilotTeamHooks } from '../src/server/agents/copilotHooks';
 import { forgetVersions } from '../src/server/cliVersion';
 import { turnHooks } from '../src/server/hooks';
@@ -94,7 +95,9 @@ import { writeFakeCopilot } from './fake-copilot';
  * another folder /work/outside), replayed through a stand-in (test/fake-copilot.ts). Its listings
  * (`mcp list --json`…) are recorded too (test/fixtures/copilot/cli/), and so is the policy copilot
  * 1.0.112 printed on Linux for a read-only run's settings (`policy-read-only.txt`), and 1.0.125 on macOS
- * (`policy-read-only-1.0.125.txt`).
+ * (`policy-read-only-1.0.125.txt`). `usage-events.json` holds the `assistant.usage` events and the
+ * prompt's answer of Copilot 1.0.103, 1.0.117 and 1.0.125 on a stand-in for OpenAI's and Anthropic's APIs
+ * that reported cache reads and writes (their usage fields only).
  */
 const FIX = fileURLToPath(new URL('./fixtures/copilot/', import.meta.url));
 const CLI = join(FIX, 'cli');
@@ -879,13 +882,13 @@ describe("Copilot's home and settings for one run", () => {
     expect(copilotArgs({ permission: 'edit', maxAiCredits: 120 }).slice(-2)).toEqual(['--max-ai-credits', '120']);
   });
 
-  it("counts its model calls' usage once each, the cache with the input, and the credits only where reported", () => {
+  it("counts its model calls' usage once each, the input as it is (the cache in it), and the credits only where reported", () => {
     const u = createCopilotUsage();
     expect(u.tokens).toEqual({});
     expect(u.aiCredits).toBeUndefined();
     u.add({ type: 'assistant.turn_start', data: {} });
     u.add({ type: 'assistant.usage' });
-    u.add({ type: 'assistant.usage', id: 'a', data: { model: 'm', inputTokens: 10, cacheReadTokens: 90, outputTokens: 4 } });
+    u.add({ type: 'assistant.usage', id: 'a', data: { model: 'm', inputTokens: 100, cacheReadTokens: 90, outputTokens: 4 } });
     expect(u.tokens).toEqual({ inputTokens: 100, outputTokens: 4 });
     expect(u.aiCredits).toBeUndefined();
     u.add({ type: 'assistant.usage', id: 'a', data: { model: 'm', inputTokens: 10, outputTokens: 4 } });
@@ -900,6 +903,28 @@ describe("Copilot's home and settings for one run", () => {
     });
     expect(u.tokens).toEqual({ inputTokens: 105, outputTokens: 5 });
     expect(u.aiCredits).toBeCloseTo(0.2);
+  });
+
+  it('counts a model call as the prompt’s answer does, by the events Copilot sent (its cache in its input)', () => {
+    const recorded = JSON.parse(readFileSync(join(FIX, 'usage-events.json'), 'utf8')) as Array<{
+      version: string;
+      api: string;
+      answerUsage: Record<string, number>;
+      event: Record<string, unknown>;
+    }>;
+    expect(recorded.map((r) => `${r.version} ${r.api}`)).toEqual([
+      '1.0.103 openai',
+      '1.0.103 anthropic',
+      '1.0.117 anthropic',
+      '1.0.125 anthropic',
+    ]);
+    for (const r of recorded) {
+      const u = createCopilotUsage();
+      u.add({ type: 'assistant.usage', id: 'e', data: r.event });
+      expect(u.tokens, `${r.version} ${r.api}`).toEqual(acpTokens(r.answerUsage));
+    }
+    // Anthropic's 20 new, 100 read and 30 written: 150, not 280.
+    expect(recorded[1]!.event).toMatchObject({ inputTokens: 150, cacheReadTokens: 100, cacheWriteTokens: 30 });
   });
 
   it('starts it over ACP: in its sandbox below full access, allowing all with full access, with what the run leaves out', () => {
@@ -1769,7 +1794,8 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
         id: 'u-1',
         data: {
           model: 'gpt-6',
-          inputTokens: 100,
+          // The 900 read and 50 written among them, as Copilot counts them.
+          inputTokens: 1050,
           cacheReadTokens: 900,
           cacheWriteTokens: 50,
           outputTokens: 40,
@@ -1781,7 +1807,8 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
         id: 'u-1',
         data: {
           model: 'gpt-6',
-          inputTokens: 100,
+          // The 900 read and 50 written among them, as Copilot counts them.
+          inputTokens: 1050,
           cacheReadTokens: 900,
           cacheWriteTokens: 50,
           outputTokens: 40,

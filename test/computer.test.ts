@@ -72,7 +72,7 @@ import {
 import { computerTools, keysOf } from '../src/server/computer/tools';
 import type { GatewayContext } from '../src/server/gateway';
 import { withLang } from '../src/server/i18n';
-import type { SpawnResult } from '../src/server/process';
+import { lfLines, type SpawnResult } from '../src/server/process';
 import { cuaHomeDir } from '../src/server/protect';
 import { slow } from './timeouts';
 
@@ -961,13 +961,16 @@ describe('the chat’s computer', () => {
       { type: 'drag', x: 0, y: 0, toX: 1, toY: 1 },
       { type: 'click', x: 0.5, y: 0.5, button: 'right' },
       { type: 'click', x: 0.5, y: 0.5, double: true },
+      // Never with a button, which Cua's double click has none of (the route takes only a left one).
+      { type: 'click', x: 0, y: 0, button: 'right', double: true },
     ]);
-    expect(mcp.calls.slice(-5)).toEqual([
+    expect(mcp.calls.slice(-6)).toEqual([
       ['computer_move_cursor', { x: 0, y: 0 }],
       ['computer_scroll', { direction: 'down', amount: 3 }],
       ['computer_drag', { start_x: 0, start_y: 0, end_x: 1199, end_y: 749 }],
       ['computer_click', { x: 600, y: 375, button: 'right' }],
       ['computer_double_click', { x: 600, y: 375 }],
+      ['computer_double_click', { x: 0, y: 0 }],
     ]);
     await service.shutdown();
   });
@@ -1811,6 +1814,40 @@ describe('the desktop image', () => {
     expect(cuaLogLine('  \r')).toBeUndefined();
   });
 
+  it('reads a record of the stream that holds a carriage return whole: its progress counted, none of it in the job’s log', () => {
+    // When a read of Docker's stream (`\r\n` between its lines) ends between a line and its `\r`, cua's
+    // Docker client logs a record of that `\r` alone, then the next line's with it in front, again as it
+    // comes (seen with cua 0.31.22 on Linux: a hundred lines of the job's log, each a little longer).
+    const record = (payload: string) =>
+      `${at} \x1b[34mDEBUG\x1b[0m \x1b[2mbollard::read\x1b[0m\x1b[2m:\x1b[0m Decoding JSON line from stream: ${payload}\n`;
+    const line = JSON.stringify({
+      status: 'Downloading',
+      progressDetail: { current: 210_909_897, total: 432_682_682 },
+      id: '95cb76b48741',
+    });
+    const stderr =
+      layer('Pulling fs layer', '95cb76b48741') +
+      '\n' +
+      record('\r') +
+      [40, 80, line.length - 3, line.length - 2, line.length - 1].map((n) => record('\r' + line.slice(0, n))).join('') +
+      record(`\r${line}\r`) +
+      info +
+      '\n';
+    const progress = new PullProgress(500_000_000);
+    const said: string[] = [];
+    const seen: Array<{ done: number; total?: number }> = [];
+    const split = lfLines((l) => {
+      const now = progress.line(l);
+      if (now) seen.push(now);
+      else if (cuaLogLine(l)) said.push(cuaLogLine(l)!);
+    });
+    const bytes = Buffer.from(stderr);
+    for (let at = 0; at < bytes.length; at += 7) split.push(bytes.subarray(at, at + 7));
+    split.end();
+    expect(seen.at(-1)).toEqual({ done: 210_909_897, total: 432_682_682 });
+    expect(said).toEqual([`pulling image image="ghcr.io/trycua/linux@${DIGEST}"`]);
+  });
+
   it.skipIf(process.platform === 'win32')('runs cua with the log it asks for, its error output read line by line', async () => {
     const dir = join(root, 'runner-' + Math.random().toString(36).slice(2));
     mkdirSync(dir, { recursive: true });
@@ -2412,8 +2449,28 @@ describe('the computer tools', () => {
     expect(keysOf({ keys: 'page_up' })).toBe('page_up');
     for (const keys of ['', 'ctrl+', '+c', 'a b', 'ctrl+c;rm', 'x'.repeat(40)]) expect(() => keysOf({ keys }), keys).toThrow();
     await expect(byName.get('computer_click')!.run!({ x: -1, y: 0 }, ctx())).rejects.toThrow(/whole number/);
+    // Cua's double click has no button: one of another button would be a left one.
+    for (const button of ['right', 'middle'])
+      await expect(byName.get('computer_click')!.run!({ x: 1, y: 2, double: true, button }, ctx())).rejects.toThrow(/left button only/);
     expect(await byName.get('computer_type')!.run!({ text: '' }, ctx())).toMatchObject({ isError: true });
     expect(await byName.get('computer_hand_over')!.run!({ reason: ' ' }, ctx())).toMatchObject({ isError: true });
+  });
+});
+
+describe('the computer tools’ clicks', () => {
+  it('click with the button asked for, and double-click with the left one, which Cua’s double click is', async () => {
+    const { service, mcp } = setup();
+    const click = computerTools(service, () => join(root, 'tmp')).find((t) => t.name === 'computer_click')!;
+    await click.run!({ x: 1, y: 2, button: 'right' }, ctx());
+    await click.run!({ x: 3, y: 4, double: true }, ctx());
+    await click.run!({ x: 5, y: 6, double: true, button: 'left' }, ctx());
+    await expect(click.run!({ x: 7, y: 8, double: true, button: 'right' }, ctx())).rejects.toThrow(/left button only/);
+    expect(mcp.calls.filter(([name]) => name === 'computer_click' || name === 'computer_double_click')).toEqual([
+      ['computer_click', { x: 1, y: 2, button: 'right' }],
+      ['computer_double_click', { x: 3, y: 4 }],
+      ['computer_double_click', { x: 5, y: 6 }],
+    ]);
+    await service.shutdown();
   });
 });
 
@@ -2423,18 +2480,22 @@ describe('the panel’s input', () => {
       checkComputerInputs([
         { type: 'click', x: 0, y: 1, button: 'right' },
         { type: 'click', x: 0.5, y: 0.5, double: true },
+        { type: 'click', x: 0.5, y: 0.5, button: 'left', double: true },
         { type: 'drag', x: 0, y: 0, toX: 1, toY: 1 },
         { type: 'scroll', x: 0.1, y: 0.2, direction: 'up', amount: 2 },
         { type: 'key', keys: 'ctrl+shift+t' },
         { type: 'key', keys: 'page_down' },
         { type: 'text', text: '中文' },
       ]),
-    ).toHaveLength(7);
+    ).toHaveLength(8);
     for (const bad of [
       [],
       'x',
       [{ type: 'click', x: 2, y: 0 }],
       [{ type: 'click', x: 0, y: 0, button: 'back' }],
+      // Cua's double click has no button.
+      [{ type: 'click', x: 0, y: 0, button: 'right', double: true }],
+      [{ type: 'click', x: 0, y: 0, button: 'middle', double: true }],
       [{ type: 'scroll', x: 0, y: 0, direction: 'in', amount: 1 }],
       [{ type: 'scroll', x: 0, y: 0, direction: 'up', amount: 99 }],
       [{ type: 'key', keys: 'ctrl+c; rm -rf' }],

@@ -9,6 +9,7 @@ import {
 import { accessSync, closeSync, constants as fsConstants, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import type { Duplex } from 'node:stream';
 import { findOnPath, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
@@ -55,7 +56,10 @@ export interface SpawnOptions {
   timeoutMs?: number;
   /** Called for every stdout line (without the trailing newline). A line is held whole until it ends: not for output that may have no line breaks. */
   onLine?: (line: string) => void;
-  /** Called for every stderr line, as `onLine` is for stdout's (a program's log, read as it goes). */
+  /**
+   * Called for every stderr line (a program's log, read as it goes), without its line break. A line ends at
+   * `\n` only (`lfLines()`): a lone `\r` stays in it.
+   */
   onStderrLine?: (line: string) => void;
   /** Called with each chunk of stdout as it comes, raw (nothing held: a line may be split across chunks, a character too). */
   onStdout?: (chunk: Buffer) => void;
@@ -505,7 +509,18 @@ function supervise(
         })
         .on('error', () => undefined);
     if (o.onLine) lines(child.stdout!, o.onLine);
-    if (o.onStderrLine) lines(child.stderr!, o.onStderrLine);
+    if (o.onStderrLine) {
+      const handler = o.onStderrLine;
+      const split = lfLines((line) => {
+        try {
+          handler(line);
+        } catch (err) {
+          console.error('[process] line handler failed:', err);
+        }
+      });
+      child.stderr!.on('data', (chunk: Buffer) => split.push(chunk));
+      child.stderr!.on('end', () => split.end());
+    }
 
     if (o.stdin !== undefined && !o.keepStdinOpen) {
       child.stdin!.on('error', () => {
@@ -785,6 +800,41 @@ export function sleepSync(ms: number): void {
 
 export function stripAnsi(s: string): string {
   return s.replace(ANSI, '');
+}
+
+/**
+ * Splits a stream into lines at `\n` only, without the line break (`\r\n` or `\n`): `onStderrLine`'s. A lone
+ * `\r` stays in its line, as it is in a log record that holds one: readline would end a line there, and pass
+ * the record's rest on as a line of its own, without the record's header. cua's records of Docker's pull
+ * stream hold one when a read of that stream (`\r\n` between its lines) ends between a line and its `\r`.
+ * A line longer than `max` characters is passed on in pieces of that length, so one never ended (a progress
+ * bar redrawn with `\r`) is not held whole; `end()` passes on what is left.
+ */
+export function lfLines(handler: (line: string) => void, max = 64 * 1024): { push(chunk: Buffer | string): void; end(): void } {
+  const decoder = new StringDecoder('utf8');
+  let held = '';
+  const take = (text: string) => {
+    held += text;
+    let start = 0;
+    for (let at = held.indexOf('\n'); at >= 0; at = held.indexOf('\n', start)) {
+      const line = held.slice(start, at);
+      start = at + 1;
+      handler(line.endsWith('\r') ? line.slice(0, -1) : line);
+    }
+    held = held.slice(start);
+    while (held.length > max) {
+      handler(held.slice(0, max));
+      held = held.slice(max);
+    }
+  };
+  return {
+    push: (chunk) => take(typeof chunk === 'string' ? chunk : decoder.write(chunk)),
+    end: () => {
+      take(decoder.end());
+      if (held) handler(held.endsWith('\r') ? held.slice(0, -1) : held);
+      held = '';
+    },
+  };
 }
 
 export function tail(s: string, n = 600): string {

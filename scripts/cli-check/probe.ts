@@ -7,7 +7,9 @@
  *
  * Imported only once `isolate()` made the scratch environment this process's own.
  */
+import { readFileSync } from 'node:fs';
 import type { Provider } from '../../src/shared/types';
+import { envKeysOf, keptByOpenAgents, piEnvKeysFile } from './envKeys';
 import type { CliScratch } from './scratch';
 import { flagsOf, memoryRecorder, pathsOf, shapeOf, type Shape, type Spawned } from './shape';
 
@@ -87,6 +89,21 @@ export async function probeCli(p: Provider, bin: string, cli: CliScratch): Promi
     const shape = shapeOf(spawned);
     shape.flags = flagsOf(help.join('\n'));
     shape.results = Object.fromEntries(Object.entries(results).map(([k, v]) => [k, [...resultPaths(k, v)].sort()]));
+    if (p === 'pi') {
+      // The model keys it reads from the environment: each one the open agents' would keep is a fact.
+      const { INHERITED_BACKEND_VARS } = await import('../../src/server/backends');
+      const file = piEnvKeysFile(bin);
+      const names = file ? envKeysOf(readFileSync(file, 'utf8')) : [];
+      const kept = keptByOpenAgents(names, INHERITED_BACKEND_VARS);
+      shape.results.envKeys = [
+        `fact:list=${file ? 'read' : 'none'}`,
+        ...names.map((n) => `env:${n}`),
+        ...kept.map((n) => `fact:kept=${n}`),
+      ].sort();
+      facts.push(
+        `model keys it reads: ${file ? names.length : 'not found'}${kept.length ? `; the open agents keep ${kept.join(', ')}` : ''}`,
+      );
+    }
     return { shape, signedIn, spawned, facts, ...(version ? { version } : {}) };
   } finally {
     recordSpawns(undefined);

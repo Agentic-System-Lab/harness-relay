@@ -52,14 +52,14 @@ export function computerTools(computer: ComputerService, tmpDir: () => string): 
       group: 'computer',
       tier: 'act',
       description:
-        "Click at a point of the computer's screen, in the latest screenshot's pixels (left button by default; double for a double click). Asked about first below full access. Take a screenshot afterwards to see what it did.",
+        "Click at a point of the computer's screen, in the latest screenshot's pixels (left button by default; double for a double click, with the left button only). Asked about first below full access. Take a screenshot afterwards to see what it did.",
       inputSchema: {
         type: 'object',
         properties: {
           x: at('Pixels from the left of the latest screenshot.'),
           y: at('Pixels from the top of the latest screenshot.'),
           button: { type: 'string', enum: ['left', 'right', 'middle'] },
-          double: { type: 'boolean', description: 'A double click.' },
+          double: { type: 'boolean', description: 'A double click, with the left button only.' },
         },
         required: ['x', 'y'],
         additionalProperties: false,
@@ -70,6 +70,8 @@ export function computerTools(computer: ComputerService, tmpDir: () => string): 
         const x = coordinate(a, 'x');
         const y = coordinate(a, 'y');
         const button = a.button === 'right' || a.button === 'middle' ? a.button : undefined;
+        // Cua's double click has no button: one of another button would be a left one.
+        if (a.double === true && button) throw new Error('a double click is with the left button only');
         const what = () => t().computer.gw.click(x, y, a.double === true, button ?? 'left');
         return computer.call(
           ctx,

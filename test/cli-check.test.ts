@@ -1,4 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,6 +22,7 @@ import {
   releaseNotes,
 } from '../scripts/cli-check/changelog';
 import { parseArgs } from '../scripts/cli-check/args';
+import { cloudVar, envKeysOf, keptByOpenAgents, piEnvKeysFile } from '../scripts/cli-check/envKeys';
 import {
   ciMatrix,
   commentIsWorthy,
@@ -1599,6 +1611,49 @@ describe('layer 4 and 5: where their answers come from', () => {
     expect([...LIVE_CLOUD_CLIS].sort()).toEqual([...list('CLOUD_CLIS')].sort());
     expect(liveCommands('cursor')).toEqual([expect.stringContaining('E2E_LIVE_CLOUD=1')]);
     expect(liveCommands('opencode')).toEqual([expect.stringContaining('E2E_LIVE_OLLAMA')]);
+  });
+});
+
+describe('the model keys Pi reads (scripts/cli-check/envKeys.ts)', () => {
+  it('finds Pi’s list from its command, its package hoisted or within Pi’s, and reads the variables it names', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'cli-check-pi-')));
+    try {
+      const list =
+        'const keys = {\n  "qwen-token-plan": ["QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"],\n  openai: "OPENAI_API_KEY",\n};';
+      for (const [name, aiAt] of [
+        ['hoisted', join('node_modules', '@earendil-works', 'pi-ai')],
+        ['nested', join('node_modules', '@earendil-works', 'pi-coding-agent', 'node_modules', '@earendil-works', 'pi-ai')],
+      ] as const) {
+        const root = join(base, name);
+        const cli = join(root, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle');
+        mkdirSync(cli, { recursive: true });
+        writeFileSync(join(cli, 'cli.js'), '');
+        mkdirSync(join(root, aiAt, 'dist'), { recursive: true });
+        writeFileSync(join(root, aiAt, 'dist', 'env-api-keys.js'), list);
+        mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true });
+        const bin = join(root, 'node_modules', '.bin', 'pi');
+        if (process.platform === 'win32') writeFileSync(bin, '');
+        else symlinkSync(join('..', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js'), bin);
+        const found = process.platform === 'win32' ? piEnvKeysFile(join(cli, 'cli.js')) : piEnvKeysFile(bin);
+        expect(found, name).toBe(join(root, aiAt, 'dist', 'env-api-keys.js'));
+        expect(envKeysOf(readFileSync(found!, 'utf8'))).toEqual([
+          'OPENAI_API_KEY',
+          'QWEN_TOKEN_PLAN_API_KEY',
+          'QWEN_TOKEN_PLAN_TEAM_API_KEY',
+        ]);
+      }
+      expect(piEnvKeysFile(join(base, 'none'))).toBeUndefined();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('names the variables the open agents would keep, but the cloud’s', () => {
+    expect(['AWS_ACCESS_KEY_ID', 'AWS_PROFILE', 'GOOGLE_CLOUD_PROJECT', 'GCLOUD_PROJECT', 'CLOUDFLARE_API_KEY'].every(cloudVar)).toBe(true);
+    expect(['AWS_BEARER_TOKEN_BEDROCK', 'GOOGLE_CLOUD_API_KEY', 'MINIMAX_API_KEY'].some(cloudVar)).toBe(false);
+    expect(
+      keptByOpenAgents(['OPENAI_API_KEY', 'NEW_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'AWS_BEARER_TOKEN_BEDROCK'], ['OPENAI_API_KEY']),
+    ).toEqual(['NEW_API_KEY', 'AWS_BEARER_TOKEN_BEDROCK']);
   });
 });
 

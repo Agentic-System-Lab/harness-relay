@@ -9,6 +9,7 @@ import {
   frame,
   killAll,
   detachedChild,
+  lfLines,
   recordSpawns,
   runProcess,
   runShellScript,
@@ -112,6 +113,37 @@ describe('runProcess', () => {
     expect(errors).toEqual(['first', 'second', 'last']);
     expect(lines).toEqual(['out']);
     expect(res.stderr).toBe('first\r\nsecond\nlast');
+  });
+
+  it('ends a stderr line at a newline only: a lone carriage return stays in its line', async () => {
+    const errors: string[] = [];
+    const res = await runProcess({
+      bin: process.execPath,
+      // A log record that holds a `\r` of what it logs, then one ended by `\r\n`, then one not ended.
+      args: ['-e', 'process.stderr.write(\'DEBUG read: \\r{"a":1}\\nnext\\r\\nlast\\r\')'],
+      env: process.env,
+      onStderrLine: (l) => errors.push(l),
+    });
+    expect(res.code).toBe(0);
+    expect(errors).toEqual(['DEBUG read: \r{"a":1}', 'next', 'last']);
+  });
+
+  it('splits lines at newlines only, across chunks and characters cut between them, and passes a never-ended one on in pieces', () => {
+    const lines: string[] = [];
+    const split = lfLines((l) => lines.push(l), 8);
+    const bytes = Buffer.from('é\r\na\rb\nc');
+    // Every byte on its own: the two of `é` too.
+    for (const byte of bytes) split.push(Buffer.from([byte]));
+    split.end();
+    expect(lines).toEqual(['é', 'a\rb', 'c']);
+    lines.length = 0;
+    const long = lfLines((l) => lines.push(l), 8);
+    long.push('0123456789\rabcdefghij');
+    expect(lines).toEqual(['0123456789\rabcdefghij'.slice(0, 8), '0123456789\rabcdefghij'.slice(8, 16)]);
+    long.push('\nend');
+    long.end();
+    expect(lines.slice(2)).toEqual(['fghij', 'end']);
+    expect(lines.join('')).toBe('0123456789\rabcdefghijend');
   });
 
   it('hands each chunk of stdout to onStdout as it comes, raw, also a long one with no line break', async () => {
