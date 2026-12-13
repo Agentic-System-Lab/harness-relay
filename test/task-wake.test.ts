@@ -303,6 +303,84 @@ describe('a reply’s project messages while it is asked again', () => {
     expect(tookHooks()[0]!.prompt).toContain('Early note.');
     expect(both(tookHooks()[0]!.prompt)).toBe(true);
   });
+
+  it('does not treat a reply cut off when Harness Relay stopped (`interrupted`) as the user’s Stop when waking a project chat', async () => {
+    // 1. Cut-off reply (`interrupted: true`) without a hand-back: a named project message wakes the chat.
+    const [hooks, cutOffChat] = project(['Hooks', 'Compare']);
+    const cutOffMsg = {
+      id: 'cut-1',
+      author: { kind: 'agent' as const, agentId: 'b' },
+      agentName: 'Bob',
+      createdAt: 1,
+      parts: [{ type: 'text' as const, text: 'Halfway' }],
+      status: 'aborted' as const,
+      interrupted: true as const,
+    };
+    cutOffChat!.messages.push(cutOffMsg);
+    store.saveMessage(cutOffChat!.id, cutOffMsg);
+    store.addTaskMessage('g', {
+      from: { threadId: hooks!.id, title: 'Hooks', name: 'Alice' },
+      text: 'Named after cut-off',
+      to: { threadId: cutOffChat!.id, title: 'Compare' },
+    });
+    expect(withLang('en', () => orchestrator.wakeThread(cutOffChat!.id))).toBe(true);
+    await finish(cutOffChat!.id);
+    expect(tookHooks().some((c) => c.prompt.includes('Named after cut-off'))).toBe(true);
+
+    // 2. Cut-off reply handed back at the restart limit (`handBack: 'relay'`): an agent's message still waits on
+    // `handedBack()`, while the user's own board message (no `from`) wakes it — whereas a user-stopped reply blocks both.
+    const cutOffHanded = conversation({ mode: 'relay', permission: 'read-only' });
+    cutOffHanded.title = 'Handed';
+    cutOffHanded.agents = cutOffChat!.agents;
+    store.saveMeta(cutOffHanded);
+    store.moveToGroup(cutOffHanded.id, 'g');
+    const cutOff2 = { ...cutOffMsg, id: 'cut-2' };
+    const handBackNote = {
+      id: 'hb-1',
+      author: { kind: 'system' as const },
+      createdAt: 2,
+      parts: [{ type: 'text' as const, text: 'Did not carry on', handBack: 'relay' as const }],
+      status: 'done' as const,
+    };
+    cutOffHanded.messages.push(cutOff2, handBackNote);
+    store.saveMessage(cutOffHanded.id, cutOff2);
+    store.saveMessage(cutOffHanded.id, handBackNote);
+    store.addTaskMessage('g', {
+      from: { threadId: hooks!.id, title: 'Hooks', name: 'Alice' },
+      text: 'From agent while handed back',
+      to: { threadId: cutOffHanded.id, title: 'Handed' },
+    });
+    expect(withLang('en', () => orchestrator.wakeThread(cutOffHanded.id))).toBe(false);
+    store.addTaskMessage('g', {
+      text: 'From user on board',
+      to: { threadId: cutOffHanded.id, title: 'Handed' },
+    });
+    expect(withLang('en', () => orchestrator.wakeThread(cutOffHanded.id))).toBe(true);
+    await finish(cutOffHanded.id);
+    expect(tookHooks().some((c) => c.prompt.includes('From user on board'))).toBe(true);
+
+    // 3. A reply the user actually stopped (no `interrupted`) still blocks both agent and board-user wakes.
+    const userStopped = conversation({ mode: 'relay', permission: 'read-only' });
+    userStopped.title = 'Stopped';
+    userStopped.agents = cutOffChat!.agents;
+    store.saveMeta(userStopped);
+    store.moveToGroup(userStopped.id, 'g');
+    const stoppedMsg = {
+      id: 'stop-1',
+      author: { kind: 'agent' as const, agentId: 'b' },
+      agentName: 'Bob',
+      createdAt: 1,
+      parts: [{ type: 'text' as const, text: 'Halfway' }],
+      status: 'aborted' as const,
+    };
+    userStopped.messages.push(stoppedMsg);
+    store.saveMessage(userStopped.id, stoppedMsg);
+    store.addTaskMessage('g', {
+      text: 'Blocked by user stop',
+      to: { threadId: userStopped.id, title: 'Stopped' },
+    });
+    expect(withLang('en', () => orchestrator.wakeThread(userStopped.id))).toBe(false);
+  });
 });
 
 describe('a project chat’s members replying at once (parallel), each asked again', () => {
