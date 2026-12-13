@@ -3014,6 +3014,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const c of life) expect(c.stopped).toBe(dur.claim_stopped_by!(c.made, c.live, stop));
         expect(claims.has('chat')).toBe(false);
       }
+    // `StartClaims.stop()` resolves only once EVERY claim it marked has been unclaimed, in either order.
+    for (const reverse of [false, true]) {
+      const claims = new StartClaims();
+      const first = claims.claim('chat');
+      const second = claims.claim('chat');
+      let settled = false;
+      const done = claims.stop('chat').then(() => {
+        settled = true;
+      });
+      expect(claims.isStopped('chat')).toBe(true);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      claims.unclaim('chat', reverse ? second : first);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      claims.unclaim('chat', reverse ? first : second);
+      await done;
+      expect(settled).toBe(true);
+      expect(claims.isStopped('chat')).toBe(false);
+    }
     // A claim knows the run record it holds the chat for, so that Harness Relay stopping meanwhile stops it cleanly.
     const held = new StartClaims();
     const restart = held.claim('chat', 'run-1');

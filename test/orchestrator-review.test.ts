@@ -598,7 +598,8 @@ describe('after the review', () => {
   };
   const leadCalls = () => calls.filter((c) => c.name === 'lead');
 
-  it('has the lead agent design the team for a message sent while it reviews (Enter or Cmd+Enter), which stops the review first, as for any new question', async () => {
+  it('has the lead agent design the team for a message sent while it reviews (plain or with interrupt: true), stopping the review first and counting a Stop only for interrupt: true', async () => {
+    const inner = orchestrator as unknown as { stops: Map<string, number> };
     for (const interrupt of [false, true]) {
       calls.length = 0;
       const conv = autoChat();
@@ -607,6 +608,7 @@ describe('after the review', () => {
       await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(1), { timeout: 20_000 });
       fake.reviewGate = undefined;
       expect(await orchestrator.send(conv.id, 'a brand new question', undefined, interrupt)).toEqual({ queued: false });
+      expect(inner.stops.get(conv.id) ?? 0).toBe(interrupt ? 1 : 0);
       await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(2), { timeout: 20_000 });
       await finish(conv.id);
       expect(reviews(conv).map((m) => m.status)).toEqual(['aborted', 'done']);

@@ -4047,7 +4047,7 @@ export class Orchestrator {
     this.refuseOutdated(convId, act);
     // Stop and ask this instead (the tray's Stop and send now): a Stop the user pressed, counted as the chat's Stop is,
     // whether or not anything still goes, once for all the attempts of its request (`countStop()`), so that it calls off
-    // what else of theirs is on its way; this request goes on from it, its own. Anything sent while the lead member
+    // what else of theirs is on its way; this request goes on from it, its own. A plain send while the lead member
     // reviews stops the review alone and counts nothing: the browser sends no `interrupt` then (`sendsStop()`).
     if (interrupt) {
       this.countStop(convId, request);
@@ -4114,18 +4114,35 @@ export class Orchestrator {
     // conversation meanwhile, the run that follows works in the team's own worktrees.
     const held = stopsReview ? this.holdFolders(found) : undefined;
     try {
-      // Stop and ask this instead, or a message that stops the review: the user goes on with this message once what it
-      // stopped wound down, unless they press Stop again meanwhile (`refuseOutdated()` where it lands). Nothing was
+      // An `interrupt` with nothing to send (the next turn took what waited just before this arrived, say) acts as the
+      // chat's Stop: already counted above, stops what goes (leaving the chat held when anything went), and starts
+      // nothing.
+      if (interrupt && !content && !found.queue?.length) {
+        if (this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+        if (this.closing) throw new HttpError(503, t().shuttingDown);
+        void this.stopActive(convId);
+        if (request) this.store.recordTask(request, convId, false);
+        return { queued: false };
+      }
+      // Stop and ask this instead, or a message that stops the review: the user goes on with this message once
+      // everything it stopped has wound down, unless they press Stop again meanwhile (`refuseOutdated()`). Nothing was
       // awaited since its act was taken, so an outdated one never comes this far: it stops nothing.
-      const stopsFirst = interrupt && Boolean(content || found.queue?.length);
-      if (stopsFirst) await this.interrupt(convId);
+      if (interrupt) await this.interrupt(convId);
       else if (stopsReview) await this.stopReview(convId);
-      if (stopsFirst && !content && this.isRunning(convId)) {
-        // The tray's Stop and send now, with team checks or a run being set up still winding down from its Stop: what
-        // waits goes once they have (`startWhenFree()`), the user's act ending their Stop's hold as a message that waits
-        // does (`enqueue()`).
-        this.stopHold(convId, this.actorOf(convId, act));
-        return { queued: true };
+      if (interrupt || stopsReview) {
+        // Check deletion and shutdown BEFORE `refuseOutdated()`: deleting the chat clears its Stop count (`stops`),
+        // which would otherwise look like an outdated act (409 `STOP_HELD`) instead of 404.
+        if (this.deleting.has(convId) || !this.store.get(convId)) throw new HttpError(404, t().conversationNotFound);
+        if (this.closing) throw new HttpError(503, t().shuttingDown);
+        // A Stop pressed while what it stopped wound down (a second Stop after Stop-and-ask, say) calls this off before
+        // it queues or starts anything.
+        this.refuseOutdated(convId, act);
+      }
+      // With nothing left to send once what it stopped wound down (what waited was withdrawn meanwhile, say), an
+      // `interrupt` leaves the chat stopped and held instead of starting a Continue run.
+      if (interrupt && !content && !found.queue?.length) {
+        if (request) this.store.recordTask(request, convId, false);
+        return { queued: false };
       }
       if (content && this.queues(found)) {
         // Steering: into the running turns when they can take it (`steerOrQueue`); else, as before, the queue.
@@ -5745,13 +5762,12 @@ export class Orchestrator {
 
   /**
    * Stop and ask this instead: the chat's Stop of the team (`stopTeam()`: what the ■ Stop stops, held as it holds), then
-   * the message, once the run it stopped has wound down, so that the run's end starts nothing before it. Team checks or a
-   * run being set up that it stopped wind down by themselves; what is sent meanwhile waits in the queue and goes once they
-   * have (`send()`). Counted by `send()` (`countStop()`), as the user pressed it.
+   * waits until everything it stopped has wound down (the run, team checks, a run being set up and any aborted run a
+   * stopped setup registers), so that nothing starts before the message and `send()` sends straight through `start()`.
+   * Counted by `send()` (`countStop()`), as the user pressed it.
    */
   private async interrupt(convId: string): Promise<void> {
-    const run = this.runs.get(convId);
-    if (this.stopTeam(convId)) await run?.done;
+    await this.stopTeam(convId);
   }
 
   /**
@@ -7022,7 +7038,9 @@ export class Orchestrator {
       // Continue and answers to a waiting member stay with the original question, including after reload.
       const previous = conv.messages.findLast((m) => m.usageQuestionId || (m.author.kind === 'user' && !m.queued));
       const previousQuestion = previous?.usageQuestionId ?? previous?.id;
-      if (ahead) posted = this.deliverQueued(conv, { ids: ahead });
+      // A start whose claim was stopped before it posts leaves what it took in the queue (the tray), so waiting
+      // messages are never posted and abandoned behind "Stopped." and stay ready for Stop and send now or the next send.
+      if (ahead && !claim.stopped) posted = this.deliverQueued(conv, { ids: ahead });
       const own = this.postUserMessage(
         conv,
         text,
@@ -7048,8 +7066,9 @@ export class Orchestrator {
       else if (opts.request) this.store.recordTask(opts.request, convId, false);
       if (teamNote) this.systemNote(conv, teamNote);
       // A run a restart carries on takes no pause, nor reads one: one the chat has then is for other members, which it
-      // waits for beside the run (`RunResume.answersOne`). Its kind is its record's.
-      const paused = opts.restart ? undefined : conv.pause;
+      // waits for beside the run (`RunResume.answersOne`). Its kind is its record's. A start stopped before posting
+      // anything leaves `conv.pause` intact too, so a waiting question or `<steps>` card is not lost.
+      const paused = opts.restart || (claim.stopped && !posted.length) ? undefined : conv.pause;
       const pausedTracked = paused?.tracked;
       const pausedFollowUp = paused?.followUp;
       const pausedDirect = paused?.direct;
@@ -7498,14 +7517,23 @@ export class Orchestrator {
     // Counted whether or not anything goes (a run that ended as they pressed it): what of theirs is still on its way is
     // called off, as the browser does with what it is still sending (`countStop()`).
     this.countStop(convId);
-    // The team's work first: a fixed command run meanwhile (an outbox Send, a Try it) is left to its own card,
-    // where Stop stops it; a command that publishes is not stopped halfway by a Stop meant for the team.
-    if (this.stopTeam(convId)) return;
+    void this.stopActive(convId);
+  }
+
+  /**
+   * Stops what goes in the chat for the user's Stop: the team's work first (`stopTeam()`), else a fixed command's run
+   * its cards follow (`commandRunning()`), so a command that publishes is not stopped halfway by a Stop meant for the
+   * team. Called by `stop()` and by an empty `interrupt` with nothing to send.
+   */
+  private stopActive(convId: string): Promise<void> | undefined {
+    const winding = this.stopTeam(convId);
+    if (winding) return winding;
     // Else a fixed command's run its cards follow (`commandRunning()`): the chat's Stop is there even where
     // the chat has no card of it (a run of a command saved from another chat of the folder, or removed since).
     const runs = [...this.commandRuns.values()].filter((r) => r.convId === convId);
     if (runs.length) this.stopHold(convId, 'stop');
     for (const r of runs) r.abort.abort();
+    return undefined;
   }
 
   /**
@@ -7513,15 +7541,25 @@ export class Orchestrator {
    * this instead (`interrupt()`) stop the same things. Its run; team checks' commands run by themselves (Check again,
    * Try it, the checks before a reply is applied); a run being set up (`claims`, one a restart carries on too), stopped as
    * soon as it is one. Held for the user first, before anything it stops lets go of the chat (`heldByStop`), the run's
-   * record marked as one they stopped in the same write. Whether anything went.
+   * record marked as one they stopped in the same write. Returns a promise that settles once everything it stopped has
+   * wound down (the run, the checks' reservation, the claims, any background start and any aborted run a stopped setup
+   * registers), or undefined when nothing of the team's went.
    */
-  private stopTeam(convId: string): boolean {
-    if (!this.isRunning(convId)) return false;
+  private stopTeam(convId: string): Promise<void> | undefined {
+    if (!this.isRunning(convId)) return undefined;
+    const run = this.runs.get(convId);
+    const reserved = this.reserved.get(convId);
+    const starting = this.starting.get(convId);
     this.stopHold(convId, 'stop', true);
-    this.runs.get(convId)?.abort.abort();
+    run?.abort.abort();
     this.checking.get(convId)?.abort();
-    this.claims.stop(convId);
-    return true;
+    const claims = this.claims.stop(convId);
+    return Promise.all([run?.done, reserved, claims, starting]).then(async () => {
+      // A setup stopped before it finished registers its run already aborted (unless it threw): wait for that aborted
+      // run to wind down too, never for a fresh run someone else started meanwhile.
+      const aborted = this.runs.get(convId);
+      if (aborted && aborted !== run && aborted.abort.signal.aborted) await aborted.done;
+    });
   }
 
   /**
@@ -7552,7 +7590,7 @@ export class Orchestrator {
    * message (Stop and ask this instead, the tray's Stop and send now: `send()`'s `interrupt`, its `request`). Counted
    * (`stops`), so that it outdates what of theirs is still on its way (`Act`), as the browser counts the same presses
    * (`src/web/stopMarks.ts`): decided by what they pressed, never by what goes, and once for all the attempts of one
-   * request. Not a card's Stop, which is meant for its command, nor anything sent while the lead member reviews, which
+   * request. Not a card's Stop, which is meant for its command, nor a plain send while the lead member reviews, which
    * stops the review alone. The request's own Stop (Stop and ask this instead) never outdates it; another one that came
    * while it was on its way does, and still does after this one.
    */
@@ -11085,7 +11123,14 @@ export class Orchestrator {
     restart: { schedule: Schedule; cutOff: string[] },
   ): Promise<void> {
     // Replaced meanwhile by a run the user's message started (`createRun()` ended this one).
-    if (this.closing || this.runs.has(conv.id) || this.store.durable.getRun(runId)?.status !== 'running') return;
+    const rec = this.store.durable.getRun(runId);
+    if (this.closing || this.runs.has(conv.id) || rec?.status !== 'running') return;
+    // Stopped by the user while the carry-on held the chat, before its `start()` began: settle as stopped, never start.
+    if (rec.checkpoint.stopped || this.claims.isStopped(conv.id)) {
+      if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: false, stopped: true });
+      this.store.durable.transition(runId, 'aborted', { detail: { reason: 'stopped' } });
+      return;
+    }
     try {
       await this.start(conv, '', {
         // Not a new start: a run the user stopped never gets here (`recoveryStep()`'s `stopped`).

@@ -1089,10 +1089,14 @@ export interface StartClaim {
  */
 export class StartClaims {
   private readonly held = new Map<string, Set<StartClaim>>();
+  private readonly waiters = new WeakMap<StartClaim, { done: Promise<void>; release: () => void }>();
 
   /** A new claim on `convId`, unstopped whatever Stop came before. */
   claim(convId: string, runId?: string): StartClaim {
     const claim: StartClaim = { stopped: false, ...(runId ? { runId } : {}) };
+    let release!: () => void;
+    const done = new Promise<void>((r) => (release = r));
+    this.waiters.set(claim, { done, release });
     let set = this.held.get(convId);
     if (!set) this.held.set(convId, (set = new Set()));
     set.add(claim);
@@ -1102,13 +1106,31 @@ export class StartClaims {
   /** Lets go of a claim, its Stop with it. */
   unclaim(convId: string, claim: StartClaim): void {
     const set = this.held.get(convId);
-    if (!set?.delete(claim) || set.size) return;
-    this.held.delete(convId);
+    if (!set?.delete(claim)) return;
+    if (!set.size) this.held.delete(convId);
+    this.waiters.get(claim)?.release();
   }
 
-  /** The user's Stop: marks every claim on `convId` held now. */
-  stop(convId: string): void {
-    for (const c of this.held.get(convId) ?? []) c.stopped = true;
+  /**
+   * The user's Stop: marks every claim on `convId` held now, and settles once every one of them has been let go
+   * (`unclaim()`), so that Stop and ask this instead can wait until the stopped setup has wound down.
+   */
+  stop(convId: string): Promise<void> {
+    const set = this.held.get(convId);
+    if (!set?.size) return Promise.resolve();
+    const pending: Promise<void>[] = [];
+    for (const c of set) {
+      c.stopped = true;
+      const w = this.waiters.get(c);
+      if (w) pending.push(w.done);
+    }
+    return Promise.all(pending).then(() => undefined);
+  }
+
+  /** Whether any claim currently held on `convId` has been marked stopped. */
+  isStopped(convId: string): boolean {
+    for (const c of this.held.get(convId) ?? []) if (c.stopped) return true;
+    return false;
   }
 
   has(convId: string): boolean {

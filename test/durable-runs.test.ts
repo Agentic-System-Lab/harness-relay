@@ -909,6 +909,106 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     expect(chat.messages.slice(asked).some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
   });
 
+  it("stops a carried-on run stopped while held before carryOnRun enters start(), settling its signal and waiting for the hold's claim on Stop and ask", async () => {
+    // 1. Stopped while `holdForCarryOn` holds the chat before `carryOnRun` enters `start()`: settles signal as completed
+    // (stopped, not retried), transitions run to aborted, starts nothing.
+    const { convs, s2 } = await cutOff(1);
+    const conv = s2.get(convs[0]!.id)!;
+    const runId = s2.durable.listRuns(conv.id)[0]!.id;
+    const sig = s2.durable.recordSignal({
+      conversationId: conv.id,
+      kind: 'event_trigger',
+      payload: { text: 'evt' },
+      idempotencyKey: 'k-stop-hold',
+      maxAttempts: 3,
+    }).signal;
+    s2.durable.deliverSignal(sig.id, runId);
+    const o2 = orchestratorWith({}, undefined, s2);
+    const inner = o2 as unknown as {
+      holdForCarryOn: (id: string, runId?: string) => () => void;
+      carryOnRun: (c: Conversation, id: string, cp: unknown, restart: unknown) => Promise<void>;
+    };
+    const release = inner.holdForCarryOn(conv.id, runId);
+    o2.stop(conv.id);
+    calls.length = 0;
+    const rec = s2.durable.getRun(runId)!;
+    await inner.carryOnRun(
+      conv,
+      runId,
+      { ...rec.checkpoint, signalId: sig.id },
+      {
+        schedule: {
+          participants: conv.agents,
+          first: [{ agent: conv.agents[0]! }],
+          round: 1,
+          rounds: 1,
+          hopsLeft: 1,
+          answering: new Set(),
+        },
+        cutOff: [],
+      },
+    );
+    release();
+    expect(calls).toEqual([]);
+    expect(s2.durable.getRun(runId)).toMatchObject({ status: 'aborted' });
+    expect(s2.durable.getSignal(sig.id)).toMatchObject({ status: 'completed' });
+
+    // 2. When `holdForCarryOn` AND `start()` overlap (`start()` overwrites `reserved`), `Stop and ask` waits until
+    // `holdForCarryOn`'s claim is ALSO unclaimed (via `claims` in `stopTeam()`), not just `start()`'s `reserved`.
+    const conv2 = solo();
+    const o3 = orchestratorWith();
+    const inner3 = o3 as unknown as {
+      holdForCarryOn: (id: string, runId?: string) => () => void;
+    };
+    const releaseHold = inner3.holdForCarryOn(conv2.id);
+    let openSetup!: () => void;
+    const setupGate = new Promise<void>((r) => (openSetup = r));
+    let inSetup!: () => void;
+    const entered = new Promise<void>((r) => (inSetup = r));
+    vi.spyOn(o3, 'prepareWorkspace').mockImplementationOnce(async () => {
+      inSetup();
+      await setupGate;
+      throw new Error('carry-on setup failed');
+    });
+    const innerStart = (o3 as unknown as { start: (c: Conversation, text: string, opts: { restart?: unknown }) => Promise<void> })
+      .start(conv2, '', {
+        restart: {
+          runId: store.durable.createRun({ conversationId: conv2.id, origin: 'user', phase: 'turns' }).id,
+          record: { mode: 'roundtable', active: ['a'], rest: [], participants: ['a'], round: 1, rounds: 1, at: 0 },
+          schedule: {
+            participants: conv2.agents,
+            first: [{ agent: conv2.agents[0]! }],
+            round: 1,
+            rounds: 1,
+            hopsLeft: 1,
+            answering: new Set(),
+          },
+          cutOff: [],
+        },
+      })
+      .catch(() => undefined);
+    await entered;
+    calls.length = 0;
+    let askDone = false;
+    const ask = o3
+      .actsFrom(conv2.id, () => withLang('en', () => o3.send(conv2.id, 'ASK AFTER HOLD', undefined, true)))
+      .then((r) => {
+        askDone = true;
+        return r;
+      });
+    // Release `start()`'s setup (which throws and deletes `reserved`), while `holdForCarryOn`'s claim is still held.
+    openSetup();
+    await innerStart;
+    await new Promise((r) => setTimeout(r, 20));
+    // Must STILL be waiting for `holdForCarryOn`'s claim to be released.
+    expect(askDone).toBe(false);
+    releaseHold();
+    expect(await ask).toEqual({ queued: false });
+    await finish(conv2.id);
+    expect(calls.some((c) => c.prompt.includes('ASK AFTER HOLD'))).toBe(true);
+    vi.restoreAllMocks();
+  });
+
   it('ends a run with nothing left to do, and leaves one waiting for the user to the answer', async () => {
     const quiet = solo();
     const asking = solo();
