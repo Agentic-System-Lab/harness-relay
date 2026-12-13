@@ -1015,6 +1015,10 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE conversations ADD COLUMN held_by_stop INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE schedules ADD COLUMN made_id TEXT;
   UPDATE schedules SET made_id = lower(hex(randomblob(16))) WHERE made_id IS NULL;`,
+  // 75: snapshot the sender thread's file permission on each agent-sent project message (`task_messages.from_permission`),
+  // so cross-thread wakes enforce delegated authority isolation (`wakePermissionCeiling()`) even if the sender is later
+  // escalated or deleted.
+  `ALTER TABLE task_messages ADD COLUMN from_permission TEXT;`,
 ];
 
 /**

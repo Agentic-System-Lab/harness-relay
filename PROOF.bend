@@ -3741,3 +3741,242 @@ def Laws.copilot_turn_without_credit_limit_starts(e, c):
       {==}
     case False{} Feat.CliKeepsCreditLimit{}:
       {==}
+
+def Laws.agent_share_never_skips_failed_checks(vm, skip, conf):
+  match vm skip conf:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.agent_share_never_confirms_check_config(blk, vm, skip, conf):
+  match blk vm skip conf:
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} False{} True{} True{}:
+      {==}
+    case True{} False{} True{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+    case False{} True{} True{} True{}:
+      {==}
+    case False{} True{} True{} False{}:
+      {==}
+    case False{} True{} False{} True{}:
+      {==}
+    case False{} True{} False{} False{}:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+
+def Laws.stale_user_override_never_skips_failed_checks(skip, conf):
+  match skip conf:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.stale_user_override_never_bypasses_check_config(blk, skip, conf):
+  match blk skip conf:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.matched_user_override_allows_share(cc, blk, conf):
+  match cc blk conf:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.refused_checks_share_never_writes_root():
+  {==}
+
+def Laws.refused_check_config_share_never_writes_root():
+  {==}
+
+def Laws.lower_permission_agent_never_wakes_higher_edit(hna):
+  match hna:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lower_permission_agent_never_wakes_higher_full_from_readonly(hna):
+  match hna:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lower_permission_agent_never_wakes_higher_full_from_edit(hna):
+  match hna:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.newer_lower_permission_agent_never_piggybacks_on_user_board_wake_edit():
+  {==}
+
+def Laws.newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_readonly():
+  {==}
+
+def Laws.newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_edit():
+  {==}
+
+def Laws.newer_lower_permission_agent_piggyback_hands_back_idle_thread():
+  {==}
+
+def Laws.equal_permission_agent_wake_allowed(p, hna):
+  match p hna:
+    case Perm.ReadOnly{} True{}:
+      {==}
+    case Perm.ReadOnly{} False{}:
+      {==}
+    case Perm.Edit{} True{}:
+      {==}
+    case Perm.Edit{} False{}:
+      {==}
+    case Perm.Full{} True{}:
+      {==}
+    case Perm.Full{} False{}:
+      {==}
+
+def Laws.user_board_wake_always_allowed_regardless_of_permissions(r, s):
+  match r s:
+    case Perm.ReadOnly{} Perm.ReadOnly{}:
+      {==}
+    case Perm.ReadOnly{} Perm.Edit{}:
+      {==}
+    case Perm.ReadOnly{} Perm.Full{}:
+      {==}
+    case Perm.Edit{} Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{} Perm.Edit{}:
+      {==}
+    case Perm.Edit{} Perm.Full{}:
+      {==}
+    case Perm.Full{} Perm.ReadOnly{}:
+      {==}
+    case Perm.Full{} Perm.Edit{}:
+      {==}
+    case Perm.Full{} Perm.Full{}:
+      {==}
+
+def Laws.wake_permission_ceiling_hands_back_once(r, s, bu, hna, run, p, q, st, team):
+  match r s bu hna run p q st team:
+    case _ _ True{} False{} _ _ _ _ _:
+      {==}
+    case _ _ True{} True{} _ _ _ _ _:
+      {==}
+    case _ _ False{} True{} _ _ _ _ _:
+      {==}
+    case _ _ False{} False{} _ _ _ _ _:
+      {==}
+
+def Laws.wake_permission_ceiling_never_hands_back_for_user(r, s, run, p, q, st, hb, team):
+  match r s run p q st hb team:
+    case _ _ _ _ _ _ _ _:
+      {==}
+
+def Laws.user_memory_write_never_waits_for_review(sc, rev, rep):
+  match sc rev rep:
+    case _ _ _:
+      {==}
+
+def Laws.agent_everywhere_memory_always_waits_for_review(rev, rep):
+  match rev rep:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.lead_everywhere_memory_always_waits_for_review(rev, rep):
+  match rev rep:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.agent_project_memory_follows_review_setting(rev):
+  match rev:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.agent_correcting_user_memory_always_waits_for_review(sc, rev):
+  match sc rev:
+    case Feat.ScopeProject{} True{}:
+      {==}
+    case Feat.ScopeProject{} False{}:
+      {==}
+    case Feat.ScopeEverywhere{} True{}:
+      {==}
+    case Feat.ScopeEverywhere{} False{}:
+      {==}

@@ -203,6 +203,12 @@ describe('team checks: before applying a parallel result', async () => {
     ).toBeUndefined();
     expect(applyAnyway(card(), true, false)).toBeUndefined();
     expect(cardActions(held, true, false)).toEqual({ recheck: false, fix: true, skip: true, confirm: false });
+    // Pre-share checks (`when: 'share'`) behave the same way for Share anyway / Confirm & share.
+    const heldShare = card({ when: 'share', applyOf: { agentId: '@team', name: 'The team' } });
+    expect(applyAnyway(heldShare, true, false)).toBe('@team');
+    expect(applyAnyway(heldShare, false, false)).toBeUndefined();
+    expect(applyAnyway({ ...heldShare, checks: { ...heldShare.checks!, applied: true } }, true, false)).toBeUndefined();
+    expect(cardActions(heldShare, true, false)).toEqual({ recheck: false, fix: true, skip: true, confirm: false });
   });
 });
 
