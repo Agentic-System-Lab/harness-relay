@@ -2740,6 +2740,7 @@ export const zhTW = {
       `資料夾「${name}」裡的「${path}」在有些系統上會和另一個名稱撞在一起（只差大小寫，或同名的檔案和資料夾），沒有附加。`,
     folderPickedEmpty: '這個資料夾裡沒有可以附加的檔案。',
     readFailed: '無法讀取附加的檔案。',
+    stoppedBeforeSent: '你在這之後按了停止，所以沒有送出：要繼續，請再送一次。',
   },
 
   /** Settings → Advanced → Labs: experimental ways assistants use Harness Relay's own tools, one at a time (`LabsSettings.tsx`). */

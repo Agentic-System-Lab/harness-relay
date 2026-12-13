@@ -15,7 +15,7 @@ import { AppPreviews, isPreviewHost } from './appPreviews';
 import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
-import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, nativeItemsFor, nativeOffFor } from '../shared/types';
+import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, STOP_HELD, nativeItemsFor, nativeOffFor } from '../shared/types';
 import { dropPin } from './fixedCommands';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
@@ -3054,7 +3054,9 @@ export function createApp({
     const sent = await orchestrator.sendScheduled(c.req.param('id'), undefined, { byUser: true });
     if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed' || sent.result === 'held') {
       const reason = sent.reason ?? t().scheduleBusy;
-      throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1), sent.result === 'failed' ? sent.code : undefined);
+      // `held`: outdated by a Stop of theirs (their own act is never held otherwise), for them to do again.
+      const code = sent.result === 'failed' ? sent.code : sent.result === 'held' ? STOP_HELD : undefined;
+      throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1), code);
     }
     const chatId = sent.result === 'sent' ? sent.chatId : undefined;
     // `ran`: its fixed command found nothing new, so nothing was sent; `noted`: run alone, it found

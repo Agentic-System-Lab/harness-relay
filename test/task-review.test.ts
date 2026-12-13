@@ -13,7 +13,7 @@ import { handBackOf, handBackReason, handedBack } from '../src/shared/handBack';
 import { AlertTracker, alertDetail } from '../src/shared/notify';
 import { alertPayload } from '../src/server/alerts';
 import { t, withLang } from '../src/server/i18n';
-import { TASK_LIMITS, type ChatMessage, type Conversation, type TaskReview } from '../src/shared/types';
+import { STOP_HELD, TASK_LIMITS, type ChatMessage, type Conversation, type TaskReview } from '../src/shared/types';
 import { slow } from './timeouts';
 
 const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
@@ -167,6 +167,26 @@ describe('a project whose tasks the user reviews', () => {
       expect(byTitle().get('Build the page')!.held).toBeUndefined();
       await finish(page.id);
     });
+  });
+
+  it('refuses a Start now the user pressed Stop after while it was on its way, the task still waiting to start', async () => {
+    settings.setDefaultCwd(project);
+    const g = project_('manual');
+    fake.draftReply = json(PLAN);
+    fake.gate = new Promise(() => undefined); // The rules never finish.
+    orchestrator.planProject(g, 'auto');
+    await vi.waitFor(() => expect(store.taskOpenings(g)).toHaveLength(1));
+    const convId = store.taskOpenings(g)[0]!.convId;
+    // Their click reaches the server, then a Stop of theirs in that chat.
+    const before = orchestrator.userAct(convId);
+    (orchestrator as unknown as { stopHold: (id: string, event: 'stop') => void }).stopHold(convId, 'stop');
+    await expect(orchestrator.openTaskNow(convId, before)).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    expect(userMessages(convId)).toEqual([]);
+    expect(store.taskOpenings(g).map((o) => o.convId)).toEqual([convId]);
+    // Done again, from after the Stop: it starts.
+    await orchestrator.openTaskNow(convId);
+    expect(userMessages(convId)).toHaveLength(1);
+    for (const th of store.taskThreads(g)) await orchestrator.stop(th.id);
   });
 
   it('lets the user start a waiting task now, once', async () => {

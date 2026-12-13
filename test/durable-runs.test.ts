@@ -6,11 +6,12 @@
  * restart, a hung CLI's watchdog, an automation's event or webhook call tried again, a pause reminder (a note and a
  * notification), a fresh session's history cut down, and the HTTP API that shows them.
  */
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
+import { attachmentsDir } from '../src/server/attachments';
 import { compactFreshHistory } from '../src/server/continueAsNew';
 import { CUT_OFF_NOTE } from '../src/server/prompt';
 import { DurableRunStore } from '../src/server/durableRuns';
@@ -66,6 +67,8 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 /** The first wait before an automation's event is sent again, and the wait before its reminder: the defaults. */
 const RETRY_MS = DEFAULT_LIMITS.eventRetryMinutes * MIN;
+/** An act of the user's a Stop of theirs came after, refused (`refuseOutdated()`). */
+const OUTDATED = { status: 409, code: STOP_HELD, message: 'You pressed Stop after this: do it again to go on' };
 const REMINDER_MS = DEFAULT_LIMITS.pauseReminderHours * HOUR;
 
 /** An orchestrator on the harness's store, with its own clock and planner hooks. */
@@ -4533,7 +4536,7 @@ describe("the user's Stop", () => {
     expect(store.get(conv.id)!.heldByStop).toBeUndefined();
   });
 
-  it('holds the message of a Stop-and-send when the user presses Stop again as the run winds down: it waits in the queue for them', async () => {
+  it('refuses the message of a Stop-and-send when the user presses Stop again as the run winds down, for them to send again', async () => {
     const o = orchestratorWith();
     const conv = solo();
     let release!: () => void;
@@ -4545,25 +4548,26 @@ describe("the user's Stop", () => {
     // Its Stop is marked on the run it stops, as the Stop button's is: a restart before the run wound down never
     // carries it on (`stopped`).
     expect(store.durable.listRuns(conv.id)[0]!.checkpoint.stopped).toBe(true);
-    // The user presses Stop again while the run winds down: it calls off the message sent with the first.
+    // The user presses Stop again while the run winds down: it calls off the message sent with the first, refused
+    // (the message box keeps it), nothing of it queued.
     o.stop(conv.id);
     expect(store.get(conv.id)!.heldByStop).toBe(true);
     release();
     fake.gate = Promise.resolve();
-    expect(await sending).toEqual({ queued: true });
+    await expect(sending).rejects.toMatchObject(OUTDATED);
     await finish(conv.id);
     expect(calls).toHaveLength(1);
-    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['NOW']);
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
     expect(store.get(conv.id)!.heldByStop).toBe(true);
-    // The user goes on: it goes with their message.
-    await withLang('en', () => o.send(conv.id, 'go on'));
+    // The user sends it again: it goes.
+    await withLang('en', () => o.send(conv.id, 'NOW'));
     await finish(conv.id);
     expect(calls).toHaveLength(2);
     expect(calls[1]!.prompt).toContain('NOW');
     expect(store.get(conv.id)!.heldByStop).toBeUndefined();
   });
 
-  it('leaves an act of the user waiting that their Stop came after while it was on its way, the hold kept, never in another chat', async () => {
+  it('refuses an act of the user that their Stop came after while it was on its way, the hold kept, never in another chat', async () => {
     const o = orchestratorWith();
     const conv = solo();
     const other = solo();
@@ -4579,28 +4583,31 @@ describe("the user's Stop", () => {
     // window, its body on its way, is tried below).
     const before = o.userAct(conv.id);
     o.stop(conv.id);
+    // One with files lands as the stopped run winds down: refused before anything of it is saved.
+    const file = [{ name: 'notes.txt', mimeType: 'text/plain', data: Buffer.from('notes').toString('base64') }];
+    await expect(
+      withLang('en', () => o.send(conv.id, 'FILES BEFORE THE STOP', file, false, undefined, { by: before })),
+    ).rejects.toMatchObject(OUTDATED);
+    expect(existsSync(attachmentsDir(conv.id))).toBe(false);
     release();
     fake.gate = Promise.resolve();
     await finish(conv.id);
     await finish(other.id);
     calls.length = 0;
-    // It lands now: from before the Stop, it waits for them as what the Stop left does, the hold kept.
-    expect(await withLang('en', () => o.send(conv.id, 'BEFORE THE STOP', undefined, false, undefined, { by: before }))).toEqual({
-      queued: true,
-    });
-    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['BEFORE THE STOP']);
-    expect(store.get(conv.id)!.heldByStop).toBe(true);
-    expect(calls).toEqual([]);
-    // Refused at a start (a click from before the Stop), for them to do again; and so is a message the queue would change
-    // (here, to one member alone): nothing of it queued.
-    const outdated = { status: 409, code: STOP_HELD, message: 'You pressed Stop after this: do it again to go on' };
+    // It lands now: from before the Stop, refused, for them to send again (the message box keeps it), the hold kept;
+    // as is a start (a click from before the Stop), and a message to one member alone: nothing of them queued.
+    await expect(
+      withLang('en', () => o.send(conv.id, 'BEFORE THE STOP', undefined, false, undefined, { by: before })),
+    ).rejects.toMatchObject(OUTDATED);
     const start = (o as unknown as { start: (c: Conversation, text: string, opts: object) => Promise<void> }).start.bind(o);
-    await expect(withLang('en', () => start(store.get(conv.id)!, 'NOT STARTED', { act: before }))).rejects.toMatchObject(outdated);
+    await expect(withLang('en', () => start(store.get(conv.id)!, 'NOT STARTED', { act: before }))).rejects.toMatchObject(OUTDATED);
     const alone = store.get(conv.id)!.agents[0]!;
     await expect(
       withLang('en', () => o.send(conv.id, 'TO ONE', undefined, false, undefined, { by: before, soleMember: alone })),
-    ).rejects.toMatchObject(outdated);
-    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['BEFORE THE STOP']);
+    ).rejects.toMatchObject(OUTDATED);
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(calls).toEqual([]);
     // A Stop in one chat outdates nothing in another: the other chat's act, from after its own Stop, goes and ends it.
     expect(store.get(other.id)!.heldByStop).toBe(true);
     expect(await withLang('en', () => o.send(other.id, 'GOES', undefined, false, undefined, { by: otherAct }))).toEqual({
@@ -4608,10 +4615,10 @@ describe("the user's Stop", () => {
     });
     await finish(other.id);
     expect(store.get(other.id)!.heldByStop).toBeUndefined();
-    // The user goes on in the first chat: what waited goes with their message.
-    await withLang('en', () => o.send(conv.id, 'go on'));
+    // The user sends it again in the first chat: it goes.
+    await withLang('en', () => o.send(conv.id, 'BEFORE THE STOP'));
     await finish(conv.id);
-    expect(calls.map((c) => c.prompt).some((p) => p.includes('BEFORE THE STOP') && p.includes('go on'))).toBe(true);
+    expect(calls.map((c) => c.prompt).some((p) => p.includes('BEFORE THE STOP'))).toBe(true);
     expect(store.get(conv.id)!.heldByStop).toBeUndefined();
   });
 
@@ -4639,6 +4646,94 @@ describe("the user's Stop", () => {
     expect(stops.has(conv.id)).toBe(false);
     stopHold(conv.id, 'stop');
     expect(stops.has(conv.id)).toBe(false);
+  });
+
+  it('refuses each kind of message the user pressed Stop after while it was on its way, nothing of it kept: a follow-up, members named, files, an empty Continue', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    calls.length = 0;
+    const reply = store.get(conv.id)!.messages.findLast((m) => m.author.kind === 'agent')!;
+    // Their act reaches the server, then a Stop of theirs comes (a fixed command's card, the team not replying).
+    const before = o.userAct(conv.id);
+    (o as unknown as { stopHold: (id: string, event: 'stop') => void }).stopHold(conv.id, 'stop');
+    const alone = store.get(conv.id)!.agents[0]!;
+    const file = [{ name: 'notes.txt', mimeType: 'text/plain', data: Buffer.from('notes').toString('base64') }];
+    const kinds: [string, string, typeof file | undefined, Parameters<typeof o.send>[5]][] = [
+      // The member who answered last, as the message box routes a message by itself in an idle chat.
+      ['follow-up', 'MORE', undefined, { followUp: reply.id }],
+      ['members named', 'TO THEM', undefined, { only: [alone] }],
+      ['files', 'WITH FILES', file, {}],
+      // Let the team continue, and the tray's Send now in an idle chat.
+      ['Continue', '', undefined, {}],
+    ];
+    for (const [label, text, uploads, opts] of kinds) {
+      await expect(
+        withLang('en', () => o.send(conv.id, text, uploads, false, undefined, { by: before, ...opts })),
+        label,
+      ).rejects.toMatchObject(OUTDATED);
+    }
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
+    expect(existsSync(attachmentsDir(conv.id))).toBe(false);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(calls).toEqual([]);
+    // Done again, from after the Stop: Continue ends the hold.
+    await withLang('en', () => o.send(conv.id, ''));
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
+  it("keeps a card's answer that a Stop of the user's came after while it was on its way: the card stays decided, its answer waits for them", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    calls.length = 0;
+    const inner = o as unknown as {
+      stopHold: (id: string, event: 'stop') => void;
+      answerCard: (id: string, text: string) => Promise<boolean>;
+    };
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    // A card's answer (secrets saved, a command dismissed), its request handled while a Stop of theirs comes.
+    const answering = withLang('en', () =>
+      o.actsFrom(conv.id, async () => {
+        await gate;
+        return inner.answerCard(conv.id, 'CARD ANSWER');
+      }),
+    );
+    inner.stopHold(conv.id, 'stop');
+    go();
+    expect(await answering).toBe(true);
+    // Harness Relay's then: it waits on the hold, and ends nothing.
+    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['CARD ANSWER']);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("takes nothing of a request's act in the work it started that goes on after it", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    const inner = o as unknown as { stopHold: (id: string, event: 'stop') => void; actorOf: (id: string, act: unknown) => string };
+    let later!: () => void;
+    const after = new Promise<void>((r) => (later = r));
+    let seen: unknown;
+    await o.actsFrom(conv.id, async () => {
+      // Work it starts (a run, a timer), which goes on in the request's own context once the request was handled.
+      void after.then(() => {
+        seen = o.userAct(conv.id);
+        // A Stop there is no request's own.
+        inner.stopHold(conv.id, 'stop');
+      });
+    });
+    inner.stopHold(conv.id, 'stop');
+    later();
+    await after;
+    await Promise.resolve();
+    // The act taken there is from then, never the request's, which the Stop in between outdated.
+    expect(seen).toEqual({ stops: 1 });
+    expect(inner.actorOf(conv.id, seen)).toBe('relay');
+    expect(o.userAct(conv.id)).toEqual({ stops: 2 });
   });
 
   it("keeps each chat's act apart: a request on one chat neither takes another's Stop for its own nor gives its act there", () => {
@@ -4704,7 +4799,7 @@ describe("the user's Stop", () => {
     expect(store.get(conv.id)!.heldByStop).toBe(true);
   });
 
-  it("answers the tray's Stop and send now, with no text, as quietly when the user presses Stop again: what waits keeps waiting", async () => {
+  it("refuses the tray's Stop and send now, with no text, when the user presses Stop again: what waits keeps waiting", async () => {
     const o = orchestratorWith();
     const conv = solo();
     let release!: () => void;
@@ -4717,8 +4812,8 @@ describe("the user's Stop", () => {
     o.stop(conv.id);
     release();
     fake.gate = Promise.resolve();
-    // No 409: as with text, the second Stop calls it off, and the message that waited waits for the user.
-    expect(await sending).toEqual({ queued: true });
+    // As with text, the second Stop calls it off, refused, and the message that waited waits for the user.
+    await expect(sending).rejects.toMatchObject(OUTDATED);
     await finish(conv.id);
     expect(calls).toHaveLength(1);
     expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['WAITING']);
@@ -4924,7 +5019,7 @@ describe("the user's Stop", () => {
     expect(s2.get(conv.id)!.heldByStop).toBe(true);
   });
 
-  it('holds what the user sent before their Stop, a steer the turn had not taken yet included: it waits for them, never started by the stopped run, a request, or the next one', async () => {
+  it('refuses what the user sent before their Stop that the turn had not taken yet (a steer), never started by the stopped run, a request, or the next one', async () => {
     for (const refused of ['before the end', 'after the end'] as const) {
       calls.length = 0;
       const o = orchestratorWith();
@@ -4949,17 +5044,17 @@ describe("the user's Stop", () => {
         await vi.waitFor(() => expect(o.isRunning(conv.id)).toBe(false));
         steerGo();
       }
-      expect(await sending, refused).toEqual({ queued: true });
+      await expect(sending, refused).rejects.toMatchObject(OUTDATED);
       await finish(conv.id);
-      // Queued, the hold kept: the stopped run's end started nothing, nor does a request letting go of the chat.
+      // Refused, the hold kept: the stopped run's end started nothing, nor does a request letting go of the chat.
       expect(calls, refused).toHaveLength(1);
       expect(store.get(conv.id)!.heldByStop, refused).toBe(true);
-      expect(conv.queue?.map(textOf), refused).toEqual(['SENT BEFORE THE STOP']);
+      expect(store.get(conv.id)!.queue ?? [], refused).toEqual([]);
       await o.exclusive(conv.id, 'busy', async () => undefined);
       await finish(conv.id);
       expect(calls, refused).toHaveLength(1);
-      // The user's next message takes it along.
-      await withLang('en', () => o.send(conv.id, 'go on'));
+      // The user sends it again.
+      await withLang('en', () => o.send(conv.id, 'SENT BEFORE THE STOP'));
       await finish(conv.id);
       expect(calls, refused).toHaveLength(2);
       expect(calls[1]!.prompt, refused).toContain('SENT BEFORE THE STOP');
@@ -5308,16 +5403,21 @@ describe("the user's Stop over the HTTP API", () => {
       await vi.waitFor(() => expect(o.isRunning(conv.id)).toBe(true));
       fake.gate = Promise.resolve();
     };
+    const refused = async (res: Response | Promise<Response>) => {
+      const r = await res;
+      expect(r.status).toBe(409);
+      expect(await r.json()).toMatchObject({ code: STOP_HELD, error: 'You pressed Stop after this: do it again to go on' });
+    };
     // A message's request reaches the server while the team works; the user presses Stop before the rest of it (a large
-    // upload, say) came: it waits in the tray for them, the hold kept.
+    // upload, say) came: refused, for them to send again, the hold kept.
     await working('first');
     const late = slowPost(app, conv.id, headers, { text: 'SENT BEFORE THE STOP' });
     await late.read;
     await stop();
     late.send();
-    expect(await (await late.res).json()).toMatchObject({ queued: true });
+    await refused(late.res);
     await finish(conv.id);
-    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['SENT BEFORE THE STOP']);
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
     expect(store.get(conv.id)!.heldByStop).toBe(true);
     // Stop and ask this instead: the request's own Stop never outdates it, the rest of it coming later.
     calls.length = 0;
@@ -5335,10 +5435,50 @@ describe("the user's Stop over the HTTP API", () => {
     await both.read;
     await stop();
     both.send();
-    expect(await (await both.res).json()).toMatchObject({ queued: true });
+    await refused(both.res);
     await finish(conv.id);
-    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['OUTDATED INSTEAD']);
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
     expect(store.get(conv.id)!.heldByStop).toBe(true);
+  });
+
+  it('refuses a Run once now the user pressed Stop after while its fixed command ran: 409 STOP_HELD, what it found kept', async () => {
+    const auth = new AuthStore(db);
+    const o = orchestratorWith();
+    const app = createApp({ store, hub: new Hub(), orchestrator: o, providers: new ProviderService(settings), settings, auth });
+    const signIn = auth.redeem(auth.createCode(60_000).code, 'Durable test')!;
+    const headers = {
+      Host: '127.0.0.1:8787',
+      Origin: 'http://127.0.0.1:8787',
+      Cookie: `${SESSION_COOKIE}=${signIn.cookie}`,
+      'x-relay-key': signIn.key,
+      'Content-Type': 'application/json',
+      'Accept-Language': 'en',
+    };
+    const conv = solo();
+    conv.schedule = automation({ repeat: { kind: 'manual' }, hook: undefined, command: 'cmd-1' });
+    store.saveSchedule(conv);
+    const s = store.get(conv.id)!.schedule!;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const running = new Promise<void>((r) => (entered = r));
+    const own = o as unknown as { runScheduledCommand: () => Promise<{ event: string }>; stopHold: (id: string, e: 'stop') => void };
+    vi.spyOn(own, 'runScheduledCommand').mockImplementation(async () => {
+      entered();
+      await gate;
+      return { event: 'FOUND IT' };
+    });
+    const res = app.request(`/api/conversations/${conv.id}/schedule/run`, { method: 'POST', headers, body: '{}' });
+    await running;
+    // Stop on the command's card, another request, while it runs.
+    own.stopHold(conv.id, 'stop');
+    open();
+    const r = await res;
+    expect(r.status).toBe(409);
+    expect(await r.json()).toMatchObject({ code: STOP_HELD, error: 'You pressed Stop after this: do it again to go on' });
+    expect(store.heldScheduleEvent(conv.id, s.id, 'cmd-1')).toMatchObject({ event: 'FOUND IT' });
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(calls).toEqual([]);
   });
 });
 

@@ -1768,10 +1768,11 @@ export class Orchestrator {
    */
   private stops = new Map<string, number>();
   /**
-   * The request being handled on a conversation (`actsFrom()`), with the user's act it took as it reached the server:
-   * carried into everything it starts, as the request's language is (`withLang()`).
+   * The request being handled on a conversation (`actsFrom()`), with the user's act it took as it reached the server.
+   * Carried into everything it starts, as the request's language is (`withLang()`), but read only while it is handled
+   * (`open`): a run or a timer it started that goes on after it takes nothing of it.
    */
-  private readonly requests = new AsyncLocalStorage<{ readonly convId: string; act: Act }>();
+  private readonly requests = new AsyncLocalStorage<{ readonly convId: string; act: Act; open: boolean }>();
   /**
    * Background jobs (Settings → Advanced → Tool library, `jobs.ts`): the members' long commands that go on after
    * their turns; their cards are kept up to date and the member that started one is woken when it ends.
@@ -2438,12 +2439,13 @@ export class Orchestrator {
       return true;
     } catch (err) {
       if (!(err instanceof HttpError)) throw err;
-      // Refused at the last moment (`cardAnswerable()` was asked before the card was decided): the answer
-      // waits in the queue, which goes once the conversation can take it, never lost.
+      // Refused at the last moment (`cardAnswerable()` was asked before the card was decided), or a Stop of the user's
+      // came while it was on its way: the card is decided, so its answer waits in the queue, which goes once the
+      // conversation can take it, never lost; Harness Relay's then (`refuseOutdated()`), which the Stop's hold holds back.
       const conv = this.store.get(convId);
       try {
         if (!conv) return false;
-        this.enqueue(conv, text, undefined, { act });
+        this.enqueue(conv, text, undefined, { act: this.outdated(conv, act) ? undefined : act });
         return true;
       } catch {
         /* the queue is full: the card says what was decided */
@@ -3996,7 +3998,7 @@ export class Orchestrator {
       /**
        * Who sends it, for the user's Stop (`stopGate()`): Harness Relay itself (`'relay'`: a project's planned first
        * message as its tasks let it go), which the Stop holds back, or the user (Start now on the board: `Act`); else the
-       * user acting now.
+       * user's act, as their request reached the server (`userAct()`).
        */
       by?: Act | 'relay';
       answers?: string;
@@ -4018,7 +4020,7 @@ export class Orchestrator {
     const content = Boolean(text || uploads?.length);
     const found = this.store.get(convId);
     if (!found) throw new HttpError(404, t().conversationNotFound);
-    // The user acting now, for their Stop (`stopGate()`): one they press while this is sent outdates it.
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`): one they press after it outdates it.
     let act = by === 'relay' ? undefined : (by ?? this.userAct(convId));
     // A lead-written opening cannot be queued, steered, or taken as the user's answer to a pending decision.
     // A reserved project chat can be retried when it is idle, using its existing opening receipt.
@@ -4102,16 +4104,9 @@ export class Orchestrator {
       if (!content && !conv.queue?.length && !conv.messages.some((m) => m.author.kind === 'user')) {
         throw new HttpError(400, t().typeFirst);
       }
-      // The user pressed Stop while this was on its way (a second one after Stop-and-send, say): what they sent waits in
-      // the queue for them, the hold kept, as what the Stop left does (`actorOf()`). What the queue would change is
-      // refused instead, as an outdated click is (`start()`): a skill (never queued: `skillMayStart()`), an answer to
-      // one card or agent, a member named alone, a project's opening.
-      if (act && !stopGate(conv.heldByStop !== undefined, this.actorOf(convId, act)).starts) {
-        const asIs = !picked && !uses && !answers && !uiReply && !openingSource && !only?.length && !soleMember && !pinned;
-        if (!asIs) throw new HttpError(409, t().stopOutdated, STOP_HELD);
-        if (content) this.enqueue(conv, text, uploads, { request, act });
-        return { queued: true };
-      }
+      // The user pressed Stop while this was on its way (a second one after Stop-and-send, say): refused, for them to do
+      // again, as anything of theirs so outdated is (`refuseOutdated()`).
+      this.refuseOutdated(conv, act);
       const files = saveAttachments(conv.id, uploads);
       try {
         await this.start(conv, text, {
@@ -4165,8 +4160,8 @@ export class Orchestrator {
       // A message with files waits for a turn: a running turn takes text only.
       if (!uploads?.length && (await this.steerInto(conv, text, request))) return { queued: false };
       // Stopped meanwhile (a steer can wait seconds for its CLI's answer): it waits in the queue, as a
-      // message sent with steering off would, rather than starting a run of its own; and as the user pressed Stop while
-      // it was on its way, it waits for them, the hold kept, as what the Stop left does (`enqueue()`, `actorOf()`).
+      // message sent with steering off would, rather than starting a run of its own; but the user's own Stop that came
+      // while it was on its way, and holds the chat, refuses it, for them to send again (`enqueue()`, `refuseOutdated()`).
       const stopped = Boolean(into?.abort.signal.aborted) && !this.deleting.has(conv.id) && !this.closing;
       if (!this.queues(conv) && !stopped) return undefined;
       this.enqueue(conv, text, uploads, { request, act });
@@ -5679,7 +5674,7 @@ export class Orchestrator {
    * skill keeps its member. Its runs never design (nobody may be there to confirm it).
    */
   async designForSchedule(convId: string): Promise<void> {
-    // The user acting now, for their Stop (`stopGate()`).
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`).
     const act = this.userAct(convId);
     const conv = this.getIdle(convId);
     if (!conv.schedule) throw new HttpError(404, t().scheduleNotFound);
@@ -5749,6 +5744,7 @@ export class Orchestrator {
       act?: Act;
     },
   ): void {
+    this.refuseOutdated(conv, act);
     const queue = (conv.queue ??= []);
     if (queue.length >= MAX_QUEUE) throw new HttpError(409, t().queueFull(MAX_QUEUE));
     const files = scheduled ? writeAttachments(conv.id, this.store.scheduleFileData(conv.id)) : saveAttachments(conv.id, uploads);
@@ -5782,8 +5778,8 @@ export class Orchestrator {
       throw err;
     }
     // Sent by the user: they go on, and what the Stop left goes ahead of it once the chat is free (behind a team checks'
-    // command, say). Anything else (a job's end, a retry, an automation's message, a message steered into a turn the
-    // Stop ended) waits on the hold (`stopGate()`).
+    // command, say). Anything else (a job's end, a retry, an automation's message, a card's answer a Stop came after)
+    // waits on the hold (`stopGate()`).
     this.stopHold(conv.id, this.actorOf(conv.id, act));
   }
 
@@ -5959,7 +5955,7 @@ export class Orchestrator {
    * fresh session and is given the remaining history. Files the dropped turns changed stay as they are.
    */
   async resend(convId: string, messageId: string, rawText: string): Promise<void> {
-    // The user acting now, for their Stop (`stopGate()`).
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`).
     const act = this.userAct(convId);
     const conv = this.getIdle(convId);
     const text = rawText.trim();
@@ -6017,7 +6013,7 @@ export class Orchestrator {
    * same round whose replies were dropped with it.
    */
   async retry(convId: string, messageId: string): Promise<void> {
-    // The user acting now, for their Stop (`stopGate()`).
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`).
     const act = this.userAct(convId);
     const conv = this.getIdle(convId);
     const index = conv.messages.findIndex((m) => m.id === messageId);
@@ -7479,10 +7475,10 @@ export class Orchestrator {
     if (event === 'stop') {
       const before = this.stops.get(convId) ?? 0;
       this.stops.set(convId, before + 1);
-      // The request's own Stop (Stop and ask this instead, a card's Stop before its answer) never outdates it; another
-      // Stop that came while it was on its way does, and still does after this one.
+      // The request's own Stop (Stop and ask this instead, a message or a card's answer that stops the lead member's
+      // review) never outdates it; another Stop that came while it was on its way does, and still does after this one.
       const request = this.requests.getStore();
-      if (request?.convId === convId && request.act.stops === before) request.act = { stops: before + 1 };
+      if (request?.open && request.convId === convId && request.act.stops === before) request.act = { stops: before + 1 };
     }
     const held = stopHoldAfter(conv.heldByStop !== undefined, event);
     if (held === (conv.heldByStop !== undefined) && !marks) return;
@@ -7501,22 +7497,43 @@ export class Orchestrator {
    * Every write to a conversation goes through it (`app.ts`), so no route can take its act late.
    */
   actsFrom<T>(convId: string, fn: () => T): T {
-    return this.requests.run({ convId, act: { stops: this.stops.get(convId) ?? 0 } }, fn);
+    const request = { convId, act: { stops: this.stops.get(convId) ?? 0 }, open: true };
+    const handled = () => void (request.open = false);
+    const result = this.requests.run(request, fn);
+    if (result instanceof Promise) return result.finally(handled) as T;
+    handled();
+    return result;
   }
 
   /**
    * The user acting (`Act`, `stopGate()`): the act their request on this chat took as it reached the server
-   * (`actsFrom()`), or, called from no such request (a test, another chat's request), one taken now. A Stop they press
-   * after it, but the request's own (`stopHold()`), outdates it (`actorOf()`).
+   * (`actsFrom()`), while it is handled; or, called from no such request (a test, another chat's request, work a request
+   * started that went on after it), one taken now. A Stop they press after it, but the request's own (`stopHold()`),
+   * outdates it (`actorOf()`).
    */
   userAct(convId: string): Act {
     const request = this.requests.getStore();
-    return request?.convId === convId ? request.act : { stops: this.stops.get(convId) ?? 0 };
+    return request?.open && request.convId === convId ? request.act : { stops: this.stops.get(convId) ?? 0 };
   }
 
   /** Who `act` is for the user's Stop (`stopActorOf()`): the user, by an act no Stop of theirs came after. */
   private actorOf(convId: string, act: Act | undefined): StopActor {
     return stopActorOf(act?.stops, this.stops.get(convId) ?? 0);
+  }
+
+  /** An act of the user's that a Stop of theirs came after while it was on its way, while that Stop holds the chat. */
+  private outdated(conv: Conversation, act: Act | undefined): boolean {
+    return act !== undefined && !stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, act)).starts;
+  }
+
+  /**
+   * Refuses an act of the user's that a Stop of theirs came after while it was on its way, while that Stop holds the
+   * chat (`outdated()`): 409 `STOP_HELD`, for them to do it again (the message box keeps a message, and never sends it
+   * again by itself). Nothing of it kept: neither queued nor started. Wherever an act lands: `send()`, `enqueue()`,
+   * `start()`.
+   */
+  private refuseOutdated(conv: Conversation, act: Act | undefined): void {
+    if (this.outdated(conv, act)) throw new HttpError(409, t().stopOutdated, STOP_HELD);
   }
 
   /** Whether a fixed command's run of this conversation goes (its folder held): the chat offers Stop. */
@@ -9240,7 +9257,7 @@ export class Orchestrator {
 
   /** An explicit start from the board. Recheck what the row showed before posting on the user's behalf. */
   async readTaskMessages(groupId: string, convId: string, request?: TaskRequest): Promise<void> {
-    // The user acting now, for their Stop (`stopGate()`).
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`).
     const act = this.userAct(convId);
     const conv = this.getIdle(convId);
     if (this.store.taskGroupOf(convId)?.id !== groupId) throw new HttpError(409, t().taskReadMoved);
@@ -9471,7 +9488,7 @@ export class Orchestrator {
 
   /** The user starts a task that waits for the tasks it depends on, now (`POST /api/conversations/:id/task-opening`). */
   async openTaskNow(convId: string, act?: Act): Promise<void> {
-    // The user acting now, for their Stop (`stopGate()`), unless they acted already (Read on the board).
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`), unless they acted already (on the board).
     const by = act ?? this.userAct(convId);
     const groupId = this.store.taskGroupOf(convId)?.id;
     const opening = groupId ? this.store.taskOpenings(groupId).find((o) => o.convId === convId) : undefined;
@@ -9833,7 +9850,7 @@ export class Orchestrator {
   skipChecks(convId: string, messageId: string): ChatMessage {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
-    // The user acting now, for their Stop (`stopGate()`).
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`).
     const act = this.userAct(convId);
     const msg = this.latestChecksMessage(conv, messageId);
     if (!checksFailed(msg.checks!)) throw new HttpError(409, t().checksPassedAlready);
@@ -9855,7 +9872,7 @@ export class Orchestrator {
    * messages waiting stay in the queue until the result passes or the user decides.
    */
   async fixChecks(convId: string, messageId: string, agentId: string): Promise<void> {
-    // The user acting now, for their Stop (`stopGate()`).
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`).
     const act = this.userAct(convId);
     const conv = this.getIdle(convId);
     const msg = this.latestChecksMessage(conv, messageId);
@@ -10011,7 +10028,7 @@ export class Orchestrator {
     if (answer === 'decline' && conv.agents.length === 0) throw new HttpError(400, t().planNoCurrentTeam);
     // Not while something else holds the conversation: the team could not answer now.
     this.checkAvailable(convId, t().busy);
-    // The user acting now, for their Stop (`stopGate()`).
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`).
     const act = this.userAct(convId);
     if (answer === 'confirm' && msg.plan.checkOnConfirm) {
       this.startInBackground(conv, { checkPlan: msg, act });
@@ -10369,7 +10386,7 @@ export class Orchestrator {
    * (`StartOptions.reviewOnly`). Stopped, the card is as it was.
    */
   async reviewAgain(convId: string, messageId: string): Promise<void> {
-    // The user acting now, for their Stop (`stopGate()`).
+    // The user's act, as their request reached the server, for their Stop (`stopGate()`).
     const act = this.userAct(convId);
     // The lead member reviews alone: a chat with no team (its lead member's skill answered) may have it too.
     const conv = this.store.get(convId);

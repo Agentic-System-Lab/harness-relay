@@ -31,6 +31,7 @@ import {
   type Permission,
   type PermissionLevel,
   type TaskUndone,
+  STOP_HELD,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
@@ -3136,9 +3137,10 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     // (`take`, its count of Stops kept), that act reaching the chat (`land`, the oldest one taken: the user's, or Harness
     // Relay's once a Stop came after it, as `act_after` says from what came since), any other start, and Harness Relay
     // started again with the chat as saved (what was on its way gone with the server). The hold in memory and as saved
-    // after each, as the model says (`hold_after`). Then, a request on the chat (`actsFrom()`), every run of up to five
-    // events while it is handled: a Stop of the user's, its own Stop, anything else; who its act is as it reaches the
-    // chat, as `act_after` says.
+    // after each, as the model says (`hold_after`). Then, a request on the chat (`actsFrom()`), from a chat held or not,
+    // every run of up to five events while it is handled: a Stop of the user's (another request's), its own Stop,
+    // anything else; who its act is as it reaches the chat, as `act_after` says, and whether it lands there or is
+    // refused (`refuseOutdated()`), as `act_fate` says.
     {
       const db = openDatabase(':memory:');
       try {
@@ -3147,7 +3149,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           actorOf: (id: string, act: Act | undefined) => StopActor;
           stopHold: (id: string, event: StopHoldEvent) => void;
           actsFrom: <T>(id: string, fn: () => T) => T;
-          requests: { exit: <T>(fn: () => T) => T };
+          refuseOutdated: (conv: Conversation, act: Act | undefined) => void;
         };
         const bendList = (items: unknown[]) => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
         const actorAfter = (evs: string[]) =>
@@ -3211,21 +3213,50 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const actEvs = ['ActStop', 'OwnStop', 'ActOther'] as const;
         const actRuns = (n: number): (typeof actEvs)[number][][] =>
           n === 0 ? [[]] : actRuns(n - 1).flatMap((r) => actEvs.map((e) => [...r, e]));
+        const fateOf = (act: Act) => {
+          try {
+            inner.refuseOutdated(store.get('holds')!, act);
+            return 'ActLands';
+          } catch (err) {
+            expect(err).toMatchObject({ status: 409, code: STOP_HELD });
+            return 'ActRefused';
+          }
+        };
         let acted = 0;
         for (let len = 0; len <= 5; len++)
-          for (const evs of actRuns(len)) {
-            const by = inner.actsFrom('holds', () => {
-              for (const e of evs) {
-                // Another request's Stop, outside this one; or this request's own.
-                if (e === 'ActStop') inner.requests.exit(() => inner.stopHold('holds', 'stop'));
-                else if (e === 'OwnStop') inner.stopHold('holds', 'stop');
-              }
-              return inner.actorOf('holds', inner.userAct('holds'));
-            });
-            expect(by, JSON.stringify(evs)).toBe(actorAfter(evs));
-            acted++;
-          }
-        expect(acted).toBe([0, 1, 2, 3, 4, 5].reduce((n, l) => n + actEvs.length ** l, 0));
+          for (const evs of actRuns(len))
+            for (const from of [false, true]) {
+              inner.stopHold('holds', from ? 'stop' : inner.actorOf('holds', inner.userAct('holds')));
+              const [by, fate] = inner.actsFrom('holds', () => {
+                for (const e of evs) {
+                  // Another request's Stop, in its own request on the chat; or this request's own.
+                  if (e === 'ActStop') inner.actsFrom('holds', () => inner.stopHold('holds', 'stop'));
+                  else if (e === 'OwnStop') inner.stopHold('holds', 'stop');
+                }
+                const act = inner.userAct('holds');
+                return [inner.actorOf('holds', act), fateOf(act)] as const;
+              });
+              const label = JSON.stringify({ from, evs });
+              expect(by, label).toBe(actorAfter(evs));
+              const held = store.get('holds')!.heldByStop !== undefined;
+              const since = dur.since_after!(bendList(evs.map(($) => ({ $ }))), 0);
+              expect(fate, label).toBe(tag(dur.act_fate!(held, { $: 'UserAct', since }) as string));
+              acted++;
+            }
+        expect(acted).toBe(2 * [0, 1, 2, 3, 4, 5].reduce((n, l) => n + actEvs.length ** l, 0));
+        // An act a Stop outdated, once the user's own act ended that Stop's hold: it lands, as Harness Relay's.
+        inner.stopHold('holds', inner.actorOf('holds', inner.userAct('holds')));
+        const outdated = inner.userAct('holds');
+        inner.stopHold('holds', 'stop');
+        inner.stopHold('holds', inner.actorOf('holds', inner.userAct('holds')));
+        expect(store.get('holds')!.heldByStop).toBeUndefined();
+        expect(inner.actorOf('holds', outdated)).toBe('relay');
+        expect(fateOf(outdated)).toBe(tag(dur.act_fate!(false, { $: 'UserAct', since: 1 }) as string));
+        expect(fateOf(outdated)).toBe('ActLands');
+        // Harness Relay's always lands.
+        for (const held of [false, true]) expect(tag(dur.act_fate!(held, { $: 'NoAct' }) as string)).toBe('ActLands');
+        inner.stopHold('holds', 'stop');
+        expect(fateOf(undefined as unknown as Act)).toBe('ActLands');
       } finally {
         db.close();
       }

@@ -6,7 +6,7 @@
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts (`fake.steer`).
  */
 import { describe, expect, it, vi } from 'vitest';
-import type { Conversation, ConversationSettings } from '../src/shared/types';
+import { STOP_HELD, type Conversation, type ConversationSettings } from '../src/shared/types';
 import { AgentRunError } from '../src/server/agents/types';
 import { agentMessages, calls, conversation, db, fake, finish, orchestrator, settings, Store, textOf } from './orchestrator-harness';
 
@@ -251,7 +251,7 @@ describe('steering', () => {
     expect(said(conv)).toEqual(['question', '@Alice', '@Bob', '@Alice one more thing', '@Alice']);
   });
 
-  it('waits in the queue, starting nothing, when the user stops the run while it is being sent into a turn', async () => {
+  it('is refused, starting nothing, when the user stops the run while it is being sent into a turn', async () => {
     fake.steer = new Set(['Alice']);
     fake.refuseSteer = new Set(['Alice']);
     let answer!: () => void;
@@ -265,12 +265,13 @@ describe('steering', () => {
     orchestrator.stop(conv.id);
     await finish(conv.id);
     answer();
-    expect(await sent).toEqual({ queued: true });
+    // The user's Stop came after it: refused, for them to send again (the message box keeps it), as anything of theirs
+    // so outdated is.
+    await expect(sent).rejects.toMatchObject({ status: 409, code: STOP_HELD });
     await new Promise((r) => setTimeout(r, 50));
-    // No run of its own: it waits in the tray, as a message sent with steering off would after Stop.
     expect(orchestrator.isRunning(conv.id)).toBe(false);
     expect(calls.map((c) => c.name)).toEqual(['Alice']);
-    expect(conv.queue?.map(textOf)).toEqual(['one more thing']);
+    expect(conv.queue ?? []).toEqual([]);
   });
 
   it('in parallel mode waits in the queue when one member of the round cannot take it', async () => {

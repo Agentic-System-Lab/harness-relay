@@ -20,6 +20,7 @@ import { skillRequests, skillsAllowed, targetGroups, type SkillPick } from '../s
 import { SkillLine, useSkillMenu } from './SkillMenu';
 import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
 import { VoiceButton } from './VoiceInput';
+import { preparedSince } from '../stopMarks';
 
 interface Props {
   sources: FollowUpSource[];
@@ -49,14 +50,20 @@ interface Props {
   /** Steering is on: while the team replies, what is sent goes into the running turn when it can. */
   steering?: boolean;
   placeholder: string;
-  /** `interrupt`: stop the team and send this now (Cmd/Ctrl+Enter while it replies). `skills`: those picked with `/`. */
+  /**
+   * `interrupt`: stop the team and send this now (Cmd/Ctrl+Enter while it replies). `skills`: those picked with `/`.
+   * `since`: the user's Stops in the chat as they pressed Send (`stopMark()`), before its files are read.
+   */
   onSend: (
     text: string,
     attachments: AttachmentUpload[],
     interrupt: boolean,
     followUp?: string,
     skills?: SkillRequest[],
+    since?: number,
   ) => Promise<boolean>;
+  /** The chat it sends to, whose Stops the user presses (`stopMark()`). */
+  chatId: string;
   /**
    * The `/` menu's skills (`GET /api/conversations/:id/skills`), asked when the user first types `/` in an idle
    * chat; none: no menu.
@@ -111,6 +118,7 @@ export function Composer({
   placeholder,
   onSend,
   onStop,
+  chatId,
   onContinue,
   restore,
   attachFile,
@@ -290,16 +298,18 @@ export function Composer({
     once(async () => {
       const trimmed = text.trim();
       if (!canSend) return;
+      // A Stop pressed while its files are read or its request made keeps it from going (`since`).
       let attachments: AttachmentUpload[];
+      let since: number;
       try {
-        attachments = await readUploads(files, t.composer.readFailed);
+        [attachments, since] = await preparedSince(chatId, () => readUploads(files, t.composer.readFailed));
       } catch {
         setNotice(t.composer.readFailed);
         return;
       }
       // Skills go to their members (one alone, several through the team): no follow-up route with them.
       const skills = skillRequests(trimmed, skillMenu.picks);
-      const ok = await onSend(trimmed, attachments, interrupt && running && !locked, skills ? undefined : route?.send, skills);
+      const ok = await onSend(trimmed, attachments, interrupt && running && !locked, skills ? undefined : route?.send, skills, since);
       if (ok) {
         setText('');
         setCaret(0);

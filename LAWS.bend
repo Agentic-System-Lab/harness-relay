@@ -2709,8 +2709,8 @@ law durable_nothing_starts_after_a_stop_until_the_user_goes_on:
 
 # An act of the user's is theirs (`stopActorOf()`) when, from its request reaching the server to the act reaching the
 # chat, no Stop of theirs came but its request's own (Stop and ask this instead), whatever else came: it starts, held or
-# not. One a Stop came after, anywhere among what came, is outdated: Harness Relay's, it waits as anything does
-# (`QuietOutdated` in the laws above), and it never starts a held chat nor ends its hold.
+# not. One a Stop came after, anywhere among what came, is outdated: Harness Relay's, it never starts a held chat nor
+# ends its hold (`QuietOutdated` in the laws above).
 law durable_an_act_no_stop_came_after_starts:
   for h: Bool
   for ms: List<&2, Dur.Mine>
@@ -2720,6 +2720,27 @@ law durable_a_stop_outdates_the_act_before_it:
   for pre: List<&2, Dur.ActEv>
   for rest: List<&2, Dur.ActEv>
   {Dur.stop_gate(True{}, Dur.act_after(Dur.with_stop(pre, rest))) == Dur.HoldStep{True{}, False{}} : Dur.HoldStep}
+
+# And as it reaches the chat (`refuseOutdated()`): the user's act no Stop of theirs came after lands, held or not; one a
+# Stop came after, anywhere among what came, is refused while the chat is held (409 `STOP_HELD`), nothing of it kept, for
+# the user to do it again, and lands once nothing holds the chat; Harness Relay's always lands, to wait on the hold.
+law durable_an_act_no_stop_came_after_lands:
+  for h: Bool
+  for ms: List<&2, Dur.Mine>
+  {Dur.act_fate(h, Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}) == Dur.ActLands{} : Dur.ActFate}
+
+law durable_a_stop_refuses_the_act_before_it:
+  for pre: List<&2, Dur.ActEv>
+  for rest: List<&2, Dur.ActEv>
+  {Dur.act_fate(True{}, Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), 0n)}) == Dur.ActRefused{} : Dur.ActFate}
+
+law durable_an_outdated_act_lands_in_a_chat_not_held:
+  for k: Nat
+  {Dur.act_fate(False{}, Dur.UserAct{1n+k}) == Dur.ActLands{} : Dur.ActFate}
+
+law durable_relay_work_always_lands:
+  for h: Bool
+  {Dur.act_fate(h, Dur.NoAct{}) == Dur.ActLands{} : Dur.ActFate}
 
 # The user acting goes on: whatever came before, it starts, and ends the hold.
 law durable_the_user_going_on_starts:

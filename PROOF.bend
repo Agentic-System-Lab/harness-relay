@@ -3340,6 +3340,66 @@ def outdated_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: N
 def Laws.durable_a_stop_outdates_the_act_before_it(pre, rest):
   outdated_by_a_stop(pre, rest, 0n)
 
+# Helper: with no Stop but its request's own come since, the act lands.
+def lands_while_theirs(ms: List<&2, Dur.Mine>, h: Bool) -> {Dur.act_fate(h, Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}) == Dur.ActLands{} : Dur.ActFate}:
+  match ms:
+    case Nil{}:
+      match h:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case Con{m, rest}:
+      match m:
+        case Dur.MineOwnStop{}:
+          lands_while_theirs(rest, h)
+        case Dur.MineOther{}:
+          lands_while_theirs(rest, h)
+
+def Laws.durable_an_act_no_stop_came_after_lands(h, ms):
+  lands_while_theirs(ms, h)
+
+# Helper: an act a Stop came after (`1 + k` of them) stays refused in a held chat, whatever comes next.
+def refused_once_outdated(evs: List<&2, Dur.ActEv>, k: Nat) -> {Dur.act_fate(True{}, Dur.UserAct{Dur.since_after(evs, 1n+k)}) == Dur.ActRefused{} : Dur.ActFate}:
+  match evs:
+    case Nil{}:
+      {==}
+    case Con{e, rest}:
+      match e:
+        case Dur.ActStop{}:
+          refused_once_outdated(rest, 1n+k)
+        case Dur.OwnStop{}:
+          refused_once_outdated(rest, 1n+k)
+        case Dur.ActOther{}:
+          refused_once_outdated(rest, k)
+
+# Helper: from any count of Stops since (`s`), a Stop of the user's among what comes has the act refused in a held chat.
+def refused_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: Nat) -> {Dur.act_fate(True{}, Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), s)}) == Dur.ActRefused{} : Dur.ActFate}:
+  match pre:
+    case Nil{}:
+      refused_once_outdated(rest, s)
+    case Con{e, p}:
+      match e:
+        case Dur.ActStop{}:
+          refused_by_a_stop(p, rest, 1n+s)
+        case Dur.OwnStop{}:
+          match s:
+            case 0n:
+              refused_by_a_stop(p, rest, 0n)
+            case 1n+k:
+              refused_by_a_stop(p, rest, 1n+1n+k)
+        case Dur.ActOther{}:
+          refused_by_a_stop(p, rest, s)
+
+def Laws.durable_a_stop_refuses_the_act_before_it(pre, rest):
+  refused_by_a_stop(pre, rest, 0n)
+
+def Laws.durable_an_outdated_act_lands_in_a_chat_not_held(k):
+  {==}
+
+def Laws.durable_relay_work_always_lands(h):
+  {==}
+
 def Laws.durable_the_user_going_on_starts(h):
   match h:
     case True{}:

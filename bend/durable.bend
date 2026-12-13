@@ -633,7 +633,7 @@ type ActIn is Data:
   UserAct{since: Nat}
 
 # Mirrors stopActorOf(): the user, by an act no Stop came after; Harness Relay for anything else, an act of the user's a
-# Stop outdated included, which waits for them then as what the Stop left does.
+# Stop outdated included (refused while that Stop holds the chat, `act_fate()`; else it waits as anything does).
 def act_actor(a: ActIn) -> StopActor:
   match a:
     case NoAct{}:
@@ -647,7 +647,7 @@ def act_actor(a: ActIn) -> StopActor:
 
 # What comes to the chat while an act of the user's is on its way, from its request reaching the server (`actsFrom()`)
 # to the act reaching the chat: a Stop of theirs (`ActStop`), its request's own Stop (`OwnStop`: Stop and ask this
-# instead, a card's Stop before its answer), or anything else (`ActOther`).
+# instead, a message or a card's answer that stops the lead member's review), or anything else (`ActOther`).
 type ActEv is Data:
   ActStop{}
   OwnStop{}
@@ -676,6 +676,30 @@ def since_after(evs: List<&2, ActEv>, since: Nat) -> Nat:
 # Who an act of the user's is once `evs` came since its request reached the server (`actorOf()` of `userAct()`).
 def act_after(evs: List<&2, ActEv>) -> StopActor:
   act_actor(UserAct{since_after(evs, 0n)})
+
+# What becomes of an act as it reaches the chat (`refuseOutdated()`, wherever an act lands: `send()`, `enqueue()`,
+# `start()`): it lands (`ActLands`), and goes or waits as `stop_gate()` says; or, an act of the user's a Stop of theirs
+# came after while it was on its way, while the chat is held, it is refused (`ActRefused`: 409 `STOP_HELD`, nothing of it
+# kept, for the user to do again).
+type ActFate is Data:
+  ActLands{}
+  ActRefused{}
+
+def fate_of(goes: Bool) -> ActFate:
+  match goes:
+    case True{}:
+      ActLands{}
+    case False{}:
+      ActRefused{}
+
+# Mirrors refuseOutdated() (`outdated()`): Harness Relay's always lands; the user's is refused where the gate would hold
+# it back, which is only one a Stop came after, in a held chat.
+def act_fate(held: Bool, a: ActIn) -> ActFate:
+  match a:
+    case NoAct{}:
+      ActLands{}
+    case UserAct{since}:
+      fate_of(starts_of(stop_gate(held, act_actor(UserAct{since}))))
 
 # `pre`, then a Stop of the user's, then `rest`: what came with a Stop somewhere in it.
 def with_stop(pre: List<&2, ActEv>, rest: List<&2, ActEv>) -> List<&2, ActEv>:
@@ -731,7 +755,8 @@ def starts_along(evs: List<&2, HoldEvent>, held: Bool) -> Nat:
   starts_from(evs, HoldStep{held, False{}})
 
 # What goes on while the user does nothing new: every start but theirs (an automation's included), Stops, and acts of
-# theirs that a Stop came after while they were on their way (`QuietOutdated`: `1 + k` Stops after it).
+# theirs that a Stop came after while they were on their way (`QuietOutdated`: `1 + k` Stops after it; refused while the
+# chat is held, `act_fate()`, but a card's answer, whose card stays decided, which lands as Harness Relay's).
 type Quiet is Data:
   QuietStop{}
   QuietRelay{}
