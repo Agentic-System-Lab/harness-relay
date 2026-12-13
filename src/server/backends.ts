@@ -129,6 +129,11 @@ export const INHERITED_BACKEND_VARS = [
   'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY',
   'QWEN_TOKEN_PLAN_TEAM_API_KEY',
   'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY',
+  // Claude Code's keys for Microsoft Foundry and Anthropic on AWS, and its OAuth refresh token.
+  'ANTHROPIC_FOUNDRY_API_KEY',
+  'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
+  'ANTHROPIC_AWS_API_KEY',
+  'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
   // Anthropic's workload identity federation: its identity token (Claude Code reads it), and a token
   // file's path and the identities it signs in as; and the profile of Anthropic's to sign in with.
   'ANTHROPIC_IDENTITY_TOKEN',

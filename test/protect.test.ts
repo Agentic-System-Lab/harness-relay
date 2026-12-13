@@ -8,6 +8,8 @@ import {
   agentProtectedReads,
   appBrowserDirs,
   browserDataDirs,
+  claudeUserAnthropicReads,
+  userAnthropicDir,
   clearRunTmp,
   cliFolder,
   CODESPACE_SHARED_DIR,
@@ -578,5 +580,31 @@ describe("Windows' own folders, for a server the desktop app runs in WSL2", () =
     expect(driveFolderId(join(drive, 'gone'), [drive])).toBeUndefined();
     expect(driveFolderId(appData, [])).toBeUndefined();
     expect(driveFolderId(join(root, 'linux-home'), [drive])).toBeUndefined();
+  });
+});
+
+describe("the user's Anthropic config folder (Claude Code's profiles)", () => {
+  it('is the one ANTHROPIC_CONFIG_DIR names, else $XDG_CONFIG_HOME/anthropic, else ~/.config/anthropic', () => {
+    expect(userAnthropicDir({ ANTHROPIC_CONFIG_DIR: '/cfg/anth', XDG_CONFIG_HOME: '/xdg' }, '/home/me')).toBe('/cfg/anth');
+    expect(userAnthropicDir({ XDG_CONFIG_HOME: '/xdg' }, '/home/me')).toBe(join('/xdg', 'anthropic'));
+    expect(userAnthropicDir({ XDG_CONFIG_HOME: ' ' }, '/home/me')).toBe(join('/home/me', '.config', 'anthropic'));
+  });
+
+  it('is kept from a Claude Code run whose own is another, when it is there, but on Windows', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'relay-anthropic-')));
+    try {
+      const user = join(home, '.config', 'anthropic');
+      const o = { env: {}, home, platform: 'darwin' as const };
+      // Not there yet: nothing to keep.
+      expect(claudeUserAnthropicReads({ ANTHROPIC_CONFIG_DIR: join(home, 'acct') }, o)).toEqual([]);
+      mkdirSync(user, { recursive: true });
+      expect(claudeUserAnthropicReads({ ANTHROPIC_CONFIG_DIR: join(home, 'acct') }, o)).toEqual([user]);
+      // The run's own is the user's, or the run names none: Claude Code keeps it itself.
+      expect(claudeUserAnthropicReads({ ANTHROPIC_CONFIG_DIR: user + '/' }, o)).toEqual([]);
+      expect(claudeUserAnthropicReads({}, o)).toEqual([]);
+      expect(claudeUserAnthropicReads({ ANTHROPIC_CONFIG_DIR: join(home, 'acct') }, { ...o, platform: 'win32' })).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

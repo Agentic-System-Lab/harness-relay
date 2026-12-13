@@ -1146,9 +1146,14 @@ describe("Claude Code's sandbox below full access", () => {
       ANTHROPIC_AUTH_TOKEN: 'no-key',
       ANTHROPIC_API_KEY: '',
       CLAUDE_CODE_OAUTH_TOKEN: '',
+      // Every other model provider of Claude Code 2.1.346's off.
       CLAUDE_CODE_USE_BEDROCK: '0',
       CLAUDE_CODE_USE_VERTEX: '0',
       CLAUDE_CODE_USE_FOUNDRY: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '0',
+      CLAUDE_CODE_USE_MANTLE: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0',
+      CLAUDE_CODE_USE_GATEWAY: '0',
       ANTHROPIC_MODEL: 'qwen3',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'qwen3',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'qwen3',
@@ -1175,6 +1180,10 @@ describe("Claude Code's sandbox below full access", () => {
       CLAUDE_CODE_USE_BEDROCK: '0',
     });
     expect(claudeEndpointProcessEnv({ ANTHROPIC_API_KEY: 'sk' }, env)).not.toHaveProperty('ANTHROPIC_API_KEY');
+    // A switch to another model provider of a newer version's is taken out too; a switch to a tool stays.
+    const newer = claudeEndpointProcessEnv({ CLAUDE_CODE_USE_SOMETHING_NEW: '1', CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' }, env);
+    expect(newer).not.toHaveProperty('CLAUDE_CODE_USE_SOMETHING_NEW');
+    expect(newer.CLAUDE_CODE_USE_POWERSHELL_TOOL).toBe('1');
     expect(claudeRunSettings('full', [], [], {}, 'linux', [], env)).toEqual({ env });
     expect(claudeRunSettings('edit', ['hooks'], [], {}, 'linux', [], env)).toEqual({ disableAllHooks: true, ...sandbox, env });
     const args = claudeArgs({
@@ -1324,6 +1333,24 @@ describe("Claude Code's sandbox below full access", () => {
           },
         }),
       );
+    });
+
+    it("keeps the user's Anthropic config folder from it when its own is another (Claude Code's sandbox keeps only its own)", async () => {
+      const xdg = join(dir, 'xdg');
+      mkdirSync(join(xdg, 'anthropic', 'credentials'), { recursive: true });
+      vi.stubEnv('ANTHROPIC_CONFIG_DIR', '');
+      vi.stubEnv('XDG_CONFIG_HOME', xdg);
+      try {
+        const own = run('edit', { ANTHROPIC_CONFIG_DIR: join(dir, 'account', 'anthropic') });
+        await own.result;
+        expect(own.start()!.settings.sandbox.filesystem.denyRead).toEqual([join(xdg, 'anthropic')]);
+        // The user's own: Claude Code keeps it from its commands itself.
+        const users = run('edit', { ANTHROPIC_CONFIG_DIR: join(xdg, 'anthropic') });
+        await users.result;
+        expect(users.start()!.settings.sandbox.filesystem.denyRead).toBeUndefined();
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it("does not start when a protected path would be read as a pattern, or the user's settings open one again", async () => {

@@ -56,7 +56,7 @@ import {
   type VoiceModelId,
 } from '../shared/types';
 import type { RunBackends } from './agents/types';
-import { codexHomeFor, codexHomeKeys, envSignIn, passEnvList, withheldEnv } from './agentEnv';
+import { claudeProviderSwitch, codexHomeFor, codexHomeKeys, envSignIn, passEnvList, withheldEnv } from './agentEnv';
 import { INHERITED_BACKEND_VARS, ModelBackendStore, backendEnv } from './backends';
 import { CONFIG, ENV_LIMITS, limitsOf, type ServerConfig } from './config';
 import { transaction, type Database } from './db';
@@ -159,10 +159,13 @@ export const CREDENTIAL_ENV: Record<Provider, readonly string[]> = {
  * What else of the server's environment an account besides the default one does not get, with its
  * `CREDENTIAL_ENV`: what goes with a sign-in there. Claude Code's workload identity federation (its
  * organization, workspace, service account and identity token, which sign it in once the federation's
- * rule comes too), and Anthropic's config folder, where Claude Code finds its profiles, the active one
- * (`active_config`) signing it in ahead of the sign-in in its home: such an account gets one of its own
- * (`ANTHROPIC_CONFIG_DIR` in its home, `env()`), or the user's (`~/.config/anthropic`) would sign every
- * account in as its profile. Claude Code 2.1.346, tried with a stand-in for Anthropic's API.
+ * rule comes too), its OAuth refresh token, its keys for its other model providers (each taken with its
+ * switch, every one of which such an account loses too: `claudeProviderSwitch()`), and Anthropic's
+ * config folder, where Claude Code finds its profiles, the active one (`active_config`) signing it in
+ * ahead of the sign-in in its home: such an account gets one of its own (`ANTHROPIC_CONFIG_DIR` in its
+ * home, `env()`), or the user's (`ANTHROPIC_CONFIG_DIR`, else `$XDG_CONFIG_HOME/anthropic` or
+ * `~/.config/anthropic`) would sign every account in as its profile. Claude Code 2.1.346, tried with a
+ * stand-in for Anthropic's API.
  */
 export const ACCOUNT_DROPPED_ENV: Partial<Record<Provider, readonly string[]>> = {
   claude: [
@@ -171,9 +174,28 @@ export const ACCOUNT_DROPPED_ENV: Partial<Record<Provider, readonly string[]>> =
     'ANTHROPIC_SERVICE_ACCOUNT_ID',
     'ANTHROPIC_IDENTITY_TOKEN',
     'ANTHROPIC_IDENTITY_TOKEN_FILE',
+    'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+    'AWS_BEARER_TOKEN_BEDROCK',
+    'ANTHROPIC_FOUNDRY_API_KEY',
+    'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
+    'ANTHROPIC_AWS_API_KEY',
     'ANTHROPIC_CONFIG_DIR',
   ],
 };
+
+/**
+ * `env` without the variables `drop` names (in capitals), in any letter case on Windows, whose
+ * variable names are the same in any letter case (a copy of its environment keeps the spelling they had).
+ */
+function dropVars(env: NodeJS.ProcessEnv, drop: (name: string) => boolean): void {
+  const name = (k: string) => (process.platform === 'win32' ? k.toUpperCase() : k);
+  for (const k of Object.keys(env)) if (drop(name(k))) delete env[k];
+}
+
+/** Whether `env` has `name` (in capitals) set, in any letter case on Windows. */
+function hasVar(env: NodeJS.ProcessEnv, name: string): boolean {
+  return Object.keys(env).some((k) => (process.platform === 'win32' ? k.toUpperCase() : k) === name && Boolean(env[k]));
+}
 
 /** The program each CLI is started as when Settings names no executable path: its name on the PATH. */
 export const DEFAULT_BIN: Record<Provider, string> = {
@@ -1481,11 +1503,12 @@ export class SettingsStore {
   env(p: Provider, account?: string): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
     if (process.platform === 'win32') addWindowsGitToPath(env);
-    for (const k of NESTED_AGENT_VARS) delete env[k];
-    for (const k of devRunVars()) delete env[k];
+    const outside = new Set<string>([...NESTED_AGENT_VARS, ...devRunVars()]);
+    dropVars(env, (k) => outside.has(k));
     if (isOpenProvider(p)) {
       // Only the backends set up in Settings: not a key or an address the server inherited.
-      for (const k of INHERITED_BACKEND_VARS) delete env[k];
+      const inherited = new Set<string>(INHERITED_BACKEND_VARS);
+      dropVars(env, (k) => inherited.has(k));
       Object.assign(env, backendEnv(this.backends.forRun()), {
         [OPEN_AGENT_HOME_ENV]: this.openAgentHome(p),
         [OPEN_AGENT_ROOTS_ENV]: JSON.stringify(this.openAgentRoots().slice(1)),
@@ -1493,18 +1516,19 @@ export class SettingsStore {
       return env;
     }
     const id = this.resolveAccount(p, account);
-    // Windows' variable names are the same in any letter case; the copy keeps the spelling they had.
     const withheld = new Set(this.withheldEnv(p, id));
-    const name = (k: string) => (process.platform === 'win32' ? k.toUpperCase() : k);
-    for (const k of Object.keys(env)) if (withheld.has(name(k))) delete env[k];
+    dropVars(env, (k) => withheld.has(k));
     const keyVar = API_KEY_ENV[p];
     const key = this.apiKey(p, id);
+    // The server's own sign-ins are the default account's (a Claude Code switch to a model provider too,
+    // whatever its name: it would take the account's place).
+    const userAnthropic = p === 'claude' && !id && (hasVar(env, 'ANTHROPIC_CONFIG_DIR') || hasVar(env, 'ANTHROPIC_PROFILE'));
     if (id) {
       const dropped = new Set([...CREDENTIAL_ENV[p], ...(ACCOUNT_DROPPED_ENV[p] ?? [])]);
-      for (const k of Object.keys(env)) if (dropped.has(name(k))) delete env[k];
+      dropVars(env, (k) => dropped.has(k) || (p === 'claude' && claudeProviderSwitch(k)));
     }
     if (keyVar && key) env[keyVar] = key;
-    if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => env[k]))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
+    if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => hasVar(env, k)))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
     if (p === 'antigravity') for (const k of Object.keys(env)) if (antigravityOtherSignIn(k)) delete env[k];
     if (p === 'antigravity' && id) env[ANTIGRAVITY_KEY_ONLY_ENV] = '1';
     if (p === 'muse' && id) env[MUSE_KEY_ONLY_ENV] = '1';
@@ -1520,7 +1544,10 @@ export class SettingsStore {
         }
       }
       env[AGENT_HOME_ENV[p]] = home;
-      if (p === 'claude' && id) env.ANTHROPIC_CONFIG_DIR = join(home, 'anthropic');
+      // Anthropic's config folder of a Claude Code home of Harness Relay's own (another account's, or the
+      // default one's in the CLIs' own folder): its own, as its sign-in is (`ACCOUNT_DROPPED_ENV`). The
+      // default account's is the one the server's environment names, or the profile it names is in.
+      if (p === 'claude' && !userAnthropic) env.ANTHROPIC_CONFIG_DIR = join(home, 'anthropic');
     }
     return env;
   }

@@ -5,10 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../src/shared/types';
 import {
   MAX_PASS_ENV,
+  CLAUDE_FEATURE_SWITCHES,
+  CLAUDE_PROVIDER_SWITCHES,
   MODEL_ADDRESS_VARS,
   MODEL_KEY_VARS,
   OWN_KEY_VARS,
   SIGN_IN_ORDER,
+  claudeProviderSwitch,
   codexConfigKeys,
   codexHomeFor,
   codexHomeKeys,
@@ -110,6 +113,17 @@ describe('the lists of model keys', () => {
       expect(MODEL_KEY_VARS as readonly string[]).not.toContain(k);
     }
     for (const k of MODEL_ADDRESS_VARS) expect(MODEL_KEY_VARS as readonly string[]).not.toContain(k);
+  });
+});
+
+describe("Claude Code's switches to a model provider", () => {
+  it('counts every CLAUDE_CODE_USE_ variable but those of a tool or a transport, so that a newer one is one too', () => {
+    for (const s of CLAUDE_PROVIDER_SWITCHES) expect(claudeProviderSwitch(s), s).toBe(true);
+    for (const s of CLAUDE_FEATURE_SWITCHES) expect(claudeProviderSwitch(s), s).toBe(false);
+    expect(claudeProviderSwitch('CLAUDE_CODE_USE_SOMETHING_NEW')).toBe(true);
+    expect(claudeProviderSwitch('ANTHROPIC_BASE_URL')).toBe(false);
+    // Each known one is what the default account runs on when on, ahead of any key.
+    for (const s of CLAUDE_PROVIDER_SWITCHES) expect(envSignIn('claude', { ANTHROPIC_API_KEY: 'k', [s]: '1' }), s).toBe(s);
   });
 });
 

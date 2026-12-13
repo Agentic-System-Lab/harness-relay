@@ -519,7 +519,8 @@ function supervise(
         }
       });
       child.stderr!.on('data', (chunk: Buffer) => split.push(chunk));
-      // Its end, or its close when it broke off (which ends no stream): either way before the child's own close.
+      // Its end; or its close alone, when it broke off (destroyed, which ends no stream). Either comes before
+      // the child's own close, which waits for its output streams to close; `end()` passes what is left on once.
       child.stderr!.on('end', () => split.end());
       child.stderr!.on('close', () => split.end());
     }
@@ -809,9 +810,10 @@ export function stripAnsi(s: string): string {
  * `\r` stays in its line, as it is in a log record that holds one: readline would end a line there, and pass
  * the record's rest on as a line of its own, without the record's header. cua's records of Docker's pull
  * stream hold one when a read of that stream (`\r\n` between its lines) ends between a line and its `\r`.
- * A line longer than `max` characters is passed on in pieces of about that length (never within a character,
- * and with no empty piece once its end comes), so one never ended (a progress bar redrawn with `\r`) is not
- * held whole; `end()` passes on what is left, once.
+ * A line longer than `max` UTF-16 units is passed on in pieces of about that length (never between the two
+ * halves of a surrogate pair, though a character of several code points, an emoji with a modifier, may be
+ * cut; and with no empty piece once its end comes), so one never ended (a progress bar redrawn with `\r`)
+ * is not held whole; `end()` passes on what is left, once.
  */
 export function lfLines(handler: (line: string) => void, max = 64 * 1024): { push(chunk: Buffer | string): void; end(): void } {
   const decoder = new StringDecoder('utf8');
@@ -838,7 +840,8 @@ export function lfLines(handler: (line: string) => void, max = 64 * 1024): { pus
     while (held.length > max) {
       let cut = max;
       const last = held.charCodeAt(cut - 1);
-      if (cut > 1 && last >= 0xd800 && last <= 0xdbff) cut--;
+      // A pair's first half goes with its second: in this piece, or in the next one when it would be alone.
+      if (last >= 0xd800 && last <= 0xdbff) cut = cut > 1 ? cut - 1 : cut + 1;
       handler(held.slice(0, cut));
       held = held.slice(cut);
       pieced = true;

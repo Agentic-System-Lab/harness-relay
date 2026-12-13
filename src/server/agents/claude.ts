@@ -38,7 +38,8 @@ import {
   type SteerTurn,
 } from './types';
 import { t } from '../i18n';
-import { overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
+import { overlaps, patternPath, agentProtectedReads, claudeUserAnthropicReads, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
+import { CLAUDE_PROVIDER_SWITCHES, claudeProviderSwitch } from '../agentEnv';
 import { HOOK_WAIT, type HookCall, type TurnHooks } from '../hooks';
 import { guardGlobs, guardedNow, type WriteGuard } from '../writeGuard';
 import { antigravityProjectFingerprint } from './antigravity';
@@ -960,7 +961,8 @@ export function claudeEndpointUrl(baseUrl: string): string {
  * server (vLLM, Ollama, LM Studio and llama.cpp serve one):
  * - its address and its key as a bearer token (`ANTHROPIC_AUTH_TOKEN`, which Claude Code takes before
  *   an `ANTHROPIC_API_KEY`, an `apiKeyHelper` or the user's sign-in), or `CLAUDE_ENDPOINT_NO_KEY`;
- * - no Anthropic key or sign-in token, and none of the cloud providers (Bedrock, Vertex, Foundry),
+ * - no Anthropic key or sign-in token, and none of its other model providers (`CLAUDE_PROVIDER_SWITCHES`;
+ *   any other switch to one is taken out of the process's environment, `claudeEndpointProcessEnv`),
  *   which Claude Code would take first;
  * - the model for everything it runs: the turn, its background requests and its subagents;
  * - its context window and output limit, when Settings knows them (`claudeEndpointLimitsEnv`).
@@ -973,9 +975,7 @@ export function claudeEndpointEnv(run: EndpointModel): Record<string, string> {
     ANTHROPIC_AUTH_TOKEN: run.endpoint.apiKey || CLAUDE_ENDPOINT_NO_KEY,
     ANTHROPIC_API_KEY: '',
     CLAUDE_CODE_OAUTH_TOKEN: '',
-    CLAUDE_CODE_USE_BEDROCK: '0',
-    CLAUDE_CODE_USE_VERTEX: '0',
-    CLAUDE_CODE_USE_FOUNDRY: '0',
+    ...Object.fromEntries(CLAUDE_PROVIDER_SWITCHES.map((s) => [s, '0'])),
     ANTHROPIC_MODEL: m,
     ANTHROPIC_DEFAULT_OPUS_MODEL: m,
     ANTHROPIC_DEFAULT_SONNET_MODEL: m,
@@ -1003,9 +1003,14 @@ export function claudeEndpointLimitsEnv(run: EndpointModel): Record<string, stri
   };
 }
 
-/** The process environment of a turn on an endpoint: the user's, with `claudeEndpointEnv` over it (an empty value unset). */
+/**
+ * The process environment of a turn on an endpoint: the user's, without a switch to one of Claude Code's
+ * other model providers, whatever its name (`claudeProviderSwitch()`, in any letter case), with
+ * `claudeEndpointEnv` over it (an empty value unset).
+ */
 export function claudeEndpointProcessEnv(env: NodeJS.ProcessEnv, endpointEnv: Record<string, string>): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...env };
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) if (!claudeProviderSwitch(process.platform === 'win32' ? k.toUpperCase() : k)) out[k] = v;
   for (const [k, v] of Object.entries(endpointEnv)) {
     if (v) out[k] = v;
     else delete out[k];
@@ -2159,7 +2164,8 @@ async function runClaude(given: Parameters<AgentRunner['run']>[0], mcpConfig?: s
     o.onEvent({ type: 'notice', text: t().claudeProjectSetupLeftOut(choice.leftOut.files.join(', '), choice.leftOut.why) });
   const pluginIds = await pluginIdsForRun(o);
   const nativeItems = claudeItemsBesideLibrary(o.nativeItems ?? {}, o.mcpServers ?? []);
-  const protectedPaths = o.protectedPaths ?? agentProtectedReads();
+  // With the user's Anthropic config folder, when the run's own is another: Claude Code's sandbox keeps only its own.
+  const protectedPaths = [...new Set([...(o.protectedPaths ?? agentProtectedReads()), ...claudeUserAnthropicReads(o.env)])];
   if (claudeSandboxSettings(o.permission)) {
     // Paths a sandbox would read as patterns, and the user's own settings opening them again, would
     // leave them unprotected: the run does not start.

@@ -182,6 +182,12 @@ describe('runProcess', () => {
     one.push('a\rb');
     one.end();
     expect(lines.join('')).toBe('a\rb');
+    // A surrogate pair stays whole there too: with the unit after it, as it would be alone.
+    lines.length = 0;
+    const pair = lfLines((l) => lines.push(l), 1);
+    pair.push('😀x');
+    pair.push('\n');
+    expect(lines).toEqual(['😀', 'x']);
   });
 
   it('hands each chunk of stdout to onStdout as it comes, raw, also a long one with no line break', async () => {

@@ -697,9 +697,10 @@ function paidFor(ctx: PlannerContext, provider: Provider, account: string | unde
 }
 
 /**
- * A CLI's models as the lead reads them: each one's name, its efforts and its default effort (only when
- * the account has none of its own, which comes first, `inheritedEffort()`: the line of its defaults
- * says it), and with `guided` (the lead reads role guides) the guide its role follows (`familyOf`).
+ * A CLI's models as the lead reads them: each one's name, its efforts and its default effort (when it is
+ * the one the model runs at: the account's own comes first, which the line of its defaults says, but on
+ * an endpoint model that does not offer it, `inheritedEffort()`), and with `guided` (the lead reads role
+ * guides) the guide its role follows (`familyOf`).
  */
 function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (model: string) => UsagePayer | undefined): string {
   return c.models
@@ -712,7 +713,9 @@ function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (
         payer ? 'plan limit reached' : '',
         m.latest ? "always its family's newest" : '',
         efforts.length ? `efforts ${efforts.join('/')}` : '',
-        m.defaultEffort && !c.defaultEffort ? `default effort ${m.defaultEffort}` : '',
+        m.defaultEffort && (!c.defaultEffort || (m.endpoint && !m.efforts?.includes(c.defaultEffort)))
+          ? `default effort ${m.defaultEffort}`
+          : '',
         family ? guideMark(family) : '',
       ].filter(Boolean);
       return notes.length ? `${m.id} (${notes.join('; ')})` : m.id;

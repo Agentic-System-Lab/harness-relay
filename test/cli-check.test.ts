@@ -1652,6 +1652,10 @@ describe('the model keys Pi reads (scripts/cli-check/envKeys.ts)', () => {
       writeFileSync(join(nested, 'env-api-keys.js'), list);
       const shim = process.platform === 'win32' ? 'pi.cmd' : 'pi';
       writeFileSync(join(npm, shim), '');
+      // Another package's version hoisted beside it is not Pi's.
+      const hoisted = join(npm, 'node_modules', '@earendil-works', 'pi-ai', 'dist');
+      mkdirSync(hoisted, { recursive: true });
+      writeFileSync(join(hoisted, 'env-api-keys.js'), '');
       expect(piEnvKeysFile(join(npm, shim))).toBe(join(nested, 'env-api-keys.js'));
       expect(piEnvKeysFile('pi', { PATH: npm, PATHEXT: '.CMD' })).toBe(join(nested, 'env-api-keys.js'));
       expect(piEnvKeysFile(join(base, 'none'))).toBeUndefined();

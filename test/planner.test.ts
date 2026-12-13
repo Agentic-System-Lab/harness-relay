@@ -1382,6 +1382,27 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude), haiku (efforts low/medium; guide: Claude)",
     );
     expect(own).toContain('  Default model fable\n');
+    // An endpoint model that does not offer the account's effort runs at its own (inheritedEffort()).
+    const onEndpoint = buildPlannerPrompt(
+      'Fix the login bug',
+      { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'edit', cwd: '/w' },
+      {
+        ...rich,
+        catalog: [
+          {
+            ...rich.catalog![0]!,
+            defaultEffort: 'xhigh',
+            models: [
+              { id: 'lab/qwen3', endpoint: 'lab', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+              { id: 'lab/glm', endpoint: 'lab', efforts: ['low', 'xhigh'], defaultEffort: 'low' },
+            ],
+          },
+        ],
+      },
+      { current },
+    );
+    expect(onEndpoint).toContain('lab/qwen3 (efforts low/medium/high; default effort medium');
+    expect(onEndpoint).not.toContain('default effort low');
     // As its new members run it: the models and defaults of the account they get.
     const work = buildPlannerPrompt(
       'Fix the login bug',

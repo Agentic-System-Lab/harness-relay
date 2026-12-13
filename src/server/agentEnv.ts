@@ -91,6 +91,10 @@ export const MODEL_KEY_VARS = [
   'QWEN_TOKEN_PLAN_TEAM_API_KEY',
   'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY',
   'ANTHROPIC_IDENTITY_TOKEN',
+  'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+  'ANTHROPIC_FOUNDRY_API_KEY',
+  'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
+  'ANTHROPIC_AWS_API_KEY',
   'AWS_BEARER_TOKEN_BEDROCK',
   'CURSOR_API_KEY',
   'CURSOR_AUTH_TOKEN',
@@ -130,18 +134,60 @@ export const MODEL_ADDRESS_VARS = [
   'COPILOT_PROVIDER_BASE_URL',
 ] as const;
 
+/**
+ * Claude Code's switches to a model provider other than Anthropic's API (Amazon Bedrock and its Mantle,
+ * Google Vertex, Microsoft Foundry, Anthropic on AWS and on Google Cloud, an organization's gateway),
+ * each taken ahead of any key or sign-in when on (`1`, `true`): those of Claude Code 2.1.346. A switch is
+ * every `CLAUDE_CODE_USE_*` but the few that switch on something else (`CLAUDE_FEATURE_SWITCHES`), so that
+ * one a newer version adds is left out of another account and of an endpoint's turn too
+ * (`claudeProviderSwitch()`).
+ */
+export const CLAUDE_PROVIDER_SWITCHES = [
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_FOUNDRY',
+  'CLAUDE_CODE_USE_ANTHROPIC_AWS',
+  'CLAUDE_CODE_USE_MANTLE',
+  'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+  'CLAUDE_CODE_USE_GATEWAY',
+] as const;
+
+/** Claude Code's `CLAUDE_CODE_USE_*` variables that choose no model provider (2.1.346): a tool, a transport. */
+export const CLAUDE_FEATURE_SWITCHES: readonly string[] = [
+  'CLAUDE_CODE_USE_POWERSHELL_TOOL',
+  'CLAUDE_CODE_USE_NATIVE_FILE_SEARCH',
+  'CLAUDE_CODE_USE_COWORK_PLUGINS',
+  'CLAUDE_CODE_USE_CCR_V2',
+];
+
+/** Whether a variable (named in capitals) is one of Claude Code's switches to a model provider: see `CLAUDE_PROVIDER_SWITCHES`. */
+export function claudeProviderSwitch(name: string): boolean {
+  return name.startsWith('CLAUDE_CODE_USE_') && !CLAUDE_FEATURE_SWITCHES.includes(name);
+}
+
 /** The CLIs with a sign-in of their own: the ones whose runs are given keys of the server's environment. */
 export type SignInProvider = Exclude<Provider, OpenProvider>;
 
 /**
  * The keys of `MODEL_KEY_VARS` each CLI signs in or reaches its models with, which its runs keep:
- * its own sign-in by key (`CREDENTIAL_ENV`); Claude Code's Amazon Bedrock key too; Copilot's key for a
+ * its own sign-in by key (`CREDENTIAL_ENV`); Claude Code's keys for its other providers too (Amazon
+ * Bedrock's, Foundry's, Anthropic on AWS's), its OAuth refresh token and federation's identity token; Copilot's key for a
  * model provider of the user's (BYOK). Antigravity keeps its Gemini API key only (`GOOGLE_API_KEY` does
  * not change the key agy uses; its other sign-ins and routes are dropped, `antigravityOtherSignIn()`). Codex also keeps the keys its
  * `config.toml` names (`codexConfigKeys()`).
  */
 export const OWN_KEY_VARS: Record<SignInProvider, readonly string[]> = {
-  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'AWS_BEARER_TOKEN_BEDROCK', 'ANTHROPIC_IDENTITY_TOKEN'],
+  claude: [
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_REFRESH_TOKEN',
+    'AWS_BEARER_TOKEN_BEDROCK',
+    'ANTHROPIC_IDENTITY_TOKEN',
+    'ANTHROPIC_FOUNDRY_API_KEY',
+    'ANTHROPIC_FOUNDRY_AUTH_TOKEN',
+    'ANTHROPIC_AWS_API_KEY',
+  ],
   codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
   grok: ['XAI_API_KEY'],
   cursor: ['CURSOR_API_KEY', 'CURSOR_AUTH_TOKEN'],
@@ -160,9 +206,7 @@ export const OWN_KEY_VARS: Record<SignInProvider, readonly string[]> = {
  */
 export const SIGN_IN_ORDER: Record<SignInProvider, readonly string[]> = {
   claude: [
-    'CLAUDE_CODE_USE_BEDROCK',
-    'CLAUDE_CODE_USE_VERTEX',
-    'CLAUDE_CODE_USE_FOUNDRY',
+    ...CLAUDE_PROVIDER_SWITCHES,
     'ANTHROPIC_AUTH_TOKEN',
     'ANTHROPIC_API_KEY',
     'CLAUDE_CODE_OAUTH_TOKEN',
@@ -178,7 +222,7 @@ export const SIGN_IN_ORDER: Record<SignInProvider, readonly string[]> = {
 };
 
 /** Claude Code's switches to a cloud provider, which count only when on (`1`, `true`), not `0`. */
-const SWITCHES = new Set(['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']);
+const SWITCHES = new Set<string>(CLAUDE_PROVIDER_SWITCHES);
 
 /**
  * The variable of `env` a CLI's default account signs in with, ahead of the sign-in kept in its home:

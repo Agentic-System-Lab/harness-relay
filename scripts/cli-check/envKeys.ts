@@ -12,7 +12,7 @@ const PI_ENV_KEYS = join('@earendil-works', 'pi-ai', 'dist', 'env-api-keys.js');
 /**
  * Pi's list of them, found from its command: a bare name (`pi`, cli-check's default) on PATH first, then,
  * from where it leads (a link to its package's script, or npm's `.cmd` on Windows), in a `node_modules`
- * above it, hoisted or within Pi's own package (as a global install puts it).
+ * above it, within Pi's own package (as a global install puts it) before one hoisted.
  */
 export function piEnvKeysFile(bin: string, env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): string | undefined {
   const command = isAbsolute(bin) || /[\\/]/.test(bin) ? bin : findOnPath(bin, env, platform);
@@ -24,9 +24,10 @@ export function piEnvKeysFile(bin: string, env: NodeJS.ProcessEnv = process.env,
     return undefined;
   }
   for (;;) {
+    // Pi's own copy first: another of the folder's packages may want a version of its own hoisted.
     const places = [
-      join(dir, 'node_modules', PI_ENV_KEYS),
       join(dir, 'node_modules', '@earendil-works', 'pi-coding-agent', 'node_modules', PI_ENV_KEYS),
+      join(dir, 'node_modules', PI_ENV_KEYS),
       ...(basename(dir) === 'node_modules' ? [join(dir, PI_ENV_KEYS)] : []),
     ];
     const found = places.find((f) => existsSync(f));
