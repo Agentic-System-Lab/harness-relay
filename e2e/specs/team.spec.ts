@@ -228,5 +228,15 @@ test.describe("changing a chat's team", () => {
     expect(await height(members.first())).toBeGreaterThan(third + 200);
     expect(Math.abs((await height(members.nth(2))) - third)).toBeLessThanOrEqual(1);
     expect(Math.abs((await height(add)) - third)).toBeLessThanOrEqual(1);
+
+    // Member file permission stays folded into a summary line (keeping the card short) until Change is clicked.
+    const perm = members.first().locator('.agent-permission');
+    await expect(perm).toContainText('Inherit conversation permission');
+    await expect(perm.getByRole('combobox')).toHaveCount(0);
+    await perm.getByRole('button', { name: 'Change', exact: true }).click();
+    await perm.getByRole('combobox', { name: 'Member file permission' }).selectOption('read-only');
+    await perm.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(perm.getByRole('combobox')).toHaveCount(0);
+    await expect(perm).toContainText('Read-only');
   });
 });

@@ -276,7 +276,7 @@ export function TeamEditor({
           <span>{t.team.role}</span>
           <textarea
             value={a.role}
-            rows={5}
+            rows={3}
             placeholder={t.team.rolePlaceholder}
             onChange={(e) => updateAgent(a.id, { role: e.target.value })}
           />
@@ -298,31 +298,12 @@ export function TeamEditor({
           onChange={(limits) => updateAgent(a.id, { limits })}
         />
 
-        <label className="field">
-          <span>{t.team.memberPermission}</span>
-          <select
-            value={a.permission ?? ''}
-            onChange={(e) => {
-              const v = e.target.value as Permission | '';
-              updateAgent(a.id, { permission: v || undefined });
-            }}
-          >
-            <option value="">{t.team.memberPermissionInherit}</option>
-            {PERMISSION_ORDER.map((p) => {
-              const above = !template && permissionAbove(p, settings.permission);
-              return (
-                <option key={p} value={p} disabled={above}>
-                  {t.permissions[p].label}
-                </option>
-              );
-            })}
-          </select>
-          <span className="small muted">
-            {!template && a.permission && permissionAbove(a.permission, settings.permission)
-              ? t.team.memberPermissionCapped(t.permissions[effectiveMemberPermission(settings.permission, a.permission)].label)
-              : t.team.memberPermissionHint}
-          </span>
-        </label>
+        <AgentPermissionField
+          agent={a}
+          conversationPermission={settings.permission}
+          template={template}
+          onChange={(permission) => updateAgent(a.id, { permission })}
+        />
 
         <AgentTools agent={a} items={tools} error={toolsError} onChange={(next) => updateAgent(a.id, { tools: next })} />
 
@@ -899,6 +880,71 @@ function AgentLimitField({
           />
           <span className="small muted" id={hint}>
             {t.team.limit.hint[cli](spec.min, spec.max)}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The member's own file permission cap: a one-line summary (inherited or capped) that Change opens
+ * into the picker and what it does, as the member's limit and tools do, so the card stays short.
+ */
+function AgentPermissionField({
+  agent,
+  conversationPermission,
+  template,
+  onChange,
+}: {
+  agent: AgentConfig;
+  conversationPermission: Permission;
+  template: boolean;
+  onChange: (permission: Permission | undefined) => void;
+}) {
+  const t = useT();
+  const label = useId();
+  const hint = useId();
+  const [open, setOpen] = useState(false);
+  const capped = !template && Boolean(agent.permission) && permissionAbove(agent.permission!, conversationPermission);
+  const effective = effectiveMemberPermission(conversationPermission, agent.permission);
+  const summary = agent.permission
+    ? capped
+      ? t.team.memberPermissionCapped(t.permissions[effective].label)
+      : t.permissions[agent.permission].label
+    : t.team.memberPermissionInherit;
+  return (
+    <div className="field agent-permission">
+      <span id={label}>{t.team.memberPermission}</span>
+      <div className="agent-tools-summary">
+        {!open && <span className={agent.permission ? 'small' : 'muted small'}>{summary}</span>}
+        <button type="button" className="link-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? t.team.limit.done : t.team.limit.change}
+        </button>
+      </div>
+      {open && (
+        <>
+          <select
+            value={agent.permission ?? ''}
+            aria-labelledby={label}
+            aria-describedby={hint}
+            onChange={(e) => {
+              const v = e.target.value as Permission | '';
+              onChange(v || undefined);
+            }}
+          >
+            <option value="">{t.team.memberPermissionInherit}</option>
+            {PERMISSION_ORDER.map((p) => {
+              const above = !template && permissionAbove(p, conversationPermission);
+              return (
+                <option key={p} value={p} disabled={above}>
+                  {t.permissions[p].label}
+                </option>
+              );
+            })}
+          </select>
+          <span className="small muted" id={hint}>
+            {capped ? t.team.memberPermissionCapped(t.permissions[effective].label) : t.team.memberPermissionHint}
           </span>
         </>
       )}
