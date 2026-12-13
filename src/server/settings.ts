@@ -1,6 +1,6 @@
 import { addWindowsGitToPath } from './gitProcess';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   ACCOUNT_ID_RE,
@@ -670,22 +670,30 @@ export class SettingsStore {
     return this.agentHomeDir || OPEN_HOMES_DIR;
   }
 
-  /** The agent-home folders the open agents' homes have been in (kept in `app_settings`). */
+  /** `agentRootsUsed()` as read, until `rememberOpenAgentRoot()` adds one. */
+  private rootsUsed?: string[];
+
+  /** The agent-home folders the open agents' homes have been in (kept in `app_settings`, read once). */
   private agentRootsUsed(): string[] {
+    if (this.rootsUsed) return [...this.rootsUsed];
     let used: unknown;
     try {
       used = JSON.parse(this.appSetting('open_agent_roots') ?? '[]');
     } catch {
       used = [];
     }
-    return Array.isArray(used) ? used.filter((r): r is string => typeof r === 'string' && r !== '') : [];
+    this.rootsUsed = Array.isArray(used) ? used.filter((r): r is string => typeof r === 'string' && r !== '') : [];
+    return [...this.rootsUsed];
   }
 
   /** Keeps an agent-home folder the open agents' homes are in now among those they have been in. */
   private rememberOpenAgentRoot(): void {
     const used = this.agentRootsUsed();
-    if (this.agentHomeDir && !used.includes(this.agentHomeDir))
-      this.saveAppSetting('open_agent_roots', JSON.stringify([...used, this.agentHomeDir]));
+    if (this.agentHomeDir && !used.includes(this.agentHomeDir)) {
+      const next = [...used, this.agentHomeDir];
+      this.saveAppSetting('open_agent_roots', JSON.stringify(next));
+      this.rootsUsed = next;
+    }
   }
 
   /**
@@ -775,25 +783,40 @@ export class SettingsStore {
   /**
    * Every account folder Harness Relay keeps for a CLI with a sign-in, with its sign-in, settings and sessions: each
    * account's besides the default one, and each default one's in the CLIs' own folder, where they are now and in
-   * each agent-home folder they have been in. Kept from every agent below full access but the run of that account
-   * (`protectedReads()`, `signInFolders`). Not a default account's usual home in the user's home folder (`~/.claude`),
-   * which is the user's own CLI's, and which some CLIs read by themselves whatever their home.
+   * each agent-home folder they have been in, and every folder there named as an account's is (`<cli>-<id>`), so that
+   * the copy a removed account left in a folder it moved from is kept too. Kept from every agent below full access
+   * but the run of that account (`protectedReads()`, `protectSignInFolders()`). Not a default account's usual home in
+   * the user's home folder (`~/.claude`), which is the user's own CLI's, and which some CLIs read by themselves
+   * whatever their home; nor a folder whose path has `*`, `?` or `[`, which the CLIs' sandboxes would read as a
+   * pattern, refusing every run (`patternPath()`): Settings takes no such agent-home folder (`validAgentHome()`).
    */
   signInHomes(): string[] {
-    const roots = [...new Set([...(this.agentHomeDir ? [this.agentHomeDir] : []), ...this.agentRootsUsed(), ACCOUNTS_DIR])];
-    const homes = PROVIDERS.filter((p) => !isOpenProvider(p)).flatMap((p) =>
-      roots.flatMap((root) => [
-        ...(root === ACCOUNTS_DIR ? [] : [join(root, p)]),
-        ...this.accountList[p].map((a) => join(root, `${p}-${a.id}`)),
-      ]),
-    );
-    return [...new Set(homes)];
+    const signIn = PROVIDERS.filter((p) => !isOpenProvider(p));
+    const named = new RegExp(`^(${signIn.join('|')})-[a-z0-9]{1,32}$`);
+    const homes = (root: string, defaults: boolean): string[] => {
+      let found: string[] = [];
+      try {
+        found = readdirSync(root, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && named.test(d.name))
+          .map((d) => join(root, d.name));
+      } catch {
+        // Not there (yet): what its accounts would be named still counts.
+      }
+      return [
+        ...(defaults ? signIn.map((p) => join(root, p)) : []),
+        ...signIn.flatMap((p) => this.accountList[p].map((a) => join(root, `${p}-${a.id}`))),
+        ...found,
+      ];
+    };
+    const roots = [...new Set([...(this.agentHomeDir ? [this.agentHomeDir] : []), ...this.agentRootsUsed()])];
+    const all = [...roots.flatMap((root) => homes(root, true)), ...(roots.includes(ACCOUNTS_DIR) ? [] : homes(ACCOUNTS_DIR, false))];
+    return [...new Set(all)].filter((h) => !/[*?[]/.test(h));
   }
 
   /**
    * The account folders as they are now, made owner-only where missing: there before any run, so that a turn already
-   * running when an account first signs in is kept from its sign-in too (a sandbox on Linux keeps only what exists
-   * as it starts). Each is otherwise made when the account first runs (`env()`).
+   * running when an account first signs in is kept from its sign-in too (a sandbox keeps only what exists as it
+   * starts). Each is otherwise made when the account first runs (`env()`).
    */
   makeSignInHomes(): void {
     const homes = [...PROVIDERS.filter((p) => !isOpenProvider(p)).flatMap((p) => this.agentHomeFor(p) ?? []), ...this.accountHomes()];

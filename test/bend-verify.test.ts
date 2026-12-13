@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
-import { claudeEndpointEnv, claudeEndpointProcessEnv } from '../src/server/agents/claude';
+import { claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
+import { codexProfile } from '../src/server/agents/codex';
 import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
 import { COPILOT_CREDIT_LIMIT_FROM, copilotTurnStarts } from '../src/server/agents/copilot';
 import { runProtectedPaths } from '../src/server/agents/index';
@@ -2538,11 +2539,21 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           ['edit', { $: 'Edit' }],
           ['full', { $: 'Full' }],
         ];
+        // What each CLI's sandbox denies its run, as its adapter builds it from the paths `newEnoughOnly()` gives
+        // (`runProtectedPaths()`): Claude Code's sandbox settings, Codex's profile; none at full access, no sandbox.
+        const denied: Record<string, (perm: Permission, paths: string[]) => string[]> = {
+          claude: (perm, paths) =>
+            (claudeSandboxSettings(perm, process.platform, paths) as { sandbox?: { filesystem?: { denyRead?: string[] } } } | undefined)
+              ?.sandbox?.filesystem?.denyRead ?? [],
+          codex: (perm, paths) =>
+            Object.entries((codexProfile(perm, paths, process.platform)?.filesystem ?? {}) as Record<string, string>)
+              .filter(([, how]) => how === 'deny')
+              .map(([path]) => path),
+        };
         for (const [perm, bend] of perms) {
-          // A CLI's run, as `newEnoughOnly()` gives it its protected paths: at full access, no sandbox.
-          for (const { p, id } of homes) {
+          for (const { p, id } of homes.filter((h) => h.p in denied)) {
             const env = settings.env(p, id);
-            const paths = perm === 'full' ? [] : (runProtectedPaths(p, { permission: perm, env }) ?? agentProtectedReads());
+            const paths = denied[p]!(perm, runProtectedPaths(p, { permission: perm, env }) ?? agentProtectedReads());
             const where = `${p} ${id ? 'other' : 'default'} ${perm}`;
             expect(readable(paths, anthropic), `${where} anthropic`).toBe(
               permMod.run_may_read_sign_in_folder!(bend, { $: 'UserAnthropicFolder' }),
@@ -2552,8 +2563,10 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 permMod.run_may_read_sign_in_folder!(bend, { $: 'AccountFolder', own: folder.p === p && folder.id === id }),
               );
           }
-          // Every other run (a job, a fixed command, a check's command, run_code, an open agent): no folder of its own.
-          const paths = perm === 'full' ? [] : protectedReads();
+          // Every other run below full access (a job, a fixed command, a check's command, run_code, an open agent),
+          // in Harness Relay's own sandbox: no folder of its own. (At full access they run without one.)
+          if (perm === 'full') continue;
+          const paths = protectedReads();
           expect(readable(paths, anthropic), `job ${perm}`).toBe(permMod.run_may_read_sign_in_folder!(bend, { $: 'UserAnthropicFolder' }));
           for (const folder of homes)
             expect(readable(paths, folder.home), `job ${perm} ${folder.p}`).toBe(

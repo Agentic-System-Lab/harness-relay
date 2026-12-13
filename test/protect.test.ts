@@ -25,7 +25,7 @@ import {
   CODESPACE_SHARED_DIR,
   codespaceSecretDirs,
   makeCodespaceGhDir,
-  makeUserAnthropicDir,
+  protectSignInFolders,
   commandPaths,
   overlaps,
   patternPath,
@@ -671,16 +671,37 @@ describe('the account folders Harness Relay keeps (signInFolders)', () => {
     },
   );
 
-  it("makes the user's Anthropic config folder owner-only where it is missing, but on Windows", () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-anthropic-make-')));
-    try {
-      makeUserAnthropicDir({}, root, 'win32');
-      expect(existsSync(join(root, '.config', 'anthropic'))).toBe(false);
-      makeUserAnthropicDir({}, root, 'linux');
-      expect(existsSync(join(root, '.config', 'anthropic'))).toBe(true);
-      if (process.platform !== 'win32') expect(statSync(join(root, '.config', 'anthropic')).mode & 0o777).toBe(0o700);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+  it.skipIf(process.platform === 'win32')(
+    "are those the server names as it starts, made then, each CLI's by its home variable",
+    async () => {
+      const { signInFolders } = await import('../src/server/protect');
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-accounts-start-')));
+      try {
+        const made = join(root, 'claude-1a2b3c4d');
+        let makes = 0;
+        protectSignInFolders({
+          signInHomes: () => [made],
+          makeSignInHomes: () => {
+            makes++;
+            mkdirSync(made, { recursive: true });
+          },
+        });
+        expect(makes).toBe(1);
+        expect(signInFolders.homeVar?.('claude')).toBe('CLAUDE_CONFIG_DIR');
+        expect(signInFolders.homeVar?.('codex')).toBe('CODEX_HOME');
+        const reads = protectedReads({
+          platform: 'linux',
+          home: join(root, 'home'),
+          dataDir: join(root, 'data'),
+          env: {},
+          computerTokenFile: undefined,
+        });
+        expect(reads).toContain(made);
+      } finally {
+        signInFolders.homes = undefined;
+        signInFolders.homeVar = undefined;
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

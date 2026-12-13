@@ -7,7 +7,7 @@ import { CONFIG } from './config';
 import { onWindowsDrive, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
 import { secretsKeyFile } from './secrets';
-import { ANTIGRAVITY_HOME_ENV, DATA_DIR, MUSE_HOME_ENV } from './settings';
+import { AGENT_HOME_ENV, ANTIGRAVITY_HOME_ENV, DATA_DIR, MUSE_HOME_ENV } from './settings';
 
 /*
  * What agents below full access must not reach, besides what their sandbox already keeps them from
@@ -179,16 +179,6 @@ export function codespaceSecretDirs(env: NodeJS.ProcessEnv = process.env, home =
  * sandboxes keep it from every turn, also those running when gh is first signed in (`protectedReads`
  * takes only paths that exist when a turn starts). Elsewhere, nothing.
  */
-/**
- * The user's Anthropic config folder (`userAnthropicDir()`), made owner-only when it is missing, so that every
- * sandbox keeps it out from the first turn on, also once a profile is first signed in there during one (a sandbox
- * on Linux keeps only what exists as it starts). Not on Windows, where no sandbox reads the protected paths.
- */
-export function makeUserAnthropicDir(env: NodeJS.ProcessEnv = process.env, home = homedir(), platform = process.platform): void {
-  const dir = userAnthropicDir(env, home);
-  if (platform !== 'win32' && !existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
-}
-
 export function makeCodespaceGhDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): void {
   const gh = codespaceSecretDirs(env, home)[1];
   if (gh && !existsSync(gh)) mkdirSync(gh, { recursive: true, mode: 0o700 });
@@ -318,11 +308,22 @@ function real(path: string): string {
 
 /**
  * The account folders Harness Relay keeps for the CLIs with a sign-in (`SettingsStore.signInHomes()`), and the
- * variable each CLI's home is named in (`AGENT_HOME_ENV`), set by the server as it starts: every one of those folders
- * is kept from agents (`protectedReads()`), and a CLI's run gets its own account's back (`runProtectedPaths()` in
- * agents/index.ts). Unset (tests), none.
+ * variable each CLI's home is named in (`AGENT_HOME_ENV`), set as the server starts (`protectSignInFolders()`): every
+ * one of those folders is kept from agents (`protectedReads()`), and a CLI's run gets its own account's back
+ * (`runProtectedPaths()` in agents/index.ts). Unset (tests), none.
  */
 export const signInFolders: { homes?: () => readonly string[]; homeVar?: (p: Provider) => string } = {};
+
+/**
+ * Keeps the account folders `settings` names from every agent from now on, but from each account's own runs
+ * (`signInFolders`), and makes the folders there are now, before any run (a sandbox keeps only what exists as it
+ * starts). Called once, as the server starts.
+ */
+export function protectSignInFolders(settings: { signInHomes(): string[]; makeSignInHomes(): void }): void {
+  signInFolders.homes = () => settings.signInHomes();
+  signInFolders.homeVar = (p) => AGENT_HOME_ENV[p];
+  settings.makeSignInHomes();
+}
 
 /**
  * The paths agents below full access may not read, as their sandboxes take them: the browsers'

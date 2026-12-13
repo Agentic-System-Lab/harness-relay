@@ -229,6 +229,8 @@ export function validAgentHome(input: unknown, outside: string[] = []): string {
   if (!(raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\') || isAbsolute(raw))) bad(t().agentHomeNotAbsolute(raw));
   const dir = expandPath(raw);
   if (samePath(dir, homedir()) || samePath(dir, parse(dir).root)) bad(t().agentHomeTooBroad(dir));
+  // The CLIs' sandboxes would read it, in the account folders they keep from one another, as a pattern.
+  if (/[*?[]/.test(dir)) bad(t().agentHomePattern(dir));
   for (const folder of outside) {
     // A working directory as broad as the home folder or a root is refused by itself (workspace.ts).
     if (!folder || samePath(folder, homedir()) || samePath(folder, parse(folder).root)) continue;

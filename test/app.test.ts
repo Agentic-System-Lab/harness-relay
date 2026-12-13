@@ -54,6 +54,7 @@ const { createApp, hookHash } = await import('../src/server/app');
 const { AppPreviews } = await import('../src/server/appPreviews');
 const { openDatabase, withholdFile } = await import('../src/server/db');
 const { Hub } = await import('../src/server/hub');
+const { t } = await import('../src/server/i18n');
 const { Orchestrator } = await import('../src/server/orchestrator');
 const { ProviderService } = await import('../src/server/providers');
 const { SettingsStore } = await import('../src/server/settings');
@@ -1456,6 +1457,13 @@ describe('settings', () => {
     const file = join(project, 'plain.txt');
     writeFileSync(file, '');
     expect((await put({ agentHome: file })).status).toBe(400);
+    // A path the CLIs' sandboxes would read as a pattern, in the account folders they keep from one another: never made.
+    for (const name of ['agents [work]', 'agents*', 'agents?']) {
+      const res = await put({ agentHome: join(project, name) });
+      expect(res.status, name).toBe(400);
+      expect(((await res.json()) as { error: string }).error, name).toBe(t().agentHomePattern(join(project, name)));
+      expect(existsSync(join(project, name)), name).toBe(false);
+    }
 
     const off = (await (await put({ agentHome: '  ' })).json()) as SettingsView;
     expect(off.agentHome).toBe('');

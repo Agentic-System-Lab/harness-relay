@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -2669,25 +2669,49 @@ describe('SettingsStore (SQLite)', () => {
 describe('SettingsStore accounts', () => {
   it('names every account folder it keeps, where they are and were, and makes them before they sign in', () => {
     const s = new SettingsStore(db);
-    // No CLIs' own folder: the other accounts' folders in Harness Relay's data folder, made as each is added.
+    const mode = (d: string) => statSync(d).mode & 0o777;
+    // No CLIs' own folder: the other accounts' folders in Harness Relay's data folder, made owner-only as each is added
+    // (beside those the file's earlier tests left there).
+    const before = new Set(s.signInHomes());
     const work = s.addAccount('claude', 'Work');
-    expect(s.signInHomes()).toEqual([join(ACCOUNTS_DIR, `claude-${work}`)]);
+    expect(s.signInHomes().filter((h) => !before.has(h))).toEqual([join(ACCOUNTS_DIR, `claude-${work}`)]);
     expect(statSync(join(ACCOUNTS_DIR, `claude-${work}`)).isDirectory()).toBe(true);
-    // In the CLIs' own folder, each default account's too (not the open agents', which are no accounts), made then.
+    if (process.platform !== 'win32') expect(mode(join(ACCOUNTS_DIR, `claude-${work}`))).toBe(0o700);
+    // In the CLIs' own folder, each default account's too (not the open agents', which are no accounts), made as it is set.
     const home = join(dir, 'agents');
     s.setAgentHome(home);
+    for (const d of ['claude', 'codex', 'grok', `claude-${work}`]) {
+      expect(statSync(join(home, d)).isDirectory(), d).toBe(true);
+      if (process.platform !== 'win32') expect(mode(join(home, d)), d).toBe(0o700);
+    }
+    expect(existsSync(join(home, 'opencode'))).toBe(false);
     const second = s.addAccount('codex', 'Second');
     expect(s.signInHomes()).toEqual(
       expect.arrayContaining([join(home, 'claude'), join(home, 'codex'), join(home, `claude-${work}`), join(home, `codex-${second}`)]),
     );
     expect(s.signInHomes()).not.toContain(join(home, 'opencode'));
-    for (const d of ['claude', 'codex', `codex-${second}`]) expect(statSync(join(home, d)).isDirectory(), d).toBe(true);
     // Moved elsewhere: the folders where they were stay on the list.
     const moved = join(dir, 'agents-moved');
     s.setAgentHome(moved);
     expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, 'claude'), join(moved, 'claude'), join(moved, `codex-${second}`)]));
+    // A removed account's copy left where the folder was, and one in the data folder: still on the list, as any folder
+    // named as an account's is; nothing else there.
+    s.removeAccount('codex', second);
+    for (const d of [join(home, 'notes'), join(home, 'claude-Old Notes'), join(home, 'opencode-1a2b3c4d')])
+      mkdirSync(d, { recursive: true });
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, `codex-${second}`), join(ACCOUNTS_DIR, `claude-${work}`)]));
+    for (const d of ['notes', 'claude-Old Notes', 'opencode-1a2b3c4d']) expect(s.signInHomes()).not.toContain(join(home, d));
     // Never a default account's usual home, the user's own CLI's.
     for (const usual of ['.claude', '.codex', '.grok', '.copilot']) expect(s.signInHomes()).not.toContain(join(homedir(), usual));
+    // A CLIs' own folder that is the data folder's own for accounts: the default accounts' there too.
+    s.setAgentHome(ACCOUNTS_DIR);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(ACCOUNTS_DIR, 'claude'), join(ACCOUNTS_DIR, `claude-${work}`)]));
+    // One a sandbox would read as a pattern (set before Settings refused it): none of its folders, which would refuse
+    // every run; the others as before.
+    const pattern = join(dir, 'agents [work]');
+    s.setAgentHome(pattern);
+    expect(s.signInHomes().some((h) => /[*?[]/.test(h))).toBe(false);
+    expect(s.signInHomes()).toContain(join(home, 'claude'));
   });
 
   it("gives each account besides a CLI's default one its own home and its own key, and keeps them", () => {
