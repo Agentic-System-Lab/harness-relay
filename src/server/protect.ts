@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROVIDERS, type Provider } from '../shared/types';
 import { CONFIG } from './config';
@@ -535,7 +535,11 @@ export interface AgentFolderOptions {
   agentHome?: string;
   /** The folder of the CLIs' homes of the accounts besides each one's default (`SettingsStore.accountsDir`). */
   accountsDir?: string;
-  /** The folders the CLIs' own folder was in before, which still hold the accounts' folders it had there. */
+  /**
+   * The folders the CLIs' own folder was in before, which may still hold the accounts' folders it had there: not
+   * among `agentFolders()`, refused only in a working directory that holds one, while it is there (one inside it
+   * could not move them).
+   */
   formerAgentHomes?: string[];
   bins?: string[];
   /** The folder of the CLIs Harness Relay installed (`cliFolder`, the data folder's by default). */
@@ -586,7 +590,6 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
     ]),
     ...(o.agentHome ? [o.agentHome] : []),
     ...(o.accountsDir && o.accountsDir !== o.agentHome ? [o.accountsDir] : []),
-    ...(o.formerAgentHomes ?? []).filter((dir) => dir !== o.agentHome && dir !== o.accountsDir),
     o.clis ?? cliFolder(),
     ...(o.bins ?? []).map((bin) => dirname(bin)),
     // In WSL2, the Windows folders the desktop app names: also the Windows home, which holds AppData.
@@ -605,29 +608,30 @@ export function agentFolderOverlap(cwd: string, o: AgentFolderOptions = {}): str
   // Each folder's identity asked once for the whole check.
   const id = onceEach(o.folderId ?? driveFolderId);
   if (within(real(home), dir, id)) return home;
-  return agentFolders(o).find((folder) => {
+  const folder = agentFolders(o).find((folder) => {
     const f = real(folder);
     return within(f, dir, id) || within(dir, f, id);
   });
+  return folder ?? (o.formerAgentHomes ?? []).find((former) => existsSync(former) && within(real(former), dir, id));
 }
 
 /**
  * `agentFolderOverlap`'s options from Harness Relay's settings: the CLIs' own folder it gives them,
- * the folder of the other accounts' homes, the folders the CLIs' own folder was in before (each still holds the
- * accounts' folders it had there, kept from runs, which edit mode there could move out of reach), and where each
- * CLI's program is, as it starts them.
+ * the folder of the other accounts' homes, the folders the CLIs' own folder was in before (each may still hold the
+ * accounts' folders it had there, kept from runs, which edit mode in a folder that holds it could move out of
+ * reach), and where each CLI's program is, as it starts them.
  */
 export function agentFolderOptions(settings: {
   agentHome: string;
   accountsDir: string;
-  openAgentRoots(): string[];
+  formerAgentHomes(): string[];
   bin(p: Provider): string;
   env(p: Provider): NodeJS.ProcessEnv;
 }): { agentHome?: string; accountsDir: string; formerAgentHomes: string[]; bins: string[] } {
   return {
     ...(settings.agentHome ? { agentHome: settings.agentHome } : {}),
     accountsDir: settings.accountsDir,
-    formerAgentHomes: settings.openAgentRoots().slice(1),
+    formerAgentHomes: settings.formerAgentHomes(),
     bins: PROVIDERS.flatMap((p) => commandPaths(settings.bin(p), settings.env(p))),
   };
 }
@@ -673,14 +677,30 @@ export function dirInTemp(path: string): boolean {
 }
 
 /**
- * Whether a run could change where `path` leads: the folder it leads to is in a temp folder, or one of the folders
- * on the way is (a link in a temp folder, which any run can replace wherever it points, is in a folder that is).
+ * Whether a run could change where `path` leads: the folder it leads to is in a temp folder (`inTemp`), or a folder on
+ * the way is, each link on the way followed in turn, so that a link in a temp folder (which any run can replace,
+ * wherever it points) counts however it is reached. A chain of links too long to follow counts too.
  */
-function throughTemp(path: string): boolean {
-  for (let p = resolve(path); ; p = dirname(p)) {
-    if (dirInTemp(p)) return true;
-    if (dirname(p) === p) return false;
+export function pathThroughTemp(path: string, inTemp: (path: string) => boolean = dirInTemp, depth = 0): boolean {
+  if (process.platform === 'win32') return false;
+  if (depth > 40) return true;
+  const full = resolve(path);
+  const { root } = parse(full);
+  let at = root;
+  for (const part of full.slice(root.length).split(sep).filter(Boolean)) {
+    at = join(at, part);
+    if (inTemp(at)) return true;
+    let target: string | undefined;
+    try {
+      if (lstatSync(at).isSymbolicLink()) target = resolve(dirname(at), readlinkSync(at));
+    } catch {
+      // Not there (yet): what comes after is made where it leads.
+    }
+    if (target === undefined) continue;
+    if (pathThroughTemp(target, inTemp, depth + 1)) return true;
+    at = real(at);
   }
+  return false;
 }
 
 /**
@@ -691,10 +711,24 @@ function throughTemp(path: string): boolean {
  * server's log as it starts and when the folder is set, as the data folder is (the tests keep theirs there).
  */
 export function agentHomeInTemp(dir: string, former = false): string | undefined {
-  if (!dir || !throughTemp(dir)) return undefined;
+  if (!dir || !pathThroughTemp(dir)) return undefined;
   return former
     ? `[settings] ${dir}, a folder the CLIs' own folder was in, is in a temp folder or reached through one, which agents' sandboxes may write in, and still holds its accounts' folders, with their sign-ins: delete it, or move it elsewhere.`
     : `[settings] The CLIs' own folder ${dir} is in a temp folder or reached through one, which agents' sandboxes may write in: any run could then move its accounts' folders, with their sign-ins, out of reach of the rules that keep them, or put settings there that a CLI runs outside its sandbox. Choose a folder elsewhere.`;
+}
+
+/**
+ * What to say in the server's log of the CLIs' own folder and of the folders it was in before that are still there
+ * (`agentHomeInTemp()`): as the server starts, and as the folder is set (when the one just left may be such).
+ */
+export function agentHomeWarnings(settings: { agentHome: string; formerAgentHomes(): string[] }): string[] {
+  return [
+    agentHomeInTemp(settings.agentHome),
+    ...settings
+      .formerAgentHomes()
+      .filter((dir) => existsSync(dir))
+      .map((dir) => agentHomeInTemp(dir, true)),
+  ].filter((said): said is string => said !== undefined);
 }
 
 /** Whether Harness Relay's data folder is in a temp folder, where a sandboxed agent could write its database. */

@@ -57,6 +57,8 @@ export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permi
   const at = (p: string) => resolve(realPath(p));
   const own = o.env[variable]?.trim();
   const given = o.protectedPaths ?? agentProtectedReads();
+  // Nothing kept (Windows: `protectedReads()`): nothing to give back.
+  if (!given.length) return o.protectedPaths;
   const patterns = PATTERN_SANDBOXES.has(provider) && given.some((p) => /[*?[]/.test(p));
   if (!own && !patterns) return o.protectedPaths;
   const accounts = new Set((signInFolders.homes?.() ?? []).map(at));

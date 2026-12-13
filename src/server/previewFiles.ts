@@ -121,7 +121,7 @@ function inside(dir: string, path: string): boolean {
   return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part);
 }
 
-type PreviewSettings = Pick<SettingsStore, 'agentHome' | 'accountsDir' | 'openAgentRoots' | 'bin' | 'env'>;
+type PreviewSettings = Pick<SettingsStore, 'agentHome' | 'accountsDir' | 'openAgentRoots' | 'formerAgentHomes' | 'bin' | 'env'>;
 
 /** Browser and CLI profile folders under the Windows account's local and roaming AppData. */
 function windowsPrivateProfiles(): string[] {

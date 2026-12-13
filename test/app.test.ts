@@ -1453,8 +1453,13 @@ describe('settings', () => {
     expect(statSync(home).isDirectory()).toBe(true);
     // In a temp folder (as the tests' are), where any run may write: said in the server's log (none on Windows).
     const said = warn.mock.calls.flat().filter((m) => String(m).includes(`The CLIs' own folder ${home} is in a temp folder`));
-    warn.mockRestore();
     expect(said.length).toBe(process.platform === 'win32' ? 0 : 1);
+    // Moved on: the folder just left, still there and still holding its accounts' folders, said too.
+    warn.mockClear();
+    expect((await put({ agentHome: join(project, 'relay-agents-2') })).status).toBe(200);
+    const left = warn.mock.calls.flat().filter((m) => String(m).includes(`${home}, a folder the CLIs' own folder was in`));
+    warn.mockRestore();
+    expect(left.length).toBe(process.platform === 'win32' ? 0 : 1);
 
     expect((await put({ agentHome: '~' })).status).toBe(400);
     expect((await put({ agentHome: '/' })).status).toBe(400);

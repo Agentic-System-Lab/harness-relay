@@ -2778,6 +2778,14 @@ describe('SettingsStore accounts', () => {
     mkdirSync(join(earlier, 'grok-5e5e5e5e'));
     upgraded.makeSignInHomes();
     expect(upgraded.signInHomes()).not.toContain(join(earlier, 'grok-5e5e5e5e'));
+    // The folders the CLIs' own folder was in before, but the one now (never the data folder's for the open agents).
+    const formerStore = new SettingsStore(openDatabase(':memory:'));
+    const [firstHome, secondHome] = [join(dir, 'former-1'), join(dir, 'former-2')];
+    formerStore.setAgentHome(firstHome);
+    formerStore.setAgentHome(secondHome);
+    expect(formerStore.formerAgentHomes()).toEqual([firstHome]);
+    formerStore.setAgentHome('');
+    expect(formerStore.formerAgentHomes()).toEqual([firstHome, secondHome]);
     // What is recorded: a folder's inode and birth time, never its device number, which a remount or a restored volume
     // can change (every folder recorded before would then be forgotten).
     const kept = join(dir, 'kept-across-remount');

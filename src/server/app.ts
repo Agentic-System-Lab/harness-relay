@@ -29,7 +29,7 @@ import { githubSignOut, githubStatus } from './connectors/apps';
 import { draftAvailability } from './connectors/draftAvailability';
 import { HostedAppChecks } from './connectors/hostedApps';
 import { checkedVault } from './connectors/obsidian';
-import { agentFolderOptions, agentHomeInTemp, realPath, relayFolderRefusal } from './protect';
+import { agentFolderOptions, agentHomeWarnings, realPath, relayFolderRefusal } from './protect';
 import {
   PREVIEW_NOT_READY,
   DEFAULT_ACCOUNT,
@@ -774,8 +774,7 @@ export function createApp({
     if (typeof b.focusReading === 'boolean') settings.setFocusReading(b.focusReading);
     if (home !== undefined && home !== settings.agentHome) {
       settings.setAgentHome(home);
-      const inTemp = agentHomeInTemp(home);
-      if (inTemp) console.warn(inTemp);
+      for (const said of agentHomeWarnings(settings)) console.warn(said);
       // Another home (for every account): another sign-in, other models and other parts of its own.
       // A sign-in still running would finish in the old home.
       providers.invalidate();

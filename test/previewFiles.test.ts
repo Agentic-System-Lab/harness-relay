@@ -170,6 +170,7 @@ describe('preview snapshots', () => {
       agentHome: '',
       accountsDir: join(base, 'project/accounts'),
       openAgentRoots: () => [join(base, 'project/old-homes')],
+      formerAgentHomes: () => [join(base, 'project/old-homes')],
       bin: () => 'missing-test-binary',
       env: () => ({ PATH: '' }),
     };

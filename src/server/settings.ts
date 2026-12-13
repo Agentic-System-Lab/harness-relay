@@ -699,6 +699,14 @@ export class SettingsStore {
     return [...this.rootsUsed];
   }
 
+  /**
+   * The folders the CLIs' own folder was in before, but the one now: each may still hold the account folders it had
+   * there (`signInHomes()` keeps them). Never the data folder's for the open agents' homes, which held none.
+   */
+  formerAgentHomes(): string[] {
+    return this.agentRootsUsed().filter((root) => root !== this.agentHomeDir);
+  }
+
   /** Keeps an agent-home folder the open agents' homes are in now among those they have been in. */
   private rememberOpenAgentRoot(): void {
     const used = this.agentRootsUsed();

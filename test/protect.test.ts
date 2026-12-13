@@ -39,6 +39,9 @@ import {
   RELAY_ROOT,
   agentFolderOptions,
   agentHomeInTemp,
+  agentHomeWarnings,
+  pathThroughTemp,
+  realPath,
   dirInTemp,
   voiceDirProblem,
   voiceFolder,
@@ -275,6 +278,37 @@ describe("Harness Relay's own folder as a working directory", () => {
     expect(agentHomeInTemp('/usr')).toBeUndefined();
     expect(agentHomeInTemp(link)).toContain('in a temp folder');
     expect(agentHomeInTemp(join(link, 'relay-agents'))).toContain('in a temp folder');
+    // However it is reached, through links outside: with a folder of the test's own standing for a temp folder.
+    const fakeTemp = join(root, 'fake-temp');
+    const outside = join(root, 'outside');
+    for (const d of [join(fakeTemp, 'agents'), join(outside, 'plain')]) mkdirSync(d, { recursive: true });
+    const inFake = (p: string) => {
+      const r = realPath(p);
+      return r === fakeTemp || r.startsWith(fakeTemp + sep);
+    };
+    symlinkSync('/usr', join(fakeTemp, 'link'));
+    symlinkSync(join(fakeTemp, 'link'), join(outside, 'through')); // a link outside, to a link in it
+    symlinkSync(join(fakeTemp, 'agents'), join(outside, 'into')); // a link outside, to a folder in it
+    symlinkSync(join('outside', 'through'), join(root, 'relative')); // a relative link, to the first
+    expect(pathThroughTemp(join(outside, 'plain'), inFake)).toBe(false);
+    expect(pathThroughTemp(join(outside, 'through'), inFake)).toBe(true);
+    expect(pathThroughTemp(join(outside, 'through', 'relay-agents'), inFake)).toBe(true);
+    expect(pathThroughTemp(join(outside, 'into'), inFake)).toBe(true);
+    expect(pathThroughTemp(join(root, 'relative'), inFake)).toBe(true);
+    // A loop of links counts, rather than run on.
+    symlinkSync(join(outside, 'loop-b'), join(outside, 'loop-a'));
+    symlinkSync(join(outside, 'loop-a'), join(outside, 'loop-b'));
+    expect(pathThroughTemp(join(outside, 'loop-a'), inFake)).toBe(true);
+    // What the server's log says, as it starts and as the folder is set: the CLIs' own folder, and each folder it was
+    // in before that is still there (none once deleted).
+    const gone = join(root, 'former-gone');
+    const kept = join(root, 'former-kept');
+    mkdirSync(kept);
+    const warnings = agentHomeWarnings({ agentHome: join(root, 'agents-now'), formerAgentHomes: () => [gone, kept] });
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain(`The CLIs' own folder ${join(root, 'agents-now')}`);
+    expect(warnings[1]).toContain(`${kept}, a folder the CLIs' own folder was in`);
+    expect(agentHomeWarnings({ agentHome: '', formerAgentHomes: () => [] })).toEqual([]);
   });
 
   it('refuses a voice folder in a temp folder at startup, where sandboxes could replace the engine', () => {
@@ -386,17 +420,25 @@ describe('what decides how the agents run, as a working directory', () => {
     expect(agentFolderOverlap(join(home, 'relay-agents/claude-ab12cd34'), { ...o, accountsDir: o.agentHome })).toBe(
       join(home, 'relay-agents'),
     );
-    // The folders the CLIs' own folder was in before, which still hold the accounts' folders it had there.
-    const earlier = join(home, 'old-agents');
+    // A folder the CLIs' own folder was in before, which may still hold the accounts' folders it had there: refused
+    // in a working directory that holds it (which could move them out of the rules' reach), while it is there; a
+    // project inside it is fine, as is one beside it.
+    const work = join(home, 'work');
+    const earlier = join(work, 'old-agents');
+    mkdirSync(earlier, { recursive: true });
     const moved = { ...o, formerAgentHomes: [earlier] };
-    expect(agentFolderOverlap(join(earlier, 'grok-ab12cd34'), moved)).toBe(earlier);
-    expect(agentFolderOverlap(home + '/projects', moved)).toBeUndefined();
-    expect(agentFolderOverlap(earlier, o)).toBeUndefined();
-    // As the settings give them: every folder the CLIs' homes have been in but the one now.
+    expect(agentFolderOverlap(work, moved)).toBe(earlier);
+    expect(agentFolderOverlap(earlier, moved)).toBe(earlier);
+    expect(agentFolderOverlap(join(earlier, 'proj'), moved)).toBeUndefined();
+    expect(agentFolderOverlap(join(work, 'proj'), moved)).toBeUndefined();
+    expect(agentFolderOverlap(work, o)).toBeUndefined();
+    rmSync(earlier, { recursive: true });
+    expect(agentFolderOverlap(work, moved)).toBeUndefined();
+    // As the settings give them.
     const options = agentFolderOptions({
       agentHome: o.agentHome!,
       accountsDir: o.agentHome!,
-      openAgentRoots: () => [o.agentHome!, earlier],
+      formerAgentHomes: () => [earlier],
       bin: () => '',
       env: () => ({}),
     });
