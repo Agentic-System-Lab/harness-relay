@@ -15,6 +15,8 @@ import {
   toolKey,
   type AccountUsage,
   type AgentConfig,
+  type BudgetScope,
+  type BudgetStatus,
   type ChatMessage,
   type ConversationSettings,
   type LeadAgentSettings,
@@ -34,6 +36,7 @@ import {
   attachmentLabel,
 } from '../shared/types';
 import { unknownMentions } from '../shared/mentions';
+import { roundUsd } from '../shared/budget';
 import { uiPlainText } from '../shared/ui';
 import { dataAttr, dataBody, dataLine } from './gateway';
 import { CONFIG } from './config';
@@ -493,6 +496,8 @@ export interface PlanConversation {
    * project's other chats with what each handles. The team is for this chat's part alone.
    */
   project?: PlanProject;
+  /** Active hierarchical soft budgets (Conversation / Project / Schedule), read-only for staffing guidance. */
+  budgets?: readonly BudgetStatus[];
   /**
    * The skills the user picked for the question when they picked several (`SkillUse`): the team needs a member
    * on each one's CLI, and the lead says which member uses it (`skillsForPlan()`).
@@ -833,6 +838,62 @@ ${items.join('\n')}
 `;
 }
 
+/**
+ * Read-only soft budget context (Conversation / Project / Schedule) and any existing per-member limits
+ * for the lead member's staffing decisions. Omitted completely when neither is configured.
+ */
+function budgetForLead(budgets: readonly BudgetStatus[] | undefined, agents: readonly AgentConfig[] | undefined): string {
+  const active = (budgets ?? []).filter((b) => b.limit.maxCostUsd !== undefined || b.limit.maxTokens !== undefined);
+  const memberLines = (agents ?? []).flatMap((a) => {
+    const parts: string[] = [];
+    if (a.limits?.usd !== undefined) parts.push(`$${fmtLeadUsd(a.limits.usd)}/turn`);
+    if (a.limits?.aiCredits !== undefined) parts.push(`${a.limits.aiCredits} AI credits/session`);
+    if (a.limits?.steps !== undefined) parts.push(`${a.limits.steps} steps/turn`);
+    return parts.length ? [`- @${a.name} (${a.provider}): ${parts.join(', ')}`] : [];
+  });
+  if (!active.length && !memberLines.length) return '';
+
+  const scopeLabel: Record<BudgetScope, string> = {
+    conversation: 'Conversation',
+    project: 'Project',
+    schedule: 'Schedule',
+  };
+  const lines: string[] = [];
+  if (active.length) {
+    lines.push('Active soft budget limits (set by the user; read-only — you cannot change them):');
+    for (const b of active) {
+      const parts: string[] = [];
+      if (b.limit.maxCostUsd !== undefined) {
+        const spent = roundUsd(b.usage.costUsd);
+        const rem = Math.max(0, roundUsd(b.limit.maxCostUsd - spent));
+        const cov =
+          b.usage.costUnreportedReplies > 0
+            ? `; ${b.usage.costUnreportedReplies} earlier ${b.usage.costUnreportedReplies === 1 ? 'reply' : 'replies'} did not report USD`
+            : '';
+        parts.push(`USD $${fmtLeadUsd(spent)} spent / $${fmtLeadUsd(b.limit.maxCostUsd)} limit ($${fmtLeadUsd(rem)} remaining${cov})`);
+      }
+      if (b.limit.maxTokens !== undefined) {
+        const rem = Math.max(0, b.limit.maxTokens - b.usage.totalTokens);
+        parts.push(
+          `tokens ${b.usage.totalTokens.toLocaleString('en-US')} spent / ${b.limit.maxTokens.toLocaleString('en-US')} limit (${rem.toLocaleString('en-US')} remaining)`,
+        );
+      }
+      lines.push(`- ${scopeLabel[b.scope]}: ${parts.join('; ')}${b.exceeded ? ' [LIMIT REACHED]' : ''}`);
+    }
+  }
+  if (memberLines.length) {
+    lines.push('Existing member per-turn/session limits (set by the user; read-only — kept if the member stays):', ...memberLines);
+  }
+  lines.push(
+    'Use the remaining budget and member limits as staffing guidance: when remaining USD or tokens are tight, prefer a leaner team (fewer members, fewer rounds or hops, or faster/lower-cost models) so the team finishes cleanly before hitting the soft cap.',
+  );
+  return `\n\n${lines.join('\n')}`;
+}
+
+function fmtLeadUsd(n: number): string {
+  return n === 0 || n >= 0.01 ? n.toFixed(2) : n.toFixed(4);
+}
+
 /** How the lead matches members to the work, for a design or a revision. */
 const STAFFING =
   '- Match each member to its part of the work. Choose the coding agent whose tools (built in, its own skills and MCP servers, and what it gets from the tool library) cover that part, ' +
@@ -936,7 +997,7 @@ ${ctx.staffing ? 'Some models or accounts may be unavailable because their quota
 Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
 
-The user already chose the file permission "${settings.permission}" and ${workingDirectories(settings)}; you cannot change them.
+The user already chose the file permission "${settings.permission}" and ${workingDirectories(settings)}; you cannot change them.${budgetForLead(conv.budgets, current?.agents)}
 
 Templates (built-in and saved by the user), in full:
 <templates>
@@ -1529,6 +1590,8 @@ export interface ReviseConversation {
   schedule?: { text: string; on: boolean };
   /** The folder the lead works in (the saved one), when the drawer names another one, not saved yet. */
   savedCwd?: string;
+  /** Active hierarchical soft budgets (Conversation / Project / Schedule), read-only for staffing guidance. */
+  budgets?: readonly BudgetStatus[];
 }
 
 const PERMISSIONS: Permission[] = ['read-only', 'edit', 'full'];
@@ -1632,7 +1695,7 @@ The file permission "${settings.permission}" and ${workingDirectories(settings)}
     conv.savedCwd && conv.savedCwd !== settings.cwd
       ? ` The user has not saved that working directory yet: you are running in the one saved now, ${conv.savedCwd}.`
       : ''
-  }
+  }${budgetForLead(conv.budgets, team.agents)}
 
 Templates (built-in and saved by the user), in full, in case the user refers to one:
 <templates>

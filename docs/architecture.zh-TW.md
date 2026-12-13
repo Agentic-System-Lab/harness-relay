@@ -609,6 +609,7 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 | 調高／清除預算（`PATCH /api/conversations/:id`、`PUT /api/groups/:id/task`、`PUT/DELETE /api/conversations/:id/schedule`、`leftProject()`） | 重新檢查對話、專案討論串與 `newChat` 排程對話 | 解除 `'budget'` 交還狀態（`clearBudgetHandBack()`）並即時推送最新 `budgetStatuses` |
 
   觸發上限時會在 `run_events` 寫入 `budget_exceeded`、透過 `emitConversation()` 即時推送最新 `budgetStatuses`（任何受預算涵蓋的對話在回合／執行結束時亦會推送），並發送標準的 `handBack` 收件匣與推播通知。
+- **首席成員團隊編制參考（唯讀）。** 當對話、專案或自動任務任一層有設定軟預算上限（或現有成員設有單回合／工作階段上限）時，`designTeam()` 與 `reviseTeam()` 會將 `budgetStatusesFor(conv)` 傳入 `buildPlannerPrompt()`／`buildRevisePrompt()`，以唯讀方式列出已用、上限與剩餘的美元／token，讓首席成員在餘額吃緊時優先編制更精簡的團隊，且無法修改上限。
 - **Claude Code `--max-budget-usd` 重試遞減收緊。** 當 Claude Code 回合同時受成員 `limits.usd` 與階層式美元預算限制時，`effectiveClaudeBudgetUsd()` 會傳入 `min(agentUsd, remainingScopeUsd) - inTurnSpentUsd`（最低為 0，若為 0 則直接阻擋），確保同一回合重試時不會重複給予完整的新預算。
 - **不回報美元費用 CLI 的涵蓋說明。** 未回報美元費用的 CLI（如 Codex、Cursor、Antigravity、Copilot、Muse Code）仍會計入有回報的 token 上限並受回合與時間限制保護；`BudgetUsage` 會分別統計 `costReportedReplies` 與 `costUnreportedReplies`，讓 API（`GET /api/conversations/:id/budget`）與介面（`BudgetBadge`／`BudgetFields`）清楚標示美元統計僅涵蓋有回報費用的 CLI。
 - **形式化驗證。** 階層阻擋、優先順序、剩餘美元非負與重試單調收緊不變量已於 `bend/budget_auth.bend` 建模、於 `PROOF.bend` 證明，並在 `test/bend-verify.test.ts` 與實際 TypeScript 程式碼交叉比對。

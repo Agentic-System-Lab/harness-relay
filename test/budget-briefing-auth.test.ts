@@ -7,6 +7,7 @@ import {
   conversation,
   db,
   fake,
+  finish,
   orchestrator,
   project,
   runners,
@@ -32,6 +33,7 @@ import { handBackReason } from '../src/shared/handBack';
 import { splitHandoffs } from '../src/shared/handoffs';
 import { splitSteps } from '../src/shared/steps';
 import { buildBriefing, handoffGuide, handoffSection, previewGuide, previewSection, relayGuide } from '../src/server/prompt';
+import { buildPlannerPrompt, buildRevisePrompt } from '../src/server/planner';
 import { guideTool } from '../src/server/gateway';
 import { classifyRunError } from '../src/server/turnRecovery';
 import { claudeOtherAccountSession } from '../src/server/agents/claude';
@@ -886,6 +888,135 @@ describe('Item 1: Hierarchical Soft Budget Limits', () => {
     });
     expect(taskRes.status).toBe(200);
     expect(store.getGroup(group.id)?.task?.budget).toEqual({ maxCostUsd: 12.5, maxTokens: 200_000 });
+  });
+
+  it('includes read-only soft budgets and member limits in buildPlannerPrompt() and buildRevisePrompt(), and omits them when unset', () => {
+    const baseSettings = {
+      mode: 'roundtable' as const,
+      rounds: 1,
+      maxHops: 4,
+      permission: 'read-only' as const,
+      cwd: project,
+    };
+    const ctx = { available: ['claude' as const], catalog: [], presets: [] };
+    const plainAgent = { id: 'a1', name: 'Builder', provider: 'claude' as const, role: 'Build things' };
+
+    // Omitted completely when neither budgets nor member limits are configured
+    const planPlain = buildPlannerPrompt('Build a CLI', baseSettings, ctx, {
+      current: { agents: [plainAgent], settings: baseSettings },
+    });
+    const planNoBudgetsArg = buildPlannerPrompt('Build a CLI', baseSettings, ctx, {
+      current: { agents: [plainAgent], settings: baseSettings },
+      budgets: [],
+    });
+    expect(planPlain).toBe(planNoBudgetsArg);
+    expect(planPlain).not.toContain('Active soft budget limits');
+    expect(planPlain).not.toContain('Existing member per-turn/session limits');
+
+    const revisePlain = buildRevisePrompt('Add a reviewer', { agents: [plainAgent], settings: baseSettings }, baseSettings, ctx, {
+      budgets: [],
+    });
+    expect(revisePlain).not.toContain('Active soft budget limits');
+    expect(revisePlain).not.toContain('Existing member per-turn/session limits');
+
+    // Includes all three scopes with accurate remaining USD/tokens, coverage note, read-only rule, and staffing guidance
+    const statuses = budgetStatuses([
+      {
+        scope: 'conversation',
+        limit: { maxCostUsd: 2.5, maxTokens: 50_000 },
+        usage: { costUsd: 0.75, totalTokens: 12_000, costReportedReplies: 2, costUnreportedReplies: 1 },
+      },
+      {
+        scope: 'project',
+        limit: { maxCostUsd: 10 },
+        usage: { costUsd: 4.25, totalTokens: 0, costReportedReplies: 5, costUnreportedReplies: 0 },
+      },
+      {
+        scope: 'schedule',
+        limit: { maxTokens: 100_000 },
+        usage: { costUsd: 0, totalTokens: 80_000, costReportedReplies: 0, costUnreportedReplies: 0 },
+      },
+    ]);
+    const limitedAgents = [
+      { ...plainAgent, limits: { usd: 1.25 } },
+      { id: 'a2', name: 'Helper', provider: 'goose' as const, role: 'Check', limits: { steps: 12 } },
+    ];
+
+    const planWithBudget = buildPlannerPrompt('Build a CLI', baseSettings, ctx, {
+      current: { agents: limitedAgents, settings: baseSettings },
+      budgets: statuses,
+    });
+    expect(planWithBudget).toContain('Active soft budget limits (set by the user; read-only — you cannot change them):');
+    expect(planWithBudget).toContain(
+      '- Conversation: USD $0.75 spent / $2.50 limit ($1.75 remaining; 1 earlier reply did not report USD); tokens 12,000 spent / 50,000 limit (38,000 remaining)',
+    );
+    expect(planWithBudget).toContain('- Project: USD $4.25 spent / $10.00 limit ($5.75 remaining)');
+    expect(planWithBudget).toContain('- Schedule: tokens 80,000 spent / 100,000 limit (20,000 remaining)');
+    expect(planWithBudget).toContain('Existing member per-turn/session limits (set by the user; read-only — kept if the member stays):');
+    expect(planWithBudget).toContain('- @Builder (claude): $1.25/turn');
+    expect(planWithBudget).toContain('- @Helper (goose): 12 steps/turn');
+    expect(planWithBudget).toContain('prefer a leaner team');
+
+    const reviseWithBudget = buildRevisePrompt('Trim the team', { agents: limitedAgents, settings: baseSettings }, baseSettings, ctx, {
+      budgets: statuses,
+    });
+    expect(reviseWithBudget).toContain('Active soft budget limits (set by the user; read-only — you cannot change them):');
+    expect(reviseWithBudget).toContain('- Conversation: USD $0.75 spent / $2.50 limit ($1.75 remaining');
+    expect(reviseWithBudget).toContain('- Project: USD $4.25 spent / $10.00 limit ($5.75 remaining)');
+    expect(reviseWithBudget).toContain('- Schedule: tokens 80,000 spent / 100,000 limit (20,000 remaining)');
+    expect(reviseWithBudget).toContain('- @Builder (claude): $1.25/turn');
+    expect(reviseWithBudget).toContain('- @Helper (goose): 12 steps/turn');
+  });
+
+  it('passes live budgetStatusesFor(conv) into the lead prompt during designTeam() and reviseTeam()', async () => {
+    const group = makeGroup('Lead Budget Project');
+    store.setTaskGroup(group.id, true, 'Keep costs predictable', Date.now(), { budget: { maxCostUsd: 8.0 } });
+    const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: 'Build', limits: { usd: 1.5 } }], {
+      mode: 'roundtable',
+      rounds: 1,
+      permission: 'read-only',
+      autoTeam: true,
+      autoConfirm: false,
+    });
+    conv.budget = { maxCostUsd: 2.0, maxTokens: 40_000 };
+    store.saveMeta(conv);
+    store.moveToGroup(conv.id, group.id);
+    addAgentReply(conv, { costUsd: 0.4, inputTokens: 6_000, outputTokens: 4_000 });
+
+    fake.leadReply = JSON.stringify({ choice: 'keep', reason: 'Lean team fits the remaining budget.' });
+    await orchestrator.send(conv.id, 'Plan the next step');
+    await finish(conv.id);
+
+    const leadCall = calls.find((c) => c.name === 'lead');
+    expect(leadCall).toBeDefined();
+    expect(leadCall!.prompt).toContain('Active soft budget limits (set by the user; read-only — you cannot change them):');
+    expect(leadCall!.prompt).toContain(
+      '- Conversation: USD $0.40 spent / $2.00 limit ($1.60 remaining); tokens 10,000 spent / 40,000 limit (30,000 remaining)',
+    );
+    expect(leadCall!.prompt).toContain('- Project: USD $0.40 spent / $8.00 limit ($7.60 remaining)');
+    expect(leadCall!.prompt).toContain('- @Builder (claude): $1.50/turn');
+
+    // reviseTeam() also passes live budget statuses into the lead prompt
+    const before = calls.length;
+    fake.reviseReply = JSON.stringify({
+      mode: 'roundtable',
+      rounds: 1,
+      maxHops: 4,
+      agents: [{ name: 'Builder', provider: 'claude' }],
+      reason: 'Kept a single-member team for the remaining budget.',
+    });
+    await orchestrator.reviseTeam(conv.id, {
+      request: 'Keep it lean',
+      agents: conv.agents,
+      settings: conv.settings,
+    });
+    const reviseCall = calls.slice(before).find((c) => c.name === 'reviser');
+    expect(reviseCall).toBeDefined();
+    expect(reviseCall!.prompt).toContain(
+      '- Conversation: USD $0.40 spent / $2.00 limit ($1.60 remaining); tokens 10,000 spent / 40,000 limit (30,000 remaining)',
+    );
+    expect(reviseCall!.prompt).toContain('- Project: USD $0.40 spent / $8.00 limit ($7.60 remaining)');
+    expect(reviseCall!.prompt).toContain('- @Builder (claude): $1.50/turn');
   });
 });
 

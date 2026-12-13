@@ -8873,6 +8873,7 @@ export class Orchestrator {
       if (msg.plan!.leadUnavailable) throw new Error(t().planLeadUnavailable);
       const planning: PlanUsage = { kind: 'planning' };
       stages.push(planning);
+      const budgets = this.budgetStatusesFor(conv);
       const leadRun = runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -8885,6 +8886,7 @@ export class Orchestrator {
           ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
           ...(project ? { project } : {}),
           ...(skills?.length ? { skills } : {}),
+          ...(budgets.length ? { budgets } : {}),
         }),
         systemPrompt: PLANNER_BRIEFING,
         outputSchema: PLAN_SCHEMA,
@@ -10659,6 +10661,7 @@ export class Orchestrator {
         maxAutoTeamAgents: rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents,
       };
       if (signal.aborted) throw stopped();
+      const budgets = this.budgetStatusesFor(conv);
       result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -10675,6 +10678,7 @@ export class Orchestrator {
               : undefined,
           // Told only when the drawer names another folder (not the same one spelled another way).
           savedCwd: sameFolder(place.cwd, conv.settings.cwd) ? undefined : conv.settings.cwd,
+          ...(budgets.length ? { budgets } : {}),
         }),
         systemPrompt: REVISER_BRIEFING,
         outputSchema: REVISION_SCHEMA,
