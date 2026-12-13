@@ -228,7 +228,8 @@ describe('settings search: ranking', () => {
     // As typed first: a plural that matches as it is keeps its own score.
     const exact = searchSettings(entries.en, 'servers');
     expect(exact[0]?.id).toBe('mcp');
-    for (const word of ['login', 'logout', 'quota', 'credits']) expect(first('en', word), word).toBe('claude');
+    for (const word of ['login', 'logout', 'quota']) expect(first('en', word), word).toBe('claude');
+    expect(first('en', 'credits')).toBe('copilot#limit');
     expect(first('en', 'workflows')).toBe('claude');
     expect(first('en', 'ultracode')).toBe('claude');
     expect(first('zh-TW', '額度')).toBe('claude');
@@ -236,6 +237,22 @@ describe('settings search: ranking', () => {
     // A name in the plural finds what the name does; a word that ends in s as it is (canvas) is found as it is.
     expect(ids(searchSettings(entries.en, 'gmails'))).toEqual(ids(searchSettings(entries.en, 'gmail')));
     expect(first('en', 'canvas')).toBe('ui');
+  });
+
+  it('indexes per-turn/session limits only for CLIs in AGENT_LIMITS (including open agents) with their disclosure anchor', () => {
+    const enHits = ids(searchSettings(entries.en, 'Cost limit per turn'));
+    expect(enHits[0]).toBe('claude#limit');
+    expect(enHits).not.toContain('codex');
+    expect(enHits).not.toContain('grok');
+    const zhHits = ids(searchSettings(entries['zh-TW'], '每一輪的費用上限'));
+    expect(zhHits[0]).toBe('claude#limit');
+    expect(zhHits).not.toContain('codex');
+    const claudeLimit = entries.en.find((e) => e.id === 'claude#limit')!;
+    expect(claudeLimit).toMatchObject({ section: 'claude', anchor: 'settings-limit-claude', where: ['Members', 'Claude Code'] });
+    const openIds = entries.en.filter((e) => e.id.endsWith('#limit')).map((e) => e.id);
+    expect(openIds).toEqual(['claude#limit', 'copilot#limit', 'opencode#limit', 'goose#limit']);
+    const stepHits = ids(searchSettings(entries.en, 'steps per turn'));
+    expect(stepHits).toContain('opencode#limit');
   });
 });
 

@@ -3,7 +3,15 @@
 // ranked, each leading where its own link does (#/settings/<section>, #/settings/apps/<item>). Pure: the page
 // gives it the shown language's words; tests give it both locales.
 
-import { OPEN_PROVIDERS, PROVIDERS, PROVIDER_LABEL, SERVER_LIMIT_SPECS, isOpenProvider, type Provider } from '../shared/types';
+import {
+  AGENT_LIMITS,
+  OPEN_PROVIDERS,
+  PROVIDERS,
+  PROVIDER_LABEL,
+  SERVER_LIMIT_SPECS,
+  isOpenProvider,
+  type Provider,
+} from '../shared/types';
 import { searchTerms } from '../shared/search';
 import type { Messages } from './i18n';
 import { LIMIT_GROUPS, limitGroupAnchor } from './runtimeLimits';
@@ -125,6 +133,19 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       keywords: keywordList(PROVIDER_WORDS[p]),
       shared: words(open ? 'openAgent' : 'member'),
     });
+    if (AGENT_LIMITS[p]) {
+      const cli = p as keyof typeof t.team.limit.label;
+      entries.push({
+        id: `${p}#limit`,
+        section: p,
+        anchor: limitAnchor(p),
+        title: t.team.limit.label[cli],
+        description: open ? s.defaultLimitHintOpen(PROVIDER_LABEL[p]) : s.defaultLimitHint(PROVIDER_LABEL[p]),
+        where: [cat.members, PROVIDER_LABEL[p]],
+        keywords: words('memberLimit'),
+        shared: keywordList(PROVIDER_WORDS[p]),
+      });
+    }
     if (!open) {
       entries.push({
         id: `${p}#env`,
@@ -349,7 +370,9 @@ export function searchSettings(entries: readonly SettingsEntry[], query: string)
     }
     hits.push({ entry, score, at });
   });
-  return hits.sort((x, y) => y.score - x.score || x.at - y.at).map((hit) => hit.entry);
+  return hits
+    .sort((x, y) => y.score - x.score || Number(Boolean(x.entry.anchor)) - Number(Boolean(y.entry.anchor)) || x.at - y.at)
+    .map((hit) => hit.entry);
 }
 
 /** What the page has now, for the entries it shows only once it does. */

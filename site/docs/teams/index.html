@@ -427,8 +427,12 @@
             <dd>
               For Claude Code (a cost per turn, in US dollars), Copilot (AI credits for its whole session), Goose (model
               calls per turn) and OpenCode (steps per turn): the most this member may use, which its program keeps to by
-              itself (Copilot from 1.0.119: on an older one, a member with a limit does not start its turn). Empty is no
-              limit.
+              itself (Copilot from 1.0.119: on an older one, a member with a limit does not start its turn). When left
+              blank, the member inherits the account's default limit from <b>Settings → Members</b> (shown as
+              <i>Default</i>), or has no limit if none is set there; filling a value here overrides that default for
+              this member. For Claude Code, if a conversation, project or automation <b>Soft budget limit</b> in USD is
+              also active, each turn is further tightened to the smaller of the member's effective per-turn limit (minus
+              in-turn retry spend) and the remaining USD soft budget.
             </dd>
             <dt>Member file permission</dt>
             <dd>
@@ -506,8 +510,8 @@
         <section id="change-the-team" aria-labelledby="change-the-team-title">
           <h2 id="change-the-team-title">Change the team mid-chat</h2>
           <p>
-            Click <b>⋯ → Team settings</b> in the chat's header to change roles, models, effort, per-member permissions, the mode, the permission or
-            the folder, or open <b>Advanced settings</b> for team checks and the chat's <b>Soft budget limit</b>. Changes apply from the next turn. While the team is replying, they cannot be saved (except the lead review,
+            Click <b>⋯ → Team settings</b> in the chat's header to change roles, models, effort, per-member permissions, the mode, the permission,
+            the folder, or the chat's <b>Soft budget limit</b> (right above <b>Advanced settings</b>), or open <b>Advanced settings</b> for team checks. Changes apply from the next turn. While the team is replying, they cannot be saved (except the lead review,
             steering and soft budget fields).
           </p>
           <p>

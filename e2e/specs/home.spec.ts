@@ -418,6 +418,19 @@ test.describe('the home page', () => {
       await expect(line).toContainText(/ · Lead member reviews$/);
       await more.locator('.budget-fields input').first().fill('5');
       await expect(line).toContainText(/ · Lead member reviews · Soft budget limit \$5$/);
+      // On New chat, submitting persists the soft budget, shows the header BudgetBadge, and clicking it focuses the budget input in Team settings.
+      if (route === '#/new') {
+        await tab.getByRole('textbox', { name: 'What would you like the team to do?' }).fill('Quick budget check');
+        await tab.getByRole('button', { name: 'Send question' }).click();
+        await tab.waitForURL(/#\/c\//);
+        const badge = tab.locator('.budget-badge');
+        await expect(badge).toBeVisible();
+        await expect(badge).toContainText('$5');
+        await badge.click();
+        const drawer = tab.getByRole('dialog', { name: 'Team settings' });
+        await expect(drawer).toBeVisible();
+        await expect(drawer.locator('.budget-fields input').first()).toBeFocused();
+      }
       await tab.close();
     }
   });

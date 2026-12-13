@@ -5,6 +5,7 @@ import {
   PROVIDERS,
   PROVIDER_LABEL,
   accountUsable,
+  agentLimitsFor,
   catalogFor,
   cwdSettings,
   cwdsOf,
@@ -854,7 +855,8 @@ function budgetForLead(
 ): string {
   const active = (budgets ?? []).filter((b) => b.limit.maxCostUsd !== undefined || b.limit.maxTokens !== undefined);
   const memberLines = (agents ?? []).flatMap((a) => {
-    const limits = a.limits ?? (catalog ? catalogFor(catalog, a.provider, a.account)?.defaultLimits : undefined);
+    const limits =
+      agentLimitsFor(a.provider, a.limits) ?? (catalog ? catalogFor(catalog, a.provider, a.account)?.defaultLimits : undefined);
     const parts: string[] = [];
     if (limits?.usd !== undefined) parts.push(`$${fmtLeadUsd(limits.usd)}/turn`);
     if (limits?.aiCredits !== undefined) parts.push(`${limits.aiCredits} AI credits/session`);

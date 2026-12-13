@@ -4561,8 +4561,9 @@ export const zhTW = {
         config:
           '首席成員設定, 代理設定, 首席代理, agent config, mcp, mcp server, skill, hook, tool, 工具, 內建工具, 記憶, memory, 指示, instructions, plugin, subagent',
         member:
-          '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 費用上限, 每一輪的費用上限, 執行檔, 路徑, 環境變數, env, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login',
+          '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 環境變數, env, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login',
         openAgent: '開源, 模型連線, 端點, 安裝, 更新, 模型, 步數, open source, endpoint, model',
+        memberLimit: '費用上限, 每一輪的費用上限, 單輪上限, 步數上限, 預算, 上限, cost limit, per-turn limit, steps',
         backends:
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
@@ -4845,6 +4846,7 @@ export const zhTW = {
     defaultsHint: (p: string) =>
       `使用這個帳號的成員（以及用這個帳號的首席成員）模型 / 推理強度選「預設」時，使用這裡的值；這裡也選「CLI 預設」就交給 ${p} 在這個帳號資料夾裡的設定。每個帳號各自設定。`,
     defaultLimitHint: (p: string) => `使用這個帳號的 ${p} 成員沒有在團隊設定個別指定上限時，預設套用這裡的上限；留白表示不設上限。`,
+    defaultLimitHintOpen: (p: string) => `${p} 成員沒有在團隊設定個別指定上限時，預設套用這裡的上限；留白表示不設上限。`,
     defaultLimitBad: (min: number, max: number, whole: boolean) =>
       `上限要是 ${min} 到 ${max} 之間的${whole ? '整數' : '數字'}，或留白不設。`,
     modelsError: (e: string) => `無法從 CLI 取得模型清單：${e}`,

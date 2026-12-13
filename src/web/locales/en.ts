@@ -4539,8 +4539,9 @@ export const en: Messages = {
         config:
           'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
-          'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, cost limit, per-turn limit, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
+          'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
         openAgent: 'open source, open agent, model connection, endpoint, install, update, model, steps',
+        memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
         apps: 'common apps, connect, integrations, services, connectors',
@@ -4825,6 +4826,7 @@ export const en: Messages = {
       `Used when a member of this account (or the lead member, when it runs as this account) leaves its model / effort on "Default"; choose "CLI default" here too to leave it to ${p}'s own settings in this account's folder. Each account has its own.`,
     defaultLimitHint: (p) =>
       `Used when a ${p} member of this account leaves its own limit unset in Team settings; leave empty for no limit.`,
+    defaultLimitHintOpen: (p) => `Used when a ${p} member leaves its own limit unset in Team settings; leave empty for no limit.`,
     defaultLimitBad: (min, max, whole) =>
       `The limit must be ${whole ? 'a whole number' : 'a number'} from ${min} to ${max}, or empty for none.`,
     modelsError: (e) => `Could not get the model list from the CLI: ${e}`,

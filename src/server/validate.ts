@@ -449,7 +449,7 @@ export function validateNativeOn(parts: unknown, field = 'nativeOn'): NativeOnPa
  * An account update: a name, its key (null to remove), and how it runs: strings, a valid effort,
  * `nativeOff` and `nativeOn` lists of known parts, `nativeItems` lists of ids by known kind.
  */
-export function validateAccountUpdate(input: unknown, provider?: Provider): ProviderAccountUpdate {
+export function validateAccountUpdate(input: unknown, provider: Provider): ProviderAccountUpdate {
   const u = (input ?? {}) as Record<string, unknown>;
   const out: ProviderAccountUpdate = {};
   if (u.label !== undefined) out.label = validAccountLabel(u.label);
@@ -466,7 +466,7 @@ export function validateAccountUpdate(input: unknown, provider?: Provider): Prov
       out.defaultLimits = null;
     } else if (typeof u.defaultLimits !== 'object' || Array.isArray(u.defaultLimits)) {
       bad(t().invalidField('defaultLimits'));
-    } else if (provider) {
+    } else {
       const { limits } = validAgentLimits(provider, u.defaultLimits, PROVIDER_LABEL[provider]);
       out.defaultLimits = limits ?? null;
     }

@@ -404,6 +404,11 @@ test.describe('schedules', () => {
       },
     });
     expect(conv.messages.filter((m) => m.author.kind === 'user')).toHaveLength(0);
+    // Reopening the Automation drawer shows the saved soft budget in its More settings summary line.
+    await chooseChatAction(page, 'Automation');
+    const drawer = page.getByRole('dialog', { name: 'Automation' });
+    await expect(drawer.locator('details.flow-more').first().locator('> summary')).toContainText('Soft budget limit $8');
+    await drawer.getByRole('button', { name: 'Close' }).click();
     // A new one starts afresh: every day (the suggested time), the last team choice remembered.
     await openNewAutomation(page);
     await expect(task).toHaveValue('');

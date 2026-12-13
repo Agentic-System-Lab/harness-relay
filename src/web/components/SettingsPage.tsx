@@ -1828,7 +1828,10 @@ function AccountLimit({
       </summary>
       <div className="sub-body">
         <p className="muted small">
-          {t.settings.defaultLimitHint(PROVIDER_LABEL[provider])} {t.team.limit.hint[cli](spec.min, spec.max)}
+          {isOpenProvider(provider)
+            ? t.settings.defaultLimitHintOpen(PROVIDER_LABEL[provider])
+            : t.settings.defaultLimitHint(PROVIDER_LABEL[provider])}{' '}
+          {t.team.limit.hint[cli](spec.min, spec.max)}
         </p>
         <div className="input-row">
           <input

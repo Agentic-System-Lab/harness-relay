@@ -338,7 +338,7 @@ src/
                            TaskBoard（專案看板，#/task/<id>；樣式在 src/web/taskBoard.css）、TaskMap（它的任務地圖，由 src/web/taskMap.ts 排版）、
                            TaskDepends（DependsPicker 與 DependsEditor：任務依賴哪些任務）、TaskDialogs（轉成專案、專案設定、移動警告，以及新專案共用的欄位）、ProjectAdjustments（看板上 lead 建議的調整）、
                            ChecksEditor、ChecksCard（團隊檢查：設定，以及對話裡的檢查卡片）、PublishDialog、PublishSettings（發布到雲端，以及設定 → 進階 → 發布到雲端）、
-                           ResultCard（成果卡片，經 filePlaces.ts 開啟）、PdfPreview（檔案面板裡的 PDF，用 pdf.js 繪製）、AgentEnvSettings（設定 → 進階 → 環境變數，每個 CLI 一個摺疊區）、createMenu（新對話 ▾ 和首頁的選項）、
+                           ResultCard（成果卡片，經 filePlaces.ts 開啟）、PdfPreview（檔案面板裡的 PDF，用 pdf.js 繪製）、AgentEnvSettings（設定 → 成員 → 各登入成員卡片裡的環境變數摺疊區）、createMenu（新對話 ▾ 和首頁的選項）、
                            DialogShell（設計規範裡的對話框：標題、內容、按鈕；手機上是從底部出現的面板）、DiscardConfirm（捨棄輸入的內容，或繼續編輯）、Loading（轉動的 logo）、useAfter（某件事是否已經花了一段時間）、
                            CreationPage（新對話、新自動任務與新專案的卡片，按鈕固定在底部）、CreationOptions（它們的更多設定：團隊的選項與檢查）、TaskInput（第一個問題、專案目標或自動任務的訊息）、TemplateLibrary（儲存的團隊）、
                            Flow（三步驟建立流程共用的部分）、SkillMenu（文字框的 / 技能選單，邏輯在 src/web/skills.ts）、AccountPicker（成員用它的 CLI 哪個帳號執行）、RoleText（角色說明，超過幾行就收合）、

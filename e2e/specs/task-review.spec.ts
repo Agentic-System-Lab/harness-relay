@@ -247,6 +247,10 @@ test('Project settings, a drawer as a chat’s team settings, change the name, g
   await name.fill('Launch v2');
   await goal.fill('Ship the v2 API and its docs');
   const permissions = dialog.getByRole('group', { name: en.team.permission });
+  // Soft budget limit sits directly below File permissions in Project settings (not folded in Advanced settings).
+  await expect(dialog.locator('details .budget-fields')).toHaveCount(0);
+  const [permBox, budgetBox] = await Promise.all([permissions.boundingBox(), dialog.locator('.budget-fields').boundingBox()]);
+  expect(permBox!.y + permBox!.height).toBeLessThanOrEqual(budgetBox!.y + 1);
   await permissions.getByRole('button', { name: en.permissions['read-only'].label, exact: true }).click();
   await save.click();
   await expect(dialog).toHaveCount(0);
