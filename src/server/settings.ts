@@ -1,6 +1,6 @@
 import { addWindowsGitToPath } from './gitProcess';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readdirSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   ACCOUNT_ID_RE,
@@ -356,6 +356,35 @@ const slot = (p: Provider, account = '') => `${p}\0${account}`;
  * CLIs' own (`agentHome`): Harness Relay's data folder.
  */
 export const ACCOUNTS_DIR = join(DATA_DIR, 'accounts');
+
+/**
+ * The file Harness Relay leaves in each account folder it makes (`makeAccountFolder()`). A path counts as an account
+ * folder, kept from the other accounts' and CLIs' runs, only where the folder it leads to holds it (`accountFolders()`
+ * in protect.ts): a link planted where the CLIs' own folder once was, or one folder up, then keeps nothing it points at
+ * (a working directory, to deny it to its runs, or a protected secret, to take it off a run's list), while a link the
+ * user made to an account folder they moved still counts.
+ */
+export const ACCOUNT_MARK = '.harness-relay-account';
+
+/**
+ * Make an account folder, owner-only, where missing, and leave Harness Relay's mark in it (`ACCOUNT_MARK`): only in a
+ * folder that is one itself, never through a link where it is (planted in place of one, pointing at a project, which
+ * the mark would make an account's), and only where nothing is (never through a link where the mark goes, which would
+ * write over what it points at). A link the user made to an account folder they moved leads to its mark already.
+ */
+export function makeAccountFolder(home: string): void {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  if (!lstatSync(home).isDirectory()) return;
+  try {
+    writeFileSync(
+      join(home, ACCOUNT_MARK),
+      "Harness Relay made this folder for one account of a CLI. Keep this file: the other accounts' and CLIs' runs are kept out of a folder only while it holds it.\n",
+      { flag: 'wx', mode: 0o600 },
+    );
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+  }
+}
 
 /**
  * Provider settings and app-wide settings, stored in SQLite and cached in memory.
@@ -785,7 +814,8 @@ export class SettingsStore {
    * account's besides the default one, and each default one's in the CLIs' own folder, where they are now and in
    * each agent-home folder they have been in, and every folder there named as an account's is (`<cli>-<id>`), so that
    * the copy a removed account left in a folder it moved from is kept too (only as `addAccount()` names them: a user's
-   * own `claude-code` there is not one; and never a link, which whoever can write there could point at any folder). Kept from every agent below full access but the run of that account
+   * own `claude-code` there is not one). Each only where the folder it leads to holds Harness Relay's mark
+   * (`ACCOUNT_MARK`, `accountFolders()`). Kept from every agent below full access but the run of that account
    * (`protectedReads()`, `protectSignInFolders()`; a CLI's run without those whose path its sandbox would read as a
    * pattern, `runProtectedPaths()`). Not a default account's usual home in the user's home folder (`~/.claude`), which
    * is the user's own CLI's, and which some CLIs read by themselves whatever their home.
@@ -797,7 +827,7 @@ export class SettingsStore {
       let found: string[] = [];
       try {
         found = readdirSync(root, { withFileTypes: true })
-          .filter((d) => d.isDirectory() && named.test(d.name))
+          .filter((d) => (d.isDirectory() || d.isSymbolicLink()) && named.test(d.name))
           .map((d) => join(root, d.name));
       } catch {
         // Not there (yet): what its accounts would be named still counts.
@@ -814,16 +844,30 @@ export class SettingsStore {
   }
 
   /**
-   * The account folders as they are now, made owner-only where missing: there before any run, so that a turn already
-   * running when an account first signs in is kept from its sign-in too (a sandbox keeps only what exists as it
-   * starts). Each is otherwise made when the account first runs (`env()`).
+   * The account folders as they are now, made owner-only where missing and marked as Harness Relay's
+   * (`makeAccountFolder()`): there before any run, so that a turn already running when an account first signs in is
+   * kept from its sign-in too (a sandbox keeps only what exists as it starts). Each is otherwise made when the account
+   * first runs (`env()`). The copies removed accounts left beside them, in the CLIs' own folder and the data folder's
+   * for accounts (folders there, not links), are marked too, as one an earlier version made; never one in a folder the
+   * CLIs' own folder has left, which Harness Relay no longer looks after (a link put there could lead anywhere).
    */
   makeSignInHomes(): void {
-    const homes = [...PROVIDERS.filter((p) => !isOpenProvider(p)).flatMap((p) => this.agentHomeFor(p) ?? []), ...this.accountHomes()];
-    for (const home of homes) {
+    const signIn = PROVIDERS.filter((p) => !isOpenProvider(p));
+    const named = new RegExp(`^(${signIn.join('|')})-[0-9a-f]{8}$`);
+    const left = [...new Set([this.accountsDir, ACCOUNTS_DIR])].flatMap((root) => {
+      try {
+        return readdirSync(root, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && named.test(d.name))
+          .map((d) => join(root, d.name));
+      } catch {
+        return [];
+      }
+    });
+    const homes = [...signIn.flatMap((p) => this.agentHomeFor(p) ?? []), ...this.accountHomes()];
+    for (const home of [...homes, ...left]) {
       if (this.madeHomes.has(home)) continue;
       try {
-        mkdirSync(home, { recursive: true, mode: 0o700 });
+        makeAccountFolder(home);
         this.madeHomes.add(home);
       } catch (err) {
         console.warn(`[settings] could not create ${home}: ${(err as Error).message}`);
@@ -1607,7 +1651,8 @@ export class SettingsStore {
       // Codex refuses a CODEX_HOME that does not exist.
       if (!this.madeHomes.has(home)) {
         try {
-          mkdirSync(home, { recursive: true, mode: 0o700 });
+          if (isOpenProvider(p)) mkdirSync(home, { recursive: true, mode: 0o700 });
+          else makeAccountFolder(home);
           this.madeHomes.add(home);
         } catch (err) {
           console.warn(`[settings] could not create ${home}: ${(err as Error).message}`);

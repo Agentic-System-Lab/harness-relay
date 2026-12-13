@@ -16,7 +16,7 @@ import { openHomeEnv, type OpenAgentDefinition } from './open';
 import { opencodeAgent } from './opencode';
 import { openhandsAgent } from './openhands';
 import { piAgent } from './pi';
-import { agentProtectedReads, realPath, signInFolders } from '../protect';
+import { accountFolders, agentProtectedReads, realPath, signInFolders } from '../protect';
 import { AgentRunError, type AgentRunner, type RunOptions } from './types';
 
 /** The open agents (OpenCode, Goose, Cline, OpenHands, Pi): each adapter's definition, from its own file. */
@@ -59,7 +59,7 @@ export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permi
   const given = o.protectedPaths ?? agentProtectedReads();
   const patterns = PATTERN_SANDBOXES.has(provider) && given.some((p) => /[*?[]/.test(p));
   if (!mine && !patterns) return o.protectedPaths;
-  const accounts = new Set(patterns ? (signInFolders.homes?.() ?? []).map(at) : []);
+  const accounts = new Set(patterns ? accountFolders(signInFolders.homes?.() ?? []).map(at) : []);
   const kept = given.filter((p) => {
     const real = at(p);
     return real !== mine && !(/[*?[]/.test(p) && accounts.has(real));

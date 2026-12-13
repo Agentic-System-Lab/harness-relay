@@ -43,8 +43,9 @@ process.env.RELAY_DATA_DIR = dataDir;
 // Plain `rmSync`: no server module loads here, before the test file's (they read the environment as they load).
 afterAll(() => {
   try {
-    // Two retries a second and two seconds later (Node sleeps whole seconds between them), for a file still held.
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 2, retryDelay: 1000 });
+    // One retry a second later, for a file still held (Node then waits two seconds more before it gives up: three in
+    // all, only when the folder cannot go).
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 1, retryDelay: 1000 });
   } catch (err) {
     // A file git or the antivirus still holds on Windows: the folder is a temporary one, and no test fails for it.
     // Elsewhere a folder that cannot go is a test's own leftover (a mode it did not give back), and fails the file.

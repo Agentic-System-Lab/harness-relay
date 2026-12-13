@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -42,7 +43,7 @@ import {
   windowsProtectedDirs,
 } from '../src/server/protect';
 import { withLang } from '../src/server/i18n';
-import { DATA_DIR } from '../src/server/settings';
+import { ACCOUNT_MARK, DATA_DIR, makeAccountFolder } from '../src/server/settings';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-protect-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -638,33 +639,63 @@ describe("the user's Anthropic config folder (Claude Code's profiles)", () => {
 
 describe('the account folders Harness Relay keeps (signInFolders)', () => {
   it.skipIf(process.platform === 'win32')(
-    'are kept from every agent when they exist as folders, by both names, never through a link, those the server names when none are given',
+    'are kept from every agent only where the folder a path leads to holds their mark, by both names, those the server names when none are given',
     async () => {
-      const { signInFolders } = await import('../src/server/protect');
+      const { signInFolders, accountFolders } = await import('../src/server/protect');
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-accounts-')));
       try {
         const home = join(root, 'home');
         const data = join(root, 'no-data');
-        const [made, missing] = [join(root, 'agents', 'claude-1a2b3c4d'), join(root, 'agents', 'codex-5e6f7a8b')];
-        mkdirSync(made, { recursive: true });
-        // A folder reached through a link to the folder it is in (a CLIs' own folder that is a link): by both names.
-        const linkedRoot = join(root, 'linked-agents');
-        symlinkSync(join(root, 'agents'), linkedRoot);
         const reads = (o: { signInHomes?: string[] } = {}) =>
           protectedReads({ platform: 'linux', home, dataDir: data, env: {}, computerTokenFile: undefined, ...o }).map((p) => resolve(p));
-        const through = join(linkedRoot, 'claude-1a2b3c4d');
-        expect(reads({ signInHomes: [through, missing] })).toEqual(expect.arrayContaining([through, made]));
-        expect(reads({ signInHomes: [through, missing] })).not.toContain(missing);
-        // An account folder that is itself a link (planted where the CLIs' own folder once was, pointing at a project):
-        // never kept, nor what it points at, which its runs would otherwise be denied.
-        const project = join(root, 'project');
-        mkdirSync(project);
-        const planted = join(root, 'agents', 'cursor');
-        symlinkSync(project, planted);
-        expect(reads({ signInHomes: [planted, through] })).not.toContain(project);
-        expect(reads({ signInHomes: [planted, through] })).not.toContain(planted);
-        expect(reads({ signInHomes: [planted, through] })).toContain(made);
+        // Every way a path on the list can lead somewhere, and whether it is an account folder Harness Relay made.
+        const at = (...p: string[]) => join(root, ...p);
+        makeAccountFolder(at('agents', 'claude-1a2b3c4d'));
+        mkdirSync(at('agents', 'codex-5e6f7a8b')); // a folder of that name Harness Relay never made (or an earlier version)
+        mkdirSync(at('project', 'codex'), { recursive: true }); // a checkout, its folder named as a CLI's
+        writeFileSync(at('project', '.env'), 'X=1');
+        makeAccountFolder(at('moved', 'grok-0a0b0c0d')); // an account folder the user moved elsewhere
+        mkdirSync(at('fake', 'claude'), { recursive: true });
+        symlinkSync(at('project', '.env'), at('fake', 'claude', ACCOUNT_MARK)); // a mark that is a link
+        symlinkSync(at('agents'), at('linked-agents')); // a CLIs' own folder that is a link the user made
+        symlinkSync(at('project'), at('old')); // a folder the CLIs' own folder left, replaced by a link one folder up
+        mkdirSync(at('agents2'));
+        symlinkSync(at('project'), at('agents2', 'cursor')); // a link planted where an account folder would be
+        symlinkSync(at('project', '.env'), at('agents2', 'copilot')); // and one to a file
+        symlinkSync(at('moved', 'grok-0a0b0c0d'), at('agents2', 'grok-0a0b0c0d')); // the user's link to the moved one
+        const cases: [string, string | undefined][] = [
+          [at('agents', 'claude-1a2b3c4d'), at('agents', 'claude-1a2b3c4d')],
+          [at('linked-agents', 'claude-1a2b3c4d'), at('agents', 'claude-1a2b3c4d')],
+          [at('agents2', 'grok-0a0b0c0d'), at('moved', 'grok-0a0b0c0d')],
+          [at('agents', 'codex-5e6f7a8b'), undefined],
+          [at('old', 'codex'), undefined],
+          [at('agents2', 'cursor'), undefined],
+          [at('agents2', 'copilot'), undefined],
+          [at('fake', 'claude'), undefined],
+          [at('agents', 'muse-9a9b9c9d'), undefined], // missing
+        ];
+        const all = reads({ signInHomes: cases.map(([path]) => path) });
+        for (const [path, made] of cases) {
+          expect(accountFolders([path]), path).toEqual(made ? [...new Set([path, made])] : []);
+          if (made) expect(all, path).toEqual(expect.arrayContaining([path, made]));
+          else expect(all, path).not.toContain(path);
+        }
+        // Harness Relay never marks through a link: not where the folder is (planted in place of one), nor where the
+        // mark goes (which it would write over).
+        writeFileSync(at('project', 'notes'), 'mine');
+        mkdirSync(at('agents3', 'claude'), { recursive: true });
+        symlinkSync(at('project', 'notes'), at('agents3', 'claude', ACCOUNT_MARK));
+        symlinkSync(at('project'), at('agents3', 'cursor'));
+        makeAccountFolder(at('agents3', 'claude'));
+        makeAccountFolder(at('agents3', 'cursor'));
+        expect(readFileSync(at('project', 'notes'), 'utf8')).toBe('mine');
+        expect(existsSync(at('project', ACCOUNT_MARK))).toBe(false);
+        expect(accountFolders([at('agents3', 'claude'), at('agents3', 'cursor')])).toEqual([]);
+        // Nothing a planted link or an unmarked folder leads to: the project, its secret, its checkout.
+        for (const target of [at('project'), at('project', '.env'), at('project', 'codex'), at('agents', 'codex-5e6f7a8b')])
+          expect(all, target).not.toContain(target);
         // None given: the server's, none in tests.
+        const made = at('agents', 'claude-1a2b3c4d');
         expect(reads()).not.toContain(made);
         signInFolders.homes = () => [made];
         try {
@@ -694,7 +725,7 @@ describe('the account folders Harness Relay keeps (signInFolders)', () => {
           signInHomes: () => [made],
           makeSignInHomes: () => {
             makes++;
-            mkdirSync(made, { recursive: true });
+            makeAccountFolder(made);
           },
         });
         expect(makes).toBe(1);
