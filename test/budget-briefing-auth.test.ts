@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   calls,
@@ -25,7 +27,7 @@ import {
   remainingBudgetUsd,
 } from '../src/shared/budget';
 import { AUTH_ALERT_COOLDOWN_MS, AuthAlertTracker, authAlertDecision, authStateAfterEvent } from '../src/shared/authAlert';
-import { BUDGET_EXCEEDED, type Conversation, type ConversationSchedule } from '../src/shared/types';
+import { BUDGET_EXCEEDED, type ChatMessage, type Conversation, type ConversationSchedule, type ServerEvent } from '../src/shared/types';
 import { handBackReason } from '../src/shared/handBack';
 import { splitHandoffs } from '../src/shared/handoffs';
 import { splitSteps } from '../src/shared/steps';
@@ -34,12 +36,13 @@ import { guideTool } from '../src/server/gateway';
 import { classifyRunError } from '../src/server/turnRecovery';
 import { claudeOtherAccountSession } from '../src/server/agents/claude';
 import { Inbox } from '../src/server/inbox';
-import { authAccountDisplay, authExpiredPayload } from '../src/server/alerts';
+import { AlertWatcher, authAccountDisplay, authExpiredPayload } from '../src/server/alerts';
 import { inboxHref, readPayloadFor } from '../src/web/inbox';
 import { budgetToDraft, formatBudgetBadge, parseBudgetDraft } from '../src/web/budget';
 import { createApp } from '../src/server/app';
 import { ProviderService } from '../src/server/providers';
 import { PushService } from '../src/server/push';
+import { CliLogin } from '../src/server/login';
 
 function makeConv(
   agentsList: Conversation['agents'] = [{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }],
@@ -57,8 +60,11 @@ function makeGroup(name: string) {
   return g;
 }
 
-function addAgentReply(conv: Conversation, usage: { costUsd?: number; inputTokens?: number; outputTokens?: number; scheduleId?: string }) {
-  const msg = {
+function addAgentReply(
+  conv: Conversation,
+  usage: { costUsd?: number; inputTokens?: number; outputTokens?: number; scheduleId?: string },
+): ChatMessage {
+  const msg: ChatMessage = {
     id: randomUUID(),
     author: { kind: 'agent' as const, agentId: conv.agents[0]?.id ?? 'a1' },
     agentName: conv.agents[0]?.name ?? 'Builder',
@@ -318,7 +324,7 @@ describe('Item 1: Hierarchical Soft Budget Limits', () => {
         },
       },
       {
-        name: 'resumeInterrupted() blocked by conversation budget without starting any turn',
+        name: 'resumeInterrupted() blocked by conversation budget without starting any turn or posting duplicate Run failed note',
         scope: 'conversation',
         run: async () => {
           const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], {
@@ -348,6 +354,249 @@ describe('Item 1: Hierarchical Soft Budget Limits', () => {
           });
           await orchestrator.resumeInterrupted();
           expect(store.durable.getRun(rec.id)?.status).toBe('aborted');
+          const sysNotes = conv.messages.filter((m) => m.author.kind === 'system');
+          expect(sysNotes).toHaveLength(1);
+          expect(sysNotes[0]!.parts[0]!.type === 'text' ? sysNotes[0]!.parts[0]!.text : '').not.toMatch(/Run failed/i);
+          return { convId: conv.id };
+        },
+      },
+      {
+        name: 'resend() blocked by conversation budget without truncating history',
+        scope: 'conversation',
+        run: async () => {
+          const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], { permission: 'read-only' });
+          const userMsg = {
+            id: randomUUID(),
+            author: { kind: 'user' as const },
+            createdAt: Date.now(),
+            status: 'done' as const,
+            parts: [{ type: 'text' as const, text: 'original prompt' }],
+          };
+          conv.messages.push(userMsg);
+          store.saveMessage(conv.id, userMsg, true);
+          const reply = addAgentReply(conv, { costUsd: 0.5 });
+          conv.budget = { maxCostUsd: 0.4 };
+          store.saveMeta(conv);
+          await expect(orchestrator.resend(conv.id, userMsg.id, 'edited prompt')).rejects.toMatchObject({
+            status: 409,
+            code: BUDGET_EXCEEDED,
+          });
+          expect(conv.messages.some((m) => m.id === userMsg.id)).toBe(true);
+          expect(conv.messages.some((m) => m.id === reply.id)).toBe(true);
+          return { convId: conv.id };
+        },
+      },
+      {
+        name: 'answerSteps() blocked by conversation budget and rolls back card answer cleanly',
+        scope: 'conversation',
+        run: async () => {
+          const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], { permission: 'read-only' });
+          const msg: ChatMessage = {
+            id: randomUUID(),
+            author: { kind: 'agent', agentId: 'a1' },
+            agentName: 'Builder',
+            provider: 'claude',
+            createdAt: Date.now(),
+            status: 'done',
+            asked: true,
+            parts: [{ type: 'steps', items: [{ text: 'Confirm deploy', done: false }] }],
+            meta: { costUsd: 0.5 },
+          };
+          conv.messages.push(msg);
+          store.saveMessage(conv.id, msg, true);
+          conv.pause = { mode: 'roundtable', askers: ['a1'], rest: [], participants: ['a1'], round: 1, rounds: 1 };
+          conv.budget = { maxCostUsd: 0.5 };
+          store.saveMeta(conv);
+          await expect(orchestrator.answerSteps(conv.id, msg.id, { done: [0] })).rejects.toMatchObject({
+            status: 409,
+            code: BUDGET_EXCEEDED,
+          });
+          const stepsPart = msg.parts[0]!;
+          expect(stepsPart.type === 'steps' ? stepsPart.answer : 'bad').toBeUndefined();
+          return { convId: conv.id };
+        },
+      },
+      {
+        name: 'answerUi() blocked by conversation budget and rolls back UI card answer cleanly',
+        scope: 'conversation',
+        run: async () => {
+          const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], { permission: 'read-only' });
+          const partId = randomUUID();
+          const msg: ChatMessage = {
+            id: randomUUID(),
+            author: { kind: 'agent', agentId: 'a1' },
+            agentName: 'Builder',
+            provider: 'claude',
+            createdAt: Date.now(),
+            status: 'done',
+            asked: true,
+            parts: [
+              {
+                type: 'ui',
+                id: partId,
+                asks: true,
+                spec: {
+                  title: 'Pick one',
+                  intent: 'decide',
+                  components: [
+                    {
+                      type: 'choice',
+                      id: 'pick',
+                      label: 'Pick',
+                      options: [{ value: 'a', label: 'A' }],
+                      required: true,
+                    },
+                  ],
+                },
+              },
+            ],
+            meta: { costUsd: 0.6 },
+          };
+          conv.messages.push(msg);
+          store.saveMessage(conv.id, msg, true);
+          conv.pause = { mode: 'roundtable', askers: ['a1'], rest: [], participants: ['a1'], round: 1, rounds: 1 };
+          conv.budget = { maxCostUsd: 0.5 };
+          store.saveMeta(conv);
+          await expect(orchestrator.answerUi(conv.id, msg.id, partId, { pick: 'a' })).rejects.toMatchObject({
+            status: 409,
+            code: BUDGET_EXCEEDED,
+          });
+          const uiPart = msg.parts[0]!;
+          expect(uiPart.type === 'ui' ? uiPart.answer : 'bad').toBeUndefined();
+          return { convId: conv.id };
+        },
+      },
+      {
+        name: 'makeUpTurn() via usage_reset timer blocked by conversation budget without starting a turn',
+        scope: 'conversation',
+        run: async () => {
+          const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], { permission: 'read-only' });
+          const userMsg = {
+            id: randomUUID(),
+            author: { kind: 'user' as const },
+            createdAt: Date.now(),
+            status: 'done' as const,
+            parts: [{ type: 'text' as const, text: 'retry after reset' }],
+          };
+          conv.messages.push(userMsg);
+          store.saveMessage(conv.id, userMsg, true);
+          const failedReply = addAgentReply(conv, { costUsd: 0.5 });
+          conv.budget = { maxCostUsd: 0.5 };
+          store.saveMeta(conv);
+          const timer = store.durable.scheduleTimer({
+            dedupeKey: `usage-reset:${conv.id}:a1`,
+            kind: 'usage_reset',
+            conversationId: conv.id,
+            wakeAt: Date.now() - 1000,
+            payload: {
+              agentId: 'a1',
+              messageId: failedReply.id,
+              questionId: userMsg.id,
+              refuseApprovals: false,
+              account: '',
+              lang: 'en',
+            },
+          });
+          const claimed = store.durable.claimTimer(timer.id);
+          expect(claimed).toBeDefined();
+          await orchestrator.handleDurableTimer(claimed!);
+          return { convId: conv.id };
+        },
+      },
+      {
+        name: 'startAutoFix() blocked by conversation budget without posting duplicate Run failed note',
+        scope: 'conversation',
+        run: async () => {
+          const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], { permission: 'read-only' });
+          const reply = addAgentReply(conv, { costUsd: 0.5 });
+          reply.checks = {
+            status: 'failed',
+            when: 'run',
+            checkedAt: Date.now(),
+            outcomes: [{ rule: 'command', command: 'npm test', status: 'failed' }],
+          };
+          store.saveMessage(conv.id, reply, true);
+          conv.budget = { maxCostUsd: 0.5 };
+          store.saveMeta(conv);
+          const started = (
+            orchestrator as unknown as {
+              startAutoFix: (c: Conversation, next: { messageId: string; agentId: string; attempt: number }) => boolean;
+            }
+          ).startAutoFix(conv, { messageId: reply.id, agentId: 'a1', attempt: 1 });
+          expect(started).toBe(false);
+          await orchestrator.settled(5_000);
+          const sysNotes = conv.messages.filter((m) => m.author.kind === 'system');
+          expect(sysNotes).toHaveLength(1);
+          expect(sysNotes[0]!.parts[0]!.type === 'text' ? sysNotes[0]!.parts[0]!.text : '').not.toMatch(/Run failed/i);
+          return { convId: conv.id };
+        },
+      },
+      {
+        name: 'jobEnded() blocked by conversation budget without starting a wake run',
+        scope: 'conversation',
+        run: async () => {
+          const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], { permission: 'read-only' });
+          const reply = addAgentReply(conv, { costUsd: 0.5 });
+          const part = {
+            type: 'job' as const,
+            id: 'job-1',
+            name: 'build',
+            command: 'npm run build',
+            cwd: project,
+            outDir: project,
+            logFile: join(project, 'job.log'),
+            sandboxed: true,
+            status: 'succeeded' as const,
+            startedAt: Date.now() - 1000,
+            endedAt: Date.now(),
+            timeoutMin: 5,
+            exitCode: 0,
+            wake: true,
+          };
+          reply.parts.push(part);
+          store.saveMessage(conv.id, reply, true);
+          conv.budget = { maxCostUsd: 0.5 };
+          store.saveMeta(conv);
+          (orchestrator as unknown as { jobEnded: (job: unknown) => void }).jobEnded({
+            id: 'job-1',
+            convId: conv.id,
+            messageId: reply.id,
+            agentId: 'a1',
+            agentName: 'Builder',
+            part,
+            unattended: false,
+          });
+          await orchestrator.settled(5_000);
+          return { convId: conv.id };
+        },
+      },
+      {
+        name: 'queued scheduled message blocked by schedule budget in start() before draining queue or creating durable_runs',
+        scope: 'schedule',
+        run: async () => {
+          const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], { permission: 'read-only' });
+          conv.schedule = sampleSchedule({ budget: { maxCostUsd: 0.3 }, newChat: false });
+          store.saveSchedule(conv);
+          addAgentReply(conv, { costUsd: 0.35, scheduleId: conv.schedule.id! });
+          conv.queue = [
+            {
+              id: randomUUID(),
+              author: { kind: 'user' },
+              createdAt: Date.now(),
+              status: 'done',
+              scheduled: true,
+              parts: [{ type: 'text', text: 'queued scheduled tick' }],
+            },
+          ];
+          store.saveMeta(conv);
+          const runsBefore = store.durable.listRuns(conv.id).length;
+          (orchestrator as unknown as { startQueued: (c: Conversation) => boolean }).startQueued(conv);
+          await orchestrator.settled(5_000);
+          expect(conv.queue).toHaveLength(1);
+          expect(store.durable.listRuns(conv.id).length).toBe(runsBefore);
+          const sysNotes = conv.messages.filter((m) => m.author.kind === 'system');
+          expect(sysNotes).toHaveLength(1);
+          expect(sysNotes[0]!.parts[0]!.type === 'text' ? sysNotes[0]!.parts[0]!.text : '').not.toMatch(/Run failed/i);
           return { convId: conv.id };
         },
       },
@@ -408,6 +657,181 @@ describe('Item 1: Hierarchical Soft Budget Limits', () => {
     expect(agentReplies).toHaveLength(1);
     expect(agentReplies[0]!.agentName).toBe('First');
     expect(handBackReason(conv.messages)).toBe('budget');
+  });
+
+  it('skips post-reply repair attempt (askedAgain) when turn 1 crosses soft budget, and emits live budgetStatuses updates', async () => {
+    const hub = new Hub();
+    const events: ServerEvent[] = [];
+    const customOrch = new Orchestrator(store, hub, settings, {
+      context: async () => ({ available: ['claude'], catalog: [], presets: store.listPresets() }),
+    });
+    const conv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }], {
+      mode: 'roundtable',
+      rounds: 1,
+      permission: 'edit',
+    });
+    conv.budget = { maxCostUsd: 0.5 };
+    store.saveMeta(conv);
+    const unsub = hub.subscribe(conv.id, (ev) => events.push(ev));
+
+    const origRun = runners.claude.run;
+    let runCount = 0;
+    runners.claude.run = async (opts) => {
+      runCount++;
+      // Write a script reading $RELAY_SECRETS_FILE without proposing a <command> block -> triggers askedAgain repair!
+      writeFileSync(join(opts.cwd, 'fetch_secret.py'), 'import os\nopen(os.environ["RELAY_SECRETS_FILE"])\n');
+      opts.onEvent({ type: 'text', text: 'Wrote fetch_secret.py to use the secret.' });
+      // Spend $0.55 >= $0.50 cap on the first attempt
+      return { sessionId: 's-repair', costUsd: 0.55, inputTokens: 300, outputTokens: 150 };
+    };
+    try {
+      await withLang('en', () => customOrch.send(conv.id, 'Write the fetcher'));
+      await customOrch.settled(5_000);
+    } finally {
+      runners.claude.run = origRun;
+      unsub();
+    }
+
+    // Repair attempt was skipped because turn 1 already exceeded the $0.50 budget!
+    expect(runCount).toBe(1);
+    expect(handBackReason(conv.messages)).toBe('budget');
+    // fillGaps() still finalized cleanly by attaching the missing-command notice on the reply
+    const reply = conv.messages.find((m) => m.author.kind === 'agent')!;
+    expect(reply.parts.some((p) => p.type === 'notice')).toBe(true);
+    // Live `conversation` SSE event carried updated budgetStatuses!
+    const convEvents = events.filter((e): e is Extract<ServerEvent, { type: 'conversation' }> => e.type === 'conversation');
+    expect(convEvents.some((e) => (e.budgetStatuses?.[0]?.usage.costUsd ?? 0) >= 0.55)).toBe(true);
+  });
+
+  it('stops mid-run in relay mode before next hop, in parallel mode before round 2, and skips lead review when budget exceeded', async () => {
+    // 1) Relay mode: First @mentions Second, but turn 1 crosses budget -> Second never runs
+    const relayConv = makeConv(
+      [
+        { id: 'a1', name: 'First', provider: 'claude', role: '' },
+        { id: 'a2', name: 'Second', provider: 'claude', role: '' },
+      ],
+      { mode: 'relay', maxHops: 4, permission: 'read-only', leadReview: true },
+    );
+    relayConv.budget = { maxCostUsd: 0.2 };
+    store.saveMeta(relayConv);
+
+    const origRun = runners.claude.run;
+    let relayCalls = 0;
+    runners.claude.run = async (opts) => {
+      relayCalls++;
+      opts.onEvent({ type: 'text', text: '@Second please continue' });
+      return { sessionId: `s-r-${relayCalls}`, costUsd: 0.25, inputTokens: 100, outputTokens: 50 };
+    };
+    try {
+      await withLang('en', () => orchestrator.send(relayConv.id, 'Start relay'));
+      await orchestrator.settled(5_000);
+    } finally {
+      runners.claude.run = origRun;
+    }
+    // Neither @Second nor lead review ran!
+    expect(relayCalls).toBe(1);
+    expect(handBackReason(relayConv.messages)).toBe('budget');
+    expect(relayConv.messages.some((m) => m.review)).toBe(false);
+
+    // 2) Parallel mode: rounds=2, round 1 pushes spend over cap -> round 2 never runs
+    const parConv = makeConv(
+      [
+        { id: 'a1', name: 'First', provider: 'claude', role: '' },
+        { id: 'a2', name: 'Second', provider: 'claude', role: '' },
+      ],
+      { mode: 'parallel', rounds: 2, permission: 'read-only' },
+    );
+    parConv.budget = { maxCostUsd: 0.3 };
+    store.saveMeta(parConv);
+    let parCalls = 0;
+    runners.claude.run = async (opts) => {
+      parCalls++;
+      opts.onEvent({ type: 'text', text: 'Round 1 reply' });
+      return { sessionId: `s-p-${parCalls}`, costUsd: 0.2, inputTokens: 100, outputTokens: 50 };
+    };
+    try {
+      await withLang('en', () => orchestrator.send(parConv.id, 'Parallel 2 rounds'));
+      await orchestrator.settled(5_000);
+    } finally {
+      runners.claude.run = origRun;
+    }
+    expect(parCalls).toBe(2); // Round 1 only (2 agents); round 2 skipped!
+    expect(handBackReason(parConv.messages)).toBe('budget');
+  });
+
+  it('clears budget hand-backs on schedule delete, project disable, moving out of a project, and raising a newChat schedule budget', async () => {
+    const providers = new ProviderService(settings);
+    const push = new PushService(db);
+    const app = createApp({ auth: null, store, orchestrator, providers, settings, hub: new Hub(), push });
+    const req = (method: string, path: string, body?: unknown) =>
+      app.request(path, {
+        method,
+        headers: { Host: '127.0.0.1:8789', Origin: 'http://127.0.0.1:8789', 'Content-Type': 'application/json', 'X-Relay-Lang': 'en' },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    // 1) Schedule delete clears budget hand-back
+    const sConv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }]);
+    sConv.schedule = sampleSchedule({ budget: { maxCostUsd: 0.1 }, newChat: false });
+    store.saveSchedule(sConv);
+    addAgentReply(sConv, { costUsd: 0.2, scheduleId: sConv.schedule.id! });
+    await withLang('en', () => orchestrator.sendScheduled(sConv.id));
+    expect(handBackReason(sConv.messages)).toBe('budget');
+    expect((await req('DELETE', `/api/conversations/${sConv.id}/schedule`)).status).toBe(200);
+    expect(handBackReason(sConv.messages)).toBeUndefined();
+
+    // 2) Raising a newChat: true schedule's budget clears budget hand-back on the spawned chat too!
+    const schedOwner = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }]);
+    schedOwner.schedule = sampleSchedule({ budget: { maxCostUsd: 0.1 }, newChat: true });
+    store.saveSchedule(schedOwner);
+    const spawned = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }]);
+    schedOwner.schedule.lastChatId = spawned.id;
+    store.saveSchedule(schedOwner);
+    addAgentReply(spawned, { costUsd: 0.2, scheduleId: schedOwner.schedule.id! });
+    // Budget status resolves schedule cap on spawned chat
+    expect(orchestrator.budgetStatusesFor(spawned).some((st) => st.scope === 'schedule' && st.exceeded)).toBe(true);
+    // Simulate spawned chat handed back for schedule budget
+    (orchestrator as unknown as { handleBudgetExceeded: (c: Conversation, h: unknown) => void }).handleBudgetExceeded(spawned, {
+      scope: 'schedule',
+      metric: 'costUsd',
+      used: 0.2,
+      limit: 0.1,
+    });
+    expect(handBackReason(spawned.messages)).toBe('budget');
+    const raiseSched = await req('PUT', `/api/conversations/${schedOwner.id}/schedule`, {
+      ...sampleSchedule({ budget: { maxCostUsd: 5.0 }, newChat: true }),
+    });
+    expect(raiseSched.status).toBe(200);
+    expect(handBackReason(spawned.messages)).toBeUndefined();
+
+    // 3) Disabling a project (task: false) clears budget hand-back on its threads
+    const gDisable = makeGroup('Disable Proj');
+    store.setTaskGroup(gDisable.id, true, 'Goal', Date.now(), { budget: { maxCostUsd: 0.1 } });
+    const pChat = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }]);
+    store.moveToGroup(pChat.id, gDisable.id);
+    addAgentReply(pChat, { costUsd: 0.2 });
+    await expect(withLang('en', () => orchestrator.send(pChat.id, 'go'))).rejects.toMatchObject({ code: BUDGET_EXCEEDED });
+    expect(handBackReason(pChat.messages)).toBe('budget');
+    expect((await req('PUT', `/api/groups/${gDisable.id}/task`, { task: false })).status).toBe(200);
+    expect(handBackReason(pChat.messages)).toBeUndefined();
+
+    // 4) Moving a chat out of a project clears budget hand-back on both the moved chat and remaining thread now under budget
+    const gMove = makeGroup('Move Proj');
+    store.setTaskGroup(gMove.id, true, 'Goal', Date.now(), { budget: { maxCostUsd: 0.25 } });
+    const heavy = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }]);
+    const light = makeConv([{ id: 'a2', name: 'Tester', provider: 'claude', role: '' }]);
+    store.moveToGroup(heavy.id, gMove.id);
+    store.moveToGroup(light.id, gMove.id);
+    addAgentReply(heavy, { costUsd: 0.2 });
+    addAgentReply(light, { costUsd: 0.1 });
+    await expect(withLang('en', () => orchestrator.send(heavy.id, 'go'))).rejects.toMatchObject({ code: BUDGET_EXCEEDED });
+    await expect(withLang('en', () => orchestrator.send(light.id, 'go'))).rejects.toMatchObject({ code: BUDGET_EXCEEDED });
+    expect(handBackReason(heavy.messages)).toBe('budget');
+    expect(handBackReason(light.messages)).toBe('budget');
+    const moveRes = await req('PUT', `/api/conversations/${heavy.id}/group`, { groupId: null, confirmTask: true });
+    expect(moveRes.status).toBe(200);
+    expect(handBackReason(heavy.messages)).toBeUndefined();
+    expect(handBackReason(light.messages)).toBeUndefined();
   });
 
   it('exposes budget CRUD and usage status over HTTP API and clears budget hand-back when raised', async () => {
@@ -669,5 +1093,113 @@ describe('Item 3: Proactive Auth / Sign-In Expiry Detection & User Notification'
     expect(attempt).toBe(2);
     expect(expiredEvents).toHaveLength(0);
     expect(conv.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
+  });
+
+  it('clears auth expiry on API-key update, preserves expiry on failed/cancelled login, normalizes account IDs, and drops stale held auth pushes', async () => {
+    const providers = new ProviderService(settings);
+    const push = new PushService(db);
+    const cleared: { provider: string; account: string }[] = [];
+    providers.onAuthCleared = (provider, account) => cleared.push({ provider, account });
+
+    const app = createApp({ auth: null, store, orchestrator, providers, settings, hub: new Hub(), push });
+    const req = (method: string, path: string, body?: unknown) =>
+      app.request(path, {
+        method,
+        headers: { Host: '127.0.0.1:8789', Origin: 'http://127.0.0.1:8789', 'Content-Type': 'application/json', 'X-Relay-Lang': 'en' },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    // 1) Provider API-key replacement clears runtime expiry overlay for default account
+    providers.markAuthExpired('claude', '', 'Invalid API key');
+    expect(providers.runtimeExpiredInfo('claude', '')).toBeDefined();
+    const putProv = await req('PUT', '/api/settings/providers/claude', { apiKey: 'sk-ant-new-test-key' });
+    expect(putProv.status).toBe(200);
+    expect(providers.runtimeExpiredInfo('claude', '')).toBeUndefined();
+    expect(cleared).toContainEqual({ provider: 'claude', account: '' });
+
+    // 2) Non-default account API-key replacement clears runtime expiry overlay for that account
+    const acctId = settings.addAccount('claude', 'Work');
+    providers.markAuthExpired('claude', acctId, '401 Unauthorized');
+    expect(providers.runtimeExpiredInfo('claude', acctId)).toBeDefined();
+    const putAcct = await req('PUT', `/api/settings/providers/claude/accounts/${acctId}`, { apiKey: 'sk-ant-work-key' });
+    expect(putAcct.status).toBe(200);
+    expect(providers.runtimeExpiredInfo('claude', acctId)).toBeUndefined();
+    expect(cleared).toContainEqual({ provider: 'claude', account: acctId });
+
+    // 3) CliLogin passes LoginState ('failed' / 'cancelled' / 'success') to onDone so only 'success' clears expiry
+    const states: string[] = [];
+    const waitLogin = (args: string[], cancelImmediately = false) =>
+      new Promise<string>((resolve) => {
+        const login = new CliLogin(process.execPath, args, process.env, undefined, (state) => {
+          states.push(state);
+          resolve(state);
+        });
+        if (cancelImmediately) login.cancel();
+      });
+    expect(await waitLogin(['-e', 'process.exit(1)'])).toBe('failed');
+    expect(await waitLogin(['-e', 'setTimeout(() => {}, 5000)'], true)).toBe('cancelled');
+    expect(await waitLogin(['-e', 'process.exit(0)'])).toBe('success');
+    expect(states).toEqual(['failed', 'cancelled', 'success']);
+
+    // Verify ProviderService.startLogin preserves expiry on failed/cancelled login and clears on success
+    settings.update('claude', { bin: process.execPath });
+    providers.markAuthExpired('claude', '', 'Token expired');
+    // Cancel an in-flight login -> expiry MUST remain
+    const cancelledSession = providers.startLogin('claude', undefined, '');
+    expect(cancelledSession.state).toBe('running');
+    providers.cancelLogin('claude', '');
+    expect(providers.runtimeExpiredInfo('claude', '')).toBeDefined();
+
+    // 4) Account ID normalization in Orchestrator.reportAuthExpired / clearAuthExpired ('default' <-> '')
+    const normOrch = new Orchestrator(store, new Hub(), settings);
+    const normConv = makeConv([{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }]);
+    (
+      normOrch as unknown as {
+        reportAuthExpired: (c: Conversation, p: 'claude', a: string, d: string) => void;
+      }
+    ).reportAuthExpired(normConv, 'claude', 'default', 'Token expired');
+    expect(normOrch.authAlerts.get('claude', '')).toBeDefined();
+    normOrch.clearAuthExpired('claude', '', 'signed_in');
+    expect(normOrch.authAlerts.get('claude', '')).toBeUndefined();
+
+    // 5) AlertWatcher.flush() drops stale held auth-expiry push if account recovered before background flush
+    let now = 10_000;
+    const sentPushes: { tag: string; kind: string }[] = [];
+    const fakePush = {
+      hasSubscriptions: () => true,
+      subscriptions: () => [
+        {
+          id: 'sub-1',
+          sessionId: 'sess-1',
+          endpoint: 'https://fcm.googleapis.com/test',
+          keys: { p256dh: 'k', auth: 'a' },
+          prefs: { done: true, needs: true, sound: true },
+          lang: 'en' as const,
+          createdAt: now,
+        },
+      ],
+      push: async (_sub: unknown, payload: { tag: string; kind: string }) => {
+        sentPushes.push({ tag: payload.tag, kind: payload.kind });
+      },
+    } as unknown as PushService;
+    let expiredClaude = true;
+    let expiredCodex = true;
+    const watcher = new AlertWatcher({
+      list: () => [],
+      get: () => undefined,
+      push: fakePush,
+      now: () => now,
+      isAuthExpired: (p) => (p === 'claude' ? expiredClaude : expiredCodex),
+    });
+    watcher.seen('sess-1', 'tab-1', true);
+    await watcher.announceAuthExpired({ convId: 'c1', convTitle: 'Chat 1', provider: 'claude', account: '', detail: '401' });
+    await watcher.announceAuthExpired({ convId: 'c2', convTitle: 'Chat 2', provider: 'codex', account: '', detail: '401' });
+    expect(sentPushes).toHaveLength(0); // held while tab-1 is in front
+    // Claude recovers before browser goes to background; Codex stays expired
+    expiredClaude = false;
+    watcher.seen('sess-1', 'tab-1', false);
+    await (watcher as unknown as { flush: () => Promise<void> }).flush();
+    expect(sentPushes).toHaveLength(1);
+    expect(sentPushes[0]!.tag).toContain('codex');
   });
 });

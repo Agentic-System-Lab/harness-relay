@@ -3861,6 +3861,22 @@ export class Store {
     return this.usageRowToBudgetUsage(row);
   }
 
+  /** Find the owning conversation ID for an automation (`schedules.made_id`). */
+  scheduleSourceByMadeId(scheduleId: string): string | undefined {
+    const row = this.db.prepare('SELECT conversation_id FROM schedules WHERE made_id = ?').get(scheduleId) as
+      { conversation_id: string } | undefined;
+    return row?.conversation_id;
+  }
+
+  /** Find every conversation that has messages recorded under an automation (`messages.schedule_id`). */
+  conversationsByScheduleId(scheduleId: string): string[] {
+    if (this.dirty.size) this.flushAll();
+    const rows = this.db.prepare('SELECT DISTINCT conversation_id FROM messages WHERE schedule_id = ?').all(scheduleId) as {
+      conversation_id: string;
+    }[];
+    return rows.map((r) => r.conversation_id);
+  }
+
   /** Automations saved on the project's tasks, in the tasks' order (live cache wins over disk). */
   private taskAutomations(groupId: string, threads: readonly TaskThread[]): TaskAutomation[] {
     if (!threads.length) return [];

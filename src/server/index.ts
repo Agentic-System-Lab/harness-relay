@@ -347,6 +347,7 @@ const alerts = new AlertWatcher({
     const plan = store.adjustmentPlan(groupId);
     return plan?.version === version && suggestedAdjustments(plan).length > 0;
   },
+  isAuthExpired: (provider, account) => Boolean(providers.runtimeExpiredInfo(provider, account)),
 });
 // The notification inbox (the sidebar's bell): every alert the team gives, kept whether or not a browser is open.
 const inbox = new Inbox({

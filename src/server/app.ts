@@ -1301,12 +1301,14 @@ export function createApp({
     const b = validateProviderUpdate(await body<unknown>(c));
     // An open agent gets no key of the server's environment to pass on (only its run's backend's).
     if (b.passEnv !== undefined && isOpenProvider(p)) throw new HttpError(400, t().passEnvOpenAgent(PROVIDER_LABEL[p]));
+    const apiKeyChanged = b.apiKey !== undefined;
     if (b.apiKey !== undefined && b.apiKey !== null && p === 'codex') {
       // Codex keeps its own credentials.
       await providers.codexApiKeyLogin(b.apiKey);
       delete b.apiKey;
     }
     settings.update(p, b);
+    if (apiKeyChanged) providers.clearAuthExpired(p, '');
     providers.invalidate(p);
     return c.json(settingsView());
   });
@@ -1347,6 +1349,7 @@ export function createApp({
       delete b.apiKey;
     }
     settings.updateAccount(p, id, b);
+    if (signIn) providers.clearAuthExpired(p, id);
     // Its name and sign-in are in the status; its defaults are layered over the models at each request.
     if (signIn || b.label !== undefined) providers.invalidate(p);
     return c.json(settingsView());
@@ -2015,7 +2018,10 @@ export function createApp({
     if (b.task && b.budget !== undefined) {
       for (const th of store.taskThreads(group.id)) {
         const ch = store.get(th.id);
-        if (ch) orchestrator.clearBudgetHandBack(ch);
+        if (ch) {
+          orchestrator.clearBudgetHandBack(ch);
+          orchestrator.emitConversation(ch);
+        }
       }
     }
     // A plain group again: a review its chats waited for is settled.
@@ -2756,6 +2762,13 @@ export function createApp({
     if (left && left !== groupId) {
       // A review the chats that left waited for is settled; the tasks that waited for them start, if nothing else holds them.
       orchestrator.leftProject(left, before);
+      for (const th of store.taskThreads(left)) {
+        const ch = store.get(th.id);
+        if (ch) {
+          orchestrator.clearBudgetHandBack(ch);
+          orchestrator.emitConversation(ch);
+        }
+      }
       orchestrator.releaseOpenings(left);
     }
     return c.json({ ok: true });
@@ -2938,7 +2951,7 @@ export function createApp({
     const next = update.enabled ? nextRun(schedule, now) : undefined;
     if (next !== undefined) schedule.nextRunAt = next;
     store.setSchedule(conv, schedule, files.add, files.remove);
-    orchestrator.clearBudgetHandBack(conv);
+    orchestrator.clearScheduleBudgetHandBacks(conv, schedule.id ?? prev?.id, prev?.lastChatId);
     orchestrator.emitConversation(conv);
     // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries
     // again. One the user's Stop called off (pressed while this was on its way) is no failure to tell, as a start's is not.
@@ -3086,8 +3099,11 @@ export function createApp({
   app.delete('/api/conversations/:id/schedule', (c) => {
     const conv = getConv(c.req.param('id'));
     if (conv.schedule) {
+      const prevScheduleId = conv.schedule.id;
+      const lastChatId = conv.schedule.lastChatId;
       conv.schedule = undefined;
       store.saveSchedule(conv);
+      orchestrator.clearScheduleBudgetHandBacks(conv, prevScheduleId, lastChatId);
       orchestrator.emitConversation(conv);
     }
     return c.json({ ok: true });

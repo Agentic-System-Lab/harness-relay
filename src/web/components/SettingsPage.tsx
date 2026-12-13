@@ -1169,6 +1169,7 @@ function statusPill(
   // An open agent has no sign-in: it is ready once a model backend is set up (and its adapter is done).
   if (s.provider && isOpenProvider(s.provider))
     return s.auth.loggedIn ? { text: p.openReady, cls: 'ok' } : { text: p.openNotReady, cls: 'warn' };
+  if (s.auth.expired) return { text: p.signInExpired, cls: 'warn' };
   if (s.usingStoredApiKey) return { text: p.apiKey, cls: 'ok' };
   if (s.auth.loggedIn) return { text: p.loggedIn, cls: 'ok' };
   if (s.auth.loggedIn === false) return { text: p.notLoggedIn, cls: 'warn' };

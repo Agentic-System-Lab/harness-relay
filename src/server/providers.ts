@@ -8,6 +8,7 @@ import {
   type AccountUsage,
   type LoginMethod,
   type LoginSessionView,
+  type LoginState,
   type Provider,
   type ProviderAuth,
   type ProviderModels,
@@ -496,8 +497,8 @@ export class ProviderService {
     const env = { ...(p === 'antigravity' ? antigravityProbeEnv(own) : p === 'muse' ? museProbeEnv(own) : own), ...method.env };
     let session: LoginSession;
     try {
-      session = new LoginSession(p, account, method, this.settings.bin(p), env, () => {
-        this.clearAuthExpired(p, account);
+      session = new LoginSession(p, account, method, this.settings.bin(p), env, (state) => {
+        if (state === 'success') this.clearAuthExpired(p, account);
         this.invalidate(p);
       });
     } catch (err) {
@@ -707,7 +708,7 @@ class LoginSession extends CliLogin {
     readonly method: { id: string; args: string[]; failsWith?: RegExp },
     bin: string,
     env: NodeJS.ProcessEnv,
-    onDone: () => void,
+    onDone: (state: LoginState) => void,
   ) {
     super(bin, method.args, env, method.failsWith, onDone);
   }

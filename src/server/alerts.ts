@@ -77,6 +77,8 @@ export interface AlertWatcherDeps {
   turnTimeoutMs?: () => number;
   /** Whether a held project adjustment proposal is still waiting for the user (`flush()`). */
   hasAdjustments?: (groupId: string, version: string) => boolean;
+  /** Whether a held auth-expiry push is still expired (`flush()`); cleared accounts drop stale pushes. */
+  isAuthExpired?: (provider: Provider, account: string) => boolean;
 }
 
 /** The key of a browser's session (none without sign-in). */
@@ -90,6 +92,9 @@ interface Held {
   /** For `adjustments`: the project and proposal version checked before a held push goes out. */
   groupId?: string;
   version?: string;
+  /** For `auth`: the CLI provider and account checked before a held push goes out. */
+  provider?: Provider;
+  account?: string;
   at: number;
 }
 
@@ -303,6 +308,8 @@ export class AlertWatcher {
         payload: authExpiredPayload(ev, sub),
         kind: 'auth',
         convId: `${AUTH_EXPIRED_TOPIC_PREFIX}${ev.provider}${ev.account ? `-${ev.account}` : ''}`,
+        provider: ev.provider,
+        account: ev.account,
         at: this.now(),
       };
       if (this.inFront(sub.sessionId)) this.held.push(held);
@@ -327,7 +334,9 @@ export class AlertWatcher {
               (h.groupId !== undefined && h.version !== undefined && this.deps.hasAdjustments(h.groupId, h.version))
             );
           }
-          if (h.kind === 'auth') return true;
+          if (h.kind === 'auth') {
+            return !this.deps.isAuthExpired || (h.provider !== undefined && this.deps.isAuthExpired(h.provider, h.account ?? ''));
+          }
           return !isNeeds(h.kind) || needsOf(states.get(h.convId) ?? { running: false }) === h.kind;
         })
         .map((h) => this.send(h)),

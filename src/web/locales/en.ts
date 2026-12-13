@@ -4583,6 +4583,7 @@ export const en: Messages = {
       apiKey: 'Using an API key',
       loggedIn: 'Signed in',
       notLoggedIn: 'Not signed in',
+      signInExpired: 'Sign-in expired',
       unknown: 'Status unknown',
       openReady: 'Ready',
       openNotReady: 'Not ready',

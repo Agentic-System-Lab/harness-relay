@@ -6032,8 +6032,8 @@ export class Orchestrator {
         // Harness Relay stopping: what it was to start is taken again at the next start (a claimed timer, a run that
         // handed over), so the chat says nothing of a failure.
         if (this.closing) return;
-        // Not found (deleted meanwhile), or held back by the user's Stop, which it waits for: no failure to tell.
-        const quiet = err instanceof HttpError && (err.status === 404 || err.code === STOP_HELD);
+        // Not found (deleted meanwhile), held back by the user's Stop, or already handed back at a soft budget cap: no failure to tell.
+        const quiet = err instanceof HttpError && (err.status === 404 || err.code === STOP_HELD || err.code === BUDGET_EXCEEDED);
         if (!quiet) this.systemNote(conv, t().runFailed((err as Error).message));
         if (!this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
         this.emitStatus(conv.id);
@@ -6945,8 +6945,21 @@ export class Orchestrator {
         throw new HttpError(409, t().stopHeld, STOP_HELD);
     }
     // Soft budget hierarchy gate (Conversation -> Project -> Schedule) before any reservation, message post, or durable run.
-    const scheduleSourceId = opts.unattended ?? opts.scheduleSource ?? (opts.scheduled ? conv.id : undefined);
-    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId });
+    const scheduleSources = new Set<string>();
+    const directScheduleSource =
+      opts.unattended ?? opts.scheduleSource ?? opts.restart?.record.unattended ?? (opts.scheduled ? conv.id : undefined);
+    if (directScheduleSource) scheduleSources.add(directScheduleSource);
+    if (opts.queue) {
+      for (const m of conv.queue ?? []) {
+        const eligible = m.scheduled ? !conv.pause : !opts.scheduledQueueOnly;
+        if (!eligible) continue;
+        if (m.scheduled) scheduleSources.add(conv.id);
+        if (m.job?.automation) scheduleSources.add(m.job.automation);
+      }
+    }
+    const budgetHit = scheduleSources.size
+      ? [...scheduleSources].map((id) => this.checkBudgetHit(conv, { scheduleSourceId: id })).find(Boolean)
+      : this.checkBudgetHit(conv);
     if (budgetHit) {
       const msg = this.handleBudgetExceeded(conv, budgetHit);
       throw new HttpError(409, msg, BUDGET_EXCEEDED);
@@ -7267,6 +7280,7 @@ export class Orchestrator {
           conv.updatedAt = Date.now();
           this.store.flush(conv.id);
           this.store.saveMeta(conv);
+          if (this.hasBudgetScope(conv, run.unattended)) this.emitConversation(conv);
         } catch (err) {
           console.error('[orchestrator] could not save the end of a run:', err);
         } finally {
@@ -9641,6 +9655,8 @@ export class Orchestrator {
       if (!conv || this.store.taskGroupOf(id)?.id === groupId) continue;
       this.clearHeldTags(id);
       this.settleHandBack(conv, 'task-review');
+      this.clearBudgetHandBack(conv);
+      this.emitConversation(conv);
     }
   }
 
@@ -11229,7 +11245,9 @@ export class Orchestrator {
       if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
       this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
       console.warn('[orchestrator] could not carry on a run:', (err as Error).message);
-      if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
+      if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
+        this.systemNote(conv, t().runFailed((err as Error).message));
+      }
     }
   }
 
@@ -13106,13 +13124,20 @@ export class Orchestrator {
       const worktrees = run.ws.isolated ? wts : undefined;
       let { gaps, scripts } = await this.replyGaps(conv, msg, { worktrees });
       const cardGaps = run.unattended ? [] : gaps;
-      const askedAgain = asksAgain({
+      let askedAgain = asksAgain({
         stopped: run.abort.signal.aborted,
         session: Boolean(state.sessionId),
         unattended: Boolean(run.unattended),
         cardGaps: cardGaps.length > 0,
         undone: first.length > 0,
       });
+      if (askedAgain) {
+        const repairHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+        if (repairHit) {
+          this.handleBudgetExceeded(conv, repairHit, run.durableRunId);
+          askedAgain = false;
+        }
+      }
       let repaired = false;
       let undoneAgain: TaskUndone[] = [];
       if (askedAgain) {
@@ -13323,6 +13348,7 @@ export class Orchestrator {
         saveReply(true);
         this.store.saveAgentState(conv.id, agent.id, state);
         this.store.saveMeta(conv);
+        if (this.hasBudgetScope(conv, run.unattended)) this.emitConversation(conv);
       } catch (err) {
         console.error('[orchestrator] could not save the end of a turn:', err);
       }
@@ -13418,16 +13444,62 @@ export class Orchestrator {
     return entries;
   }
 
+  /** Resolve the owning schedule conversation ID for `conv` (its own schedule, or the schedule that spawned it via `newChat`). */
+  private scheduleSourceFor(conv: Conversation): string | undefined {
+    if (conv.schedule) return conv.id;
+    for (let i = conv.messages.length - 1; i >= 0; i--) {
+      const sid = conv.messages[i]?.scheduleId;
+      if (sid) return this.store.scheduleSourceByMadeId(sid);
+    }
+    return undefined;
+  }
+
+  /** Whether `conv` currently sits under any configured Conversation / Project / Schedule soft budget. */
+  private hasBudgetScope(conv: Conversation, scheduleSourceId?: string): boolean {
+    if (conv.budget || conv.schedule?.budget || this.store.taskGroupOf(conv.id)?.task?.budget) return true;
+    const sourceId = scheduleSourceId ?? this.scheduleSourceFor(conv);
+    return Boolean(sourceId && this.store.get(sourceId)?.schedule?.budget);
+  }
+
   /** Live budget status across any configured Conversation / Project / Schedule caps for client display. */
   budgetStatusesFor(conv: Conversation): BudgetStatus[] {
-    return budgetStatuses(this.budgetEntries(conv, { scheduleSourceId: conv.schedule ? conv.id : undefined }));
+    return budgetStatuses(this.budgetEntries(conv, { scheduleSourceId: this.scheduleSourceFor(conv) }));
   }
 
   /** Clear a `'budget'` hand-back once the user raised or removed the cap so the conversation is under budget again. */
   clearBudgetHandBack(conv: Conversation): void {
     if (handBackReason(conv.messages) !== 'budget') return;
-    if (this.checkBudgetHit(conv, { scheduleSourceId: conv.schedule ? conv.id : undefined })) return;
+    if (this.checkBudgetHit(conv, { scheduleSourceId: this.scheduleSourceFor(conv) })) return;
     this.settleHandBack(conv, 'budget');
+  }
+
+  /** Clear `'budget'` hand-backs and refresh live statuses on a schedule's conversation and any `newChat` conversations it spawned. */
+  clearScheduleBudgetHandBacks(conv: Conversation, scheduleId?: string, extraChatId?: string): void {
+    this.clearBudgetHandBack(conv);
+    const seen = new Set<string>([conv.id]);
+    const related: string[] = [];
+    if (extraChatId && !seen.has(extraChatId)) {
+      seen.add(extraChatId);
+      related.push(extraChatId);
+    }
+    if (conv.schedule?.lastChatId && !seen.has(conv.schedule.lastChatId)) {
+      seen.add(conv.schedule.lastChatId);
+      related.push(conv.schedule.lastChatId);
+    }
+    if (scheduleId) {
+      for (const id of this.store.conversationsByScheduleId(scheduleId)) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          related.push(id);
+        }
+      }
+    }
+    for (const id of related) {
+      const ch = this.store.get(id);
+      if (!ch) continue;
+      this.clearBudgetHandBack(ch);
+      this.emitConversation(ch);
+    }
   }
 
   /** Evaluate Conversation -> Project -> Schedule budgets before starting or continuing a run, turn, or retry. */
@@ -13442,7 +13514,7 @@ export class Orchestrator {
     return checkBudgetHierarchy(this.budgetEntries(conv, opts));
   }
 
-  /** Hand back the conversation once for `'budget'`, emit status, and log `budget_exceeded`. */
+  /** Hand back the conversation once for `'budget'`, emit status + updated conversation budget statuses, and log `budget_exceeded`. */
   private handleBudgetExceeded(conv: Conversation, hit: BudgetCheckHit, runId?: string): string {
     const message = t().budgetReached(hit);
     if (handBackReason(conv.messages) !== 'budget') {
@@ -13455,15 +13527,17 @@ export class Orchestrator {
         limit: hit.limit,
       });
     }
+    this.emitConversation(conv);
     return message;
   }
 
   /** Record a sign-in expiry when no usable fallback account remains, emitting a deduplicated alert. */
   private reportAuthExpired(conv: Conversation, provider: Provider, account: string, detail: string, runId?: string): void {
-    const { action } = this.authAlerts.recordFailure(provider, account, detail, false);
+    const id = this.settings.resolveAccount(provider, account);
+    const { action } = this.authAlerts.recordFailure(provider, id, detail, false);
     this.store.durable.appendEvent(conv.id, runId, 'auth_expired', {
       provider,
-      account: account || 'default',
+      account: id || 'default',
       alerted: action === 'alert',
     });
     if (action === 'alert') {
@@ -13471,8 +13545,8 @@ export class Orchestrator {
         convId: conv.id,
         convTitle: conv.title,
         provider,
-        account,
-        accountLabel: this.settings.accountLabel(provider, account),
+        account: id,
+        accountLabel: this.settings.accountLabel(provider, id),
         detail: detail.trim().slice(0, 300),
       });
     }
@@ -13480,8 +13554,9 @@ export class Orchestrator {
 
   /** Clear runtime auth-expiry state once an account succeeds a turn or signs in again. */
   clearAuthExpired(provider: Provider, account = '', event: 'turn_succeeded' | 'signed_in' = 'signed_in'): void {
-    if (this.authAlerts.clear(provider, account, event)) {
-      this.onAuthRecovered?.({ provider, account });
+    const id = this.settings.resolveAccount(provider, account);
+    if (this.authAlerts.clear(provider, id, event)) {
+      this.onAuthRecovered?.({ provider, account: id });
     }
   }
 

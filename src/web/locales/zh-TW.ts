@@ -4609,6 +4609,7 @@ export const zhTW = {
       apiKey: '使用 API key',
       loggedIn: '已登入',
       notLoggedIn: '未登入',
+      signInExpired: '登入已失效',
       unknown: '狀態未知',
       openReady: '可使用',
       openNotReady: '尚未就緒',

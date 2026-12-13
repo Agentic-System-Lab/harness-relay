@@ -576,7 +576,19 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 | **專案** | `conversation_groups.task_budget`（`group.task.budget`） | 此專案內所有討論串的 agent 回覆總和（`Store.projectUsage()`） | `PUT /api/groups/:id/task`、專案建立／設定視窗 |
 | **自動任務（排程）** | `schedules.budget`（`schedule.budget`） | 所有標記為該排程 `messages.schedule_id` 的 agent 回覆，橫跨同對話與每次開新對話的執行（`Store.scheduleUsage()`） | `PUT /api/conversations/:id/schedule`、`POST /api/schedules`、自動任務抽屜 |
 
-- **全入口 Fail-closed 閘門。** 在任何新的執行或回合開始前——包括使用者發送（`send()`、`start()`）、手動重試（`retry()`）、排程觸發（`trySendScheduled()`，會在建立 `newChat` 新對話前攔截）、`teamTurns()` 中的下一位成員／下一輪／下一棒、回合內重試（`turn()` 重試迴圈，計入本回合已花費的 `spent`）、背景工作結束喚醒（`jobEnded()`）、團隊檢查自動修復（`startAutoFix()`）、專案討論串喚醒（`wakeThread()`）、用量重置補跑（`makeUpTurn()`）、重啟自動接續（`recoverRun()`）與首席審閱（`reviewsNow()`）——系統都會依 `對話 → 專案 → 自動任務` 順序檢查。只要任一層級達到或超過上限，就不會啟動新的 CLI 回合，而是將對話交還給使用者（`handBack: 'budget'`，附上指明層級與指標的本地化訊息）、在 `run_events` 寫入 `budget_exceeded`、推送最新狀態（`Conversation.budgetStatuses` 與 `GET /api/conversations/:id/budget`），並觸發收件匣與推播通知。調高或清除上限後會自動解除 `'budget'` 交還狀態（`clearBudgetHandBack()`）。
+- **全入口 Fail-closed 閘門。** 每個啟動或延續回合的路徑，都會在啟動 CLI 回合或產生副作用之前，經由 `checkBudgetHierarchy()` 依序檢查 `對話 → 專案 → 自動任務`：
+
+| 入口 | 檢查層級 | 達上限時的行為 |
+| --- | --- | --- |
+| `send()`／`start()`（含 `resend()`、`answerSteps()`、`answerUi()`、佇列中的排程／工作訊息、`opts.restart`） | 對話 → 專案 → 自動任務（直接來源 + 符合條件的佇列訊息） | 以 `409 BUDGET_EXCEEDED` 拒絕、交還一次（`handBack: 'budget'`）、不留下使用者訊息或執行紀錄；卡片回答自動還原 |
+| `retry()` | 對話 → 專案 → 自動任務 | 以 `409 BUDGET_EXCEEDED` 拒絕、交還一次、不截斷歷史 |
+| `trySendScheduled()` | （同對話時含對話）→ 專案 → 自動任務 | 回傳 `{ result: 'skipped' }`、交還一次、不建立 `newChat` 新對話 |
+| `teamTurns()`（接力／平行／圓桌） | 對話 → 專案 → 自動任務 | 在下一位成員、下一輪或下一棒前停下並交還一次 |
+| `turn()` 重試迴圈與回覆後修補（`askedAgain`） | 對話 → 專案 → 自動任務 + 本回合 `spent` | 透過 `effectiveClaudeBudgetUsd()` 收緊 Claude `--max-budget-usd`；略過重試或修補回合並交還一次 |
+| `jobEnded()`／`startAutoFix()`／`wakeThread()`／`makeUpTurn()`／`recoverRun()`／`reviewsNow()` | 對話 → 專案 → 自動任務 | 略過或中止、不啟動 CLI 回合、交還一次（不附加重複的 `runFailed` 系統訊息） |
+| 調高／清除預算（`PATCH /api/conversations/:id`、`PUT /api/groups/:id/task`、`PUT/DELETE /api/conversations/:id/schedule`、`leftProject()`） | 重新檢查對話、專案討論串與 `newChat` 排程對話 | 解除 `'budget'` 交還狀態（`clearBudgetHandBack()`）並即時推送最新 `budgetStatuses` |
+
+  觸發上限時會在 `run_events` 寫入 `budget_exceeded`、透過 `emitConversation()` 即時推送最新 `budgetStatuses`（任何受預算涵蓋的對話在回合／執行結束時亦會推送），並發送標準的 `handBack` 收件匣與推播通知。
 - **Claude Code `--max-budget-usd` 重試遞減收緊。** 當 Claude Code 回合同時受成員 `limits.usd` 與階層式美元預算限制時，`effectiveClaudeBudgetUsd()` 會傳入 `min(agentUsd, remainingScopeUsd) - inTurnSpentUsd`（最低為 0，若為 0 則直接阻擋），確保同一回合重試時不會重複給予完整的新預算。
 - **不回報美元費用 CLI 的涵蓋說明。** 未回報美元費用的 CLI（如 Codex、Cursor、Antigravity、Copilot、Muse Code）仍會計入有回報的 token 上限並受回合與時間限制保護；`BudgetUsage` 會分別統計 `costReportedReplies` 與 `costUnreportedReplies`，讓 API（`GET /api/conversations/:id/budget`）與介面（`BudgetBadge`／`BudgetFields`）清楚標示美元統計僅涵蓋有回報費用的 CLI。
 - **形式化驗證。** 階層阻擋、優先順序、剩餘美元非負與重試單調收緊不變量已於 `bend/budget_auth.bend` 建模、於 `PROOF.bend` 證明，並在 `test/bend-verify.test.ts` 與實際 TypeScript 程式碼交叉比對。
