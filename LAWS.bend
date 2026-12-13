@@ -328,6 +328,75 @@ law opening_waits_for_handed_back_dependency:
   for s: Bool
   {Proj.opening_starts(Bool.not(Proj.task_finished(s, True{})), False{}) == False{} : Bool}
 
+# A project block a reply wrote is applied only from a reply that finished, taken as a block and within the blocks a reply
+# may hold; one that is not is never applied, whatever it says.
+law unfinished_reply_applies_no_block:
+  for w: Bool
+  for b: Bool
+  {Proj.block_fate(False{}, w, b) == Proj.Unapplied{} : Proj.BlockFate}
+
+law stray_block_never_applied:
+  for f: Bool
+  for b: Bool
+  {Proj.block_fate(f, False{}, b) == Proj.Unapplied{} : Proj.BlockFate}
+
+law block_past_reply_limit_never_applied:
+  for f: Bool
+  for w: Bool
+  {Proj.block_fate(f, w, False{}) == Proj.Unapplied{} : Proj.BlockFate}
+
+law whole_block_applied:
+  {Proj.block_fate(True{}, True{}, True{}) == Proj.Applied{} : Proj.BlockFate}
+
+# A project message is sent whole or not at all: one longer than a message holds, empty, or to no task of the project but
+# its own is refused, never cut; and a block not applied sends none.
+law too_long_message_never_sent:
+  for t: Bool
+  for a: Bool
+  {Proj.message_fate(t, a, False{}) == Proj.MessageRefused{} : Proj.MessageFate}
+
+law unaddressed_message_never_sent:
+  for t: Bool
+  for c: Bool
+  {Proj.message_fate(t, False{}, c) == Proj.MessageRefused{} : Proj.MessageFate}
+
+law empty_message_never_sent:
+  for a: Bool
+  for c: Bool
+  {Proj.message_fate(False{}, a, c) == Proj.MessageRefused{} : Proj.MessageFate}
+
+law whole_addressed_message_sent:
+  {Proj.message_fate(True{}, True{}, True{}) == Proj.MessageSent{} : Proj.MessageFate}
+
+law unapplied_block_sends_no_message:
+  for m: Proj.MessageFate
+  {Proj.message_goes(Proj.Unapplied{}, m) == False{} : Bool}
+
+law applied_sent_message_goes:
+  {Proj.message_goes(Proj.Applied{}, Proj.MessageSent{}) == True{} : Bool}
+
+# A block not sent or applied is never left unsaid to its writer: named to it in the same reply (asked again, and that run
+# finished), or told at its next turn; one not done again in that run is always told.
+law undone_block_always_heard:
+  for asked: Bool
+  for repaired: Bool
+  for again: Bool
+  {Bool.or(Bool.and(asked, repaired), Proj.still_undone(asked, repaired, True{}, again)) == True{} : Bool}
+
+law undone_again_always_told:
+  for a: Bool
+  for r: Bool
+  for f: Bool
+  {Proj.still_undone(a, r, f, True{}) == True{} : Bool}
+
+law refused_block_line_never_withdrawn:
+  for p: Bool
+  {Proj.undone_line_kept(False{}, p) == True{} : Bool}
+
+law stray_line_kept_without_pass:
+  for s: Bool
+  {Proj.undone_line_kept(s, False{}) == True{} : Bool}
+
 law project_chat_never_writes_root:
   {Proj.project_writes_in_root(True{}) == False{} : Bool}
 
@@ -590,6 +659,118 @@ law busy_refuses_steps_answer:
   for wait: Bool
   for ans: Bool
   {Orch.can_answer_steps_card(True{}, rev, wait, ans) == False{} : Bool}
+
+# Asking a reply's member again in the same reply: never once its run was stopped, never without the session it
+# resumes, never for the cards alone in an unattended run; for a project block not sent or applied, always otherwise.
+law stopped_run_never_asks_again:
+  for s: Bool
+  for u: Bool
+  for c: Bool
+  for m: Bool
+  {Orch.asks_again(True{}, s, u, c, m) == False{} : Bool}
+
+law sessionless_run_never_asks_again:
+  for u: Bool
+  for c: Bool
+  for m: Bool
+  {Orch.asks_again(False{}, False{}, u, c, m) == False{} : Bool}
+
+law unattended_run_never_asks_for_cards_alone:
+  for st: Bool
+  for s: Bool
+  for c: Bool
+  {Orch.asks_again(st, s, True{}, c, False{}) == False{} : Bool}
+
+law undone_block_asked_again:
+  for u: Bool
+  for c: Bool
+  {Orch.asks_again(False{}, True{}, u, c, True{}) == True{} : Bool}
+
+# A hand-off card an automation's run wrote is never open to be acted on, whichever of the reply's runs wrote its block,
+# and none is on native Windows.
+law automation_card_never_open:
+  {Orch.handoff_card_block(False{}, True{}) == Orch.CardBlockedAutomation{} : Orch.CardBlock}
+
+law windows_card_never_open:
+  for a: Bool
+  {Orch.handoff_card_block(True{}, a) == Orch.CardBlockedWindows{} : Orch.CardBlock}
+
+# The chats a reply's project messages name are never woken before the run that asks for some of its blocks again, and
+# are woken after it whatever became of that run; a reply that finished always wakes them, and one asked nothing wakes
+# them once, before.
+law asked_blocks_never_woken_before:
+  {Orch.wakes_before(True{}) == False{} : Bool}
+
+law asked_blocks_woken_after:
+  for a: Bool
+  for r: Bool
+  {Orch.wakes_after(True{}, a, r) == True{} : Bool}
+
+law finished_reply_always_woken:
+  for b: Bool
+  for a: Bool
+  for r: Bool
+  {Bool.or(Orch.wakes_before(b), Orch.wakes_after(b, a, r)) == True{} : Bool}
+
+law unasked_reply_woken_once:
+  for r: Bool
+  {Orch.wakes_after(False{}, False{}, r) == False{} : Bool}
+
+# A reply's project messages go out together: no task reads one while the reply sends (from when its blocks are taken,
+# and through the run that asks for some again; the chat's other replies of a parallel run too: `sending` is any of them),
+# nor once a review that held it lets it go while the reply still sends; each is read once the reply is done (the last of
+# its chat's that sends, and the review, if any, let it go), never before the review does. The reply sends through the
+# run that asks it again exactly while its wake is owed.
+law sending_message_unread:
+  for r: Bool
+  {Proj.task_reads(Proj.hold_on_send(r, True{})) == False{} : Bool}
+
+law taken_reply_unread:
+  for r: Bool
+  for b: Bool
+  {Proj.task_reads(Proj.hold_on_send(r, Orch.reply_sending(b, Orch.ReplyTaken{}))) == False{} : Bool}
+
+law asked_reply_unread:
+  for r: Bool
+  {Proj.task_reads(Proj.hold_on_send(r, Orch.reply_sending(True{}, Orch.ReplyAsking{}))) == False{} : Bool}
+
+law review_release_waits_for_reply:
+  for r: Bool
+  {Proj.task_reads(Proj.hold_on_review_release(Proj.hold_on_send(r, True{}), True{})) == False{} : Bool}
+
+law sent_message_read_when_done:
+  for s: Bool
+  {Proj.task_reads(Proj.hold_on_done(Proj.hold_on_send(False{}, s))) == True{} : Bool}
+
+law reviewed_message_read_when_done:
+  for s: Bool
+  for t: Bool
+  {Proj.task_reads(Proj.hold_on_done(Proj.hold_on_review_release(Proj.hold_on_send(True{}, s), t))) == True{} : Bool}
+
+law review_hold_outlasts_reply:
+  for s: Bool
+  {Proj.task_reads(Proj.hold_on_done(Proj.hold_on_send(True{}, s))) == False{} : Bool}
+
+# A message sent by name wakes the chat it names: read when sent (its reply's wake), or at the step it comes to be read,
+# whichever let it go first, the review or the reply; one a review let go while its reply still sent, once it is done.
+law named_message_woken_when_read:
+  for r: Bool
+  for s: Bool
+  for t: Bool
+  {Bool.or(Proj.task_reads(Proj.hold_on_send(r, s)), Bool.or(Proj.release_wakes(True{}, Proj.hold_on_send(r, s), Proj.hold_on_review_release(Proj.hold_on_send(r, s), t)), Proj.release_wakes(True{}, Proj.hold_on_review_release(Proj.hold_on_send(r, s), t), Proj.hold_on_done(Proj.hold_on_review_release(Proj.hold_on_send(r, s), t))))) == True{} : Bool}
+
+law named_message_woken_when_reviewed_after:
+  for r: Bool
+  for s: Bool
+  {Bool.or(Proj.task_reads(Proj.hold_on_send(r, s)), Bool.or(Proj.release_wakes(True{}, Proj.hold_on_send(r, s), Proj.hold_on_done(Proj.hold_on_send(r, s))), Proj.release_wakes(True{}, Proj.hold_on_done(Proj.hold_on_send(r, s)), Proj.hold_on_review_release(Proj.hold_on_done(Proj.hold_on_send(r, s)), False{})))) == True{} : Bool}
+
+law reviewed_while_sending_woken_when_done:
+  for s: Bool
+  {Proj.release_wakes(True{}, Proj.hold_on_review_release(Proj.hold_on_send(True{}, s), True{}), Proj.hold_on_done(Proj.hold_on_review_release(Proj.hold_on_send(True{}, s), True{}))) == True{} : Bool}
+
+law reply_sends_while_wake_owed:
+  for b: Bool
+  {Orch.reply_sending(b, Orch.ReplyAsking{}) == Bool.not(Orch.wakes_before(b)) : Bool}
 
 law busy_refuses_review_again:
   for p: Bool

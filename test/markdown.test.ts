@@ -6,9 +6,12 @@ import { parseMentions } from '../src/server/prompt';
 import {
   FileLink,
   Markdown,
+  breakablePieces,
   displayMathOnly,
+  drawTree,
   findMentions,
   generativeUiFallbackSource,
+  makeComponents,
   mathSource,
   mermaidSource,
   tableCellClass,
@@ -18,6 +21,8 @@ import { loadMath } from '../src/web/components/MathTex';
 import { stacksTable } from '../src/web/components/useStackedTables';
 import { CHECK_DELAY_MS, checkDownload, checkLater, fileClicks } from '../src/web/download';
 import { I18nProvider, currentLang, currentMessages, loadMessages } from '../src/web/i18n';
+import { DIRECT_CHARS } from '../src/web/markdownGate';
+import { forTransfer, readMarkdown } from '../src/web/markdownPlugins';
 
 // KaTeX's copy-tex listens to the page's copy events, and there is no page here.
 vi.mock('katex/contrib/copy-tex', () => ({}));
@@ -555,5 +560,138 @@ describe('files a reply links to', () => {
       throw new TypeError('Failed to fetch');
     });
     expect(await checkDownload(base, offline as unknown as typeof fetch)).toBe('unknown');
+  });
+});
+
+describe('a text shown as it is', () => {
+  it('may break a run without spaces longer than a hundred characters every twenty, and an ordinary word or link never', () => {
+    const words = 'An ordinary sentence, with words of every length: internationalization, https://example.com/a/long/path.';
+    expect(breakablePieces(words)).toEqual([words]);
+    expect(breakablePieces('x'.repeat(100))).toEqual(['x'.repeat(100)]);
+    const run = '**_'.repeat(34);
+    const pieces = breakablePieces(`Before ${run} after`);
+    expect(pieces.join('')).toBe(`Before ${run} after`);
+    expect(pieces).toEqual([
+      `Before ${run.slice(0, 20)}`,
+      ...[20, 40, 60, 80].map((at) => run.slice(at, at + 20)),
+      `${run.slice(100)} after`,
+    ]);
+  });
+});
+
+describe('a long text drawn from the tree a worker read', () => {
+  const mediaBase = '/api/conversations/c/messages/m/media';
+  const downloadBase = '/api/conversations/c/messages/m/download';
+  const mentions = ['Claude', 'Bob'];
+  // Ordinary replies, each made long by repeating it: what a long reply holds.
+  const reply = [
+    '## Findings for @Claude',
+    '',
+    'See [the docs](https://example.com/docs "Docs"), <https://example.com/auto>, https://example.com/bare. and',
+    '[an app link](#/settings/apps), [a script](javascript:alert(1)) and [a mail](mailto:a@example.com). Ask @Bob, not `@Bob`.',
+    '',
+    '![Sales](charts/sales.png) ![remote](https://evil.example/x.png) ![Demo](out/demo.mp4) and [the deck](out/deck.pptx).',
+    '',
+    'Raw HTML stays text: <b onclick="x()">bold?</b> <img src=x onerror=alert(1)> <!-- a comment --> &amp; &copy;',
+    '',
+    '<div class="raw">a block of HTML</div>',
+    '',
+    'Math: $r$ over \\(n\\) periods, $5 and $10, and',
+    '',
+    '$$x^2 + y^2$$',
+    '',
+    '```ts',
+    'const answer: number = 42; // a comment',
+    'function f(a: string) { return `${a}!`; }',
+    '```',
+    '',
+    '```mermaid',
+    'graph TD',
+    '  A --> B',
+    '```',
+    '',
+    '```math',
+    'e^{i\\pi} + 1 = 0',
+    '```',
+    '',
+    '| CLI | Result | A long column whose cells hold more words than one line can |',
+    '| :-- | :-: | --: |',
+    '| Claude Code | **yes** | some text that runs on for a while, with `code` in it |',
+    '| Codex | ~~no~~ | [a link](https://example.com/x) |',
+    '',
+    'A footnote[^1] and another[^note].',
+    '',
+    '[^1]: The first.',
+    '[^note]: The second, with *emphasis*.',
+    '',
+    '- [x] done',
+    '- [ ] not yet, @Claude',
+    '  1. nested',
+    '  2. list',
+    '',
+    '> a quote with a [link](https://example.com/q)',
+    '> > nested',
+    '',
+    'Last line with a hard break  ',
+    'after it, and *emphasis*, **strong**, ***both***.',
+    '',
+    '---',
+    '',
+  ].join('\n');
+  const long = (text: string) => text.repeat(Math.ceil((DIRECT_CHARS + 1) / text.length));
+
+  const cases: { name: string; text: string; props: Parameters<typeof Markdown>[0] }[] = [
+    { name: 'an agent reply', text: long(reply), props: { text: '', mentions, mediaBase, downloadBase } },
+    { name: 'a reply with no media or download URL', text: long(reply), props: { text: '' } },
+    { name: "the user's own message", text: long(reply), props: { text: '', mentions, breaks: true } },
+    {
+      name: 'a notebook',
+      text: long(`${reply}![cell](attachment:chart.png) ![none](attachment:none.png)\n\n`),
+      props: { text: '', mentions, attachments: new Map([['chart.png', 'iVBORw0KGgo=']]) },
+    },
+  ];
+
+  const drawnLikeTheWorker = (text: string, props: Parameters<typeof Markdown>[0]) => {
+    const options = {
+      mentions: props.mentions ?? [],
+      media: Boolean(props.mediaBase),
+      files: Boolean(props.downloadBase),
+      notebook: Boolean(props.attachments),
+      breaks: props.breaks ?? false,
+    };
+    // As the worker sends it: without the places in the text, copied as a message is.
+    const tree = structuredClone(forTransfer(readMarkdown(text, options)));
+    const components = makeComponents(props.mediaBase, props.downloadBase, undefined, props.attachments);
+    return renderToStaticMarkup(
+      createElement(I18nProvider, null, createElement('div', { className: 'markdown' }, drawTree(tree, components))),
+    );
+  };
+
+  for (const typeset of [false, true]) {
+    for (const c of cases) {
+      it(`is what react-markdown draws of the same text: ${c.name}${typeset ? ', KaTeX loaded' : ''}`, async () => {
+        if (typeset) await loadMath();
+        expect(c.text.length).toBeGreaterThan(DIRECT_CHARS);
+        const direct = renderToStaticMarkup(createElement(I18nProvider, null, createElement(Markdown, { ...c.props, text: c.text })));
+        expect(drawnLikeTheWorker(c.text, c.props)).toBe(direct);
+        // What the corpus covers, so that a change that drops it fails here.
+        expect(direct).toContain('<a href="https://example.com/docs" target="_blank" rel="noreferrer">the docs</a>');
+        expect(direct).toContain('<span class="hljs-keyword">const</span>');
+        expect(direct).toContain('&lt;b onclick=&quot;x()&quot;&gt;');
+        expect(direct).not.toContain('javascript:');
+        expect(direct).toContain('<input type="checkbox" disabled="" checked=""/>');
+        expect(direct).toContain('<sup><a href="#user-content-fn-1"');
+        expect(direct).toContain('<table>');
+        if (c.props.mentions) expect(direct).toContain(chip('@Claude'));
+      });
+    }
+  }
+
+  it('draws a tree kept and drawn again the same', () => {
+    const text = long(reply);
+    const tree = forTransfer(readMarkdown(text, { mentions }));
+    const components = makeComponents(mediaBase, downloadBase);
+    const first = renderToStaticMarkup(createElement(I18nProvider, null, drawTree(tree, components)));
+    expect(renderToStaticMarkup(createElement(I18nProvider, null, drawTree(tree, components)))).toBe(first);
   });
 });

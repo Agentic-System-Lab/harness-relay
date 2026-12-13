@@ -95,11 +95,13 @@ export function hooksPathOf(config: string): string | undefined {
       core = section[1]!.toLowerCase() === 'core';
       continue;
     }
-    const m = core ? /^hookspath\s*=\s*(.*)$/i.exec(line) : null;
+    // The spaces after `=` taken at once (`(?=(\s*))\1`): given back one by one, a line with a line break `.` does not
+    // pass took the square of its length.
+    const m = core ? /^hookspath\s*=(?=(\s*))\1(.*)$/i.exec(line) : null;
     if (m)
       found =
-        m[1]!
-          .replace(/\s+[#;].*$/, '')
+        m[2]!
+          .replace(/(?<!\s)\s+[#;].*$/, '')
           .replace(/^"(.*)"$/, '$1')
           .trim() || undefined;
   }
@@ -287,7 +289,7 @@ export function interactiveEnv(base: NodeJS.ProcessEnv, command: string, helper?
  */
 export function terminalText(raw: string): string {
   return stripAnsi(raw)
-    .replace(/\r+\n/g, '\n')
+    .replace(/(?<!\r)\r+\n/g, '\n')
     .split('\n')
     .map((line) => {
       const parts = line.split('\r');

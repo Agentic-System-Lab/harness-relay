@@ -938,6 +938,9 @@ function ThreadRow({
   /** Its work done, waiting for the user's review: Approve and continue, beside the link to review it in its chat. */
   const reviewing = awaitsReview(conv);
   const decision = decided && (reviewing ? k.reviewTask : k.taskDecision[decided]);
+  /** What its replies did not pass on, which approving goes on without: said before Approve, which it describes. */
+  const undone = reviewing ? (conv.reviewUndone ?? 0) : 0;
+  const undoneId = useId();
   /** Its cards all done and nothing going on: the messages waiting for it are kept for its next turn, said quietly. */
   const finished = taskFinished(conv, cards, decided);
   const act = (change: () => Promise<boolean>) => {
@@ -1146,6 +1149,11 @@ function ThreadRow({
             ) : (
               <span className="task-waiting-count">{k.waiting(waiting)}</span>
             ))}
+          {undone > 0 && (
+            <span id={undoneId} className="task-review-undone">
+              {k.reviewUndone(undone)}
+            </span>
+          )}
           {decision && <a href={href}>{decision}</a>}
           {reviewing && (
             <button
@@ -1153,6 +1161,7 @@ function ThreadRow({
               className="primary small-button"
               disabled={busy}
               aria-label={k.decideIn(k.approve, conv.title)}
+              aria-describedby={undone > 0 ? undoneId : undefined}
               onClick={() => act(onApprove)}
             >
               {k.approve}

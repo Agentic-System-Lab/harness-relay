@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage, Conversation, ConversationSchedule, JobPart, TeamPreset } from '../src/shared/types';
+import type { ChatMessage, Conversation, ConversationSchedule, JobPart, MessagePart, TeamPreset } from '../src/shared/types';
 import { dataLockFile, lockDataDir, openDatabase, transaction, type Database } from '../src/server/db';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { projectInputsRoot, protectedReads } from '../src/server/protect';
@@ -1750,6 +1750,18 @@ describe('Store (SQLite)', () => {
         // What Harness Relay noted about the turn, kept with the reply as well, and what the agent is told of it.
         { type: 'notice', text: 'The MCP server "linear" was left out of this turn' },
         { type: 'notice', text: 'A card was left out', forAgent: 'Your last reply left out a card.' },
+        // Its project card, with the language of the turn that wrote it, and where the lines of the run asking it again begin.
+        {
+          type: 'task',
+          groupId: 'g1',
+          name: 'Launch',
+          actions: [
+            { kind: 'purpose', text: 'Ship' },
+            { kind: 'purpose', text: 'Ship it' },
+          ],
+          lang: 'en',
+          againFrom: 1,
+        },
         // A secrets card Harness Relay asks with itself, for a command the reply proposed.
         { type: 'secrets', id: 's1', folder: '/work', asks: [{ name: 'TOKEN', status: 'waiting' }], byRelay: true },
         { type: 'text', text: 'ok' },
@@ -3106,6 +3118,48 @@ describe('Store schedules', () => {
     again.saveMessage(conv.id, later, true);
     expect(listed(again).blocked).toBeUndefined();
     expect(listed(new Store(reopen())).blocked).toBeUndefined();
+  });
+
+  it('lists what a task waiting for review did not pass on, as its review note says, from memory and after a restart', () => {
+    let store = new Store(db);
+    const conv = sampleConversation();
+    store.create(conv);
+    const add = (m: ChatMessage) => {
+      store.get(conv.id)!.messages.push(m);
+      store.saveMessage(conv.id, m, true);
+    };
+    const note = (id: string, part: Extract<MessagePart, { type: 'text' }>): ChatMessage => ({
+      id,
+      author: { kind: 'system' },
+      createdAt: 1,
+      parts: [part],
+      status: 'done',
+    });
+    const listed = () => {
+      const liveSummary = store.list(() => false).find((c) => c.id === conv.id)!;
+      store = new Store(reopen());
+      const storedSummary = store.list(() => false).find((c) => c.id === conv.id)!;
+      return [liveSummary.reviewUndone, storedSummary.reviewUndone];
+    };
+    add({ ...agentMsg, id: 'reply' });
+    add(note('review', { type: 'text', text: 'Waits for your review.', handBack: 'task-review', undone: 2 }));
+    expect(listed()).toEqual([2, 2]);
+    // Kept with the note.
+    expect(store.get(conv.id)!.messages.at(-1)!.parts).toEqual([
+      { type: 'text', text: 'Waits for your review.', handBack: 'task-review', undone: 2 },
+    ]);
+    // Approved: the note says so, and nothing waits.
+    const approved = note('review', { type: 'text', text: 'You approved it.', approved: true });
+    store.get(conv.id)!.messages.splice(-1, 1, approved);
+    store.saveMessage(conv.id, approved, true);
+    expect(listed()).toEqual([undefined, undefined]);
+    expect(store.get(conv.id)!.messages.at(-1)!.parts).toEqual([{ type: 'text', text: 'You approved it.', approved: true }]);
+    // A count on another hand-back, or one that is not a count: none.
+    add(note('limit', { type: 'text', text: 'Back to you.', handBack: 'relay', undone: 3 }));
+    expect(listed()).toEqual([undefined, undefined]);
+    add({ ...agentMsg, id: 'later' });
+    add(note('odd', { type: 'text', text: 'Waits.', handBack: 'task-review', undone: 1.5 }));
+    expect(listed()).toEqual([undefined, undefined]);
   });
 
   it('lists a conversation Relay handed back at one of its limits as needing the user, from memory and after a restart, until a message or a reply', () => {

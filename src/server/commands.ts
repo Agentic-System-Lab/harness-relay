@@ -13,10 +13,37 @@
  * change to the second can only make the checks stricter.
  */
 
-/** `/bin/zsh -lc 'npm test'` → `npm test` (shell wrappers that CLIs add), for display. */
+import { nextMatch, nextOf, reachesBefore } from '../shared/scan';
+
+/** A word and the spaces after it, read from where the last one ended. */
+const WORD = /(\S+)\s+/y;
+
+/**
+ * `/bin/zsh -lc 'npm test'` → `npm test` (shell wrappers that CLIs add), for display: a shell, options (the last
+ * with a `c`), then a script quoted to the end. Read word by word, as
+ * `/^(?:\S*\/)?(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\w*\s+(['"])([\s\S]*)\1$/` read it but once: that expression tried
+ * each `c` of an option against each way to end the script, so an option of many `c`s before an open quote took
+ * the cube of its length.
+ */
 export function unwrapShell(command: string): string {
-  const m = command.trim().match(/^(?:\S*\/)?(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\w*\s+(['"])([\s\S]*)\1$/);
-  return m ? m[2]!.replace(/\\(['"\\])/g, '$1') : command.trim();
+  const line = command.trim();
+  let at = 0;
+  const word = () => {
+    WORD.lastIndex = at;
+    const m = WORD.exec(line);
+    if (m) at = WORD.lastIndex;
+    return m?.[1];
+  };
+  const program = word();
+  if (!program || !/^(?:ba|z|da)?sh$/.test(program.slice(program.lastIndexOf('/') + 1))) return line;
+  let option: string | undefined;
+  while (line[at] === '-') {
+    option = word();
+    if (!option || !/^-\w+$/.test(option)) return line;
+  }
+  const quote = line[at];
+  if (!option?.includes('c') || (quote !== "'" && quote !== '"') || line.length - at < 2 || !line.endsWith(quote)) return line;
+  return line.slice(at + 1, -1).replace(/\\(['"\\])/g, '$1');
 }
 
 /** Marks where a command substitution stood in a word: its value is only known when it runs. */
@@ -47,6 +74,66 @@ interface Body {
   to: number;
 }
 /** What `scan` notes besides the commands: heredoc bodies, and whether output goes into another command. */
+/**
+ * What `scan()` asks of a whole line, worked out once for it: asked again at each heredoc, each question read the whole
+ * line, so a line of many heredocs took the square of its length.
+ */
+interface LineFacts {
+  line: string;
+  /** Whitespace a shell does not read as a blank (a carriage return, a form feed, a no-break space…). */
+  oddBlank?: boolean;
+  /** A substitution in it (`$(`, a backtick, `<(` or `>(`). */
+  nested?: boolean;
+  /** Where each line of it starts, by its text without a carriage return at its end (and without the tabs at its start). */
+  starts?: { exact: Map<string, number[]>; tabless: Map<string, number[]> };
+}
+let lastFacts: LineFacts | undefined;
+const factsOf = (line: string): LineFacts => (lastFacts?.line === line ? lastFacts : (lastFacts = { line }));
+
+/** The first of `positions` (in order) at `from` or after it. */
+function firstFrom(positions: readonly number[] | undefined, from: number): number | undefined {
+  if (!positions) return undefined;
+  let lo = 0;
+  let hi = positions.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (positions[mid]! < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return positions[lo];
+}
+
+/**
+ * Where the first line at `from` or after it whose text is `word` starts (a heredoc's delimiter line: its tabs at the
+ * start left out when it `strip`s them), as reading the lines one by one from there finds it.
+ */
+function delimiterLine(facts: LineFacts, from: number, word: string, strip: boolean): number | undefined {
+  if (!facts.starts) {
+    const exact = new Map<string, number[]>();
+    const tabless = new Map<string, number[]>();
+    const add = (map: Map<string, number[]>, key: string, at: number) => {
+      const list = map.get(key);
+      if (list) list.push(at);
+      else map.set(key, [at]);
+    };
+    const { line } = facts;
+    for (let at = 0; at < line.length;) {
+      const nl = line.indexOf('\n', at);
+      const text = line.slice(at, nl < 0 ? line.length : nl).replace(/\r$/, '');
+      add(exact, text, at);
+      add(tabless, text.replace(/^\t+/, ''), at);
+      at = nl < 0 ? line.length : nl + 1;
+    }
+    facts.starts = { exact, tabless };
+  }
+  return firstFrom((strip ? facts.starts.tabless : facts.starts.exact).get(word), from);
+}
+
+/** `items` added to the end of `to`: `to.push(...items)` passes them as arguments, and a hundred thousand overflow the stack. */
+function append<T>(to: T[], items: readonly T[]): void {
+  for (const item of items) to.push(item);
+}
+
 interface Scanned {
   bodies: Body[];
   /** A pipe (`|`, `|&`, not `||`) or a process substitution (`<( )`, `>( )`). */
@@ -68,6 +155,7 @@ function scan(
   parts: string[],
   depth = 0,
   notes: Scanned = { bodies: [], piped: false },
+  facts: LineFacts = factsOf(line),
 ): number {
   if (depth > MAX_DEPTH) throw new Error('command nesting too deep');
   let cur = '';
@@ -113,7 +201,7 @@ function scan(
       cur += DYNAMIC;
       i = j;
     } else if (ch === '$' && line[i + 1] === '(') {
-      i = scan(line, i + 2, true, parts, depth + 1, notes);
+      i = scan(line, i + 2, true, parts, depth + 1, notes, facts);
       cur += DYNAMIC;
     } else if (quote === '"') {
       cur += ch;
@@ -130,7 +218,8 @@ function scan(
       // Blanks are only spaces and tabs to a shell: with a carriage return, a form feed, a vertical tab or a
       // no-break space in the line, where a delimiter or its line ends is not this reading's (it could end a
       // body early, and a line the shell runs be read as text). Unreadable: keyed by the whole line.
-      if (m && /[^\S \t\n]/.test(line)) throw new Error('a heredoc in a line with whitespace a shell reads otherwise');
+      if (m) facts.oddBlank ??= /[^\S \t\n]/.test(line);
+      if (m && facts.oddBlank) throw new Error('a heredoc in a line with whitespace a shell reads otherwise');
       if (m) {
         const h = { word: m[2]!.replace(/['"\\]/g, ''), raw: m[2]!, strip: m[1] === '-', expands: !/['"\\]/.test(m[2]!), part: -1 };
         heredocs.push(h);
@@ -148,31 +237,26 @@ function scan(
       let found = true;
       const read: Body[] = [];
       for (const h of heredocs) {
-        found = false;
         const from = j;
-        while (j < line.length) {
-          const at = j;
-          const nl = line.indexOf('\n', j);
-          const text = line.slice(j, nl < 0 ? line.length : nl).replace(/\r$/, '');
-          j = nl < 0 ? line.length : nl + 1;
-          if ((h.strip ? text.replace(/^\t+/, '') : text) === h.word) {
-            found = true;
-            const body = line.slice(from, at);
-            // A line that ends in `\` joins the next one where the shell reads the body that way, and could make
-            // the delimiter elsewhere than here (`EO\` and `F`): in a body whose delimiter is not quoted, and in any
-            // body inside a substitution, where macOS's bash 3.2 joins them though it is quoted. Unreadable.
-            const nested = depth > 0 || inSubst || /\$\(|`|[<>]\(/.test(line);
-            if ((h.expands || nested) && /\\(\n|$)/.test(body)) throw new Error('a heredoc body whose lines the shell may join');
-            read.push({ part: h.part, text: body, expands: h.expands, raw: h.raw, source: line, from, to: j });
-            break;
-          }
-        }
-        if (!found) break;
+        // Its delimiter line: the first line from here that reads as it (found in the lines' index, once).
+        const at = j < line.length ? delimiterLine(facts, j, h.word, h.strip) : undefined;
+        found = at !== undefined;
+        if (at === undefined) break;
+        const nl = line.indexOf('\n', at);
+        j = nl < 0 ? line.length : nl + 1;
+        const body = line.slice(from, at);
+        // A line that ends in `\` joins the next one where the shell reads the body that way, and could make
+        // the delimiter elsewhere than here (`EO\` and `F`): in a body whose delimiter is not quoted, and in any
+        // body inside a substitution, where macOS's bash 3.2 joins them though it is quoted. Unreadable.
+        facts.nested ??= /\$\(|`|[<>]\(/.test(line);
+        const nested = depth > 0 || inSubst || facts.nested;
+        if ((h.expands || nested) && /\\(\n|$)/.test(body)) throw new Error('a heredoc body whose lines the shell may join');
+        read.push({ part: h.part, text: body, expands: h.expands, raw: h.raw, source: line, from, to: j });
       }
       heredocs.length = 0;
       if (found) {
         i = j - 1;
-        notes.bodies.push(...read);
+        append(notes.bodies, read);
       }
     } else if (inSubst && ch === ')' && groups === 0) {
       end();
@@ -333,27 +417,24 @@ const RESERVED = new Set([
  * reserved word, or the header of a construct, whose names, word lists and patterns do not run —
  * `for x in a b` (but `for x do cmd` runs `cmd`), `select`, zsh's `foreach`, `case word in pattern`,
  * `function name`, zsh's `repeat count`, and a `[[ … ]]` test (zsh runs what follows it after `if`).
- * Returns whether it took anything.
+ * Returns where the words after what it took start: `at`, the first word it reads, when it took nothing.
  */
-function skipShellWords(w: string[]): boolean {
-  const first = w[0];
-  if (first === undefined) return false;
-  if (RESERVED.has(first)) {
-    w.shift();
-  } else if (first === 'for' || first === 'select' || first === 'foreach') {
-    const i = w.findIndex((x, k) => k > 0 && (x === 'in' || x === 'do'));
-    w.splice(0, i >= 0 && w[i] === 'do' ? i + 1 : w.length);
-  } else if (first === 'case') {
-    w.length = 0;
-  } else if (first === 'function' || first === 'repeat') {
-    w.splice(0, 2);
-  } else if (first === '[[') {
-    const i = w.indexOf(']]');
-    w.splice(0, i >= 0 ? i + 1 : w.length);
-  } else {
-    return false;
+function skipShellWords(w: readonly string[], at: number): number {
+  const first = w[at];
+  if (first === undefined) return at;
+  if (RESERVED.has(first)) return at + 1;
+  if (first === 'for' || first === 'select' || first === 'foreach') {
+    let i = at + 1;
+    while (i < w.length && w[i] !== 'in' && w[i] !== 'do') i++;
+    return i < w.length && w[i] === 'do' ? i + 1 : w.length;
   }
-  return true;
+  if (first === 'case') return w.length;
+  if (first === 'function' || first === 'repeat') return Math.min(at + 2, w.length);
+  if (first === '[[') {
+    const i = w.indexOf(']]', at);
+    return i >= 0 ? i + 1 : w.length;
+  }
+  return at;
 }
 
 /** One simple command: the program and its arguments, plus the privilege wrappers it runs under. */
@@ -393,35 +474,46 @@ function command(
   nested: Nested[],
   syntax: boolean,
 ): (SimpleCommand & { xargs: boolean }) | undefined {
-  const w = [...segmentWords];
+  // The words skipped are counted, never cut off one by one: each cut copied all the rest, and a command of thousands
+  // of wrappers took the square of their number.
+  const words = segmentWords;
+  let at = 0; // the first word not skipped
   const privileged: string[] = [];
   const assignments: string[] = [];
   let xargs = false; // run by xargs, with arguments it reads on standard input
   for (;;) {
-    while (w.length && isAssignment(w[0]!)) assignments.push(w.shift()!);
-    if (syntax && skipShellWords(w)) continue;
-    const program = w.length ? basename(w[0]!) : '';
+    while (at < words.length && isAssignment(words[at]!)) assignments.push(words[at++]!);
+    const after = syntax ? skipShellWords(words, at) : at;
+    if (after > at) {
+      at = after;
+      continue;
+    }
+    const program = at < words.length ? basename(words[at]!) : '';
     const valued = WRAPPERS[program] ?? PRIVILEGED[program];
     if (!valued) break;
-    const rest = w.slice(1);
     // `command -v rm` looks a program up; it does not run it.
-    if (program === 'command' && /^-[vV]$/.test(rest[0] ?? '')) break;
-    let k = 0;
+    if (program === 'command' && /^-[vV]$/.test(words[at + 1] ?? '')) break;
+    let k = at + 1;
     let split: string | undefined;
-    while (k < rest.length && (rest[k]!.startsWith('-') || isAssignment(rest[k]!) || /^\d+[smhd]?$/.test(rest[k]!))) {
-      const opt = rest[k++]!;
+    while (k < words.length && (words[k]!.startsWith('-') || isAssignment(words[k]!) || /^\d+[smhd]?$/.test(words[k]!))) {
+      const opt = words[k++]!;
       if (isAssignment(opt)) assignments.push(opt);
-      if (program === 'env' && (opt === '-S' || opt === '--split-string')) split = rest[k++];
+      if (program === 'env' && (opt === '-S' || opt === '--split-string')) split = words[k++];
       else if (program === 'env' && opt.startsWith('--split-string=')) split = opt.slice('--split-string='.length);
       else if (valued.has(opt)) k++;
     }
-    if (split !== undefined) nested.push({ line: split, privileged: [...privileged], assignments: [...assignments] });
-    if (k >= rest.length) break; // nothing left to run: the wrapper is the command
+    // As many command lines given to `env -S` as nesting allows: each takes the settings before it, and thousands of
+    // them in one command took the square of their number.
+    if (split !== undefined && nested.length >= MAX_NESTED) {
+      if (syntax) throw new Error('command nesting too deep');
+    } else if (split !== undefined) nested.push({ line: split, privileged: [...privileged], assignments: [...assignments] });
+    if (k >= words.length) break; // nothing left to run: the wrapper is the command
     if (PRIVILEGED[program]) privileged.push(program);
     if (program === 'xargs') xargs = true;
-    w.splice(0, k + 1);
+    at = k;
   }
-  if (!w.length) return undefined;
+  if (at >= words.length) return undefined;
+  const w = words.slice(at);
   const dynamic = w[0]!.includes(DYNAMIC) || w[0]!.startsWith('$');
   w[0] = basename(w[0]!);
   return { args: w, privileged, dynamic, assignments, text: text.trim(), xargs }; // args still mark substitutions
@@ -438,8 +530,9 @@ const MAX_NESTED = 3;
 const LAUNCH: { programs: RegExp; code: RegExp; input?: RegExp; valued: RegExp; info: RegExp }[] = [
   {
     programs: /^(sh|bash|zsh|dash|ksh|fish)$/,
-    code: /^-[a-z]*c[a-z]*$|^--command(=|$)/i,
-    input: /^-[a-z]*s[a-z]*$/i,
+    // Letters with a `c` (`-lc`), looked for once: `-[a-z]*c[a-z]*$` tried each `c` against the rest.
+    code: /^-(?=[a-z]*c)[a-z]*$|^--command(=|$)/i,
+    input: /^-(?=[a-z]*s)[a-z]*$/i,
     valued: /^([-+][oO]|-C|--rcfile|--init-file|--init-command)$/,
     info: /^--(version|help)$/,
   },
@@ -454,12 +547,35 @@ const LAUNCH: { programs: RegExp; code: RegExp; input?: RegExp; valued: RegExp; 
   { programs: /^ruby$/, code: /^-[nplaw]*e$/, valued: /^-[IrCE]$/, info: /^(-v|--version|-h|--help)$/ },
 ];
 
+/** A shell's option that gives it its script (`-c`, `-lc`): its letters looked for once, as LAUNCH's `code`. */
+const SCRIPT_OPTION = /^-(?=[a-z]*c)[a-z]*$/i;
+
 /**
  * xargs running a shell or interpreter, read from the raw text: `xargs -I{} sh -c '…'` is split at
  * the braces, so the command it runs is not in its words.
  */
-const XARGS_RUNS_CODE =
-  /(^|[^\w-])xargs\s[^|;&\n]*?(^|[\s/'"])(sh|bash|zsh|dash|ksh|fish|python[\d.]*|node|nodejs|perl|ruby)(?=$|[\s'";|&)])/m;
+const XARGS_AT = /(?<![\w-])xargs\s/g;
+const XARGS_RUNS = new RegExp(`[\\s/'"](?:sh|bash|zsh|dash|ksh|fish|python[\\d.]*|node|nodejs|perl|ruby)(?=$|[\\s'";|&)])`, 'm');
+
+/**
+ * Whether the line holds what `/(^|[^\w-])xargs\s[^|;&\n]*?(^|[\s/'"])(sh|bash|…|ruby)(?=$|[\s'";|&)])/m` finds:
+ * after an `xargs` (and a space), before the end of its command, such a program after a space, a `/` or a quote
+ * (or at the start of the line, when that space is a line break). In linear time: that expression read to the
+ * end of the command from each `xargs` in it, so a command of many took the square of its length.
+ */
+function xargsRunsCode(line: string): boolean {
+  const nextProgram = nextMatch(line, XARGS_RUNS);
+  const nextEnd = nextMatch(line, /[|;&\n]/);
+  for (const m of line.matchAll(XARGS_AT)) {
+    const from = m.index + m[0].length;
+    // A line break after `xargs` is where the next line starts: a program right after it counts.
+    const program = nextProgram(/[\n\r\u2028\u2029]/.test(line[from - 1]!) ? from - 1 : from);
+    if (program < 0) return false;
+    const end = nextEnd(from);
+    if (end < 0 || program <= end) return true;
+  }
+  return false;
+}
 
 /** Whether one of them is a program that runs what it reads on standard input (`… | sh`, `| python3 -`). */
 function runsInput(args: string[]): boolean {
@@ -498,7 +614,7 @@ function read(line: string, depth: number, syntax: boolean, top: string): Simple
   scan(line, 0, false, parts, 0, notes);
   const out: SimpleCommand[] = [];
   let exact = false;
-  if (syntax && XARGS_RUNS_CODE.test(line)) throw new Error('runs what xargs reads');
+  if (syntax && xargsRunsCode(line)) throw new Error('runs what xargs reads');
   const inner = (text: string, outer: Nested | SimpleCommand): SimpleCommand[] => {
     if (depth >= MAX_NESTED) {
       if (syntax) throw new Error('command nesting too deep');
@@ -514,17 +630,25 @@ function read(line: string, depth: number, syntax: boolean, top: string): Simple
       text: top.trim(),
     }));
   };
+  // Each command's heredocs, found once: looked for among all of them for each command, a line of thousands of
+  // commands with a heredoc each took the square of their number.
+  const bodiesOf = new Map<number, Body[]>();
+  for (const b of notes.bodies) {
+    const list = bodiesOf.get(b.part);
+    if (list) list.push(b);
+    else bodiesOf.set(b.part, [b]);
+  }
   for (const [index, part] of parts.entries()) {
     const nested: Nested[] = [];
     const io = { here: [] as string[], input: false };
     const partWords = words(part, io);
-    const bodies = notes.bodies.filter((b) => b.part === index);
+    const bodies = bodiesOf.get(index) ?? [];
     if (syntax) {
       if (partWords.some((w) => RUNS_ENV.test(w))) exact = true;
-      for (const b of bodies) if (b.expands) for (const sub of substitutions(b.text)) out.push(...read(sub, depth, syntax, top));
+      for (const b of bodies) if (b.expands) for (const sub of substitutions(b.text)) append(out, read(sub, depth, syntax, top));
     }
     const found = command(partWords, part.includes(DYNAMIC) ? (syntax ? top : line) : part, nested, syntax);
-    for (const n of nested) out.push(...inner(n.line, n));
+    for (const n of nested) append(out, inner(n.line, n));
     if (!found) continue;
     const { xargs, ...simple } = found;
     const cmd: SimpleCommand = { ...simple, args: found.args.map((x) => x.replaceAll(DYNAMIC, '')) };
@@ -539,13 +663,13 @@ function read(line: string, depth: number, syntax: boolean, top: string): Simple
     let c = -1;
     if (shell) {
       for (let i = 1; i < cmd.args.length && cmd.args[i]!.startsWith('-'); i++) {
-        if (/^-[a-z]*c[a-z]*$/i.test(cmd.args[i]!)) c = i;
+        if (SCRIPT_OPTION.test(cmd.args[i]!)) c = i;
       }
     }
     const runs: SimpleCommand[] = [];
-    if (c > 0 && cmd.args[c + 1] !== undefined && (syntax || !cmd.privileged.length)) runs.push(...inner(script(c + 1), cmd));
+    if (c > 0 && cmd.args[c + 1] !== undefined && (syntax || !cmd.privileged.length)) append(runs, inner(script(c + 1), cmd));
     // `eval` runs its arguments, joined, as a command line.
-    else if (syntax && cmd.args[0] === 'eval' && cmd.args.length > 1) runs.push(...inner(script(1, cmd.args.length), cmd));
+    else if (syntax && cmd.args[0] === 'eval' && cmd.args.length > 1) append(runs, inner(script(1, cmd.args.length), cmd));
     if (syntax) {
       // A shell runs what a heredoc or here-string gives it (`bash <<'EOF'`, `sh <<< '…'`); what it
       // reads from a pipe, a file or xargs cannot be read here.
@@ -555,11 +679,11 @@ function read(line: string, depth: number, syntax: boolean, top: string): Simple
       if (!given.length && (notes.piped || io.input) && (runsInput(cmd.args) || (cmd.dynamic && c < 0))) {
         throw new Error('runs what it reads on standard input');
       }
-      if (shell) for (const text of given) runs.push(...inner(text, cmd));
+      if (shell) for (const text of given) append(runs, inner(text, cmd));
     }
     // A `-c` script with no command in it (`sh -c '{}'` under xargs) is still the shell running something;
     // in the second reading, so is a program only known when it runs.
-    out.push(...runs);
+    append(out, runs);
     if (!runs.length || (syntax && cmd.dynamic)) out.push(cmd);
   }
   return exact ? out.map((c) => ({ ...c, exact: true, text: top.trim() })) : out;
@@ -631,13 +755,24 @@ export function withoutHeredocBodies(line: string): string {
   // (`<<EOF`): there `EO\` and `F` could end it elsewhere than the reader does. Quoted (`<<'EOF'`), it is
   // the text's own, as in a Python line continuation.
   if (notes.bodies.some((b) => !PLAIN_DELIMITER.test(b.raw) || (!/^['"]/.test(b.raw) && /\\\r?(\n|$)/.test(b.text)))) return line;
-  const runsLines = (part: string | undefined) =>
-    part === undefined || part.split(/\s+/).some((w) => RUNS_LINES.has(basename(w.replace(/^['"]|['"]$/g, ''))));
-  // Bodies in `line` itself (not in a backtick substitution's text), from the last back.
-  const spans = notes.bodies.filter((b) => b.source === line && !runsLines(parts[b.part])).sort((a, b) => b.from - a.from);
-  let out = line;
-  for (const b of spans) out = out.slice(0, b.from) + out.slice(b.to);
-  return out;
+  // Whether a command runs its body's lines, asked once for each command (one may have many heredocs).
+  const runs = new Map<number, boolean>();
+  const runsLines = (at: number) => {
+    const part = parts[at];
+    let answer = runs.get(at);
+    if (answer === undefined)
+      runs.set(at, (answer = part === undefined || part.split(/\s+/).some((w) => RUNS_LINES.has(basename(w.replace(/^['"]|['"]$/g, ''))))));
+    return answer;
+  };
+  // Bodies in `line` itself (not in a backtick substitution's text), in order: the line is copied once around them.
+  const spans = notes.bodies.filter((b) => b.source === line && !runsLines(b.part)).sort((a, b) => a.from - b.from);
+  let out = '';
+  let copied = 0;
+  for (const b of spans) {
+    out += line.slice(copied, Math.max(copied, b.from));
+    copied = Math.max(copied, b.to);
+  }
+  return out + line.slice(copied);
 }
 
 /** Every simple command in a command line, as program + arguments. */
@@ -714,9 +849,33 @@ const ARITH_TEST = /(^|\s)-(eq|ne|lt|le|gt|ge|v)(\s|$)/;
  * A parameter expansion that evaluates something: a subscript `${v[…]}`, indirection `${!v}`, `${v@P}`,
  * an arithmetic offset `${v:x}` / `${v:x:y}` (but not a default `${v:-…}` / `${v:+…}` / `${v:=…}`).
  */
-const PARAM_EVAL = /\$\{#?!?[A-Za-z_]\w*\[|\$\{!|\$\{[^}]*@[A-Za-z]|\$\{[#!]?[@*\w]+:(?![-=+?}\s])/;
-/** An array-element assignment, `a[i]=` / `a[i]+=` / `([i]=…)`: the subscript `i` is evaluated. */
-const ARRAY_ASSIGN = /(?:^|[^$\w\]])[A-Za-z_]\w*\[[^\]]*\]\+?=|(?:^|[(\s])\[[^\][]*\]\+?=/;
+const PARAM_EVAL = /\$\{#?!?[A-Za-z_]\w*\[|\$\{!|\$\{[#!]?[@*\w]+:(?![-=+?}\s])/;
+
+/**
+ * Whether `text` holds a parameter expansion that evaluates something: `PARAM_EVAL`, or an `@` and a letter before
+ * the `}` (`${v@P}`), looked for in linear time (`reachesBefore()`), as `/\$\{[^}]*@[A-Za-z]/` read to the end from
+ * each `${`.
+ */
+const paramEvaluates = (text: string) => PARAM_EVAL.test(text) || reachesBefore(text, '${', /@[A-Za-z]/, '}');
+
+/** Where an array element's name and its `[` may start, as `(?:^|[^$\w\]])[A-Za-z_]\w*\[` would read them. */
+const ELEMENT_AT = /(?<![$\w\]])[A-Za-z_]\w*\[/g;
+
+/**
+ * Whether `text` holds an array-element assignment, `a[i]=` / `a[i]+=` / `([i]=…)`: the subscript `i` is evaluated.
+ * What `/(?:^|[^$\w\]])[A-Za-z_]\w*\[[^\]]*\]\+?=|(?:^|[(\s])\[[^\][]*\]\+?=/` finds, in linear time: that
+ * expression looked for the `]` again from each name and `[`, so a line of `a[a[a[…` took the square of its length.
+ */
+function arrayAssign(text: string): boolean {
+  if (/(?:^|[(\s])\[[^\][]*\]\+?=/.test(text)) return true;
+  const nextClose = nextOf(text, ']');
+  for (const m of text.matchAll(ELEMENT_AT)) {
+    const close = nextClose(m.index + m[0].length);
+    if (close < 0) return false;
+    if (text[close + 1] === '=' || text.startsWith('+=', close + 1)) return true;
+  }
+  return false;
+}
 /** Old-style arithmetic expansion `$[ … ]`. */
 const OLD_ARITH = /\$\[/;
 
@@ -787,7 +946,7 @@ function bothReadings(line: string): SimpleCommand[] {
   const out: SimpleCommand[] = [];
   for (const readLine of [parseShellSyntax, parseCommandLine]) {
     try {
-      out.push(...readLine(line));
+      append(out, readLine(line));
     } catch {
       // Skip this reading; an unreadable line is keyed exact and asked about elsewhere.
     }
@@ -868,8 +1027,8 @@ function builtinEvaluates(cmd: SimpleCommand): boolean {
  */
 export function evaluationContext(line: string): boolean {
   const { noSingle, bare } = skeletons(line);
-  if (PARAM_EVAL.test(noSingle) || OLD_ARITH.test(noSingle) || /\$\(\(/.test(noSingle)) return true;
-  if (/\(\(/.test(bare) || ARRAY_ASSIGN.test(bare) || hasArithTest(bare)) return true;
+  if (paramEvaluates(noSingle) || OLD_ARITH.test(noSingle) || /\$\(\(/.test(noSingle)) return true;
+  if (/\(\(/.test(bare) || arrayAssign(bare) || hasArithTest(bare)) return true;
   if (/(^|[\s;&|(])PS4=/.test(line)) return true;
   return bothReadings(line).some(
     (c) =>
@@ -885,6 +1044,15 @@ export function evaluationContext(line: string): boolean {
 }
 
 /**
+ * Whether arithmetic names a variable before its `)` (`(( a ))` in the bare skeleton, `$(( a ))` with double quotes'
+ * contents): what `/\(\([^)]*[A-Za-z_]/` and `/\$\(\([^)]*[A-Za-z_]/` find, in linear time (`reachesBefore()`), where they
+ * read to the end again from each `((`.
+ */
+function namesInArithmetic(bare: string, noSingle: string): boolean {
+  return reachesBefore(bare, '((', /[A-Za-z_]/, ')') || reachesBefore(noSingle, '$((', /[A-Za-z_]/, ')');
+}
+
+/**
  * Whether a command line can run a command the literal readings do not see: a substitution hidden in a
  * single-quoted subscript or arithmetic that an evaluation reaches (`declare 'a[$(…)]=1'`,
  * `x='a[$(…)]'; echo "${b[x]}"`, `y='[$(…)]'; declare "a$y=1"`), a run callback (`trap`, `PS4`,
@@ -895,8 +1063,8 @@ export function hidesSubstitution(line: string): boolean {
   const { noSingle, bare } = skeletons(line);
   if (hiddenSubstitution(line)) {
     // A subscript or arithmetic that reaches it, in the text or through a builtin/variable.
-    if (PARAM_EVAL.test(noSingle) || OLD_ARITH.test(noSingle) || ARRAY_ASSIGN.test(bare)) return true;
-    if (/\(\([^)]*[A-Za-z_]/.test(bare) || /\$\(\([^)]*[A-Za-z_]/.test(noSingle)) return true;
+    if (paramEvaluates(noSingle) || OLD_ARITH.test(noSingle) || arrayAssign(bare)) return true;
+    if (namesInArithmetic(bare, noSingle)) return true;
     if (hasArithTest(bare) || /(^|[\s;&|(])PS4=/.test(line)) return true;
     if (bothReadings(line).some((c) => builtinEvaluates(c) || c.args[0] === 'let')) return true;
   }

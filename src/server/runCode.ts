@@ -665,7 +665,7 @@ export function runCodeResult(r: {
   error?: string;
   rlm?: RlmReport;
 }): GatewayResult {
-  const body = (s: string) => dataBody(cut(s.replace(/\s+$/, '')), RESULT_TAGS);
+  const body = (s: string) => dataBody(cut(s.replace(/(?<!\s)\s+$/, '')), RESULT_TAGS);
   const llm = r.rlm
     ? ` llm_calls="${r.rlm.asked}" llm_calls_left="${r.rlm.left}" input_tokens="${r.rlm.inputTokens}" output_tokens="${r.rlm.outputTokens}"`
     : '';
