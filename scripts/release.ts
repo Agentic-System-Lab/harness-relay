@@ -40,7 +40,10 @@
  * commit that came into main since the version its notes start from, up to `--target` (the commit the
  * release is made on; the version's own tag by default, for a release that is out), whether pushed to
  * main or merged from a pull request, as GitHub's comparison of the two lists them (through `gh api`,
- * in the repository GITHUB_REPOSITORY names, else origin's).
+ * in the repository GITHUB_REPOSITORY names, else origin's). For a release (never a release
+ * candidate), the notes for its users come first (scripts/release-notes.ts: each change's release-note
+ * blocks, from its pull request's description, else its commit message), and the commits are folded
+ * away below them; each change without a note is warned about (in GitHub Actions, as a warning).
  *
  * Only erasable TypeScript here: the workflow runs it with plain `node`.
  */
@@ -48,6 +51,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { codeMentions, parseReleaseNotes, userNotesMarkdown, type UserNote } from './release-notes.ts';
 
 /** The day of a release is the day in Taiwan, where the maintainers are. */
 export const RELEASE_TIME_ZONE = 'Asia/Taipei';
@@ -424,13 +428,23 @@ export interface Change {
   email?: string;
   /** The pull request, or the commit. */
   url: string;
+  /**
+   * What it means for the people who use Harness Relay (scripts/release-notes.ts): the release-note
+   * blocks of its pull request's description, else of its commit message; none when neither has one.
+   */
+  notes?: readonly UserNote[];
+  /** What is wrong with the release-note blocks it has that gave no note. */
+  noteErrors?: readonly string[];
+  /** A commit a pull request's merge commit brought in: that pull request's line covers it for users. */
+  broughtIn?: boolean;
 }
 
-/** A pull request: its number, its title, and who opened it. */
+/** A pull request: its number, its title, who opened it, and its description. */
 export interface Pull {
   number: number;
   title: string;
   author?: string;
+  body?: string;
 }
 
 /** The pull request a commit merged into main (GitHub's record of that pull request's merge commit), if any. */
@@ -440,16 +454,64 @@ export type PullOf = (sha: string) => Pull | undefined;
 const MERGED_PULL = /^Merge pull request #(\d+) from \S/;
 
 /**
+ * A change's notes for users: the release-note blocks of the first of these texts that has a complete
+ * one (its pull request's description, then its commit message), and, when none has, what is wrong
+ * with the blocks they have.
+ */
+function notesOf(...texts: (string | undefined)[]): Pick<Change, 'notes' | 'noteErrors'> {
+  const errors: string[] = [];
+  for (const text of texts) {
+    const read = parseReleaseNotes(text);
+    if (read.notes.length) return { notes: read.notes, ...(read.errors.length ? { noteErrors: read.errors } : {}) };
+    errors.push(...read.errors);
+  }
+  return errors.length ? { noteErrors: errors } : {};
+}
+
+/**
+ * The commits each pull request's merge commit brought in, among these: those its merged branch
+ * reaches and main before it (its first parent) does not.
+ */
+function broughtInBy(commits: readonly ApiCommit[], merges: ReadonlySet<string>): Set<string> {
+  const bySha = new Map(commits.map((c) => [c.sha, c]));
+  const reach = (from: readonly string[]) => {
+    const seen = new Set<string>();
+    const stack = [...from];
+    while (stack.length) {
+      const sha = stack.pop()!;
+      const c = bySha.get(sha);
+      if (!c || seen.has(sha)) continue;
+      seen.add(sha);
+      stack.push(...c.parents.map((p) => p.sha));
+    }
+    return seen;
+  };
+  const out = new Set<string>();
+  for (const sha of merges) {
+    const [main, ...merged] = bySha.get(sha)!.parents.map((p) => p.sha);
+    const before = reach(main ? [main] : []);
+    for (const s of reach(merged)) if (!before.has(s)) out.add(s);
+  }
+  return out;
+}
+
+/**
  * The lines of a release's notes for the commits that came into main, oldest first, one for each
  * commit: its subject, linked to the pull request it merged (squashed, rebased or fast-forwarded:
  * the subject without the " (#N)" GitHub ends a squash's with), by whoever opened that pull request;
  * or else linked to the commit itself, by its author. A merge commit in git's words ("Merge pull
  * request …", "Merge branch …", "Merge main into …") says nothing of its own: one that merged a pull
  * request is listed as that pull request's title; any other has no line, since the commits it
- * brought in have theirs.
+ * brought in have theirs. Each with its notes for users (notesOf()), and the commits a pull request's
+ * merge commit brought in marked as such.
  */
 export function changesOf(commits: readonly ApiCommit[], repo: string, pullOf: PullOf): Change[] {
   const bySha = new Map(commits.map((c) => [c.sha, c]));
+  const merges = new Set(
+    commits.filter((c) => c.parents.length > 1 && /^Merge\s/.test(c.commit.message.trim()) && pullOrOwn(c, pullOf)).map((c) => c.sha),
+  );
+  const brought = broughtInBy(commits, merges);
+  const mark = (c: ApiCommit, change: Change): Change => (brought.has(c.sha) ? { ...change, broughtIn: true } : change);
   const site = `https://github.com/${repo}`;
   /** Credited to `login` when given (a pull request's author), else to the commit's author. */
   const by = (c: ApiCommit, login?: string) => {
@@ -466,19 +528,39 @@ export function changesOf(commits: readonly ApiCommit[], repo: string, pullOf: P
     const subject = first.trim();
     const pull = pullOf(c.sha);
     if (c.parents.length > 1 && /^Merge\s/.test(subject)) {
-      const own = MERGED_PULL.exec(subject);
-      const merged = pull ?? (own ? { number: Number(own[1]), title: body.map((l) => l.trim()).find(Boolean) ?? subject } : undefined);
+      const merged = pullOrOwn(c, pullOf);
       if (!merged) return [];
       // Without GitHub's record of who opened it, the author of the branch it merged.
       const tip = bySha.get(c.parents[c.parents.length - 1]!.sha) ?? c;
-      return [{ title: merged.title.trim() || subject, ...by(tip, merged.author), url: `${site}/pull/${merged.number}` }];
+      return [
+        mark(c, {
+          title: merged.title.trim() || subject,
+          ...by(tip, merged.author),
+          url: `${site}/pull/${merged.number}`,
+          ...notesOf(merged.body),
+        }),
+      ];
     }
     if (pull) {
       const title = subject.endsWith(`(#${pull.number})`) ? subject.slice(0, -`(#${pull.number})`.length).trim() : subject;
-      return [{ title: title || pull.title.trim() || subject, ...by(c, pull.author), url: `${site}/pull/${pull.number}` }];
+      return [
+        mark(c, {
+          title: title || pull.title.trim() || subject,
+          ...by(c, pull.author),
+          url: `${site}/pull/${pull.number}`,
+          ...notesOf(pull.body, body.join('\n')),
+        }),
+      ];
     }
-    return [{ title: subject || c.sha.slice(0, 7), ...by(c), url: `${site}/commit/${c.sha}` }];
+    return [mark(c, { title: subject || c.sha.slice(0, 7), ...by(c), url: `${site}/commit/${c.sha}`, ...notesOf(body.join('\n')) })];
   });
+}
+
+/** The pull request a merge commit in git's words merged: GitHub's record of it, else the number its message names. */
+function pullOrOwn(c: ApiCommit, pullOf: PullOf): Pull | undefined {
+  const [first = '', ...body] = c.commit.message.split('\n');
+  const own = MERGED_PULL.exec(first.trim());
+  return pullOf(c.sha) ?? (own ? { number: Number(own[1]), title: body.map((l) => l.trim()).find(Boolean) ?? first.trim() } : undefined);
 }
 
 /** GitHub's REST API: the parsed answer for a path such as `repos/<owner>/<name>/commits`. */
@@ -539,9 +621,10 @@ export async function pullMergedBy(api: GitHubApi, repo: string, sha: string): P
     merged_at: string | null;
     merge_commit_sha: string | null;
     user: { login: string } | null;
+    body?: string | null;
   }[];
   const p = pulls.find((p) => p.merged_at && p.merge_commit_sha === sha);
-  return p && { number: p.number, title: p.title, author: p.user?.login || undefined };
+  return p && { number: p.number, title: p.title, author: p.user?.login || undefined, ...(p.body ? { body: p.body } : {}) };
 }
 
 /**
@@ -600,30 +683,26 @@ export function subjectMarkdown(subject: string): string {
 }
 
 /**
- * Each `@name` put in code, so that GitHub links and notifies nobody: wherever GitHub would take it for
- * one (after anything but a letter, a digit, a backtick or a word's `_`: `_@name_` and `a/@name` too),
- * with what is attached to it (`@scope/package@latest`, whose `@latest` GitHub would link once the rest
- * is in code), but not an address (`dev@example.com`, `dev_@example.com`).
- */
-function codeMentions(text: string): string {
-  return text.replace(
-    /(?<![A-Za-z0-9`])(?<![A-Za-z0-9]_)@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\/[\w.-]*[\w-])?(?:@[\w.-]*[\w-])*)/g,
-    '`@$1`',
-  );
-}
-
-/**
  * Below GitHub's limit for a release's notes (125,000 characters), with room for the install notes
  * before the changes.
  */
 export const CHANGES_LIMIT = 100_000;
+
+/** What the commits' list is folded in, below the notes for users of a release. */
+export const COMMITS_FOLD = {
+  open: ['<details>', '<summary>Every commit, for developers · 所有提交（給開發者）</summary>', ''],
+  close: ['', '</details>', ''],
+} as const;
 
 /**
  * The part of a release's notes that lists its changes, in the form GitHub's own notes take: What's
  * Changed (none without changes), New Contributors (when there are), and the Full Changelog link to
  * the comparison the list is made from. A list longer than `limit` characters ends with how many more
  * changes there are, linked to the history up to the tag (GitHub's comparison page shows 250 commits
- * at most), rather than make notes GitHub would refuse.
+ * at most), rather than make notes GitHub would refuse. `forUsers` (a release, never a release
+ * candidate): the notes for its users first (userNotesMarkdown(): every change but the commits a pull
+ * request's merge commit brought in), and What's Changed folded away below them (COMMITS_FOLD), in
+ * whatever room the notes leave it.
  */
 export function changesMarkdown(n: {
   repo: string;
@@ -632,6 +711,7 @@ export function changesMarkdown(n: {
   changes: readonly Change[];
   newContributors: readonly Change[];
   limit?: number;
+  forUsers?: boolean;
 }): string {
   const site = `https://github.com/${n.repo}`;
   const tail: string[] = [];
@@ -644,29 +724,45 @@ export function changesMarkdown(n: {
   }
   tail.push(`**Full Changelog**: ${n.since ? `${site}/compare/${n.since}...${n.tag}` : `${site}/commits/${n.tag}`}`);
   const items = n.changes.map((c) => `* ${subjectMarkdown(c.title)} by ${c.login ? mention(c.login) : codeMentions(c.name)} in ${c.url}`);
-  if (items.length) {
-    const size = (lines: readonly string[]) => lines.reduce((sum, l) => sum + l.length + 1, 0);
-    const moreLine = (more: number) =>
-      `* … and ${more} more change${more === 1 ? '' : 's'}, in the history up to ${n.tag}: ${site}/commits/${n.tag}`;
-    const limit = n.limit ?? CHANGES_LIMIT;
-    const whole = `${["## What's Changed", ...items, '', ...tail].join('\n')}\n`;
-    if (whole.length <= limit) return whole;
-    // Too long: as many as fit with the line that says how many more there are.
-    let budget = limit - size(tail) - size(["## What's Changed", '', moreLine(items.length)]);
+  if (!items.length) return `${tail.join('\n')}\n`;
+  /** As many lines as there are, each with its line break. */
+  const size = (lines: readonly string[]) => lines.reduce((sum, l) => sum + l.length + 1, 0);
+  const heading = "## What's Changed";
+  const moreLine = (more: number) =>
+    `* … and ${more} more change${more === 1 ? '' : 's'}, in the history up to ${n.tag}: ${site}/commits/${n.tag}`;
+  /** What's Changed in at most `budget` characters: every change, else as many as fit with how many more there are. */
+  const list = (budget: number): string[] => {
+    if (size([heading, ...items]) <= budget) return [heading, ...items];
+    let room = budget - size([heading, moreLine(items.length)]);
     let shown = 0;
-    while (shown < items.length && budget - (items[shown]!.length + 1) >= 0) budget -= items[shown++]!.length + 1;
-    return `${["## What's Changed", ...items.slice(0, shown), moreLine(items.length - shown), '', ...tail].join('\n')}\n`;
-  }
-  return `${tail.join('\n')}\n`;
+    while (shown < items.length && room - (items[shown]!.length + 1) >= 0) room -= items[shown++]!.length + 1;
+    return [heading, ...items.slice(0, shown), moreLine(items.length - shown)];
+  };
+  const limit = n.limit ?? CHANGES_LIMIT;
+  if (!n.forUsers) return `${[...list(limit - size(['', ...tail])), '', ...tail].join('\n')}\n`;
+  const { open, close } = COMMITS_FOLD;
+  const around = size([...open, ...close, ...tail]);
+  // The notes first, leaving room for the folded list's heading and the line that says how many more
+  // there are; a line break between them.
+  const notes = userNotesMarkdown(
+    n.changes.filter((c) => !c.broughtIn).map((c) => ({ url: c.url, title: c.title, notes: c.notes ?? [] })),
+    limit - around - size([heading, moreLine(items.length)]) - 1,
+  );
+  const folded = [...open, ...list(limit - around - (notes ? notes.length + 1 : 0)), ...close, ...tail].join('\n');
+  return notes ? `${notes}\n${folded}\n` : `${folded}\n`;
 }
 
-/** A release's list of changes: every commit into `target` since `since`, read from GitHub. */
+/**
+ * A release's list of changes: every commit into `target` since `since`, read from GitHub, with the
+ * notes for users first when `forUsers` (a release; changesMarkdown()).
+ */
 export async function releaseChanges(o: {
   api: GitHubApi;
   repo: string;
   tag: string;
   since: string | undefined;
   target: string;
+  forUsers?: boolean;
 }): Promise<{ markdown: string; changes: Change[] }> {
   const commits = await commitsSince(o.api, o.repo, o.since, o.target);
   const pulls = await mapLimit(commits, AT_ONCE, (c) => pullMergedBy(o.api, o.repo, c.sha));
@@ -678,8 +774,22 @@ export async function releaseChanges(o: {
     since: o.since,
     changes,
     newContributors: await newContributors(o.api, o.repo, o.since, changes),
+    forUsers: o.forUsers,
   });
   return { markdown, changes };
+}
+
+/**
+ * What a release's notes say of each change that has no note for users (listed under Other by its
+ * subject): none for the commits a pull request's merge commit brought in, which its note covers.
+ */
+export function missingNotes(changes: readonly Change[]): string[] {
+  return changes
+    .filter((c) => !c.broughtIn && !c.notes?.length)
+    .map(
+      (c) =>
+        `${c.url} (${c.title}) ${c.noteErrors?.length ? `has a release note with a problem: ${c.noteErrors.join(' ')}` : 'has no release note'}. The notes list it under Other by its subject: edit the release's notes on GitHub to say what it means for users.`,
+    );
 }
 
 /** Whether `gh api` failed with Not Found on the list of commits itself: GitHub does not know where it ends. */
@@ -777,12 +887,18 @@ async function main(argv: string[]): Promise<number> {
     }
     const tag = parsed.value.version;
     const since = previousVersion(tags, parsed.value);
+    const forUsers = !parsed.value.rc;
     try {
-      const { markdown, changes } = await releaseChanges({ api: ghApi, repo, tag, since, target: target ?? tag });
+      const { markdown, changes } = await releaseChanges({ api: ghApi, repo, tag, since, target: target ?? tag, forUsers });
       process.stdout.write(markdown);
       console.error(
         `${changes.length} change${changes.length === 1 ? '' : 's'} ${since ? `since ${since}` : 'since the first commit'}, up to ${target ?? tag}.`,
       );
+      // On stderr: stdout is the notes. GitHub Actions reads its commands on both.
+      if (forUsers) {
+        const inActions = process.env.GITHUB_ACTIONS === 'true';
+        for (const m of missingNotes(changes)) console.error(inActions ? `::warning title=Release notes::${actionsData(m)}` : `! ${m}`);
+      }
       return 0;
     } catch (e) {
       const message = (e as Error).message;

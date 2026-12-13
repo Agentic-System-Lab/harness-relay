@@ -10,6 +10,8 @@ import {
   changesMarkdown,
   changesOf,
   checkRelease,
+  COMMITS_FOLD,
+  missingNotes,
   commitsSince,
   compareSemver,
   mapLimit,
@@ -714,16 +716,24 @@ describe("a release's list of changes", () => {
         { number: 30, title: 'Later work', merged_at: null, merge_commit_sha: sha(9) },
         // Merged, with this commit in its branch, by another merge commit.
         { number: 29, title: 'Other work', merged_at: '2026-11-12T00:00:00Z', merge_commit_sha: sha(8) },
-        { number: 28, title: 'This work', merged_at: '2026-11-12T00:00:00Z', merge_commit_sha: sha(1), user: { login: 'opener' } },
+        {
+          number: 28,
+          title: 'This work',
+          merged_at: '2026-11-12T00:00:00Z',
+          merge_commit_sha: sha(1),
+          user: { login: 'opener' },
+          body: '## Release note',
+        },
       ],
       [`repos/owner/name/commits/${sha(4)}/pulls?per_page=100`]: [
-        { number: 27, title: 'Ghost', merged_at: '2026-11-12T00:00:00Z', merge_commit_sha: sha(4), user: null },
+        { number: 27, title: 'Ghost', merged_at: '2026-11-12T00:00:00Z', merge_commit_sha: sha(4), user: null, body: null },
       ],
       [`repos/owner/name/commits/${sha(2)}/pulls?per_page=100`]: [{ number: 31, title: 'Open', merged_at: null, merge_commit_sha: sha(2) }],
       [`repos/owner/name/commits/${sha(3)}/pulls?per_page=100`]: [],
     };
     const api: GitHubApi = (path) => answers[path];
-    expect(await pullMergedBy(api, repo, sha(1))).toEqual({ number: 28, title: 'This work', author: 'opener' });
+    // With its description, where its release notes are.
+    expect(await pullMergedBy(api, repo, sha(1))).toEqual({ number: 28, title: 'This work', author: 'opener', body: '## Release note' });
     expect(await pullMergedBy(api, repo, sha(2))).toBeUndefined();
     expect(await pullMergedBy(api, repo, sha(3))).toBeUndefined();
     // An account that is gone.
@@ -903,6 +913,202 @@ describe("a release's list of changes", () => {
     ).toBeLessThanOrEqual(full.length - 1);
   });
 
+  /** A release-note block (scripts/release-notes.ts). */
+  const noteBlock = (type: string, summary: string) =>
+    [
+      '```release-note',
+      `type: ${type}`,
+      `summary: ${summary}`,
+      `impact: Impact of ${summary}`,
+      'summary-zh-TW: 摘要',
+      'impact-zh-TW: 影響',
+      '```',
+    ].join('\n');
+
+  it("takes each change's notes for users from its pull request's description, else from its commit message", () => {
+    const pulls: Record<string, Pull> = {
+      [sha(1)]: { number: 5, title: 'Add a theme', body: `## Release note\n\n${noteBlock('feature', 'From the description')}` },
+      [sha(2)]: { number: 6, title: 'Fix the reply', body: 'No release note here.' },
+      [sha(5)]: { number: 7, title: 'Broken', body: noteBlock('feature', '') },
+    };
+    const changes = changesOf(
+      [
+        // The description wins over the squash's message, which holds the branch's commits' messages.
+        commit(1, `Add a theme (#5)\n\n${noteBlock('fix', 'From the commit')}`),
+        commit(2, `Fix the reply (#6)\n\n* Fix the reply\n\n${noteBlock('fix', 'From the commit')}`),
+        // Pushed to main: its own message.
+        commit(3, `Tidy the CI\n\n${noteBlock('other', 'Pushed to main')}\n${noteBlock('docs', 'And a doc')}`),
+        commit(4, 'No note\n'),
+        commit(5, 'Broken (#7)\n\n```release-note\ntype: misc\n```\n'),
+        // The subject is no place for one.
+        commit(6, '```release-note\n'),
+      ],
+      repo,
+      (s) => pulls[s],
+    );
+    expect(changes.map((c) => c.notes?.map((n) => `${n.type}: ${n.summary}`))).toEqual([
+      ['feature: From the description'],
+      ['fix: From the commit'],
+      ['other: Pushed to main', 'docs: And a doc'],
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(changes[0]!.notes![0]).toEqual({
+      type: 'feature',
+      summary: 'From the description',
+      impact: 'Impact of From the description',
+      summaryZh: '摘要',
+      impactZh: '影響',
+    });
+    // What is wrong with the blocks of a change that has no note: its description's, then its message's.
+    expect(changes[4]!.noteErrors).toEqual([
+      'Release note 1: summary is missing: what changed, in English, in the words of someone who uses Harness Relay.',
+      'Release note 1: type "misc" is not one of feature, improvement, fix, docs, other.',
+      'Release note 1: summary is missing: what changed, in English, in the words of someone who uses Harness Relay.',
+      'Release note 1: impact is missing: what it means for them, in English.',
+      'Release note 1: summary-zh-TW is missing: 改了什麼，用繁體中文，用使用者的話說.',
+      'Release note 1: impact-zh-TW is missing: 對使用者的影響，用繁體中文.',
+    ]);
+    expect(changes[3]!.noteErrors).toBeUndefined();
+    expect(changes[0]!.noteErrors).toBeUndefined();
+    // A pull request merged with a merge commit: its description.
+    const merged = changesOf([commit(20, 'Merge pull request #8 from a/b\n\nTitle\n', { parents: [1, 2] })], repo, (s) =>
+      s === sha(20) ? { number: 8, title: 'Title', body: noteBlock('improvement', 'Merged') } : undefined,
+    );
+    expect(merged[0]!.notes!.map((n) => n.summary)).toEqual(['Merged']);
+  });
+
+  it("marks the commits a pull request's merge commit brought in, which its note covers, and no other", () => {
+    const changes = changesOf(
+      [
+        commit(2, 'On main\n', { parents: [1] }),
+        commit(10, 'Work on the branch\n', { parents: [1] }),
+        // The branch took main in: what main had stays main's.
+        commit(11, 'Merge main into the-branch\n', { parents: [10, 2] }),
+        commit(12, 'Merge pull request #7 from c/the-branch\n\nKeep the chat\n', { parents: [2, 11] }),
+        commit(20, 'Work merged without a pull request\n', { parents: [1] }),
+        commit(13, "Merge branch 'side'\n", { parents: [12, 20] }),
+      ],
+      repo,
+      (s) => (s === sha(12) ? { number: 7, title: 'Keep the chat', body: noteBlock('fix', 'Kept') } : undefined),
+    );
+    expect(changes.map((c) => `${c.title}${c.broughtIn ? ' (brought in)' : ''}`)).toEqual([
+      'On main',
+      'Work on the branch (brought in)',
+      'Keep the chat',
+      'Work merged without a pull request',
+    ]);
+    const md = changesMarkdown({ repo, tag: 't', since: 's', changes, newContributors: [], forUsers: true });
+    const forUsers = md.slice(0, md.indexOf('<details>'));
+    expect(forUsers).toContain(`- **Kept** *What it means for you:* Impact of Kept ([#7](${site}/pull/7))`);
+    expect(forUsers).toContain(`- On main ([${sha(2).slice(0, 7)}](${site}/commit/${sha(2)}))`);
+    expect(forUsers).toContain('- Work merged without a pull request (');
+    expect(forUsers).not.toContain('Work on the branch');
+    // Every commit is still in the list for developers.
+    expect(md.slice(md.indexOf('<details>'))).toContain(`* Work on the branch by @dev in ${site}/commit/${sha(10)}`);
+    expect(missingNotes(changes).map((m) => m.split(' ')[0])).toEqual([`${site}/commit/${sha(2)}`, `${site}/commit/${sha(20)}`]);
+  });
+
+  it("writes a release's notes for its users first, and every commit folded away below them", () => {
+    const changes: Change[] = [
+      {
+        title: 'Pick a theme',
+        login: 'dev',
+        name: 'Dev',
+        url: `${site}/pull/25`,
+        notes: [{ type: 'feature', summary: 'Pick a theme.', impact: 'It is yours.', summaryZh: '選個主題。', impactZh: '你的風格。' }],
+      },
+      { title: 'Tidy the CI', login: 'dev', name: 'Dev', url: `${site}/commit/${sha(2)}` },
+    ];
+    const md = changesMarkdown({ repo, tag: '2026-11-13', since: '2026-11-12.1', changes, newContributors: [changes[0]!], forUsers: true });
+    expect(md).toBe(
+      [
+        "## What's new",
+        '',
+        '### New features',
+        `- **Pick a theme.** *What it means for you:* It is yours. ([#25](${site}/pull/25))`,
+        '',
+        '### Other',
+        `- Tidy the CI ([${sha(2).slice(0, 7)}](${site}/commit/${sha(2)}))`,
+        '',
+        '## 本版更新',
+        '',
+        '### 新功能',
+        `- **選個主題。** *對你的影響*：你的風格。（[#25](${site}/pull/25)）`,
+        '',
+        '### 其他',
+        `- Tidy the CI（[${sha(2).slice(0, 7)}](${site}/commit/${sha(2)})）`,
+        '',
+        '<details>',
+        '<summary>Every commit, for developers · 所有提交（給開發者）</summary>',
+        '',
+        "## What's Changed",
+        `* Pick a theme by @dev in ${site}/pull/25`,
+        `* Tidy the CI by @dev in ${site}/commit/${sha(2)}`,
+        '',
+        '</details>',
+        '',
+        '## New Contributors',
+        `* @dev made their first contribution in ${site}/pull/25`,
+        '',
+        `**Full Changelog**: ${site}/compare/2026-11-12.1...2026-11-13`,
+        '',
+      ].join('\n'),
+    );
+    expect(COMMITS_FOLD.open[0]).toBe('<details>');
+    // A release candidate's notes, and a release's without changes, are as they were.
+    expect(changesMarkdown({ repo, tag: '2026-11-13', since: '2026-11-12.1', changes, newContributors: [] })).toBe(
+      [
+        "## What's Changed",
+        `* Pick a theme by @dev in ${site}/pull/25`,
+        `* Tidy the CI by @dev in ${site}/commit/${sha(2)}`,
+        '',
+        `**Full Changelog**: ${site}/compare/2026-11-12.1...2026-11-13`,
+        '',
+      ].join('\n'),
+    );
+    expect(changesMarkdown({ repo, tag: 't', since: 's', changes: [], newContributors: [], forUsers: true })).toBe(
+      `**Full Changelog**: ${site}/compare/s...t\n`,
+    );
+    // What it says of the change without a note.
+    expect(missingNotes(changes)).toEqual([
+      `${site}/commit/${sha(2)} (Tidy the CI) has no release note. The notes list it under Other by its subject: edit the release's notes on GitHub to say what it means for users.`,
+    ]);
+    expect(missingNotes([{ ...changes[1]!, noteErrors: ['Release note 1: type is missing.', 'Another.'] }])).toEqual([
+      `${site}/commit/${sha(2)} (Tidy the CI) has a release note with a problem: Release note 1: type is missing. Another.. The notes list it under Other by its subject: edit the release's notes on GitHub to say what it means for users.`,
+    ]);
+  });
+
+  it("keeps a release's notes within GitHub's limit: the notes for users first, then as many commits as fit", () => {
+    const changes: Change[] = Array.from({ length: 60 }, (_, i) => ({
+      title: `Change number ${i + 1}`,
+      login: 'dev',
+      name: 'Dev',
+      url: `${site}/pull/${i + 1}`,
+      notes: [{ type: 'fix', summary: `Fixed thing ${i + 1}.`, impact: 'It works.', summaryZh: `修好 ${i + 1}。`, impactZh: '可以用了。' }],
+    }));
+    const n = { repo, tag: 't', since: 's', changes, newContributors: [changes[0]!], forUsers: true };
+    const full = changesMarkdown(n);
+    expect(full).not.toContain('more');
+    expect(changesMarkdown({ ...n, limit: full.length })).toBe(full);
+    for (const limit of [full.length - 1, 12_000, 6_000, 3_000]) {
+      const cut = changesMarkdown({ ...n, limit });
+      expect(cut.length, String(limit)).toBeLessThanOrEqual(limit);
+      expect(cut.startsWith("## What's new\n"), String(limit)).toBe(true);
+      expect(cut).toContain('\n<details>\n');
+      expect(cut).toContain("\n## What's Changed\n");
+      expect(cut.endsWith(`**Full Changelog**: ${site}/compare/s...t\n`)).toBe(true);
+    }
+    // The commits give way first, then the notes.
+    const commitsCut = changesMarkdown({ ...n, limit: full.length - 1 });
+    expect(commitsCut).toMatch(/\n\* … and [12] more changes?, in the history up to t/);
+    expect(commitsCut).not.toContain('- … and');
+    const notesCut = changesMarkdown({ ...n, limit: 6_000 });
+    expect(notesCut).toMatch(/\n- … and \d+ more: see every commit below, or the Full Changelog\.\n/);
+    expect(notesCut).toMatch(/\* … and 60 more changes, in the history up to t/);
+  });
+
   it("lists this repository's 2026-11-12.1 with the commits pushed to main between its pull requests", async () => {
     // GitHub's answers for it, recorded (only the fields the notes read).
     const f = JSON.parse(readFileSync('test/fixtures/release/2026-11-12.1.json', 'utf8')) as {
@@ -937,6 +1143,46 @@ describe("a release's list of changes", () => {
         '',
       ].join('\n'),
     );
+  });
+
+  it("writes this repository's 2026-11-12.1 for its users, every change under Other: none had a release note then", async () => {
+    const f = JSON.parse(readFileSync('test/fixtures/release/2026-11-12.1.json', 'utf8')) as {
+      repo: string;
+      since: string;
+      target: string;
+      compare: unknown;
+      pulls: Record<string, unknown>;
+      before: Record<string, unknown>;
+    };
+    const api: GitHubApi = (path) => {
+      if (path.startsWith(`repos/${f.repo}/compare/${f.since}...${f.target}?`))
+        return path.endsWith('page=1') ? f.compare : { total_commits: 5, commits: [] };
+      const pulls = /\/commits\/([0-9a-f]{40})\/pulls\?/.exec(path);
+      if (pulls) return f.pulls[pulls[1]!];
+      const before = /\/commits\?sha=[^&]+&author=([^&]+)&/.exec(path);
+      if (before) return f.before[decodeURIComponent(before[1]!)];
+      throw new Error(`Not recorded: ${path}`);
+    };
+    const { markdown, changes } = await releaseChanges({
+      api,
+      repo: f.repo,
+      tag: f.target,
+      since: f.since,
+      target: f.target,
+      forUsers: true,
+    });
+    const s = 'https://github.com/Agentic-System-Lab/harness-relay';
+    const forUsers = markdown.slice(0, markdown.indexOf('<details>'));
+    expect(forUsers.split('\n').slice(0, 4)).toEqual([
+      "## What's new",
+      '',
+      '### Other',
+      `- Let visitors pick a light or dark theme on the landing page, remembered in their browser ([4f85614](${s}/commit/4f85614ae21b2b407b7f40cb46d0ff51a59c665e))`,
+    ]);
+    expect(forUsers).toContain(`- Run the end-to-end tests and the Windows release builds faster ([#25](${s}/pull/25))`);
+    expect(forUsers).toContain(`\n## 本版更新\n\n### 其他\n`);
+    expect(markdown).toContain(`\n## What's Changed\n* Let visitors pick a light or dark theme on the landing page`);
+    expect(missingNotes(changes)).toHaveLength(5);
   });
 
   it('tells when GitHub does not know where the list ends, from other failures', () => {
@@ -1306,6 +1552,98 @@ esac
     expect(local.code).toBe(2);
     expect(local.err).toContain('origin is not a GitHub repository: set GITHUB_REPOSITORY to owner/name.');
   });
+
+  // gh as the script calls it for a version's notes: GitHub's comparison and each commit's pull request
+  // from files, no commit before (every author new). A shell script started by its #! line, which
+  // Windows does not do.
+  it.skipIf(process.platform === 'win32')(
+    "writes a release's notes for its users, warns of each change without a note, and leaves a release candidate's as they were",
+    () => {
+      const bin = join(dir, 'gh-notes');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(
+        join(bin, 'gh'),
+        `#!/bin/sh
+case "$2" in
+  repos/o/r/compare/*) cat "$GH_FIXTURES/compare.json" ;;
+  repos/o/r/commits/*/pulls*) p=\${2#repos/o/r/commits/}; cat "$GH_FIXTURES/pulls-\${p%%/*}.json" ;;
+  repos/o/r/commits\\?*) echo '[]' ;;
+  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+esac
+`,
+      );
+      chmodSync(join(bin, 'gh'), 0o755);
+      const fixtures = join(dir, 'gh-notes-fixtures');
+      mkdirSync(fixtures, { recursive: true });
+      const commitOf = (n: number, message: string) => ({
+        sha: String(n).repeat(40),
+        parents: [{ sha: String(n - 1).repeat(40) }],
+        author: { login: 'dev' },
+        commit: { message, author: { name: 'Dev' } },
+      });
+      const note = [
+        '```release-note',
+        'type: feature',
+        'summary: Pick a theme.',
+        'impact: Yours.',
+        'summary-zh-TW: 選主題。',
+        'impact-zh-TW: 你的。',
+        '```',
+      ].join('\n');
+      writeFileSync(
+        join(fixtures, 'compare.json'),
+        JSON.stringify({ total_commits: 2, commits: [commitOf(1, 'Pick a theme (#5)\n'), commitOf(2, 'Tidy the CI\n')] }),
+      );
+      writeFileSync(
+        join(fixtures, `pulls-${'1'.repeat(40)}.json`),
+        JSON.stringify([
+          {
+            number: 5,
+            title: 'Pick a theme',
+            merged_at: '2027-01-02T00:00:00Z',
+            merge_commit_sha: '1'.repeat(40),
+            user: { login: 'dev' },
+            body: note,
+          },
+        ]),
+      );
+      writeFileSync(join(fixtures, `pulls-${'2'.repeat(40)}.json`), '[]');
+      const env = {
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
+        GH_FIXTURES: fixtures,
+        GITHUB_REPOSITORY: 'o/r',
+        GITHUB_ACTIONS: 'true',
+      };
+      git(repo, 'tag', '2027-01-01');
+      try {
+        const release = run(['notes', '2027-01-02', '--target', 'main'], env);
+        expect(release.code).toBe(0);
+        expect(
+          release.out.startsWith(
+            "## What's new\n\n### New features\n- **Pick a theme.** *What it means for you:* Yours. ([#5](https://github.com/o/r/pull/5))\n",
+          ),
+        ).toBe(true);
+        expect(release.out).toContain(`\n### Other\n- Tidy the CI ([2222222](https://github.com/o/r/commit/${'2'.repeat(40)}))\n`);
+        expect(release.out).toContain('\n<details>\n');
+        expect(release.err).toContain('2 changes since 2027-01-01, up to main.');
+        expect(release.err).toContain(
+          `::warning title=Release notes::https://github.com/o/r/commit/${'2'.repeat(40)} (Tidy the CI) has no release note.`,
+        );
+        expect(release.err.match(/::warning/g)).toHaveLength(1);
+        // Outside GitHub Actions, the same as a line of its own.
+        expect(run(['notes', '2027-01-02', '--target', 'main'], { ...env, GITHUB_ACTIONS: '' }).err).toContain(
+          `! https://github.com/o/r/commit/${'2'.repeat(40)} (Tidy the CI) has no release note.`,
+        );
+        const candidate = run(['notes', '2027-01-02-rc', '--target', 'main'], env);
+        expect(candidate.code).toBe(0);
+        expect(candidate.out.startsWith("## What's Changed\n* Pick a theme by @dev in https://github.com/o/r/pull/5\n")).toBe(true);
+        expect(candidate.out).not.toContain('<details>');
+        expect(candidate.err).not.toContain('::warning');
+      } finally {
+        git(repo, 'tag', '-d', '2027-01-01');
+      }
+    },
+  );
 
   it('follows RELEASE_TIME_ZONE', () => {
     const before = todayIn('Pacific/Kiritimati');

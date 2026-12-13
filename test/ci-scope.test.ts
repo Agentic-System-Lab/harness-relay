@@ -101,6 +101,7 @@ describe('needsOf', () => {
   it('runs the desktop app, not the end-to-end tests, for the desktop app alone', () => {
     expect(runs('desktop/src/main.ts', 'desktop/package-lock.json')).toEqual(['windows', 'desktop']);
     expect(runs('scripts/release.ts')).toEqual(['windows', 'desktop']);
+    expect(runs('scripts/release-notes.ts')).toEqual(['windows', 'desktop']);
     expect(runs('scripts/app-icons.ts')).toEqual(['windows', 'desktop']);
     // The installers' names the app's updates import, and the LICENSE it ships.
     expect(runs('site/assets/downloads.js')).toEqual(['windows', 'desktop']);
@@ -140,6 +141,10 @@ describe('needsOf', () => {
     expect(runs('.github/workflows/ci.yml')).toEqual(['windows', 'desktop']);
     expect(runs('.github/workflows/e2e.yml')).toEqual(['e2e']);
     expect(runs('.github/workflows/release.yml')).toEqual([]);
+    expect(runs('.github/workflows/release-note.yml')).toEqual([]);
+    expect(runs('.github/workflows/release-notes-backfill.yml')).toEqual([]);
+    // The releases' notes backfilled once: its tests run on Windows too; the app never imports it.
+    expect(runs('scripts/release-notes-backfill.ts', 'scripts/release-notes-backfill.json')).toEqual(['windows']);
     expect(runs('.github/workflows/cli-versions.yml')).toEqual([]);
     expect(runs('.github/workflows/contributors.yml')).toEqual([]);
     expect(runs('.github/workflows/security-watch.yml')).toEqual([]);
