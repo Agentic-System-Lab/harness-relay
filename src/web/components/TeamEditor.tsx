@@ -94,10 +94,8 @@ interface Props {
   only?: 'members' | 'checks';
   /** A chat of a project with a folder: Full access, which no sandbox holds, asks first (docs/architecture.md, "Project folders"). */
   inProject?: boolean;
-  /** Optional extra controls rendered inside the Advanced settings disclosure (e.g. soft budget limits). */
-  advancedExtra?: ReactNode;
-  /** Open the Advanced settings disclosure when true. */
-  openAdvanced?: boolean;
+  /** Optional controls rendered directly above the Advanced settings disclosure (e.g. soft budget limits in Team settings). */
+  beforeChecks?: ReactNode;
 }
 
 const NAME_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
@@ -184,8 +182,7 @@ export function TeamEditor({
   layout = 'cards',
   only,
   inProject,
-  advancedExtra,
-  openAdvanced,
+  beforeChecks,
 }: Props) {
   const t = useT();
   /** The team now: the lead agent's checks (or their Undo) land on it, not on the team as it was when they were asked for. */
@@ -294,7 +291,12 @@ export function TeamEditor({
           onChange={(v) => updateAgent(a.id, v)}
         />
 
-        <AgentLimitField key={`limit|${a.provider}`} agent={a} onChange={(limits) => updateAgent(a.id, { limits })} />
+        <AgentLimitField
+          key={`limit|${a.provider}`}
+          agent={a}
+          defaultLimits={catalogFor(catalog, a.provider, a.account)?.defaultLimits}
+          onChange={(limits) => updateAgent(a.id, { limits })}
+        />
 
         <label className="field">
           <span>{t.team.memberPermission}</span>
@@ -352,8 +354,6 @@ export function TeamEditor({
       convId={template ? undefined : convId}
       cwds={template ? undefined : cwdsOf(settings)}
       onDrafting={onDrafting}
-      extra={template ? undefined : advancedExtra}
-      openExtra={template ? undefined : openAdvanced}
       onChange={(checks) => {
         const now = latest.current;
         const { checks: _old, ...rest } = now.settings;
@@ -739,6 +739,7 @@ export function TeamEditor({
             )}
           </div>
         )}
+        {!template && beforeChecks}
         {!template && checksInEditor && checksEditor}
       </section>
     </div>
@@ -833,7 +834,15 @@ function AgentTools({
  * Change opens into the field and what it does, as the member's tools do, so the card stays short; open
  * while what is typed is not a limit the CLI takes. Empty is no limit.
  */
-function AgentLimitField({ agent, onChange }: { agent: AgentConfig; onChange: (limits: AgentConfig['limits']) => void }) {
+function AgentLimitField({
+  agent,
+  defaultLimits,
+  onChange,
+}: {
+  agent: AgentConfig;
+  defaultLimits?: AgentConfig['limits'];
+  onChange: (limits: AgentConfig['limits']) => void;
+}) {
   const t = useT();
   const label = useId();
   const hint = useId();
@@ -848,11 +857,14 @@ function AgentLimitField({ agent, onChange }: { agent: AgentConfig; onChange: (l
   // Closed, the line shows what the member holds now (a team saved meanwhile, the lead agent's change),
   // never what was typed when the editor opened; opening the field starts from it.
   const held = limitText(agent);
+  const inherited = defaultLimits?.[spec.key];
+  const emptyText =
+    inherited !== undefined ? t.team.limit.fromDefault(spec.key === 'usd' ? `$${inherited}` : String(inherited)) : t.team.limit.placeholder;
   return (
     <div className="field agent-limit">
       <span id={label}>{t.team.limit.label[cli]}</span>
       <div className="agent-tools-summary">
-        {!shown && <span className={held ? 'small' : 'muted small'}>{held || t.team.limit.placeholder}</span>}
+        {!shown && <span className={held ? 'small' : 'muted small'}>{held || emptyText}</span>}
         {!bad && (
           <button
             type="button"
@@ -876,7 +888,7 @@ function AgentLimitField({ agent, onChange }: { agent: AgentConfig; onChange: (l
             max={spec.max}
             step={spec.integer ? 1 : 0.01}
             value={text}
-            placeholder={t.team.limit.placeholder}
+            placeholder={emptyText}
             aria-labelledby={label}
             aria-describedby={hint}
             aria-invalid={bad ? true : undefined}

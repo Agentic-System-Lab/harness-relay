@@ -49,9 +49,11 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 77 takes away: its columns and index, which cannot be added twice. */
-const UNDO_SCHEMA_77 =
-  'DROP INDEX IF EXISTS messages_by_schedule; ALTER TABLE conversations DROP COLUMN budget; ALTER TABLE conversation_groups DROP COLUMN task_budget; ALTER TABLE schedules DROP COLUMN budget; ALTER TABLE messages DROP COLUMN schedule_id;';
+/** What a rewind to before schema 78 takes away: its columns, which cannot be added twice. */
+const UNDO_SCHEMA_78 =
+  'ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;';
+/** What a rewind to before schema 77 takes away: its columns and index, and what came after (78), which cannot be added twice. */
+const UNDO_SCHEMA_77 = `${UNDO_SCHEMA_78} DROP INDEX IF EXISTS messages_by_schedule; ALTER TABLE conversations DROP COLUMN budget; ALTER TABLE conversation_groups DROP COLUMN task_budget; ALTER TABLE schedules DROP COLUMN budget; ALTER TABLE messages DROP COLUMN schedule_id;`;
 /** What a rewind to before schema 76 takes away: its columns, and what came after (77), which cannot be added twice. */
 const UNDO_SCHEMA_76 = `${UNDO_SCHEMA_77} ALTER TABLE task_cards DROP COLUMN evidence; ALTER TABLE task_messages DROP COLUMN handoff; ALTER TABLE conversation_agents DROP COLUMN permission; ALTER TABLE preset_agents DROP COLUMN permission;`;
 /** What a rewind to before schema 75 takes away: its column, and what came after (76), which cannot be added twice. */
@@ -4312,5 +4314,47 @@ describe('Store schedules', () => {
       costReportedReplies: 1,
       costUnreportedReplies: 0,
     });
+  });
+
+  it('upgrades cleanly from schema 77 to schema 78 and persists per-account defaultLimits across restarts', () => {
+    const settings = new SettingsStore(db);
+    settings.updateAccount('claude', '', { defaultModel: 'sonnet' });
+    const extraId = settings.addAccount('claude', 'Work');
+    settings.updateAccount('claude', extraId, { defaultModel: 'opus' });
+
+    // Rewind to schema 77 (dropping migration 78 columns)
+    db.exec(`${UNDO_SCHEMA_78} PRAGMA user_version = 77;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(77);
+
+    // Reopen to trigger migration 77 -> 78
+    const upgraded = new SettingsStore(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(78);
+    expect(upgraded.defaultModel('claude', '')).toBe('sonnet');
+    expect(upgraded.defaultModel('claude', extraId)).toBe('opus');
+    expect(upgraded.defaultLimits('claude', '')).toBeUndefined();
+    expect(upgraded.defaultLimits('claude', extraId)).toBeUndefined();
+
+    // Save defaultLimits on default account, extra account, and open agent (goose)
+    upgraded.updateAccount('claude', '', { defaultLimits: { usd: 2.5 } });
+    upgraded.updateAccount('claude', extraId, { defaultLimits: { usd: 10 } });
+    upgraded.updateAccount('goose', '', { defaultLimits: { steps: 40 } });
+    // Unsupported provider ignores defaultLimits cleanly
+    upgraded.updateAccount('codex', '', { defaultLimits: { usd: 5 } });
+
+    const reloaded = new SettingsStore(reopen());
+    expect(reloaded.defaultLimits('claude', '')).toEqual({ usd: 2.5 });
+    expect(reloaded.defaultLimits('claude', extraId)).toEqual({ usd: 10 });
+    expect(reloaded.defaultLimits('goose', '')).toEqual({ steps: 40 });
+    expect(reloaded.defaultLimits('codex', '')).toBeUndefined();
+
+    const claudeView = reloaded.view().providers.find((p) => p.provider === 'claude')!;
+    expect(claudeView.accounts[0]?.defaultLimits).toEqual({ usd: 2.5 });
+    expect(claudeView.accounts[1]?.defaultLimits).toEqual({ usd: 10 });
+
+    // Clearing defaultLimits with null persists cleanly
+    reloaded.updateAccount('claude', '', { defaultLimits: null });
+    const cleared = new SettingsStore(reopen());
+    expect(cleared.defaultLimits('claude', '')).toBeUndefined();
+    expect(cleared.defaultLimits('claude', extraId)).toEqual({ usd: 10 });
   });
 });

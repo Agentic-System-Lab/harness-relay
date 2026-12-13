@@ -5,6 +5,7 @@ import { teamProblems } from '../src/web/components/TeamEditor';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import { limitProblem, limitSpecOf, limitText, limitsFromText, limitsKey } from '../src/web/memberLimits';
+import { formatBudgetSummary } from '../src/web/budget';
 import { templateKey } from '../src/web/templates';
 
 /* A member's own limit in the team editor (`src/web/memberLimits.ts`, for `components/TeamEditor.tsx`). */
@@ -81,5 +82,14 @@ describe("a member's own limit", () => {
     // The server keeps only its CLI's: the drawer's member stays, the same.
     expect(revisedTeam({ agents: [mine], settings }, { agents: [{ ...claude, limits: { usd: 2 } }], settings }).agents[0]).toBe(mine);
     expect(revisedTeam({ agents: [mine], settings }, { agents: [{ ...claude, limits: { usd: 3 } }], settings }).agents[0]).not.toBe(mine);
+  });
+
+  it('formats soft budget summary text for More settings lines', () => {
+    expect(formatBudgetSummary(undefined, en.budget.title)).toBeUndefined();
+    expect(formatBudgetSummary({}, en.budget.title)).toBeUndefined();
+    expect(formatBudgetSummary({ maxCostUsd: 5 }, zhTW.budget.title)).toBe('軟預算上限 $5');
+    expect(formatBudgetSummary({ maxCostUsd: 2.5 }, en.budget.title)).toBe('Soft budget limit $2.50');
+    expect(formatBudgetSummary({ maxTokens: 500_000 }, zhTW.budget.title)).toBe('軟預算上限 500k tokens');
+    expect(formatBudgetSummary({ maxCostUsd: 10, maxTokens: 1_500_000 }, en.budget.title)).toBe('Soft budget limit $10 / 1.5M tokens');
   });
 });

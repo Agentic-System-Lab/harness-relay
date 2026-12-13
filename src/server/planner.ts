@@ -5,6 +5,7 @@ import {
   PROVIDERS,
   PROVIDER_LABEL,
   accountUsable,
+  agentLimitsFor,
   catalogFor,
   cwdSettings,
   cwdsOf,
@@ -847,13 +848,19 @@ ${items.join('\n')}
  * Read-only soft budget context (Conversation / Project / Schedule) and any existing per-member limits
  * for the lead member's staffing decisions. Omitted completely when neither is configured.
  */
-function budgetForLead(budgets: readonly BudgetStatus[] | undefined, agents: readonly AgentConfig[] | undefined): string {
+function budgetForLead(
+  budgets: readonly BudgetStatus[] | undefined,
+  agents: readonly AgentConfig[] | undefined,
+  catalog?: readonly ProviderModels[],
+): string {
   const active = (budgets ?? []).filter((b) => b.limit.maxCostUsd !== undefined || b.limit.maxTokens !== undefined);
   const memberLines = (agents ?? []).flatMap((a) => {
+    const limits =
+      agentLimitsFor(a.provider, a.limits) ?? (catalog ? catalogFor(catalog, a.provider, a.account)?.defaultLimits : undefined);
     const parts: string[] = [];
-    if (a.limits?.usd !== undefined) parts.push(`$${fmtLeadUsd(a.limits.usd)}/turn`);
-    if (a.limits?.aiCredits !== undefined) parts.push(`${a.limits.aiCredits} AI credits/session`);
-    if (a.limits?.steps !== undefined) parts.push(`${a.limits.steps} steps/turn`);
+    if (limits?.usd !== undefined) parts.push(`$${fmtLeadUsd(limits.usd)}/turn`);
+    if (limits?.aiCredits !== undefined) parts.push(`${limits.aiCredits} AI credits/session`);
+    if (limits?.steps !== undefined) parts.push(`${limits.steps} steps/turn`);
     return parts.length ? [`- @${a.name} (${a.provider}): ${parts.join(', ')}`] : [];
   });
   if (!active.length && !memberLines.length) return '';
@@ -1006,7 +1013,7 @@ The user already chose the file permission "${settings.permission}" and ${workin
     settings.permission !== 'read-only'
       ? ` You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator${settings.permission === 'full' ? ', or "edit" on a member that should stay inside the working directory' : ''}) so non-writing roles stay read-only while still inspecting files, diffs, and app previews; omit "permission" (or set null) to inherit "${settings.permission}". You can never raise a member above "${settings.permission}".`
       : ''
-  }${budgetForLead(conv.budgets, current?.agents)}
+  }${budgetForLead(conv.budgets, current?.agents, ctx.catalog)}
 
 Templates (built-in and saved by the user), in full:
 <templates>
@@ -1751,7 +1758,7 @@ The file permission "${settings.permission}" and ${workingDirectories(settings)}
     conv.savedCwd && conv.savedCwd !== settings.cwd
       ? ` The user has not saved that working directory yet: you are running in the one saved now, ${conv.savedCwd}.`
       : ''
-  }${budgetForLead(conv.budgets, team.agents)}
+  }${budgetForLead(conv.budgets, team.agents, ctx.catalog)}
 
 Templates (built-in and saved by the user), in full, in case the user refers to one:
 <templates>

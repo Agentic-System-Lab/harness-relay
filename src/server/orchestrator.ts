@@ -12944,8 +12944,9 @@ export class Orchestrator {
       const model = await this.modelFor(agent.provider, modelChoice, account);
       ranModel = model;
       triedAssignments.add(recoveryKey(agent.provider, { account, model }));
-      // The member's own limit, tightened by hierarchical remaining USD budget and any spend from earlier retry attempts in this turn.
-      const baseLimits = agentLimitsFor(agent.provider, agent.limits);
+      // The member's own limit (or its account's default from Settings → Members), tightened by hierarchical
+      // remaining USD budget and any spend from earlier retry attempts in this turn.
+      const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
       let limits = baseLimits;
       if (agent.provider === 'claude') {
         const effUsd = effectiveClaudeBudgetUsd(
@@ -13329,7 +13330,7 @@ export class Orchestrator {
             throw new AgentRunError(msgText, false);
           }
           if (agent.provider === 'claude') {
-            const agentUsd = agentLimitsFor('claude', agent.limits)?.usd;
+            const agentUsd = (agentLimitsFor('claude', agent.limits) ?? this.settings.defaultLimits('claude', account))?.usd;
             const effUsd = effectiveClaudeBudgetUsd(
               this.budgetEntries(conv, { scheduleSourceId: run.unattended }),
               agentUsd,

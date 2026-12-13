@@ -14339,14 +14339,15 @@ summary:focus-visible,
 }
 
 /* New chat's More settings: its parts 14px apart, as the team editor's margins keep them (they collapse). */
-.more-settings > .creation-team-options {
+.more-settings > .creation-team-options,
+.more-settings > .budget-fields {
   margin: 14px 0;
 }
 
 /* New automation's (its last step): only the body's 16px gap between the parts, whose own margins are for
    New chat's block layout, where they collapse; the first 14px under the line, and open templates' cards
    24px above what follows them, as in New chat. */
-.chat-options > .flow-more-body > :is(.team-editor, .creation-team-options, .template-library) {
+.chat-options > .flow-more-body > :is(.team-editor, .creation-team-options, .budget-fields, .template-library) {
   margin: 0;
 }
 .chat-options > .flow-more-body > .team-editor:first-child {
@@ -14644,17 +14645,6 @@ summary:focus-visible,
 /* Soft budget settings fields and header badges. */
 .budget-fields {
   margin-top: 12px;
-}
-
-.checks-editor .advanced-extra {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.checks-editor .advanced-extra .budget-fields,
-.checks-editor-body .budget-fields {
-  margin-top: 0;
 }
 
 .budget-inputs {

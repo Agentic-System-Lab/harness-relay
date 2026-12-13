@@ -482,6 +482,7 @@ export const en: Messages = {
         opencode: 'Steps per turn',
       },
       placeholder: 'No limit',
+      fromDefault: (v) => `Default (${v})`,
       change: 'Change',
       done: 'Done',
       hint: {
@@ -4510,7 +4511,7 @@ export const en: Messages = {
       apps: 'Connect mail, calendars and files to your chats.',
       notifications: 'Hear when the team is done, or needs you to decide.',
       appearance: 'Pick the language and light or dark.',
-      advanced: 'Voice input, sandboxes, Labs, environment variables and other things you rarely change.',
+      advanced: 'Voice input, sandboxes, Labs and other things you rarely change.',
     },
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
     search: {
@@ -4522,8 +4523,9 @@ export const en: Messages = {
       none: (query: string) => `No settings match “${query}”. Try another word, or pick a category.`,
       /** The sentence of the cards that have none of their own. */
       hints: {
-        member: 'Install or update it, sign in and accounts, API keys, default model and reasoning effort, executable.',
-        openAgent: 'Install or update it, the model connection it uses, its default model and its own settings.',
+        member:
+          'Install or update it, sign in and accounts, API keys, default model and reasoning effort, per-turn limits, executable, environment variables.',
+        openAgent: 'Install or update it, the model connection it uses, its default model, turn limits and its own settings.',
         homeScreen: 'Open Harness Relay on a phone or tablet, as it runs on this computer, and add it to the Home Screen.',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type. */
@@ -4537,8 +4539,9 @@ export const en: Messages = {
         config:
           'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
-          'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, install, update, roll back, usage, plan, quota, credits, limits, subagents',
+          'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
         openAgent: 'open source, open agent, model connection, endpoint, install, update, model, steps',
+        memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
         apps: 'common apps, connect, integrations, services, connectors',
@@ -4571,7 +4574,7 @@ export const en: Messages = {
         hooks: 'hooks, tool calls, before, after, commands',
         checks: 'team checks, checks, protected paths, commit format, tests, lint',
         sandboxes: 'sandbox, isolation, security, permissions, bubblewrap, AppArmor, Seatbelt',
-        env: 'environment variables, env, variables, API keys, PATH',
+        env: 'environment variables, env, variables, PATH',
         limits:
           'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, retry, retries, model switch, fallback model, restart, resume, continue, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES',
         handoffs: 'secrets, passwords, tokens, fixed commands, commands',
@@ -4821,6 +4824,11 @@ export const en: Messages = {
     defaults: 'Default model and reasoning effort',
     defaultsHint: (p) =>
       `Used when a member of this account (or the lead member, when it runs as this account) leaves its model / effort on "Default"; choose "CLI default" here too to leave it to ${p}'s own settings in this account's folder. Each account has its own.`,
+    defaultLimitHint: (p) =>
+      `Used when a ${p} member of this account leaves its own limit unset in Team settings; leave empty for no limit.`,
+    defaultLimitHintOpen: (p) => `Used when a ${p} member leaves its own limit unset in Team settings; leave empty for no limit.`,
+    defaultLimitBad: (min, max, whole) =>
+      `The limit must be ${whole ? 'a whole number' : 'a number'} from ${min} to ${max}, or empty for none.`,
     modelsError: (e) => `Could not get the model list from the CLI: ${e}`,
     cliDefault: (v) => `CLI default: ${v}`,
     unknown: 'unknown',
@@ -4966,7 +4974,7 @@ export const en: Messages = {
       title: 'Each CLI gets only its own keys',
       body: "A model provider's key in the environment Harness Relay was started with goes only to that provider's own CLI (versions before this one gave every CLI all of them). These are not passed on now:",
       item: (cli, names) => `${cli}: ${names}`,
-      hint: "If a member needs one of them (say the project's tests call OpenAI), add it back for that member's CLI in Settings → Advanced → Environment variables. This notice shows only once.",
+      hint: "If a member needs one of them (say the project's tests call OpenAI), add it back under Environment variables in that member's card in Settings → Members. This notice shows only once.",
       open: 'Open Settings',
       ok: 'OK',
     },
@@ -5172,7 +5180,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Track verified cards, set a project budget under Advanced settings, and handle requests from members.',
+        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Track verified cards, set a project budget, and handle requests from members.',
       },
       {
         title: 'Open on another device',

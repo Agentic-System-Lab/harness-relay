@@ -1,6 +1,6 @@
 import type { SettingsView } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { finishedReply, openNewChat, openTeamChat, replies, send } from '../support/app';
+import { chooseChatAction, finishedReply, openNewChat, openTeamChat, replies, send } from '../support/app';
 import { withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -30,8 +30,10 @@ test.describe("other providers' keys in the server's environment", () => {
       await expect(dialog).not.toContainText('e2e-value');
       await dialog.getByRole('link', { name: 'Open Settings' }).click();
       await expect(dialog).toHaveCount(0);
-      // Settings → Advanced → Environment variables, a fold for each CLI with a sign-in.
-      await expect(page.locator('#settings-env details.agent-env summary').first()).toHaveText('Claude Code (2 keys not given)');
+      // Settings → Members → Claude Code's card → Environment variables (no longer under Advanced).
+      await expect(page).toHaveURL(/#\/settings\/claude$/);
+      await expect(page.locator('#settings-env')).toHaveCount(0);
+      await expect(page.locator('#settings-claude details.agent-env summary')).toHaveText('Environment variables (2 keys not given)');
       // Seen: not again, after a reload either.
       await openNewChat(page);
       await page.reload();
@@ -49,14 +51,14 @@ test.describe("other providers' keys in the server's environment", () => {
     await expect(await finishedReply(page, 'Ada')).toContainText('My environment: HF_TOKEN is not set, MISTRAL_API_KEY is not set.');
     await expect(await finishedReply(page, 'Gus')).toContainText('My environment: HF_TOKEN is not set, MISTRAL_API_KEY is not set.');
 
-    await page.goto(`${relay.base}/#/settings/env`);
-    const env = page.locator('#settings-env details.agent-env').filter({ has: page.locator('summary', { hasText: /^Claude Code/ }) });
+    await page.goto(`${relay.base}/#/settings/claude`);
+    const env = page.locator('#settings-claude details.agent-env');
     await env.locator('summary').click();
     await expect(env).toContainText('Set, but not given to it:');
     await expect(env).not.toContainText('e2e-value');
     await env.getByRole('button', { name: 'Pass HF_TOKEN on to it' }).click();
     await expect(env.getByRole('button', { name: 'Stop passing HF_TOKEN on' })).toBeVisible();
-    await expect(env.locator('summary')).toHaveText('Claude Code (1 key not given)');
+    await expect(env.locator('summary')).toHaveText('Environment variables (1 key not given)');
     // A name that is not one is refused in the page, before it is sent; one typed is added, and × takes it off.
     const box = env.getByRole('textbox', { name: 'Name of a variable to pass on' });
     await box.fill('NOT-A-NAME');
@@ -66,10 +68,10 @@ test.describe("other providers' keys in the server's environment", () => {
     await box.press('Enter');
     await expect(env.getByRole('button', { name: 'Stop passing MISTRAL_API_KEY on' })).toBeVisible();
     await expect(box).toHaveValue('');
-    await expect(env.locator('summary')).toHaveText('Claude Code');
+    await expect(env.locator('summary')).toHaveText('Environment variables');
     await env.getByRole('button', { name: 'Stop passing MISTRAL_API_KEY on' }).click();
     await expect(env.getByRole('button', { name: 'Pass MISTRAL_API_KEY on to it' })).toBeVisible();
-    await expect(env.locator('summary')).toHaveText('Claude Code (1 key not given)');
+    await expect(env.locator('summary')).toHaveText('Environment variables (1 key not given)');
     const saved = await relay.api<SettingsView>('/api/settings');
     expect(saved.providers.find((p) => p.provider === 'claude')!.environment).toMatchObject({
       pass: ['HF_TOKEN'],
@@ -82,5 +84,49 @@ test.describe("other providers' keys in the server's environment", () => {
     await expect(replies(page, 'Gus')).toHaveCount(2, { timeout: 45_000 });
     await expect(await finishedReply(page, 'Ada')).toContainText('My environment: HF_TOKEN is set, MISTRAL_API_KEY is not set.');
     await expect(await finishedReply(page, 'Gus')).toContainText('My environment: HF_TOKEN is not set, MISTRAL_API_KEY is not set.');
+  });
+
+  test("each member's default per-turn cost limit (US$) can be configured in Settings -> Members and shows as default in Team settings", async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/settings/claude`);
+    const limitFold = page.locator('#settings-limit-claude');
+    await expect(limitFold.locator('summary')).toHaveText('Cost limit per turn (US$)');
+    await limitFold.locator('summary').click();
+    const input = limitFold.getByRole('spinbutton', { name: 'Cost limit per turn (US$)' });
+    await input.fill('0');
+    await expect(limitFold.getByRole('alert')).toBeVisible();
+    await expect(limitFold.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await input.fill('2.5');
+    await limitFold.getByRole('button', { name: 'Save' }).click();
+    await expect(limitFold.locator('summary')).toHaveText('Cost limit per turn (US$) ($2.5)');
+    const saved = await relay.api<SettingsView>('/api/settings');
+    expect(saved.providers.find((p) => p.provider === 'claude')!.accounts[0]!.defaultLimits).toEqual({ usd: 2.5 });
+
+    // Team settings shows the account's default limit when the member sets no override of its own,
+    // and Soft budget limit sits directly above Advanced settings (not folded inside it).
+    await openTeamChat(page, relay, [{ name: 'Ada', provider: 'claude' }]);
+    await chooseChatAction(page, 'Team settings');
+    const drawer = page.getByRole('dialog', { name: 'Team settings' });
+    await expect(drawer.locator('.agent-limit')).toContainText('Default ($2.5)');
+    const [budgetBox, checksBox] = await Promise.all([
+      drawer.locator('.budget-fields').boundingBox(),
+      drawer.locator('.checks-editor').boundingBox(),
+    ]);
+    expect(budgetBox!.y + budgetBox!.height).toBeLessThanOrEqual(checksBox!.y + 1);
+    await expect(drawer.locator('.checks-editor .budget-fields')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    // Clearing the default limit removes it cleanly.
+    await page.goto(`${relay.base}/#/settings/claude`);
+    await expect(limitFold.locator('summary')).toHaveText('Cost limit per turn (US$) ($2.5)');
+    await limitFold.locator('summary').click();
+    await expect(input).toHaveValue('2.5');
+    await input.fill('');
+    await limitFold.getByRole('button', { name: 'Save' }).click();
+    await expect(limitFold.locator('summary')).toHaveText('Cost limit per turn (US$)');
+    const cleared = await relay.api<SettingsView>('/api/settings');
+    expect(cleared.providers.find((p) => p.provider === 'claude')!.accounts[0]!.defaultLimits).toBeUndefined();
   });
 });

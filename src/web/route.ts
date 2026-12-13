@@ -57,7 +57,6 @@ export const CATEGORY_SECTIONS = {
     'voice',
     'tools',
     'sandboxes',
-    'env',
     'limits',
     'handoffs',
     'sessions',
@@ -70,17 +69,18 @@ export const CATEGORY_SECTIONS = {
 
 /** Every card of the settings page and every category's top, category by category. */
 export const SETTINGS_SECTIONS = SETTINGS_CATEGORIES.flatMap((c) => CATEGORY_SECTIONS[c]);
-/** `agents`: the members' list, as older links to the agents' menu name it. */
-export type SettingsSection = (typeof CATEGORY_SECTIONS)[SettingsCategory][number] | 'agents';
-export const settingsCard = (section: SettingsSection) => (section === 'agents' ? 'overview' : section);
+/** `agents`: older links to the agents' menu; `env`: older links to Environment variables (now on each member's card). */
+export type SettingsSection = (typeof CATEGORY_SECTIONS)[SettingsCategory][number] | 'agents' | 'env';
+export const settingsCard = (section: SettingsSection) => (section === 'agents' || section === 'env' ? 'overview' : section);
 
-const isSection = (name: string): name is SettingsSection => name === 'agents' || (SETTINGS_SECTIONS as readonly string[]).includes(name);
+const isSection = (name: string): name is SettingsSection =>
+  name === 'agents' || name === 'env' || (SETTINGS_SECTIONS as readonly string[]).includes(name);
 export const isCategory = (section: SettingsSection | undefined): section is SettingsCategory =>
   (SETTINGS_CATEGORIES as readonly string[]).includes(section ?? '');
 
 /** The category that holds a card (Members for none: the page opens there). */
 export function categoryOf(section: SettingsSection | undefined): SettingsCategory {
-  if (!section || section === 'agents') return 'members';
+  if (!section || section === 'agents' || section === 'env') return 'members';
   return SETTINGS_CATEGORIES.find((c) => (CATEGORY_SECTIONS[c] as readonly string[]).includes(section)) ?? 'members';
 }
 

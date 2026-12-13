@@ -5,7 +5,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 import {
   ACCOUNT_ID_RE,
   MAX_ACCOUNT_LABEL,
+  agentLimitsFor,
   type AccountRunSettings,
+  type AgentLimits,
   type CheckList,
   DECISION_BACKENDS,
   type DecisionModelSettings,
@@ -114,6 +116,11 @@ const freshRun = (): AccountRunSettings => ({ defaultModel: '', defaultEffort: '
 function applyRun(p: Provider, run: AccountRunSettings, u: ProviderAccountUpdate): void {
   if (u.defaultModel !== undefined) run.defaultModel = u.defaultModel.trim();
   if (u.defaultEffort !== undefined) run.defaultEffort = u.defaultEffort.trim();
+  if (u.defaultLimits !== undefined) {
+    const next = u.defaultLimits === null ? undefined : agentLimitsFor(p, u.defaultLimits);
+    if (next) run.defaultLimits = next;
+    else delete run.defaultLimits;
+  }
   if (u.nativeOff !== undefined) run.nativeOff = nativeOffFor(p, u.nativeOff);
   if (u.nativeItems !== undefined) run.nativeItems = nativeItemsFor(p, u.nativeItems);
   if (u.nativeOn !== undefined) run.nativeOn = nativeOnFor(p, u.nativeOn);
@@ -504,7 +511,7 @@ export class SettingsStore {
     this.providers = Object.fromEntries(PROVIDERS.map((p) => [p, empty()])) as Record<Provider, ProviderSettings>;
     const rows = db
       .prepare(
-        'SELECT provider, bin, api_key, account_label, default_model, default_effort, native_off, native_items, native_on, sandbox_terminal FROM provider_settings',
+        'SELECT provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal FROM provider_settings',
       )
       .all() as {
       provider: Provider;
@@ -513,6 +520,7 @@ export class SettingsStore {
       account_label: string;
       default_model: string;
       default_effort: string;
+      default_limits: string;
       native_off: string;
       native_items: string;
       native_on: string;
@@ -520,12 +528,14 @@ export class SettingsStore {
     }[];
     for (const r of rows) {
       if (!PROVIDERS.includes(r.provider)) continue;
+      const defaultLimits = r.default_limits ? agentLimitsFor(r.provider, parseJson(r.default_limits)) : undefined;
       this.providers[r.provider] = {
         bin: r.bin,
         apiKey: r.api_key,
         accountLabel: r.account_label,
         defaultModel: r.default_model,
         defaultEffort: r.default_effort,
+        ...(defaultLimits ? { defaultLimits } : {}),
         nativeOff: nativeOffFor(r.provider, r.native_off.split(',')),
         nativeItems: nativeItemsFor(r.provider, parseJson(r.native_items)),
         nativeOn: nativeOnFor(r.provider, r.native_on.split(',')),
@@ -539,7 +549,7 @@ export class SettingsStore {
     >;
     const accounts = db
       .prepare(
-        `SELECT id, provider, label, api_key, default_model, default_effort, native_off, native_items, native_on
+        `SELECT id, provider, label, api_key, default_model, default_effort, default_limits, native_off, native_items, native_on
          FROM provider_accounts ORDER BY position, created_at`,
       )
       .all() as {
@@ -549,18 +559,21 @@ export class SettingsStore {
       api_key: string;
       default_model: string;
       default_effort: string;
+      default_limits: string;
       native_off: string;
       native_items: string;
       native_on: string;
     }[];
     for (const a of accounts) {
       if (PROVIDERS.includes(a.provider) && !isOpenProvider(a.provider) && ACCOUNT_ID_RE.test(a.id)) {
+        const defaultLimits = a.default_limits ? agentLimitsFor(a.provider, parseJson(a.default_limits)) : undefined;
         this.accountList[a.provider].push({
           id: a.id,
           label: a.label,
           apiKey: a.api_key,
           defaultModel: a.default_model,
           defaultEffort: a.default_effort,
+          ...(defaultLimits ? { defaultLimits } : {}),
           nativeOff: nativeOffFor(a.provider, a.native_off.split(',')),
           nativeItems: nativeItemsFor(a.provider, parseJson(a.native_items)),
           nativeOn: nativeOnFor(a.provider, a.native_on.split(',')),
@@ -996,12 +1009,13 @@ export class SettingsStore {
 
   private saveAccount(p: Provider, a: AccountSettings): void {
     const position = this.accountList[p].indexOf(a);
+    const limits = agentLimitsFor(p, a.defaultLimits);
     this.db
       .prepare(
-        `INSERT INTO provider_accounts (id, provider, label, api_key, position, created_at, default_model, default_effort, native_off, native_items, native_on)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO provider_accounts (id, provider, label, api_key, position, created_at, default_model, default_effort, default_limits, native_off, native_items, native_on)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET label = excluded.label, api_key = excluded.api_key, position = excluded.position,
-           default_model = excluded.default_model, default_effort = excluded.default_effort,
+           default_model = excluded.default_model, default_effort = excluded.default_effort, default_limits = excluded.default_limits,
            native_off = excluded.native_off, native_items = excluded.native_items, native_on = excluded.native_on`,
       )
       .run(
@@ -1013,6 +1027,7 @@ export class SettingsStore {
         Date.now(),
         a.defaultModel,
         a.defaultEffort,
+        limits ? JSON.stringify(limits) : '',
         a.nativeOff.join(','),
         JSON.stringify(a.nativeItems),
         a.nativeOn.join(','),
@@ -1492,13 +1507,14 @@ export class SettingsStore {
 
   private saveProvider(p: Provider): void {
     const s = this.providers[p];
+    const limits = agentLimitsFor(p, s.defaultLimits);
     this.db
       .prepare(
-        `INSERT INTO provider_settings (provider, bin, api_key, account_label, default_model, default_effort, native_off, native_items, native_on, sandbox_terminal)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO provider_settings (provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(provider) DO UPDATE SET
            bin = excluded.bin, api_key = excluded.api_key, account_label = excluded.account_label,
-           default_model = excluded.default_model, default_effort = excluded.default_effort,
+           default_model = excluded.default_model, default_effort = excluded.default_effort, default_limits = excluded.default_limits,
            native_off = excluded.native_off, native_items = excluded.native_items, native_on = excluded.native_on,
            sandbox_terminal = excluded.sandbox_terminal`,
       )
@@ -1509,6 +1525,7 @@ export class SettingsStore {
         s.accountLabel,
         s.defaultModel,
         s.defaultEffort,
+        limits ? JSON.stringify(limits) : '',
         s.nativeOff.join(','),
         JSON.stringify(s.nativeItems),
         s.nativeOn.join(','),
@@ -1547,6 +1564,11 @@ export class SettingsStore {
   /** The effort an agent of this account runs with when it names none; empty = the CLI's own default. */
   defaultEffort(p: Provider, account?: string): string {
     return this.run(p, account).defaultEffort.trim();
+  }
+
+  /** Default per-member limit (`AGENT_LIMITS`) for this account when a member sets none of its own; undefined = none. */
+  defaultLimits(p: Provider, account?: string): AgentLimits | undefined {
+    return agentLimitsFor(p, this.run(p, account).defaultLimits);
   }
 
   /** What this CLI loads by itself in the account's home that Harness Relay's runs leave out. */
@@ -1708,6 +1730,7 @@ export class SettingsStore {
         ...(home ? { home } : {}),
         defaultModel: run.defaultModel,
         defaultEffort: run.defaultEffort,
+        ...(agentLimitsFor(p, run.defaultLimits) ? { defaultLimits: agentLimitsFor(p, run.defaultLimits) } : {}),
         nativeOff: this.nativeOff(p, id),
         nativeItems: this.nativeItems(p, id),
         nativeOn: this.nativeOn(p, id),

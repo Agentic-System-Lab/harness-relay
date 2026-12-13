@@ -79,10 +79,12 @@ describe('client routes', () => {
     // Common apps and the tool library are cards of their own now, in Apps and in Advanced.
     expect(sectionId('tools')).toBe('settings-tools');
     expect(sectionId('apps')).toBe('settings-apps');
-    // The agents' menu older links name: the members' list.
+    // The agents' menu and old Environment variables links: the members' list.
     expect(sectionId('agents')).toBe('settings-overview');
+    expect(sectionId('env')).toBe('settings-overview');
     expect(hashFor(routeFromHash('#/settings/tools'))).toBe('#/settings/tools');
     expect(hashFor(routeFromHash('#/settings/agents'))).toBe('#/settings/agents');
+    expect(hashFor(routeFromHash('#/settings/env'))).toBe('#/settings/env');
     expect(sectionId('voice')).toBe('settings-voice');
   });
 
@@ -157,7 +159,7 @@ describe('client routes', () => {
       apps: ['apps'],
       notifications: ['notifications', 'home-screen'],
       appearance: ['appearance', 'language', 'theme', 'tour'],
-      // The version and the default folder first, Labs last.
+      // The version and the default folder first, Labs last (Environment variables live on each member's card).
       advanced: [
         'advanced',
         'version',
@@ -165,7 +167,6 @@ describe('client routes', () => {
         'voice',
         'tools',
         'sandboxes',
-        'env',
         'limits',
         'handoffs',
         'sessions',
@@ -187,6 +188,7 @@ describe('client routes', () => {
     // The page opens on Members, as do the links to the agents' menu; a row of the tool library opens Advanced.
     expect(categoryOf(undefined)).toBe('members');
     expect(categoryOf('agents')).toBe('members');
+    expect(categoryOf('env')).toBe('members');
     const tools = routeFromHash(itemHref('mcp'));
     expect(tools.page === 'settings' && categoryOf(tools.section)).toBe('advanced');
     const apps = routeFromHash(itemHref('mail'));

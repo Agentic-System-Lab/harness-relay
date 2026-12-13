@@ -365,6 +365,15 @@ test.describe('schedules', () => {
     await expect(page.locator('.flow-summary')).toContainText('Summarize merged pull requests');
     await expect(page.locator('.flow-summary')).toContainText('Weekdays at 11:15');
     await openMoreSettings(page);
+    const more = page.locator('details.flow-more').first();
+    await expect(more.locator('.budget-fields')).toHaveCount(1);
+    const [budgetBox, templatesBox] = await Promise.all([
+      more.locator('.budget-fields').boundingBox(),
+      more.locator('.template-library').boundingBox(),
+    ]);
+    expect(budgetBox!.y + budgetBox!.height).toBeLessThanOrEqual(templatesBox!.y + 1);
+    await more.getByLabel(en.budget.costLabel).fill('8');
+    await expect(more.locator('> summary')).toContainText('Soft budget limit $8');
     await page.getByRole('checkbox', { name: en.schedule.newChat }).check();
     // No title to type: the message's first line names the chat.
     await expect(page.getByRole('textbox', { name: /title/i })).toHaveCount(0);
@@ -374,9 +383,11 @@ test.describe('schedules', () => {
     // Back at the step it was left on, all of it kept.
     await expect(page.locator('.flow-summary')).toContainText('Summarize merged pull requests');
     await expect(page.locator('.flow-summary')).toContainText('Weekdays at 11:15');
+    await expect(page.locator('details.flow-more').first().locator('> summary')).toContainText('Soft budget limit $8');
     await openMoreSettings(page);
     await expect(page.getByRole('radio', { name: en.newSchedule.useTeam })).toBeChecked();
     await expect(page.getByRole('checkbox', { name: en.schedule.newChat })).toBeChecked();
+    await expect(page.locator('details.flow-more').first().getByLabel(en.budget.costLabel)).toHaveValue('8');
     await create.click();
     await page.waitForURL(/#\/c\//);
     const conv = await relay.api<Conversation>('/api/conversations/' + page.url().split('/').pop());
@@ -389,9 +400,15 @@ test.describe('schedules', () => {
         attachments: [{ type: 'attachment', name: 'scope.txt', mimeType: 'text/plain', size: 4 }],
         repeat: { kind: 'weekly', time: '11:15' },
         newChat: true,
+        budget: { maxCostUsd: 8 },
       },
     });
     expect(conv.messages.filter((m) => m.author.kind === 'user')).toHaveLength(0);
+    // Reopening the Automation drawer shows the saved soft budget in its More settings summary line.
+    await chooseChatAction(page, 'Automation');
+    const drawer = page.getByRole('dialog', { name: 'Automation' });
+    await expect(drawer.locator('details.flow-more').first().locator('> summary')).toContainText('Soft budget limit $8');
+    await drawer.getByRole('button', { name: 'Close' }).click();
     // A new one starts afresh: every day (the suggested time), the last team choice remembered.
     await openNewAutomation(page);
     await expect(task).toHaveValue('');

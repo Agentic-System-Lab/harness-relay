@@ -575,7 +575,7 @@ The open agents' own databases (OpenCode's, Goose's) are in their state folders,
 
 ### A member's own limits
 
-A member may have a limit of its own (`AgentConfig.limits`, an `AgentLimits`: `conversation_agents.limits` and `preset_agents.limits` as JSON, schema version 39), for the CLIs that have one (`AGENT_LIMITS` in `src/shared/types.ts`), set in the team editor (a line with its value that **Change** opens, as a member's tools; empty: none). Only the one its CLI has is kept (`agentLimitsFor()`: the store, `validateAgents()`, which refuses a value out of its bounds with 400, and the run); it goes with templates and branches, and with a member who stays on through the lead agent's designs and changes, as its tools do. Each adapter gives it to its CLI (`RunOptions.limits`):
+A member may have a limit of its own (`AgentConfig.limits`, an `AgentLimits`: `conversation_agents.limits` and `preset_agents.limits` as JSON, schema version 39), for the CLIs that have one (`AGENT_LIMITS` in `src/shared/types.ts`), set in the team editor (a line with its value that **Change** opens, as a member's tools; empty: none, or the account's default when one is configured). Each account can also set a default limit in **Settings → Members** (`AccountRunSettings.defaultLimits`, stored in `provider_settings.default_limits` and `provider_accounts.default_limits`, schema version 78, updated via `PUT /api/settings/providers/:provider/accounts/:account` and surfaced on `ProviderModels.defaultLimits`), which members on that account inherit whenever they leave their own limit unset (an explicit per-member limit overrides the account default). Only the one its CLI has is kept (`agentLimitsFor()`: the store, `validateAgents()`, `validateAccountUpdate()` — refusing a value out of its bounds with 400 — and the run); it goes with templates and branches, and with a member who stays on through the lead agent's designs and changes, as its tools do. Each adapter gives it to its CLI (`RunOptions.limits`):
 
 | CLI | Limit | How | Checked |
 | --- | --- | --- | --- |
@@ -592,9 +592,9 @@ Optional cumulative soft spending limits (`BudgetLimit`: `{ maxCostUsd?: number;
 
 | Scope | Stored on | Usage aggregated | Configured via |
 | --- | --- | --- | --- |
-| **Conversation** | `conversations.budget` (`conv.budget`) | All recorded agent replies in this conversation (`Store.conversationUsage()`) | `POST /api/conversations`, `PATCH /api/conversations/:id`, Team settings → Advanced settings |
-| **Project** | `conversation_groups.task_budget` (`group.task.budget`) | All recorded agent replies across every thread in the project (`Store.projectUsage()`) | `PUT /api/groups/:id/task`, Project settings → Advanced settings |
-| **Schedule** | `schedules.budget` (`schedule.budget`) | All recorded agent replies tagged with that automation's `messages.schedule_id`, across both in-chat and `newChat` runs (`Store.scheduleUsage()`) | `PUT /api/conversations/:id/schedule`, `POST /api/schedules`, Automation drawer |
+| **Conversation** | `conversations.budget` (`conv.budget`) | All recorded agent replies in this conversation (`Store.conversationUsage()`) | `POST /api/conversations`, `PATCH /api/conversations/:id`, New chat (**More settings**, above **Manage team templates**), Team settings (above **Advanced settings**) |
+| **Project** | `conversation_groups.task_budget` (`group.task.budget`) | All recorded agent replies across every thread in the project (`Store.projectUsage()`) | `PUT /api/groups/:id/task`, New project (**More settings**, below **File permissions**), Project settings (below **File permissions**) |
+| **Schedule** | `schedules.budget` (`schedule.budget`) | All recorded agent replies tagged with that automation's `messages.schedule_id`, across both in-chat and `newChat` runs (`Store.scheduleUsage()`) | `PUT /api/conversations/:id/schedule`, `POST /api/schedules`, New automation (**More settings**, above **Manage team templates**), Automation drawer |
 
 - **Fail-closed gate across all entry points.** Every path that starts or continues a turn evaluates `Conversation → Project → Schedule` in order through `checkBudgetHierarchy()` before launching a CLI turn or creating side effects:
 

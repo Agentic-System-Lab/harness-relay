@@ -524,7 +524,7 @@ export function ChatView({
   /** The conversation is gone (deleted): stop reconnecting. */
   const [gone, setGone] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
-  const [teamOpenAdvanced, setTeamOpenAdvanced] = useState(false);
+  const [teamFocusBudget, setTeamFocusBudget] = useState(false);
   // Open at once for a webhook New automation made with it: the drawer shows its token, once.
   const [scheduleOpen, setScheduleOpen] = useState(() => handedHook(id) !== undefined);
   /** A schedule a reply proposed, opened in the schedule drawer to be changed before saving it. */
@@ -1861,7 +1861,7 @@ export function ChatView({
                     ? () => setScheduleOpen(true)
                     : bs.scope === 'conversation'
                       ? () => {
-                          setTeamOpenAdvanced(true);
+                          setTeamFocusBudget(true);
                           setTeamOpen(true);
                         }
                       : undefined
@@ -2281,10 +2281,10 @@ export function ChatView({
           running={running}
           reviewing={reviewing}
           leadText={leadText}
-          openAdvanced={teamOpenAdvanced}
+          focusBudget={teamFocusBudget}
           onClose={() => {
             setTeamOpen(false);
-            setTeamOpenAdvanced(false);
+            setTeamFocusBudget(false);
           }}
           onError={setError}
         />
@@ -2461,7 +2461,7 @@ function TeamDrawer({
   onClose,
   onError,
   inProject,
-  openAdvanced,
+  focusBudget,
 }: {
   conv: Conversation;
   providers: ProviderStatus[];
@@ -2469,8 +2469,8 @@ function TeamDrawer({
   running: boolean;
   /** The chat works in a folder of a project's: Full access asks first. */
   inProject?: boolean;
-  /** Open the advanced settings disclosure (for example when opened from the budget badge). */
-  openAdvanced?: boolean;
+  /** Scroll to and focus the soft budget limit input when opened from the header budget badge. */
+  focusBudget?: boolean;
   /** The team has answered and the lead agent reviews its replies. */
   reviewing: boolean;
   leadText: string;
@@ -2502,7 +2502,15 @@ function TeamDrawer({
   const members = !conv.settings.autoTeam || current.agents.length > 0;
   const problems = teamProblems(team, t, { members, maxAgents: maxTeamAgents });
   const dialog = useRef<HTMLElement>(null);
+  const budgetInputRef = useRef<HTMLInputElement>(null);
   useDialog(dialog, onClose);
+  useEffect(() => {
+    if (!focusBudget) return;
+    requestAnimationFrame(() => {
+      budgetInputRef.current?.scrollIntoView({ block: 'center' });
+      budgetInputRef.current?.focus();
+    });
+  }, [focusBudget]);
 
   // The team can change while the drawer is open (e.g. the lead agent designs it): follow it until
   // the user edits; after that, saving would overwrite it, so ask to reload first.
@@ -2601,8 +2609,15 @@ function TeamDrawer({
             inProject={inProject}
             onDrafting={setChecksDrafting}
             checksEditorVersion={checksEditorVersion}
-            openAdvanced={Boolean(openAdvanced || conv.budget || parsedBudget.error)}
-            advancedExtra={<BudgetFields value={budgetDraft} onChange={setBudgetDraft} disabled={revising} error={parsedBudget.error} />}
+            beforeChecks={
+              <BudgetFields
+                value={budgetDraft}
+                onChange={setBudgetDraft}
+                disabled={revising}
+                error={parsedBudget.error}
+                costInputRef={budgetInputRef}
+              />
+            }
           />
         </fieldset>
         <footer className="drawer-foot">

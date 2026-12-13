@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
+  AGENT_LIMITS,
   LANGS,
   MAX_ACCOUNT_LABEL,
   OPEN_PROVIDERS,
@@ -7,6 +8,7 @@ import {
   PROVIDER_LABEL,
   SANDBOX_TERMINAL_SUPPORT,
   accountUsable,
+  agentLimitValid,
   catalogFor,
   cwdsOf,
   keyOnlyAccount,
@@ -15,6 +17,7 @@ import {
   isOpenProvider,
   sameLeadNative,
   type AccountStatus,
+  type AgentLimits,
   type CliInstallView,
   type Lang,
   type LeadAgentSettings,
@@ -65,7 +68,16 @@ import {
   type SettingsReturn,
 } from '../route';
 import { hasNativePanel, hasSubagents } from '../native';
-import { LEAD_ROWS, entryHref, entryShown, searchSettings, settingsEntries, type SettingsEntry } from '../settingsSearch';
+import {
+  LEAD_ROWS,
+  envAnchor,
+  entryHref,
+  entryShown,
+  limitAnchor,
+  searchSettings,
+  settingsEntries,
+  type SettingsEntry,
+} from '../settingsSearch';
 import { browserStorage, saveFocusReading } from '../focus';
 import { SettingsSearchField, SettingsSearchResults } from './SettingsSearch';
 import { CliFeatures } from './CliFeatures';
@@ -384,7 +396,7 @@ export function SettingsPage({
 
   // The settings that match the search, of those the page shows now.
   const entries = useMemo(() => settingsEntries(t), [t]);
-  const envShown = envClis(settings).length > 0;
+  const envShown = Boolean(settings?.providers.some((p) => !isOpenProvider(p.provider) && p.environment));
   const hits = useMemo(
     () => searchSettings(entries, query).filter((entry) => entryShown(entry, { settings: loaded, env: envShown })),
     [entries, query, loaded, envShown],
@@ -531,6 +543,7 @@ export function SettingsPage({
                     onCliChanged={cardChanged}
                     onSettings={setSettings}
                     onRefresh={() => cliChanged()}
+                    onDefaults={() => refreshProviders()}
                   />
                 ))}
               </div>
@@ -635,7 +648,6 @@ export function SettingsPage({
 
               <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
               <SandboxSetupCard />
-              {settings && <EnvCard settings={settings} onSettings={setSettings} />}
               <LimitsCard />
               <HandoffsCard />
               {settings && <SessionsCard settings={settings} onSettings={setSettings} onHomeChanged={() => void refreshProviders(true)} />}
@@ -813,28 +825,6 @@ function MembersOverview({
           )}
         </>
       )}
-    </section>
-  );
-}
-
-/**
- * The environment variables each member's CLI is given beyond its own (9.2: under Advanced, off the
- * members' cards): one fold per CLI with a sign-in.
- */
-/** The CLIs with environment variables to pass on: the Environment variables card shows only with one. */
-const envClis = (settings: SettingsView | null) => settings?.providers.filter((p) => !isOpenProvider(p.provider) && p.environment) ?? [];
-
-function EnvCard({ settings, onSettings }: { settings: SettingsView; onSettings: (s: SettingsView) => void }) {
-  const t = useT();
-  const clis = envClis(settings);
-  if (!clis.length) return null;
-  return (
-    <section className="card" id={sectionId('env')}>
-      <SectionTitle section="env">{t.agentEnv.cardTitle}</SectionTitle>
-      <p className="muted small">{t.agentEnv.cardHint}</p>
-      {clis.map((p) => (
-        <AgentEnvSettings key={p.provider} provider={p.provider} view={p.environment!} onSettings={onSettings} titled />
-      ))}
     </section>
   );
 }
@@ -1389,6 +1379,10 @@ function ProviderCard({
         </div>
       </details>
 
+      {settings?.environment && (
+        <AgentEnvSettings id={envAnchor(provider)} provider={provider} view={settings.environment} onSettings={onSettings} />
+      )}
+
       {note && <p className="muted small">{note}</p>}
     </section>
   );
@@ -1672,6 +1666,14 @@ function AccountBlock({
 
       <AccountDefaults provider={provider} account={account} catalog={catalog} onSettings={onSettings} onSaved={onDefaults} />
 
+      <AccountLimit
+        id={id ? undefined : limitAnchor(provider)}
+        provider={provider}
+        account={account}
+        onSettings={onSettings}
+        onSaved={onDefaults}
+      />
+
       {hasSubagents(provider) && <CliFeatures provider={provider} account={account} onSettings={onSettings} />}
 
       <NativeSetupPanel provider={provider} account={account} multi={multi} onSettings={onSettings} />
@@ -1766,6 +1768,104 @@ function AccountDefaults({
 }
 
 /**
+ * An account's default per-turn / per-session limit (for CLIs in `AGENT_LIMITS`, e.g. Claude Code's
+ * per-turn USD cap): inherited by members on this account unless overridden in Team settings.
+ */
+function AccountLimit({
+  id,
+  provider,
+  account,
+  onSettings,
+  onSaved,
+}: {
+  id?: string;
+  provider: Provider;
+  account?: ProviderAccountView;
+  onSettings: (s: SettingsView) => void;
+  onSaved: () => Promise<void>;
+}) {
+  const t = useT();
+  const spec = AGENT_LIMITS[provider];
+  const savedVal = spec ? account?.defaultLimits?.[spec.key] : undefined;
+  const savedText = savedVal !== undefined ? String(savedVal) : '';
+  const [text, setText] = useState(savedText);
+  const [note, setNote] = useState<{ text: string; error?: boolean }>({ text: '' });
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setText(savedText);
+  }, [savedText]);
+
+  if (!spec) return null;
+  const cli = provider as keyof typeof t.team.limit.label;
+  const trimmed = text.trim();
+  const parsed = trimmed === '' ? undefined : Number(trimmed);
+  const invalid = trimmed !== '' && !agentLimitValid(spec, parsed);
+  const unchanged = parsed === savedVal;
+  const formatVal = (v: number) => (spec.key === 'usd' ? `$${v}` : String(v));
+
+  const save = async () => {
+    if (!account || invalid || unchanged) return;
+    setBusy(true);
+    setNote({ text: '' });
+    try {
+      const defaultLimits: AgentLimits | null = parsed !== undefined ? { [spec.key]: parsed } : null;
+      onSettings(await api.updateAccount(provider, account.id, { defaultLimits }));
+      await onSaved();
+      setNote({ text: t.settings.saved });
+    } catch (e) {
+      setNote({ text: (e as Error).message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <details className="sub agent-default-limit" id={id}>
+      <summary>
+        {t.team.limit.label[cli]}
+        {savedVal !== undefined && ` (${formatVal(savedVal)})`}
+      </summary>
+      <div className="sub-body">
+        <p className="muted small">
+          {isOpenProvider(provider)
+            ? t.settings.defaultLimitHintOpen(PROVIDER_LABEL[provider])
+            : t.settings.defaultLimitHint(PROVIDER_LABEL[provider])}{' '}
+          {t.team.limit.hint[cli](spec.min, spec.max)}
+        </p>
+        <div className="input-row">
+          <input
+            type="number"
+            inputMode={spec.integer ? 'numeric' : 'decimal'}
+            min={spec.min}
+            max={spec.max}
+            step={spec.integer ? 1 : 0.01}
+            value={text}
+            placeholder={t.team.limit.placeholder}
+            aria-label={t.team.limit.label[cli]}
+            aria-invalid={invalid ? true : undefined}
+            onChange={(e) => {
+              setText(e.target.value);
+              setNote({ text: '' });
+            }}
+            onKeyDown={(e) => e.key === 'Enter' && !busy && account && !invalid && !unchanged && void save()}
+          />
+          <button type="button" className="ghost" onClick={() => void save()} disabled={busy || !account || invalid || unchanged}>
+            {t.common.save}
+          </button>
+        </div>
+        {invalid && (
+          <p className="error-line" role="alert">
+            {t.settings.defaultLimitBad(spec.min, spec.max, spec.integer)}
+          </p>
+        )}
+        {note.text && <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p>}
+      </div>
+    </details>
+  );
+}
+
+/**
  * An open agent's card (OpenCode, Goose, Cline, OpenHands, Pi): no sign-in and no key of its own, since
  * it uses the model backends; its default model and effort, its executable, and what it loads by itself
  * once its adapter can ask it.
@@ -1781,6 +1881,7 @@ function OpenAgentCard({
   onCliChanged,
   onSettings,
   onRefresh,
+  onDefaults,
 }: InstallProps & {
   hidden?: boolean;
   provider: OpenProvider;
@@ -1789,6 +1890,7 @@ function OpenAgentCard({
   settings?: ProviderSettingsView;
   onSettings: (s: SettingsView) => void;
   onRefresh: () => Promise<void>;
+  onDefaults: () => Promise<void>;
 }) {
   const t = useT();
   const o = t.settings.open;
@@ -1909,6 +2011,8 @@ function OpenAgentCard({
           </div>
         </div>
       </details>
+
+      <AccountLimit id={limitAnchor(provider)} provider={provider} account={account} onSettings={onSettings} onSaved={onDefaults} />
 
       {SANDBOX_TERMINAL_SUPPORT.includes(provider) && (
         <div className="sandbox-terminal">

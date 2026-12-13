@@ -22,7 +22,7 @@ import type { SkillBox } from './SkillMenu';
 import { revealChosen } from './CliPicker';
 import { LeadAsk } from './LeadAsk';
 import { BudgetFields } from './BudgetFields';
-import { budgetToDraft, parseBudgetDraft } from '../budget';
+import { budgetToDraft, formatBudgetSummary, parseBudgetDraft } from '../budget';
 import { FlowChoices, FlowFill, FlowHead, FlowMore, FlowPills, FlowSummary } from './Flow';
 import {
   browserTimeZone,
@@ -559,6 +559,9 @@ export function ScheduleForm({
 
   // 3. The summary to confirm, and how it runs.
   const summary = scheduleSummary(draft, now, lang, t, saved);
+  const budgetDraft = draft.budget ?? budgetToDraft(undefined);
+  const parsedBudget = parseBudgetDraft(budgetDraft);
+  const confirmMoreNote = moreNote ?? formatBudgetSummary(parsedBudget.value, t.budget.title);
   const confirm = (
     <>
       <FlowSummary
@@ -570,7 +573,7 @@ export function ScheduleForm({
         ]}
       />
       <span className="small muted flow-asks">{f.asksFirst}</span>
-      <FlowMore className="chat-options more-settings" note={moreNote}>
+      <FlowMore className="chat-options more-settings" note={confirmMoreNote}>
         {children}
         <h3 className="schedule-sub">{f.runOptions}</h3>
         {creation && (
@@ -583,12 +586,9 @@ export function ScheduleForm({
           </div>
         )}
         {runOptions}
-        <BudgetFields
-          value={draft.budget ?? budgetToDraft(undefined)}
-          onChange={(budget) => onEdit({ budget })}
-          disabled={disabled}
-          error={draft.budget ? parseBudgetDraft(draft.budget).error : undefined}
-        />
+        {!creation && (
+          <BudgetFields value={budgetDraft} onChange={(budget) => onEdit({ budget })} disabled={disabled} error={parsedBudget.error} />
+        )}
       </FlowMore>
     </>
   );

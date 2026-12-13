@@ -552,6 +552,7 @@ export const zhTW = {
         opencode: '每一輪的步數上限（步）',
       },
       placeholder: '不設上限',
+      fromDefault: (v: string) => `預設（${v}）`,
       change: '調整',
       done: '收起',
       hint: {
@@ -4533,7 +4534,7 @@ export const zhTW = {
       apps: '把郵件、行事曆和檔案接到對話旁。',
       notifications: '團隊做完，或需要你決定時告訴你。',
       appearance: '選語言與深淺色主題。',
-      advanced: '語音輸入、沙箱、實驗室、環境變數，以及其他不常改的項目。',
+      advanced: '語音輸入、沙箱、實驗室，以及其他不常改的項目。',
     },
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
     search: {
@@ -4545,8 +4546,8 @@ export const zhTW = {
       none: (query: string) => `沒有符合「${query}」的設定。換個詞，或選一個分類。`,
       /** The sentence of the cards that have none of their own. */
       hints: {
-        member: '安裝或更新、登入與帳號、API 金鑰、預設模型與推理強度、執行檔。',
-        openAgent: '安裝或更新、它使用的模型連線、預設模型與它自己的設定。',
+        member: '安裝或更新、登入與帳號、API 金鑰、預設模型與推理強度、費用上限、執行檔、環境變數。',
+        openAgent: '安裝或更新、它使用的模型連線、預設模型、步數上限與它自己的設定。',
         homeScreen: '用手機或平板打開這台電腦上的 Harness Relay，並把它加入主畫面。',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type, English ones too. */
@@ -4560,8 +4561,9 @@ export const zhTW = {
         config:
           '首席成員設定, 代理設定, 首席代理, agent config, mcp, mcp server, skill, hook, tool, 工具, 內建工具, 記憶, memory, 指示, instructions, plugin, subagent',
         member:
-          '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login',
+          '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 環境變數, env, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login',
         openAgent: '開源, 模型連線, 端點, 安裝, 更新, 模型, 步數, open source, endpoint, model',
+        memberLimit: '費用上限, 每一輪的費用上限, 單輪上限, 步數上限, 預算, 上限, cost limit, per-turn limit, steps',
         backends:
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
@@ -4594,7 +4596,7 @@ export const zhTW = {
         hooks: '鉤子, 工具呼叫, 前後執行, 指令, hook',
         checks: '團隊檢查, 檢查, 受保護路徑, 提交格式, 測試, commit, lint, test',
         sandboxes: '沙箱, 沙盒, 隔離, 安全, 權限, sandbox, bubblewrap, AppArmor',
-        env: '環境變數, 變數, 金鑰, env, API key, PATH',
+        env: '環境變數, 變數, 金鑰, env, PATH',
         limits:
           '執行上限, 客製化, 團隊人數, 成員上限, 自動組隊, 回合逾時, 逾時, 自動修正, 帳號上限, 背景工作, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, 重試, 自動重試, 切換模型, 備用模型, 重新啟動, 接續, 繼續, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES',
         handoffs: '密鑰, 密碼, 秘密, 固定指令, 指令, secret, token, password',
@@ -4843,6 +4845,10 @@ export const zhTW = {
     defaults: '預設模型與推理強度',
     defaultsHint: (p: string) =>
       `使用這個帳號的成員（以及用這個帳號的首席成員）模型 / 推理強度選「預設」時，使用這裡的值；這裡也選「CLI 預設」就交給 ${p} 在這個帳號資料夾裡的設定。每個帳號各自設定。`,
+    defaultLimitHint: (p: string) => `使用這個帳號的 ${p} 成員沒有在團隊設定個別指定上限時，預設套用這裡的上限；留白表示不設上限。`,
+    defaultLimitHintOpen: (p: string) => `${p} 成員沒有在團隊設定個別指定上限時，預設套用這裡的上限；留白表示不設上限。`,
+    defaultLimitBad: (min: number, max: number, whole: boolean) =>
+      `上限要是 ${min} 到 ${max} 之間的${whole ? '整數' : '數字'}，或留白不設。`,
     modelsError: (e: string) => `無法從 CLI 取得模型清單：${e}`,
     cliDefault: (v: string) => `CLI 預設：${v}`,
     unknown: '未知',
@@ -4991,7 +4997,7 @@ export const zhTW = {
       title: '每個 CLI 只拿到自己的金鑰',
       body: '啟動 Harness Relay 的環境裡模型供應商的金鑰，只會傳給那家自己的 CLI（之前的版本會傳給每個 CLI）。下面這些現在沒有傳出去：',
       item: (cli: string, names: string) => `${cli}：${names}`,
-      hint: '如果某位成員需要其中一個（例如專案的測試要呼叫 OpenAI），可以到「設定 → 進階 → 環境變數」替它的 CLI 加回去。這個提示只會出現一次。',
+      hint: '如果某位成員需要其中一個（例如專案的測試要呼叫 OpenAI），可以到「設定 → 成員」在它的卡片裡的「環境變數」加回去。這個提示只會出現一次。',
       open: '開啟設定',
       ok: '知道了',
     },
@@ -5197,7 +5203,7 @@ export const zhTW = {
       },
       {
         title: '專案',
-        body: '在「新對話」選單選「新專案」，或在群組的 ⋯ 選「轉成專案」。在專案裡追蹤已驗證卡片、於「進階設定」設專案預算，並在「待我處理」查看成員請求。',
+        body: '在「新對話」選單選「新專案」，或在群組的 ⋯ 選「轉成專案」。在專案裡追蹤已驗證卡片、設定專案預算，並在「待我處理」查看成員請求。',
       },
       {
         title: '在其他裝置打開',

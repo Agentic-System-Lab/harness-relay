@@ -46,13 +46,27 @@ test('New project is a page as New chat is, and asks how its tasks go on once do
   await page.getByRole('link', { name: en.taskGroup.returnToDraft }).click();
   await expect(page).toHaveURL(/#\/new-project$/);
   await expect(dialog.getByRole('textbox', { name: en.taskGroup.nameLabel })).toHaveValue('Draft kept');
-  const review = dialog.getByRole('group', { name: en.taskGroup.review.legend });
-  // Below How to start.
-  const [start, below] = await Promise.all([
-    dialog.getByRole('group', { name: en.taskGroup.start.legend }).boundingBox(),
+  // File permission, soft budget limit, how to start and task review live under More settings, folded by default.
+  const more = dialog.locator('details.chat-options.more-settings');
+  const moreSummary = more.locator('> summary');
+  await expect(moreSummary).toContainText(en.permissions.auto.label);
+  await expect(moreSummary).toContainText(en.taskGroup.review.manual.label);
+  await moreSummary.click();
+  const perm = more.getByRole('group', { name: en.team.permission });
+  const budget = more.locator('.budget-fields');
+  const review = more.getByRole('group', { name: en.taskGroup.review.legend });
+  // Order: File permission -> Soft budget limit -> How to start -> Task review.
+  const [permBox, budgetBox, start, below] = await Promise.all([
+    perm.boundingBox(),
+    budget.boundingBox(),
+    more.getByRole('group', { name: en.taskGroup.start.legend }).boundingBox(),
     review.boundingBox(),
   ]);
+  expect(permBox!.y + permBox!.height).toBeLessThanOrEqual(budgetBox!.y + 1);
+  expect(budgetBox!.y + budgetBox!.height).toBeLessThanOrEqual(start!.y + 1);
   expect(start!.y + start!.height).toBeLessThanOrEqual(below!.y + 1);
+  await budget.locator('input').first().fill('12');
+  await expect(moreSummary).toContainText('Soft budget limit $12');
   await expect(review.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) })).toBeChecked();
   await expect(review).toContainText(en.taskGroup.review.manual.hint);
   // A long form: the round ↓ at the start of the buttons' row says more is below, scrolls the fields there, and goes
@@ -73,13 +87,13 @@ test('New project is a page as New chat is, and asks how its tasks go on once do
   await expect(dialog).not.toContainText('Members may copy what their own chat holds');
   await dialog.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Reviewed');
   await dialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Ship the v2 API');
-  await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
+  await more.getByRole('radio', { name: /start the tasks myself/ }).check();
   const request = page.waitForRequest((req) => req.method() === 'PUT' && /\/api\/groups\/[^/]+\/task$/.test(req.url()));
   await dialog.getByRole('button', { name: en.taskGroup.create }).click();
-  expect((await request).postDataJSON()).toMatchObject({ review: 'manual', start: 'manual' });
+  expect((await request).postDataJSON()).toMatchObject({ review: 'manual', start: 'manual', budget: { maxCostUsd: 12 } });
   await expect(dialog).toHaveCount(0);
   const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Reviewed')!;
-  expect(group.task).toMatchObject({ review: 'manual', start: 'manual' });
+  expect(group.task).toMatchObject({ review: 'manual', start: 'manual', budget: { maxCostUsd: 12 } });
 });
 
 test('a task done waits for my review, its message held, and goes on once I approve it', async ({ page, relay }) => {
@@ -166,6 +180,7 @@ test('a planned task that waits for another says so on the map and in the list, 
   const form = newProjectPage(page);
   await form.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Minesweeper');
   await form.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Build a minesweeper web game');
+  await form.locator('details.chat-options.more-settings > summary').click();
   await form.getByRole('radio', { name: /starts them/ }).check();
   await form.getByRole('button', { name: en.taskGroup.create }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Minesweeper' })).toBeVisible();
@@ -232,6 +247,10 @@ test('Project settings, a drawer as a chat’s team settings, change the name, g
   await name.fill('Launch v2');
   await goal.fill('Ship the v2 API and its docs');
   const permissions = dialog.getByRole('group', { name: en.team.permission });
+  // Soft budget limit sits directly below File permissions in Project settings (not folded in Advanced settings).
+  await expect(dialog.locator('details .budget-fields')).toHaveCount(0);
+  const [permBox, budgetBox] = await Promise.all([permissions.boundingBox(), dialog.locator('.budget-fields').boundingBox()]);
+  expect(permBox!.y + permBox!.height).toBeLessThanOrEqual(budgetBox!.y + 1);
   await permissions.getByRole('button', { name: en.permissions['read-only'].label, exact: true }).click();
   await save.click();
   await expect(dialog).toHaveCount(0);

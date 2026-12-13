@@ -50,6 +50,24 @@ export function formatBudgetBadge(status: BudgetStatus): string {
   return parts.join(' · ');
 }
 
+/**
+ * Compact configured-limit text for "More settings" summary lines (New chat, New project,
+ * New automation, Automation drawer), e.g. "Soft budget $5 / 500k tokens". Returns undefined
+ * when no soft budget limit is configured.
+ */
+export function formatBudgetSummary(limit: BudgetLimit | undefined, label: string): string | undefined {
+  if (!limit) return undefined;
+  const parts: string[] = [];
+  if (limit.maxCostUsd !== undefined) {
+    const usd = limit.maxCostUsd >= 0.01 ? limit.maxCostUsd.toFixed(2).replace(/\.00$/, '') : String(limit.maxCostUsd);
+    parts.push(`$${usd}`);
+  }
+  if (limit.maxTokens !== undefined) {
+    parts.push(`${compactTokens(limit.maxTokens)} tokens`);
+  }
+  return parts.length ? `${label} ${parts.join(' / ')}` : undefined;
+}
+
 function compactTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
   if (n >= 1_000) return `${Math.round(n / 1_000)}k`;

@@ -1342,7 +1342,7 @@ export function createApp({
   app.put('/api/settings/providers/:provider/accounts/:account', async (c) => {
     const p = provider(c);
     const id = account(c, p);
-    const b = validateAccountUpdate(await body<unknown>(c));
+    const b = validateAccountUpdate(await body<unknown>(c), p);
     const signIn = b.apiKey !== undefined;
     if (b.apiKey !== undefined && b.apiKey !== null && p === 'codex') {
       await providers.codexApiKeyLogin(b.apiKey, id);
@@ -2504,6 +2504,12 @@ export function createApp({
     }
   }
 
+  const clientConv = (conv: Conversation): Conversation => {
+    const view = forClient(conv);
+    const statuses = orchestrator.budgetStatusesFor(conv);
+    return statuses.length ? { ...view, budgetStatuses: statuses } : view;
+  };
+
   app.post('/api/conversations', async (c) => {
     const { requestId, ...b } = await body<
       Partial<Conversation> & {
@@ -2564,7 +2570,7 @@ export function createApp({
       await newConversation(conv, first, request, false, groupId, dependsOn);
       return conv;
     });
-    return c.json(forClient(created));
+    return c.json(clientConv(created));
   });
 
   function scheduleFileChanges(input: unknown) {
@@ -2675,14 +2681,8 @@ export function createApp({
     orchestrator.sortIntoGroup(conv, update.text, !String(b.title ?? '').trim());
     // Its webhook too, when asked for (New automation's "Create a webhook too"): the token goes back this once.
     const newHook = b.hook === true ? makeHook(conv) : undefined;
-    return c.json({ ...forClient(conv), ...(newHook ? { newHook } : {}) });
+    return c.json({ ...clientConv(conv), ...(newHook ? { newHook } : {}) });
   });
-
-  const clientConv = (conv: Conversation): Conversation => {
-    const view = forClient(conv);
-    const statuses = orchestrator.budgetStatusesFor(conv);
-    return statuses.length ? { ...view, budgetStatuses: statuses } : view;
-  };
 
   app.get('/api/conversations/:id', (c) => c.json(clientConv(getConv(c.req.param('id')))));
 
