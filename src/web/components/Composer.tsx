@@ -20,7 +20,7 @@ import { skillRequests, skillsAllowed, targetGroups, type SkillPick } from '../s
 import { SkillLine, useSkillMenu } from './SkillMenu';
 import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
 import { VoiceButton } from './VoiceInput';
-import { preparedSince } from '../stopMarks';
+import { preparedSince, sendsStop } from '../stopMarks';
 
 interface Props {
   sources: FollowUpSource[];
@@ -309,7 +309,14 @@ export function Composer({
       }
       // Skills go to their members (one alone, several through the team): no follow-up route with them.
       const skills = skillRequests(trimmed, skillMenu.picks);
-      const ok = await onSend(trimmed, attachments, interrupt && running && !locked, skills ? undefined : route?.send, skills, since);
+      const ok = await onSend(
+        trimmed,
+        attachments,
+        sendsStop(interrupt, { running, locked, reviewing }),
+        skills ? undefined : route?.send,
+        skills,
+        since,
+      );
       if (ok) {
         setText('');
         setCaret(0);

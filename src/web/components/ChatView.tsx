@@ -144,6 +144,7 @@ import { TeamReviser } from './TeamReviser';
 import { useDialog } from './useDialog';
 import { Loading } from './Loading';
 import { placeFiles } from '../filePlaces';
+import { sendsStop } from '../stopMarks';
 import { DialogClose } from './DialogShell';
 import type { FilePlace } from './ResultCard';
 
@@ -2128,7 +2129,7 @@ export function ChatView({
         <QueueTray
           queue={conv.queue ?? []}
           state={awaitingConfirm || designing ? 'confirm' : reviewing ? 'review' : running ? 'busy' : checksHeld ? 'checks' : 'stopped'}
-          onSendNow={() => send('', [], running)}
+          onSendNow={() => send('', [], sendsStop(true, { running, locked: awaitingConfirm || designing, reviewing }))}
           onWithdraw={withdraw}
         />
         <Composer

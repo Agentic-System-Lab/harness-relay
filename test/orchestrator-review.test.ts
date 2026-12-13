@@ -541,8 +541,10 @@ describe('lead review, stopped or branched before it was ready', () => {
     scheduleIn(conv);
     expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'queued' });
     fake.reviewGate = undefined;
-    // The tray's button: stop the run (the review) and send what waits, now.
-    expect(await orchestrator.send(conv.id, '', undefined, true)).toEqual({ queued: false });
+    // The tray's button: stop the run (the review) and send what waits, now; sent as no Stop of the user's (the browser
+    // sends no `interrupt` while the lead member reviews, `sendsStop()`), it counts none.
+    expect(await orchestrator.send(conv.id, '', undefined, false)).toEqual({ queued: false });
+    expect((orchestrator as unknown as { stops: Map<string, number> }).stops.get(conv.id) ?? 0).toBe(0);
     await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(2), { timeout: 20_000 });
     await finish(conv.id);
     expect(stopped.status).toBe('aborted');
@@ -691,7 +693,7 @@ describe('after the review', () => {
     fake.gate = Promise.resolve();
     fake.reviewGate = undefined;
     // The tray's button: nothing typed, what waits sent now.
-    await expect(withLang('en', () => orchestrator.send(first.id, '', undefined, true))).resolves.toEqual({ queued: false });
+    await expect(withLang('en', () => orchestrator.send(first.id, '', undefined, false))).resolves.toEqual({ queued: false });
     await finish(first.id);
     expect(first.queue ?? []).toHaveLength(0);
     expect(calls.slice(before + 1).find((c) => c.name === 'Alice')!.cwd).toBe(first.worktrees[TEAM_WORKTREE]![0]!.path);
@@ -1231,7 +1233,7 @@ describe('lead review and notifications', () => {
     expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'queued' });
     const settingUp = alerts.settingUp();
     const release = holdReview();
-    expect(await orchestrator.send(conv.id, '', undefined, true)).toEqual({ queued: false });
+    expect(await orchestrator.send(conv.id, '', undefined, false)).toEqual({ queued: false });
     expect(settingUp()).toBe(1);
     expect(alerts.sent).toEqual([]);
     await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(2), { timeout: slow(20_000) });

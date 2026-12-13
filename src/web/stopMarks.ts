@@ -1,13 +1,24 @@
 /**
  * The user's Stops in each chat, counted in this browser as they press one: the chat's Stop (`api.stop()`), or Stop and
- * ask this instead (a message sent with `interrupt`, the tray's Stop and send now too, as it leaves: `api.send()`), the
- * presses the server counts (`Orchestrator.countStop()`; not a fixed command card's Stop, meant for its command alone,
- * nor a message that stops the lead member's review, which nobody pressed), so that a message whose sending began
- * before one is not sent (`api.send()`'s `since`): a Stop pressed while its files are still read or its request is still
+ * ask this instead (a message sent with `interrupt`, the tray's Stop and send now too, once for all its attempts, as it
+ * leaves: `api.send()`, `sendsStop()`), the presses the server counts (`Orchestrator.countStop()`; not a fixed command
+ * card's Stop, meant for its command alone, nor anything sent while the lead member reviews, which stops the review
+ * alone), so that a message whose sending began before one is not sent (`api.send()`'s `since`): a Stop pressed while its files are still read or its request is still
  * made goes ahead of it, which the server cannot see. Once the request reached the server, the server refuses it the same
  * way (`STOP_HELD`). Nothing of it is sent anywhere.
  */
 const marks = new Map<string, number>();
+
+/**
+ * Whether what the user sends is a Stop they pressed (`interrupt`: Stop and ask this instead, ⌘/Ctrl+Enter, or the
+ * tray's Stop and send now; `asks`), counted by this browser and the server alike: only while the team works. Not while
+ * a team design waits (`locked`: what is sent waits for it), nor while the lead member reviews the team's replies
+ * (`reviewing`): what is sent then stops the review alone, whichever key or button sent it, and calls off nothing else of
+ * theirs (the hint offers Enter alone, the tray Skip the review and send now).
+ */
+export function sendsStop(asks: boolean, s: { running: boolean; locked: boolean; reviewing: boolean }): boolean {
+  return asks && s.running && !s.locked && !s.reviewing;
+}
 
 /** The user pressed a Stop in this chat. */
 export function markStop(convId: string): void {

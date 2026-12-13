@@ -3443,6 +3443,38 @@ def Laws.durable_the_users_act_goes_as_theirs(ms, s):
 def Laws.durable_relay_work_always_lands():
   {==}
 
+def Laws.durable_only_a_pressed_stop_counts(a, c):
+  match a:
+    case Dur.NoAct{}:
+      {==}
+    case Dur.UserAct{since}:
+      match since:
+        case 0n:
+          match c:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case 1n+k:
+          {==}
+
+def Laws.durable_a_press_counts_once(a, p):
+  match a:
+    case Dur.NoAct{}:
+      {==}
+    case Dur.UserAct{since}:
+      match since:
+        case 0n:
+          {==}
+        case 1n+k:
+          {==}
+
+def Laws.durable_an_outdated_act_counts_nothing(k, p, c):
+  {==}
+
+def Laws.durable_a_landing_press_counts_one():
+  {==}
+
 def Laws.durable_the_user_going_on_starts(h):
   match h:
     case True{}:

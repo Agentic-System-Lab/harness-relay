@@ -2748,6 +2748,27 @@ law durable_the_users_act_goes_as_theirs:
 law durable_relay_work_always_lands:
   {Dur.act_fate(Dur.NoAct{}) == Dur.ActLands{} : Dur.ActFate}
 
+# A request counts a Stop of the user's only when they pressed one with it, once for all its attempts, and never when it
+# is refused; one they pressed that lands, the first time, counts one.
+law durable_only_a_pressed_stop_counts:
+  for a: Dur.ActIn
+  for c: Bool
+  {Dur.act_count(a, False{}, c) == 0n : Nat}
+
+law durable_a_press_counts_once:
+  for a: Dur.ActIn
+  for p: Bool
+  {Dur.act_count(a, p, True{}) == 0n : Nat}
+
+law durable_an_outdated_act_counts_nothing:
+  for k: Nat
+  for p: Bool
+  for c: Bool
+  {Dur.act_count(Dur.UserAct{1n+k}, p, c) == 0n : Nat}
+
+law durable_a_landing_press_counts_one:
+  {Dur.act_count(Dur.UserAct{0n}, True{}, False{}) == 1n : Nat}
+
 # The user acting goes on: whatever came before, it starts, and ends the hold.
 law durable_the_user_going_on_starts:
   for h: Bool

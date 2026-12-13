@@ -727,6 +727,155 @@ describe('team checks: commands', () => {
     open();
   });
 
+  it("stops what the chat's Stop stops with Stop and ask this instead and the tray's Stop and send now, whatever goes, and counts each press once", async () => {
+    // One rule for every Stop the user presses (`Orchestrator.stopTeam()`), over everything of the team's that can go
+    // (`isRunning()`): their run, team checks run by themselves (Check again), a run being set up. What goes is stopped,
+    // the press counted once, and what is sent with it goes once what it stopped has wound down; after the chat's Stop,
+    // nothing starts and what waits stays.
+    const inner = orchestrator as unknown as { stops: Map<string, number> };
+    const passing = gated(Promise.resolve());
+    let rows = 0;
+    for (const going of ['run', 'checks', 'setup'] as const)
+      for (const press of ['stop', 'ask', 'sendNow'] as const) {
+        const label = `${going}, ${press}`;
+        orchestrator.checkCommandDeps = passing;
+        const conv = commanded('true');
+        let release = () => {};
+        let first: Promise<unknown> = Promise.resolve();
+        let wasStopped: () => void;
+        // The chat says it stopped right after the message the run was for (an empty reply is dropped as the next starts).
+        const saysStopped = () => {
+          const said = store.get(conv.id)!.messages.map((m) => (m.author.kind === 'agent' ? m.status : textOf(m)));
+          expect(said.slice(said.indexOf('FIRST') + 1).filter((s) => s !== 'aborted')[0], label).toBe('Stopped.');
+        };
+        if (going === 'run') {
+          let open!: () => void;
+          fake.gate = new Promise((r) => (open = r));
+          release = () => {
+            open();
+            fake.gate = Promise.resolve();
+          };
+          await withLang('en', () => orchestrator.send(conv.id, 'FIRST'));
+          await vi.waitFor(() =>
+            expect(
+              calls.some((c) => c.prompt.includes('FIRST')),
+              label,
+            ).toBe(true),
+          );
+          wasStopped = saysStopped;
+        } else if (going === 'checks') {
+          await withLang('en', () => orchestrator.send(conv.id, 'FIRST'));
+          await finish(conv.id);
+          let began!: () => void;
+          const entered = new Promise<void>((r) => (began = r));
+          orchestrator.checkCommandDeps = gated(new Promise(() => {}), began);
+          const card = await orchestrator.recheckChecks(conv.id, lastCard(conv).id);
+          await entered;
+          orchestrator.checkCommandDeps = passing;
+          wasStopped = () =>
+            expect(
+              store
+                .get(conv.id)!
+                .messages.find((m) => m.id === card.id)!
+                .checks!.outcomes.find((o) => o.rule === 'command'),
+              label,
+            ).toMatchObject({ status: 'error' });
+        } else {
+          const real = orchestrator.prepareWorkspace.bind(orchestrator);
+          let open!: () => void;
+          const gate = new Promise<void>((r) => (open = r));
+          let setting!: () => void;
+          const inSetup = new Promise<void>((r) => (setting = r));
+          vi.spyOn(orchestrator, 'prepareWorkspace').mockImplementationOnce(async (c) => {
+            setting();
+            await gate;
+            return real(c);
+          });
+          first = withLang('en', () => orchestrator.send(conv.id, 'FIRST'));
+          await inSetup;
+          release = open;
+          // Its record (the oldest) marked as one the user stopped, no reply to it.
+          wasStopped = () => {
+            expect(store.durable.listRuns(conv.id).at(-1), label).toMatchObject({ status: 'aborted' });
+            saysStopped();
+          };
+        }
+        expect(orchestrator.isRunning(conv.id), label).toBe(true);
+        calls.length = 0;
+        // Written while it goes: it waits in the queue.
+        expect(await withLang('en', () => orchestrator.send(conv.id, 'WAITING')), label).toEqual({ queued: true });
+        const before = inner.stops.get(conv.id) ?? 0;
+        const pressed =
+          press === 'stop'
+            ? Promise.resolve(orchestrator.actsFrom(conv.id, () => orchestrator.stop(conv.id)))
+            : orchestrator.actsFrom(conv.id, () =>
+                withLang('en', () => orchestrator.send(conv.id, press === 'ask' ? 'ASK THIS' : '', undefined, true)),
+              );
+        expect((inner.stops.get(conv.id) ?? 0) - before, label).toBe(1);
+        release();
+        await pressed;
+        await first;
+        const goes = press === 'ask' ? 'ASK THIS' : press === 'sendNow' ? 'WAITING' : undefined;
+        if (goes)
+          await vi.waitFor(() =>
+            expect(
+              calls.some((c) => c.prompt.includes(goes)),
+              label,
+            ).toBe(true),
+          );
+        await finish(conv.id);
+        wasStopped();
+        const after = store.get(conv.id)!;
+        if (press === 'stop') {
+          // Nothing starts: the chat waits for the user, what waits kept.
+          expect(calls, label).toEqual([]);
+          expect(after.heldByStop, label).toBe(true);
+          expect(after.queue?.map(textOf), label).toEqual(['WAITING']);
+        } else {
+          // What waits goes first, then what was sent with the Stop; the user went on, so nothing holds the chat.
+          const prompt = calls.find((c) => c.prompt.includes('WAITING'))!.prompt;
+          if (press === 'ask') expect(prompt.indexOf('ASK THIS'), label).toBeGreaterThan(prompt.indexOf('WAITING'));
+          expect(after.queue ?? [], label).toEqual([]);
+          expect(after.heldByStop, label).toBeUndefined();
+        }
+        expect((inner.stops.get(conv.id) ?? 0) - before, label).toBe(1);
+        vi.restoreAllMocks();
+        rows++;
+      }
+    expect(rows).toBe(9);
+  });
+
+  it('counts Stop and ask this instead once for all the attempts of its request, as the browser counts the press', async () => {
+    const inner = orchestrator as unknown as { stops: Map<string, number>; start: (...a: unknown[]) => Promise<void> };
+    orchestrator.checkCommandDeps = gated(Promise.resolve());
+    const conv = commanded('true');
+    let open!: () => void;
+    fake.gate = new Promise((r) => (open = r));
+    await withLang('en', () => orchestrator.send(conv.id, 'FIRST'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const request = { scope: `send/${conv.id}`, id: 'r1', digest: 'd1' };
+    const ask = () =>
+      orchestrator.actsFrom(conv.id, () => withLang('en', () => orchestrator.send(conv.id, 'ASK THIS', undefined, true, request)));
+    // Its first attempt fails once the Stop was counted (the disk full, say): the browser sends it again, the same request.
+    vi.spyOn(inner, 'start').mockRejectedValueOnce(new Error('disk full'));
+    const attempt = ask();
+    expect(inner.stops.get(conv.id)).toBe(1);
+    open();
+    fake.gate = Promise.resolve();
+    await expect(attempt).rejects.toThrow('disk full');
+    await finish(conv.id);
+    await ask();
+    await finish(conv.id);
+    expect(inner.stops.get(conv.id)).toBe(1);
+    expect(calls.at(-1)!.prompt).toContain('ASK THIS');
+    // Another request is another press.
+    await orchestrator.actsFrom(conv.id, () =>
+      withLang('en', () => orchestrator.send(conv.id, 'AGAIN', undefined, true, { ...request, id: 'r2' })),
+    );
+    expect(inner.stops.get(conv.id)).toBe(2);
+    await finish(conv.id);
+  });
+
   it('Check again sends the message that waited once its commands pass', async () => {
     const conv = commanded('true');
     await orchestrator.send(conv.id, 'go');

@@ -5,7 +5,26 @@
  */
 import { expect, it, vi } from 'vitest';
 import { STOP_HELD } from '../src/shared/types';
-import { markStop, preparedSince, stopMark, stoppedSince } from '../src/web/stopMarks';
+import { markStop, preparedSince, sendsStop, stopMark, stoppedSince } from '../src/web/stopMarks';
+
+it('sends a Stop the user pressed only while the team works, never while the lead member reviews or a design waits', () => {
+  // Every state the composer and the tray send in (`running`, `locked`, `reviewing`), with the Stop asked for or not
+  // (⌘/Ctrl+Enter or Enter; the tray's Send now, which always asks): what is sent while the lead member reviews stops
+  // the review alone, whichever key or button sent it, and counts no Stop, here or on the server.
+  let rows = 0;
+  for (const asks of [false, true])
+    for (const running of [false, true])
+      for (const locked of [false, true])
+        for (const reviewing of [false, true]) {
+          const label = JSON.stringify({ asks, running, locked, reviewing });
+          expect(sendsStop(asks, { running, locked, reviewing }), label).toBe(asks && running && !locked && !reviewing);
+          rows++;
+        }
+  expect(rows).toBe(16);
+  // Spelled out: during the review, ⌘+Enter is Enter, and Skip the review and send now no Stop.
+  expect(sendsStop(true, { running: true, locked: false, reviewing: true })).toBe(false);
+  expect(sendsStop(true, { running: true, locked: false, reviewing: false })).toBe(true);
+});
 
 it('counts the Stops of each chat apart', () => {
   const since = stopMark('one');

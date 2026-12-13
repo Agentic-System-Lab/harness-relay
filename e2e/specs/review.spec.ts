@@ -234,7 +234,10 @@ test.describe('lead review', () => {
       }).observe(document.body, { childList: true, subtree: true });
     });
     await composer(page).fill('And this');
-    await composer(page).press('Enter');
+    // ⌘/Ctrl+Enter does what Enter does here: it stops the review alone, no Stop the user pressed (no `interrupt`).
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/conversations/${id}/messages`));
+    await composer(page).press('ControlOrMeta+Enter');
+    expect((await sent).postDataJSON()).toMatchObject({ text: 'And this', interrupt: false });
     await expect(reviewCards(page).first()).toContainText('The review was stopped');
     await expect(page.locator('.msg-user').last()).toContainText('And this');
 
@@ -282,7 +285,10 @@ test.describe('lead review', () => {
     const tray = page.locator('.queue-tray');
     await expect(tray.locator('.queue-title')).toHaveText('1 waiting');
     await expect(tray).toContainText('Sent once the lead member has reviewed the replies');
+    // Sent as no Stop of the user's: it stops the review alone, and calls off nothing else of theirs.
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith(`/api/conversations/${id}/messages`));
     await tray.getByRole('button', { name: 'Skip the review and send now' }).click();
+    expect((await sent).postDataJSON()).toMatchObject({ text: '', interrupt: false });
     await expect(reviewCards(page).first()).toContainText('The review was stopped');
     await expect(tray).toBeHidden();
     await expect(page.locator('.msg-user').last()).toContainText('Scheduled check');

@@ -708,7 +708,7 @@ def own_stop(stops: Bool, rest: List<&2, HoldEvent>) -> List<&2, HoldEvent>:
       rest
 
 # What an act does to the Stop's hold as it reaches the chat (`send()`), asked to stop the team first or not (`stops`:
-# Stop and ask this instead, a message that stops the lead member's review: `interrupt()`): one refused (`act_fate()`)
+# Stop and ask this instead, `interrupt()`, or what is sent while the lead member reviews, `stopReview()`): one refused (`act_fate()`)
 # does nothing, no Stop of its own included; else its own Stop, if it stops the team, then the act as the gate takes
 # it. Harness Relay's never stops anything (only the user's message asks to, and its own opening is refused while the
 # lead member reviews).
@@ -761,6 +761,27 @@ def count_if(b: Bool) -> Nat:
       1n
     case False{}:
       0n
+
+# What a request adds to the chat's count of the user's Stops (`countStop()` in `send()`), decided by what they pressed,
+# never by what goes: `pressed`, a Stop sent with it (`interrupt`: Stop and ask this instead, the tray's Stop and send
+# now; the browser sends none while the lead member reviews, `sendsStop()`), and `counted`, an earlier attempt of the
+# same request counted it already (it failed and was sent again). One for a press that lands, the first time; none for
+# an act refused (it does nothing), a later attempt (one press counts once), nor what nobody pressed (what stops the
+# lead member's review, Harness Relay's own).
+def act_count(a: ActIn, pressed: Bool, counted: Bool) -> Nat:
+  match a:
+    case NoAct{}:
+      0n
+    case UserAct{since}:
+      match since:
+        case 0n:
+          match counted:
+            case True{}:
+              0n
+            case False{}:
+              count_if(pressed)
+        case 1n+k:
+          0n
 
 # How many starts there are along events one after the other, from the step just taken (its hold, and whether it started).
 def starts_from(evs: List<&2, HoldEvent>, s: HoldStep) -> Nat:

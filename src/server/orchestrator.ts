@@ -1175,6 +1175,8 @@ function textOf(m: ChatMessage): string {
 
 /** Most messages that may wait in a conversation's queue. */
 const MAX_QUEUE = 20;
+/** The latest requests whose Stop was counted, kept by conversation (`Orchestrator.countStop()`): a retry comes soon. */
+const STOP_REQUESTS_KEPT = 32;
 
 /** Why an action was refused in a run a schedule started, as the agent is told (prompts stay in English). */
 const UNATTENDED_REFUSAL =
@@ -1771,6 +1773,12 @@ export class Orchestrator {
    */
   private stops = new Map<string, number>();
   /**
+   * The requests whose Stop was counted (`countStop()`), by conversation, the latest `STOP_REQUESTS_KEPT`: a later attempt
+   * of the same request (sent again once its first failed) counts it no more, as the browser counts one press once
+   * (`src/web/api.ts`). Forgotten with the chat.
+   */
+  private stopRequests = new Map<string, Set<string>>();
+  /**
    * The request being handled on a conversation (`actsFrom()`), with the user's act it took as it reached the server.
    * Carried into everything it starts, as the request's language is (`withLang()`), but read only while it is handled
    * (`open`): a run or a timer it started that goes on after it is Harness Relay's (`userAct()` gives it no act).
@@ -2058,6 +2066,7 @@ export class Orchestrator {
       this.skipNotes.delete(convId);
       // Once the chat is gone, where a late Stop counts nothing (`countStop()`): kept if deleting it failed before.
       this.stops.delete(convId);
+      this.stopRequests.delete(convId);
       for (const key of this.secretsAnswered) if (key.startsWith(`${convId}\n`)) this.secretsAnswered.delete(key);
       this.onDelete?.(convId);
     } finally {
@@ -4036,12 +4045,12 @@ export class Orchestrator {
     // is done when a Stop they pressed came after it (`refuseOutdated()`): it stops nothing, then, and asks nothing.
     let act = by === 'relay' ? undefined : (by ?? this.userAct(convId));
     this.refuseOutdated(convId, act);
-    // Stop and ask this instead (the tray's Stop and send now, Skip the review and send now): a Stop the user pressed,
-    // counted as the chat's Stop is, whether or not a run still goes (`countStop()`), so that it calls off what else of
-    // theirs is on its way; this request goes on from it, its own. A message that stops the lead member's review is no
-    // Stop they pressed: it counts nothing.
+    // Stop and ask this instead (the tray's Stop and send now): a Stop the user pressed, counted as the chat's Stop is,
+    // whether or not anything still goes, once for all the attempts of its request (`countStop()`), so that it calls off
+    // what else of theirs is on its way; this request goes on from it, its own. Anything sent while the lead member
+    // reviews stops the review alone and counts nothing: the browser sends no `interrupt` then (`sendsStop()`).
     if (interrupt) {
-      this.countStop(convId);
+      this.countStop(convId, request);
       act = this.userAct(convId, false);
     }
     // A lead-written opening cannot be queued, steered, or taken as the user's answer to a pending decision.
@@ -4099,17 +4108,24 @@ export class Orchestrator {
     if (answers && (this.queues(found) || this.reviewing.has(convId))) throw new HttpError(409, t().steps.busy);
     // While the lead agent reviews, a message stops the review and goes now, and so does what waits when
     // the tray's "Skip the review and send now" sends it.
-    const stopsReview = this.reviewing.has(convId) && (content || (interrupt && Boolean(found.queue?.length)));
+    const stopsReview = this.reviewing.has(convId) && (content || Boolean(found.queue?.length));
     // Held from before the review is stopped until the run that follows takes the folder itself (or
     // needs none), so that none can take it while the review is being stopped. Taken by another
     // conversation meanwhile, the run that follows works in the team's own worktrees.
     const held = stopsReview ? this.holdFolders(found) : undefined;
     try {
-      if ((interrupt || stopsReview) && (content || found.queue?.length)) {
-        // Stop and ask this instead, or a message that stops the review: the user goes on with this message once the run
-        // wound down, unless they press Stop again meanwhile (`refuseOutdated()` where it lands). Nothing was awaited
-        // since its act was taken, so an outdated one never comes this far: it stops nothing.
-        await this.interrupt(convId);
+      // Stop and ask this instead, or a message that stops the review: the user goes on with this message once what it
+      // stopped wound down, unless they press Stop again meanwhile (`refuseOutdated()` where it lands). Nothing was
+      // awaited since its act was taken, so an outdated one never comes this far: it stops nothing.
+      const stopsFirst = interrupt && Boolean(content || found.queue?.length);
+      if (stopsFirst) await this.interrupt(convId);
+      else if (stopsReview) await this.stopReview(convId);
+      if (stopsFirst && !content && this.isRunning(convId)) {
+        // The tray's Stop and send now, with team checks or a run being set up still winding down from its Stop: what
+        // waits goes once they have (`startWhenFree()`), the user's act ending their Stop's hold as a message that waits
+        // does (`enqueue()`).
+        this.stopHold(convId, this.actorOf(convId, act));
+        return { queued: true };
       }
       if (content && this.queues(found)) {
         // Steering: into the running turns when they can take it (`steerOrQueue`); else, as before, the queue.
@@ -5728,12 +5744,22 @@ export class Orchestrator {
   }
 
   /**
-   * Stop the conversation's run, if there is one, and wait until it has wound down, for the message the user sends with
-   * it (Stop and ask this instead, or a message that stops the lead member's review): held as their Stop holds it
-   * (`stopHold()`), so that its end starts nothing before that message. Counted (`countStop()`) by `send()` only when they
-   * pressed it.
+   * Stop and ask this instead: the chat's Stop of the team (`stopTeam()`: what the ■ Stop stops, held as it holds), then
+   * the message, once the run it stopped has wound down, so that the run's end starts nothing before it. Team checks or a
+   * run being set up that it stopped wind down by themselves; what is sent meanwhile waits in the queue and goes once they
+   * have (`send()`). Counted by `send()` (`countStop()`), as the user pressed it.
    */
   private async interrupt(convId: string): Promise<void> {
+    const run = this.runs.get(convId);
+    if (this.stopTeam(convId)) await run?.done;
+  }
+
+  /**
+   * A message (or what waits, sent now) that stops the lead member's review: its run stops, held as a Stop holds it so
+   * that its end starts nothing before the message, and is waited for. No Stop the user pressed: nothing is counted, and
+   * nothing else of the team's (the review is all that still goes).
+   */
+  private async stopReview(convId: string): Promise<void> {
     const run = this.runs.get(convId);
     if (!run) return;
     this.stopHold(convId, 'stop', true);
@@ -7472,18 +7498,9 @@ export class Orchestrator {
     // Counted whether or not anything goes (a run that ended as they pressed it): what of theirs is still on its way is
     // called off, as the browser does with what it is still sending (`countStop()`).
     this.countStop(convId);
-    // The team's run first: a fixed command run meanwhile (an outbox Send, a Try it) is left to its own card,
+    // The team's work first: a fixed command run meanwhile (an outbox Send, a Try it) is left to its own card,
     // where Stop stops it; a command that publishes is not stopped halfway by a Stop meant for the team.
-    if (this.isRunning(convId)) {
-      // Held for the user from now on, before anything it stops lets go of the chat (`heldByStop`), the run's record
-      // marked as one they stopped in the same write.
-      this.stopHold(convId, 'stop', true);
-      this.runs.get(convId)?.abort.abort();
-      this.checking.get(convId)?.abort();
-      // A run being set up (one a restart carries on, held, too): stopped as soon as it is one.
-      this.claims.stop(convId);
-      return;
-    }
+    if (this.stopTeam(convId)) return;
     // Else a fixed command's run its cards follow (`commandRunning()`): the chat's Stop is there even where
     // the chat has no card of it (a run of a command saved from another chat of the folder, or removed since).
     const runs = [...this.commandRuns.values()].filter((r) => r.convId === convId);
@@ -7492,9 +7509,25 @@ export class Orchestrator {
   }
 
   /**
+   * Stops what of the team's goes in the chat (`isRunning()`), for the user's Stop: the chat's (`stop()`) and Stop and ask
+   * this instead (`interrupt()`) stop the same things. Its run; team checks' commands run by themselves (Check again,
+   * Try it, the checks before a reply is applied); a run being set up (`claims`, one a restart carries on too), stopped as
+   * soon as it is one. Held for the user first, before anything it stops lets go of the chat (`heldByStop`), the run's
+   * record marked as one they stopped in the same write. Whether anything went.
+   */
+  private stopTeam(convId: string): boolean {
+    if (!this.isRunning(convId)) return false;
+    this.stopHold(convId, 'stop', true);
+    this.runs.get(convId)?.abort.abort();
+    this.checking.get(convId)?.abort();
+    this.claims.stop(convId);
+    return true;
+  }
+
+  /**
    * The user's Stop hold (`Conversation.heldByStop`) after `event` (`stopHoldAfter()`): set by a Stop of theirs that
    * leaves nothing of the team's going (the chat's, a card's while the team does not run, or the one a message of theirs
-   * makes: `stop()`, `stopCommand()`, `interrupt()`; counted only when they pressed it, `countStop()`), so that the chat
+   * makes: `stop()`, `stopCommand()`, `interrupt()`, `stopReview()`; counted only when they pressed it, `countStop()`), so that the chat
    * waits for them as it does for an answer: everything but their own act waits (`userHolds()`, `stopGate()`). `marks`: it stops the team's run, which the chat's record of it marks as one they
    * stopped in the same write (`Store.saveStop()`), one still being set up too (a run a restart carries on). Ended only by
    * the user acting (a message that waits: `enqueue()`; a run's start ends it with its record: `start()`). Set in memory
@@ -7516,19 +7549,28 @@ export class Orchestrator {
 
   /**
    * The user pressed a Stop in the chat, whether or not anything was going: the chat's (`stop()`), or one sent with a
-   * message (Stop and ask this instead, the tray's Stop and send now: `send()`'s `interrupt`). Counted (`stops`), so
-   * that it outdates what of theirs is still on its way (`Act`), as the browser counts the same presses
-   * (`src/web/stopMarks.ts`). Not a card's Stop, which is meant for its command, nor a message that stops the lead
-   * member's review, which nobody pressed. The request's own Stop (Stop and ask this instead) never outdates it; another
-   * one that came while it was on its way does, and still does after this one.
+   * message (Stop and ask this instead, the tray's Stop and send now: `send()`'s `interrupt`, its `request`). Counted
+   * (`stops`), so that it outdates what of theirs is still on its way (`Act`), as the browser counts the same presses
+   * (`src/web/stopMarks.ts`): decided by what they pressed, never by what goes, and once for all the attempts of one
+   * request. Not a card's Stop, which is meant for its command, nor anything sent while the lead member reviews, which
+   * stops the review alone. The request's own Stop (Stop and ask this instead) never outdates it; another one that came
+   * while it was on its way does, and still does after this one.
    */
-  private countStop(convId: string): void {
+  private countStop(convId: string, request?: TaskRequest): void {
     // Nothing for a chat that is gone (a late Stop), whose count is forgotten with it (`deleteConversation()`).
     if (!this.store.get(convId)) return;
+    if (request) {
+      const key = `${request.scope}\n${request.id}`;
+      const counted = this.stopRequests.get(convId) ?? new Set<string>();
+      if (counted.has(key)) return;
+      counted.add(key);
+      if (counted.size > STOP_REQUESTS_KEPT) counted.delete(counted.values().next().value!);
+      this.stopRequests.set(convId, counted);
+    }
     const before = this.stops.get(convId) ?? 0;
     this.stops.set(convId, before + 1);
-    const request = this.requests.getStore();
-    if (request?.convId === convId && request.act.stops === before) request.act = { stops: before + 1 };
+    const handled = this.requests.getStore();
+    if (handled?.convId === convId && handled.act.stops === before) handled.act = { stops: before + 1 };
   }
 
   /**

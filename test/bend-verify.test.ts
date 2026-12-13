@@ -3156,7 +3156,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             text: string,
             uploads?: undefined,
             interrupt?: boolean,
-            request?: undefined,
+            request?: { scope: string; id: string; digest: string },
             opts?: { by?: 'relay' },
           ) => Promise<{ queued: boolean }>;
         };
@@ -3301,12 +3301,16 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(effects({ $: 'NoAct' }, stops)).toEqual(['ByRelay']);
         }
         // And as the orchestrator does it (`send()`), into a chat whose run still winds down (what is sent waits in the
-        // queue), held or not: the user's message, asking to stop the team first (Stop and ask this instead) or not,
-        // taken before a Stop of theirs (another request's) or not; and Harness Relay's own message, which never asks to
-        // stop anything (only the messages route sends `interrupt`, and an opening is refused while the lead member
-        // reviews). What it does to the hold (`stopHold()`), in order, is what `act_effects` says, and the hold after it
-        // what `hold_after` says from there.
+        // queue), held or not: the user's message, sent plainly, with Stop and ask this instead (`interrupt`), or while
+        // the lead member reviews (it stops the review alone), as the first attempt of its request or a later one, taken
+        // before a Stop of theirs (another request's) or not; and Harness Relay's own message, which never asks to stop
+        // anything (only the messages route sends `interrupt`, and an opening is refused while the lead member reviews).
+        // What it does to the hold (`stopHold()`), in order, is what `act_effects` says, the hold after it what
+        // `hold_after` says from there, and what it adds to the user's Stops (`countStop()`) what `act_count` says.
         const runs = (inner as unknown as { runs: Map<string, unknown> }).runs;
+        const reviewing = (inner as unknown as { reviewing: Set<string> }).reviewing;
+        const stops = (inner as unknown as { stops: Map<string, number> }).stops;
+        const counts = (a: unknown, pressed: boolean, counted: boolean) => Number(dur.act_count!(a, pressed, counted));
         const holdNow = inner.stopHold.bind(inner);
         let seen: string[] = [];
         (inner as unknown as { stopHold: (id: string, event: StopHoldEvent, marks?: boolean) => void }).stopHold = (id, event, marks) => {
@@ -3316,38 +3320,76 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         let sent = 0;
         for (const from of [false, true])
           for (const a of [{ $: 'UserAct', since: 0 }, { $: 'UserAct', since: 1 }, { $: 'NoAct' }] as const)
-            for (const stops of a.$ === 'NoAct' ? [false] : [false, true]) {
-              const conv = store.get('holds')!;
-              delete conv.queue;
-              store.saveQueue(conv);
-              holdNow('holds', from ? 'stop' : 'user');
-              runs.set('holds', { abort: new AbortController(), done: Promise.resolve() });
-              const label = JSON.stringify({ from, a, stops });
-              const outcome = await inner.actsFrom('holds', async () => {
-                // A Stop of the user's in another request while this one was on its way, holding the chat.
-                if (a.$ === 'UserAct' && a.since > 0) {
-                  inner.actsFrom('holds', () => inner.countStop('holds'));
-                  holdNow('holds', 'stop');
+            for (const kind of a.$ === 'NoAct' ? (['plain'] as const) : (['plain', 'ask', 'review'] as const))
+              for (const again of a.$ === 'NoAct' ? [false] : [false, true]) {
+                const label = JSON.stringify({ from, a, kind, again });
+                const request = { scope: 'send/holds', id: `r${sent}`, digest: 'd' };
+                const opts = a.$ === 'NoAct' ? { by: 'relay' as const } : {};
+                const clear = () => {
+                  const conv = store.get('holds')!;
+                  delete conv.queue;
+                  store.saveQueue(conv);
+                };
+                const plant = () => {
+                  runs.set('holds', { abort: new AbortController(), done: Promise.resolve() });
+                  if (kind === 'review') reviewing.add('holds');
+                };
+                const unplant = () => {
+                  runs.delete('holds');
+                  reviewing.delete('holds');
+                };
+                // A later attempt: its first went through as the user's own act, and counted what it counted.
+                let counted = false;
+                if (again) {
+                  plant();
+                  const before = stops.get('holds') ?? 0;
+                  await inner.actsFrom('holds', () => inner.send('holds', 'MESSAGE', undefined, kind === 'ask', request, opts));
+                  const added = (stops.get('holds') ?? 0) - before;
+                  expect(added, label).toBe(counts({ $: 'UserAct', since: 0 }, kind === 'ask', false));
+                  counted = added > 0;
+                  unplant();
                 }
-                const heldThen = store.get('holds')!.heldByStop === true;
-                seen = [];
-                try {
-                  await inner.send('holds', 'MESSAGE', undefined, stops, undefined, a.$ === 'NoAct' ? { by: 'relay' } : {});
-                } catch (err) {
-                  expect(err, label).toMatchObject({ status: 409, code: STOP_HELD });
-                }
-                return heldThen;
-              });
-              runs.delete('holds');
-              const model = effects(a, stops);
-              expect(seen, label).toEqual(model);
-              const list = bendList(model.map((e) => bendEvent(e === 'stop' ? 'stop' : e === 'ByUser' ? 'user' : 'relay')));
-              expect(store.get('holds')!.heldByStop === true, label).toBe(dur.hold_after!(list, outcome));
-              // Nothing of an outdated act is kept: no message waits.
-              expect(store.get('holds')!.queue?.length ?? 0, label).toBe(model.length ? 1 : 0);
-              sent++;
-            }
-        expect(sent).toBe(10);
+                clear();
+                holdNow('holds', from ? 'stop' : 'user');
+                plant();
+                let added = 0;
+                const outcome = await inner.actsFrom('holds', async () => {
+                  // A Stop of the user's in another request while this one was on its way, holding the chat.
+                  if (a.$ === 'UserAct' && a.since > 0) {
+                    inner.actsFrom('holds', () => inner.countStop('holds'));
+                    holdNow('holds', 'stop');
+                  }
+                  const heldThen = store.get('holds')!.heldByStop === true;
+                  seen = [];
+                  const before = stops.get('holds') ?? 0;
+                  try {
+                    await inner.send('holds', 'MESSAGE', undefined, kind === 'ask', request, opts);
+                  } catch (err) {
+                    expect(err, label).toMatchObject({ status: 409, code: STOP_HELD });
+                  }
+                  added = (stops.get('holds') ?? 0) - before;
+                  return heldThen;
+                });
+                unplant();
+                const model = effects(a, kind !== 'plain');
+                expect(seen, label).toEqual(model);
+                const list = bendList(model.map((e) => bendEvent(e === 'stop' ? 'stop' : e === 'ByUser' ? 'user' : 'relay')));
+                expect(store.get('holds')!.heldByStop === true, label).toBe(dur.hold_after!(list, outcome));
+                expect(added, label).toBe(counts(a, kind === 'ask', counted));
+                // Nothing of an outdated act is kept: no message waits.
+                expect(store.get('holds')!.queue?.length ?? 0, label).toBe(model.length ? 1 : 0);
+                sent++;
+              }
+        expect(sent).toBe(26);
+        // The model itself: one Stop for a press that lands, the first time; none for anything else.
+        expect(counts({ $: 'UserAct', since: 0 }, true, false)).toBe(1);
+        for (const [a, pressed, counted] of [
+          [{ $: 'UserAct', since: 0 }, true, true],
+          [{ $: 'UserAct', since: 0 }, false, false],
+          [{ $: 'UserAct', since: 1 }, true, false],
+          [{ $: 'NoAct' }, true, false],
+        ] as const)
+          expect(counts(a, pressed, counted)).toBe(0);
       } finally {
         db.close();
       }
