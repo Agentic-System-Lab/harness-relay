@@ -785,7 +785,7 @@ export class SettingsStore {
    * account's besides the default one, and each default one's in the CLIs' own folder, where they are now and in
    * each agent-home folder they have been in, and every folder there named as an account's is (`<cli>-<id>`), so that
    * the copy a removed account left in a folder it moved from is kept too (only as `addAccount()` names them: a user's
-   * own `claude-code` there is not one). Kept from every agent below full access but the run of that account
+   * own `claude-code` there is not one; and never a link, which whoever can write there could point at any folder). Kept from every agent below full access but the run of that account
    * (`protectedReads()`, `protectSignInFolders()`; a CLI's run without those whose path its sandbox would read as a
    * pattern, `runProtectedPaths()`). Not a default account's usual home in the user's home folder (`~/.claude`), which
    * is the user's own CLI's, and which some CLIs read by themselves whatever their home.
@@ -797,7 +797,7 @@ export class SettingsStore {
       let found: string[] = [];
       try {
         found = readdirSync(root, { withFileTypes: true })
-          .filter((d) => (d.isDirectory() || d.isSymbolicLink()) && named.test(d.name))
+          .filter((d) => d.isDirectory() && named.test(d.name))
           .map((d) => join(root, d.name));
       } catch {
         // Not there (yet): what its accounts would be named still counts.

@@ -73,6 +73,7 @@ import {
   readCopilotJson,
   type CopilotToolCall,
   copilotGuardArgs,
+  copilotProtectedPaths,
 } from '../src/server/agents/copilot';
 import { acpTokens } from '../src/server/agents/acp';
 import { copilotHookCall, copilotHooksListed, copilotTeamHooks } from '../src/server/agents/copilotHooks';
@@ -229,6 +230,18 @@ const call = (kind: string, rawInput: Record<string, unknown>, title = ''): Copi
 });
 
 describe('Copilot permission policy (its commands run in its own sandbox below full access)', () => {
+  it("denies its sandbox the protected paths once each, with team hooks Harness Relay's temporary folder too, none at full access", () => {
+    const hooks = {} as NonNullable<Parameters<typeof copilotProtectedPaths>[0]['hooks']>;
+    const tmp = relayTmpDir();
+    expect(copilotProtectedPaths({ permission: 'edit', protectedPaths: ['/p/a', '/p/a', '/p/b'] })).toEqual(['/p/a', '/p/b']);
+    for (const permission of ['read-only', 'edit'] as const) {
+      const paths = copilotProtectedPaths({ permission, protectedPaths: ['/p/a'], hooks });
+      expect(paths).toEqual(expect.arrayContaining(['/p/a', tmp]));
+      expect(copilotProtectedPaths({ permission, protectedPaths: ['/p/a'] })).not.toContain(tmp);
+    }
+    expect(copilotProtectedPaths({ permission: 'full', protectedPaths: ['/p/a'], hooks })).toEqual([]);
+  });
+
   const add = ['/work/other'];
   const protectedPaths = ['/work/secret'];
   const decide = (permission: 'read-only' | 'edit' | 'full', c: CopilotToolCall) =>

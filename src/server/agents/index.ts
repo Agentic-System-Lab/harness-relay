@@ -55,11 +55,17 @@ export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permi
   const at = (p: string) => resolve(realPath(p));
   const own = o.env[variable]?.trim();
   const mine = own ? at(own) : undefined;
-  const accounts = new Set(PATTERN_SANDBOXES.has(provider) ? (signInFolders.homes?.() ?? []).map(at) : []);
-  return (o.protectedPaths ?? agentProtectedReads()).filter((p) => {
+  const given = o.protectedPaths ?? agentProtectedReads();
+  const patterns = PATTERN_SANDBOXES.has(provider) && given.some((p) => /[*?[]/.test(p));
+  if (!mine && !patterns) return o.protectedPaths;
+  const accounts = new Set(patterns ? (signInFolders.homes?.() ?? []).map(at) : []);
+  const kept = given.filter((p) => {
     const real = at(p);
     return real !== mine && !(/[*?[]/.test(p) && accounts.has(real));
   });
+  // The list as given when nothing was left out: Grok names its sandbox profile after a list it is given, and resumes a
+  // session only under the profile it began with.
+  return kept.length === given.length ? o.protectedPaths : kept;
 }
 
 /**

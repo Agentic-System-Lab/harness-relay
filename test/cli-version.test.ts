@@ -362,6 +362,8 @@ posix("a CLI's version, read from its program", () => {
             const paths = runProtectedPaths('claude', { permission: 'edit', env, protectedPaths: given })!;
             expect(paths).toContain(plain);
             expect(paths).toContain(other);
+            // The spelling through the link, with no bracket of its own, stays: the run's sandbox keeps it by that name.
+            expect(paths).toContain(join(linked, 'claude-1a2b3c4d'));
             expect(paths.filter((p) => p.includes('[') && p !== other)).toEqual([]);
             // Harness Relay's own sandbox takes them as names: every spelling stays on its list.
             expect(protectedReads()).toEqual(
@@ -372,11 +374,26 @@ posix("a CLI's version, read from its program", () => {
             // Antigravity matches its protected paths by name: it keeps them all.
             expect(runProtectedPaths('antigravity', { permission: 'edit', env, protectedPaths: given })).toEqual(given);
           }
-          // Exactly the CLIs whose adapter refuses a path that looks like a pattern (`patternPath()`).
+          // Nothing left out (no folder of the run's own, no pattern-named account folder): the list as given, the adapter's
+          // own default when none (Grok names its sandbox profile after a list it is given, and resumes a session only
+          // under the profile it began with).
+          signInFolders.homes = () => [plain!];
+          expect(runProtectedPaths('grok', { permission: 'edit', env: {} })).toBeUndefined();
+          const list = [plain!, other];
+          expect(runProtectedPaths('grok', { permission: 'edit', env: {}, protectedPaths: list })).toBe(list);
+          // Exactly the CLIs whose adapter calls `patternPath()` to refuse a path that looks like a pattern (in its
+          // code, not its comments).
           const { PATTERN_SANDBOXES } = await import('../src/server/agents/index');
           const { PROVIDERS, isOpenProvider } = await import('../src/shared/types');
           const refusing = PROVIDERS.filter(
-            (p) => !isOpenProvider(p) && readFileSync(join(process.cwd(), 'src/server/agents', `${p}.ts`), 'utf8').includes('patternPath('),
+            (p) =>
+              !isOpenProvider(p) &&
+              /\bpatternPath\(/.test(
+                readFileSync(join(process.cwd(), 'src/server/agents', `${p}.ts`), 'utf8')
+                  .replace(/\/\*[\s\S]*?\*\//g, '')
+                  .replace(/^\s*\/\/.*$/gm, '')
+                  .replace(/`[^`\n]*`/g, ''),
+              ),
           );
           expect([...PATTERN_SANDBOXES].sort()).toEqual(refusing.sort());
         } finally {

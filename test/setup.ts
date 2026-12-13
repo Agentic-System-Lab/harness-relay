@@ -1,6 +1,5 @@
 // Runs before each test file (`setupFiles` in vitest.config.ts).
-import { mkdtempSync, realpathSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, vi } from 'vitest';
@@ -41,13 +40,17 @@ if (process.platform === 'win32') process.env.TEMP = process.env.TMP = realpathS
 // database, and a test's accounts would leave their folders): a test that needs another sets RELAY_DATA_DIR itself.
 const dataDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'relay-test-data-')));
 process.env.RELAY_DATA_DIR = dataDir;
-// Plain `rm`: no server module loads here, before the test file's (they read the environment as they load). A file git or
-// the antivirus still holds on Windows may outlast the retries: the folder is a temporary one, and no test fails for it.
-afterAll(async () => {
-  await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }).catch((err: unknown) =>
-    console.warn(`[setup] could not remove the test data folder ${dataDir}: ${(err as Error).message}`),
-  );
-}, 30_000);
+// Plain `rmSync`: no server module loads here, before the test file's (they read the environment as they load).
+afterAll(() => {
+  try {
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 });
+  } catch (err) {
+    // A file git or the antivirus still holds on Windows: the folder is a temporary one, and no test fails for it.
+    // Elsewhere a folder that cannot go is a test's own leftover (a mode it did not give back), and fails the file.
+    if (process.platform !== 'win32') throw err;
+    console.warn(`[setup] could not remove the test data folder ${dataDir}: ${(err as Error).message}`);
+  }
+});
 
 /**
  * How long `vi.waitFor` waits when a test does not say: Vitest's own 1 s is too short for what runs

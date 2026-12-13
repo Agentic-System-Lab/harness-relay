@@ -207,7 +207,7 @@ def edit_allowed_in_folder(p: Permission, f: FolderKind) -> Bool:
 # other run (a background job, a fixed command, a team check's command, run_code, an open agent) gets none. Full access
 # runs without a sandbox. Outside the model, and documented: a folder kept only once it exists (the Anthropic one made
 # after a run started, an account added during one: from its next run), and an account folder whose path a CLI's own
-# sandbox would read as a pattern (`*`, `?`, `[`), which only Harness Relay's own sandbox keeps.
+# sandbox would read as a pattern (`*`, `?`, `[`), which only Harness Relay's own sandbox and Antigravity keep.
 type SignInFolder is Data:
   UserAnthropicFolder{}
   AccountFolder{own: Bool}

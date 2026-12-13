@@ -2694,15 +2694,16 @@ describe('SettingsStore accounts', () => {
     const moved = join(dir, 'agents-moved');
     s.setAgentHome(moved);
     expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, 'claude'), join(moved, 'claude'), join(moved, `codex-${second}`)]));
-    // A removed account's copy left where the folder was (a link to one too), and one in the data folder: still on the
-    // list, as any folder named as an account's is (8 hex digits); nothing else there, such as a user's own
-    // `claude-code` or `codex-cli`, which stays readable to the runs that work in it.
+    // A removed account's copy left where the folder was, and one in the data folder: still on the list, as any folder
+    // named as an account's is (8 hex digits); nothing else there, such as a user's own `claude-code` or `codex-cli`,
+    // which stays readable to the runs that work in it, nor a link named as an account's, which whoever can write there
+    // could point at any folder (a working directory, to deny it to its runs).
     s.removeAccount('codex', second);
     const others = ['notes', 'claude-Old Notes', 'opencode-1a2b3c4d', 'claude-code', 'codex-cli', 'grok-1', 'claude-1A2B3C4D'];
     for (const d of others) mkdirSync(join(home, d), { recursive: true });
-    if (process.platform !== 'win32') symlinkSync(join(home, `codex-${second}`), join(home, 'codex-0badc0de'));
+    if (process.platform !== 'win32') symlinkSync(dir, join(home, 'codex-0badc0de'));
     expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, `codex-${second}`), join(ACCOUNTS_DIR, `claude-${work}`)]));
-    if (process.platform !== 'win32') expect(s.signInHomes()).toContain(join(home, 'codex-0badc0de'));
+    if (process.platform !== 'win32') expect(s.signInHomes()).not.toContain(join(home, 'codex-0badc0de'));
     for (const d of others) expect(s.signInHomes(), d).not.toContain(join(home, d));
     // Never a default account's usual home, the user's own CLI's.
     for (const usual of ['.claude', '.codex', '.grok', '.copilot']) expect(s.signInHomes()).not.toContain(join(homedir(), usual));
