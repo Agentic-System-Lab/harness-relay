@@ -2,6 +2,7 @@ import {
   TASK_CARD_STATUSES,
   type TaskBlockKind,
   type TaskCardStatus,
+  type TaskMessageHandoff,
   type TaskPartAction,
   type TaskStrayWhy,
   type TaskUndone,
@@ -33,7 +34,13 @@ import {
 
 /** What one block asks. `to`, `thread`: a thread's title or id as the agent wrote it (`all`: every thread; `user`: the project user; `none`: nobody). */
 export type TaskOp =
-  | { kind: 'message'; text: string; to?: string }
+  | {
+      kind: 'message';
+      text: string;
+      to?: string;
+      /** Optional structured handoff fields parsed from `<task-message>` attributes (never includes server-only verification flags). */
+      handoff?: Omit<TaskMessageHandoff, 'artifactVerified' | 'changedFiles'>;
+    }
   | { kind: 'card'; id?: string; title: string; status?: TaskCardStatus; thread?: string; notes?: string }
   | { kind: 'purpose'; text: string }
   /** `<task-share>`: the chat's folder shared with the project's (docs/architecture.md, "Project folders"), what changed and why. */
@@ -95,13 +102,37 @@ const LINE_TASK_TAG = /(?:^|\n)[ \t]{0,3}<task-(?:message|card|purpose|share)(?=
  * A value of the attributes of an opening tag, quoted or not, read in order so that what a quoted value
  * says (`notes="… status=done …"`) is never taken for an attribute of its own.
  */
-function attr(attrs: string, name: 'to' | 'id' | 'status' | 'thread' | 'notes'): string | undefined {
+function attr(
+  attrs: string,
+  name: 'to' | 'id' | 'status' | 'thread' | 'notes' | 'owner' | 'criteria' | 'scope' | 'open_questions' | 'risks' | 'artifact' | 'version',
+): string | undefined {
   // A name starts a word only (no name tried from inside a long one), so that reading a tag is linear in its text.
   for (const m of attrs.matchAll(/(?<![\w-])([A-Za-z][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+))/g)) {
     if (m[1]!.toLowerCase() !== name) continue;
     return (m[2] ?? m[3] ?? m[4] ?? '').trim() || undefined;
   }
   return undefined;
+}
+
+/** Optional structured handoff attributes on `<task-message>`. Never reads verification flags. */
+function messageHandoff(attrs: string): Omit<TaskMessageHandoff, 'artifactVerified' | 'changedFiles'> | undefined {
+  const owner = attr(attrs, 'owner');
+  const criteria = attr(attrs, 'criteria');
+  const scope = attr(attrs, 'scope');
+  const openQuestions = attr(attrs, 'open_questions');
+  const rawRisks = attr(attrs, 'risks');
+  const risks = openQuestions && rawRisks ? `${openQuestions}; ${rawRisks}` : (rawRisks ?? openQuestions);
+  const rawArtifact = attr(attrs, 'artifact');
+  const rawVersion = attr(attrs, 'version');
+  const artifact = rawArtifact && rawVersion ? `${rawArtifact} (${rawVersion})` : (rawArtifact ?? rawVersion);
+  if (!owner && !criteria && !scope && !risks && !artifact) return undefined;
+  return {
+    ...(owner ? { owner } : {}),
+    ...(criteria ? { criteria } : {}),
+    ...(scope ? { scope } : {}),
+    ...(risks ? { risks } : {}),
+    ...(artifact ? { artifact } : {}),
+  };
 }
 
 /** A card's column as an agent may write it. */
@@ -175,9 +206,15 @@ function blockAt(text: string, pos: number, closes: Closes): { op: TaskOp; end: 
   if (LINE_TASK_TAG.test(body) || FENCE_LINE.test(body)) return undefined;
   if (TASK_TAG.test(body) && outsideCode(body, new RegExp(TASK_TAG.source, 'gi'))) return undefined;
   const value = body.trim();
+  const handoff = tag === 'task-message' ? messageHandoff(attrs) : undefined;
   const op: TaskOp =
     tag === 'task-message'
-      ? { kind: 'message', text: value, ...(attr(attrs, 'to') ? { to: attr(attrs, 'to') } : {}) }
+      ? {
+          kind: 'message',
+          text: value,
+          ...(attr(attrs, 'to') ? { to: attr(attrs, 'to') } : {}),
+          ...(handoff ? { handoff } : {}),
+        }
       : tag === 'task-card'
         ? card(value)
         : tag === 'task-share'

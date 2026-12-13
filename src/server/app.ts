@@ -2172,13 +2172,37 @@ export function createApp({
 
   app.patch('/api/groups/:id/task/cards/:cardId', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ title?: unknown; notes?: unknown; status?: unknown; threadId?: unknown }>(c);
-    const card = store.updateTaskCard(group.id, c.req.param('cardId'), {
-      ...(b.title !== undefined ? { title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true) } : {}),
-      ...(b.notes !== undefined ? { notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) } : {}),
-      ...(b.status !== undefined ? { status: cardStatus(b.status) } : {}),
-      ...(b.threadId !== undefined ? { threadId: threadOf(store, group.id, b.threadId, 'threadId') } : {}),
-    });
+    const cardId = c.req.param('cardId');
+    const b = await body<{ title?: unknown; notes?: unknown; status?: unknown; threadId?: unknown; approve?: unknown }>(c);
+    if (b.approve !== undefined && typeof b.approve !== 'boolean') throw new HttpError(400, t().invalidField('approve'));
+    const existing = store.taskCard(group.id, cardId);
+    if (!existing) throw new HttpError(404, t().taskCardNotFound);
+    const nextStatus = b.status !== undefined ? cardStatus(b.status) : existing.status;
+    const evidence =
+      b.approve === true && nextStatus === 'done'
+        ? {
+            kind: 'approved' as const,
+            ...(existing.evidence?.ref ? { ref: existing.evidence.ref } : {}),
+            ...(existing.evidence?.checkPassed ? { checkPassed: true } : {}),
+            summary: 'Approved by user',
+            verifiedAt: Date.now(),
+            verifiedBy: 'user',
+          }
+        : undefined;
+    const card = store.updateTaskCard(
+      group.id,
+      cardId,
+      {
+        ...(b.title !== undefined ? { title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true) } : {}),
+        ...(b.notes !== undefined ? { notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) } : {}),
+        ...(b.status !== undefined ? { status: nextStatus } : {}),
+        ...(b.threadId !== undefined ? { threadId: threadOf(store, group.id, b.threadId, 'threadId') } : {}),
+        ...(evidence ? { evidence } : {}),
+      },
+      Date.now(),
+      'user',
+      'user',
+    );
     if (!card) throw new HttpError(404, t().taskCardNotFound);
     return c.json(card);
   });
@@ -3557,6 +3581,16 @@ export function createApp({
       throw new HttpError(400, t().invalidField('command'));
     const terminal = previews.terminal(conv.id, c.req.param('previewId'), sessions.get(c.req.raw));
     await terminal.run(b.command as string | undefined);
+    return c.json({ ok: true });
+  });
+  // Browser-captured console/runtime errors from the preview iframe, stored for read-only agent observation.
+  app.post('/api/conversations/:id/preview/:previewId/console', async (c) => {
+    previewParent(c.req.header('host') ?? '', c.req.header('origin'));
+    const conv = getConv(c.req.param('id'));
+    const b = await body<{ message?: unknown }>(c);
+    if (typeof b.message !== 'string' || !b.message.trim() || b.message.length > 4096)
+      throw new HttpError(400, t().invalidField('message'));
+    previews.recordConsoleError(conv.id, c.req.param('previewId'), b.message, sessions.get(c.req.raw));
     return c.json({ ok: true });
   });
   app.delete('/api/conversations/:id/preview/:previewId', async (c) => {

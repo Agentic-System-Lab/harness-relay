@@ -332,7 +332,11 @@
           </table>
           <p>
             Exactly what runs without asking differs a little from one member to another: a member that has no sandbox
-            asks you before every command below full access, tests and builds too.
+            asks you before every command below full access, tests and builds too. You can also cap an individual member
+            below the conversation’s permission in <b>Team settings</b> (for example, keeping a reviewer or evaluator
+            <b>Read-only</b> inside an <b>Allow file changes</b> or <b>Full access</b> chat); a member’s effective
+            permission never exceeds the conversation’s, and a read-only evaluator can still inspect teammates’ diffs and
+            observe the running app preview (<code>preview_observe</code>) without write access.
           </p>
           <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>

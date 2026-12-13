@@ -4,7 +4,7 @@ import type { Duplex } from 'node:stream';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { join } from 'node:path';
-import { PUBLISH_CHANGED } from '../shared/types';
+import { PUBLISH_CHANGED, type AppPreviewRequest, type GatewayTier } from '../shared/types';
 import { previewDigest, previewFileResponse, previewSnapshot } from './previewFiles';
 import type { PreviewForPublish } from './publish';
 import { startContainerPreview, type PreviewTerminal } from './previewContainer';
@@ -42,7 +42,138 @@ interface Session {
   partial?: boolean;
   /** Its page has answered (a container's, once its port opened; the others once they started). */
   pageSeen: boolean;
+  /** Lifecycle phase observed by `observe()`. */
+  phase: 'starting' | 'building' | 'running' | 'exited' | 'failed';
+  /** Exit code when a container preview's main process exited. */
+  exitCode?: number;
+  /** Last container/runtime error when a phase fails or exits abnormally. */
+  phaseError?: string;
+  /** Bounded plain-text tail of container terminal output for read-only observation. */
+  logText: string;
+  /** Bounded list of browser console / upstream runtime errors reported for this preview session. */
+  consoleErrors: string[];
   unsubscribe?: () => void;
+}
+
+/** Read-only HTTP GET probe snapshot against a running preview's internal service. */
+export interface PreviewProbeResult {
+  httpStatus?: number;
+  contentType?: string;
+  title?: string;
+  bodySnippet?: string;
+  error?: string;
+}
+
+/**
+ * Structured read-only observation of one conversation's active app preview (`AppPreviews.observe()`).
+ * Bound to the preview's exact id and snapshot digest (`snapshotVersion`).
+ */
+export interface PreviewObservation {
+  active: true;
+  previewId: string;
+  snapshotVersion: string;
+  mode: AppPreviewRequest['mode'];
+  targetPath: string;
+  status: 'starting' | 'building' | 'running' | 'exited' | 'failed';
+  exitCode?: number;
+  phaseError?: string;
+  pageReady: boolean;
+  urlPath: string;
+  logs: string;
+  consoleErrors: string[];
+  probe?: PreviewProbeResult;
+}
+
+/**
+ * Access boundary for the `preview_observe` tool: strictly read-only (`tier === 'read'`) and
+ * allowed ONLY when the preview session belongs to the turn's own conversation.
+ * Mirrors `preview_observe_allowed` in `bend/security.bend`.
+ */
+export function previewObserveAllowed(previewConvId: string | undefined, turnConvId: string, tier: GatewayTier): boolean {
+  return tier === 'read' && previewConvId !== undefined && previewConvId === turnConvId;
+}
+
+/**
+ * Validates a relative URL path for read-only preview observation probes.
+ * Never accepts full URLs, protocol-relative paths (`//...`), whitespace, or control characters.
+ */
+export function sanitizePreviewProbePath(raw: unknown): string {
+  if (typeof raw !== 'string') return '/';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512 || /[\x00-\x1f\s]/.test(trimmed) || !trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return '/';
+  }
+  return trimmed;
+}
+
+const ANSI_ESCAPE_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+const OBSERVE_LOG_CAP = 16_384;
+const OBSERVE_MAX_CONSOLE_ERRORS = 50;
+const OBSERVE_CONSOLE_ERROR_CHARS = 1000;
+const OBSERVE_PROBE_TIMEOUT_MS = 5000;
+const OBSERVE_PROBE_MAX_BYTES = 8192;
+const OBSERVE_PROBE_SNIPPET_CHARS = 2000;
+
+function stripAnsi(text: string): string {
+  return text.replace(ANSI_ESCAPE_RE, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+function appendObservedLog(current: string, chunk: string): string {
+  const clean = stripAnsi(chunk);
+  if (!clean) return current;
+  const next = current + clean;
+  return next.length > OBSERVE_LOG_CAP ? next.slice(next.length - OBSERVE_LOG_CAP) : next;
+}
+
+function pushConsoleError(list: string[], message: string): boolean {
+  const trimmed = message
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, OBSERVE_CONSOLE_ERROR_CHARS);
+  if (!trimmed) return false;
+  if (list.includes(trimmed)) return false;
+  if (list.length >= OBSERVE_MAX_CONSOLE_ERRORS) list.shift();
+  list.push(trimmed);
+  return true;
+}
+
+function isReadableContentType(contentType: string): boolean {
+  const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  return (
+    !mime ||
+    mime.startsWith('text/') ||
+    mime === 'application/json' ||
+    mime === 'application/javascript' ||
+    mime === 'application/xml' ||
+    mime.endsWith('+json') ||
+    mime.endsWith('+xml')
+  );
+}
+
+function extractHtmlTitle(html: string): string | undefined {
+  const m = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const title = m?.[1]?.replace(/\s+/g, ' ').trim();
+  return title ? title.slice(0, 200) : undefined;
+}
+
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const take = Math.min(value.byteLength, maxBytes - total);
+      chunks.push(take === value.byteLength ? value : value.subarray(0, take));
+      total += take;
+      if (total >= maxBytes) break;
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 /** The member's folder inside its workspace root, both relative to the same working directory. */
@@ -185,6 +316,9 @@ export class AppPreviews {
       requests: 0,
       target,
       pageSeen: false,
+      phase: target.mode === 'container' ? 'building' : 'starting',
+      logText: '',
+      consoleErrors: [],
     };
     this.sessions.set(id, session);
     if (!this.timer) this.timer = setInterval(() => this.expire(), 60_000).unref();
@@ -218,7 +352,16 @@ export class AppPreviews {
           owner: this.owner,
         });
         session.unsubscribe = session.service.terminal?.subscribe((event) => {
-          if (event.type === 'page') session.pageSeen = true;
+          if (event.type === 'page') {
+            session.pageSeen = true;
+          } else if (event.type === 'output') {
+            const decoded = Buffer.from(event.data, 'base64').toString('utf8');
+            session.logText = appendObservedLog(session.logText, decoded);
+          } else if (event.type === 'phase') {
+            session.phase = event.phase;
+            if (event.code !== undefined) session.exitCode = event.code;
+            if (event.error) session.phaseError = event.error.slice(0, 1000);
+          }
         });
       } else {
         try {
@@ -236,7 +379,10 @@ export class AppPreviews {
         }
       }
       lifetime.throwIfAborted();
-      if (target.mode !== 'container') session.pageSeen = true;
+      if (target.mode !== 'container') {
+        session.pageSeen = true;
+        session.phase = 'running';
+      }
     })();
     try {
       await session.pending;
@@ -284,6 +430,118 @@ export class AppPreviews {
         return s.closing;
       }),
     );
+  }
+
+  /** Whether `conversation` currently has a live, active preview session. */
+  hasSession(conversation: string): boolean {
+    const now = this.now();
+    for (const s of this.sessions.values()) {
+      if (
+        s.conversation === conversation &&
+        !s.controller.signal.aborted &&
+        !s.closing &&
+        s.live?.() !== false &&
+        Math.min(s.idle, s.expires) > now
+      )
+        return true;
+    }
+    return false;
+  }
+
+  /**
+   * Records a browser-reported console or runtime error for an active preview session,
+   * restricted to the browser session that started the preview.
+   */
+  recordConsoleError(conversation: string, id: string, message: string, browser?: string): boolean {
+    const s = this.sessions.get(id);
+    if (!s || s.conversation !== conversation || s.controller.signal.aborted || s.closing) throw new HttpError(404, t().previewTarget);
+    if (s.browser !== browser) throw new HttpError(403, t().previewOrigin);
+    return pushConsoleError(s.consoleErrors, message);
+  }
+
+  /**
+   * Read-only observation of `conversation`'s active preview session, bound strictly to `conversation`
+   * (never returns or probes another conversation's preview). Optionally issues a read-only GET
+   * health probe directly against the session's internal service at a sanitized relative path.
+   */
+  async observe(
+    conversation: string,
+    o: { path?: string; probe?: boolean; maxLogChars?: number; signal?: AbortSignal } = {},
+  ): Promise<PreviewObservation | undefined> {
+    const now = this.now();
+    const found = [...this.sessions.entries()].find(
+      ([, s]) =>
+        s.conversation === conversation &&
+        !s.controller.signal.aborted &&
+        !s.closing &&
+        s.live?.() !== false &&
+        Math.min(s.idle, s.expires) > now,
+    );
+    if (!found) return undefined;
+    const [previewId, s] = found;
+    if (!previewObserveAllowed(s.conversation, conversation, 'read')) return undefined;
+    const urlPath = sanitizePreviewProbePath(o.path);
+    const maxLogs = Math.max(256, Math.min(8000, Math.floor(o.maxLogChars ?? 4000)));
+    const logs = s.logText.length > maxLogs ? s.logText.slice(s.logText.length - maxLogs) : s.logText;
+    const targetPath = [s.target.folder, s.target.entry].filter(Boolean).join('/') || s.target.entry;
+    let probe: PreviewProbeResult | undefined;
+    if (o.probe !== false && s.service && s.pageSeen && s.requests < 12) {
+      s.requests++;
+      try {
+        const upstream = new URL(urlPath, 'http://preview.invalid');
+        if (upstream.origin !== 'http://preview.invalid') {
+          probe = { error: 'Invalid preview path' };
+        } else {
+          const timeout = AbortSignal.timeout(OBSERVE_PROBE_TIMEOUT_MS);
+          const signal = o.signal
+            ? AbortSignal.any([o.signal, s.controller.signal, timeout])
+            : AbortSignal.any([s.controller.signal, timeout]);
+          const res = await s.service.request(
+            new Request(upstream, {
+              method: 'GET',
+              headers: { accept: 'text/html, application/json, text/plain;q=0.9, */*;q=0.1' },
+              signal,
+            }),
+          );
+          const contentType = res.headers.get('content-type') ?? undefined;
+          let title: string | undefined;
+          let bodySnippet: string | undefined;
+          if (![204, 205, 304].includes(res.status) && isReadableContentType(contentType ?? '')) {
+            const rawText = await readBoundedText(res, OBSERVE_PROBE_MAX_BYTES);
+            if (contentType?.toLowerCase().includes('text/html')) title = extractHtmlTitle(rawText);
+            const cleaned = rawText.trim();
+            if (cleaned) bodySnippet = cleaned.slice(0, OBSERVE_PROBE_SNIPPET_CHARS);
+          } else {
+            void res.body?.cancel().catch(() => {});
+          }
+          probe = {
+            httpStatus: res.status,
+            ...(contentType ? { contentType } : {}),
+            ...(title ? { title } : {}),
+            ...(bodySnippet ? { bodySnippet } : {}),
+          };
+        }
+      } catch (err) {
+        probe = { error: (err instanceof Error ? err.message : String(err)).slice(0, 500) };
+      } finally {
+        s.requests--;
+      }
+    }
+    return {
+      active: true,
+      previewId,
+      snapshotVersion: s.digest ?? 'pending',
+      mode: s.target.mode,
+      targetPath,
+      status: s.phase,
+      ...(s.exitCode !== undefined ? { exitCode: s.exitCode } : {}),
+      ...(s.phaseError ? { phaseError: s.phaseError } : {}),
+      pageReady: s.pageSeen,
+      urlPath,
+      logs,
+      consoleErrors: s.consoleErrors.slice(-30),
+      ...(probe ? { probe } : {}),
+    };
   }
 
   /**
@@ -524,6 +782,7 @@ export class AppPreviews {
         init.duplex = 'half';
       }
       const res = await s.service.request(new Request(upstream, init));
+      if (res.status >= 500) pushConsoleError(s.consoleErrors, `HTTP ${res.status} on ${request.method} ${url.pathname}`);
       const safe = headersFor(s.parent, s.address);
       for (const name of ['content-type', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
         const value = res.headers.get(name);

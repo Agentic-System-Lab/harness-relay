@@ -228,3 +228,42 @@ def run_may_read_sign_in_folder(p: Permission, f: SignInFolder) -> Bool:
         case AccountFolder{+own}:
           own
 
+# Optional per-member file-system permission cap (`AgentConfig.permission`, `effectiveMemberPermission()`
+# in src/shared/types.ts): ReadOnly < Edit < Full. A member can NEVER exceed the conversation's permission.
+type MemberPerm is Data:
+  InheritConv{}
+  CapPerm{perm: Permission}
+
+def perm_le(a: Permission, b: Permission) -> Bool:
+  match a b:
+    case ReadOnly{} _:
+      True{}
+    case Edit{} ReadOnly{}:
+      False{}
+    case Edit{} _:
+      True{}
+    case Full{} Full{}:
+      True{}
+    case Full{} _:
+      False{}
+
+def perm_min(a: Permission, b: Permission) -> Permission:
+  match a b:
+    case ReadOnly{} _:
+      ReadOnly{}
+    case _ ReadOnly{}:
+      ReadOnly{}
+    case Edit{} _:
+      Edit{}
+    case _ Edit{}:
+      Edit{}
+    case Full{} Full{}:
+      Full{}
+
+def effective_member_permission(conv_perm: Permission, member_perm: MemberPerm) -> Permission:
+  match member_perm:
+    case InheritConv{}:
+      conv_perm
+    case CapPerm{p}:
+      perm_min(conv_perm, p)
+

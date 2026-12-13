@@ -1015,6 +1015,13 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE conversations ADD COLUMN held_by_stop INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE schedules ADD COLUMN made_id TEXT;
   UPDATE schedules SET made_id = lower(hex(randomblob(16))) WHERE made_id IS NULL;`,
+  // 75: evidence-bound task cards (`task_cards.evidence`: nullable JSON `TaskCardEvidence`), structured
+  // cross-thread handoff metadata on project messages (`task_messages.handoff`: nullable JSON `TaskMessageHandoff`),
+  // and optional per-member permission caps (`conversation_agents.permission`, `preset_agents.permission`).
+  `ALTER TABLE task_cards ADD COLUMN evidence TEXT;
+  ALTER TABLE task_messages ADD COLUMN handoff TEXT;
+  ALTER TABLE conversation_agents ADD COLUMN permission TEXT;
+  ALTER TABLE preset_agents ADD COLUMN permission TEXT;`,
 ];
 
 /**

@@ -1362,6 +1362,9 @@ export function decidePlan(
       role: String(a?.role ?? ''),
       model: a?.model ? String(a.model) : undefined,
       effort: a?.effort ? String(a.effort).toLowerCase() : undefined,
+      ...(a?.permission && PERMISSIONS.includes(String(a.permission) as Permission)
+        ? { permission: String(a.permission) as Permission }
+        : {}),
     })),
     teamLimit(ctx),
   );
@@ -1745,7 +1748,14 @@ export function decideRevision(
     const role = given ?? same?.role ?? basedOn[i]?.role ?? '';
     return {
       // Its tools and limits stay as the user set them: the lead does not change them.
-      ...(same ? { id: same.id, ...(same.tools ? { tools: same.tools } : {}), ...(same.limits ? { limits: same.limits } : {}) } : {}),
+      ...(same
+        ? {
+            id: same.id,
+            ...(same.tools ? { tools: same.tools } : {}),
+            ...(same.limits ? { limits: same.limits } : {}),
+            ...(same.permission ? { permission: same.permission } : {}),
+          }
+        : {}),
       // Its account stays while it stays on the same CLI.
       ...(sameCli && same?.account ? { account: same.account } : {}),
       name,

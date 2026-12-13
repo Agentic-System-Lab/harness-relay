@@ -26,21 +26,29 @@ import {
   isOpenProvider,
   TASK_LIMITS,
   approvalsOf,
+  canSetCardEvidence,
+  effectiveMemberApprovals,
+  effectiveMemberPermission,
   levelSettings,
   permissionLevel,
+  taskCardEvidenceKindFor,
   leadRunForcedAllOff,
   leadRunMayTurnOn,
   nativeOffFor,
   type ChatMessage,
   type Conversation,
   type ConversationSummary,
+  type GatewayTier,
   type LeadNativeConfig,
   type LeadRunKind,
   type Permission,
   type PermissionLevel,
+  type TaskCardEvidenceActor,
+  type TaskEvidenceKind,
   type TaskUndone,
   STOP_HELD,
 } from '../src/shared/types';
+import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
   askersGoOn,
@@ -3709,5 +3717,146 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(copilotTurnStarts(onEndpoint, aiCredits, version), `${version} endpoint=${onEndpoint} credits=${aiCredits}`).toBe(
             featMod.copilot_turn_starts!(onEndpoint, Boolean(aiCredits), cli(version)),
           );
+  });
+
+  it('cross-checks preview observation isolation against real AppPreviews and previewObserveAllowed()', async () => {
+    const secMod = await load('security');
+    const tiers: [GatewayTier, { $: string }][] = [
+      ['read', { $: 'TierRead' }],
+      ['act', { $: 'TierAct' }],
+      ['send', { $: 'TierSend' }],
+    ];
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-preview-')));
+    writeFileSync(join(root, 'index.html'), '<!doctype html><title>Conv A</title><p>Hello</p>');
+    const previews = new AppPreviews('bend-test');
+    try {
+      const ac = new AbortController();
+      await previews.start(
+        'conv-a',
+        { root, folder: '', entry: 'index.html', mode: 'static' },
+        new URL('http://p-bend.localhost:8787'),
+        'http://localhost:8787',
+        ac.signal,
+      );
+      for (const sameConv of [true, false]) {
+        for (const [tier, bendTier] of tiers) {
+          for (const active of [true, false]) {
+            const previewConv = active ? 'conv-a' : undefined;
+            const turnConv = sameConv ? 'conv-a' : 'conv-b';
+            const expected = secMod.preview_observe_allowed!(sameConv, bendTier, active);
+            expect(previewObserveAllowed(previewConv, turnConv, tier), `same=${sameConv} tier=${tier} active=${active}`).toBe(expected);
+          }
+        }
+      }
+      // Real AppPreviews.observe(): conv-a observes its own live preview; conv-b NEVER observes conv-a's preview.
+      const obsA = await previews.observe('conv-a');
+      const obsB = await previews.observe('conv-b');
+      expect(Boolean(obsA)).toBe(secMod.preview_observe_allowed!(true, { $: 'TierRead' }, true));
+      expect(Boolean(obsB)).toBe(secMod.preview_observe_allowed!(false, { $: 'TierRead' }, true));
+      expect(obsA?.probe?.title).toBe('Conv A');
+      await previews.stop('conv-a');
+      const obsAfterStop = await previews.observe('conv-a');
+      expect(Boolean(obsAfterStop)).toBe(secMod.preview_observe_allowed!(true, { $: 'TierRead' }, false));
+    } finally {
+      await previews.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks task card evidence trust & anti-forgery against real Store and applyTaskOps()', async () => {
+    const projMod = await load('projects');
+    const actors: [TaskCardEvidenceActor, { $: string }][] = [
+      ['agent', { $: 'EvActorAgent' }],
+      ['system-check', { $: 'EvActorSystemCheck' }],
+      ['system-share', { $: 'EvActorSystemShare' }],
+      ['user', { $: 'EvActorUser' }],
+    ];
+    const kinds: [TaskEvidenceKind, { $: string }][] = [
+      ['self-reported', { $: 'EvSelfReported' }],
+      ['verified', { $: 'EvVerified' }],
+      ['approved', { $: 'EvApproved' }],
+    ];
+    const kindToBend = (k: TaskEvidenceKind) => (k === 'approved' ? 'EvApproved' : k === 'verified' ? 'EvVerified' : 'EvSelfReported');
+    for (const [actor, bendActor] of actors) {
+      expect(kindToBend(taskCardEvidenceKindFor(actor)), `kind for ${actor}`).toBe(
+        (projMod.card_evidence_kind_for!(bendActor) as { $: string }).$,
+      );
+      for (const [kind, bendKind] of kinds) {
+        expect(canSetCardEvidence(actor, kind), `actor=${actor} kind=${kind}`).toBe(projMod.may_set_card_evidence!(bendActor, bendKind));
+      }
+    }
+    // Drive real Store + applyTaskOps(): agent forgery attempts are coerced to `self-reported`; system upgrades to `verified`; user upgrades to `approved`.
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    try {
+      const group = { id: 'g-ev', name: 'Proj' };
+      store.createGroup(group);
+      store.setTaskGroup(group.id, true, 'Ship safely');
+      const conv: Conversation = {
+        id: 'conv-ev',
+        title: 'Backend',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [{ id: 'a1', name: 'Coder', provider: 'claude', role: 'dev' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, cwd: '/tmp', permission: 'edit' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        allowRules: [],
+      };
+      store.create(conv);
+      store.moveToGroup(conv.id, group.id);
+      const { ops } = splitTask('<task-card status="done" evidence="approved" trust="verified">Build API</task-card>');
+      applyTaskOps(store, conv, conv.agents[0]!, ops, 1000);
+      const [card] = store.taskCards(group.id);
+      expect(card?.evidence?.kind).toBe('self-reported');
+      // Direct Store call with agent actor attempting to write 'approved' is coerced to 'self-reported'.
+      const coerced = store.updateTaskCard(
+        group.id,
+        card!.id,
+        { evidence: { kind: 'approved', summary: 'forged' } },
+        1001,
+        'agent',
+        'agent',
+      );
+      expect(coerced?.evidence?.kind).toBe('self-reported');
+      // System check upgrades to 'verified'.
+      store.upgradeThreadCardsEvidence(group.id, conv.id, 'system-check', { checkPassed: true, ref: 'checks:1234' }, 1002);
+      expect(store.taskCard(group.id, card!.id)?.evidence?.kind).toBe('verified');
+      // User approval upgrades to 'approved'.
+      store.upgradeThreadCardsEvidence(group.id, conv.id, 'user', { summary: 'Approved by user' }, 1003);
+      expect(store.taskCard(group.id, card!.id)?.evidence?.kind).toBe('approved');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks member-level permission ceiling against effectiveMemberPermission() and effectiveMemberApprovals()', async () => {
+    const permMod = await load('permissions');
+    const perms: [Permission, { $: string }][] = [
+      ['read-only', { $: 'ReadOnly' }],
+      ['edit', { $: 'Edit' }],
+      ['full', { $: 'Full' }],
+    ];
+    const permTag = (p: Permission) => (p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full');
+    for (const [convPerm, bendConv] of perms) {
+      // Inherit conversation permission
+      const inherited = effectiveMemberPermission(convPerm, undefined);
+      expect(permTag(inherited), `inherit conv=${convPerm}`).toBe(
+        (permMod.effective_member_permission!(bendConv, { $: 'InheritConv' }) as { $: string }).$,
+      );
+      // Explicit member permission caps
+      for (const [memPerm, bendMem] of perms) {
+        const eff = effectiveMemberPermission(convPerm, memPerm);
+        const bendEff = permMod.effective_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as { $: string };
+        expect(permTag(eff), `conv=${convPerm} member=${memPerm}`).toBe(bendEff.$);
+        expect(permMod.perm_le!(bendEff, bendConv), `eff <= conv (${convPerm}, ${memPerm})`).toBe(true);
+        expect(permMod.perm_le!(bendEff, bendMem), `eff <= member (${convPerm}, ${memPerm})`).toBe(true);
+        // Auto approvals never survive when effective member permission is read-only or full.
+        const effAuto = effectiveMemberApprovals(convPerm, 'auto', memPerm);
+        const bendAuto = (permMod.approvals_of!(bendEff, { $: 'Auto' }) as { $: string }).$;
+        expect(effAuto === 'auto' ? 'Auto' : 'Ask', `auto approvals conv=${convPerm} member=${memPerm}`).toBe(bendAuto);
+      }
+    }
   });
 });
