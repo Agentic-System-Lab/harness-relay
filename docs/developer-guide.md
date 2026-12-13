@@ -1110,6 +1110,19 @@ When changing a modeled permission boundary, message origin, execution limit or 
 
 **When Bend is not required:** pure UI styling/copy/translations, docs-only edits, CLI stream parser glue or formatting tweaks with no security or state-machine invariant.
 
+## A rule many code paths share
+
+Some rules are kept by many code paths at once: what the user's Stop calls off (a rule every route that starts or changes something in a chat, and every background start, must keep), who may start a run, what a permission allows, what may reach a project's folder. Fixing such a rule one review finding at a time does not converge: each fix covers the case found and misses its neighbours, and a fix that changes how far the rule reaches can bring out a problem that was harmless before. The durable runs pull request ([#297](https://github.com/Agentic-System-Lab/harness-relay/pull/297)) took more than twenty rounds of independent review, many of them on its Stop. One fix had the server refuse a request the user sent before pressing Stop whether or not the chat still waited for them; that brought out that a message stopping the lead member's review had been counted as a Stop nobody pressed, which then refused the user's other requests. For a round, part of its Bend model (`act_effects`) was cross-checked only against values written in the test, so the code could have broken with the proofs and their cross-check still passing. And its round 21 found no HIGH or MEDIUM problem, yet more rounds followed on the same pull request, each finding something new.
+
+Settle the rule as a whole instead:
+
+1. **Write it down first, as a table**: every entry point (each route under `/api/`, each button, each background start, each retry and timer) against what it must do. List the entry points from the code (the routes, the callers of each method), not from memory, and put the table in the feature's proposal (`docs/proposals/`) or in the architecture (`docs/architecture.md`), both languages.
+2. **Put it in one place, and apply it first.** One function (or one middleware every route passes) holds the rule, and every entry point applies it before any other check or side effect, then again only where the code waits and the answer can change meanwhile, right before what it does next. In #297, a middleware on every write route of a chat notes how many times the user had pressed Stop as the request arrives, and each of the user's actions first checks that no Stop has come since.
+3. **Test it with one table-driven test over every entry point** that checks the outcome and that nothing else happened: no record written (compare a snapshot of what is stored), no event to the browser (a spy on `Hub`, `src/server/hub.ts`), no command run, no card changed. A new entry point then needs a new row, and a reviewer can see when one is missing.
+4. **Take each check out once (a mutation)** and run its tests: a check whose removal fails no test needs a test, unless nothing anyone can observe changes without it: that mutation is equivalent, and the pull request says so where it says how the change was tested.
+5. **When Bend covers the rule** ([Formal verification with Bend](#formal-verification-with-bend)), **cross-check its model against the real code**: drive the real methods (`Orchestrator.send()`, say) over the model's inputs in `test/bend-verify.test.ts`, never only the model against values written in the test.
+6. **Give it a pull request of its own** (one that comes up inside a larger pull request is taken out into its own), and before the first review agree with the maintainer (a coding agent: the person it works for) when the reviews end, for example once a round finds no HIGH or MEDIUM problem. The findings left then go to a follow-up issue and are fixed there, rather than in more rounds on the same pull request. Without such an agreement, every verified finding is fixed in the pull request.
+
 ## Testing
 
 ```bash

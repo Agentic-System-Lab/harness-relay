@@ -158,6 +158,16 @@ The server can start agents with write access: keep its defences intact. Each ru
 - Keep tests passing on Windows: paths built with `join()` / `resolve()`, what only macOS or Linux have skipped with `skipIf(process.platform === 'win32')`, time limits from `test/timeouts.ts`.
 - Keep the end-to-end tests fast: a test server has Claude Code alone installed (`DEFAULT_CLIS`), so install another CLI only for the tests that use it (`withClis()`, `eachCli()`), and give a slow test its own limit (`test.setTimeout()`, `TURN_MS`). CI checks each system's suite against its budget (`scripts/e2e-budget.ts`, `BUDGET_MINUTES`): raise it only in a commit that says why. A new git command in a turn's snapshot needs a reason worth its half second on Windows (counted in `test/workspace.test.ts`).
 
+### A rule many code paths share
+
+When a change sets a rule that many paths must keep (what the user's Stop calls off, who may start a run, what a permission allows), settle it as a whole, not one review finding at a time: a fix for one case misses its neighbours, and one that changes how far the rule reaches can bring out another problem ([A rule many code paths share](docs/developer-guide.md#a-rule-many-code-paths-share)).
+
+- Before the code, write the rule as a table: every entry point (each route, button, background start, retry, timer), listed from the code, against what it must do, in the feature's proposal (`docs/proposals/`) or the architecture.
+- Put the rule in one function (or one middleware every route passes) that every entry point applies first, before any other check or side effect, and applies again only after a wait where the answer can change.
+- Test it with one table-driven test over every entry point that checks the outcome and that nothing else happened (nothing saved, no event to the browser, no command run). Take each check out once (a mutation): one whose removal fails no test needs a test, unless nothing anyone can observe changes without it (an equivalent mutation, said in the pull request).
+- When Bend covers the rule (see Formal verification), cross-check its model by driving the real code in `test/bend-verify.test.ts`, never only against values written in the test.
+- Give it a pull request of its own (one that comes up inside a larger pull request is taken out into its own), and before the first review agree with the person you work for when the reviews end, for example once a round finds no HIGH or MEDIUM problem; the findings left then go to a follow-up issue and are fixed there, not in more rounds on the same pull request. Without such an agreement, every verified finding is fixed in the pull request.
+
 ### Worktrees
 
 - If you work in a separate git worktree, put it inside this repository, in your own CLI's folder at the root: Claude Code in `.claude/worktrees/<name>`, Codex in `.codex/worktrees/<name>`, Grok in `.grok/worktrees/<name>`, any other agent in `.<agent>/worktrees/<name>` (for example `git worktree add .codex/worktrees/fix-links -b fix-links`). Never next to the repository or anywhere else outside it. Remove it with `git worktree remove` when you are done.
