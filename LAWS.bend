@@ -2722,25 +2722,31 @@ law durable_a_stop_outdates_the_act_before_it:
   {Dur.stop_gate(True{}, Dur.act_after(Dur.with_stop(pre, rest))) == Dur.HoldStep{True{}, False{}} : Dur.HoldStep}
 
 # And as it reaches the chat (`refuseOutdated()`): the user's act no Stop of theirs came after lands, held or not; one a
-# Stop came after, anywhere among what came, is refused while the chat is held (409 `STOP_HELD`), nothing of it kept, for
-# the user to do it again, and lands once nothing holds the chat; Harness Relay's always lands, to wait on the hold.
+# Stop came after, anywhere among what came, is refused, held or not (409 `STOP_HELD`), and does nothing: no Stop of its
+# own (Stop and ask this instead), no start, the hold as it was, for the user to do it again; the user's act that lands
+# does its own Stop if it asks for one, then goes as theirs. Harness Relay's always lands, to wait on the hold.
 law durable_an_act_no_stop_came_after_lands:
-  for h: Bool
   for ms: List<&2, Dur.Mine>
-  {Dur.act_fate(h, Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}) == Dur.ActLands{} : Dur.ActFate}
+  {Dur.act_fate(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}) == Dur.ActLands{} : Dur.ActFate}
 
 law durable_a_stop_refuses_the_act_before_it:
   for pre: List<&2, Dur.ActEv>
   for rest: List<&2, Dur.ActEv>
-  {Dur.act_fate(True{}, Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), 0n)}) == Dur.ActRefused{} : Dur.ActFate}
+  {Dur.act_fate(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), 0n)}) == Dur.ActRefused{} : Dur.ActFate}
 
-law durable_an_outdated_act_lands_in_a_chat_not_held:
-  for k: Nat
-  {Dur.act_fate(False{}, Dur.UserAct{1n+k}) == Dur.ActLands{} : Dur.ActFate}
+law durable_an_outdated_act_does_nothing:
+  for pre: List<&2, Dur.ActEv>
+  for rest: List<&2, Dur.ActEv>
+  for s: Bool
+  {Dur.act_effects(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), 0n)}, s) == Nil{} : List<&2, Dur.HoldEvent>}
+
+law durable_the_users_act_goes_as_theirs:
+  for ms: List<&2, Dur.Mine>
+  for s: Bool
+  {Dur.act_effects(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}, s) == Dur.own_stop(s, Con{Dur.HoldAct{Dur.ByUser{}}, Nil{}}) : List<&2, Dur.HoldEvent>}
 
 law durable_relay_work_always_lands:
-  for h: Bool
-  {Dur.act_fate(h, Dur.NoAct{}) == Dur.ActLands{} : Dur.ActFate}
+  {Dur.act_fate(Dur.NoAct{}) == Dur.ActLands{} : Dur.ActFate}
 
 # The user acting goes on: whatever came before, it starts, and ends the hold.
 law durable_the_user_going_on_starts:

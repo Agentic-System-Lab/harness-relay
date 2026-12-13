@@ -284,8 +284,9 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
 // is persisted, so sending attachments does not put their contents in browser storage.
 const taskAttempts = new Map<string, string>();
 /**
- * `stopped`: whether the user pressed Stop since they sent it, asked right before the request leaves (after the digest,
- * the last wait): then it is not sent, refused as the server would (`STOP_HELD`), the message box keeping it.
+ * `stopped`: whether the user pressed Stop in the chat since they sent it, asked after the digest, the last wait (what
+ * follows runs at once, up to the request leaving): then it is not sent, refused as the server would (`STOP_HELD`), the
+ * message box keeping it, and the slot of an earlier attempt left as it was, for a send that never left.
  */
 async function postTask<T>(path: string, body: Record<string, unknown>, stopped?: () => boolean): Promise<T> {
   const serialized = JSON.stringify({ ...body, createCwd: undefined, interrupt: undefined });
@@ -293,6 +294,7 @@ async function postTask<T>(path: string, body: Record<string, unknown>, stopped?
   const digest = crypto.subtle
     ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(serialized))))
     : serialized;
+  if (stopped?.()) throw new ApiError(currentMessages().composer.stopOutdated, 409, STOP_HELD);
   const slot = 'relay:task:' + path + ':' + digest;
   let saved = taskAttempts.get(slot);
   try {
@@ -320,7 +322,6 @@ async function postTask<T>(path: string, body: Record<string, unknown>, stopped?
     }
   };
   try {
-    if (stopped?.()) throw new ApiError(currentMessages().composer.stoppedBeforeSent, 409, STOP_HELD);
     const payload = { ...body, ...(typeof body.interrupt === 'boolean' ? { interrupt } : {}), requestId };
     const result = await request<T>('POST', path, payload, undefined, { task: true });
     forget();
@@ -856,10 +857,8 @@ export const api = {
   stopJob: (id: string, jobId: string) =>
     request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}/stop`, {}),
   /** Stop a fixed command's run that this chat's card follows. */
-  stopCommand: (id: string, commandId: string) => {
-    markStop(id);
-    return request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/commands/${encodeURIComponent(commandId)}/stop`, {});
-  },
+  stopCommand: (id: string, commandId: string) =>
+    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/commands/${encodeURIComponent(commandId)}/stop`, {}),
   /** Approve what changed in a fixed command's code: the code whose diff had this digest is pinned again (nothing runs). */
   approveCommand: (id: string, commandId: string, digest: string) =>
     request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/commands/${encodeURIComponent(commandId)}/approve`, {

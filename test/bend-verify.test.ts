@@ -3145,11 +3145,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const db = openDatabase(':memory:');
       try {
         type Inner = {
-          userAct: (id: string) => Act;
+          userAct: (id: string, refuse?: boolean) => Act | undefined;
           actorOf: (id: string, act: Act | undefined) => StopActor;
           stopHold: (id: string, event: StopHoldEvent) => void;
           actsFrom: <T>(id: string, fn: () => T) => T;
-          refuseOutdated: (conv: Conversation, act: Act | undefined) => void;
+          refuseOutdated: (id: string, act: Act | undefined) => void;
+          countStop: (id: string) => void;
         };
         const bendList = (items: unknown[]) => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
         const actorAfter = (evs: string[]) =>
@@ -3187,12 +3188,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 }
                 for (const a of onTheirWay) a.since.push(e === 'stop' ? 'ActStop' : 'ActOther');
                 if (e === 'take') {
-                  onTheirWay.push({ act: inner.userAct('holds'), since: [] });
+                  onTheirWay.push({ act: inner.userAct('holds')!, since: [] });
                   continue;
                 }
                 let event: StopHoldEvent;
-                if (e === 'stop') event = 'stop';
-                else if (e === 'land') {
+                // The chat's Stop: counted, and holding the chat.
+                if (e === 'stop') {
+                  inner.countStop('holds');
+                  event = 'stop';
+                } else if (e === 'land') {
                   const a = onTheirWay.shift();
                   if (!a) continue;
                   event = inner.actorOf('holds', a.act);
@@ -3213,9 +3217,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const actEvs = ['ActStop', 'OwnStop', 'ActOther'] as const;
         const actRuns = (n: number): (typeof actEvs)[number][][] =>
           n === 0 ? [[]] : actRuns(n - 1).flatMap((r) => actEvs.map((e) => [...r, e]));
-        const fateOf = (act: Act) => {
+        const fateOf = (act: Act | undefined) => {
           try {
-            inner.refuseOutdated(store.get('holds')!, act);
+            inner.refuseOutdated('holds', act);
             return 'ActLands';
           } catch (err) {
             expect(err).toMatchObject({ status: 409, code: STOP_HELD });
@@ -3227,36 +3231,67 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           for (const evs of actRuns(len))
             for (const from of [false, true]) {
               inner.stopHold('holds', from ? 'stop' : inner.actorOf('holds', inner.userAct('holds')));
-              const [by, fate] = inner.actsFrom('holds', () => {
+              const [by, fate, taken] = inner.actsFrom('holds', () => {
                 for (const e of evs) {
-                  // Another request's Stop, in its own request on the chat; or this request's own.
-                  if (e === 'ActStop') inner.actsFrom('holds', () => inner.stopHold('holds', 'stop'));
-                  else if (e === 'OwnStop') inner.stopHold('holds', 'stop');
+                  // The chat's Stop pressed in another request on the chat; or this request's own (Stop and ask this
+                  // instead), each holding the chat as they would.
+                  if (e === 'ActStop') inner.actsFrom('holds', () => inner.countStop('holds'));
+                  else if (e === 'OwnStop') inner.countStop('holds');
+                  if (e !== 'ActOther') inner.stopHold('holds', 'stop');
                 }
-                const act = inner.userAct('holds');
-                return [inner.actorOf('holds', act), fateOf(act)] as const;
+                const act = inner.userAct('holds', false);
+                // Taking it refuses it as `refuseOutdated()` does.
+                let took = 'ActLands';
+                try {
+                  inner.userAct('holds');
+                } catch (err) {
+                  expect(err).toMatchObject({ status: 409, code: STOP_HELD });
+                  took = 'ActRefused';
+                }
+                return [inner.actorOf('holds', act), fateOf(act), took] as const;
               });
               const label = JSON.stringify({ from, evs });
               expect(by, label).toBe(actorAfter(evs));
-              const held = store.get('holds')!.heldByStop !== undefined;
               const since = dur.since_after!(bendList(evs.map(($) => ({ $ }))), 0);
-              expect(fate, label).toBe(tag(dur.act_fate!(held, { $: 'UserAct', since }) as string));
+              // Held or not, the same (`act_fate` reads no hold).
+              expect(fate, label).toBe(tag(dur.act_fate!({ $: 'UserAct', since }) as string));
+              expect(taken, label).toBe(fate);
               acted++;
             }
         expect(acted).toBe(2 * [0, 1, 2, 3, 4, 5].reduce((n, l) => n + actEvs.length ** l, 0));
-        // An act a Stop outdated, once the user's own act ended that Stop's hold: it lands, as Harness Relay's.
-        inner.stopHold('holds', inner.actorOf('holds', inner.userAct('holds')));
-        const outdated = inner.userAct('holds');
+        // An act a Stop outdated, once the user's own act ended that Stop's hold: refused all the same.
+        const outdated = inner.userAct('holds')!;
+        inner.countStop('holds');
         inner.stopHold('holds', 'stop');
         inner.stopHold('holds', inner.actorOf('holds', inner.userAct('holds')));
         expect(store.get('holds')!.heldByStop).toBeUndefined();
         expect(inner.actorOf('holds', outdated)).toBe('relay');
-        expect(fateOf(outdated)).toBe(tag(dur.act_fate!(false, { $: 'UserAct', since: 1 }) as string));
-        expect(fateOf(outdated)).toBe('ActLands');
-        // Harness Relay's always lands.
-        for (const held of [false, true]) expect(tag(dur.act_fate!(held, { $: 'NoAct' }) as string)).toBe('ActLands');
+        expect(fateOf(outdated)).toBe(tag(dur.act_fate!({ $: 'UserAct', since: 1 }) as string));
+        expect(fateOf(outdated)).toBe('ActRefused');
+        // A card's Stop (a hold, no count) outdates nothing.
+        const before = inner.userAct('holds')!;
         inner.stopHold('holds', 'stop');
-        expect(fateOf(undefined as unknown as Act)).toBe('ActLands');
+        expect(fateOf(before)).toBe('ActLands');
+        // Harness Relay's always lands.
+        expect(tag(dur.act_fate!({ $: 'NoAct' }) as string)).toBe('ActLands');
+        expect(fateOf(undefined)).toBe('ActLands');
+        // What an act does to the hold (`act_effects`): an outdated one nothing, Stop and ask this instead its own Stop
+        // first, the user's act then going as theirs, Harness Relay's as Harness Relay's.
+        const effects = (a: unknown, stops: boolean) => {
+          const out: string[] = [];
+          for (
+            let l = dur.act_effects!(a, stops) as { $: string; head?: { $: string; by?: { $: string } }; tail?: unknown };
+            l.$ === 'Con';
+            l = l.tail as typeof l
+          )
+            out.push(l.head!.$ === 'HoldStop' ? 'stop' : l.head!.by!.$);
+          return out;
+        };
+        for (const stops of [false, true]) {
+          expect(effects({ $: 'UserAct', since: 1 }, stops)).toEqual([]);
+          expect(effects({ $: 'UserAct', since: 0 }, stops)).toEqual([...(stops ? ['stop'] : []), 'ByUser']);
+          expect(effects({ $: 'NoAct' }, stops)).toEqual(['ByRelay']);
+        }
       } finally {
         db.close();
       }

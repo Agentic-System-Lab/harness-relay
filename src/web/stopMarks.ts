@@ -1,6 +1,7 @@
 /**
- * The user's Stops in each chat, counted in this browser as they are pressed (`api.stop()`, `api.stopCommand()`), so that
- * a message whose sending began before one is not sent (`api.send()`'s `since`): a Stop pressed while its files are still
+ * The user's Stops in each chat, counted in this browser as they press the chat's Stop (`api.stop()`), as the server
+ * counts them (`Orchestrator.countStop()`; not a fixed command card's Stop, meant for its command alone), so that a
+ * message whose sending began before one is not sent (`api.send()`'s `since`): a Stop pressed while its files are still
  * read or its request is still made goes ahead of it, which the server cannot see. Once the request reached the server,
  * the server refuses it the same way (`STOP_HELD`). Nothing of it is sent anywhere.
  */

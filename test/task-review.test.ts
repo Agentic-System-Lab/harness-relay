@@ -177,9 +177,9 @@ describe('a project whose tasks the user reviews', () => {
     orchestrator.planProject(g, 'auto');
     await vi.waitFor(() => expect(store.taskOpenings(g)).toHaveLength(1));
     const convId = store.taskOpenings(g)[0]!.convId;
-    // Their click reaches the server, then a Stop of theirs in that chat.
+    // Their click reaches the server, then the chat's Stop there (nothing going: counted, no hold).
     const before = orchestrator.userAct(convId);
-    (orchestrator as unknown as { stopHold: (id: string, event: 'stop') => void }).stopHold(convId, 'stop');
+    orchestrator.stop(convId);
     await expect(orchestrator.openTaskNow(convId, before)).rejects.toMatchObject({ status: 409, code: STOP_HELD });
     expect(userMessages(convId)).toEqual([]);
     expect(store.taskOpenings(g).map((o) => o.convId)).toEqual([convId]);

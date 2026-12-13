@@ -10,6 +10,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PushSubscriptionRecord } from '../src/server/push';
+import { HttpError } from '../src/server/errors';
 import { TEAM_WORKTREE, type AlertPayload, type ChatMessage, type Conversation } from '../src/shared/types';
 import {
   agentMessages,
@@ -261,6 +262,36 @@ describe('lead review', () => {
     expect(recent).toContain('<message from="user">\nfirst\n</message>');
     expect(recent).toContain('<message from="user">\nnext one\n</message>');
     expect(reviews(conv)[1]!.review).toMatchObject({ status: 'ready', replyIds: agentMessages(conv).map((m) => m.id) });
+  });
+
+  it("keeps a card's answer that stops the review as the user's when it cannot go at once: it waits, then goes, its own Stop never holding it", async () => {
+    const conv = conversation({ mode: 'parallel', leadReview: true });
+    fake.reviewGate = new Promise(() => {});
+    await orchestrator.send(conv.id, 'first');
+    await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(1));
+    fake.reviewGate = undefined;
+    const inner = orchestrator as unknown as {
+      answerCard: (id: string, text: string) => Promise<boolean>;
+      getIdle: (id: string) => Conversation;
+    };
+    // Refused once the review was stopped (held for a moment), it is kept in the queue: the user's still, its request's
+    // own Stop of the review counted for it, so it ends the hold that Stop set and goes.
+    vi.spyOn(inner, 'getIdle').mockImplementationOnce(() => {
+      throw new HttpError(409, 'held for a moment');
+    });
+    expect(await orchestrator.actsFrom(conv.id, () => inner.answerCard(conv.id, 'CARD ANSWER'))).toBe(true);
+    expect(reviews(conv)[0]!.status).toBe('aborted');
+    // Waiting, the user's: no Stop holds it.
+    expect(conv.queue?.map(textOf)).toEqual(['CARD ANSWER']);
+    expect(conv.heldByStop).toBeUndefined();
+    // The chat comes free: it goes.
+    (orchestrator as unknown as { startWhenFree: (id: string) => void }).startWhenFree(conv.id);
+    await vi.waitFor(() =>
+      expect(conv.messages.some((m) => m.author.kind === 'user' && textOf(m) === 'CARD ANSWER' && !m.queued)).toBe(true),
+    );
+    await finish(conv.id);
+    expect(conv.heldByStop).toBeUndefined();
+    expect(conv.queue ?? []).toEqual([]);
   });
 
   it('is stopped by a message of files alone too, but not by Continue, which waits for it', async () => {

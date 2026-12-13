@@ -3341,26 +3341,22 @@ def Laws.durable_a_stop_outdates_the_act_before_it(pre, rest):
   outdated_by_a_stop(pre, rest, 0n)
 
 # Helper: with no Stop but its request's own come since, the act lands.
-def lands_while_theirs(ms: List<&2, Dur.Mine>, h: Bool) -> {Dur.act_fate(h, Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}) == Dur.ActLands{} : Dur.ActFate}:
+def lands_while_theirs(ms: List<&2, Dur.Mine>) -> {Dur.act_fate(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}) == Dur.ActLands{} : Dur.ActFate}:
   match ms:
     case Nil{}:
-      match h:
-        case True{}:
-          {==}
-        case False{}:
-          {==}
+      {==}
     case Con{m, rest}:
       match m:
         case Dur.MineOwnStop{}:
-          lands_while_theirs(rest, h)
+          lands_while_theirs(rest)
         case Dur.MineOther{}:
-          lands_while_theirs(rest, h)
+          lands_while_theirs(rest)
 
-def Laws.durable_an_act_no_stop_came_after_lands(h, ms):
-  lands_while_theirs(ms, h)
+def Laws.durable_an_act_no_stop_came_after_lands(ms):
+  lands_while_theirs(ms)
 
-# Helper: an act a Stop came after (`1 + k` of them) stays refused in a held chat, whatever comes next.
-def refused_once_outdated(evs: List<&2, Dur.ActEv>, k: Nat) -> {Dur.act_fate(True{}, Dur.UserAct{Dur.since_after(evs, 1n+k)}) == Dur.ActRefused{} : Dur.ActFate}:
+# Helper: an act a Stop came after (`1 + k` of them) stays refused, whatever comes next.
+def refused_once_outdated(evs: List<&2, Dur.ActEv>, k: Nat) -> {Dur.act_fate(Dur.UserAct{Dur.since_after(evs, 1n+k)}) == Dur.ActRefused{} : Dur.ActFate}:
   match evs:
     case Nil{}:
       {==}
@@ -3373,8 +3369,8 @@ def refused_once_outdated(evs: List<&2, Dur.ActEv>, k: Nat) -> {Dur.act_fate(Tru
         case Dur.ActOther{}:
           refused_once_outdated(rest, k)
 
-# Helper: from any count of Stops since (`s`), a Stop of the user's among what comes has the act refused in a held chat.
-def refused_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: Nat) -> {Dur.act_fate(True{}, Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), s)}) == Dur.ActRefused{} : Dur.ActFate}:
+# Helper: from any count of Stops since (`s`), a Stop of the user's among what comes has the act refused.
+def refused_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: Nat) -> {Dur.act_fate(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), s)}) == Dur.ActRefused{} : Dur.ActFate}:
   match pre:
     case Nil{}:
       refused_once_outdated(rest, s)
@@ -3394,10 +3390,57 @@ def refused_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: Na
 def Laws.durable_a_stop_refuses_the_act_before_it(pre, rest):
   refused_by_a_stop(pre, rest, 0n)
 
-def Laws.durable_an_outdated_act_lands_in_a_chat_not_held(k):
-  {==}
+# Helper: an act a Stop came after (`1 + k` of them) does nothing, whatever comes next.
+def nothing_once_outdated(evs: List<&2, Dur.ActEv>, k: Nat, st: Bool) -> {Dur.act_effects(Dur.UserAct{Dur.since_after(evs, 1n+k)}, st) == Nil{} : List<&2, Dur.HoldEvent>}:
+  match evs:
+    case Nil{}:
+      {==}
+    case Con{e, rest}:
+      match e:
+        case Dur.ActStop{}:
+          nothing_once_outdated(rest, 1n+k, st)
+        case Dur.OwnStop{}:
+          nothing_once_outdated(rest, 1n+k, st)
+        case Dur.ActOther{}:
+          nothing_once_outdated(rest, k, st)
 
-def Laws.durable_relay_work_always_lands(h):
+# Helper: from any count of Stops since (`s`), a Stop of the user's among what comes leaves the act doing nothing.
+def nothing_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: Nat, st: Bool) -> {Dur.act_effects(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), s)}, st) == Nil{} : List<&2, Dur.HoldEvent>}:
+  match pre:
+    case Nil{}:
+      nothing_once_outdated(rest, s, st)
+    case Con{e, p}:
+      match e:
+        case Dur.ActStop{}:
+          nothing_by_a_stop(p, rest, 1n+s, st)
+        case Dur.OwnStop{}:
+          match s:
+            case 0n:
+              nothing_by_a_stop(p, rest, 0n, st)
+            case 1n+k:
+              nothing_by_a_stop(p, rest, 1n+1n+k, st)
+        case Dur.ActOther{}:
+          nothing_by_a_stop(p, rest, s, st)
+
+def Laws.durable_an_outdated_act_does_nothing(pre, rest, s):
+  nothing_by_a_stop(pre, rest, 0n, s)
+
+# Helper: with no Stop but its request's own come since, the act does its own Stop if it asks for one, then goes as theirs.
+def goes_while_theirs(ms: List<&2, Dur.Mine>, st: Bool) -> {Dur.act_effects(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}, st) == Dur.own_stop(st, Con{Dur.HoldAct{Dur.ByUser{}}, Nil{}}) : List<&2, Dur.HoldEvent>}:
+  match ms:
+    case Nil{}:
+      {==}
+    case Con{m, rest}:
+      match m:
+        case Dur.MineOwnStop{}:
+          goes_while_theirs(rest, st)
+        case Dur.MineOther{}:
+          goes_while_theirs(rest, st)
+
+def Laws.durable_the_users_act_goes_as_theirs(ms, s):
+  goes_while_theirs(ms, s)
+
+def Laws.durable_relay_work_always_lands():
   {==}
 
 def Laws.durable_the_user_going_on_starts(h):

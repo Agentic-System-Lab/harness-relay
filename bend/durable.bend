@@ -633,7 +633,7 @@ type ActIn is Data:
   UserAct{since: Nat}
 
 # Mirrors stopActorOf(): the user, by an act no Stop came after; Harness Relay for anything else, an act of the user's a
-# Stop outdated included (refused while that Stop holds the chat, `act_fate()`; else it waits as anything does).
+# Stop outdated included (which is refused, `act_fate()`).
 def act_actor(a: ActIn) -> StopActor:
   match a:
     case NoAct{}:
@@ -646,8 +646,10 @@ def act_actor(a: ActIn) -> StopActor:
           ByRelay{}
 
 # What comes to the chat while an act of the user's is on its way, from its request reaching the server (`actsFrom()`)
-# to the act reaching the chat: a Stop of theirs (`ActStop`), its request's own Stop (`OwnStop`: Stop and ask this
-# instead, a message or a card's answer that stops the lead member's review), or anything else (`ActOther`).
+# to the act reaching the chat: a Stop the user pressed in the chat (`ActStop`, `countStop()`: the chat's Stop, or Stop
+# and ask this instead of another request), its request's own Stop (`OwnStop`: Stop and ask this instead, a message or a
+# card's answer that stops the lead member's review), or anything else (`ActOther`: a card's Stop, which stops its
+# command alone, included).
 type ActEv is Data:
   ActStop{}
   OwnStop{}
@@ -677,29 +679,48 @@ def since_after(evs: List<&2, ActEv>, since: Nat) -> Nat:
 def act_after(evs: List<&2, ActEv>) -> StopActor:
   act_actor(UserAct{since_after(evs, 0n)})
 
-# What becomes of an act as it reaches the chat (`refuseOutdated()`, wherever an act lands: `send()`, `enqueue()`,
-# `start()`): it lands (`ActLands`), and goes or waits as `stop_gate()` says; or, an act of the user's a Stop of theirs
-# came after while it was on its way, while the chat is held, it is refused (`ActRefused`: 409 `STOP_HELD`, nothing of it
-# kept, for the user to do again).
+# What becomes of an act as it reaches the chat (`refuseOutdated()`: as the act is taken, `userAct()`, and wherever it
+# lands after a wait, `send()`, `enqueue()`, `start()`): it lands (`ActLands`), and goes or waits as `stop_gate()` says;
+# or, an act of the user's a Stop of theirs came after while it was on its way, held or not, it is refused (`ActRefused`:
+# 409 `STOP_HELD`, nothing of it done, for the user to do again).
 type ActFate is Data:
   ActLands{}
   ActRefused{}
 
-def fate_of(goes: Bool) -> ActFate:
-  match goes:
-    case True{}:
-      ActLands{}
-    case False{}:
-      ActRefused{}
-
-# Mirrors refuseOutdated() (`outdated()`): Harness Relay's always lands; the user's is refused where the gate would hold
-# it back, which is only one a Stop came after, in a held chat.
-def act_fate(held: Bool, a: ActIn) -> ActFate:
+# Mirrors refuseOutdated() (`outdated()`): Harness Relay's always lands, and so does the user's act no Stop came after.
+def act_fate(a: ActIn) -> ActFate:
   match a:
     case NoAct{}:
       ActLands{}
     case UserAct{since}:
-      fate_of(starts_of(stop_gate(held, act_actor(UserAct{since}))))
+      match since:
+        case 0n:
+          ActLands{}
+        case 1n+k:
+          ActRefused{}
+
+# An act's own Stop, before it, when it asks for one (`stops`).
+def own_stop(stops: Bool, rest: List<&2, HoldEvent>) -> List<&2, HoldEvent>:
+  match stops:
+    case True{}:
+      Con{HoldStop{}, rest}
+    case False{}:
+      rest
+
+# What an act does to the Stop's hold as it reaches the chat (`send()`), asked to stop the team first or not (`stops`:
+# Stop and ask this instead, a message that stops the lead member's review: `interrupt()`): one refused (`act_fate()`)
+# does nothing, no Stop of its own included; else its own Stop, if it stops the team, then the act as the gate takes
+# it. Harness Relay's never stops anything.
+def act_effects(a: ActIn, stops: Bool) -> List<&2, HoldEvent>:
+  match a:
+    case NoAct{}:
+      Con{HoldAct{ByRelay{}}, Nil{}}
+    case UserAct{since}:
+      match since:
+        case 0n:
+          own_stop(stops, Con{HoldAct{ByUser{}}, Nil{}})
+        case 1n+k:
+          Nil{}
 
 # `pre`, then a Stop of the user's, then `rest`: what came with a Stop somewhere in it.
 def with_stop(pre: List<&2, ActEv>, rest: List<&2, ActEv>) -> List<&2, ActEv>:

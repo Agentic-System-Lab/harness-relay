@@ -156,6 +156,37 @@ test.describe('how members take turns', () => {
     await expect(page.locator('.msg-agent')).toHaveCount(4);
   });
 
+  test("a message whose sending began before the user's Stop is not sent: it stays in the box, to send again", async ({ page, relay }) => {
+    await chatWith(page, relay, CLIS[0]!);
+    await send(page, 'Take your time e2e:slow');
+    const reply = replies(page, CLIS[0]!.name).last();
+    await expect(reply.locator('.live-tag')).toBeVisible();
+    // Its sending held back a moment (the request's digest, the browser's last wait before it leaves).
+    await page.evaluate(() => {
+      const subtle = crypto.subtle;
+      const digest = subtle.digest.bind(subtle);
+      const w = window as unknown as { releaseSend?: () => void };
+      subtle.digest = ((...args: Parameters<SubtleCrypto['digest']>) =>
+        new Promise<ArrayBuffer>((resolve) => (w.releaseSend = () => resolve(digest(...args))))) as SubtleCrypto['digest'];
+    });
+    await composer(page).fill('Sent before the Stop');
+    await composer(page).press('Enter');
+    await page.waitForFunction(() => typeof (window as unknown as { releaseSend?: () => void }).releaseSend === 'function');
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect(reply).toContainText('(stopped)');
+    await page.evaluate(() => (window as unknown as { releaseSend: () => void }).releaseSend());
+    await expect(page.getByText('You pressed Stop after this: do it again to go on')).toBeVisible();
+    await expect(composer(page)).toHaveValue('Sent before the Stop');
+    await expect(page.locator('.msg-user').filter({ hasText: 'Sent before the Stop' })).toHaveCount(0);
+    // Sent again, after the Stop (its digest no longer held): it goes.
+    await page.evaluate(() => {
+      delete (crypto.subtle as unknown as { digest?: unknown }).digest;
+    });
+    await composer(page).press('Enter');
+    await expect(page.locator('.msg-user').filter({ hasText: 'Sent before the Stop' })).toBeVisible();
+    await expect(composer(page)).toHaveValue('');
+  });
+
   eachCli(CLIS, (cli) => {
     test(`${cli.provider}: a reply can be stopped`, async ({ page, relay }) => {
       await chatWith(page, relay, cli);

@@ -47,21 +47,53 @@ it('never sends a message the user pressed Stop after before it left: refused, a
     await expect(api.send('chat', 'late', [], false, undefined, undefined, since)).rejects.toMatchObject({
       status: 409,
       code: STOP_HELD,
-      message: 'You pressed Stop after this, so it was not sent: send it again to go on.',
+      // The server's own words for it (`stopOutdated`).
+      message: 'You pressed Stop after this: do it again to go on',
     });
     expect(posted.filter((u) => u.endsWith('/messages'))).toEqual([]);
-    // A Stop on a fixed command's card counts too.
+    // A Stop on a fixed command's card, meant for its command alone, calls off nothing else, as on the server.
     const next = stopMark('chat');
     await api.stopCommand('chat', 'cmd-1');
-    await expect(api.send('chat', 'late again', [], false, undefined, undefined, next)).rejects.toMatchObject({ code: STOP_HELD });
+    await api.send('chat', 'not late', [], false, undefined, undefined, next);
+    expect(posted.filter((u) => u.endsWith('/messages'))).toHaveLength(1);
     // Sent again: it goes.
     await api.send('chat', 'late', [], false, undefined, undefined, stopMark('chat'));
-    expect(posted.filter((u) => u.endsWith('/messages'))).toHaveLength(1);
+    expect(posted.filter((u) => u.endsWith('/messages'))).toHaveLength(2);
     // A Stop in another chat outdates nothing here.
     const here = stopMark('chat');
     await api.stop('elsewhere');
     await api.send('chat', 'fine', [], false, undefined, undefined, here);
-    expect(posted.filter((u) => u.endsWith('/messages'))).toHaveLength(2);
+    expect(posted.filter((u) => u.endsWith('/messages'))).toHaveLength(3);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps an earlier attempt of a message it does not send for a Stop: sent again, it is the same request, never twice', async () => {
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
+  const ids: string[] = [];
+  let lost = true;
+  vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
+    if (String(url).endsWith('/messages')) ids.push((JSON.parse(init!.body!) as { requestId: string }).requestId);
+    // The first attempt's answer is lost on the way back: it may have reached the server.
+    if (lost) {
+      lost = false;
+      throw new TypeError('network');
+    }
+    return Response.json({ ok: true, queued: false });
+  });
+  try {
+    const { loadMessages } = await import('../src/web/i18n');
+    await loadMessages('en');
+    const { api } = await import('../src/web/api');
+    await expect(api.send('kept', 'once', [], false, undefined, undefined, stopMark('kept'))).rejects.toThrow();
+    // Sent again, then Stop while it was prepared: not sent, the first attempt's request kept.
+    const since = stopMark('kept');
+    await api.stop('kept');
+    await expect(api.send('kept', 'once', [], false, undefined, undefined, since)).rejects.toMatchObject({ code: STOP_HELD });
+    await api.send('kept', 'once', [], false, undefined, undefined, stopMark('kept'));
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
   } finally {
     vi.unstubAllGlobals();
   }

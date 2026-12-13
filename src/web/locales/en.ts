@@ -2667,7 +2667,7 @@ export const en: Messages = {
       `In the folder "${name}", "${path}" clashes with another name on some systems (they differ only in letter case, or a file and a folder share a name), so it was not attached.`,
     folderPickedEmpty: 'That folder has no files to attach.',
     readFailed: 'Could not read an attached file.',
-    stoppedBeforeSent: 'You pressed Stop after this, so it was not sent: send it again to go on.',
+    stopOutdated: 'You pressed Stop after this: do it again to go on',
   },
 
   job: {

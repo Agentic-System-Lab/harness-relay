@@ -102,7 +102,7 @@ describe('steps cards', () => {
   it('refuses an answer the user pressed Stop after while it was on its way, the card waiting again as it was', async () => {
     const { conv, reply } = await askedSteps();
     orchestrator.tickStep(conv.id, reply.id, 0, true);
-    const inner = orchestrator as unknown as { stopHold: (id: string, event: 'stop') => void };
+    const inner = orchestrator as unknown as { countStop: (id: string) => void; stopHold: (id: string, event: 'stop') => void };
     let go!: () => void;
     const gate = new Promise<void>((r) => (go = r));
     const answering = withLang('en', () =>
@@ -111,7 +111,8 @@ describe('steps cards', () => {
         return orchestrator.answerSteps(conv.id, reply.id, { done: [0, 1, 2], note: 'Done.' });
       }),
     );
-    // A Stop of theirs (another request) while it was on its way.
+    // The chat's Stop (another request, a fixed command alone running) while it was on its way.
+    inner.countStop(conv.id);
     inner.stopHold(conv.id, 'stop');
     go();
     await expect(answering).rejects.toMatchObject({ status: 409, code: STOP_HELD });

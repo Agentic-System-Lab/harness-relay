@@ -69,6 +69,14 @@ const HOUR = 60 * MIN;
 const RETRY_MS = DEFAULT_LIMITS.eventRetryMinutes * MIN;
 /** An act of the user's a Stop of theirs came after, refused (`refuseOutdated()`). */
 const OUTDATED = { status: 409, code: STOP_HELD, message: 'You pressed Stop after this: do it again to go on' };
+
+/** The chat's Stop, pressed in another request while a fixed command alone ran (`stop()`): counted, and holding the chat. */
+function pressStop(o: object, id: string): void {
+  const inner = o as unknown as { countStop: (id: string) => void; stopHold: (id: string, event: 'stop') => void };
+  inner.countStop(id);
+  inner.stopHold(id, 'stop');
+}
+
 const REMINDER_MS = DEFAULT_LIMITS.pauseReminderHours * HOUR;
 
 /** An orchestrator on the harness's store, with its own clock and planner hooks. */
@@ -4635,16 +4643,15 @@ describe("the user's Stop", () => {
     release();
     fake.gate = Promise.resolve();
     await finish(conv.id);
-    // A Stop (a card's, winding down) as the chat is deleted, before its row goes; and one after: neither kept.
-    const stopHold = (o as unknown as { stopHold: (id: string, event: 'stop') => void }).stopHold.bind(o);
+    // The chat's Stop as the chat is deleted, before its row goes; and one after: neither kept.
     const drop = store.delete.bind(store);
     vi.spyOn(store, 'delete').mockImplementationOnce((id: string) => {
-      stopHold(id, 'stop');
+      o.stop(id);
       return drop(id);
     });
     await o.deleteConversation(conv.id);
     expect(stops.has(conv.id)).toBe(false);
-    stopHold(conv.id, 'stop');
+    o.stop(conv.id);
     expect(stops.has(conv.id)).toBe(false);
   });
 
@@ -4655,9 +4662,9 @@ describe("the user's Stop", () => {
     await finish(conv.id);
     calls.length = 0;
     const reply = store.get(conv.id)!.messages.findLast((m) => m.author.kind === 'agent')!;
-    // Their act reaches the server, then a Stop of theirs comes (a fixed command's card, the team not replying).
+    // Their act reaches the server, then the chat's Stop comes (a fixed command alone running).
     const before = o.userAct(conv.id);
-    (o as unknown as { stopHold: (id: string, event: 'stop') => void }).stopHold(conv.id, 'stop');
+    pressStop(o, conv.id);
     const alone = store.get(conv.id)!.agents[0]!;
     const file = [{ name: 'notes.txt', mimeType: 'text/plain', data: Buffer.from('notes').toString('base64') }];
     const kinds: [string, string, typeof file | undefined, Parameters<typeof o.send>[5]][] = [
@@ -4689,10 +4696,7 @@ describe("the user's Stop", () => {
     await withLang('en', () => o.send(conv.id, 'first'));
     await finish(conv.id);
     calls.length = 0;
-    const inner = o as unknown as {
-      stopHold: (id: string, event: 'stop') => void;
-      answerCard: (id: string, text: string) => Promise<boolean>;
-    };
+    const inner = o as unknown as { answerCard: (id: string, text: string) => Promise<boolean> };
     let go!: () => void;
     const gate = new Promise<void>((r) => (go = r));
     // A card's answer (secrets saved, a command dismissed), its request handled while a Stop of theirs comes.
@@ -4702,7 +4706,7 @@ describe("the user's Stop", () => {
         return inner.answerCard(conv.id, 'CARD ANSWER');
       }),
     );
-    inner.stopHold(conv.id, 'stop');
+    pressStop(o, conv.id);
     go();
     expect(await answering).toBe(true);
     // Harness Relay's then: it waits on the hold, and ends nothing.
@@ -4714,25 +4718,32 @@ describe("the user's Stop", () => {
   it("takes nothing of a request's act in the work it started that goes on after it", async () => {
     const o = orchestratorWith();
     const conv = solo();
-    const inner = o as unknown as { stopHold: (id: string, event: 'stop') => void; actorOf: (id: string, act: unknown) => string };
+    const inner = o as unknown as { actorOf: (id: string, act: unknown) => string; stops: Map<string, number> };
     let later!: () => void;
     const after = new Promise<void>((r) => (later = r));
-    let seen: unknown;
+    let seen: unknown = 'unread';
+    let refused: unknown;
     await o.actsFrom(conv.id, async () => {
       // Work it starts (a run, a timer), which goes on in the request's own context once the request was handled.
       void after.then(() => {
-        seen = o.userAct(conv.id);
+        // Harness Relay's, never the request's act (which the Stop in between outdated), nor refused for it.
+        try {
+          seen = o.userAct(conv.id);
+        } catch (err) {
+          refused = err;
+        }
         // A Stop there is no request's own.
-        inner.stopHold(conv.id, 'stop');
+        pressStop(o, conv.id);
       });
     });
-    inner.stopHold(conv.id, 'stop');
+    pressStop(o, conv.id);
     later();
     await after;
     await Promise.resolve();
-    // The act taken there is from then, never the request's, which the Stop in between outdated.
-    expect(seen).toEqual({ stops: 1 });
+    expect(refused).toBeUndefined();
+    expect(seen).toBeUndefined();
     expect(inner.actorOf(conv.id, seen)).toBe('relay');
+    expect(inner.stops.get(conv.id)).toBe(2);
     expect(o.userAct(conv.id)).toEqual({ stops: 2 });
   });
 
@@ -4740,10 +4751,10 @@ describe("the user's Stop", () => {
     const o = orchestratorWith();
     const one = solo();
     const two = solo();
-    const inner = o as unknown as { stopHold: (id: string, event: 'stop') => void; actorOf: (id: string, act: unknown) => string };
+    const inner = o as unknown as { actorOf: (id: string, act: unknown) => string };
     o.actsFrom(one.id, () => {
       // A Stop in the other chat while this request is handled: not this request's own, and nothing of its act.
-      inner.stopHold(two.id, 'stop');
+      pressStop(o, two.id);
       expect(inner.actorOf(one.id, o.userAct(one.id))).toBe('user');
       // The other chat's act, asked for here, is its own, from now.
       expect(o.userAct(two.id)).toEqual({ stops: 1 });
@@ -4770,8 +4781,8 @@ describe("the user's Stop", () => {
       o.send(conv.id, '/review the diff', undefined, false, undefined, { skills: [{ name: 'review', source: 'cli', agentId: a.id }] }),
     );
     await looked;
-    // A Stop of theirs meanwhile (a fixed command's card, the team not replying).
-    (o as unknown as { stopHold: (id: string, event: 'stop') => void }).stopHold(conv.id, 'stop');
+    // The chat's Stop meanwhile (a fixed command alone running).
+    pressStop(o, conv.id);
     open();
     await expect(sending).rejects.toMatchObject({ status: 409, code: STOP_HELD });
     expect(store.get(conv.id)!.queue ?? []).toEqual([]);
@@ -5439,6 +5450,153 @@ describe("the user's Stop over the HTTP API", () => {
     await finish(conv.id);
     expect(store.get(conv.id)!.queue ?? []).toEqual([]);
     expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // Outdated, an act does nothing, its own Stop included, held or not: a Stop and ask this instead, a message and a
+    // follow-up the user sent before pressing Stop, coming once their newer message ended the hold, are refused, the run
+    // it started going on, the chat not held again.
+    await working('fourth');
+    const reply = store.get(conv.id)!.messages.findLast((m) => m.author.kind === 'agent')!;
+    const stale = [
+      slowPost(app, conv.id, headers, { text: 'STALE INSTEAD', interrupt: true }),
+      slowPost(app, conv.id, headers, { text: 'STALE MESSAGE' }),
+      slowPost(app, conv.id, headers, { text: 'STALE FOLLOW-UP', followUp: reply.id }),
+    ];
+    for (const s of stale) await s.read;
+    await stop();
+    await finish(conv.id);
+    calls.length = 0;
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => o.send(conv.id, 'newer'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    for (const s of stale) s.send();
+    for (const s of stale) await refused(s.res);
+    expect(o.isRunning(conv.id)).toBe(true);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    // Its reply written to the end, never stopped.
+    expect(store.get(conv.id)!.messages.at(-1)).toMatchObject({ author: { kind: 'agent' }, status: 'done' });
+    expect(calls.map((c) => c.prompt).join('\n')).not.toContain('STALE');
+  });
+
+  it("counts the chat's Stop with nothing going, as the browser does: what the user sent before it is refused", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    calls.length = 0;
+    const before = o.userAct(conv.id);
+    // Stop as the run ended: nothing held, but called off all the same.
+    o.stop(conv.id);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    await expect(withLang('en', () => o.send(conv.id, 'LATE', undefined, false, undefined, { by: before }))).rejects.toMatchObject(
+      OUTDATED,
+    );
+    // A card's Stop is meant for its command alone: it calls off nothing else.
+    const card = o.userAct(conv.id);
+    (o as unknown as { stopHold: (id: string, event: 'stop') => void }).stopHold(conv.id, 'stop');
+    await withLang('en', () => o.send(conv.id, 'ON TIME', undefined, false, undefined, { by: card }));
+    await finish(conv.id);
+    expect(calls.map((c) => c.prompt).join('\n')).toContain('ON TIME');
+    expect(calls.map((c) => c.prompt).join('\n')).not.toContain('LATE');
+  });
+
+  it("refuses a Run once now the user pressed Stop after, once their newer message's run replies: never queued for it", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    conv.schedule = automation({ repeat: { kind: 'manual' }, hook: undefined, command: 'cmd-1' });
+    store.saveSchedule(conv);
+    const s = store.get(conv.id)!.schedule!;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const running = new Promise<void>((r) => (entered = r));
+    vi.spyOn(o as unknown as { runScheduledCommand: () => Promise<{ event: string }> }, 'runScheduledCommand').mockImplementation(
+      async () => {
+        entered();
+        await gate;
+        return { event: 'FOUND IT' };
+      },
+    );
+    const sending = withLang('en', () => o.actsFrom(conv.id, () => o.sendScheduled(conv.id, undefined, { byUser: true })));
+    await running;
+    // The chat's Stop while its command runs, then the user's newer message, whose run replies when it lands.
+    pressStop(o, conv.id);
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => o.send(conv.id, 'NEWER'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    open();
+    expect(await sending).toEqual({ result: 'held', reason: 'You pressed Stop after this: do it again to go on' });
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
+    expect(store.heldScheduleEvent(conv.id, s.id, 'cmd-1')).toMatchObject({ event: 'FOUND IT' });
+    expect(o.isRunning(conv.id)).toBe(true);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("opens no new chat for an automation's Run once now the user pressed Stop after while its command ran, though no Stop holds a new chat", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    conv.schedule = automation({ repeat: { kind: 'manual' }, hook: undefined, newChat: true, command: 'cmd-1' });
+    store.saveSchedule(conv);
+    const s = store.get(conv.id)!.schedule!;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const running = new Promise<void>((r) => (entered = r));
+    vi.spyOn(o as unknown as { runScheduledCommand: () => Promise<{ event: string }> }, 'runScheduledCommand').mockImplementation(
+      async () => {
+        entered();
+        await gate;
+        return { event: 'FOUND IT' };
+      },
+    );
+    const chats = store.list(() => false).length;
+    const sending = withLang('en', () => o.actsFrom(conv.id, () => o.sendScheduled(conv.id, undefined, { byUser: true })));
+    await running;
+    pressStop(o, conv.id);
+    open();
+    expect(await sending).toEqual({ result: 'held', reason: 'You pressed Stop after this: do it again to go on' });
+    expect(store.list(() => false)).toHaveLength(chats);
+    expect(store.heldScheduleEvent(conv.id, s.id, 'cmd-1')).toMatchObject({ event: 'FOUND IT' });
+    expect(calls).toEqual([]);
+  });
+
+  it('has start() refuse an act the user pressed Stop after in a chat no Stop holds, starting nothing', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    const before = o.userAct(conv.id);
+    // The chat's Stop with nothing going: counted, nothing held.
+    o.stop(conv.id);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    const start = (o as unknown as { start: (c: Conversation, text: string, opts: object) => Promise<void> }).start.bind(o);
+    await expect(withLang('en', () => start(store.get(conv.id)!, 'LATE', { act: before, queue: true }))).rejects.toMatchObject(OUTDATED);
+    expect(calls).toEqual([]);
+    expect(store.get(conv.id)!.messages).toEqual([]);
+  });
+
+  it('closes a request that throws at once: work it started that goes on after it takes no act of it', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    let later!: () => void;
+    const after = new Promise<void>((r) => (later = r));
+    let seen: unknown = 'unread';
+    expect(() =>
+      o.actsFrom(conv.id, () => {
+        void after.then(() => (seen = o.userAct(conv.id)));
+        throw new Error('bad request');
+      }),
+    ).toThrow('bad request');
+    later();
+    await after;
+    await Promise.resolve();
+    expect(seen).toBeUndefined();
   });
 
   it('refuses a Run once now the user pressed Stop after while its fixed command ran: 409 STOP_HELD, what it found kept', async () => {
@@ -5462,7 +5620,7 @@ describe("the user's Stop over the HTTP API", () => {
     const gate = new Promise<void>((r) => (open = r));
     let entered!: () => void;
     const running = new Promise<void>((r) => (entered = r));
-    const own = o as unknown as { runScheduledCommand: () => Promise<{ event: string }>; stopHold: (id: string, e: 'stop') => void };
+    const own = o as unknown as { runScheduledCommand: () => Promise<{ event: string }> };
     vi.spyOn(own, 'runScheduledCommand').mockImplementation(async () => {
       entered();
       await gate;
@@ -5470,8 +5628,8 @@ describe("the user's Stop over the HTTP API", () => {
     });
     const res = app.request(`/api/conversations/${conv.id}/schedule/run`, { method: 'POST', headers, body: '{}' });
     await running;
-    // Stop on the command's card, another request, while it runs.
-    own.stopHold(conv.id, 'stop');
+    // The chat's Stop, another request, while its command runs.
+    pressStop(o, conv.id);
     open();
     const r = await res;
     expect(r.status).toBe(409);

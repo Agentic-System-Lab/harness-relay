@@ -2642,8 +2642,9 @@ export function createApp({
     if (!b.agents && !b.settings) return save(); // renaming is fine while the team replies
     let confirmed = false;
     // The user acting, as this request reached the server, for their Stop: the team set by hand answers as their act
-    // (`startConfirmed()`).
-    const act = orchestrator.userAct(conv.id);
+    // (`startConfirmed()`). The change itself is never refused for a Stop (`refuse` false): one pressed while it was on
+    // its way calls off the start alone, which then refuses it (`refuseOutdated()`).
+    const act = orchestrator.userAct(conv.id, false);
     // Reserved while the workspace is prepared, so no run starts with half-changed settings.
     const res = await orchestrator.exclusive(
       conv.id,

@@ -289,14 +289,15 @@ describe('Generative UI — Tool library toggle, orchestrator & HTTP API', () =>
     await finish(conv.id);
     const askingMsg = agentMessages(store.get(conv.id)!)[0]!;
     const uiPart = askingMsg.parts.find((p): p is UiPart => p.type === 'ui')!;
-    const inner = orchestrator as unknown as { stopHold: (id: string, event: 'stop') => void };
+    const inner = orchestrator as unknown as { countStop: (id: string) => void; stopHold: (id: string, event: 'stop') => void };
     let go!: () => void;
     const gate = new Promise<void>((r) => (go = r));
     const answering = orchestrator.actsFrom(conv.id, async () => {
       await gate;
       return orchestrator.answerUi(conv.id, askingMsg.id, uiPart.id, { strategy: 'canary', smoke: true });
     });
-    // A Stop of theirs (another request) while it was on its way.
+    // The chat's Stop (another request, a fixed command alone running) while it was on its way.
+    inner.countStop(conv.id);
     inner.stopHold(conv.id, 'stop');
     go();
     await expect(answering).rejects.toMatchObject({ status: 409, code: STOP_HELD });

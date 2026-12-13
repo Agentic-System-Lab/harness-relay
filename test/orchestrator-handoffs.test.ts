@@ -606,11 +606,13 @@ describe('fixed command cards', () => {
       h.aborted = false;
       await orchestrator.tryCommand(conv.id, id);
       await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run?.status).toBe('running'));
+      // Meant for its command alone, it calls off nothing else of theirs: a message on its way as they pressed it goes.
+      const sentBefore = orchestrator.userAct(conv.id);
       orchestrator.stopCommand(conv.id, id);
       await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run).toMatchObject({ status: 'error', stopped: true }));
       expect(h.aborted).toBe(true);
       expect(store.get(conv.id)!.heldByStop).toBe(true);
-      await orchestrator.send(conv.id, 'go on again');
+      await orchestrator.send(conv.id, 'go on again', undefined, false, undefined, { by: sentBefore });
       expect(store.get(conv.id)!.heldByStop).toBeUndefined();
       await finish(conv.id);
       // While the team's run goes on (a read-only one, which leaves the folder to the command), its card's Stop stops the
@@ -633,7 +635,7 @@ describe('fixed command cards', () => {
       orchestrator.stopCommand(conv.id, id);
       await vi.waitFor(() => expect(h.aborted).toBe(true));
       expect(store.get(conv.id)!.heldByStop).toBeUndefined();
-      // Nor does it outdate an act of the user's on its way: no Stop of theirs that holds the chat (`actorOf()`).
+      // Nor does it outdate an act of the user's on its way: it is meant for its command alone (no `countStop()`).
       expect((orchestrator as unknown as { actorOf: (id: string, act: unknown) => string }).actorOf(conv.id, onItsWay)).toBe('user');
       release();
       fake.gate = Promise.resolve();
