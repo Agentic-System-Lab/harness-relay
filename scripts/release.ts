@@ -51,7 +51,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { codeMentions, parseReleaseNotes, userNotesMarkdown, type UserNote } from './release-notes.ts';
+import { codeMentions, codeSpans, joinCode, parseReleaseNotes, userNotesMarkdown, type UserNote } from './release-notes.ts';
 
 /** The day of a release is the day in Taiwan, where the maintainers are. */
 export const RELEASE_TIME_ZONE = 'Asia/Taipei';
@@ -537,7 +537,7 @@ export function changesOf(commits: readonly ApiCommit[], repo: string, pullOf: P
           title: merged.title.trim() || subject,
           ...by(tip, merged.author),
           url: `${site}/pull/${merged.number}`,
-          ...notesOf(merged.body),
+          ...notesOf(merged.body, body.join('\n')),
         }),
       ];
     }
@@ -670,16 +670,21 @@ function mention(login: string): string {
 
 /**
  * A commit's subject as one line of Markdown inside a list item: a leading `#`, `>`, `-`, `+`, `*` or
- * `1.` that would make it a heading, a quote or a list escaped, and each `@name` outside code and
- * links put in code, so that the notes notify nobody a subject merely names (the authors are named by
- * the notes).
+ * `1.` that would make it a heading, a quote or a list escaped, each `@name` outside code and links
+ * put in code, so that the notes notify nobody a subject merely names (the authors are named by the
+ * notes), and each `<` outside code and links, and each backtick that opens no code span, shown as
+ * one, so that no HTML of a subject (a pull request's title can be edited after it is merged) can
+ * show or end the fold the list is in.
  */
 export function subjectMarkdown(subject: string): string {
   const escaped = subject.replace(/^(\d{1,9})([.)])(?=\s|$)/, '$1\\$2').replace(/^(#{1,6}(?=\s|$)|>|[-+*](?=\s|$))/, '\\$1');
-  return escaped
-    .split(/(`+[^`]*`+|https?:\/\/\S+)/)
-    .map((part, i) => (i % 2 ? part : codeMentions(part)))
-    .join('');
+  return joinCode(
+    codeSpans(escaped).flatMap((part) =>
+      part.code
+        ? [part.text]
+        : part.text.split(/(https?:\/\/[^\s<]+)/).map((p, i) => (i % 2 ? p : codeMentions(p.replace(/</g, '&lt;').replace(/`/g, '&#96;')))),
+    ),
+  );
 }
 
 /**
@@ -781,14 +786,16 @@ export async function releaseChanges(o: {
 
 /**
  * What a release's notes say of each change that has no note for users (listed under Other by its
- * subject): none for the commits a pull request's merge commit brought in, which its note covers.
+ * subject), and of each that has one beside a block with a problem (left out of the notes): none for
+ * the commits a pull request's merge commit brought in, which its note covers.
  */
 export function missingNotes(changes: readonly Change[]): string[] {
   return changes
-    .filter((c) => !c.broughtIn && !c.notes?.length)
-    .map(
-      (c) =>
-        `${c.url} (${c.title}) ${c.noteErrors?.length ? `has a release note with a problem: ${c.noteErrors.join(' ')}` : 'has no release note'}. The notes list it under Other by its subject: edit the release's notes on GitHub to say what it means for users.`,
+    .filter((c) => !c.broughtIn && (!c.notes?.length || c.noteErrors?.length))
+    .map((c) =>
+      c.notes?.length
+        ? `${c.url} (${c.title}) has a release note with a problem, which the notes leave out: ${c.noteErrors!.join(' ')} Edit the release's notes on GitHub if it should say more.`
+        : `${c.url} (${c.title}) ${c.noteErrors?.length ? `has a release note with a problem: ${c.noteErrors.join(' ')}` : 'has no release note.'} The notes list it under Other by its subject: edit the release's notes on GitHub to say what it means for users.`,
     );
 }
 

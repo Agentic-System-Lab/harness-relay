@@ -880,6 +880,14 @@ describe("a release's list of changes", () => {
     // Links and addresses stay as they are: GitHub links no mention in them.
     expect(subjectMarkdown('See https://www.npmjs.com/package/@types/node')).toBe('See https://www.npmjs.com/package/@types/node');
     expect(subjectMarkdown('Mail dev_@example.com')).toBe('Mail dev_@example.com');
+    // No HTML of a subject shows, nor ends the fold a release's list is in: a `<` outside code and
+    // links, and a backtick that opens no code span (a run closed only by as many), shown as one.
+    expect(subjectMarkdown('Close </details> early')).toBe('Close &lt;/details> early');
+    expect(subjectMarkdown('See https://x.example/</details>')).toBe('See https://x.example/&lt;/details>');
+    expect(subjectMarkdown('``<b>` and `<details>` kept')).toBe('&#96;&#96;&lt;b>` and `&lt;details>&#96; kept');
+    expect(subjectMarkdown('Keep `<details>` in code')).toBe('Keep `<details>` in code');
+    // A name put in code right after a code span stays a code span of its own.
+    expect(subjectMarkdown('Run `x`@octocat')).toBe('Run `x`&#8203;`@octocat`');
     // An author's name in git, too.
     const named: Change = { title: 'Fix it', name: '@someone', url: `${site}/commit/${sha(1)}` };
     expect(changesMarkdown({ repo, tag: 't', since: 's', changes: [named], newContributors: [] })).toContain(
@@ -977,6 +985,15 @@ describe("a release's list of changes", () => {
       s === sha(20) ? { number: 8, title: 'Title', body: noteBlock('improvement', 'Merged') } : undefined,
     );
     expect(merged[0]!.notes!.map((n) => n.summary)).toEqual(['Merged']);
+    // Without one there, its merge commit's message; and the message alone when GitHub has no record of it.
+    const message = `Merge pull request #9 from a/c\n\nTitle\n\n${noteBlock('fix', 'From the merge message')}`;
+    const fallback = changesOf([commit(21, message, { parents: [1, 2] })], repo, (s) =>
+      s === sha(21) ? { number: 9, title: 'Title', body: 'No note here.' } : undefined,
+    );
+    expect(fallback[0]!.notes!.map((n) => n.summary)).toEqual(['From the merge message']);
+    const unknown = changesOf([commit(21, message, { parents: [1, 2] })], repo, noPulls);
+    expect(unknown[0]!.url).toBe(`${site}/pull/9`);
+    expect(unknown[0]!.notes!.map((n) => n.summary)).toEqual(['From the merge message']);
   });
 
   it("marks the commits a pull request's merge commit brought in, which its note covers, and no other", () => {
@@ -1076,7 +1093,13 @@ describe("a release's list of changes", () => {
       `${site}/commit/${sha(2)} (Tidy the CI) has no release note. The notes list it under Other by its subject: edit the release's notes on GitHub to say what it means for users.`,
     ]);
     expect(missingNotes([{ ...changes[1]!, noteErrors: ['Release note 1: type is missing.', 'Another.'] }])).toEqual([
-      `${site}/commit/${sha(2)} (Tidy the CI) has a release note with a problem: Release note 1: type is missing. Another.. The notes list it under Other by its subject: edit the release's notes on GitHub to say what it means for users.`,
+      `${site}/commit/${sha(2)} (Tidy the CI) has a release note with a problem: Release note 1: type is missing. Another. The notes list it under Other by its subject: edit the release's notes on GitHub to say what it means for users.`,
+    ]);
+    // A note beside a block with a problem: the notes have the note, and the problem is said.
+    expect(
+      missingNotes([{ ...changes[0]!, noteErrors: ['Release note 2: type "bug" is not one of feature, improvement, fix, docs, other.'] }]),
+    ).toEqual([
+      `${site}/pull/25 (Pick a theme) has a release note with a problem, which the notes leave out: Release note 2: type "bug" is not one of feature, improvement, fix, docs, other. Edit the release's notes on GitHub if it should say more.`,
     ]);
   });
 

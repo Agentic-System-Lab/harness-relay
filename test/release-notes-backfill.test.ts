@@ -166,9 +166,10 @@ describe('node scripts/release-notes-backfill.ts', () => {
     }
   });
 
-  // gh as the script calls it: the releases (GH_DIR/releases.json), a release's notes written
-  // (kept in GH_DIR/patch-<id>.json, or refused with GH_FAIL) and read back. A shell script started by
-  // its #! line, which Windows does not do.
+  // gh as the script calls it: the releases (GH_DIR/releases.json), the latest (GH_DIR/latest.json, or
+  // Not Found), a release's notes written (kept in GH_DIR/patch-<id>.json, or refused with GH_FAIL;
+  // with GH_LATEST_FOLLOWS, the release written becomes the latest) and read back. A shell script
+  // started by its #! line, which Windows does not do.
   it.skipIf(process.platform === 'win32')(
     "shows what would change, and with --apply writes only the releases' notes that need it, then checks them",
     () => {
@@ -183,12 +184,15 @@ printf '%s\\n' "$*" >> "$GH_DIR/calls"
 if [ "$2" = "-X" ]; then
   id=\${4##*/}
   cat > "$GH_DIR/patch-$id.json"
-  if [ -n "$GH_FAIL" ]; then echo 'gh: Forbidden (HTTP 403)' >&2; exit 1; fi
+  if [ -n "$GH_FAIL" ]; then printf 'gh: Forbidden (HTTP 403)\\n::warning::not a command\\n' >&2; exit 1; fi
+  if [ -n "$GH_LATEST_FOLLOWS" ]; then echo "{\\"id\\":$id}" > "$GH_DIR/latest.json"; fi
   echo '{}'
   exit 0
 fi
 case "$2" in
   *releases\\?*) cat "$GH_DIR/releases.json" ;;
+  */releases/latest)
+    if [ -f "$GH_DIR/latest.json" ]; then cat "$GH_DIR/latest.json"; else echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi ;;
   *) cat "$GH_DIR/patch-\${2##*/}.json" ;;
 esac
 `,
@@ -210,10 +214,16 @@ esac
           { id: 1, tag_name: '2026-12-12', body, draft: true },
         ]),
       );
+      const latest = (id?: number) =>
+        id === undefined
+          ? rmSync(join(gh, 'latest.json'), { force: true })
+          : writeFileSync(join(gh, 'latest.json'), JSON.stringify({ id }));
+      latest(5);
       const env = (extra: Record<string, string> = {}) => {
         writeFileSync(join(gh, 'calls'), '');
-        return { PATH: `${bin}${delimiter}${process.env.PATH}`, GH_DIR: gh, GH_FAIL: '', ...extra };
+        return { PATH: `${bin}${delimiter}${process.env.PATH}`, GH_DIR: gh, GH_FAIL: '', GH_LATEST_FOLLOWS: '', ...extra };
       };
+      const written = () => JSON.parse(readFileSync(join(gh, 'patch-4.json'), 'utf8')) as unknown;
       const calls = () => readFileSync(join(gh, 'calls'), 'utf8').trim().split('\n');
 
       // Without --apply: nothing written, the new notes in --out, and the newest in the run's summary.
@@ -232,25 +242,42 @@ esac
       expect(readFileSync(join(out, '2026-12-13.1.md'), 'utf8')).toBe(done.body);
       expect(readFileSync(summary, 'utf8')).toContain(`The newest, as it would read now:\n\n### 2026-12-13.1\n\n${done.body}`);
 
-      // With --apply: only that release's notes written, and read back.
+      // With --apply: only that release's notes written, and read back; whether it is the latest said
+      // with each write, and the latest the same after.
       const applied = run(['--apply'], env());
       expect(applied.code).toBe(0);
       expect(applied.out).toContain('2026-12-13.1: written (2 changes)');
       expect(applied.out).toContain("1 release's notes written; 1 had notes for users already.");
       expect(calls()).toEqual([
+        'api repos/o/r/releases/latest',
         'api repos/o/r/releases?per_page=100&page=1',
         'api -X PATCH repos/o/r/releases/4 --input -',
         'api repos/o/r/releases/4',
+        'api repos/o/r/releases/latest',
       ]);
-      expect(JSON.parse(readFileSync(join(gh, 'patch-4.json'), 'utf8'))).toEqual({ body: done.body });
+      expect(written()).toEqual({ body: done.body, make_latest: 'false' });
       expect(existsSync(join(gh, 'patch-3.json'))).toBe(false);
+      // The latest stays the latest; and without one, none becomes it.
+      latest(4);
+      expect(run(['--apply'], env()).code).toBe(0);
+      expect(written()).toEqual({ body: done.body, make_latest: 'true' });
+      latest(undefined);
+      expect(run(['--apply'], env()).code).toBe(0);
+      expect(written()).toEqual({ body: done.body, make_latest: 'false' });
+      // Should GitHub make a release written the latest all the same, the run fails and says so.
+      latest(5);
+      const moved = run(['--apply'], env({ GH_LATEST_FOLLOWS: '1' }));
+      expect(moved.code).toBe(1);
+      expect(moved.err).toContain('✗ The latest release was 5 and is now 4: set it back on GitHub (Edit, Set as the latest release).');
+      latest(5);
 
-      // A write GitHub refuses fails the run, in GitHub Actions' words there.
+      // A write GitHub refuses fails the run, in GitHub Actions' words there, its message one command.
       const refused = run(['--apply'], env({ GH_FAIL: '1', GITHUB_ACTIONS: 'true' }));
       expect(refused.code).toBe(1);
       expect(refused.err).toContain(
-        '::error title=Backfill release notes::2026-12-13.1: gh api -X PATCH repos/o/r/releases/4: gh: Forbidden (HTTP 403)',
+        '::error title=Backfill release notes::2026-12-13.1: gh api -X PATCH repos/o/r/releases/4: gh: Forbidden (HTTP 403)%0A::warning::not a command',
       );
+      expect(refused.err).not.toMatch(/^::warning::not a command/m);
       expect(refused.out).toContain("0 releases' notes written; 1 had notes for users already; 1 failed.");
     },
   );

@@ -27,7 +27,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { COMMITS_FOLD, parseVersion, repoOfRemote } from './release.ts';
+import { actionsData, COMMITS_FOLD, parseVersion, repoOfRemote } from './release.ts';
 import { userNotesMarkdown, type NoteItem, type UserNote } from './release-notes.ts';
 
 /** The notes for users of each change, by its address. */
@@ -126,6 +126,16 @@ function releasesOf(repo: string): Release[] {
   }
 }
 
+/** The latest release's id, as GitHub has it (none before the first release). */
+function latestOf(repo: string): number | undefined {
+  try {
+    return (gh([`repos/${repo}/releases/latest`]) as Release).id;
+  } catch (e) {
+    if (/\(HTTP 404\)/.test((e as Error).message)) return undefined;
+    throw e;
+  }
+}
+
 /** A release's tag is a release's version, not a release candidate's. */
 export function isRelease(tag: string): boolean {
   const v = parseVersion(tag);
@@ -150,8 +160,19 @@ function main(argv: string[]): number {
   const notes = readBackfillNotes();
   if (out) mkdirSync(out, { recursive: true });
   const actions = !!process.env.GITHUB_ACTIONS;
-  const warn = (m: string) => console.error(actions ? `::warning title=Backfill release notes::${m}` : `! ${m}`);
-  const fail = (m: string) => console.error(actions ? `::error title=Backfill release notes::${m}` : `✗ ${m}`);
+  const warn = (m: string) => console.error(actions ? `::warning title=Backfill release notes::${actionsData(m)}` : `! ${m}`);
+  const fail = (m: string) => console.error(actions ? `::error title=Backfill release notes::${actionsData(m)}` : `✗ ${m}`);
+  // The latest release (the one the app's updates and the download page start from) stays the latest:
+  // each write says whether its release is, rather than leave it to GitHub's default.
+  let latest: number | undefined;
+  if (apply) {
+    try {
+      latest = latestOf(repo);
+    } catch (e) {
+      fail(`Could not ask GitHub which release is the latest, so nothing was written: ${(e as Error).message}`);
+      return 1;
+    }
+  }
   let rewritten = 0;
   let done = 0;
   let failed = 0;
@@ -177,7 +198,7 @@ function main(argv: string[]): number {
       continue;
     }
     try {
-      gh(['-X', 'PATCH', `repos/${repo}/releases/${r.id}`], { body: result.body });
+      gh(['-X', 'PATCH', `repos/${repo}/releases/${r.id}`], { body: result.body, make_latest: r.id === latest ? 'true' : 'false' });
       const back = gh([`repos/${repo}/releases/${r.id}`]) as Release;
       if ((back.body ?? '').replace(/\r\n/g, '\n') !== result.body) throw new Error('its notes read back differ from what was written');
       rewritten++;
@@ -185,6 +206,20 @@ function main(argv: string[]): number {
     } catch (e) {
       failed++;
       fail(`${r.tag_name}: ${(e as Error).message}`);
+    }
+  }
+  if (apply && rewritten) {
+    try {
+      const now = latestOf(repo);
+      if (now !== latest) {
+        failed++;
+        fail(
+          `The latest release was ${latest ?? 'none'} and is now ${now ?? 'none'}: set it back on GitHub (Edit, Set as the latest release).`,
+        );
+      }
+    } catch (e) {
+      failed++;
+      fail(`Could not check that the latest release is still the latest: ${(e as Error).message}`);
     }
   }
   const verb = apply ? 'written' : 'to write (run with --apply to write them)';

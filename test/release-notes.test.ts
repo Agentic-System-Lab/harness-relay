@@ -151,6 +151,22 @@ describe('a release-note block', () => {
     expect(parseReleaseNotes(`<!-- guidance -->\n${block(complete)}\n<!-- more`).notes).toHaveLength(1);
     // An unclosed comment hides the rest, as GitHub shows it.
     expect(parseReleaseNotes(`<!-- guidance\n${block(complete)}`).notes).toEqual([]);
+    // But only one that starts a line: a `<!--` in a sentence or in code hides nothing, as on GitHub.
+    expect(parseReleaseNotes(`Type \`<!--\` to start a comment.\n\n${block(complete)}`).notes).toHaveLength(1);
+    expect(parseReleaseNotes(`Text <!-- an aside\n${block(complete)}`).notes).toHaveLength(1);
+    // And what a block holds is as written, a `<!--` too.
+    expect(parseReleaseNotes(block({ ...complete, impact: 'Write <!-- in a note.' })).notes[0]!.impact).toBe('Write <!-- in a note.');
+  });
+
+  it('takes no block shown as an example inside another code block', () => {
+    // (A ```markdown example holding a ``` block would end at the block's closing fence, on GitHub too.)
+    for (const outer of ['````', '~~~', '````markdown']) {
+      const close = outer.replace(/[a-z]+$/, '');
+      expect(parseReleaseNotes(`${outer}\n${block(complete)}\n${close}`), outer).toEqual({ notes: [], errors: [] });
+      expect(parseReleaseNotes(`${outer}\n${block(complete)}\n${close}\n\n${block(complete)}`).notes, outer).toHaveLength(1);
+    }
+    // A code span on a line of its own is no code block.
+    expect(parseReleaseNotes(`\`\`\`inline\`\`\`\n${block(complete)}`).notes).toHaveLength(1);
   });
 });
 
@@ -163,9 +179,44 @@ describe("a note's text", () => {
       'See `https://example.com/docs`. And `www.example.com`, too',
     );
     expect(noteMarkdown('A **bold** _move_ \\ here')).toBe('A \\*\\*bold\\*\\* \\_move\\_ \\\\ here');
-    expect(noteMarkdown('Thanks @alice, mail dev@example.com')).toBe('Thanks `@alice`, mail dev@example.com');
+    expect(noteMarkdown('Thanks @alice, mail dev@example.com. Or a.b+c@mail.example.org')).toBe(
+      'Thanks `@alice`, mail `dev@example.com`. Or `a.b+c@mail.example.org`',
+    );
     // Code spans as written.
     expect(noteMarkdown('Run `npm start -- <dir>` or `@types/node`')).toBe('Run `npm start -- <dir>` or `@types/node`');
+    expect(noteMarkdown('Use ``a ` b`` here')).toBe('Use ``a ` b`` here');
+  });
+
+  it('shows a backtick that opens no code span as one, so that it pairs with nothing', () => {
+    // A run closed only by a run of as many: ``…` is no code span, and what it holds stays text.
+    expect(noteMarkdown('``<a href="https://evil.example">click</a>`')).toBe(
+      '&#96;&#96;&lt;a href="`https://evil.example"`>click&lt;/a>&#96;',
+    );
+    expect(noteMarkdown('a ``**b**` c')).toBe('a &#96;&#96;\\*\\*b\\*\\*&#96; c');
+    expect(noteMarkdown('``@octocat`')).toBe('&#96;&#96;`@octocat`&#96;');
+    // A code span and an address or a name put in code right after it stay two code spans.
+    expect(noteMarkdown('a ``b` c ``@octocat')).toBe('a ``b` c ``&#8203;`@octocat`');
+    expect(noteMarkdown('@octocat`x` dev@example.com`y`')).toBe('`@octocat`&#8203;`x` `dev@example.com`&#8203;`y`');
+    // A backtick in one field never pairs with one in the next.
+    const [, en] = userNotesMarkdown([
+      {
+        url: `${site}/pull/1`,
+        title: 't',
+        notes: [{ ...note('fix', 1), summary: 'Use the ` key here', impact: 'Then `<a href="https://evil.example">click</a>` works' }],
+      },
+    ]).split('### Bug fixes\n');
+    expect(en!.split('\n')[0]).toBe(
+      `- **Use the &#96; key here** *What it means for you:* Then \`<a href="https://evil.example">click</a>\` works ([#1](${site}/pull/1))`,
+    );
+  });
+
+  it('takes no longer than the text is long', () => {
+    // A long run of the characters an e-mail address starts with, and many changes cut to a limit.
+    expect(noteMarkdown('a'.repeat(200_000))).toHaveLength(200_000);
+    const many = Array.from({ length: 4000 }, (_, i): NoteItem => ({ url: `${site}/pull/${i}`, title: `Change ${i}`, notes: [] }));
+    const cut = userNotesMarkdown(many, 20_000);
+    expect(cut.length).toBeLessThanOrEqual(20_000);
+    expect(cut).toMatch(/- … and \d+ more: see every commit below, or the Full Changelog\./);
   });
 
   it("links to the change's pull request or commit", () => {

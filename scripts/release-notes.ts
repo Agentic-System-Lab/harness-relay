@@ -95,26 +95,33 @@ export const NOTE_FIELD_LIMIT = 500;
 export const NOTES_PER_CHANGE = 5;
 
 const OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*release-note[ \t]*$/i;
+/** A line that opens a fenced code block, as GitHub reads one: a backtick fence's info has no backtick. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+/** A line that starts an HTML comment, which hides every line up to the one it ends on. */
+const COMMENT = /^ {0,3}<!--/;
 const KEY_LINE = /^([A-Za-z][\w-]*)[ \t]*:(.*)$/;
 
 /**
- * The release-note blocks in a pull request's description or a commit message (outside HTML
- * comments): the complete ones as notes, and what is wrong with each one that is not (a block with a
- * problem gives no note).
+ * The release-note blocks in a pull request's description or a commit message, as GitHub shows it:
+ * the complete ones as notes, and what is wrong with each one that is not (a block with a problem
+ * gives no note). A block in an HTML comment (which a description does not show: the template's
+ * guidance) or inside another code block (an example of one) is none.
  */
 export function parseReleaseNotes(text: string | null | undefined): { notes: UserNote[]; errors: string[] } {
   const notes: UserNote[] = [];
   const errors: string[] = [];
-  // Without HTML comments, which a description does not show (the template's guidance).
-  const lines = (text ?? '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-    .split('\n');
+  const lines = (text ?? '').replace(/\r\n?/g, '\n').split('\n');
   let count = 0;
   for (let i = 0; i < lines.length; i++) {
-    const open = OPEN.exec(lines[i]!);
-    if (!open) continue;
-    const fence = open[1]!;
+    const line = lines[i]!;
+    if (COMMENT.test(line)) {
+      // Every line up to the one with its end (this one, or none: then all the rest).
+      while (i < lines.length && !lines[i]!.includes('-->')) i++;
+      continue;
+    }
+    const fenced = FENCE.exec(line);
+    if (!fenced || (fenced[1]![0] === '`' && fenced[2]!.includes('`'))) continue;
+    const fence = fenced[1]!;
     const close = new RegExp(`^ {0,3}${fence[0] === '`' ? '`' : '~'}{${fence.length},}[ \\t]*$`);
     const body: string[] = [];
     let closed = false;
@@ -125,6 +132,8 @@ export function parseReleaseNotes(text: string | null | undefined): { notes: Use
       }
       body.push(lines[i]!);
     }
+    // Another code block, skipped whole: what it holds is shown as it is, a block written in it too.
+    if (!OPEN.test(line)) continue;
     count++;
     const name = `Release note ${count}`;
     if (!closed) {
@@ -203,36 +212,91 @@ export function codeMentions(text: string): string {
 }
 
 /**
- * A note's text as Markdown inside a list item, read as text and nothing more, since a pull request's
- * description can be edited after it is merged: on one line, no HTML, no link or image of its own (an
- * address shown in code, which GitHub does not link), no emphasis that would end the item's bold, and
- * nobody notified it merely names. Code spans stay as written.
+ * A text cut into its code spans and the text between them, as GitHub reads them: a run of backticks
+ * opens one only when a run of as many closes it, every other run is text (CommonMark).
  */
-export function noteMarkdown(text: string): string {
-  return text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .split(/(`+[^`]*`+)/)
-    .map((part, i) => (i % 2 ? part : plainText(part)))
-    .join('');
+export function codeSpans(text: string): { code: boolean; text: string }[] {
+  const parts: { code: boolean; text: string }[] = [];
+  let plain = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== '`') {
+      plain += text[i++];
+      continue;
+    }
+    let n = 1;
+    while (text[i + n] === '`') n++;
+    let close = -1;
+    for (let j = i + n; j < text.length;) {
+      if (text[j] !== '`') {
+        j++;
+        continue;
+      }
+      let m = 1;
+      while (text[j + m] === '`') m++;
+      if (m === n) {
+        close = j;
+        break;
+      }
+      j += m;
+    }
+    if (close < 0) {
+      plain += '`'.repeat(n);
+      i += n;
+      continue;
+    }
+    if (plain) parts.push({ code: false, text: plain });
+    plain = '';
+    parts.push({ code: true, text: text.slice(i, close + n) });
+    i = close + n;
+  }
+  if (plain) parts.push({ code: false, text: plain });
+  return parts;
 }
 
-function plainText(text: string): string {
-  return text
-    .split(/((?:https?:\/\/|www\.)[^\s<>`]+)/i)
-    .map((part, i) => {
-      if (i % 2) {
-        // An address in code; the punctuation after it stays out.
-        const [, address, after] = /^(.*?)([.,;:!?)\]]*)$/.exec(part)!;
-        return `\`${address}\`${escapeText(after!)}`;
-      }
-      return codeMentions(escapeText(part));
-    })
-    .join('');
+/**
+ * A note's text as Markdown inside a list item, read as text and nothing more, since a pull request's
+ * description can be edited after it is merged: on one line, no HTML, no link or image of its own (a
+ * web or e-mail address shown in code, which GitHub does not link), no emphasis that would end the
+ * item's bold, and nobody notified it merely names. Code spans stay as written; a backtick that opens
+ * none is shown as one, so that it cannot pair with one of another field or of the link.
+ */
+export function noteMarkdown(text: string): string {
+  return joinCode(codeSpans(text.replace(/\s+/g, ' ').trim()).flatMap((part) => (part.code ? [part.text] : plainText(part.text))));
+}
+
+/**
+ * Pieces of Markdown one after the other, a zero-width space between two where one ends a code span
+ * and the next starts one, so that their backticks stay two runs rather than one that closes neither.
+ */
+export function joinCode(pieces: readonly string[]): string {
+  let out = '';
+  for (const p of pieces) out += out.endsWith('`') && p.startsWith('`') ? `&#8203;${p}` : p;
+  return out;
+}
+
+/**
+ * A web address, or an e-mail address as GitHub would link it (tried only where a run of the
+ * characters it starts with starts, which keeps a long run of them from taking quadratic time).
+ */
+const ADDRESS = /((?:https?:\/\/|www\.)[^\s<>`]+|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+)/i;
+
+function plainText(text: string): string[] {
+  return text.split(ADDRESS).flatMap((part, i) => {
+    if (i % 2) {
+      // An address in code; the punctuation after it stays out.
+      const [, address, after] = /^(.*?)([.,;:!?)\]]*)$/.exec(part)!;
+      return [`\`${address}\``, escapeText(after!)];
+    }
+    return [codeMentions(escapeText(part))];
+  });
 }
 
 function escapeText(text: string): string {
-  return text.replace(/[\\*_[\]]/g, '\\$&').replace(/</g, '&lt;');
+  return text
+    .replace(/[\\*_[\]]/g, '\\$&')
+    .replace(/</g, '&lt;')
+    .replace(/`/g, '&#96;');
 }
 
 /** One change in a release's notes for users. */
@@ -316,10 +380,19 @@ export function userNotesMarkdown(items: readonly NoteItem[], limit = Infinity):
   if (!entries.length) return '';
   const render = (n: number) =>
     `${[...section(entries.slice(0, n), 'en', entries.length - n), '', ...section(entries.slice(0, n), 'zh', entries.length - n)].join('\n')}\n`;
-  let shown = entries.length;
-  let text = render(shown);
-  while (text.length > limit && shown > 0) text = render(--shown);
-  return text.length > limit ? '' : text;
+  const all = render(entries.length);
+  if (all.length <= limit) return all;
+  // The most entries that fit with the line that says how many more: each one more makes the notes
+  // longer (by more than the count's digits), so a binary search finds it.
+  let best = -1;
+  for (let lo = 0, hi = entries.length - 1; lo <= hi;) {
+    const mid = (lo + hi) >> 1;
+    if (render(mid).length <= limit) {
+      best = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return best < 0 ? '' : render(best);
 }
 
 /** What the check says, and whether it passed. */
@@ -338,7 +411,7 @@ export function checkDescription(body: string | null | undefined): { ok: boolean
 }
 
 /** A message as the data of a GitHub Actions command: `%`, CR and LF escaped. */
-function actionsData(message: string): string {
+export function actionsData(message: string): string {
   return message.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 }
 
