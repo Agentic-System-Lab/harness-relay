@@ -37,6 +37,7 @@ import {
   relayBrowserDir,
   relayTmpDir,
   RELAY_ROOT,
+  agentHomeInTemp,
   dirInTemp,
   voiceDirProblem,
   voiceFolder,
@@ -254,6 +255,14 @@ describe("Harness Relay's own folder as a working directory", () => {
     expect(why).not.toContain('RELAY_VOICE_DIR');
     expect(withLang('zh-TW', () => relayFolderRefusal({ permission: 'edit', cwd: own }))).toContain('語音輸入的資料夾');
     expect(relayFolderRefusal({ permission: 'read-only', cwd: own })).toBeUndefined();
+  });
+
+  it("warns of a CLIs' own folder in a temp folder, where any run could move its accounts' folders away", () => {
+    expect(agentHomeInTemp('')).toBeUndefined();
+    expect(agentHomeInTemp('/srv/relay-agents')).toBeUndefined();
+    const inTemp = agentHomeInTemp(join(tmpdir(), 'relay-agents'));
+    if (process.platform === 'win32') expect(inTemp).toBeUndefined();
+    else expect(inTemp).toContain('in a temp folder');
   });
 
   it('refuses a voice folder in a temp folder at startup, where sandboxes could replace the engine', () => {

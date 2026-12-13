@@ -665,6 +665,17 @@ export function dirInTemp(path: string): boolean {
   return process.platform !== 'win32' && tempFolders().some((t) => within(dir, t));
 }
 
+/**
+ * What to say of a CLIs' own folder in a temp folder, or undefined: any run may write there, so it could rename the
+ * folder that holds the account folders out from under the paths their sandboxes keep, and plant folders or links at
+ * the accounts' paths. Warned about as the server starts and when it is set, as the data folder is (the tests keep
+ * theirs there).
+ */
+export function agentHomeInTemp(dir: string): string | undefined {
+  if (!dir || !dirInTemp(dir)) return undefined;
+  return `[settings] The CLIs' own folder ${dir} is in a temp folder, which agents' sandboxes may write in, so other accounts' and CLIs' runs could reach its accounts' folders: choose a folder elsewhere.`;
+}
+
 /** Whether Harness Relay's data folder is in a temp folder, where a sandboxed agent could write its database. */
 export function dataDirInTemp(dataDir = DATA_DIR): boolean {
   return dirInTemp(dataDir);

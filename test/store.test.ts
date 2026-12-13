@@ -1,5 +1,16 @@
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -2733,26 +2744,56 @@ describe('SettingsStore accounts', () => {
       new SettingsStore(db).makeSignInHomes();
       expect(new SettingsStore(db).signInHomes()).not.toContain(join(moved, 'cursor'));
     }
-    // A folder gone while the server runs, made again (by the CLI, or now): recorded as it is now, as its account runs.
-    rmSync(join(moved, `claude-${work}`), { recursive: true, force: true });
-    mkdirSync(join(moved, `claude-${work}`));
-    expect(s.isAccountFolder(join(moved, `claude-${work}`))).toBe(false);
-    s.env('claude', work);
-    expect(s.isAccountFolder(join(moved, `claude-${work}`))).toBe(true);
+    // A folder gone while the server runs, made again (by the CLI, or now): recorded as it is now, as its account runs,
+    // a default account's in the CLIs' own folder alike.
+    for (const [folder, id] of [
+      [`claude-${work}`, work],
+      ['grok', ''],
+    ] as const) {
+      rmSync(join(moved, folder), { recursive: true, force: true });
+      mkdirSync(join(moved, folder));
+      expect(s.isAccountFolder(join(moved, folder)), folder).toBe(false);
+      s.env(id ? 'claude' : 'grok', id);
+      expect(s.isAccountFolder(join(moved, folder)), folder).toBe(true);
+    }
     // The first time (an earlier version's folders, none recorded yet): those in the CLIs' own folder and the data
     // folder's for accounts are recorded, removed accounts' copies among them (folders, not links); never one in a folder
     // the CLIs' own folder has left, nor one made there later.
-    const upgraded = new SettingsStore(openDatabase(':memory:'));
+    const upgradedDb = openDatabase(':memory:');
     const earlier = join(dir, 'earlier');
-    const [inRoot, inData, gone] = [join(earlier, 'grok-1a1a1a1a'), join(ACCOUNTS_DIR, 'cursor-2b2b2b2b'), join(earlier, 'codex-4d4d4d4d')];
-    for (const d of [inRoot, inData, join(earlier, 'claude')]) mkdirSync(d, { recursive: true });
+    const left = join(dir, 'left-before'); // a folder the CLIs' own folder was in before, as an earlier version recorded
+    upgradedDb.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('open_agent_roots', JSON.stringify([left]));
+    const upgraded = new SettingsStore(upgradedDb);
+    const [inRoot, inData, gone, inLeft] = [
+      join(earlier, 'grok-1a1a1a1a'),
+      join(ACCOUNTS_DIR, 'cursor-2b2b2b2b'),
+      join(earlier, 'codex-4d4d4d4d'),
+      join(left, 'codex-8e8e8e8e'),
+    ];
+    for (const d of [inRoot, inData, inLeft, join(earlier, 'claude'), join(left, 'claude')]) mkdirSync(d, { recursive: true });
     if (process.platform !== 'win32') symlinkSync(project, gone);
     upgraded.setAgentHome(earlier);
     expect(upgraded.signInHomes()).toEqual(expect.arrayContaining([inRoot, inData, join(earlier, 'claude')]));
-    expect(upgraded.signInHomes()).not.toContain(gone);
+    for (const d of [gone, inLeft, join(left, 'claude')]) expect(upgraded.signInHomes(), d).not.toContain(d);
     mkdirSync(join(earlier, 'grok-5e5e5e5e'));
     upgraded.makeSignInHomes();
     expect(upgraded.signInHomes()).not.toContain(join(earlier, 'grok-5e5e5e5e'));
+    // A new install records the first time too, even with nothing to record: a folder made in the data folder's for
+    // accounts later (by a run, say) is never taken for an earlier version's.
+    // (The file's earlier tests' folders moved aside meanwhile: none to record.)
+    renameSync(ACCOUNTS_DIR, `${ACCOUNTS_DIR}.aside`);
+    try {
+      const freshDb = openDatabase(':memory:');
+      new SettingsStore(freshDb).makeSignInHomes();
+      const later = join(ACCOUNTS_DIR, 'copilot-9f9f9f9f');
+      mkdirSync(later, { recursive: true });
+      const restarted = new SettingsStore(freshDb);
+      restarted.makeSignInHomes();
+      expect(restarted.signInHomes()).not.toContain(later);
+    } finally {
+      rmSync(ACCOUNTS_DIR, { recursive: true, force: true });
+      renameSync(`${ACCOUNTS_DIR}.aside`, ACCOUNTS_DIR);
+    }
     // Never a default account's usual home, the user's own CLI's.
     for (const usual of ['.claude', '.codex', '.grok', '.copilot']) expect(s.signInHomes()).not.toContain(join(homedir(), usual));
     // A CLIs' own folder that is the data folder's own for accounts: the default accounts' there too.

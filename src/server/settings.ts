@@ -358,11 +358,13 @@ const slot = (p: Provider, account = '') => `${p}\0${account}`;
 export const ACCOUNTS_DIR = join(DATA_DIR, 'accounts');
 
 /**
- * A folder's identity on its disk (device, inode, birth time): what a path through a link to it shares, and what no
- * other folder has, nor a copy of it, nor anything a run could write.
+ * A folder's identity on its volume (inode, birth time): what a path through a link to it shares, and what no other
+ * folder has, nor a copy of it, nor anything a run could write. Not the device number, which a reboot, a remount or a
+ * restored volume can change (every folder recorded before would then be forgotten); the birth time keeps folders on
+ * different volumes with the same inode number apart (0 where a filesystem keeps none).
  */
 function folderIdentity(st: BigIntStats): string {
-  return `${st.dev}:${st.ino}:${st.birthtimeNs}`;
+  return `${st.ino}:${st.birthtimeNs}`;
 }
 
 /**
@@ -395,7 +397,7 @@ export class SettingsStore {
   private agentsView: string;
   /** Where "Open AgentsView" goes, when not to `agentsView`. */
   private agentsViewLinkValue: string;
-  /** Agent homes already created (env() runs for every CLI start and status check). */
+  /** The account folders that could not be made, each said once (env() runs for every CLI start and status check). */
   private madeHomes = new Set<string>();
   /** With a keyring: accounts (`slot`) whose key is still in the database because moving it failed. */
   private keysLeftInDb = new Set<string>();
