@@ -17,9 +17,13 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   const guide = dialog.getByRole('link', { name: en.taskGroup.goalExamplesLink });
   await expect(guide).toHaveAttribute('href', /\/docs\/projects\/#goal-examples$/);
   await expect(guide).toHaveAttribute('target', '_blank');
+  // File permission, soft budget limit, start mode and review live under More settings, below Project folder.
+  const more = dialog.locator('details.chat-options.more-settings');
+  await expect(more).not.toHaveAttribute('open', '');
+  await more.locator('> summary').click();
   // Review start mode explains that users can edit and adjust planned tasks before starting.
   await expect(dialog.getByText(en.taskGroup.start.review.hint)).toBeVisible();
-  // File permission sits below Project folder and defaults to Approve for me.
+  // File permission sits inside More settings below Project folder and defaults to Approve for me.
   const permGroup = dialog.getByRole('group', { name: en.team.permission });
   await expect(permGroup.getByRole('button', { name: en.permissions.auto.label, exact: true })).toHaveAttribute('aria-pressed', 'true');
   const [folderBox, permBox] = await Promise.all([
@@ -82,6 +86,7 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   await dialog.getByRole('checkbox', { name: 'Google Drive' }).check();
   await dialog.getByRole('checkbox', { name: 'Google Drive' }).press('Escape');
   await dialog.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Planning');
+  if (!(await more.evaluate((el) => el.hasAttribute('open')))) await more.locator('> summary').click();
   await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
   // Picking Read-only persists on the project and becomes the default for New task inside it.
   await permGroup.getByRole('button', { name: en.permissions['read-only'].label, exact: true }).click();

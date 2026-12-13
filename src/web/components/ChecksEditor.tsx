@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   CHECK_LIMITS,
   CONVENTIONAL_COMMIT_PATTERN,
@@ -56,10 +56,6 @@ interface Props {
   cwds?: string[];
   /** Told while the lead agent writes the rules: the editor around them holds its Save meanwhile. */
   onDrafting?: (busy: boolean) => void;
-  /** Optional extra controls rendered inside the Advanced settings disclosure (e.g. soft budget limits). */
-  extra?: ReactNode;
-  /** Open the Advanced settings disclosure when true (e.g. clicking a header budget badge or on validation error). */
-  openExtra?: boolean;
 }
 
 /** What team checks' commands can do on the server's computer (`GET /api/checks/environment`). */
@@ -84,7 +80,7 @@ const newId = () => Math.random().toString(36).slice(2, 10);
  * with rules opens at its summary, each step a click away; the editor around it saves. In Team settings
  * and templates, folded away until it is opened, or while it has rules.
  */
-export function ChecksEditor({ value, onChange, permission, convId, cwds, env, variant, onDrafting, extra, openExtra }: Props) {
+export function ChecksEditor({ value, onChange, permission, convId, cwds, env, variant, onDrafting }: Props) {
   const t = useT();
   const { checkAutoFixes } = useLimits();
   const f = t.checks.flow;
@@ -223,12 +219,8 @@ export function ChecksEditor({ value, onChange, permission, convId, cwds, env, v
   const wrongPath = badPath(paths);
   const wrongPattern = badCommitPattern(pattern);
   const rules = ruleCount(value);
-  // Open when it starts with rules or requested by `openExtra`, and stays as the user leaves it.
-  const detailsRef = useRef<HTMLDetailsElement>(null);
-  const [openAtStart] = useState(() => ruleCount(value) > 0 || Boolean(openExtra));
-  useEffect(() => {
-    if (openExtra && detailsRef.current) detailsRef.current.open = true;
-  }, [openExtra]);
+  // Open when it starts with rules, and stays as the user leaves it.
+  const [openAtStart] = useState(() => ruleCount(value) > 0);
   // The opening each system has; both while the server's system is not known yet.
   const mac = !env || env.platform === 'darwin';
   const linux = !env || env.platform === 'linux';
@@ -510,13 +502,12 @@ export function ChecksEditor({ value, onChange, permission, convId, cwds, env, v
   );
   if (variant === 'defaults') return body;
   return (
-    <details ref={detailsRef} className="field checks-editor" open={openAtStart}>
+    <details className="field checks-editor" open={openAtStart}>
       <summary>
         <span>{variant === 'template' ? t.checks.title : t.checks.advancedSettings}</span>
         {sentences.length > 0 && <span className="muted small"> · {t.checks.count(sentences.length)}</span>}
       </summary>
       {body}
-      {extra && <div className="advanced-extra">{extra}</div>}
     </details>
   );
 }

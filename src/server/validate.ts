@@ -449,7 +449,7 @@ export function validateNativeOn(parts: unknown, field = 'nativeOn'): NativeOnPa
  * An account update: a name, its key (null to remove), and how it runs: strings, a valid effort,
  * `nativeOff` and `nativeOn` lists of known parts, `nativeItems` lists of ids by known kind.
  */
-export function validateAccountUpdate(input: unknown): ProviderAccountUpdate {
+export function validateAccountUpdate(input: unknown, provider?: Provider): ProviderAccountUpdate {
   const u = (input ?? {}) as Record<string, unknown>;
   const out: ProviderAccountUpdate = {};
   if (u.label !== undefined) out.label = validAccountLabel(u.label);
@@ -461,6 +461,16 @@ export function validateAccountUpdate(input: unknown): ProviderAccountUpdate {
   const model = optionalString(u.defaultModel, 'defaultModel');
   if (model !== undefined) out.defaultModel = model;
   if (u.defaultEffort !== undefined) out.defaultEffort = validEffort(optionalString(u.defaultEffort, 'defaultEffort'), 'default') ?? '';
+  if (u.defaultLimits !== undefined) {
+    if (u.defaultLimits === null) {
+      out.defaultLimits = null;
+    } else if (typeof u.defaultLimits !== 'object' || Array.isArray(u.defaultLimits)) {
+      bad(t().invalidField('defaultLimits'));
+    } else if (provider) {
+      const { limits } = validAgentLimits(provider, u.defaultLimits, PROVIDER_LABEL[provider]);
+      out.defaultLimits = limits ?? null;
+    }
+  }
   if (u.nativeOff !== undefined) out.nativeOff = validateNativeOff(u.nativeOff);
   if (u.nativeItems !== undefined) out.nativeItems = validateNativeItems(u.nativeItems);
   if (u.nativeOn !== undefined) out.nativeOn = validateNativeOn(u.nativeOn);
@@ -510,7 +520,7 @@ export function validateVoiceUpdate(input: unknown): VoiceSettingsUpdate {
  */
 export function validateProviderUpdate(input: unknown): ProviderSettingsUpdate {
   const u = (input ?? {}) as Record<string, unknown>;
-  for (const field of ['defaultModel', 'defaultEffort', 'nativeOff', 'nativeItems', 'nativeOn']) {
+  for (const field of ['defaultModel', 'defaultEffort', 'defaultLimits', 'nativeOff', 'nativeItems', 'nativeOn']) {
     if (u[field] !== undefined) bad(t().invalidField(field));
   }
   const out: ProviderSettingsUpdate = {};

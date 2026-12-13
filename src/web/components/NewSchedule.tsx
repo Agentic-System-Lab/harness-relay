@@ -33,6 +33,8 @@ import { FlowBack, FlowDraftNotice } from './Flow';
 import { teamProblems, type Team } from './TeamEditor';
 import { Loading } from './Loading';
 import { newChatSkills } from './SkillMenu';
+import { BudgetFields } from './BudgetFields';
+import { budgetToDraft, formatBudgetSummary, parseBudgetDraft } from '../budget';
 
 export interface NewAutomationDraft {
   apps?: DraftApp[];
@@ -229,6 +231,9 @@ export function NewSchedule({
   };
 
   const last = step === LAST_STEP;
+  const budgetDraft = draft.budget ?? budgetToDraft(undefined);
+  const parsedBudget = parseBudgetDraft(budgetDraft);
+  const budgetSummary = formatBudgetSummary(parsedBudget.value, t.budget.title);
   return (
     <CreationPage
       title={t.newSchedule.title}
@@ -265,6 +270,7 @@ export function NewSchedule({
           ...cwdsOf(team.settings).map(folderName),
           team.settings.autoConfirm ? t.newSchedule.useTeam : t.newChat.waitForMe,
           team.settings.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
+          ...(budgetSummary ? [budgetSummary] : []),
         ].join(' · ')}
       >
         <CreationOptions
@@ -276,8 +282,9 @@ export function NewSchedule({
           onDrafting={setChecksDrafting}
           checksApart
         />
-        {/* How the team starts and its review, then its templates, then the team checks. */}
+        {/* How the team starts and its review, then soft budget, then templates, then team checks. */}
         <CreationTeamOptions team={team} onTeam={(next) => update({ team: next })} automaticLabel={t.newSchedule.useTeam} />
+        <BudgetFields value={budgetDraft} onChange={(budget) => edit({ budget })} disabled={busy} error={parsedBudget.error} />
         <TemplateLibrary providers={providers} catalog={catalog} />
         <CreationChecks
           team={team}

@@ -5936,6 +5936,8 @@ export interface AccountRunSettings {
   defaultModel: string;
   /** Reasoning effort used when an agent of this account does not specify one; empty = the CLI's own. */
   defaultEffort: string;
+  /** Default per-member turn/session limit (`AGENT_LIMITS`) when an agent of this account specifies none; absent = none. */
+  defaultLimits?: AgentLimits;
   /** What the CLI loads by itself in this account's home that Harness Relay's runs leave out, all of a kind (see NATIVE_OFF_SUPPORT). */
   nativeOff: NativePart[];
   /** Single items Harness Relay's runs leave out (see NATIVE_ITEM_SUPPORT). */
@@ -5965,6 +5967,8 @@ export interface ProviderAccountUpdate {
   apiKey?: string | null;
   defaultModel?: string;
   defaultEffort?: string;
+  /** Default per-member limit (`AGENT_LIMITS`) for this account; `null` clears it. */
+  defaultLimits?: AgentLimits | null;
   /** The whole list, replacing the current one; parts the CLI cannot leave out are dropped. */
   nativeOff?: NativePart[];
   /** All the single items, replacing the current ones; kinds the CLI cannot leave out are dropped. */
@@ -6012,6 +6016,8 @@ export interface ProviderModels {
   /** What actually runs when an agent leaves the field on "default": the account's Relay setting first, then the CLI default. */
   defaultModel?: string;
   defaultEffort?: string;
+  /** Default per-member limit configured in Settings → Members for this account, when its CLI has one (`AGENT_LIMITS`). */
+  defaultLimits?: AgentLimits;
   source: 'cli' | 'builtin';
   error?: string;
 }

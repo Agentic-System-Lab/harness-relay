@@ -1356,6 +1356,23 @@ a.task-badge span {
   padding-bottom: 8px;
 }
 
+.new-project-fields > .chat-options.more-settings {
+  margin-top: 0;
+}
+
+.new-project-more-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 14px;
+  min-width: 0;
+}
+
+.new-project-more-fields .budget-fields,
+.project-settings-drawer .budget-fields {
+  margin-top: 0;
+}
+
 /* New project's choice of how it starts: a radio, its label and a line under it, each. */
 .task-start-choice {
   border: 0;

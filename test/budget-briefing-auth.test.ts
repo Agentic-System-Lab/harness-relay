@@ -1337,4 +1337,68 @@ describe('Item 3: Proactive Auth / Sign-In Expiry Detection & User Notification'
     expect(sentPushes).toHaveLength(1);
     expect(sentPushes[0]!.tag).toContain('codex');
   });
+
+  it('inherits per-account defaultLimits from Settings -> Members, validates API updates, and returns budgetStatuses on POST /api/conversations', async () => {
+    const providers = new ProviderService(settings);
+    const push = new PushService(db);
+    const app = createApp({ auth: null, store, orchestrator, providers, settings, hub: new Hub(), push });
+    const req = (method: string, path: string, body?: unknown) =>
+      app.request(path, {
+        method,
+        headers: { Host: '127.0.0.1:8789', Origin: 'http://127.0.0.1:8789', 'Content-Type': 'application/json', 'X-Relay-Lang': 'en' },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    const seenLimits: Array<Record<string, number> | undefined> = [];
+    const origRun = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      seenLimits.push(opts.limits ? { ...opts.limits } : undefined);
+      opts.onEvent({ type: 'text', text: 'done' });
+      return { sessionId: 's-default-limit', costUsd: 0.25, inputTokens: 100, outputTokens: 50 };
+    };
+    try {
+      // 1) Provider-level route rejects defaultLimits; account-level route validates & saves it
+      const badProviderPut = await req('PUT', '/api/settings/providers/claude', { defaultLimits: { usd: 3 } });
+      expect(badProviderPut.status).toBe(400);
+
+      const badRange = await req('PUT', '/api/settings/providers/claude/accounts/default', { defaultLimits: { usd: 0 } });
+      expect(badRange.status).toBe(400);
+
+      const okPut = await req('PUT', '/api/settings/providers/claude/accounts/default', { defaultLimits: { usd: 3.5 } });
+      expect(okPut.status).toBe(200);
+      expect(settings.defaultLimits('claude', '')).toEqual({ usd: 3.5 });
+
+      // 2) POST /api/conversations with budget persists it and returns budgetStatuses immediately
+      const createdRes = await req('POST', '/api/conversations', {
+        agents: [{ id: 'a1', name: 'Builder', provider: 'claude', role: '' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: project },
+        budget: { maxCostUsd: 10 },
+      });
+      expect(createdRes.status).toBe(200);
+      const created = (await createdRes.json()) as Conversation;
+      expect(created.budget).toEqual({ maxCostUsd: 10 });
+      expect(created.budgetStatuses).toHaveLength(1);
+      expect(created.budgetStatuses![0]!.scope).toBe('conversation');
+
+      // 3) Agent with no per-member limits inherits Settings -> Members default ($3.50, tighter than $10 conv cap)
+      await withLang('en', () => orchestrator.send(created.id, 'First task'));
+      await orchestrator.settled(5_000);
+      expect(seenLimits[0]).toEqual({ usd: 3.5 });
+
+      // 4) Explicit per-member override ($1.25) takes precedence over account default ($3.50)
+      const c = store.get(created.id)!;
+      c.agents[0]!.limits = { usd: 1.25 };
+      store.saveMeta(c);
+      await withLang('en', () => orchestrator.send(created.id, 'Second task'));
+      await orchestrator.settled(5_000);
+      expect(seenLimits[1]).toEqual({ usd: 1.25 });
+
+      // 5) Clearing account default with null removes fallback
+      const clearRes = await req('PUT', '/api/settings/providers/claude/accounts/default', { defaultLimits: null });
+      expect(clearRes.status).toBe(200);
+      expect(settings.defaultLimits('claude', '')).toBeUndefined();
+    } finally {
+      runners.claude.run = origRun;
+    }
+  });
 });

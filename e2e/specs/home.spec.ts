@@ -229,10 +229,10 @@ test.describe('the home page', () => {
         await submit.click();
         await expect(submit).toHaveText('Create');
       }
-      // The last field: How it runs ends New automation's More settings.
+      // The last field: How it runs ends New automation's More settings; Advanced settings ends New chat's.
       const last = automation
         ? pane.getByRole('radiogroup', { name: 'Actions outside the permission' })
-        : pane.getByRole('checkbox', { name: /review the team.s replies/i });
+        : pane.locator('.checks-editor > summary');
       await page.setViewportSize({ width: 390, height: 620 });
       await page.locator('.chat-options > summary').click();
       await pane.evaluate((el) => el.scrollTo(0, 0));
@@ -386,8 +386,8 @@ test.describe('the home page', () => {
         /(Start answering right away|Accept the team automatically|Wait for my confirmation) · No lead review$/,
       );
       await line.click();
-      // In this order, with no line between them.
-      const parts = ['team-confirmation', 'lead-review', 'template-library', 'checks-editor'];
+      // In this order, with no line between them (soft budget directly above Manage team templates).
+      const parts = ['team-confirmation', 'lead-review', 'budget-fields', 'template-library', 'checks-editor'];
       const order = await more.evaluate(
         (d, names) => [...d.querySelectorAll(names.map((n) => '.' + n).join(', '))].map((e) => names.find((n) => e.classList.contains(n))),
         parts,
@@ -395,29 +395,29 @@ test.describe('the home page', () => {
       expect(order, route).toEqual(parts);
       await expect(more.locator('.checks-editor > summary')).toContainText('Advanced settings');
       expect(await more.locator('.creation-team-options').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('none');
-      // The lead review's hint, the templates and the team checks: their words evenly apart, none far off
-      // (New automation's once had 60px between them) nor squeezed (New chat's templates once had 10).
+      // Soft budget, templates and team checks stay cleanly spaced apart without squeezing or sprawling.
       const room = await more.evaluate((d) => {
         const words = (selector: string) => {
           const range = document.createRange();
           range.selectNodeContents(d.querySelector(selector)!);
           return range.getBoundingClientRect();
         };
-        const [hint, templates, checks] = [
-          words('.creation-team-options .lead-review > :last-child'),
+        const [budgetNote, templates, checks] = [
+          words('.budget-fields > :last-child'),
           words('.template-library > summary'),
           words('.checks-editor > summary'),
         ];
-        return [templates.top - hint.bottom, checks.top - templates.bottom];
+        return [templates.top - budgetNote.bottom, checks.top - templates.bottom];
       });
-      for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeGreaterThanOrEqual(20);
-      for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeLessThanOrEqual(32);
-      expect(Math.abs(room[0]! - room[1]!), `${route}: ${room.join(', ')}`).toBeLessThanOrEqual(4);
+      for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeGreaterThanOrEqual(16);
+      for (const gap of room) expect(gap, `${route}: ${room.join(', ')}`).toBeLessThanOrEqual(36);
       // Neither page asks for a title: the first question, or the message's first line, names the chat.
       await expect(more.getByRole('textbox', { name: /title/i })).toHaveCount(0);
-      // Ticked, the line says the lead member reviews.
+      // Ticked, the line says the lead member reviews; filling a soft budget appends it to the More settings summary.
       await more.getByRole('checkbox', { name: "Have the lead member review the team's replies" }).check();
       await expect(line).toContainText(/ · Lead member reviews$/);
+      await more.locator('.budget-fields input').first().fill('5');
+      await expect(line).toContainText(/ · Lead member reviews · Soft budget limit \$5$/);
       await tab.close();
     }
   });

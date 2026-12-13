@@ -922,6 +922,10 @@ test.describe('projects', () => {
       const dialog = newProjectPage(page);
       await dialog.getByRole('textbox', { name: 'Project name' }).fill(name);
       await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill(goal);
+      const more = dialog.locator('details.chat-options.more-settings');
+      if (!(await more.evaluate((el) => el.hasAttribute('open')))) {
+        await more.locator('> summary').click();
+      }
       await dialog.getByRole('radio', { name: start }).check();
       await dialog.getByRole('button', { name: 'Create project' }).click();
       await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
@@ -1042,6 +1046,7 @@ test.describe('projects', () => {
     await expect(planned('Write the rules')).toHaveCount(0);
     await expect(plan).toHaveCount(0);
     await chooseToCreate(page, 'New project');
+    await page.locator('details.chat-options.more-settings > summary').click();
     await expect(page.getByRole('radio', { name: /I look first/ })).toBeChecked();
 
     // No plan: why, Plan again and Not now.
@@ -1190,6 +1195,7 @@ test.describe('projects', () => {
     await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Build a minesweeper game');
     // Suggested from its name, made when the project is.
     await expect(dialog.locator('.cwd-chip')).toHaveAttribute('title', /[\\/]Minesweeper$/);
+    await dialog.locator('details.chat-options.more-settings > summary').click();
     await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
     await dialog.getByRole('button', { name: 'Create project' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Minesweeper' })).toBeVisible();

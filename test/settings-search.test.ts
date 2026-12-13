@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PROVIDERS, PROVIDER_LABEL } from '../src/shared/types';
+import { PROVIDERS, PROVIDER_LABEL, isOpenProvider } from '../src/shared/types';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import { LIMIT_GROUPS, limitGroupAnchor } from '../src/web/runtimeLimits';
@@ -16,6 +16,7 @@ import {
 } from '../src/web/route';
 import {
   LEAD_ROWS,
+  envAnchor,
   entryHref,
   entryShown,
   keywordList,
@@ -44,7 +45,12 @@ describe('settings search: what it finds', () => {
         list.filter((e) => e.item === item),
         item,
       ).toHaveLength(1);
-    for (const anchor of [...Object.values(LEAD_ROWS), OAUTH_SETTINGS, ...LIMIT_GROUPS.map((g) => limitGroupAnchor(g.id))])
+    for (const anchor of [
+      ...Object.values(LEAD_ROWS),
+      ...PROVIDERS.filter((p) => !isOpenProvider(p)).map(envAnchor),
+      OAUTH_SETTINGS,
+      ...LIMIT_GROUPS.map((g) => limitGroupAnchor(g.id)),
+    ])
       expect(
         list.filter((e) => e.anchor === anchor),
         anchor,
@@ -246,14 +252,19 @@ describe('settings search: what the page shows', () => {
     }
   });
 
-  it('lists Environment variables only while a member’s CLI has variables to pass on', () => {
-    expect(entryShown(entry('env'), none)).toBe(false);
-    expect(entryShown(entry('env'), loaded)).toBe(false);
-    expect(entryShown(entry('env'), all)).toBe(true);
+  it('lists Environment variables rows on sign-in member cards only while a member’s CLI has variables to pass on', () => {
+    expect(entryShown(entry('claude#env'), none)).toBe(false);
+    expect(entryShown(entry('claude#env'), loaded)).toBe(false);
+    expect(entryShown(entry('claude#env'), all)).toBe(true);
+    expect(first('en', 'environment variables')).toBe('claude#env');
+    expect(first('zh-TW', '環境變數')).toBe('claude#env');
+    expect(entry('claude#env').where).toEqual(['Members', 'Claude Code']);
   });
 
   it('lists every other card, row and member whatever the page has', () => {
-    const always = entries.en.filter((e) => !['lead', 'sessions', 'env'].includes(e.section) && e.item !== 'hooks' && e.item !== 'checks');
+    const always = entries.en.filter(
+      (e) => !['lead', 'sessions'].includes(e.section) && !e.id.endsWith('#env') && e.item !== 'hooks' && e.item !== 'checks',
+    );
     expect(always.length).toBeGreaterThan(40);
     for (const e of always) expect(entryShown(e, none), e.id).toBe(true);
   });

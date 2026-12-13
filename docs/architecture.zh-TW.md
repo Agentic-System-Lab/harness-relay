@@ -577,7 +577,7 @@ ACP 沒有規定 CLI 的 `inputTokens` 與 `outputTokens` 是否包含快取的 
 
 ### 成員自己的上限
 
-CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可以有自己的上限（`AgentConfig.limits`，型別 `AgentLimits`：以 JSON 存在 `conversation_agents.limits` 與 `preset_agents.limits`，schema 版本 39），在團隊編輯器中設定（以一行顯示目前的值，按 **調整** 打開，和成員的工具一樣；留白表示不設）。只會保留它的 CLI 有的那一種（`agentLimitsFor()`：store、`validateAgents()`（超出範圍時以 400 拒絕）與執行時都是如此）；它跟著範本與分支走，成員在首席 agent 組隊與修改團隊後留下來時也會保留，和工具一樣。各轉接器把它交給自己的 CLI（`RunOptions.limits`）：
+CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可以有自己的上限（`AgentConfig.limits`，型別 `AgentLimits`：以 JSON 存在 `conversation_agents.limits` 與 `preset_agents.limits`，schema 版本 39），在團隊編輯器中設定（以一行顯示目前的值，按 **調整** 打開，和成員的工具一樣；留白表示不設，若帳號有設預設值則顯示並沿用該預設值）。每個帳號也可以直接在 **設定 → 成員** 的各成員卡片設定預設上限（`AccountRunSettings.defaultLimits`，存於 `provider_settings.default_limits` 與 `provider_accounts.default_limits`，schema 版本 78，經由 `PUT /api/settings/providers/:provider/accounts/:account` 更新並帶入 `ProviderModels.defaultLimits`），使用該帳號的成員未在團隊設定個別覆寫時會自動套用（例如 Claude Code 的「每一輪的費用上限（美元）」）。只會保留它的 CLI 有的那一種（`agentLimitsFor()`：store、`validateAgents()`、`validateAccountUpdate()`（超出範圍時以 400 拒絕）與執行時都是如此）；它跟著範本與分支走，成員在首席 agent 組隊與修改團隊後留下來時也會保留，和工具一樣。各轉接器把它交給自己的 CLI（`RunOptions.limits`）：
 
 | CLI | 上限 | 做法 | 查證 |
 | --- | --- | --- | --- |
@@ -594,9 +594,9 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 
 | 層級 | 儲存位置 | 累計用量來源 | 設定方式 |
 | --- | --- | --- | --- |
-| **對話** | `conversations.budget`（`conv.budget`） | 此對話中所有已記錄的 agent 回覆（`Store.conversationUsage()`） | `POST /api/conversations`、`PATCH /api/conversations/:id`、團隊設定 → 進階設定 |
-| **專案** | `conversation_groups.task_budget`（`group.task.budget`） | 此專案內所有討論串的 agent 回覆總和（`Store.projectUsage()`） | `PUT /api/groups/:id/task`、專案設定 → 進階設定 |
-| **自動任務（排程）** | `schedules.budget`（`schedule.budget`） | 所有標記為該排程 `messages.schedule_id` 的 agent 回覆，橫跨同對話與每次開新對話的執行（`Store.scheduleUsage()`） | `PUT /api/conversations/:id/schedule`、`POST /api/schedules`、自動任務抽屜 |
+| **對話** | `conversations.budget`（`conv.budget`） | 此對話中所有已記錄的 agent 回覆（`Store.conversationUsage()`） | `POST /api/conversations`、`PATCH /api/conversations/:id`、新對話（**更多設定**，在**管理團隊範本**上方）、團隊設定（在**進階設定**上方） |
+| **專案** | `conversation_groups.task_budget`（`group.task.budget`） | 此專案內所有討論串的 agent 回覆總和（`Store.projectUsage()`） | `PUT /api/groups/:id/task`、新專案（**更多設定**，在**檔案權限**下方）、專案設定（在**檔案權限**下方） |
+| **自動任務（排程）** | `schedules.budget`（`schedule.budget`） | 所有標記為該排程 `messages.schedule_id` 的 agent 回覆，橫跨同對話與每次開新對話的執行（`Store.scheduleUsage()`） | `PUT /api/conversations/:id/schedule`、`POST /api/schedules`、新自動任務（**更多設定**，在**管理團隊範本**上方）、自動任務抽屜 |
 
 - **全入口 Fail-closed 閘門。** 每個啟動或延續回合的路徑，都會在啟動 CLI 回合或產生副作用之前，經由 `checkBudgetHierarchy()` 依序檢查 `對話 → 專案 → 自動任務`：
 

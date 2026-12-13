@@ -17,6 +17,8 @@ import { readUploads, type PendingFile } from './MessageFiles';
 import { newChatSkills } from './SkillMenu';
 import { PermissionField, ProjectFolderField, ReviewField, StartField } from './TaskDialogs';
 import { TaskInput } from './TaskInput';
+import { BudgetFields } from './BudgetFields';
+import { budgetToDraft, formatBudgetSummary, parseBudgetDraft, type BudgetDraft } from '../budget';
 import '../taskBoard.css';
 
 /** New project's form, kept by the signed-in application while the user visits another page. */
@@ -28,6 +30,8 @@ export interface NewProjectDraft {
   /** The folder the user chose (none, once cleared); until then, the server's suggestion for the name. */
   root?: string[];
   permission: PermissionLevel;
+  /** Optional soft spending limit draft for the project. */
+  budget?: BudgetDraft;
   /** How it starts: the lead member plans its chats for review first, by default. */
   start: ProjectStart;
   /** How its tasks go on once one finishes: the user reviews each one first, by default. */
@@ -106,7 +110,12 @@ export function NewProject({
     };
   }, [named, chosen]);
   const folder = chosen ? draft.root![0] : suggestion;
-  const ready = Boolean(keptGoal && !overLimit && !appChoices.checkingSelection && named && folder);
+  const budgetDraft = draft.budget ?? budgetToDraft(undefined);
+  const parsedBudget = parseBudgetDraft(budgetDraft);
+  const budgetProblem =
+    parsedBudget.error === 'costUsd' ? t.budget.invalidCost : parsedBudget.error === 'tokens' ? t.budget.invalidTokens : undefined;
+  const budgetSummary = formatBudgetSummary(parsedBudget.value, t.budget.title);
+  const ready = Boolean(keptGoal && !overLimit && !parsedBudget.error && !appChoices.checkingSelection && named && folder);
 
   const made = (id: string, project: boolean) => {
     onDraft(() => emptyProjectDraft);
@@ -134,6 +143,7 @@ export function NewProject({
           return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments, draft.permission, {
             review: draft.review,
             start: skilled ? 'manual' : draft.start,
+            ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
           });
         },
         (missing) => confirm(k.confirmCreateRoot(missing)),
@@ -185,6 +195,7 @@ export function NewProject({
       }
       busy={busy}
       error={error}
+      problem={budgetProblem}
       onSubmit={() => void make()}
       submitLabel={k.create}
       disabled={!ready}
@@ -231,15 +242,31 @@ export function NewProject({
           )}
         </div>
         <ProjectFolderField id="project-root" value={folder ? [folder] : []} onChange={(root) => edit({ root })} />
-        <PermissionField value={draft.permission} disabled={busy} onChange={(permission) => edit({ permission })} />
-        {skilled ? (
-          <p className="muted small task-start-skills" role="note">
-            {k.start.skills}
-          </p>
-        ) : (
-          <StartField value={draft.start} options={projectStartOptions(false)} existing={false} onChange={(start) => edit({ start })} />
-        )}
-        <ReviewField value={draft.review} disabled={busy} onChange={(review) => edit({ review })} />
+        <details className="chat-options more-settings">
+          <summary>
+            <strong>{t.newChat.options}</strong>
+            <span className="muted small">
+              {[
+                t.permissions[draft.permission].label,
+                ...(budgetSummary ? [budgetSummary] : []),
+                ...(skilled ? [] : [k.start[draft.start].label]),
+                k.review[draft.review].label,
+              ].join(' · ')}
+            </span>
+          </summary>
+          <div className="new-project-more-fields">
+            <PermissionField value={draft.permission} disabled={busy} onChange={(permission) => edit({ permission })} />
+            <BudgetFields value={budgetDraft} disabled={busy} error={parsedBudget.error} onChange={(budget) => edit({ budget })} />
+            {skilled ? (
+              <p className="muted small task-start-skills" role="note">
+                {k.start.skills}
+              </p>
+            ) : (
+              <StartField value={draft.start} options={projectStartOptions(false)} existing={false} onChange={(start) => edit({ start })} />
+            )}
+            <ReviewField value={draft.review} disabled={busy} onChange={(review) => edit({ review })} />
+          </div>
+        </details>
       </div>
     </CreationPage>
   );

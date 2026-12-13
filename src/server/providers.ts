@@ -299,12 +299,14 @@ export class ProviderService {
       this.modelCache.set(slot(p, id), entry);
     }
     const d = await entry.models;
+    const defaultLimits = this.settings.defaultLimits(p, id);
     return {
       ...d,
       ...(id ? { account: id } : {}),
       defaultModel: this.settings.defaultModel(p, id) || d.cliDefaultModel,
       // Model-specific defaults (e.g. codex catalog) are applied by the client per selected model.
       defaultEffort: this.settings.defaultEffort(p, id) || d.cliDefaultEffort,
+      ...(defaultLimits ? { defaultLimits } : {}),
     };
   }
 

@@ -427,7 +427,9 @@ test.describe('skills picked with /', () => {
     const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Skilled');
     const goal = dialog.getByRole('textbox', { name: en.taskGroup.goalLabel });
-    await expect(dialog.getByRole('group', { name: en.taskGroup.start.legend })).toBeVisible();
+    const more = dialog.locator('details.chat-options.more-settings');
+    await more.locator('> summary').click();
+    await expect(more.getByRole('group', { name: en.taskGroup.start.legend })).toBeVisible();
     // Escape closes the menu, not the dialog.
     await goal.pressSequentially('/');
     await expect(page.getByRole('listbox', { name: 'Skills' })).toBeVisible();
@@ -438,8 +440,8 @@ test.describe('skills picked with /', () => {
     await pickSkill(page, goal, 'alpha');
     await goal.pressSequentially('ship the site');
     // In place of how it starts: one task that sends the goal with the skill.
-    await expect(dialog.getByRole('group', { name: en.taskGroup.start.legend })).toHaveCount(0);
-    await expect(dialog.getByRole('note').filter({ hasText: en.taskGroup.start.skills })).toBeVisible();
+    await expect(more.getByRole('group', { name: en.taskGroup.start.legend })).toHaveCount(0);
+    await expect(more.getByRole('note').filter({ hasText: en.taskGroup.start.skills })).toBeVisible();
     await dialog.getByRole('button', { name: en.taskGroup.create }).click();
     await page.waitForURL(/#\/c\//);
     const sent = page.locator('.msg-user').filter({ hasText: 'ship the site' });

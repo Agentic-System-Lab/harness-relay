@@ -11,15 +11,17 @@ import { useT } from '../i18n';
  * ones the user passes on to it all the same (src/server/agentEnv.ts). Names only, never a value.
  */
 export function AgentEnvSettings({
+  id,
   provider,
   view,
   onSettings,
   titled,
 }: {
+  id?: string;
   provider: Provider;
   view: ProviderEnvView;
   onSettings: (s: SettingsView) => void;
-  /** Under its CLI's name (Settings → Advanced lists every CLI's), rather than its own. */
+  /** Under its CLI's name, rather than "Environment variables". */
   titled?: boolean;
 }) {
   const t = useT();
@@ -53,7 +55,7 @@ export function AgentEnvSettings({
   };
 
   return (
-    <details className="sub agent-env">
+    <details className="sub agent-env" id={id}>
       <summary>
         {titled ? cli : e.title}
         {view.withheld.length > 0 && e.summaryWithheld(view.withheld.length)}

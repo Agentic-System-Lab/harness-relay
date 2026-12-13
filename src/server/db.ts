@@ -1034,6 +1034,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE schedules ADD COLUMN budget TEXT;
   ALTER TABLE messages ADD COLUMN schedule_id TEXT;
   CREATE INDEX IF NOT EXISTS messages_by_schedule ON messages(schedule_id) WHERE schedule_id IS NOT NULL;`,
+  // 78: optional per-account default member limits (`AgentLimits`, JSON, e.g. Claude Code's per-turn USD cap)
+  // configured in Settings → Members and inherited when a member sets no override of its own.
+  `ALTER TABLE provider_settings ADD COLUMN default_limits TEXT NOT NULL DEFAULT '';
+  ALTER TABLE provider_accounts ADD COLUMN default_limits TEXT NOT NULL DEFAULT '';`,
 ];
 
 /**

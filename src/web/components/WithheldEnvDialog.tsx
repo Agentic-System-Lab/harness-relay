@@ -41,7 +41,7 @@ export function WithheldEnvDialog({ items, onClose }: { items: { provider: Provi
         <p className="muted small">{n.hint}</p>
         <footer className="update-foot">
           <span className="update-buttons">
-            <a className="ghost withheld-env-open" href={settingsHref('env')} onClick={onClose}>
+            <a className="ghost withheld-env-open" href={settingsHref(items[0]?.provider ?? 'members')} onClick={onClose}>
               {n.open}
             </a>
             <button type="button" className="primary" onClick={onClose}>

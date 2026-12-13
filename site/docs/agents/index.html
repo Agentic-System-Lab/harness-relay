@@ -605,7 +605,9 @@
             <p>
               A key you export in the shell that starts Harness Relay goes only to its own member: Claude Code does not get your
               <code>OPENAI_API_KEY</code>, and no member gets <code>HF_TOKEN</code>. When a member needs one, say because the project's
-              tests call OpenAI, pass it on under <b>Settings → Advanced → Environment variables</b>, which lists the keys each member is not given.
+              tests call OpenAI, pass it on under <b>Environment variables</b> in that member's card in <b>Settings → Members</b>, which
+              lists the keys it is not given. Members whose CLI supports a turn or session cap (such as Claude Code's <b>Cost limit per
+              turn (USD)</b>) can also set a default limit directly in their card.
             </p>
           </section>
 

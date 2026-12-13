@@ -55,6 +55,12 @@ export const LEAD_ROWS = {
   focus: 'settings-lead-focus',
 } as const;
 
+/** The element id of a sign-in member card's Environment variables disclosure. */
+export const envAnchor = (p: Provider): string => `settings-env-${p}`;
+
+/** The element id of a member card's default per-turn/session limit disclosure (default account). */
+export const limitAnchor = (p: Provider): string => `settings-limit-${p}`;
+
 /** Names a member's CLI also goes by (its program, its maker), the same in every language. */
 const PROVIDER_WORDS: Record<Provider, string> = {
   claude: 'claude, Anthropic, workflows, ultracode',
@@ -119,6 +125,18 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       keywords: keywordList(PROVIDER_WORDS[p]),
       shared: words(open ? 'openAgent' : 'member'),
     });
+    if (!open) {
+      entries.push({
+        id: `${p}#env`,
+        section: p,
+        anchor: envAnchor(p),
+        title: t.agentEnv.title,
+        description: t.agentEnv.cardHint,
+        where: [cat.members, PROVIDER_LABEL[p]],
+        keywords: words('env'),
+        shared: keywordList(PROVIDER_WORDS[p]),
+      });
+    }
   }
   card('backends', s.backends.title, s.backends.hint, 'backends');
 
@@ -208,7 +226,6 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
     });
   }
   card('sandboxes', t.sandboxSetup.title, t.sandboxSetup.hint, 'sandboxes');
-  card('env', t.agentEnv.cardTitle, t.agentEnv.cardHint, 'env');
   card('limits', t.runtimeLimits.title, t.runtimeLimits.hint, 'limits');
   // Its groups, folded rows found by the names and environment variables of the limits in them.
   for (const group of LIMIT_GROUPS) {
@@ -345,7 +362,7 @@ export interface SettingsShown {
 
 /** Whether the page shows what an entry leads to now: the search lists only those. */
 export function entryShown(entry: SettingsEntry, shown: SettingsShown): boolean {
-  if (entry.section === 'env') return shown.settings && shown.env;
+  if (entry.id.endsWith('#env')) return shown.settings && shown.env;
   if (entry.section === 'lead' || entry.section === 'sessions' || entry.item === 'hooks' || entry.item === 'checks') return shown.settings;
   return true;
 }

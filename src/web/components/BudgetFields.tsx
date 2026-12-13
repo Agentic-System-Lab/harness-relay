@@ -1,22 +1,24 @@
-import { useId } from 'react';
+import { useId, type RefObject } from 'react';
 import { BUDGET_LIMITS, type BudgetStatus } from '../../shared/types';
 import { formatBudgetBadge, type BudgetDraft } from '../budget';
 import { useT } from '../i18n';
 
 /**
  * Reusable soft budget inputs (USD cap + total token cap) for Conversation / Team settings,
- * Project settings, and Schedule forms.
+ * New chat, New project, Project settings, and Automation forms.
  */
 export function BudgetFields({
   value,
   onChange,
   disabled,
   error,
+  costInputRef,
 }: {
   value: BudgetDraft;
   onChange: (next: BudgetDraft) => void;
   disabled?: boolean;
   error?: 'costUsd' | 'tokens';
+  costInputRef?: RefObject<HTMLInputElement | null>;
 }) {
   const t = useT();
   const b = t.budget;
@@ -30,6 +32,7 @@ export function BudgetFields({
         <label className="field" htmlFor={costId}>
           <span>{b.costLabel}</span>
           <input
+            ref={costInputRef}
             id={costId}
             type="number"
             min={BUDGET_LIMITS.minCostUsd}

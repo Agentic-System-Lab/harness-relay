@@ -491,6 +491,8 @@ export const api = {
     dependsOn?: string[];
     /** Skills picked with `/` for the first message, each for a CLI (`newChatSkills()`'s menu). */
     skills?: SkillRequest[];
+    /** Optional soft spending limit for this conversation. */
+    budget?: BudgetLimit;
   }) => postTask<Conversation>('/api/conversations', b),
   updateConversation: (
     id: string,

@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 67 個 spec 檔、839 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 67 個 spec 檔、840 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -89,7 +89,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [沙箱需要的元件](#沙箱需要的元件) | [`sandbox-setup.spec.ts`](specs/sandbox-setup.spec.ts) | 7 | [使用者說明 → 安裝沙箱需要的元件](../docs/user-guide.zh-TW.md#安裝沙箱需要的元件)、[各平台的 OS 沙箱 → 由 Harness Relay 安裝它們需要的東西](../docs/sandboxing.zh-TW.md#由-harness-relay-安裝它們需要的東西) |
 | [在 Windows 上是腳本的 CLI](#在-windows-上是腳本的-cli) | [`windows.spec.ts`](specs/windows.spec.ts) | 5 | [架構 → CLI 轉接器](../docs/architecture.zh-TW.md#cli-轉接器) |
 | [帳號](#帳號) | [`accounts.spec.ts`](specs/accounts.spec.ts) | 35 | [使用者說明 → 多個帳號](../docs/user-guide.zh-TW.md#多個帳號)、[API key](../docs/user-guide.zh-TW.md#api-key選用)、[架構 → 帳號](../docs/architecture.zh-TW.md#帳號) |
-| [伺服器環境變數裡的金鑰](#伺服器環境變數裡的金鑰) | [`agent-env.spec.ts`](specs/agent-env.spec.ts) | 2 | [使用者說明 → 環境變數](../docs/user-guide.zh-TW.md#環境變數)、[架構 → 安全性](../docs/architecture.zh-TW.md#安全性) |
+| [伺服器環境變數裡的金鑰](#伺服器環境變數裡的金鑰) | [`agent-env.spec.ts`](specs/agent-env.spec.ts) | 3 | [使用者說明 → 環境變數](../docs/user-guide.zh-TW.md#環境變數)、[架構 → 安全性](../docs/architecture.zh-TW.md#安全性) |
 | [方案用量](#方案用量) | [`usage.spec.ts`](specs/usage.spec.ts) | 9 | [使用者說明 → 方案用量](../docs/user-guide.zh-TW.md#方案用量)、[架構 → Provider](../docs/architecture.zh-TW.md#provider狀態登入與模型) |
 | [各 CLI 自己載入的內容，以及 Grok 的信任](#各-cli-自己載入的內容以及-grok-的信任) | [`native.spec.ts`](specs/native.spec.ts) | 7 | [使用者說明 → 各 CLI 自己載入的內容](../docs/user-guide.zh-TW.md#各-cli-自己載入的內容)、[Subagent 與 workflow](../docs/user-guide.zh-TW.md#subagent-與-workflow)、[架構 → 各 CLI 自己載入的內容](../docs/architecture.zh-TW.md#各-cli-自己載入的內容) |
 | [成員的工作紀錄與 AgentsView](#成員的工作紀錄與-agentsview) | [`sessions.spec.ts`](specs/sessions.spec.ts) | 10 | [使用者說明 → 成員的工作紀錄](../docs/user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)、[架構 → Agent 的家目錄與 AgentsView](../docs/architecture.zh-TW.md#agent-的家目錄與-agentsview) |
@@ -142,7 +142,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- |
 | 新對話與新自動任務的固定操作區（兩個案例） | 長說明在文字框內捲動。內容少時外框隨內容縮短，送出按鈕固定在框內底部（新自動任務是**下一步**，最後一步是**建立**）。有無捲動箭頭時，按鈕列的上下留白都相等。組隊選項與首席審閱隨表單捲動，收在**更多設定**，打開前是收合的（新自動任務的在最後一步），點箭頭會往下捲。最後一個欄位完全可見時箭頭隱藏，包含下方只剩留白的情況，偏好減少動態效果時箭頭靜止，並在圓框內水平垂直置中。 |
 | 新對話與新自動任務預設「替我核准」，預設資料夾不能修改時為唯讀 | 預設資料夾是測試伺服器的專案資料夾時，新對話的**更多設定**那一行與新自動任務最後一步的那一行都寫著 **Approve for me**；預設資料夾改成家目錄（那裡的設定決定成員怎麼執行）時，兩者都寫著 **Read-only**。每次都在新的視窗裡，不帶前一次的草稿。 |
-| 更多設定：先是團隊怎麼開始與首席審閱，再來是範本，最後是團隊檢查，沒有標題欄；那一行寫著首席成員審不審閱 | 新對話與新自動任務的最後一步，各在新的視窗裡：**更多設定**那一行在團隊怎麼開始之後寫著 **No lead review**；展開後依序是組隊確認與首席審閱、**Manage team templates**、**Advanced settings**（團隊檢查），上方沒有分隔線（沒有上框線），也沒有標題欄；用滑鼠時，首席審閱的說明、**Manage team templates** 與 **Advanced settings** 的字彼此相距 20 到 32px，兩段相差不超過 4px（新自動任務的曾相距 60px，新對話的範本曾只離說明 10px）；勾選首席審閱後，那一行最後改為 **Lead member reviews**。 |
+| 更多設定：先是團隊怎麼開始與首席審閱，再來是軟預算上限、範本，最後是團隊檢查，沒有標題欄；那一行寫著首席成員審不審閱與軟預算上限 | 新對話與新自動任務的最後一步，各在新的視窗裡：**更多設定**那一行在團隊怎麼開始之後寫著 **No lead review**；展開後依序是組隊確認與首席審閱、**Soft budget limit**、**Manage team templates**、**Advanced settings**（團隊檢查），上方沒有分隔線（沒有上框線），也沒有標題欄；軟預算上限、範本與團隊檢查之間維持均勻間距；勾選首席審閱後，那一行最後改為 **Lead member reviews**，輸入軟預算上限後摘要行會即時附上該上限值。 |
 | 從收合側欄的首頁提出第一個問題 | 提問框寫著*What would you like the team to do?*，空白時下方有三個範例，每個都不需要使用者的檔案或帳號就能做完（**Plan a Tokyo trip**、**Make a focus timer**、**Explain compound interest**）：點一個會把完整的問題放進框裡並聚焦。資料夾、檔案權限、範本、組隊確認與審閱收在**更多設定**（More settings），預設收合，那一行寫著權限、資料夾名稱、團隊怎麼開始，以及首席成員審不審閱。問題尚未填寫、只有空白或清除後，即使有附檔也不能送出。瀏覽器裡第一次的新對話會直接開始回答。在手機版可從問題欄位用 Tab 移到下方第一個按鈕「常用 App」，按 Enter 展開選擇器。勾選與取消勾選會更新隨提問送出的 App 名單，從管理連線返回後，問題、附件與 App 選項仍在，也尚未建立對話或變更任何助理權限。前往首席 agent 設定也會保留資料夾、權限與組隊確認方式，對話以問題為名。問題和附件一起送出一次，首頁能回到待確認團隊，下一個對話反映記住的確認偏好。 |
 | 新對話與新自動任務的建立請求較慢時（各測一次） | 從設定返回後，失敗訊息、草稿與審閱選擇都保留（新自動任務回到摘要，上面寫著訊息）。重試成功時仍停留在設定，在手機寬度也能從該頁直接開啟剛建立的對話或自動任務、取得一次性 webhook 權杖。 |
 | app 打開時是首頁，點 logo 與名稱會回到首頁 | 首頁顯示 logo 與下面的標語；從新對話頁和對話中點側邊欄的 logo 與 **Harness Relay**（在首頁時標為目前的頁面），都會回到首頁（`#/`）。 |
@@ -756,7 +756,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | [太長、送不出去的訊息會在同一則回覆裡再問一次；卡片寫出原因，並把它寫的內容收起來](specs/task-groups.spec.ts) | Claude Code | 在（透過 API 建立的）專案裡，Hooks 給 Compare 寫了一則約 5,600 字的訊息（`e2e:tasklong=Compare`）；看板只知道一則指名傳送的訊息，也就是重送的短訊息。回覆寫出 Harness Relay 已請 @Claude 重寫；它的卡片有兩行：*Not sent to "Compare": 5,6xx characters, over the 4,000 a message holds (a message is never sent cut)*，接著是 *Sent to "Compare"* 和那則短訊息；回覆的文字裡沒有 `<task-message`。它寫的內容收在 *Show what it wrote (5,6xx characters)* 底下：展開後顯示，最高 260、在框內捲動，頁面不會左右捲動。 |
 | [檢視與套用專案調整建議](specs/project-adjustments.spec.ts) | — | 在任務區查看每項建議並選擇要採用的變更，涵蓋檢視失敗、資料已變動及分頁版本過期時的操作。調整建議也會出現在通知收件匣（琥珀色需要你圓點，點擊會開啟 `#/task/<id>/adjustments` 展開並標為已讀）與 **待我處理**（附 **檢視建議** 按鈕展開並聚焦面板，於 320px 與 1280px 驗證無橫向捲動，略過後即清除）。建議的新任務寫出 *Depends on: Write the summary*，套用後它的那一列也寫出來，伺服器上它依賴那個任務。亦驗證把已有對話、專案資料夾檔案與目標附件的一般群組轉成專案：對話框提醒對話裡的內容可能被其他對話的成員讀到（空群組不提醒），提供先檢視再套用或自行管理（不提供直接開始），確認後打開 `#/task/<id>/adjustments`，首席成員會收到目標、專案資料夾、目標附件與既有對話摘要，並可套用既有任務分工與依賴它的後續新任務；亦驗證空群組與非空群組選擇自行管理時不會觸發規劃／檢視，且初始檢視失敗後按重試會保留 `initial: true`。 |
-| [新專案和新對話一樣是一頁，並問任務完成後怎麼往下進行，預設逐一審核](specs/task-review.spec.ts) | — | **新專案** 打開 `#/new-project`，標題 **新專案**，沒有對話框，也不列群組對話會有什麼改變；**更換首席成員 →** 打開設定的首席成員，設定頁的 **返回新專案草稿** 回到原頁，打過的名稱還在。**任務人工審核** 在 **怎麼開始** 下面，預設勾選「每個任務完成先通知我審核」並顯示說明；在 390×700 時，按鈕列左端的圓形 ↓ 往下捲動欄位，直到最後一欄露出後消失；「成員可能把自己對話裡的內容寫進專案」的提醒已拿掉；專案以 `review: manual`、`start: manual` 建立。 |
+| [新專案和新對話一樣是一頁，並問任務完成後怎麼往下進行，預設逐一審核](specs/task-review.spec.ts) | — | **新專案** 打開 `#/new-project`，標題 **新專案**，沒有對話框，也不列群組對話會有什麼改變；**更換首席成員 →** 打開設定的首席成員，設定頁的 **返回新專案草稿** 回到原頁，打過的名稱還在。**檔案權限**、**軟預算上限**、**怎麼開始**與**任務人工審核**依序收在預設收合的**更多設定**裡，摘要行顯示權限、已設的軟預算上限、開始方式與審核選項；預設勾選「每個任務完成先通知我審核」並顯示說明；在 390×700 時，按鈕列左端的圓形 ↓ 往下捲動欄位，直到最後一欄露出後消失；「成員可能把自己對話裡的內容寫進專案」的提醒已拿掉；專案以 `review: manual`、`start: manual` 與 `budget: { maxCostUsd: 12 }` 建立。 |
 | [任務完成後等我審核，訊息先保留，確認後才往下進行](specs/task-review.spec.ts) | Claude Code | 在使用者審核的專案（經 API 建立）裡，Schema 指名傳訊息給 API（`e2e:taskmsg=API`）：回覆的卡片寫 *等你審核後送出*，Relay 的說明寫任務在等審核，旁邊有 **確認，往下進行**；看板的 **待我處理** 列出它（*前往審核*），任務列狀態是 *等你審核*，訊息標示保留，API 沒有待讀訊息。從待我處理確認後清單清空，API 開始一回合（*Relay, for project messages 1/3*）；API 自己完成後也等審核，從它的說明確認，說明改寫成已確認。 |
 | [任務的回覆有內容沒傳出去時，在每個能確認的地方，「確認，往下進行」旁邊都會說](specs/task-review.spec.ts) | Claude Code | 在使用者審核的專案裡，Schema 傳訊息給專案沒有的任務（`e2e:taskmsg=Nobody`）：被拒絕，再請它寫一次時假 CLI 回 `[PASS]`。Relay 的說明寫有一項它寫的內容沒有送出或套用、確認後會在沒有它的情況下往下進行；**待我處理**和任務列都在自己的一行說明這件事，也是它們 **確認，往下進行** 的說明，在按鈕上方，320px 也完整顯示。確認後兩處的這行都消失。 |
 | [等待其他任務的規劃任務在關聯圖與列表上都說明，按現在開始就立刻開始](specs/task-review.spec.ts) | Claude Code | 新專案，首席成員的規劃直接開始（`Write the rules`，以及依賴它的 `Build the page`）：規則完成、等使用者審核時，關聯圖上 Build the page 顯示 *等待開始*，它那一列寫 *等你審核「Write the rules」後開始*，對話裡還沒有訊息。按 **現在開始** 會在審核前送出規劃的第一則訊息：那一列與關聯圖不再說它在等，團隊回覆，規則仍在等審核。 |
@@ -921,12 +921,13 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 伺服器環境變數裡的金鑰
 
-[`agent-env.spec.ts`](specs/agent-env.spec.ts)：啟動 Harness Relay 的環境裡別家模型供應商的金鑰，只會傳給那家自己的 CLI；**設定 → 進階 → 環境變數**（每個需要登入的 CLI 各一個折疊區）列出它拿不到的金鑰，也能把它們傳過去。伺服器啟動時帶著 `HF_TOKEN` 與 `MISTRAL_API_KEY`，它們不屬於任何 CLI。
+[`agent-env.spec.ts`](specs/agent-env.spec.ts)：啟動 Harness Relay 的環境裡別家模型供應商的金鑰，只會傳給那家自己的 CLI；**設定 → 成員**裡每個需要登入的 CLI 卡片各自放著 **環境變數** 折疊區（不再放在「進階」），並可直接設定該成員的預設單輪上限（例如 Claude Code 的「每一輪的費用上限（美元）」）。伺服器啟動時帶著 `HF_TOKEN` 與 `MISTRAL_API_KEY`，它們不屬於任何 CLI。
 
 | 情境 | CLI | 檢查什麼 |
 | --- | --- | --- |
-| 新對話說一次每個已安裝的 CLI 拿不到哪些金鑰，只列名稱，並帶到它的卡片 | Claude Code、Codex、Grok | 設定 `envNotice: true` 時，新對話會開一個提示，為每個已安裝的 CLI 列出它拿不到的金鑰（沒有未安裝的 CLI，也沒有值）；**開啟設定** 關掉提示並打開**設定 → 進階 → 環境變數**，Claude Code 的折疊區寫著 *Claude Code (2 keys not given)*。再開新對話、重新載入後，都不再出現。 |
-| 從 CLI 的卡片傳過去的金鑰，只有那個 CLI 的執行拿得到 | Claude Code、Grok | fake 會說每個變數有沒有設定（`e2e:env`）：一開始兩個都沒有。在**設定 → 進階 → 環境變數**裡，按 Claude Code 折疊區中 `HF_TOKEN` 旁的 **傳給它**，它就移到要傳過去的清單（摘要改成 *Claude Code (1 key not given)*），不是名稱的輸入在送出前就被頁面擋下，打進去的名稱（前後有空白）按 Enter 就加入並清空輸入框，再按 **×** 拿掉；伺服器只為 Claude Code 保存這份清單。在同一個對話裡，Claude Code 的下一次執行拿到 `HF_TOKEN`，仍然沒有 `MISTRAL_API_KEY`，Grok 則兩個都沒有。 |
+| 新對話說一次每個已安裝的 CLI 拿不到哪些金鑰，只列名稱，並帶到它的卡片 | Claude Code、Codex、Grok | 設定 `envNotice: true` 時，新對話會開一個提示，為每個已安裝的 CLI 列出它拿不到的金鑰（沒有未安裝的 CLI，也沒有值）；**開啟設定** 關掉提示並打開**設定 → 成員 → Claude Code**（`#/settings/claude`，進階不再有 `#settings-env` 卡片），該卡片的折疊區寫著 *Environment variables (2 keys not given)*。再開新對話、重新載入後，都不再出現。 |
+| 從 CLI 的卡片傳過去的金鑰，只有那個 CLI 的執行拿得到 | Claude Code、Grok | fake 會說每個變數有沒有設定（`e2e:env`）：一開始兩個都沒有。在**設定 → 成員 → Claude Code → 環境變數**裡，按 `HF_TOKEN` 旁的 **傳給它**，它就移到要傳過去的清單（摘要改成 *Environment variables (1 key not given)*），不是名稱的輸入在送出前就被頁面擋下，打進去的名稱（前後有空白）按 Enter 就加入並清空輸入框，再按 **×** 拿掉；伺服器只為 Claude Code 保存這份清單。在同一個對話裡，Claude Code 的下一次執行拿到 `HF_TOKEN`，仍然沒有 `MISTRAL_API_KEY`，Grok 則兩個都沒有。 |
+| 成員每一輪的費用上限（美元）可直接設在成員設定，並在團隊設定顯示為預設值 | Claude Code | 在**設定 → 成員 → Claude Code**裡展開 **Cost limit per turn (US$)**，超出範圍的 `0` 會被拒絕並停用儲存，儲存 `2.5` 後摘要顯示 *Cost limit per turn (US$) ($2.5)* 並寫入 `/api/settings`；在對話的**團隊設定**中該成員顯示 *Default ($2.5)*，且**軟預算上限**位於**進階設定**正上方（未收在裡面）；清空後可還原為不設上限。 |
 
 ## 方案用量
 
