@@ -45,6 +45,7 @@ import {
   scheduledSkillSend,
   newChatSkillSend,
   skillMayStart,
+  type Act,
 } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { SettingsStore } from '../src/server/settings';
@@ -123,6 +124,7 @@ import {
   shouldContinueAsNew,
   signalDisposition,
   heldForUser,
+  stopActorOf,
   stopGate,
   stopHoldAfter,
   type StopActor,
@@ -2713,7 +2715,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   });
 
   // Records, restart recovery, timers, a turn put off for a usage limit, reminders, heartbeat, signals, the Stop's hold.
-  it('cross-checks the durable runs against bend/durable.bend', { timeout: stuck(30_000) }, async () => {
+  it('cross-checks the durable runs against bend/durable.bend', { timeout: stuck(60_000) }, async () => {
     const dur = await load('durable');
     const tag = (v: unknown) => (v as { $: string }).$;
     const statuses: [DurableRunStatus, string][] = [
@@ -3120,13 +3122,29 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(starts).toBe(Number(dur.starts_along!(list, from)));
         }
 
-    // The same, as the orchestrator keeps the hold (`stopHold()`, `userAct()`) and saves it: from a chat held or not, every
-    // run of up to five events (a Stop, the user acting, any other start, Harness Relay started again with the chat as
-    // saved), the hold in memory and as saved after each, as the model says (`hold_after`; a restart changes nothing).
+    // Who acts (`stopActorOf()`): the user by an act no Stop came after, Harness Relay for anything else, an act a Stop
+    // outdated included, as `act_actor` says from how many Stops came after it.
+    for (const found of [0, 1, 2, 5])
+      for (const since of [0, 1, 2, 3]) {
+        expect(stopActorOf(found, found + since)).toBe(tag(dur.act_actor!({ $: 'UserAct', since })) === 'ByUser' ? 'user' : 'relay');
+      }
+    expect(tag(dur.act_actor!({ $: 'NoAct' }))).toBe('ByRelay');
+    for (const now of [0, 3]) expect(stopActorOf(undefined, now)).toBe('relay');
+
+    // The same, as the orchestrator keeps the hold (`stopHold()`) and tells who acts (`userAct()`, `actorOf()`), and
+    // saves it: from a chat held or not, every run of up to five events: a Stop, an act of the user's reaching the server
+    // (`take`, its count of Stops kept), that act reaching the chat (`land`, the oldest one taken: the user's, or Harness
+    // Relay's once a Stop came after it, as `act_actor` says from the Stops since), any other start, and Harness Relay
+    // started again with the chat as saved (what was on its way gone with the server). The hold in memory and as saved
+    // after each, as the model says (`hold_after`).
     {
       const db = openDatabase(':memory:');
       try {
-        type Inner = { userAct: (id: string) => 'user'; stopHold: (id: string, event: StopHoldEvent) => void };
+        type Inner = {
+          userAct: (id: string) => Act;
+          actorOf: (id: string, act: Act | undefined) => StopActor;
+          stopHold: (id: string, event: StopHoldEvent) => void;
+        };
         let store = new Store(db);
         let inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
         store.create({
@@ -3140,21 +3158,40 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           worktrees: {},
           settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: outDir },
         });
-        const kinds = ['stop', 'user', 'other', 'restart'] as const;
+        const kinds = ['stop', 'take', 'land', 'other', 'restart'] as const;
         const traces = (n: number): (typeof kinds)[number][][] =>
           n === 0 ? [[]] : traces(n - 1).flatMap((r) => kinds.map((e) => [...r, e]));
+        let checked = 0;
         for (let len = 0; len <= 5; len++)
           for (const evs of traces(len))
             for (const from of [false, true]) {
-              inner.stopHold('holds', from ? 'stop' : inner.userAct('holds'));
+              inner.stopHold('holds', from ? 'stop' : inner.actorOf('holds', inner.userAct('holds')));
               const model: unknown[] = [];
+              // The acts on their way, oldest first, each with the Stops pressed since it was taken.
+              const onTheirWay: { act: Act; since: number }[] = [];
               for (const e of evs) {
                 if (e === 'restart') {
                   store = new Store(db);
                   inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
+                  onTheirWay.length = 0;
                   continue;
                 }
-                const event: StopHoldEvent = e === 'stop' ? 'stop' : e === 'user' ? inner.userAct('holds') : 'relay';
+                if (e === 'take') {
+                  onTheirWay.push({ act: inner.userAct('holds'), since: 0 });
+                  continue;
+                }
+                let event: StopHoldEvent;
+                if (e === 'stop') {
+                  event = 'stop';
+                  for (const a of onTheirWay) a.since++;
+                } else if (e === 'land') {
+                  const a = onTheirWay.shift();
+                  if (!a) continue;
+                  event = inner.actorOf('holds', a.act);
+                  expect(event, JSON.stringify({ from, evs })).toBe(
+                    tag(dur.act_actor!({ $: 'UserAct', since: a.since })) === 'ByUser' ? 'user' : 'relay',
+                  );
+                } else event = 'relay';
                 inner.stopHold('holds', event);
                 model.push(bendEvent(event));
               }
@@ -3164,7 +3201,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               expect(conv.heldByStop === true, label).toBe(dur.hold_after!(list, from));
               // Saved as it is in memory.
               expect(new Store(db).get(conv.id)!.heldByStop, label).toBe(conv.heldByStop);
+              checked++;
             }
+        expect(checked).toBe(2 * [0, 1, 2, 3, 4, 5].reduce((n, l) => n + kinds.length ** l, 0));
       } finally {
         db.close();
       }

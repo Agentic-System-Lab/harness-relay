@@ -3246,6 +3246,8 @@ def quiet_keeps_hold(qs: List<&2, Dur.Quiet>) -> {Dur.hold_after(Dur.quiet_event
           quiet_keeps_hold(rest)
         case Dur.QuietRelay{}:
           quiet_keeps_hold(rest)
+        case Dur.QuietOutdated{k}:
+          quiet_keeps_hold(rest)
 
 def Laws.durable_stop_holds_until_the_user_goes_on(pre, h, qs):
   match pre:
@@ -3264,6 +3266,8 @@ def Laws.durable_stop_holds_the_chat_for_the_user(qs, p, pl, d, c, b):
           Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
         case Dur.QuietRelay{}:
           Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
+        case Dur.QuietOutdated{k}:
+          Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
 
 # Helper: from a held chat with nothing started, nothing but the user acting starts anything.
 def quiet_starts_nothing(qs: List<&2, Dur.Quiet>) -> {Dur.starts_from(Dur.quiet_events(qs), Dur.HoldStep{True{}, False{}}) == 0n : Nat}:
@@ -3276,9 +3280,21 @@ def quiet_starts_nothing(qs: List<&2, Dur.Quiet>) -> {Dur.starts_from(Dur.quiet_
           quiet_starts_nothing(rest)
         case Dur.QuietRelay{}:
           quiet_starts_nothing(rest)
+        case Dur.QuietOutdated{k}:
+          quiet_starts_nothing(rest)
 
 def Laws.durable_nothing_starts_after_a_stop_until_the_user_goes_on(h, qs):
   quiet_starts_nothing(qs)
+
+def Laws.durable_an_act_no_stop_came_after_starts(h):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_a_stop_outdates_the_act_before_it(k):
+  {==}
 
 def Laws.durable_the_user_going_on_starts(h):
   match h:

@@ -373,15 +373,24 @@ export function signalFailsWithRun(i: SignalRunEndInput): boolean {
 
 /**
  * Who a run's start, or a message put in the queue, comes from, for the user's Stop (`Conversation.heldByStop`), told by
- * where it comes from, never by when:
- * - `user`: the user acting, as it reaches the server: their message, a click that starts a run (Retry, Fix, Skip, a
- *   team confirmed, Start now, Read), Run once now;
- * - `relay`: everything else, which the Stop holds back as the chat waiting for the user's answer does: the messages
- *   that wait (one steered into a turn the Stop ended, put in the queue instead), an automation's time, event or
- *   webhook call, the step a restart takes, a retry, a turn put off until a usage limit reset, a job's end, a project's
- *   wake or planned first message, a fix the team checks start, the team a design made answering.
+ * where it comes from (`stopActorOf()`):
+ * - `user`: the user acting, as it reaches the server, with no Stop of theirs since: their message, a click that starts
+ *   a run (Retry, Fix, Skip, a team confirmed, Start now, Read), Run once now;
+ * - `relay`: everything else, which the Stop holds back as the chat waiting for the user's answer does: an act of the
+ *   user's that a Stop of theirs came after while it was on its way, the messages that wait, an automation's time, event
+ *   or webhook call, the step a restart takes, a retry, a turn put off until a usage limit reset, a job's end, a
+ *   project's wake or planned first message, a fix the team checks start, the team a design made answering.
  */
 export type StopActor = 'relay' | 'user';
+
+/**
+ * Who acts (`StopActor`): the user, by an act of theirs (`actStops`: how many Stops the chat had had when it reached the
+ * server) that no Stop came after (as many now, `stopsNow`); Harness Relay for anything else, that act included once a
+ * Stop came after it, which outdates it: what they did before pressing Stop waits for them as what the Stop left does.
+ */
+export function stopActorOf(actStops: number | undefined, stopsNow: number): StopActor {
+  return actStops !== undefined && actStops === stopsNow ? 'user' : 'relay';
+}
 
 /**
  * The user's Stop, one decision wherever a run would start (`Orchestrator.start()`), a message joins the queue

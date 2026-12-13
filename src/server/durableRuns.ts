@@ -282,17 +282,18 @@ export class DurableRunStore {
   }
 
   /**
-   * The user's Stop (`Store.saveStop()`, in its transaction): the run it stops, still going as its record is, is marked
-   * as one they stopped (`DurableCheckpoint.stopped`), so that a restart carries nothing of it on (`recoveryStep()`).
-   * That run alone: one that ended and hands over to the next (`DurableCheckpoint.outcome`) ends as it ended.
+   * The user's Stop (`Store.saveStop()`, in its transaction): the conversation's run it stops, still going as its record
+   * is (one being set up as a restart carries it on too), is marked as one they stopped (`DurableCheckpoint.stopped`), so
+   * that a restart carries nothing of it on (`recoveryStep()`). That run alone: one that ended and hands over to the next
+   * (`DurableCheckpoint.outcome`) ends as it ended. (A conversation has one unsettled run at most: `createRun()`.)
    */
-  markStopped(runId: string): void {
+  markStopped(conversationId: string): void {
     this.db
       .prepare(
         `UPDATE durable_runs SET checkpoint = json_set(checkpoint, '$.stopped', json('true')), updated_at = ?
-          WHERE id = ? AND status = 'running'`,
+          WHERE conversation_id = ? AND status = 'running' AND json_extract(checkpoint, '$.outcome') IS NULL`,
       )
-      .run(this.now(), runId);
+      .run(this.now(), conversationId);
   }
 
   /**

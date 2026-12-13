@@ -5018,6 +5018,24 @@ describe('schedules', () => {
       await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
     });
 
+    it("tells its caller to call again later while the user's Stop holds the chat: 409, nothing sent, its signal settled", async () => {
+      const conv = await createConversation({ permission: 'read-only' });
+      await put(conv.id, valid);
+      const { made } = await makeHook(conv.id);
+      const live = store.get(conv.id)!;
+      live.heldByStop = true;
+      store.saveHeldByStop(live);
+      const res = await call(conv.id, made!.token, JSON.stringify({ event: 'ci-failed' }));
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toBe('You stopped the team, and the chat waits for you to go on');
+      expect(orchestrator.isRunning(conv.id)).toBe(false);
+      expect(store.get(conv.id)!.messages).toEqual([]);
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      // Its caller calls again: no retry of it behind its back.
+      expect(store.durable.listSignals(conv.id).map((s) => s.status)).toEqual(['completed']);
+      expect(store.durable.liveTimers(conv.id).filter((t) => t.kind === 'signal_retry')).toEqual([]);
+    });
+
     it('answers a missing or wrong token as a conversation that does not exist, and a new token replaces the old one', async () => {
       const conv = await createConversation({ permission: 'read-only' });
       await put(conv.id, valid);

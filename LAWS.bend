@@ -2707,6 +2707,17 @@ law durable_nothing_starts_after_a_stop_until_the_user_goes_on:
   for qs: List<&2, Dur.Quiet>
   {Dur.starts_from(Dur.quiet_events(qs), Dur.hold_step(h, Dur.HoldStop{})) == 0n : Nat}
 
+# An act of the user's that no Stop of theirs came after while it was on its way is theirs (`stopActorOf()`): it starts,
+# held or not. One a Stop came after is outdated: Harness Relay's, it waits as anything does (`QuietOutdated` in the laws
+# above), and it never starts a held chat nor ends its hold.
+law durable_an_act_no_stop_came_after_starts:
+  for h: Bool
+  {Dur.starts_of(Dur.stop_gate(h, Dur.act_actor(Dur.UserAct{0n}))) == True{} : Bool}
+
+law durable_a_stop_outdates_the_act_before_it:
+  for k: Nat
+  {Dur.stop_gate(True{}, Dur.act_actor(Dur.UserAct{1n+k})) == Dur.HoldStep{True{}, False{}} : Dur.HoldStep}
+
 # The user acting goes on: whatever came before, it starts, and ends the hold.
 law durable_the_user_going_on_starts:
   for h: Bool

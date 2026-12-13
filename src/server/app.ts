@@ -3041,7 +3041,8 @@ export function createApp({
   // Send the schedule's message now, as it would be sent when it comes due (its times stay as they are).
   // `chatId`: the conversation it opened, for a schedule that opens a new one each time.
   app.post('/api/conversations/:id/schedule/run', async (c) => {
-    // The user's own click: it goes after their Stop and ends it (`stopGate()`), so it is never `held`.
+    // The user's own click: it goes after their Stop (`stopGate()`), so it is never `held`, and ends it when it sends
+    // the team its message.
     const sent = await orchestrator.sendScheduled(c.req.param('id'), undefined, { byUser: true });
     if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed' || sent.result === 'held') {
       const reason = sent.reason ?? t().scheduleBusy;

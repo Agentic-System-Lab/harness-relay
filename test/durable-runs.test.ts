@@ -154,18 +154,23 @@ describe('the run records (DurableRunStore)', () => {
     expect(d.runEvents(next.id, 2).map((e) => e.kind)).toEqual(['run_aborted', 'signal_completed']);
   });
 
-  it("marks as the user's only the run the Stop names, still running: never another run of the chat", () => {
+  it("marks as the user's the chat's run the Stop stops, still going: never one that ended or hands over, nor another chat's", () => {
     const conv = solo();
+    const other = solo();
     const d = store.durable;
     const ended = d.createRun({ conversationId: conv.id, origin: 'user' });
     const live = d.createRun({ conversationId: conv.id, origin: 'user' });
+    const elsewhere = d.createRun({ conversationId: other.id, origin: 'user' });
     expect(d.getRun(ended.id)!.status).toBe('aborted');
-    // A Stop given a run that ended meanwhile marks nothing: not the run that came next.
-    d.markStopped(ended.id);
-    expect(d.getRun(ended.id)!.checkpoint.stopped).toBeUndefined();
-    expect(d.getRun(live.id)!.checkpoint.stopped).toBeUndefined();
-    d.markStopped(live.id);
+    d.markStopped(conv.id);
     expect(d.getRun(live.id)!.checkpoint.stopped).toBe(true);
+    expect(d.getRun(ended.id)!.checkpoint.stopped).toBeUndefined();
+    expect(d.getRun(elsewhere.id)!.checkpoint.stopped).toBeUndefined();
+    // A run that ended and hands over to the next (its outcome kept until the next one's record exists) ends as it ended.
+    const handing = d.createRun({ conversationId: other.id, origin: 'user' });
+    expect(d.patchCheckpoint(handing.id, { outcome: 'completed' })).toBe(true);
+    d.markStopped(other.id);
+    expect(d.getRun(handing.id)!.checkpoint.stopped).toBeUndefined();
   });
 
   it('never leaves an ended run, nor goes back to designing, nor moves after done', () => {
@@ -769,6 +774,43 @@ describe('a run Harness Relay stopping cut off, whatever started it', () => {
     await o2.settled(10_000);
     o2.stoppedCleanly();
     expect(new Store(db).durable.getRun(runId)).toMatchObject({ status: 'running', resumes: 1, clean: true });
+  });
+
+  it('marks a carried-on run the user stops as it is set up: Harness Relay stopping before it started, the next start carries none of it on', async () => {
+    const { convs, s2 } = await cutOff(1);
+    const conv = s2.get(convs[0]!.id)!;
+    const runId = s2.durable.listRuns(conv.id)[0]!.id;
+    const o2 = orchestratorWith({}, undefined, s2);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const inSetup = new Promise<void>((r) => (entered = r));
+    const prepare = o2.prepareWorkspace.bind(o2);
+    vi.spyOn(o2, 'prepareWorkspace').mockImplementation(async (c) => {
+      entered();
+      await gate;
+      return prepare(c);
+    });
+    const carrying = o2.resumeInterrupted();
+    await inSetup;
+    // Not a run of the chat yet (it is being set up), its record still going: the Stop marks it, with the hold.
+    o2.stop(conv.id);
+    expect(s2.get(conv.id)!.heldByStop).toBe(true);
+    expect(s2.durable.getRun(runId)!.checkpoint.stopped).toBe(true);
+    o2.stopAll();
+    open();
+    await carrying;
+    await o2.settled(10_000);
+    o2.stoppedCleanly();
+    const s3 = new Store(db);
+    calls.length = 0;
+    const o3 = orchestratorWith({}, undefined, s3);
+    await withLang('en', () => o3.resumeInterrupted());
+    await finish(conv.id);
+    // Over as a run the user stopped is, no turn of it taken; the chat still waits for them.
+    expect(calls).toHaveLength(0);
+    expect(s3.durable.getRun(runId)).toMatchObject({ status: 'aborted' });
+    expect(s3.get(conv.id)!.heldByStop).toBe(true);
   });
 
   it("counts Harness Relay stopping while a carry-on's hold alone holds its chat as a clean stop too: the hold names the run", async () => {
@@ -4433,7 +4475,7 @@ describe("the user's Stop", () => {
     }
   });
 
-  it("holds an automation's message, a webhook's call included, while the Stop holds the chat, as while it waits for the user's answer: not sent, its command not run, the hold kept", async () => {
+  it("holds an automation's message while the Stop holds the chat, as while it waits for the user's answer: not sent, the hold kept", async () => {
     const o = orchestratorWith();
     const conv = solo();
     conv.schedule = automation({ text: 'FROM THE AUTOMATION', repeat: { kind: 'manual' }, hook: undefined });
@@ -4453,7 +4495,7 @@ describe("the user's Stop", () => {
       }
       expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now())), when).toEqual({
         result: 'held',
-        reason: 'You stopped the team: nothing starts in this chat by itself until you send a message',
+        reason: 'you stopped the team, and the chat waits for you to go on',
       });
       expect(store.get(conv.id)!.heldByStop, when).toBe(true);
     }
@@ -4518,6 +4560,67 @@ describe("the user's Stop", () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]!.prompt).toContain('NOW');
     expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
+  it('leaves an act of the user waiting that their Stop came after while it was on its way, the hold kept, never in another chat', async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    const other = solo();
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await withLang('en', () => o.send(other.id, 'elsewhere'));
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    // The other chat stopped first, then an act of theirs reaches the server there: theirs since that Stop.
+    o.stop(other.id);
+    const otherAct = o.userAct(other.id);
+    // A message of theirs reaches the server here (an upload, say, still on its way), then they press Stop here.
+    const before = o.userAct(conv.id);
+    o.stop(conv.id);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    await finish(other.id);
+    calls.length = 0;
+    // It lands now: from before the Stop, it waits for them as what the Stop left does, the hold kept.
+    expect(await withLang('en', () => o.send(conv.id, 'BEFORE THE STOP', undefined, false, undefined, { by: before }))).toEqual({
+      queued: true,
+    });
+    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['BEFORE THE STOP']);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(calls).toEqual([]);
+    // Refused so at a start too (a click from before the Stop).
+    const start = (o as unknown as { start: (c: Conversation, text: string, opts: object) => Promise<void> }).start.bind(o);
+    await expect(withLang('en', () => start(store.get(conv.id)!, 'NOT STARTED', { act: before }))).rejects.toMatchObject({ status: 409 });
+    // A Stop in one chat outdates nothing in another: the other chat's act, from after its own Stop, goes and ends it.
+    expect(store.get(other.id)!.heldByStop).toBe(true);
+    expect(await withLang('en', () => o.send(other.id, 'GOES', undefined, false, undefined, { by: otherAct }))).toEqual({
+      queued: false,
+    });
+    await finish(other.id);
+    expect(store.get(other.id)!.heldByStop).toBeUndefined();
+    // The user goes on in the first chat: what waited goes with their message.
+    await withLang('en', () => o.send(conv.id, 'go on'));
+    await finish(conv.id);
+    expect(calls.map((c) => c.prompt).some((p) => p.includes('BEFORE THE STOP') && p.includes('go on'))).toBe(true);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
+  it("forgets a chat's count of the user's Stops with the chat", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    o.stop(conv.id);
+    const stops = (o as unknown as { stops: Map<string, number> }).stops;
+    expect(stops.get(conv.id)).toBe(1);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    await o.deleteConversation(conv.id);
+    expect(stops.has(conv.id)).toBe(false);
   });
 
   it("answers the tray's Stop and send now, with no text, as quietly when the user presses Stop again: what waits keeps waiting", async () => {
@@ -4882,17 +4985,60 @@ describe("the user's Stop", () => {
     const refuse = () =>
       vi.spyOn(o as unknown as { start: () => Promise<void> }, 'start').mockRejectedValueOnce(new HttpError(409, stopHeld, 'stop_held'));
     let start = refuse();
-    expect(await withLang('en', () => o.sendScheduled(conv.id, now))).toEqual({ result: 'held', reason: stopHeld });
+    expect(await withLang('en', () => o.sendScheduled(conv.id, now))).toEqual({
+      result: 'held',
+      reason: 'you stopped the team, and the chat waits for you to go on',
+    });
     start.mockRestore();
     // Its time, so refused: skipped with a note, its next time a day on, not looked at again as a busy one is.
     start = refuse();
     await withLang('en', () => new Scheduler(store, o, () => now).tick());
     start.mockRestore();
-    expect(store.get(conv.id)!.schedule).toMatchObject({ lastResult: 'skipped', lastError: stopHeld, nextRunAt: now - 60_000 + 24 * HOUR });
+    expect(store.get(conv.id)!.schedule).toMatchObject({
+      lastResult: 'skipped',
+      lastError: 'you stopped the team, and the chat waits for you to go on',
+      nextRunAt: now - 60_000 + 24 * HOUR,
+    });
     now += 5 * 60_000;
     await withLang('en', () => new Scheduler(store, o, () => now).tick());
     await finish(conv.id);
     expect(calls).toEqual([]);
+  });
+
+  it("keeps what an automation's fixed command found when the user's Stop turns its message away on its way, for the next try", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    conv.schedule = automation({ repeat: { kind: 'manual' }, hook: undefined, command: 'cmd-1' });
+    store.saveSchedule(conv);
+    const s = store.get(conv.id)!.schedule!;
+    const own = o as unknown as { runScheduledCommand: () => Promise<{ event: string }>; start: () => Promise<void> };
+    vi.spyOn(own, 'runScheduledCommand').mockResolvedValue({ event: 'FOUND IT' });
+    // The command ran (and may have recorded what it found as seen) when the Stop came: held, what it found kept.
+    vi.spyOn(own, 'start').mockRejectedValueOnce(new HttpError(409, 'stopped', 'stop_held'));
+    const sent = await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { attempt: 0, retries: true }));
+    expect(sent.result).toBe('held');
+    expect(store.heldScheduleEvent(conv.id, s.id, 'cmd-1')).toMatchObject({ event: 'FOUND IT' });
+    await finish(conv.id);
+  });
+
+  it("runs an automation's fixed command alone while the user's Stop holds the chat, as while the chat waits for their answer", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    conv.schedule = automation({ repeat: { kind: 'manual' }, hook: undefined, command: 'cmd-1', commandOnly: true });
+    store.saveSchedule(conv);
+    const own = o as unknown as { runCommandOnly: () => Promise<{ result: 'ran' }> };
+    const ran = vi.spyOn(own, 'runCommandOnly').mockResolvedValue({ result: 'ran' });
+    const live = store.get(conv.id)!;
+    live.pause = { askers: [live.agents[0]!.id], rest: [], mode: 'roundtable', participants: [live.agents[0]!.id], round: 1, rounds: 1 };
+    expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { retries: true }))).toEqual({ result: 'ran' });
+    delete live.pause;
+    live.heldByStop = true;
+    store.saveHeldByStop(live);
+    expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { retries: true }))).toEqual({ result: 'ran' });
+    // Run once now runs it too; sending the team nothing, it leaves the chat waiting for the user.
+    expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { byUser: true }))).toEqual({ result: 'ran' });
+    expect(ran).toHaveBeenCalledTimes(3);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
   });
 
   it('marks only the run the Stop stops as one the user stopped: one that ended and hands over to the next keeps its end', async () => {

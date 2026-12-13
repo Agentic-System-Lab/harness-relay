@@ -572,10 +572,10 @@ def signal_fails_with_run(failed: Bool, stopped: Bool, waiting_user: Bool, put_o
 
 # --- The user's Stop and what holds the chat for the user ---------------------------
 
-# Who a run's start, or a message put in the queue, comes from (`StopActor`), told by where it comes from, never by when:
-# the user acting (their message, a click that starts a run, Run once now), or anything else (what waits, a message
-# steered into a turn the Stop ended, an automation's time, event or webhook call, a restart, a retry, a turn put off, a
-# job's end, a project's wake, a fix, a designed team answering).
+# Who a run's start, or a message put in the queue, comes from (`StopActor`), told by where it comes from: the user acting
+# with no Stop of theirs since (their message, a click that starts a run, Run once now), or anything else (an act of
+# theirs a Stop came after while it was on its way, what waits, an automation's time, event or webhook call, a restart, a
+# retry, a turn put off, a job's end, a project's wake, a fix, a designed team answering).
 type StopActor is Data:
   ByRelay{}
   ByUser{}
@@ -626,6 +626,25 @@ def hold_step(held: Bool, e: HoldEvent) -> HoldStep:
 def stop_hold_after(held: Bool, e: HoldEvent) -> Bool:
   held_of(hold_step(held, e))
 
+# An act as it reaches the chat (`Act`, `stopActorOf()`): anything but the user's (`NoAct`), or the user's with how many
+# Stops of theirs came after it while it was on its way (`since`: the chat's Stops now, less those it found).
+type ActIn is Data:
+  NoAct{}
+  UserAct{since: Nat}
+
+# Mirrors stopActorOf(): the user, by an act no Stop came after; Harness Relay for anything else, an act of the user's a
+# Stop outdated included, which waits for them then as what the Stop left does.
+def act_actor(a: ActIn) -> StopActor:
+  match a:
+    case NoAct{}:
+      ByRelay{}
+    case UserAct{since}:
+      match since:
+        case 0n:
+          ByUser{}
+        case 1n+k:
+          ByRelay{}
+
 # The hold after events one after the other.
 def hold_after(evs: List<&2, HoldEvent>, held: Bool) -> Bool:
   match evs:
@@ -655,10 +674,12 @@ def starts_from(evs: List<&2, HoldEvent>, s: HoldStep) -> Nat:
 def starts_along(evs: List<&2, HoldEvent>, held: Bool) -> Nat:
   starts_from(evs, HoldStep{held, False{}})
 
-# What goes on while the user does nothing: every start but theirs (an automation's included), and Stops (`StopActor`).
+# What goes on while the user does nothing new: every start but theirs (an automation's included), Stops, and acts of
+# theirs that a Stop came after while they were on their way (`QuietOutdated`: `1 + k` Stops after it).
 type Quiet is Data:
   QuietStop{}
   QuietRelay{}
+  QuietOutdated{k: Nat}
 
 def quiet_event(q: Quiet) -> HoldEvent:
   match q:
@@ -666,6 +687,8 @@ def quiet_event(q: Quiet) -> HoldEvent:
       HoldStop{}
     case QuietRelay{}:
       HoldAct{ByRelay{}}
+    case QuietOutdated{k}:
+      HoldAct{act_actor(UserAct{1n+k})}
 
 def quiet_events(qs: List<&2, Quiet>) -> List<&2, HoldEvent>:
   match qs:

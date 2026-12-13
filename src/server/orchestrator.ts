@@ -263,6 +263,7 @@ import {
   recoveryStep as durableRecoveryStep,
   heldForUser as holdsForUser,
   signalRetryDelayMs,
+  stopActorOf,
   stopGate,
   stopHoldAfter,
   type StopActor,
@@ -671,15 +672,14 @@ interface TurnSteer {
 }
 
 /**
- * The user acting (their message, a click that starts a run, Run once now), for the user's Stop (`stopGate()`): said
- * where it reaches the server (`Orchestrator.userAct()`) and carried to the start it makes. None for everything else,
- * an automation's time, event or webhook call included, which the Stop holds back.
+ * The user acting (their message, a click that starts a run, Run once now), for the user's Stop (`stopGate()`): taken
+ * where it reaches the server (`Orchestrator.userAct()`), with how many Stops the chat had had then (`stops`), and
+ * carried to the start it makes. A Stop they press while it is on its way outdates it (`stopActorOf()`): it waits for
+ * them then, as what the Stop left does. None for everything else, an automation's time, event or webhook call
+ * included, which the Stop holds back.
  */
-export type Act = 'user';
-
-/** Who `act` is for the user's Stop (`stopGate()`). */
-function actorOf(act: Act | undefined): StopActor {
-  return act === 'user' ? 'user' : 'relay';
+export interface Act {
+  readonly stops: number;
 }
 
 interface StartOptions {
@@ -869,7 +869,10 @@ export interface ScheduledSendOptions {
   attempt?: number;
   retries?: boolean;
   signalId?: string;
-  /** The user's Run once now: their own act, which goes after their Stop and ends it (`stopGate()`). */
+  /**
+   * The user's Run once now: their own act, which goes after their Stop (`stopGate()`), and ends it when it sends the
+   * team its message (a fixed command that finds nothing, or a new chat, leaves the chat as it is).
+   */
   byUser?: boolean;
 }
 
@@ -883,9 +886,10 @@ export type ScheduledSend =
   | { result: 'busy'; reason?: string }
   | { result: 'skipped'; reason: string }
   /**
-   * The user's Stop holds the chat (`stopGate()`): not made, its fixed command not run, as when the chat waits for the
-   * user's answer: a time is skipped (`Scheduler`), what a watch found is kept for a later check, a retry is set again
-   * for later, not counted (`settleSent()`).
+   * The user's Stop holds the chat (`stopGate()`): not made, as when the chat waits for the user's answer: a time is
+   * skipped (`Scheduler`), what a watch or its fixed command found is kept for a later check, a webhook's call is
+   * refused (409), a retry is set again for later, not counted (`settleSent()`). A fixed command alone (`commandOnly`)
+   * runs all the same, as it does while the chat waits for an answer.
    */
   | { result: 'held'; reason: string }
   /** `noted`: the chat has a note of it already (its fixed command's), which the scheduler does not repeat. */
@@ -1005,7 +1009,7 @@ const STOP_HELD = 'stop_held';
 function sendFailure(err: unknown): ScheduledSend {
   if (err instanceof HttpError && err.code === AUTOMATION_CHANGED) return { result: 'skipped', reason: err.message };
   // The user pressed Stop while it was on its way (after its own look at the hold): held, as it would have been.
-  if (err instanceof HttpError && err.code === STOP_HELD) return { result: 'held', reason: err.message };
+  if (err instanceof HttpError && err.code === STOP_HELD) return { result: 'held', reason: t().scheduleStopHeld };
   if (err instanceof HttpError && (err.status === 409 || err.status === 503)) return { result: 'busy', reason: err.message };
   return { result: 'failed', reason: (err as Error).message, ...(err instanceof HttpError && err.code ? { code: err.code } : {}) };
 }
@@ -1757,8 +1761,8 @@ export class Orchestrator {
    */
   private steering = new Map<string, Promise<void>>();
   /**
-   * The user's Stops, counted by conversation while the server runs: a Stop-and-send whose run winds down tells a second
-   * Stop pressed meanwhile (`interrupt()`).
+   * The user's Stops, counted by conversation while the server runs: an act of theirs carries the count it found
+   * (`userAct()`), so that a Stop pressed while it is on its way outdates it (`actorOf()`). Forgotten with the chat.
    */
   private stops = new Map<string, number>();
   /**
@@ -2013,6 +2017,7 @@ export class Orchestrator {
       }
       await this.grouper.cancel(convId);
       this.told.delete(convId);
+      this.stops.delete(convId);
       // Where its members' turns went on meanwhile (`movedAway`), by conversation and member.
       for (const key of this.movedAway.keys()) if ((JSON.parse(key) as string[])[0] === convId) this.movedAway.delete(key);
       // Stop every one first, then wait: one slow to end must not keep the others going.
@@ -2421,7 +2426,7 @@ export class Orchestrator {
   private async answerCard(convId: string, text: string): Promise<boolean> {
     const act = this.userAct(convId);
     try {
-      await this.send(convId, text);
+      await this.send(convId, text, undefined, false, undefined, { by: act });
       return true;
     } catch (err) {
       if (!(err instanceof HttpError)) throw err;
@@ -4069,14 +4074,10 @@ export class Orchestrator {
     const held = stopsReview ? this.holdFolders(found) : undefined;
     try {
       if ((interrupt || stopsReview) && (content || found.queue?.length)) {
-        // Stop and ask this instead: the user goes on with this message once the run wound down (`interrupt()`).
-        const stops = await this.interrupt(convId);
-        // The user pressed Stop again while the run wound down: what they sent waits in the queue for them, the hold
-        // kept, as a message that reached a running turn the Stop ended does (`steerOrQueue()`).
-        if (stops !== undefined && (this.stops.get(convId) ?? 0) !== stops) {
-          if (content) this.enqueue(found, text, uploads, { request, act: undefined });
-          return { queued: true };
-        }
+        // Stop and ask this instead: the user goes on with this message once the run wound down, from their own Stop
+        // (`interrupt()`), unless they press Stop again meanwhile (below).
+        const going = await this.interrupt(convId);
+        if (going && act) act = going;
       }
       if (content && this.queues(found)) {
         // Steering: into the running turns when they can take it (`steerOrQueue`); else, as before, the queue.
@@ -4092,6 +4093,12 @@ export class Orchestrator {
       if (pendingPlan(conv.messages)) throw new HttpError(409, t().planAwaitingConfirm);
       if (!content && !conv.queue?.length && !conv.messages.some((m) => m.author.kind === 'user')) {
         throw new HttpError(400, t().typeFirst);
+      }
+      // The user pressed Stop while this was on its way (a second one after Stop-and-send, say): what they sent waits in
+      // the queue for them, the hold kept, as what the Stop left does (`actorOf()`).
+      if (act && !stopGate(conv.heldByStop !== undefined, this.actorOf(convId, act)).starts) {
+        if (content) this.enqueue(conv, text, uploads, { request, act });
+        return { queued: true };
       }
       const files = saveAttachments(conv.id, uploads);
       try {
@@ -4136,7 +4143,6 @@ export class Orchestrator {
   ): Promise<{ queued: boolean } | undefined> {
     // The run it was sent into: one the user stops while the message is being sent keeps it in the queue.
     const into = this.runs.get(conv.id);
-    const stops = this.stops.get(conv.id) ?? 0;
     const prior = this.steering.get(conv.id);
     let done!: () => void;
     const mine = new Promise<void>((resolve) => (done = resolve));
@@ -4147,11 +4153,11 @@ export class Orchestrator {
       // A message with files waits for a turn: a running turn takes text only.
       if (!uploads?.length && (await this.steerInto(conv, text, request))) return { queued: false };
       // Stopped meanwhile (a steer can wait seconds for its CLI's answer): it waits in the queue, as a
-      // message sent with steering off would, rather than starting a run of its own; and when the user pressed Stop
-      // while it was on its way, it waits for them, the hold kept, as what the Stop left does (`stopGate()`).
+      // message sent with steering off would, rather than starting a run of its own; and as the user pressed Stop while
+      // it was on its way, it waits for them, the hold kept, as what the Stop left does (`enqueue()`, `actorOf()`).
       const stopped = Boolean(into?.abort.signal.aborted) && !this.deleting.has(conv.id) && !this.closing;
       if (!this.queues(conv) && !stopped) return undefined;
-      this.enqueue(conv, text, uploads, { request, act: (this.stops.get(conv.id) ?? 0) === stops ? act : undefined });
+      this.enqueue(conv, text, uploads, { request, act });
       return { queued: true };
     } finally {
       done();
@@ -4267,7 +4273,7 @@ export class Orchestrator {
     if (!conv || !s) return undefined;
     if (this.closing) return t().shuttingDown;
     // The user's Stop holds the chat: it waits for them, as its send would (`trySendScheduled()`).
-    if (!s.newChat && conv.heldByStop !== undefined) return t().stopHeld;
+    if (!s.newChat && conv.heldByStop !== undefined) return t().scheduleStopHeld;
     if ((conv.agents.length === 0 && !leadOnlySkills(s.skills)) || pendingPlan(conv.messages)) return t().scheduleNoTeam;
     // Another conversation writing in its folders holds nothing up: the team works in a worktree of its own.
     if (s.newChat) return this.newChatHeld(conv)?.reason;
@@ -4311,7 +4317,7 @@ export class Orchestrator {
     // Not lost: sent (or counted as missed) when the server is back.
     if (this.closing) return { result: 'busy', reason: t().shuttingDown };
     // The user's Run once now is their act; an automation's time, event or webhook call is not (`stopGate()`).
-    const act: Act | undefined = opts.byUser ? 'user' : undefined;
+    const act = opts.byUser ? this.userAct(convId) : undefined;
     // An event (what one of its triggers found, a webhook's call) goes only while the automation it came for, as it is
     // now, takes it (`eventRefusal()`): the test its call and each retry of its signal pass too. One that says not where
     // it came from goes nowhere.
@@ -4319,14 +4325,15 @@ export class Orchestrator {
       const refused = opts.from ? eventRefusal(s, opts.from, { retry: false }) : 'gone';
       if (refused) return { result: 'skipped', reason: t().eventRefused(refused) };
     }
+    // Only its fixed command runs, never the team: whatever the team does, also while the user's Stop holds the chat, as
+    // while it waits for their answer. A webhook's call, whose body only the team would read, is refused before it gets
+    // here (`POST /api/hooks/:id`).
+    if (s.command && s.commandOnly) return this.runCommandOnly(conv, s);
     // The user's Stop holds the chat: it waits for them, its command not run (`stopGate()`). A new chat each time is a
     // chat of its own, which no Stop holds.
-    if (!s.newChat && !stopGate(conv.heldByStop !== undefined, actorOf(act)).starts) {
-      return { result: 'held', reason: t().stopHeld };
+    if (!s.newChat && !stopGate(conv.heldByStop !== undefined, this.actorOf(convId, act)).starts) {
+      return { result: 'held', reason: t().scheduleStopHeld };
     }
-    // Only its fixed command runs, never the team. A webhook's call, whose body only the team would read,
-    // is refused before it gets here (`POST /api/hooks/:id`).
-    if (s.command && s.commandOnly) return this.runCommandOnly(conv, s);
     // The current team takes it (a schedule never has the lead agent design a team: nobody may be
     // there to confirm it), so there must be one.
     if ((conv.agents.length === 0 && !leadOnlySkills(s.skills)) || pendingPlan(conv.messages)) {
@@ -4386,9 +4393,10 @@ export class Orchestrator {
       this.store.holdScheduleEvent(convId, s.id, command, found);
     }
     const sent = await this.deliverScheduled(conv, s, at, opts, tracking, found, act);
-    // Not sent (busy, or skipped by a pause or a full queue that came while it ran): what it found waits for the next
-    // try, the command having perhaps recorded it as seen; else it went (or could not start, which a note says).
-    if (sent.result !== 'busy' && sent.result !== 'skipped') this.store.dropScheduleEvent(convId, s.id);
+    // Not sent (busy, or skipped by a pause or a full queue, or held by the user's Stop, that came while it ran): what it
+    // found waits for the next try, the command having perhaps recorded it as seen; else it went (or could not start,
+    // which a note says).
+    if (sent.result !== 'busy' && sent.result !== 'skipped' && sent.result !== 'held') this.store.dropScheduleEvent(convId, s.id);
     // Its command ran here, and its message went elsewhere (a new chat) or not at all: the queue goes now.
     if (s.newChat || sent.result !== 'sent') this.startWhenFree(convId);
     return sent;
@@ -5689,15 +5697,15 @@ export class Orchestrator {
    * Stop the conversation's run, if there is one, and wait until it has wound down: the user's Stop, which holds the chat
    * as theirs does (`stopHold()`), so that its end starts nothing before the message they send with it.
    */
-  private async interrupt(convId: string): Promise<number | undefined> {
+  private async interrupt(convId: string): Promise<Act | undefined> {
     const run = this.runs.get(convId);
     if (!run) return undefined;
-    this.stopHold(convId, 'stop', run.durableRunId);
-    // The user goes on with what they send, unless they press Stop again while the run winds down (`stops`).
-    const stops = this.stops.get(convId) ?? 0;
+    this.stopHold(convId, 'stop', true);
+    // The user goes on with what they send, from this Stop: one more pressed while the run winds down outdates it.
+    const going = this.userAct(convId);
     run.abort.abort();
     await run.done;
-    return stops;
+    return going;
   }
 
   /** A message sent now waits in the queue (anything else that keeps the conversation busy refuses it). */
@@ -5763,7 +5771,7 @@ export class Orchestrator {
     // Sent by the user: they go on, and what the Stop left goes ahead of it once the chat is free (behind a team checks'
     // command, say). Anything else (a job's end, a retry, an automation's message, a message steered into a turn the
     // Stop ended) waits on the hold (`stopGate()`).
-    this.stopHold(conv.id, actorOf(act));
+    this.stopHold(conv.id, this.actorOf(conv.id, act));
   }
 
   private saveQueue(conv: Conversation, request?: TaskRequest): void {
@@ -5822,7 +5830,7 @@ export class Orchestrator {
     const holds = this.userHolds(conv);
     // The user stopped the team: what waits is theirs to send (their next message or Continue takes it along), or goes
     // on a click of theirs that says it goes (Skip, a team confirmed: `act`).
-    if (!stopGate(holds.stopped, actorOf(act)).starts) return false;
+    if (!stopGate(holds.stopped, this.actorOf(conv.id, act)).starts) return false;
     if (holds.designFailed) return false;
     // An agent asked the user something: what was written before the question waits for the answer.
     if (holds.pause) return false;
@@ -6817,10 +6825,8 @@ export class Orchestrator {
     // The user's Stop holds the chat (`stopGate()`): only the user acting starts a run there; every other start waits
     // for them. A run a restart carries on is no new start: one the user stopped is never carried on (`recoveryStep()`'s
     // `stopped`, from its own record).
-    if (!opts.restart && !stopGate(conv.heldByStop !== undefined, actorOf(opts.act)).starts)
+    if (!opts.restart && !stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, opts.act)).starts)
       throw new HttpError(409, t().stopHeld, STOP_HELD);
-    // The user's Stops so far: one pressed while this run is set up keeps the hold (below).
-    const stopsAt = this.stops.get(conv.id) ?? 0;
     // The lead member alone, in a chat that still has no team: its team of one from now on.
     let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
     let only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
@@ -6993,9 +6999,9 @@ export class Orchestrator {
       const signalId = opts.signalId;
       // What started it is its record's: a run a restart carries on is what it was (a turn taken again, say).
       const origin = opts.restart ? this.store.durable.getRun(opts.restart.runId)?.origin : (opts.origin ?? originOf(opts));
-      // Whether it ends the user's Stop (`stopGate()`): their act, unless they pressed Stop while it was set up (which
-      // stops it below when it was the team's Stop: `claim.stopped`), the hold kept.
-      const goesOn = !opts.restart && conv.heldByStop !== undefined && opts.act === 'user' && (this.stops.get(convId) ?? 0) === stopsAt;
+      // Whether it ends the user's Stop (`stopGate()`): their act, unless they pressed Stop while it was on its way or set
+      // up (which stops it below when it was the team's Stop: `claim.stopped`), the hold kept (`actorOf()`).
+      const goesOn = !opts.restart && conv.heldByStop !== undefined && this.actorOf(convId, opts.act) === 'user';
       runId =
         opts.restart?.runId ??
         this.store.durable.createRun({
@@ -7430,7 +7436,7 @@ export class Orchestrator {
     if (this.isRunning(convId)) {
       // Held for the user from now on, before anything it stops lets go of the chat (`heldByStop`), the run's record
       // marked as one they stopped in the same write.
-      this.stopHold(convId, 'stop', this.runs.get(convId)?.durableRunId);
+      this.stopHold(convId, 'stop', true);
       this.runs.get(convId)?.abort.abort();
       this.checking.get(convId)?.abort();
       // A run being set up (one a restart carries on, held, too): stopped as soon as it is one.
@@ -7448,30 +7454,38 @@ export class Orchestrator {
    * The user's Stop hold (`Conversation.heldByStop`) after `event` (`stopHoldAfter()`): set by a Stop of theirs that
    * leaves nothing of the team's going (the chat's, or a card's while the team does not run: `stop()`, `stopCommand()`,
    * `interrupt()`), so that the chat waits for them as it does for an answer: everything but their own act waits
-   * (`userHolds()`, `stopGate()`). `runId`: the team's run it stops, whose record is marked as one they stopped in the
-   * same write (`Store.saveStop()`). Ended only by the user acting (a message that waits: `enqueue()`; a run's start ends
-   * it with its record: `start()`). Set in memory first, then saved as best it can be: a write that fails (a full disk)
-   * is logged, never in the way of a Stop.
+   * (`userHolds()`, `stopGate()`). `marks`: it stops the team's run, which the chat's record of it marks as one they
+   * stopped in the same write (`Store.saveStop()`), one still being set up too (a run a restart carries on). Ended only by
+   * the user acting (a message that waits: `enqueue()`; a run's start ends it with its record: `start()`). Set in memory
+   * first, then saved as best it can be: a write that fails (a full disk) is logged, never in the way of a Stop.
    */
-  private stopHold(convId: string, event: StopHoldEvent, runId?: string): void {
+  private stopHold(convId: string, event: StopHoldEvent, marks = false): void {
     const conv = this.store.get(convId);
     if (!conv) return;
     if (event === 'stop') this.stops.set(convId, (this.stops.get(convId) ?? 0) + 1);
     const held = stopHoldAfter(conv.heldByStop !== undefined, event);
-    if (held === (conv.heldByStop !== undefined) && !runId) return;
+    if (held === (conv.heldByStop !== undefined) && !marks) return;
     if (held) conv.heldByStop = true;
     else delete conv.heldByStop;
     try {
-      this.store.saveStop(conv, runId);
+      this.store.saveStop(conv, marks);
     } catch (err) {
       console.warn("[orchestrator] could not save the user's Stop:", (err as Error).message);
     }
   }
 
-  /** The user acting, as their request reaches the server (`Act`, `stopGate()`); 404 when the chat is gone. */
+  /**
+   * The user acting, as their request reaches the server (`Act`, `stopGate()`): with the chat's Stops so far, so that one
+   * they press while it is on its way outdates it (`actorOf()`). 404 when the chat is gone.
+   */
   userAct(convId: string): Act {
     if (!this.store.get(convId)) throw new HttpError(404, t().conversationNotFound);
-    return 'user';
+    return { stops: this.stops.get(convId) ?? 0 };
+  }
+
+  /** Who `act` is for the user's Stop (`stopActorOf()`): the user, by an act no Stop of theirs came after. */
+  private actorOf(convId: string, act: Act | undefined): StopActor {
+    return stopActorOf(act?.stops, this.stops.get(convId) ?? 0);
   }
 
   /** Whether a fixed command's run of this conversation goes (its folder held): the chat offers Stop. */
@@ -11327,7 +11341,7 @@ export class Orchestrator {
     // when it failed at once), whatever the send said.
     if (cur?.status !== 'pending' || cur.attempts !== before.attempts) return;
     // Held back by the user's Stop, a retry waits for them (looked at again on its own timer, not counted, nothing said);
-    // a trigger finds its event again, and a webhook's call is never held so (it comes after any Stop).
+    // a trigger finds its event again, and a webhook's call, refused (409), is called again by its caller: settled.
     if (sent.result === 'held') {
       if (on.held === 'retry') durable.deferSignal(cur.id, this.clock() + signalRetryDelayMs(cur.attempts, this.eventRetryFirstMs()));
       else durable.completeSignal(cur.id);

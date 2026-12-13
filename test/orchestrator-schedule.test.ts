@@ -758,7 +758,15 @@ describe('schedules', () => {
     // Skipped, as while the chat waits for the user's answer; the earlier one still waits.
     expect(conv.queue).toHaveLength(1);
     expect(conv.schedule).toMatchObject({ lastResult: 'skipped', nextRunAt: T0 + 3 * HOUR });
-    expect(conv.schedule!.lastError).toContain('You stopped the team');
+    expect(conv.schedule!.lastError).toBe('you stopped the team, and the chat waits for you to go on');
+    // Said in the chat as any time skipped is: one sentence, the reason in it as the other reasons are.
+    expect(conv.messages.at(-1)!.parts).toEqual([
+      expect.objectContaining({
+        text: expect.stringMatching(
+          /^The automation's message of .+ was not sent: you stopped the team, and the chat waits for you to go on\.$/,
+        ),
+      }),
+    ]);
     // The user goes on (Continue): it goes with that, once.
     await orchestrator.send(conv.id, '');
     await finish(conv.id);

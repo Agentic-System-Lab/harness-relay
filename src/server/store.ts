@@ -1989,7 +1989,7 @@ export class Store {
     return linked;
   }
 
-  /** Persist whether the user's Stop holds the chat, and since when (`Conversation.heldByStop`; 0: not held). */
+  /** Persist whether the user's Stop holds the chat (`Conversation.heldByStop`; 1: held, 0: not held). */
   saveHeldByStop(conv: Conversation): void {
     if (this.deleted.has(conv.id)) return;
     this.db.prepare('UPDATE conversations SET held_by_stop = ? WHERE id = ?').run(conv.heldByStop ? 1 : 0, conv.id);
@@ -1997,14 +1997,14 @@ export class Store {
 
   /**
    * The user's Stop (`Orchestrator.stopHold()`): the chat held (`Conversation.heldByStop`) and, when it stops the team's
-   * run (`runId`), that run's record marked as theirs (`DurableRunStore.markStopped()`), in one write: a restart finds
+   * run (`marks`), that run's record marked as theirs (`DurableRunStore.markStopped()`), in one write: a restart finds
    * both or neither.
    */
-  saveStop(conv: Conversation, runId: string | undefined): void {
+  saveStop(conv: Conversation, marks: boolean): void {
     if (this.deleted.has(conv.id)) return;
     transaction(this.db, () => {
       this.saveHeldByStop(conv);
-      if (runId) this.durable.markStopped(runId);
+      if (marks) this.durable.markStopped(conv.id);
     });
   }
 

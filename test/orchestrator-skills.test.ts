@@ -1524,7 +1524,7 @@ describe('skills picked with /', () => {
     await finish(conv.id);
     expect(calls).toEqual([]);
     expect(store.get(conv.id)!.schedule).toMatchObject({ lastResult: 'skipped', nextRunAt: T0 - MIN + 24 * 60 * MIN });
-    expect(store.get(conv.id)!.schedule!.lastError).toContain('You stopped the team');
+    expect(store.get(conv.id)!.schedule!.lastError).toBe('you stopped the team, and the chat waits for you to go on');
     expect(store.get(conv.id)!.heldByStop).toBe(true);
     // The user goes on; that time goes as before, to its member.
     await withLang('en', () => orchestrator.send(conv.id, 'go on'));
