@@ -3151,6 +3151,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           actsFrom: <T>(id: string, fn: () => T) => T;
           refuseOutdated: (id: string, act: Act | undefined) => void;
           countStop: (id: string) => void;
+          send: (
+            id: string,
+            text: string,
+            uploads?: undefined,
+            interrupt?: boolean,
+            request?: undefined,
+            opts?: { by?: 'relay' },
+          ) => Promise<{ queued: boolean }>;
         };
         const bendList = (items: unknown[]) => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
         const actorAfter = (evs: string[]) =>
@@ -3292,6 +3300,54 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(effects({ $: 'UserAct', since: 0 }, stops)).toEqual([...(stops ? ['stop'] : []), 'ByUser']);
           expect(effects({ $: 'NoAct' }, stops)).toEqual(['ByRelay']);
         }
+        // And as the orchestrator does it (`send()`), into a chat whose run still winds down (what is sent waits in the
+        // queue), held or not: the user's message, asking to stop the team first (Stop and ask this instead) or not,
+        // taken before a Stop of theirs (another request's) or not; and Harness Relay's own message, which never asks to
+        // stop anything (only the messages route sends `interrupt`, and an opening is refused while the lead member
+        // reviews). What it does to the hold (`stopHold()`), in order, is what `act_effects` says, and the hold after it
+        // what `hold_after` says from there.
+        const runs = (inner as unknown as { runs: Map<string, unknown> }).runs;
+        const holdNow = inner.stopHold.bind(inner);
+        let seen: string[] = [];
+        (inner as unknown as { stopHold: (id: string, event: StopHoldEvent, marks?: boolean) => void }).stopHold = (id, event, marks) => {
+          seen.push(event === 'stop' ? 'stop' : event === 'user' ? 'ByUser' : 'ByRelay');
+          (holdNow as (id: string, event: StopHoldEvent, marks?: boolean) => void)(id, event, marks);
+        };
+        let sent = 0;
+        for (const from of [false, true])
+          for (const a of [{ $: 'UserAct', since: 0 }, { $: 'UserAct', since: 1 }, { $: 'NoAct' }] as const)
+            for (const stops of a.$ === 'NoAct' ? [false] : [false, true]) {
+              const conv = store.get('holds')!;
+              delete conv.queue;
+              store.saveQueue(conv);
+              holdNow('holds', from ? 'stop' : 'user');
+              runs.set('holds', { abort: new AbortController(), done: Promise.resolve() });
+              const label = JSON.stringify({ from, a, stops });
+              const outcome = await inner.actsFrom('holds', async () => {
+                // A Stop of the user's in another request while this one was on its way, holding the chat.
+                if (a.$ === 'UserAct' && a.since > 0) {
+                  inner.actsFrom('holds', () => inner.countStop('holds'));
+                  holdNow('holds', 'stop');
+                }
+                const heldThen = store.get('holds')!.heldByStop === true;
+                seen = [];
+                try {
+                  await inner.send('holds', 'MESSAGE', undefined, stops, undefined, a.$ === 'NoAct' ? { by: 'relay' } : {});
+                } catch (err) {
+                  expect(err, label).toMatchObject({ status: 409, code: STOP_HELD });
+                }
+                return heldThen;
+              });
+              runs.delete('holds');
+              const model = effects(a, stops);
+              expect(seen, label).toEqual(model);
+              const list = bendList(model.map((e) => bendEvent(e === 'stop' ? 'stop' : e === 'ByUser' ? 'user' : 'relay')));
+              expect(store.get('holds')!.heldByStop === true, label).toBe(dur.hold_after!(list, outcome));
+              // Nothing of an outdated act is kept: no message waits.
+              expect(store.get('holds')!.queue?.length ?? 0, label).toBe(model.length ? 1 : 0);
+              sent++;
+            }
+        expect(sent).toBe(10);
       } finally {
         db.close();
       }

@@ -31,6 +31,7 @@ import {
   SHARE_FILE_URL_MAX,
   SHARE_MAX_BYTES,
   DEFAULT_LIMITS,
+  STOP_HELD,
   TEAM_WORKTREE,
   type ChatMessage,
   type CliLoginView,
@@ -277,6 +278,13 @@ describe('skills picked in New chat, New automation and New project', () => {
       expect((await put('/alpha /gamma weekly')).status).toBe(200);
       expect(store.get(conv.id)!.schedule!.skills!.map((u) => u.name)).toEqual(['alpha', 'gamma']);
       expect(JSON.stringify(store.get(conv.id)!.messages.at(-1))).toContain('no lead');
+      // One the user's Stop called off (pressed while the save was on its way): saved, and no failure to tell.
+      const said = store.get(conv.id)!.messages.length;
+      check.mockResolvedValueOnce([uses[0], { ...alpha, name: 'delta', agentId: a!.id, agentName: a!.name }] as never);
+      design.mockRejectedValueOnce(new HttpError(409, 'You pressed Stop after this: do it again to go on', STOP_HELD));
+      expect((await put('/alpha /delta weekly')).status).toBe(200);
+      expect(store.get(conv.id)!.schedule!.skills!.map((u) => u.name)).toEqual(['alpha', 'delta']);
+      expect(store.get(conv.id)!.messages).toHaveLength(said);
     } finally {
       check.mockRestore();
       design.mockRestore();

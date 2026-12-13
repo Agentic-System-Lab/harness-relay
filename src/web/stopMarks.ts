@@ -1,9 +1,11 @@
 /**
- * The user's Stops in each chat, counted in this browser as they press the chat's Stop (`api.stop()`), as the server
- * counts them (`Orchestrator.countStop()`; not a fixed command card's Stop, meant for its command alone), so that a
- * message whose sending began before one is not sent (`api.send()`'s `since`): a Stop pressed while its files are still
- * read or its request is still made goes ahead of it, which the server cannot see. Once the request reached the server,
- * the server refuses it the same way (`STOP_HELD`). Nothing of it is sent anywhere.
+ * The user's Stops in each chat, counted in this browser as they press one: the chat's Stop (`api.stop()`), or Stop and
+ * ask this instead (a message sent with `interrupt`, the tray's Stop and send now too, as it leaves: `api.send()`), the
+ * presses the server counts (`Orchestrator.countStop()`; not a fixed command card's Stop, meant for its command alone,
+ * nor a message that stops the lead member's review, which nobody pressed), so that a message whose sending began
+ * before one is not sent (`api.send()`'s `since`): a Stop pressed while its files are still read or its request is still
+ * made goes ahead of it, which the server cannot see. Once the request reached the server, the server refuses it the same
+ * way (`STOP_HELD`). Nothing of it is sent anywhere.
  */
 const marks = new Map<string, number>();
 

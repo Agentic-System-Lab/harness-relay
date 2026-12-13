@@ -682,6 +682,42 @@ describe('a project that goes on by itself', () => {
     }
   });
 
+  it('refuses a Read the user pressed Stop after while it was on its way, before the first message of a task they wrote in is dropped', async () => {
+    const g = project_('auto');
+    const [schema, api] = twoTasks(g);
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    store.addTaskMessage(g, { from: from(schema), to: to(api), text: 'The users table has an email column.' });
+    // The user wrote in it meanwhile: its first message is forgotten as it starts (`readTaskMessages()`).
+    const mine: ChatMessage = {
+      id: 'mine',
+      author: { kind: 'user' },
+      createdAt: Date.now(),
+      status: 'done',
+      parts: [{ type: 'text', text: 'Mine.' }],
+    };
+    api.messages.push(mine);
+    store.saveMessage(api.id, mine, true);
+    let go!: () => void;
+    const body = new Promise<void>((r) => (go = r));
+    const reading = orchestrator.actsFrom(api.id, async () => {
+      await body;
+      return orchestrator.readTaskMessages(g, api.id);
+    });
+    // The chat's Stop, another request, with nothing going: counted, the chat not held.
+    orchestrator.actsFrom(api.id, () => orchestrator.stop(api.id));
+    go();
+    await expect(reading).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    expect(store.taskOpenings(g).map((o) => o.convId)).toEqual([api.id]);
+    expect(Object.keys(store.taskWaiting(g))).toEqual([api.id]);
+    expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['Mine.']);
+    // Read again, from after the Stop: its waiting messages are read, its first message forgotten.
+    fake.gate = new Promise(() => undefined);
+    await orchestrator.readTaskMessages(g, api.id);
+    expect(store.taskOpenings(g)).toEqual([]);
+    await orchestrator.stop(api.id);
+  });
+
   it('starts a waiting task with its first message when the user reads its waiting messages now', async () => {
     const g = project_('auto');
     const [schema, api] = twoTasks(g);

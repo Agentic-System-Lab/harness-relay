@@ -7,7 +7,7 @@
  */
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PROVIDERS, STOP_HELD, UI_LIMITS, type Conversation, type Provider, type UiPart } from '../src/shared/types';
 import { antigravityBriefing, antigravitySessionMeta } from '../src/server/agents/antigravity';
 import { claudeArgs } from '../src/server/agents/claude';
@@ -299,8 +299,12 @@ describe('Generative UI — Tool library toggle, orchestrator & HTTP API', () =>
     // The chat's Stop (another request, a fixed command alone running) while it was on its way.
     inner.countStop(conv.id);
     inner.stopHold(conv.id, 'stop');
+    // Refused before anything of it is done: the card is never answered and put back, which the browser would see.
+    const told = vi.spyOn((orchestrator as unknown as { hub: { emit: (id: string, e: { type: string }) => void } }).hub, 'emit');
     go();
     await expect(answering).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    expect(told.mock.calls.filter(([id, e]) => id === conv.id && e.type === 'message')).toEqual([]);
+    told.mockRestore();
     expect(uiPart.answer).toBeUndefined();
     const saved = new Store(db).get(conv.id)!.messages.find((m) => m.id === askingMsg.id)!;
     expect(saved.parts.find((p): p is UiPart => p.type === 'ui')!.answer).toBeUndefined();

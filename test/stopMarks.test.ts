@@ -98,3 +98,44 @@ it('keeps an earlier attempt of a message it does not send for a Stop: sent agai
     vi.unstubAllGlobals();
   }
 });
+
+it('counts Stop and ask this instead as a Stop the user pressed, as the server does: once, as it leaves, never outdating itself', async () => {
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
+  const posted: { text: string; interrupt?: boolean }[] = [];
+  let lost = false;
+  vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
+    if (String(url).endsWith('/messages')) posted.push(JSON.parse(init!.body!) as { text: string; interrupt?: boolean });
+    if (lost) {
+      lost = false;
+      throw new TypeError('network');
+    }
+    return Response.json({ ok: true, queued: false });
+  });
+  try {
+    const { loadMessages } = await import('../src/web/i18n');
+    await loadMessages('en');
+    const { api } = await import('../src/web/api');
+    // A message whose files are still read, then Stop and ask this instead: that one goes, the earlier one never.
+    const earlier = stopMark('asks');
+    const own = stopMark('asks');
+    await api.send('asks', 'ask this instead', [], true, undefined, undefined, own);
+    expect(stopMark('asks')).toBe(own + 1);
+    await expect(api.send('asks', 'earlier', [], false, undefined, undefined, earlier)).rejects.toMatchObject({ code: STOP_HELD });
+    expect(posted.map((p) => p.text)).toEqual(['ask this instead']);
+    // An ordinary message counts nothing (one that stops the lead member's review included: nobody pressed Stop).
+    const before = stopMark('asks');
+    await api.send('asks', 'plain', [], false, undefined, undefined, before);
+    expect(stopMark('asks')).toBe(before);
+    // Its answer lost on the way back, it is sent again as the same request (which the server took or will take once):
+    // counted once.
+    lost = true;
+    const first = stopMark('asks');
+    await expect(api.send('asks', 'ask again', [], true, undefined, undefined, first)).rejects.toThrow();
+    expect(stopMark('asks')).toBe(first + 1);
+    await api.send('asks', 'ask again', [], true, undefined, undefined, stopMark('asks'));
+    expect(stopMark('asks')).toBe(first + 1);
+    expect(posted.filter((p) => p.text === 'ask again')).toHaveLength(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

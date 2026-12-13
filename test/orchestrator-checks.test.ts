@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { TEAM_WORKTREE, type ChatMessage, type Conversation } from '../src/shared/types';
+import { STOP_HELD, TEAM_WORKTREE, type ChatMessage, type Conversation } from '../src/shared/types';
 import { checksHold, latestChecks } from '../src/shared/checks';
 import { handBackOf, handedBack } from '../src/shared/handBack';
 import {
@@ -157,6 +157,55 @@ describe('team checks', () => {
     expect(conv.messages.some((m) => m.author.kind === 'user' && textOf(m) === 'and then this')).toBe(true);
     // Skipped, it is not the team's to fix any more.
     expect(promptOf('Alice')).not.toContain('<team_checks');
+  });
+
+  it('refuses Skip and a fix the user pressed Stop after while they were on their way, before the card or the queue changes', async () => {
+    const conv = checked();
+    let open!: () => void;
+    fake.gates.Bob = new Promise((r) => (open = r));
+    fake.during = (name) => name === 'Bob' && writeFileSync(join(project, '.env'), 'A=2\n');
+    await orchestrator.send(conv.id, 'go');
+    await vi.waitFor(() => expect(calls.some((c) => c.name === 'Bob')).toBe(true));
+    expect((await orchestrator.send(conv.id, 'and then this')).queued).toBe(true);
+    open();
+    await finish(conv.id);
+    delete fake.gates.Bob;
+    fake.during = undefined;
+    const card = lastCard(conv);
+    expect(card.checks!.status).toBe('failed');
+    const told = vi.spyOn((orchestrator as unknown as { hub: InstanceType<typeof Hub> }).hub, 'emit');
+    const before = JSON.stringify(new Store(db).get(conv.id));
+    const callsBefore = calls.length;
+    for (const [what, act] of [
+      ['Skip', async () => orchestrator.skipChecks(conv.id, card.id)],
+      ['a fix', () => orchestrator.fixChecks(conv.id, card.id, conv.agents[0]!.id)],
+    ] as const) {
+      told.mockClear();
+      let go!: () => void;
+      const body = new Promise<void>((r) => (go = r));
+      const doing = withLang('en', () =>
+        orchestrator.actsFrom(conv.id, async () => {
+          await body;
+          return act();
+        }),
+      );
+      // The chat's Stop, another request, with nothing going: counted, the chat not held.
+      orchestrator.actsFrom(conv.id, () => orchestrator.stop(conv.id));
+      go();
+      await expect(doing, what).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+      await finish(conv.id);
+      expect(
+        told.mock.calls.filter(([id]) => id === conv.id),
+        what,
+      ).toEqual([]);
+      expect(JSON.stringify(new Store(db).get(conv.id)), what).toBe(before);
+      expect(calls, what).toHaveLength(callsBefore);
+    }
+    told.mockRestore();
+    // Done again, from after the Stop: the card is skipped, and what waited goes.
+    expect(orchestrator.skipChecks(conv.id, card.id).checks!.skippedAt).toBeGreaterThan(0);
+    await finish(conv.id);
+    expect(conv.queue ?? []).toEqual([]);
   });
 
   it('checks the latest result again from where its run started, and refuses another one', async () => {

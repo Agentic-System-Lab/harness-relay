@@ -647,9 +647,9 @@ def act_actor(a: ActIn) -> StopActor:
 
 # What comes to the chat while an act of the user's is on its way, from its request reaching the server (`actsFrom()`)
 # to the act reaching the chat: a Stop the user pressed in the chat (`ActStop`, `countStop()`: the chat's Stop, or Stop
-# and ask this instead of another request), its request's own Stop (`OwnStop`: Stop and ask this instead, a message or a
-# card's answer that stops the lead member's review), or anything else (`ActOther`: a card's Stop, which stops its
-# command alone, included).
+# and ask this instead of another request), its request's own Stop (`OwnStop`: Stop and ask this instead), or anything
+# else (`ActOther`: a card's Stop, meant for its command, and a message that stops the lead member's review, which
+# nobody pressed, included).
 type ActEv is Data:
   ActStop{}
   OwnStop{}
@@ -710,7 +710,8 @@ def own_stop(stops: Bool, rest: List<&2, HoldEvent>) -> List<&2, HoldEvent>:
 # What an act does to the Stop's hold as it reaches the chat (`send()`), asked to stop the team first or not (`stops`:
 # Stop and ask this instead, a message that stops the lead member's review: `interrupt()`): one refused (`act_fate()`)
 # does nothing, no Stop of its own included; else its own Stop, if it stops the team, then the act as the gate takes
-# it. Harness Relay's never stops anything.
+# it. Harness Relay's never stops anything (only the user's message asks to, and its own opening is refused while the
+# lead member reviews).
 def act_effects(a: ActIn, stops: Bool) -> List<&2, HoldEvent>:
   match a:
     case NoAct{}:

@@ -1765,9 +1765,13 @@ export function createApp({
     const b = await body<{ runner?: unknown; template?: unknown; elapsedMs?: unknown }>(c);
     const current = meetings.get(id);
     if (!current) throw new HttpError(404, t().meetingNotFound);
+    // The user's act, as their request reached the server: refused before the recording is touched when a Stop of
+    // theirs came after it (`userAct()`), and again once the speakers are worked out, for one pressed meanwhile.
+    orchestrator.userAct(id);
     const elapsedMs = typeof b.elapsedMs === 'number' ? b.elapsedMs : undefined;
     if (current.status === 'recording' || current.status === 'paused') meetings.stop(id, { elapsedMs });
     const meeting = await meetings.refineSpeakers(id);
+    orchestrator.userAct(id);
     const runner = b.runner === 'lead' ? 'lead' : 'team';
     const template = meetingSummaryTemplate(b.template);
     meetings.resetPromptCursor(id);
@@ -2890,9 +2894,12 @@ export function createApp({
     if (next !== undefined) schedule.nextRunAt = next;
     store.setSchedule(conv, schedule, files.add, files.remove);
     orchestrator.emitConversation(conv);
-    // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries again.
+    // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries
+    // again. One the user's Stop called off (pressed while this was on its way) is no failure to tell, as a start's is not.
     if (designs) {
-      await orchestrator.designForSchedule(conv.id).catch((err: Error) => orchestrator.systemNote(conv, t().runFailed(err.message)));
+      await orchestrator.designForSchedule(conv.id).catch((err: Error) => {
+        if (!(err instanceof HttpError && err.code === STOP_HELD)) orchestrator.systemNote(conv, t().runFailed(err.message));
+      });
     }
     return scheduleForClient(schedule);
   };

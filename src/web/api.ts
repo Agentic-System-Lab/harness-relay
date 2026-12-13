@@ -286,9 +286,12 @@ const taskAttempts = new Map<string, string>();
 /**
  * `stopped`: whether the user pressed Stop in the chat since they sent it, asked after the digest, the last wait (what
  * follows runs at once, up to the request leaving): then it is not sent, refused as the server would (`STOP_HELD`), the
- * message box keeping it, and the slot of an earlier attempt left as it was, for a send that never left.
+ * message box keeping it, and the slot of an earlier attempt left as it was, for a send that never left. `pressed`:
+ * told once the first attempt of a message sent with `interrupt` leaves (Stop and ask this instead), a Stop the user
+ * pressed, which the server counts as it takes the request (`Orchestrator.send()`); never for a later attempt of it,
+ * which the server takes as the same request.
  */
-async function postTask<T>(path: string, body: Record<string, unknown>, stopped?: () => boolean): Promise<T> {
+async function postTask<T>(path: string, body: Record<string, unknown>, stopped?: () => boolean, pressed?: () => void): Promise<T> {
   const serialized = JSON.stringify({ ...body, createCwd: undefined, interrupt: undefined });
   const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   const digest = crypto.subtle
@@ -305,6 +308,7 @@ async function postTask<T>(path: string, body: Record<string, unknown>, stopped?
   // The original interrupt choice belongs to the attempt: a team may finish before the phone retries.
   const requestId = saved?.slice(0, 32) ?? hex(crypto.getRandomValues(new Uint8Array(16)));
   const interrupt = saved ? saved.endsWith('+') : body.interrupt === true;
+  if (interrupt && !saved) pressed?.();
   const entry = requestId + (interrupt ? '+' : '-');
   taskAttempts.set(slot, entry);
   try {
@@ -666,6 +670,7 @@ export const api = {
         ...(skills?.length ? { skills } : {}),
       },
       () => stoppedSince(id, since),
+      () => markStop(id),
     ),
   /** The message box's `/` menu: the skills of the agents a message can be for. */
   skills: (id: string, signal?: AbortSignal) => request<SkillMenu>('GET', `/api/conversations/${id}/skills`, undefined, signal),

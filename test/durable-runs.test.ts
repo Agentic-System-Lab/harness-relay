@@ -5076,6 +5076,176 @@ describe("the user's Stop", () => {
     }
   });
 
+  it('refuses a message that waited behind an earlier steer once the user pressed Stop meanwhile: never steered into the run they started since', async () => {
+    const o = orchestratorWith();
+    const conv = solo({ steer: true });
+    fake.steer.add('Alice');
+    let answer!: () => void;
+    // A steer's answer that outlives its turn (no bundled CLI's does today: they answer it as the turn ends).
+    fake.steerWait = new Promise((r) => (answer = r));
+    let release!: () => void;
+    fake.gates.Alice = new Promise<void>((r) => (release = r));
+    try {
+      await withLang('en', () => o.send(conv.id, 'question'));
+      await vi.waitFor(() => expect(calls.map((c) => c.name)).toEqual(['Alice']));
+      // An earlier message, steered into the turn, its answer still to come; then the user's message, waiting behind it.
+      const earlier = withLang('en', () => o.actsFrom(conv.id, () => o.send(conv.id, 'EARLIER STEER')));
+      await new Promise((r) => setTimeout(r, 20));
+      const waiting = withLang('en', () => o.actsFrom(conv.id, () => o.send(conv.id, 'SENT BEFORE THE STOP')));
+      await new Promise((r) => setTimeout(r, 20));
+      // The user presses Stop, the run winds down, and they send a newer message, which starts a run.
+      withLang('en', () => o.actsFrom(conv.id, () => o.stop(conv.id)));
+      release();
+      await finish(conv.id);
+      fake.gates.Alice = new Promise<void>((r) => (release = r));
+      await withLang('en', () => o.actsFrom(conv.id, () => o.send(conv.id, 'NEWER')));
+      await vi.waitFor(() => expect(calls.map((c) => c.name)).toEqual(['Alice', 'Alice']));
+      // The earlier steer is answered now: what waited behind it is refused, never steered into the newer run.
+      answer();
+      await earlier.catch(() => undefined);
+      await expect(waiting).rejects.toMatchObject(OUTDATED);
+      release();
+      await finish(conv.id);
+      expect(JSON.stringify(calls[1]!.steered ?? [])).not.toContain('SENT BEFORE THE STOP');
+      expect(conv.messages.filter((m) => m.author.kind === 'user').map(textOf)).not.toContain('SENT BEFORE THE STOP');
+      expect(store.get(conv.id)!.queue ?? []).toEqual([]);
+    } finally {
+      fake.steer.delete('Alice');
+      fake.steerWait = undefined;
+      delete fake.gates.Alice;
+    }
+  });
+
+  it("counts no Stop for a message that stops the lead member's review, which nobody pressed: the user's other acts on their way still go", async () => {
+    const o = orchestratorWith();
+    const conv = conversation({ mode: 'parallel', leadReview: true });
+    conv.schedule = {
+      text: 'handle the mail',
+      repeat: { kind: 'manual' },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 0,
+      command: 'cmd-1',
+    } as never;
+    store.saveSchedule(conv);
+    fake.reviewGate = new Promise(() => undefined);
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await vi.waitFor(() => expect(calls.filter((c) => c.name === 'reviewer')).toHaveLength(1));
+    fake.reviewGate = undefined;
+    // Run once now, its fixed command running, and another tab's message, its request on its way.
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const running = new Promise<void>((r) => (entered = r));
+    vi.spyOn(o as unknown as { runScheduledCommand: () => Promise<{ event: string }> }, 'runScheduledCommand').mockImplementation(
+      async () => {
+        entered();
+        await gate;
+        return { event: 'FOUND IT' };
+      },
+    );
+    const runOnce = withLang('en', () => o.actsFrom(conv.id, () => o.sendScheduled(conv.id, undefined, { byUser: true })));
+    await running;
+    let go!: () => void;
+    const body = new Promise<void>((r) => (go = r));
+    const other = withLang('en', () =>
+      o.actsFrom(conv.id, async () => {
+        await body;
+        return o.send(conv.id, 'OTHER TAB');
+      }),
+    );
+    // The user sends a message, which stops the review: no Stop they pressed.
+    await withLang('en', () => o.actsFrom(conv.id, () => o.send(conv.id, 'A QUESTION')));
+    expect((o as unknown as { stops: Map<string, number> }).stops.get(conv.id) ?? 0).toBe(0);
+    go();
+    open();
+    await expect(other).resolves.toEqual({ queued: true });
+    expect(await runOnce).not.toMatchObject({ result: 'held' });
+    await finish(conv.id);
+    const said = conv.messages.filter((m) => m.author.kind === 'user').map(textOf);
+    expect(said).toEqual(expect.arrayContaining(['A QUESTION', 'OTHER TAB']));
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
+  it('counts Stop and ask this instead, a Stop the user pressed, whether or not a run still goes: what else of theirs was on its way is refused', async () => {
+    for (const going of [true, false]) {
+      const o = orchestratorWith();
+      const conv = solo();
+      if (going) {
+        fake.gate = new Promise(() => undefined);
+        await withLang('en', () => o.send(conv.id, 'first'));
+        await vi.waitFor(() => expect(o.isRunning(conv.id)).toBe(true));
+        fake.gate = Promise.resolve();
+      }
+      let go!: () => void;
+      const body = new Promise<void>((r) => (go = r));
+      const other = withLang('en', () =>
+        o.actsFrom(conv.id, async () => {
+          await body;
+          return o.send(conv.id, 'OTHER TAB');
+        }),
+      );
+      await withLang('en', () => o.actsFrom(conv.id, () => o.send(conv.id, 'ASK THIS INSTEAD', undefined, true)));
+      go();
+      await expect(other, String(going)).rejects.toMatchObject(OUTDATED);
+      await finish(conv.id);
+      const said = conv.messages.filter((m) => m.author.kind === 'user').map(textOf);
+      expect(said, String(going)).toContain('ASK THIS INSTEAD');
+      expect(said, String(going)).not.toContain('OTHER TAB');
+      expect(store.get(conv.id)!.heldByStop, String(going)).toBeUndefined();
+    }
+  });
+
+  it("refuses each act of the user's a Stop came after before anything of it is done: no command run, no message changed, nothing told the browser", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    await withLang('en', () => o.send(conv.id, 'first'));
+    await finish(conv.id);
+    const reply = agentMessages(conv).at(-1)!;
+    const asked = conv.messages.find((m) => m.author.kind === 'user')!;
+    const ran = vi
+      .spyOn(o as unknown as { runScheduledCommand: () => Promise<{ event: string }> }, 'runScheduledCommand')
+      .mockResolvedValue({ event: 'FOUND IT' });
+    const told = vi.spyOn((o as unknown as { hub: InstanceType<typeof Hub> }).hub, 'emit');
+    const acts: [string, () => Promise<unknown>][] = [
+      ['Retry', () => o.retry(conv.id, reply.id)],
+      ['an edited message', () => o.resend(conv.id, asked.id, 'first, edited')],
+      ['Run once now', () => o.sendScheduled(conv.id, undefined, { byUser: true })],
+      ['Run once now, its command alone', () => o.sendScheduled(conv.id, undefined, { byUser: true })],
+    ];
+    for (const [what, act] of acts) {
+      conv.schedule = automation({ repeat: { kind: 'manual' }, hook: undefined, command: 'cmd-1', commandOnly: what.endsWith('alone') });
+      store.saveSchedule(conv);
+      const before = JSON.stringify(new Store(db).get(conv.id));
+      ran.mockClear();
+      told.mockClear();
+      let go!: () => void;
+      const body = new Promise<void>((r) => (go = r));
+      const doing = withLang('en', () =>
+        o.actsFrom(conv.id, async () => {
+          await body;
+          return act();
+        }),
+      );
+      // The chat's Stop, another request, with nothing going: counted, the chat not held.
+      withLang('en', () => o.actsFrom(conv.id, () => o.stop(conv.id)));
+      go();
+      await expect(doing, what).rejects.toMatchObject(OUTDATED);
+      await finish(conv.id);
+      expect(ran, what).not.toHaveBeenCalled();
+      expect(
+        told.mock.calls.filter(([id]) => id === conv.id),
+        what,
+      ).toEqual([]);
+      expect(JSON.stringify(new Store(db).get(conv.id)), what).toBe(before);
+      expect(calls, what).toHaveLength(1);
+    }
+  });
+
   it('stops the run though the hold cannot be saved, which then holds the chat until Harness Relay stops', async () => {
     const o = orchestratorWith();
     const conv = solo();

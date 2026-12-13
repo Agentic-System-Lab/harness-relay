@@ -114,8 +114,12 @@ describe('steps cards', () => {
     // The chat's Stop (another request, a fixed command alone running) while it was on its way.
     inner.countStop(conv.id);
     inner.stopHold(conv.id, 'stop');
+    // Refused before anything of it is done: the card is never answered and put back, which the browser would see.
+    const told = vi.spyOn((orchestrator as unknown as { hub: { emit: (id: string, e: { type: string }) => void } }).hub, 'emit');
     go();
     await expect(answering).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    expect(told.mock.calls.filter(([id, e]) => id === conv.id && e.type === 'message')).toEqual([]);
+    told.mockRestore();
     expect(stepsOf(reply)).toEqual({
       type: 'steps',
       items: [{ text: expect.any(String), done: true }, { text: expect.any(String) }, { text: expect.any(String) }],
