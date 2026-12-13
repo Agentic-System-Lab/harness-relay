@@ -404,6 +404,11 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const [review, setReview] = useState<TaskReview>(initialReview);
   const [budgetDraft, setBudgetDraft] = useState(() => budgetToDraft(board.budget));
   const parsedBudget = parseBudgetDraft(budgetDraft);
+  const budgetDetailsRef = useRef<HTMLDetailsElement>(null);
+  const [budgetDetailsOpenAtStart] = useState(() => Boolean(board.budget));
+  useEffect(() => {
+    if (parsedBudget.error && budgetDetailsRef.current) budgetDetailsRef.current.open = true;
+  }, [parsedBudget.error]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const trimmedName = name.trim();
@@ -545,15 +550,22 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
             changed={changed.review}
             onChange={setReview}
           />
-          <BudgetFields
-            value={budgetDraft}
-            disabled={busy}
-            error={parsedBudget.error}
-            onChange={(next) => {
-              setBudgetDraft(next);
-              setError('');
-            }}
-          />
+          <details ref={budgetDetailsRef} className="field checks-editor" open={budgetDetailsOpenAtStart}>
+            <summary>
+              <span>{t.checks.advancedSettings}</span>
+            </summary>
+            <div className="checks-editor-body">
+              <BudgetFields
+                value={budgetDraft}
+                disabled={busy}
+                error={parsedBudget.error}
+                onChange={(next) => {
+                  setBudgetDraft(next);
+                  setError('');
+                }}
+              />
+            </div>
+          </details>
           <footer className="drawer-foot">
             {error && (
               <span className="error-line" role="alert">

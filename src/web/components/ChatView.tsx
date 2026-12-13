@@ -523,6 +523,7 @@ export function ChatView({
   /** The conversation is gone (deleted): stop reconnecting. */
   const [gone, setGone] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
+  const [teamOpenAdvanced, setTeamOpenAdvanced] = useState(false);
   // Open at once for a webhook New automation made with it: the drawer shows its token, once.
   const [scheduleOpen, setScheduleOpen] = useState(() => handedHook(id) !== undefined);
   /** A schedule a reply proposed, opened in the schedule drawer to be changed before saving it. */
@@ -1850,7 +1851,14 @@ export function ChatView({
                 key={bs.scope}
                 status={bs}
                 onClick={
-                  bs.scope === 'schedule' ? () => setScheduleOpen(true) : bs.scope === 'conversation' ? () => setTeamOpen(true) : undefined
+                  bs.scope === 'schedule'
+                    ? () => setScheduleOpen(true)
+                    : bs.scope === 'conversation'
+                      ? () => {
+                          setTeamOpenAdvanced(true);
+                          setTeamOpen(true);
+                        }
+                      : undefined
                 }
               />
             ))}
@@ -2266,7 +2274,11 @@ export function ChatView({
           running={running}
           reviewing={reviewing}
           leadText={leadText}
-          onClose={() => setTeamOpen(false)}
+          openAdvanced={teamOpenAdvanced}
+          onClose={() => {
+            setTeamOpen(false);
+            setTeamOpenAdvanced(false);
+          }}
           onError={setError}
         />
       )}
@@ -2442,6 +2454,7 @@ function TeamDrawer({
   onClose,
   onError,
   inProject,
+  openAdvanced,
 }: {
   conv: Conversation;
   providers: ProviderStatus[];
@@ -2449,6 +2462,8 @@ function TeamDrawer({
   running: boolean;
   /** The chat works in a folder of a project's: Full access asks first. */
   inProject?: boolean;
+  /** Open the advanced settings disclosure (for example when opened from the budget badge). */
+  openAdvanced?: boolean;
   /** The team has answered and the lead agent reviews its replies. */
   reviewing: boolean;
   leadText: string;
@@ -2579,8 +2594,9 @@ function TeamDrawer({
             inProject={inProject}
             onDrafting={setChecksDrafting}
             checksEditorVersion={checksEditorVersion}
+            openAdvanced={Boolean(openAdvanced || conv.budget || parsedBudget.error)}
+            advancedExtra={<BudgetFields value={budgetDraft} onChange={setBudgetDraft} disabled={revising} error={parsedBudget.error} />}
           />
-          <BudgetFields value={budgetDraft} onChange={setBudgetDraft} disabled={revising} error={parsedBudget.error} />
         </fieldset>
         <footer className="drawer-foot">
           {status === 'conflict' ? (

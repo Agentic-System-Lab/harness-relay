@@ -14646,6 +14646,17 @@ summary:focus-visible,
   margin-top: 12px;
 }
 
+.checks-editor .advanced-extra {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.checks-editor .advanced-extra .budget-fields,
+.checks-editor-body .budget-fields {
+  margin-top: 0;
+}
+
 .budget-inputs {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

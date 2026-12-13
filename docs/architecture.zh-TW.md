@@ -592,8 +592,8 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 
 | 層級 | 儲存位置 | 累計用量來源 | 設定方式 |
 | --- | --- | --- | --- |
-| **對話** | `conversations.budget`（`conv.budget`） | 此對話中所有已記錄的 agent 回覆（`Store.conversationUsage()`） | `POST /api/conversations`、`PATCH /api/conversations/:id`、對話設定抽屜 |
-| **專案** | `conversation_groups.task_budget`（`group.task.budget`） | 此專案內所有討論串的 agent 回覆總和（`Store.projectUsage()`） | `PUT /api/groups/:id/task`、專案建立／設定視窗 |
+| **對話** | `conversations.budget`（`conv.budget`） | 此對話中所有已記錄的 agent 回覆（`Store.conversationUsage()`） | `POST /api/conversations`、`PATCH /api/conversations/:id`、團隊設定 → 進階設定 |
+| **專案** | `conversation_groups.task_budget`（`group.task.budget`） | 此專案內所有討論串的 agent 回覆總和（`Store.projectUsage()`） | `PUT /api/groups/:id/task`、專案設定 → 進階設定 |
 | **自動任務（排程）** | `schedules.budget`（`schedule.budget`） | 所有標記為該排程 `messages.schedule_id` 的 agent 回覆，橫跨同對話與每次開新對話的執行（`Store.scheduleUsage()`） | `PUT /api/conversations/:id/schedule`、`POST /api/schedules`、自動任務抽屜 |
 
 - **全入口 Fail-closed 閘門。** 每個啟動或延續回合的路徑，都會在啟動 CLI 回合或產生副作用之前，經由 `checkBudgetHierarchy()` 依序檢查 `對話 → 專案 → 自動任務`：
