@@ -2178,8 +2178,9 @@ export function createApp({
     const existing = store.taskCard(group.id, cardId);
     if (!existing) throw new HttpError(404, t().taskCardNotFound);
     const nextStatus = b.status !== undefined ? cardStatus(b.status) : existing.status;
+    if (b.approve === true && nextStatus !== 'done') throw new HttpError(400, t().invalidField('approve'));
     const evidence =
-      b.approve === true && nextStatus === 'done'
+      b.approve === true
         ? {
             kind: 'approved' as const,
             ...(existing.evidence?.ref ? { ref: existing.evidence.ref } : {}),

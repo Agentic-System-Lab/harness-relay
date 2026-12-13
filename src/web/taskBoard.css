@@ -923,6 +923,16 @@ a.task-new-chat:hover {
   font-size: 11px;
 }
 
+@media (pointer: coarse) {
+  .task-card-approve {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+}
+
 .task-handoff-meta {
   display: flex;
   flex-wrap: wrap;

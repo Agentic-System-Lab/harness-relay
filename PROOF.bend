@@ -3908,3 +3908,21 @@ def Laws.member_perm_readonly_cap_drops_auto_approvals(c):
       {==}
     case Perm.Full{}:
       {==}
+
+def Laws.member_capped_readonly_in_edit_never_inherits_allow_rules():
+  {==}
+
+def Laws.member_capped_readonly_in_full_never_inherits_allow_rules():
+  {==}
+
+def Laws.member_capped_edit_in_full_never_inherits_allow_rules():
+  {==}
+
+def Laws.member_inheriting_conv_inherits_allow_rules(c):
+  match c:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}

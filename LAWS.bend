@@ -3072,3 +3072,16 @@ law member_perm_readonly_cap_always_readonly:
 law member_perm_readonly_cap_drops_auto_approvals:
   for c: Perm.Permission
   {Perm.approvals_of(Perm.effective_member_permission(c, Perm.CapPerm{Perm.ReadOnly{}}), Perm.Auto{}) == Perm.Ask{} : Perm.ApprovalPolicy}
+
+law member_capped_readonly_in_edit_never_inherits_allow_rules:
+  {Perm.member_inherits_conv_allow_rules(Perm.Edit{}, Perm.CapPerm{Perm.ReadOnly{}}) == False{} : Bool}
+
+law member_capped_readonly_in_full_never_inherits_allow_rules:
+  {Perm.member_inherits_conv_allow_rules(Perm.Full{}, Perm.CapPerm{Perm.ReadOnly{}}) == False{} : Bool}
+
+law member_capped_edit_in_full_never_inherits_allow_rules:
+  {Perm.member_inherits_conv_allow_rules(Perm.Full{}, Perm.CapPerm{Perm.Edit{}}) == False{} : Bool}
+
+law member_inheriting_conv_inherits_allow_rules:
+  for c: Perm.Permission
+  {Perm.member_inherits_conv_allow_rules(c, Perm.InheritConv{}) == True{} : Bool}

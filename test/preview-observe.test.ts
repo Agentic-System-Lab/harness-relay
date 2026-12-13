@@ -71,11 +71,14 @@ describe('preview observation tool (preview_observe)', () => {
     expect(previewObserveAllowed('conv-a', 'conv-a', 'send')).toBe(false);
   });
 
-  it('sanitizes relative probe paths and rejects arbitrary URLs or protocol-relative paths', () => {
+  it('sanitizes relative probe paths and rejects arbitrary URLs, backslashes, DEL, or protocol-relative paths', () => {
     expect(sanitizePreviewProbePath('/')).toBe('/');
     expect(sanitizePreviewProbePath('/api/health?ok=1')).toBe('/api/health?ok=1');
     expect(sanitizePreviewProbePath('http://127.0.0.1:8787/api/settings')).toBe('/');
     expect(sanitizePreviewProbePath('//127.0.0.1:8787/api/settings')).toBe('/');
+    expect(sanitizePreviewProbePath('/\\evil.com')).toBe('/');
+    expect(sanitizePreviewProbePath('/foo\\bar')).toBe('/');
+    expect(sanitizePreviewProbePath('/ok\x7f')).toBe('/');
     expect(sanitizePreviewProbePath('/bad\npath')).toBe('/');
     expect(sanitizePreviewProbePath('/has space')).toBe('/');
     expect(sanitizePreviewProbePath('relative/path')).toBe('/');
@@ -162,6 +165,51 @@ describe('preview observation tool (preview_observe)', () => {
     expect(res.text).not.toContain(apiKey);
     expect(res.text).toContain('<\\/preview_observation>');
     expect(res.text.match(/<\/preview_observation>/g)?.length).toBe(1);
+
+    // Also verify probe.contentType is masked when a backend leaks a secret or key format in Content-Type.
+    writeFileSync(join(dirB, 'Dockerfile'), 'FROM node:22\nEXPOSE 3000\n');
+    const leakyPreviews = new AppPreviews('test-owner', undefined, Date.now, () => ({
+      request: async () =>
+        new Response('ok', {
+          status: 200,
+          headers: { 'content-type': `text/plain; boundary=${secretVal}; key=${apiKey}` },
+        }),
+      stop: async () => {},
+      terminal: {
+        subscribe(cb) {
+          cb({ type: 'phase', phase: 'running', command: 'node server.js' });
+          cb({ type: 'page' });
+          return () => {};
+        },
+        input: () => true,
+        resize: async () => {},
+        run: async () => {},
+      },
+    }));
+    try {
+      await leakyPreviews.start(
+        'conv-ct',
+        { root: dirB, folder: '', entry: 'Dockerfile', mode: 'container' },
+        new URL('http://p-ct.localhost:8787'),
+        'http://localhost:8787',
+        new AbortController().signal,
+        undefined,
+        undefined,
+        'browser-ct',
+      );
+      const convCt = makeConv('conv-ct', dirB, 'read-only');
+      const ctTool = previewObserveTool({
+        previews: leakyPreviews,
+        getConversation: (id) => (id === 'conv-ct' ? convCt : undefined),
+        secretValues: () => [secretVal],
+      });
+      const ctRes = await ctTool.run!({}, makeCtx('conv-ct', dirB, 'read-only'));
+      expect(ctRes.text).not.toContain(secretVal);
+      expect(ctRes.text).not.toContain(apiKey);
+      expect(ctRes.text).toContain('"contentType"');
+    } finally {
+      await leakyPreviews.close();
+    }
   });
 
   it('captures container terminal logs, phase transitions, and enforces browser ownership on console error reporting', async () => {
@@ -259,6 +307,71 @@ describe('preview observation tool (preview_observe)', () => {
 
       const obs = await previews.observe('conv-http');
       expect(obs?.consoleErrors).toContain('ReferenceError: foo is not defined');
+
+      // Negative security & validation checks on POST .../preview/:previewId/console:
+      // 1. Cross-conversation isolation -> 404
+      const otherConv = makeConv('conv-other-http', dirB, 'edit');
+      store.create(otherConv);
+      const crossConvRes = await app.request(`http://localhost:8787/api/conversations/conv-other-http/preview/${previewId}/console`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message: 'Should not attach to conv-http preview' }),
+      });
+      expect(crossConvRes.status).toBe(404);
+
+      // 2. Wrong signed-in browser session -> 403
+      const otherSignIn = auth.redeem(auth.createCode(60_000).code, 'other browser')!;
+      const wrongBrowserRes = await app.request(`http://localhost:8787/api/conversations/conv-http/preview/${previewId}/console`, {
+        method: 'POST',
+        headers: {
+          Host: 'localhost:8787',
+          Origin: 'http://localhost:8787',
+          Cookie: `${SESSION_COOKIE}=${otherSignIn.cookie}`,
+          'X-Relay-Key': otherSignIn.key,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: 'Wrong browser' }),
+      });
+      expect(wrongBrowserRes.status).toBe(403);
+
+      // 3. Unauthenticated request -> 401
+      const unauthRes = await app.request(`http://localhost:8787/api/conversations/conv-http/preview/${previewId}/console`, {
+        method: 'POST',
+        headers: {
+          Host: 'localhost:8787',
+          Origin: 'http://localhost:8787',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: 'Unauthenticated' }),
+      });
+      expect(unauthRes.status).toBe(401);
+
+      // 4. Empty / whitespace message -> 400
+      const emptyRes = await app.request(`http://localhost:8787/api/conversations/conv-http/preview/${previewId}/console`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message: '   \n\t  ' }),
+      });
+      expect(emptyRes.status).toBe(400);
+
+      // 5. Oversized message (> 4096 chars) -> 400
+      const oversizedRes = await app.request(`http://localhost:8787/api/conversations/conv-http/preview/${previewId}/console`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message: 'x'.repeat(4097) }),
+      });
+      expect(oversizedRes.status).toBe(400);
+
+      // 6. Non-JSON Content-Type -> 415
+      const nonJsonRes = await app.request(`http://localhost:8787/api/conversations/conv-http/preview/${previewId}/console`, {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Type': 'text/plain',
+        },
+        body: '{"message":"plain"}',
+      });
+      expect(nonJsonRes.status).toBe(415);
     } finally {
       db.close();
     }

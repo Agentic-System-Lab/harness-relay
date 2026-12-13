@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Conversation } from '../src/shared/types';
-import { canSetCardEvidence, taskCardEvidenceKindFor } from '../src/shared/types';
+import { canSetCardEvidence, taskCardEvidenceKindFor, TEAM_WORKTREE } from '../src/shared/types';
 import { splitTask } from '../src/shared/task';
 import { openDatabase } from '../src/server/db';
 import { Store } from '../src/server/store';
@@ -16,6 +16,7 @@ import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
 import { createApp } from '../src/server/app';
 import { ProviderService } from '../src/server/providers';
 import { ensureRepo, setRepoStore } from '../src/server/workspace';
+import { runners } from '../src/server/agents';
 
 function makeConv(id: string, title: string, cwd: string): Conversation {
   return {
@@ -181,6 +182,17 @@ describe('structured cross-thread handoffs and evidence-driven task cards', () =
     expect(approvedCard.evidence?.kind).toBe('approved');
     expect(approvedCard.evidence?.ref).toBe('checks:abcd1234');
 
+    // Non-user system-check actor cannot downgrade an already-approved card back to verified.
+    const notDowngraded = store.updateTaskCard(
+      group.id,
+      card!.id,
+      { evidence: { kind: 'verified', checkPassed: true, ref: 'checks:9999' } },
+      3500,
+      'agent',
+      'system-check',
+    );
+    expect(notDowngraded?.evidence?.kind).toBe('approved');
+
     const ctxApproved = taskContext({
       name: group.name,
       goal: 'Launch billing',
@@ -197,48 +209,125 @@ describe('structured cross-thread handoffs and evidence-driven task cards', () =
 
   it('attaches authoritative verified ref on shareWork() and upgrades done cards to verified', async () => {
     const projDir = join(root, 'proj');
+    const oldDir = join(root, 'old');
     mkdirSync(projDir, { recursive: true });
+    mkdirSync(oldDir, { recursive: true });
     writeFileSync(join(projDir, 'README.md'), '# Project\n');
+    writeFileSync(join(oldDir, 'feature.ts'), 'export const ok = true;\n');
     await ensureRepo(projDir);
 
     const group = { id: 'g-share', name: 'SharedProj' };
     store.createGroup(group);
     store.setTaskGroup(group.id, true, 'Build feature', Date.now(), { root: projDir });
-    const c1 = makeConv('c-share', 'Worker', projDir);
+    const c1 = makeConv('c-share', 'Worker', oldDir);
     store.create(c1);
     store.moveToGroup('c-share', group.id);
 
-    // Prepare the project worktree and make a real change inside it.
-    await orchestrator.prepareWorkspace(c1);
-    // Create the chat's team worktree via start/ensure or direct worktree setup.
-    const wt = await (
-      orchestrator as unknown as { ensureTeamWorktree: (c: Conversation, r: string) => Promise<{ path: string }> }
-    ).ensureTeamWorktree?.(c1, projDir);
-    if (wt) {
-      writeFileSync(join(wt.path, 'feature.ts'), 'export const ok = true;\n');
-      const card = store.addTaskCard(group.id, {
-        title: 'Implement feature',
-        status: 'done',
-        threadId: 'c-share',
-        author: { kind: 'agent', name: 'Builder', threadId: 'c-share' },
-      });
-      expect(card?.evidence?.kind).toBe('self-reported');
+    // Create the real project team worktree via Orchestrator.giveProjectFolder() (unconditional assertion).
+    expect(await orchestrator.giveProjectFolder('c-share', projDir, oldDir)).toBe(true);
+    const wt = store.get('c-share')!.worktrees[TEAM_WORKTREE]?.find((w) => w.root === projDir);
+    expect(wt).toBeDefined();
 
-      const action = await orchestrator.shareWork('c-share', 'Added feature.ts', c1.agents[0]);
-      expect(action.status).toBe('shared');
-      const msgs = store.taskMessages(group.id, 10);
-      const shareMsg = msgs.at(-1);
-      expect(shareMsg?.handoff?.artifactVerified).toBe(true);
-      expect(shareMsg?.handoff?.artifact).toMatch(/^[a-f0-9]{12}$/);
-      expect(shareMsg?.handoff?.changedFiles).toBe(1);
+    const card = store.addTaskCard(group.id, {
+      title: 'Implement feature',
+      status: 'done',
+      threadId: 'c-share',
+      author: { kind: 'agent', name: 'Builder', threadId: 'c-share' },
+    });
+    expect(card?.evidence?.kind).toBe('self-reported');
 
-      const updatedCard = store.taskCard(group.id, card!.id);
-      expect(updatedCard?.evidence?.kind).toBe('verified');
-      expect(updatedCard?.evidence?.ref).toBe(shareMsg?.handoff?.artifact);
+    const action = await orchestrator.shareWork('c-share', 'Added feature.ts', c1.agents[0]);
+    expect(action.status).toBe('shared');
+    const msgs = store.taskMessages(group.id, 10);
+    const shareMsg = msgs.at(-1);
+    expect(shareMsg?.handoff?.artifactVerified).toBe(true);
+    expect(shareMsg?.handoff?.artifact).toMatch(/^[a-f0-9]{12}$/);
+    expect(shareMsg?.handoff?.changedFiles).toBe(1);
 
-      // Prompt renders the authoritative share ref as [verified ref].
-      const section = taskMessagesSection([shareMsg!], 0);
-      expect(section).toContain('[verified ref]');
+    const updatedCard = store.taskCard(group.id, card!.id);
+    expect(updatedCard?.evidence?.kind).toBe('verified');
+    expect(updatedCard?.evidence?.ref).toBe(shareMsg?.handoff?.artifact);
+
+    // Prompt renders the authoritative share ref as [verified ref].
+    const section = taskMessagesSection([shareMsg!], 0);
+    expect(section).toContain('[verified ref]');
+  });
+
+  it('upgrades done cards via maybeVerifyCardsFromChecks() on passing checks and via approveTask() on user approval', async () => {
+    const origClaude = runners.claude;
+    const workDir = join(root, 'checked-proj');
+    mkdirSync(workDir, { recursive: true });
+    writeFileSync(join(workDir, 'app.ts'), 'export const v = 1;\n');
+    writeFileSync(join(workDir, '.env'), 'SECRET=1\n');
+    await ensureRepo(workDir);
+
+    try {
+      const waitIdle = async (convId: string) => {
+        for (let i = 0; i < 200; i++) {
+          if (!orchestrator.isRunning(convId)) return;
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        throw new Error(`Timed out waiting for ${convId}`);
+      };
+
+      // 1. Passing team check upgrades agent self-reported done card to `verified` (with checkPassed: true).
+      const groupCheck = { id: 'g-checks', name: 'CheckedProj' };
+      store.createGroup(groupCheck);
+      store.setTaskGroup(groupCheck.id, true, 'Pass checks');
+      const convCheck = makeConv('c-checks', 'Checker', workDir);
+      convCheck.settings.checks = {
+        protectedPaths: ['.env'],
+      };
+      store.create(convCheck);
+      store.moveToGroup(convCheck.id, groupCheck.id);
+
+      runners.claude = {
+        provider: 'claude',
+        async run(o) {
+          writeFileSync(join(o.cwd, 'app.ts'), 'export const v = 2;\n');
+          const text = 'Done.\n\n<task-card status="done">Ship checked module</task-card>';
+          o.onEvent({ type: 'text', text });
+          return { text, sessionId: 'sess-check' };
+        },
+      };
+
+      await orchestrator.send(convCheck.id, 'Please implement and run checks.');
+      await waitIdle(convCheck.id);
+      const [checkedCard] = store.taskCards(groupCheck.id);
+      expect(checkedCard?.status).toBe('done');
+      expect(checkedCard?.evidence?.kind).toBe('verified');
+      expect(checkedCard?.evidence?.checkPassed).toBe(true);
+      expect(checkedCard?.evidence?.verifiedBy).toBe('team-checks');
+
+      // 2. Manual task review approval (`orchestrator.approveTask()`) upgrades thread's done cards to `approved`.
+      const groupRev = { id: 'g-rev', name: 'ReviewProj' };
+      store.createGroup(groupRev);
+      store.setTaskGroup(groupRev.id, true, 'Review before continuing', Date.now(), { review: 'manual' });
+      const convRev = makeConv('c-rev', 'ReviewedThread', workDir);
+      store.create(convRev);
+      store.moveToGroup(convRev.id, groupRev.id);
+
+      runners.claude = {
+        provider: 'claude',
+        async run(o) {
+          const text = 'Finished.\n\n<task-card status="done">Deliver spec</task-card>';
+          o.onEvent({ type: 'text', text });
+          return { text, sessionId: 'sess-rev' };
+        },
+      };
+
+      await orchestrator.send(convRev.id, 'Complete the spec.');
+      await waitIdle(convRev.id);
+      const [beforeApprove] = store.taskCards(groupRev.id);
+      expect(beforeApprove?.status).toBe('done');
+      expect(beforeApprove?.evidence?.kind).toBe('self-reported');
+
+      orchestrator.approveTask(convRev.id);
+      const [afterApprove] = store.taskCards(groupRev.id);
+      expect(afterApprove?.evidence?.kind).toBe('approved');
+      expect(afterApprove?.evidence?.verifiedBy).toBe('user');
+    } finally {
+      runners.claude = origClaude;
     }
   });
 
@@ -281,6 +370,20 @@ describe('structured cross-thread handoffs and evidence-driven task cards', () =
       body: JSON.stringify({ approve: 'yes' }),
     });
     expect(bad.status).toBe(400);
+
+    // Approving a non-done card must be rejected with 400.
+    const todoCard = store.addTaskCard(group.id, {
+      title: 'Still open',
+      status: 'todo',
+      threadId: 'c-api',
+      author: { kind: 'user' },
+    })!;
+    const badNotDone = await app.request(`http://localhost:8787/api/groups/${group.id}/task/cards/${todoCard.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ approve: true }),
+    });
+    expect(badNotDone.status).toBe(400);
 
     const res = await app.request(`http://localhost:8787/api/groups/${group.id}/task/cards/${card.id}`, {
       method: 'PATCH',

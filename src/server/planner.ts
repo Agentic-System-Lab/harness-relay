@@ -1296,7 +1296,7 @@ function templateDecision(
   };
 }
 
-/** The same members (names, CLIs, roles, models, efforts) working the same way. */
+/** The same members (names, CLIs, roles, models, efforts, permissions) working the same way. */
 export function sameTeam(preset: TeamPreset, settings: PlanDecision['settings'], agents: AgentConfig[]): boolean {
   const s = preset.settings;
   if (s.mode !== settings.mode) return false;
@@ -1310,7 +1310,8 @@ export function sameTeam(preset: TeamPreset, settings: PlanDecision['settings'],
         p.provider === a.provider &&
         p.role.trim() === a.role.trim() &&
         (p.model || undefined) === (a.model || undefined) &&
-        (p.effort || undefined) === (a.effort || undefined)
+        (p.effort || undefined) === (a.effort || undefined) &&
+        (p.permission || undefined) === (a.permission || undefined)
       );
     })
   );
@@ -1493,6 +1494,7 @@ export function fromTemplate(agents: AgentConfig[], template: TeamPreset): Agent
           ...(was.tools ? { tools: was.tools } : {}),
           ...(was.limits ? { limits: was.limits } : {}),
           ...(was.account ? { account: was.account } : {}),
+          ...(was.permission && !a.permission ? { permission: was.permission } : {}),
         }
       : a;
   });

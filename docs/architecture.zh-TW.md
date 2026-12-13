@@ -587,17 +587,18 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 | 入口點 | 檔案 | 有效成員權限的套用方式 |
 | --- | --- | --- |
 | 驗證與持久化 | `src/server/validate.ts`、`src/server/store.ts` | `validateAgents()` 驗證選填 `permission ∈ PERMISSION_ORDER`；持久化於 `conversation_agents` 與 `preset_agents` |
-| Session 續用與開源代理狀態清空 | `src/server/orchestrator.ts`（`runAgentTurn`） | 以 `effectiveMemberPermission()` 記錄於 `state.permission`／`byCli[provider].permission`；權限提高時重設 `sessionId` 並清空狀態資料夾 |
+| Session 續用與開源代理狀態清空 | `src/server/orchestrator.ts`（`turn()`） | 以 `effectiveMemberPermission()` 記錄於 `state.permission`／`byCli[provider].permission`；權限提高時重設 `sessionId` 並清空狀態資料夾 |
 | CLI 轉接器與作業系統沙箱 | `src/server/orchestrator.ts` → `src/server/agents/*` | 將 `effectiveMemberPermission()` 傳入 `runners[provider].run()`，涵蓋各 CLI 沙箱參數、`startOpenProcess()` 與 `relaySandbox` |
-| 原生 CLI 設定過濾 | `src/server/orchestrator.ts`（`runNative`／`leadSkillNative`） | 依 `effectiveMemberPermission()` 決定原生設定載入 |
+| 模型探測檢查 | `src/server/orchestrator.ts`（`checkTeam()`） | 依 `effectiveMemberPermission() === 'full' ? 'full' : 'read-only'` 探測每位規劃成員，並依有效權限分開快取 |
+| 原生 CLI 設定與工具庫技能 | `src/server/orchestrator.ts`（`runNative`、`leadSkillNative`、`librarySkills`、`doctorClis`） | 依 `effectiveMemberPermission()` 決定原生設定載入與工具庫技能讀檔資格 |
 | 專案資料夾拒絕清單 | `src/server/orchestrator.ts`（`projectDenials`） | 凡 `effectiveMemberPermission() !== 'full'` 一律套用保護路徑 |
 | Gateway 與作用域工具（`run_code`、電腦工具） | `src/server/orchestrator.ts`、`src/server/gateway.ts` | 以 `effectiveMemberPermission()` 設定 `GatewayContext.permission` 與 HTTP／沙箱備援；`tier: 'read'`（`preview_observe`）一律允許執行 |
 | 背景工作 | `src/server/orchestrator.ts`（`jobsOn`、`jobPlace`） | `effectiveMemberPermission() === 'read-only'` 時不授予 `jobs` 工具；非 `full` 時於沙箱執行 |
 | 團隊 Hook | `src/server/orchestrator.ts`（`turnHooksOf`） | `effectiveMemberPermission() === 'read-only'` 時略過寫入 hook；其餘以 `commandPlace(..., memberPerm)` 執行 |
-| 核准審查（「替我核准」） | `src/server/orchestrator.ts`、`src/server/approvalReview.ts` | 使用 `effectiveMemberApprovals()`（唯讀成員絕不自動核准）並傳入 `effectiveMemberPermission()` |
+| 核准審查與對話 `allowRules` | `src/server/orchestrator.ts`、`src/server/approvalReview.ts` | 使用 `effectiveMemberApprovals()`（唯讀成員絕不自動核准）與 `memberInheritsConvAllowRules()`（受限成員絕不沿用或寫入對話層級 `conv.allowRules`，於 `bend/permissions.bend` 驗證） |
 | 專案資料夾分享（`<task-share>`） | `src/server/taskGroups.ts`、`src/server/orchestrator.ts`（`shareWork`） | `effectiveMemberPermission() === 'read-only'` 時 `sharesWithProject()` 回傳 `false` 且 `shareWork()` 拒絕分享 |
 | 成員簡報與團隊名單 | `src/server/prompt.ts`（`buildBriefing`、`workspaceAccess`、`checksRules`、`hooksRules`、`scheduleRules`） | 依有效權限說明檔案存取、在受限於對話權限時明示上限，並對唯讀成員省略寫入檢查與 hook 規則 |
-| 團隊規劃與調整 | `src/server/planner.ts`（`decideRevision`） | 調整團隊時保留 `agent.permission`，並經 `validateAgents()` 驗證 |
+| 團隊規劃、範本與調整 | `src/server/planner.ts`（`decideRevision`、`sameTeam`、`fromTemplate`） | 套用範本與調整團隊時保留 `agent.permission`，在 `sameTeam()` 比對權限，並經 `validateAgents()` 驗證 |
 | 團隊編輯器與對話標頭 | `src/web/components/TeamEditor.tsx`、`src/web/components/ChatView.tsx` | 停用高於對話權限的選項，並於成員較對話更受限時顯示有效權限徽章 |
 
 - **Claude Code** 把每個請求以 `can_use_tool` 控制請求送出，並等待我們的控制回應（允許，或拒絕並附上模型看得到的訊息）。對話設定為拒絕時，不會指定 permission prompt tool，由 Claude Code 自己拒絕這類呼叫。Claude Code 自己的 `permissions.allow` 規則（使用者設定，或已信任專案的設定）仍然有效；唯讀模式會移除修改檔案的工具，所以這類規則無法讓它們執行。
@@ -1122,7 +1123,8 @@ Relay 絕不直接執行 compose 檔。`previewCompose.ts` 解析它、用空的
 | --- | --- |
 | `conversations` | id、標題、時間、模式、輪數、接力上限、權限、工作目錄、`extra_cwds`（之後的工作目錄，JSON；NULL 代表沒有）、`auto_team`（首席 agent 為每個新問題設計團隊）、`auto_confirm`（直接採用它的團隊、不必確認）、`lead_review`（首席 agent 審閱團隊的回覆；schema 版本 29）、`steer`（成員工作時送出的訊息直接送進他們進行中的回合；schema 版本 39）、`approvals`（`deny` 代表自動拒絕）、`allow_rules`（JSON）、`group_id`（側邊欄群組；NULL 代表「對話」）、`pinned_at`（使用者把它釘選在側邊欄最上面的時間；NULL 代表沒有釘選；schema 版本 30）、`group_source`（`user` 或 `auto`；NULL 代表尚未分類）與 `branch`（JSON：從哪個對話分支出來，以及最後一則複製的訊息；schema 版本 17） 執行進行時回合的進度存成 JSON 在 `resume`（schema 版本 67；執行結束後為 NULL：見[失敗的回合與停止的伺服器](#失敗的回合與停止的伺服器)）。使用者的停止是否擋住它、直到使用者繼續（`held_by_stop`，schema 版本 74；1：擋住，0：沒有：見[團隊回覆時送出的訊息](#發言排程模式)）。 |
 | `conversation_groups` | 使用者的側邊欄群組（名稱、順序） |
-| `conversation_agents` | 每個對話的團隊成員與順序（名稱、provider、角色、模型、推理強度、`tools`：成員對工具庫的例外設定，JSON；`account`：成員使用的 CLI 帳號，NULL 表示預設帳號，schema 版本 19；`limits`：成員自己的上限，JSON，只存它的 CLI 有的那一種，NULL 表示不設，見[成員自己的上限](#成員自己的上限)，schema 版本 39） |
+| `conversation_agents` | 每個對話的團隊成員與順序（名稱、provider、角色、模型、推理強度、`tools`：成員對工具庫的例外設定，JSON；`account`：成員使用的 CLI 帳號，NULL 表示預設帳號，schema 版本 19；`limits`：成員自己的上限，JSON，只存它的 CLI 有的那一種，NULL 表示不設，見[成員自己的上限](#成員自己的上限)，schema 版本 39；`permission`：選填的成員檔案權限上限，NULL 表示沿用對話權限，schema 版本 75） |
+| `task_cards`、`task_messages` | 專案看板卡片與跨對話訊息（schema 版本 48）：`task_cards.evidence`（JSON 完成信任證據 `self-reported`｜`verified`｜`approved`，非 `done` 為 NULL，schema 版本 75）與 `task_messages.handoff`（JSON 結構化交接中繼資料，含分享時附上的權威 commit ref，schema 版本 75） |
 | `task_requests` | 建立對話及傳送任務的重試紀錄（schema 版本 37），保存內容摘要、對話和首次送出的佇列狀態，隨對話刪除。 |
 | `messages` | 執行階段所屬問題 `usage_question_id`（schema 45）。每則訊息一列（作者、狀態、是否 pass、錯誤、輪次、耗時、費用、token、該回合修改的 commit、存成 JSON 的團隊設計 `plan`、存成 JSON 的首席 agent 審閱 `review`（schema 版本 29），以及是否在佇列中等過、是否向使用者提問、是否由排程送出：`queued`、`asked`、`scheduled`；直接送進進行中回合的使用者訊息，接收它的成員 id 存成 JSON 放在 `steered`，schema 版本 39），依 `seq` 排序。webhook 呼叫隨排程訊息送來的內容存在 `event`（schema 版本 32），不是來自 webhook 時，它來自哪裡存在 `event_source`（`mail`：自動任務的觸發條件找到的；schema 版本 35）。Relay 為了修正團隊檢查自動送出的使用者訊息，第幾次存在 `auto_fix`（JSON，schema 版本 40；見[團隊檢查](#團隊檢查)）。附在訊息執行階段上的 System 1 決策模型評估紀錄以 JSON 存在 `decisions`（schema 版本 65）。 因 Harness Relay 停止、而不是使用者按停止而中斷的回覆，`interrupted` 會設為 1（schema 版本 67）。 |
 | `schedules` | 每個對話一個，隨對話刪除：訊息、`repeat`（JSON；自動任務的第一件事也存成 `trigger`，給前一個版本讀）、時區、語言、是否啟用、核准與錯過時間的選擇、是否每次開新對話（`new_chat`）、下一次，以及上次結果（含它開的對話 `last_chat_id`）。追蹤的目標（`goal`）、追蹤狀態（`tracking`，JSON：`ScheduleTracking`）、它的 webhook（`hook`，JSON：建立與上次呼叫的時間）與權杖的 SHA-256（`hook_hash`，從不存權杖本身；schema 版本 32）。當某件事發生時才啟動的自動任務，在兩次檢查之間保留的每件事的來源狀態（`watch`，JSON：`ScheduleWatch` 的清單，每件事一個；schema 版本 35，能等好幾件事之前寫下的物件讀成那唯一一件事的狀態）。它先執行的固定指令，以 id 保存（`command`；schema 版本 42），以及是否只執行那個指令、從不交給團隊（`command_only`；schema 版本 43）。那個指令在訊息沒能送出時找到的東西，留給下次嘗試（`held_event`，JSON：事件與它的來源，只給這一列記的指令與自動任務；schema 版本 72），絕不送到用戶端。它自己的 id（`made_id`，第一次儲存時產生、之後修改也不變；schema 版本 74，那時已有的每一列都會拿到一個），它的事件的訊號會記著它，絕不送到用戶端。 |
@@ -1136,7 +1138,7 @@ Relay 絕不直接執行 compose 檔。`previewCompose.ts` 解析它、用空的
 | `suggestions` | 主動提議探索：每則一列（`topic`、`why`、`prompt`、JSON 格式的 `sources`、`state`：`waiting`、`explored` 或 `declined`、`auto`：未經詢問就探索、探索它的對話、資料夾、使用者的 `reason`，以及建立、回覆與看過的時間：`read_at`）；沒有外鍵，因為對話刪除後提議仍保留為使用者的選擇；保留最新的 300 則，從不移除等回覆的（schema 版本 46；見[主動提議探索](#主動提議探索)） |
 | `cli_sessions` | CLI 為 Harness Relay 每次執行回報的 session id（`provider`、`session_id`、`created_at`），不論哪種執行（`sessionLog`），讓讀取使用者在 Harness Relay 以外自己的對話時略過它們；保留一年（每次啟動時清掉更舊的），從什麼時候開始記錄存在 `app_settings` 的 `cli_sessions_since` 鍵（schema 版本 47；見[主動提議探索](#主動提議探索)） |
 | `check_baselines` | 團隊檢查：每個對話最新一份結果那一輪的起點（受保護檔案的大小、時間和 hash，repository 分支的位置，誰改了什麼），JSON，每個對話一筆，隨對話刪除；只有伺服器會讀，用來重新檢查那份結果（schema 版本 36，一起加入的還有存清單的 `conversations.checks` 和 `presets.checks`，以及存結果的 `messages.checks`） |
-| `presets`、`preset_agents` | 使用者儲存的團隊範本（內建範本寫在程式碼裡）；`preset_agents.tools`、`account` 與 `limits` 同上 |
+| `presets`、`preset_agents` | 使用者儲存的團隊範本（內建範本寫在程式碼裡）；`preset_agents.tools`、`account`、`limits` 與 `permission`（schema 版本 75）同上 |
 | `provider_settings` | 每個 CLI 的執行檔路徑；它預設帳號的名稱（`account_label`）、預設模型與推理強度、執行時不載入的項目（`native_off`、`native_items`），以及執行時打開的項目（`native_on`，schema 版本 39：它的 workflow）；macOS 上 OpenHands 能不能在 Harness Relay 的沙箱裡使用終端機（`sandbox_terminal`，schema 版本 25）；只有在預設帳號的 API key 無法搬進機密儲存區時（舊版以原文存的）才存它 |
 | `provider_accounts` | 每個 CLI 預設帳號以外的帳號與順序（id、provider、名稱）；每個帳號自己的預設模型與推理強度、執行時不載入的項目（schema 版本 20：原有的帳號沿用它所屬 CLI 的值），以及執行時打開的項目（`native_on`，schema 版本 39）；只有在帳號的 API key 無法搬進機密儲存區時才存它（schema 版本 19）。開源 agent 沒有其他帳號 |
 | `model_backends` | 開源 agent 的模型來源：你的 OpenAI 相容端點（id、名稱、base URL、模型），以及只有在無法搬進機密儲存區時才存的 API 來源（`openai`、`anthropic`、`xai`）或端點的金鑰（schema 版本 22；見[開源 agent](open-agents.zh-TW.md#模型來源)）；每個端點模型的上下文長度與輸出上限，使用者設定的與伺服器回報的（`model_limits`，依模型 id 的 JSON，schema 版本 39；[上下文長度](open-agents.zh-TW.md#上下文長度)） |

@@ -3459,8 +3459,8 @@ export class Store {
       } else if (change.evidence !== undefined) {
         const coercedKind = canSetCardEvidence(actor, change.evidence.kind) ? change.evidence.kind : taskCardEvidenceKindFor(actor);
         const candidate: TaskCardEvidence = { ...change.evidence, kind: coercedKind };
-        // An agent self-report never downgrades existing verified/approved evidence while the card stays done.
-        if (actor === 'agent' && card.status === 'done' && evidenceRank(card.evidence?.kind) > evidenceRank(candidate.kind)) {
+        // Non-user actors never downgrade existing verified/approved evidence while the card stays done.
+        if (actor !== 'user' && card.status === 'done' && evidenceRank(card.evidence?.kind) > evidenceRank(candidate.kind)) {
           nextEvidence = card.evidence;
         } else {
           nextEvidence = candidate;

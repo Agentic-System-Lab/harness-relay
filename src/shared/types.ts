@@ -169,6 +169,16 @@ export function effectiveMemberApprovals(
 }
 
 /**
+ * Whether a member may inherit conversation-wide `conv.allowRules` (and persist new conversation-wide
+ * "always allow" rules). False whenever the member is capped stricter than the conversation, so a
+ * higher-tier conversation allow rule can never bypass a read-only or lower-privilege member's cap.
+ * Mirrors `member_inherits_conv_allow_rules` in `bend/permissions.bend`.
+ */
+export function memberInheritsConvAllowRules(convPermission: Permission, memberPermission?: Permission): boolean {
+  return effectiveMemberPermission(convPermission, memberPermission) === convPermission;
+}
+
+/**
  * What happens when an agent wants to do something its permission does not cover: the user is asked
  * in the chat (`ask`, the default), the lead agent reviews it first and only what it judges
  * potentially unsafe is asked (`auto`, "Approve for me": with Edit only), or it is refused (`deny`).

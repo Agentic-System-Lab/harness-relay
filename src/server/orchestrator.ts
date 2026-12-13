@@ -81,6 +81,7 @@ import {
   effectiveMemberApprovals,
   effectiveMemberPermission,
   levelSettings,
+  memberInheritsConvAllowRules,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type { DurableRunPhase, GatewayGroup, HandBackReason, JobPart, JobWake, Mode } from '../shared/types';
@@ -6516,9 +6517,10 @@ export class Orchestrator {
   /** The tool library's skills a member gets, when it can read them (they are read from their SKILL.md). */
   private librarySkills(
     settings: Pick<ConversationSettings, 'permission'>,
-    agent: Pick<AgentConfig, 'provider' | 'tools' | 'account'>,
+    agent: Pick<AgentConfig, 'provider' | 'tools' | 'account' | 'permission'>,
   ): SkillInfo[] {
-    const { nativeOff, nativeItems } = this.settings.runNative(agent.provider, agent.account, settings.permission);
+    const memberPerm = effectiveMemberPermission(settings.permission, agent.permission);
+    const { nativeOff, nativeItems } = this.settings.runNative(agent.provider, agent.account, memberPerm);
     return canReadFiles(agent.provider, nativeOff, nativeItems) ? this.settings.tools.forAgent(agent).skills : [];
   }
 
@@ -6844,7 +6846,13 @@ export class Orchestrator {
     return Promise.all(
       [...pairs.values()].map(async ({ provider, account, members }) => {
         const native = await this.nativeFor(provider, cwd, account || undefined, extraCwds);
-        const run = this.settings.runNative(provider, account || undefined, conv.settings.permission);
+        const pairPerm = members.length
+          ? members.reduce<Permission>((best, m) => {
+              const eff = effectiveMemberPermission(conv.settings.permission, m.permission);
+              return permissionAbove(eff, best) ? eff : best;
+            }, 'read-only')
+          : conv.settings.permission;
+        const run = this.settings.runNative(provider, account || undefined, pairPerm);
         // The lead member's own agent config, on its own CLI and account: what the lead's runs use instead.
         const leadOwn =
           provider === lead.provider && account === leadAccount && lead.native
@@ -8507,7 +8515,7 @@ export class Orchestrator {
           bin: this.settings.bin(a.provider),
           env: this.settings.env(a.provider, account),
           backends: this.settings.backendsFor(a.provider),
-          permission: conv.settings.permission === 'full' ? 'full' : 'read-only',
+          permission: effectiveMemberPermission(conv.settings.permission, a.permission) === 'full' ? 'full' : 'read-only',
           sandboxTerminal: this.settings.sandboxTerminal(a.provider),
           model: await this.modelFor(a.provider, a.model, account),
           signal,
@@ -8524,7 +8532,8 @@ export class Orchestrator {
     for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
       const results = await Promise.all(
         agents.map((a) => {
-          const key = assignmentKey(ctx, a);
+          const probePerm = effectiveMemberPermission(conv.settings.permission, a.permission) === 'full' ? 'full' : 'read-only';
+          const key = `${assignmentKey(ctx, a)}\0${probePerm}`;
           let check = checks.get(key);
           if (!check) {
             check = verify(a);
@@ -12189,6 +12198,7 @@ export class Orchestrator {
     // (in a schedule's run too), and the user is asked about the rest as before. A CLI that stops
     // waiting for the answer while its turn goes on (`withdrawn`, from its adapter) has its card say so
     // at once: neither the user's answer nor the lead agent's verdict would reach it any more.
+    const inheritsConvRules = memberInheritsConvAllowRules(conv.settings.permission, agent.permission);
     const requestApproval =
       conv.settings.approvals === 'deny'
         ? undefined
@@ -12199,7 +12209,8 @@ export class Orchestrator {
             if (turnOver || withdrawn?.aborted) return { allow: false };
             // Keys come from the command as it will run; `detail` may be tidied up for display.
             // A request nothing tells apart gets no keys: no "always allow" (it would allow every such request).
-            const keys = req.noRule ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
+            // A member capped stricter than the conversation neither inherits nor writes conversation-wide allow rules.
+            const keys = req.noRule || !inheritsConvRules ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
             const part: Extract<MessagePart, { type: 'approval' }> = {
               type: 'approval',
               id: randomUUID(),
@@ -12215,7 +12226,7 @@ export class Orchestrator {
             };
             textOpen = false;
             msg.parts.push(part);
-            if (isAllowed(conv.allowRules, req.kind, keys)) {
+            if (inheritsConvRules && isAllowed(conv.allowRules, req.kind, keys)) {
               const busy = req.noLock ? undefined : this.lockForApproval(conv, run);
               Object.assign(part, busy ? { status: 'denied', note: busy } : { status: 'allowed', always: true, auto: true });
               this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -12305,8 +12316,9 @@ export class Orchestrator {
               return { allow: false, note: UNATTENDED_REFUSAL };
             }
             // One the lead agent flagged is allowed this once only: a rule would let every request like it
-            // through from now on, unreviewed, which is what it warned about.
-            if (answer.allow && answer.always && part.review?.status !== 'flagged') {
+            // through from now on, unreviewed, which is what it warned about. A member capped stricter than
+            // the conversation never persists conversation-wide allow rules either.
+            if (inheritsConvRules && answer.allow && answer.always && part.review?.status !== 'flagged') {
               part.always = true;
               const rules = conv.allowRules ?? [];
               for (const key of keys) if (!isAllowed(rules, req.kind, [key])) rules.push({ kind: req.kind, key });
@@ -12616,9 +12628,7 @@ export class Orchestrator {
       // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
       const jobsOn = this.jobsOn(conv, agent);
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
-      const hasPreview = Boolean(
-        this.previews && (this.previews.hasSession(conv.id) || tools.relayGroups.length > 0 || conversationHasPreviewCandidate(conv)),
-      );
+      const hasPreview = Boolean(this.previews && (this.previews.hasSession(conv.id) || conversationHasPreviewCandidate(conv)));
       const meetingDelta =
         hasMeeting && repair === undefined
           ? this.meetings?.forPrompt(conv.id, currentLang(), run.meetingPromptedBy?.get(agent.id))

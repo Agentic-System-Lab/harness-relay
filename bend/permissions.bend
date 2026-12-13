@@ -267,3 +267,25 @@ def effective_member_permission(conv_perm: Permission, member_perm: MemberPerm) 
     case CapPerm{p}:
       perm_min(conv_perm, p)
 
+def perm_eq(a: Permission, b: Permission) -> Bool:
+  match a b:
+    case ReadOnly{} ReadOnly{}:
+      True{}
+    case Edit{} Edit{}:
+      True{}
+    case Full{} Full{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `memberInheritsConvAllowRules()` in src/shared/types.ts: a member capped stricter
+# than the conversation never inherits or writes conversation-wide `conv.allowRules`.
+# Equivalent to `effective_member_permission(conv_perm, member_perm) == conv_perm`
+# (i.e. `conv_perm <= cap` when capped).
+def member_inherits_conv_allow_rules(conv_perm: Permission, member_perm: MemberPerm) -> Bool:
+  match member_perm:
+    case InheritConv{}:
+      True{}
+    case CapPerm{p}:
+      perm_le(conv_perm, p)
+

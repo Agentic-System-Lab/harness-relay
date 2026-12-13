@@ -1,14 +1,16 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   PERMISSION_ORDER,
   effectiveMemberApprovals,
   effectiveMemberPermission,
+  memberInheritsConvAllowRules,
   permissionAbove,
   type AgentConfig,
   type Conversation,
   type Permission,
+  type TeamPreset,
 } from '../src/shared/types';
 import { validateAgents } from '../src/server/validate';
 import { buildBriefing, hooksRules } from '../src/server/prompt';
@@ -17,8 +19,8 @@ import { gatewayDecision, ToolGateway } from '../src/server/gateway';
 import { Outbox } from '../src/server/outbox';
 import { AppPreviews } from '../src/server/appPreviews';
 import { previewObserveTool } from '../src/server/previewObserve';
-import { decideRevision } from '../src/server/planner';
-import { calls, db, fake, finish, orchestrator, project, root, Store, store } from './orchestrator-harness';
+import { decideRevision, fromTemplate, sameTeam } from '../src/server/planner';
+import { calls, db, fake, finish, orchestrator, project, root, runners, settings, Store, store } from './orchestrator-harness';
 
 function mkAgent(name: string, permission?: Permission): AgentConfig {
   return {
@@ -131,6 +133,24 @@ describe('member-level permissions (single source of truth & all entry points)',
     );
     expect(revised.agents.find((a) => a.name === 'Reviewer')?.permission).toBe('read-only');
     expect(revised.agents.find((a) => a.name === 'Builder')?.permission).toBeUndefined();
+
+    // sameTeam() distinguishes agent.permission, and fromTemplate() preserves template member permission caps.
+    const preset: TeamPreset = {
+      id: 'tpl-1',
+      name: 'Build + Review',
+      agents: [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit' },
+    };
+    const sameSettings = { mode: 'roundtable' as const, rounds: 1, maxHops: 4 };
+    expect(sameTeam(preset, sameSettings, [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')])).toBe(true);
+    expect(sameTeam(preset, sameSettings, [mkAgent('Builder'), mkAgent('Reviewer')])).toBe(false);
+    expect(sameTeam(preset, sameSettings, [mkAgent('Builder', 'edit'), mkAgent('Reviewer', 'read-only')])).toBe(false);
+
+    const adapted = fromTemplate([mkAgent('Builder'), mkAgent('Reviewer')], preset);
+    expect(adapted.find((a) => a.name === 'Reviewer')?.permission).toBe('read-only');
+    expect(adapted.find((a) => a.name === 'Builder')?.permission).toBeUndefined();
+    const adaptedExplicit = fromTemplate([mkAgent('Builder'), mkAgent('Reviewer', 'edit')], preset);
+    expect(adaptedExplicit.find((a) => a.name === 'Reviewer')?.permission).toBe('edit');
   });
 
   it('routes every turn entry point through effectiveMemberPermission() with zero escalation across all pairs', async () => {
@@ -269,5 +289,154 @@ describe('member-level permissions (single source of truth & all entry points)',
     expect(coderBrief).toContain('@Reviewer (Claude Code, read-only)');
     expect(coderBrief).toContain('read and edit files inside the working directory');
     expect(coderBrief).toContain('reviewed by the lead agent');
+  });
+
+  it('prevents conversation-wide conv.allowRules from bypassing a capped member and blocks capped always-allow persistence', async () => {
+    expect(memberInheritsConvAllowRules('edit', undefined)).toBe(true);
+    expect(memberInheritsConvAllowRules('edit', 'edit')).toBe(true);
+    expect(memberInheritsConvAllowRules('edit', 'read-only')).toBe(false);
+    expect(memberInheritsConvAllowRules('full', 'read-only')).toBe(false);
+    expect(memberInheritsConvAllowRules('full', 'edit')).toBe(false);
+
+    const builder = mkAgent('Builder');
+    const reviewer = mkAgent('Reviewer', 'read-only');
+    const conv = mkConv('conv-allow-rules', 'edit', [builder, reviewer]);
+    conv.allowRules = [{ kind: 'command', key: 'npm test' }];
+    store.create(conv);
+
+    let builderAutoAllowed = false;
+    let reviewerAskedUser = false;
+    let reviewerRuleLabel: string | undefined = 'unset';
+
+    fake.inTurn = async (name, o) => {
+      if (!o.requestApproval) return;
+      if (name === 'Builder') {
+        // Uncapped Builder inherits conv.allowRules -> immediately allowed without waiting on user.
+        const ans = await o.requestApproval({ kind: 'command', tool: 'Bash', command: 'npm test', detail: 'npm test' });
+        builderAutoAllowed = ans.allow;
+      } else if (name === 'Reviewer') {
+        // Read-only capped Reviewer MUST NOT inherit conv.allowRules: waits for explicit user decision.
+        const pending = o.requestApproval({ kind: 'command', tool: 'Bash', command: 'npm test', detail: 'npm test' });
+        // Poll briefly for the pending approval card to appear in the conversation.
+        let partId: string | undefined;
+        for (let i = 0; i < 50 && !partId; i++) {
+          const msg = store.get(conv.id)?.messages.find((m) => m.agentName === 'Reviewer');
+          const p = msg?.parts.find((x) => x.type === 'approval' && x.status === 'pending');
+          if (p && p.type === 'approval') {
+            partId = p.id;
+            reviewerRuleLabel = p.ruleLabel;
+          } else {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        }
+        expect(partId).toBeDefined();
+        reviewerAskedUser = true;
+        // Even if the user clicks "always allow", a capped member MUST NOT persist a conversation-wide allowRule.
+        orchestrator.answerApproval(conv.id, partId!, { allow: true, always: true });
+        await pending;
+      }
+    };
+    fake.reply = () => 'Done.';
+
+    await orchestrator.send(conv.id, 'Run checks.');
+    await finish(conv.id);
+
+    expect(builderAutoAllowed).toBe(true);
+    expect(reviewerAskedUser).toBe(true);
+    expect(reviewerRuleLabel).toBeUndefined();
+    // conv.allowRules was not widened by the capped Reviewer's approval.
+    expect(store.get(conv.id)?.allowRules).toEqual([{ kind: 'command', key: 'npm test' }]);
+  });
+
+  it('probes models in checkTeam() using each member effective permission rather than conv.settings.permission', async () => {
+    const builder = mkAgent('Builder');
+    const reviewer = mkAgent('Reviewer', 'read-only');
+    const conv = mkConv('conv-check-team', 'full', [builder, reviewer]);
+    store.create(conv);
+
+    const probedPerms: string[] = [];
+    const origClaude = runners.claude;
+    runners.claude = {
+      provider: 'claude',
+      async run(o) {
+        probedPerms.push(o.permission);
+        o.onEvent({ type: 'text', text: 'RELAY_MODEL_OK' });
+        return {};
+      },
+    };
+    const dummyMsg = {
+      id: 'm-plan',
+      author: { kind: 'agent' as const, agentId: 'lead' },
+      agentName: 'Lead',
+      provider: 'claude' as const,
+      createdAt: 1,
+      parts: [],
+      status: 'streaming' as const,
+    };
+    const dummyRun = { abort: new AbortController() };
+    try {
+      await (
+        orchestrator as unknown as {
+          checkTeam: (
+            conv: Conversation,
+            run: { abort: AbortController },
+            msg: typeof dummyMsg,
+            ctx: { available: ['claude']; presets: []; catalog: [{ provider: 'claude'; models: []; efforts: []; source: 'cli' }] },
+            lead: { provider: 'claude' },
+            decision: {
+              source: 'custom';
+              name: string;
+              reason: string;
+              settings: { mode: 'roundtable'; rounds: 1; maxHops: 4 };
+              agents: AgentConfig[];
+            },
+            usage: unknown[],
+            replace?: boolean,
+          ) => Promise<unknown>;
+        }
+      ).checkTeam(
+        conv,
+        dummyRun,
+        dummyMsg,
+        { available: ['claude'], presets: [], catalog: [{ provider: 'claude', models: [], efforts: [], source: 'cli' }] },
+        { provider: 'claude' },
+        {
+          source: 'custom',
+          name: 'Team',
+          reason: 'test',
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+          agents: [builder, reviewer],
+        },
+        [],
+        false,
+      );
+    } finally {
+      runners.claude = origClaude;
+    }
+
+    expect(probedPerms.sort()).toEqual(['full', 'read-only']);
+  });
+
+  it('evaluates librarySkills() using effectiveMemberPermission()', () => {
+    // Configure claude nativeOff to disable builtin tools below full access so read-only vs full differs.
+    const spy = vi.spyOn(settings, 'runNative');
+    const conv = mkConv('conv-lib-skills', 'full', [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')]);
+    try {
+      (
+        orchestrator as unknown as {
+          librarySkills: (s: Pick<Conversation['settings'], 'permission'>, a: AgentConfig) => unknown[];
+        }
+      ).librarySkills(conv.settings, conv.agents[1]!);
+      expect(spy).toHaveBeenLastCalledWith('claude', undefined, 'read-only');
+
+      (
+        orchestrator as unknown as {
+          librarySkills: (s: Pick<Conversation['settings'], 'permission'>, a: AgentConfig) => unknown[];
+        }
+      ).librarySkills(conv.settings, conv.agents[0]!);
+      expect(spy).toHaveBeenLastCalledWith('claude', undefined, 'full');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

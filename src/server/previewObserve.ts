@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { maskValues } from '../shared/handoffs';
 import { PREVIEW_RECIPES, cwdsOf, isAppEntry, type Conversation } from '../shared/types';
-import { previewObserveAllowed, sanitizePreviewProbePath, type AppPreviews, type PreviewObservation } from './appPreviews';
+import { sanitizePreviewProbePath, type AppPreviews, type PreviewObservation } from './appPreviews';
 import { dataAttr, dataBody, type GatewayTool } from './gateway';
 import { appProblems, detectPreviewTarget, type AppProblem } from './previewTarget';
 import { redactKeyFormats } from './redact';
@@ -60,6 +60,7 @@ function sanitizeObservation(obs: PreviewObservation, secrets: readonly string[]
       ? {
           probe: {
             ...obs.probe,
+            ...(obs.probe.contentType ? { contentType: clean(obs.probe.contentType) } : {}),
             ...(obs.probe.title ? { title: clean(obs.probe.title) } : {}),
             ...(obs.probe.bodySnippet ? { bodySnippet: clean(obs.probe.bodySnippet) } : {}),
             ...(obs.probe.error ? { error: clean(obs.probe.error) } : {}),
@@ -157,7 +158,7 @@ export function previewObserveTool(deps: PreviewObserveDeps): GatewayTool {
       return { title: `Observe app preview (${path})` };
     },
     run: async (args, ctx) => {
-      if (!previewObserveAllowed(ctx.convId, ctx.convId, 'read')) {
+      if (!ctx.convId) {
         return { text: 'Preview observation is not permitted.', isError: true };
       }
       const conv = deps.getConversation(ctx.convId);

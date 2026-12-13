@@ -100,7 +100,12 @@ export function previewObserveAllowed(previewConvId: string | undefined, turnCon
 export function sanitizePreviewProbePath(raw: unknown): string {
   if (typeof raw !== 'string') return '/';
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 512 || /[\x00-\x1f\s]/.test(trimmed) || !trimmed.startsWith('/') || trimmed.startsWith('//')) {
+  if (!trimmed || trimmed.length > 512 || /[\x00-\x1f\x7f\\\s]/.test(trimmed) || !trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return '/';
+  }
+  try {
+    if (new URL(trimmed, 'http://preview.invalid').origin !== 'http://preview.invalid') return '/';
+  } catch {
     return '/';
   }
   return trimmed;

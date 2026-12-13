@@ -10,7 +10,7 @@ import { claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } fr
 import { codexProfile } from '../src/server/agents/codex';
 import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
 import { COPILOT_CREDIT_LIMIT_FROM, copilotProtectedPaths, copilotTurnStarts } from '../src/server/agents/copilot';
-import { runProtectedPaths } from '../src/server/agents/index';
+import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore } from '../src/shared/cliVersions';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
@@ -30,11 +30,13 @@ import {
   effectiveMemberApprovals,
   effectiveMemberPermission,
   levelSettings,
+  memberInheritsConvAllowRules,
   permissionLevel,
   taskCardEvidenceKindFor,
   leadRunForcedAllOff,
   leadRunMayTurnOn,
   nativeOffFor,
+  type AgentConfig,
   type ChatMessage,
   type Conversation,
   type ConversationSummary,
@@ -3831,7 +3833,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('cross-checks member-level permission ceiling against effectiveMemberPermission() and effectiveMemberApprovals()', async () => {
+  it('cross-checks member-level permission ceiling against effectiveMemberPermission(), effectiveMemberApprovals(), and real Orchestrator turns', async () => {
     const permMod = await load('permissions');
     const perms: [Permission, { $: string }][] = [
       ['read-only', { $: 'ReadOnly' }],
@@ -3845,6 +3847,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(permTag(inherited), `inherit conv=${convPerm}`).toBe(
         (permMod.effective_member_permission!(bendConv, { $: 'InheritConv' }) as { $: string }).$,
       );
+      expect(memberInheritsConvAllowRules(convPerm, undefined), `allowRules inherit conv=${convPerm}`).toBe(
+        permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'InheritConv' }),
+      );
       // Explicit member permission caps
       for (const [memPerm, bendMem] of perms) {
         const eff = effectiveMemberPermission(convPerm, memPerm);
@@ -3856,7 +3861,86 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const effAuto = effectiveMemberApprovals(convPerm, 'auto', memPerm);
         const bendAuto = (permMod.approvals_of!(bendEff, { $: 'Auto' }) as { $: string }).$;
         expect(effAuto === 'auto' ? 'Auto' : 'Ask', `auto approvals conv=${convPerm} member=${memPerm}`).toBe(bendAuto);
+        // Conversation-wide allowRules inheritance matches Bend model.
+        expect(memberInheritsConvAllowRules(convPerm, memPerm), `allowRules conv=${convPerm} member=${memPerm}`).toBe(
+          permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'CapPerm', perm: bendMem }),
+        );
       }
+    }
+
+    // Drive real production Orchestrator + Store turns to verify adapter permission and conv.allowRules isolation match Bend.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-mperm-')));
+    const db = openDatabase(':memory:');
+    const origClaude = runners.claude;
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const waitIdle = async (convId: string) => {
+        for (let i = 0; i < 200; i++) {
+          if (!orch.isRunning(convId)) return;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        throw new Error(`Timed out waiting for ${convId}`);
+      };
+
+      for (const [convPerm, bendConv] of perms) {
+        for (const [memPerm, bendMem] of perms) {
+          const bendEff = permMod.effective_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as { $: string };
+          const bendInherits = permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'CapPerm', perm: bendMem }) as boolean;
+          let seenPerm: Permission | undefined;
+          let autoAllowedViaRule = false;
+          const convId = `bend-perm-${convPerm}-${memPerm}`;
+          const agent: AgentConfig = { id: 'a1', name: 'Member', provider: 'claude', role: 'worker', permission: memPerm };
+          store.create({
+            id: convId,
+            title: convId,
+            createdAt: 1,
+            updatedAt: 1,
+            agents: [agent],
+            settings: { mode: 'roundtable', rounds: 1, maxHops: 4, cwd: root, permission: convPerm },
+            messages: [],
+            agentState: {},
+            worktrees: {},
+            allowRules: [{ kind: 'command', key: 'npm test' }],
+          });
+          runners.claude = {
+            provider: 'claude',
+            async run(o) {
+              seenPerm = o.permission;
+              if (o.requestApproval) {
+                const reqPromise = o.requestApproval({ kind: 'command', tool: 'Bash', command: 'npm test', detail: 'npm test' });
+                const settled = await Promise.race([
+                  reqPromise.then((a) => ({ done: true as const, allow: a.allow })),
+                  new Promise<{ done: false }>((r) => setTimeout(() => r({ done: false }), 25)),
+                ]);
+                if (settled.done) {
+                  autoAllowedViaRule = settled.allow;
+                } else {
+                  const msg = store.get(convId)?.messages.find((m) => m.agentName === 'Member');
+                  const p = msg?.parts.find((x) => x.type === 'approval' && x.status === 'pending');
+                  if (p && p.type === 'approval') orch.answerApproval(convId, p.id, { allow: false });
+                  await reqPromise;
+                }
+              }
+              o.onEvent({ type: 'text', text: 'ok' });
+              return { text: 'ok', sessionId: `s-${convId}` };
+            },
+          };
+          await orch.send(convId, 'check');
+          await waitIdle(convId);
+          expect(permTag(seenPerm!), `live turn conv=${convPerm} mem=${memPerm}`).toBe(bendEff.$);
+          expect(permTag(store.get(convId)!.agentState[agent.id]!.permission!), `saved state conv=${convPerm} mem=${memPerm}`).toBe(
+            bendEff.$,
+          );
+          expect(autoAllowedViaRule, `live allowRules conv=${convPerm} mem=${memPerm}`).toBe(bendInherits);
+        }
+      }
+    } finally {
+      runners.claude = origClaude;
+      db.close();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
