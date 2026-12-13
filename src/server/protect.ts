@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,7 @@ import { CONFIG } from './config';
 import { onWindowsDrive, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
 import { secretsKeyFile } from './secrets';
-import { ACCOUNT_MARK, AGENT_HOME_ENV, ANTIGRAVITY_HOME_ENV, DATA_DIR, MUSE_HOME_ENV } from './settings';
+import { AGENT_HOME_ENV, ANTIGRAVITY_HOME_ENV, DATA_DIR, MUSE_HOME_ENV } from './settings';
 
 /*
  * What agents below full access must not reach, besides what their sandbox already keeps them from
@@ -330,8 +330,8 @@ export function protectSignInFolders(settings: { signInHomes(): string[]; makeSi
  * folders (the desktop app's window's too), Harness Relay's database files and its own temporary
  * folder, Cua's home and the token of the computer beside Harness Relay, in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), in WSL2 the
  * Windows folders the desktop app names (`windowsProtectedDirs`), the user's Anthropic config folder
- * (`userAnthropicDir()`) and the account folders Harness Relay keeps (`signInFolders`, or `signInHomes`; only those it
- * made, which hold its mark: `accountFolders()`), that exist
+ * (`userAnthropicDir()`) and the account folders Harness Relay keeps (`signInFolders`, or `signInHomes`: only those it
+ * made, `SettingsStore.isAccountFolder()`), that exist
  * now (a sandbox may refuse to start for a path that does not), each also by its real path when that
  * differs. None on Windows, where Claude Code and Grok have no sandbox to enforce
  * them.
@@ -368,9 +368,9 @@ export function protectedReads(
   const windows = platform === 'linux' ? windowsProtectedDirs(o.env) : [];
   // The sign-ins of Anthropic's profiles, which no other account's run, other CLI or job reads (an Anthropic key
   // in the environment is withheld from them alike); and every account's folder, of which a CLI's run gets its
-  // own back (`runProtectedPaths()`). Only those Harness Relay made (`accountFolders()`).
+  // own back (`runProtectedPaths()`). Only those Harness Relay made (`SettingsStore.isAccountFolder()`).
   const anthropic = userAnthropicDir(o.env, o.home);
-  const accounts = accountFolders(o.signInHomes ?? signInFolders.homes?.() ?? []);
+  const accounts = o.signInHomes ?? signInFolders.homes?.() ?? [];
   const paths = [
     ...browserDataDirs(platform, o.home, xdgConfig),
     ...appBrowserDirs(o.env),
@@ -381,27 +381,6 @@ export function protectedReads(
     ...accounts,
   ].filter((p) => existsSync(p));
   return [...new Set(paths.flatMap((p) => [p, real(p)]))];
-}
-
-/**
- * The paths of a list that lead to an account folder Harness Relay made, which holds its mark (`ACCOUNT_MARK`, a file,
- * not a link), each by its own spelling and its real path. A link someone planted where the CLIs' own folder once was,
- * or one folder up, leads to a folder without it (a project, a checkout, a secret), and keeps nothing; a link the user
- * made to an account folder they moved leads to the mark, and counts.
- */
-export function accountFolders(homes: readonly string[]): string[] {
-  return [
-    ...new Set(
-      homes.flatMap((home) => {
-        const at = real(home);
-        try {
-          return lstatSync(join(at, ACCOUNT_MARK)).isFile() ? [home, at] : [];
-        } catch {
-          return [];
-        }
-      }),
-    ),
-  ];
 }
 
 /**

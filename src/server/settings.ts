@@ -1,6 +1,6 @@
 import { addWindowsGitToPath } from './gitProcess';
 import { randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, statSync, type BigIntStats } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   ACCOUNT_ID_RE,
@@ -358,32 +358,11 @@ const slot = (p: Provider, account = '') => `${p}\0${account}`;
 export const ACCOUNTS_DIR = join(DATA_DIR, 'accounts');
 
 /**
- * The file Harness Relay leaves in each account folder it makes (`makeAccountFolder()`). A path counts as an account
- * folder, kept from the other accounts' and CLIs' runs, only where the folder it leads to holds it (`accountFolders()`
- * in protect.ts): a link planted where the CLIs' own folder once was, or one folder up, then keeps nothing it points at
- * (a working directory, to deny it to its runs, or a protected secret, to take it off a run's list), while a link the
- * user made to an account folder they moved still counts.
+ * A folder's identity on its disk (device, inode, birth time): what a path through a link to it shares, and what no
+ * other folder has, nor a copy of it, nor anything a run could write.
  */
-export const ACCOUNT_MARK = '.harness-relay-account';
-
-/**
- * Make an account folder, owner-only, where missing, and leave Harness Relay's mark in it (`ACCOUNT_MARK`): only in a
- * folder that is one itself, never through a link where it is (planted in place of one, pointing at a project, which
- * the mark would make an account's), and only where nothing is (never through a link where the mark goes, which would
- * write over what it points at). A link the user made to an account folder they moved leads to its mark already.
- */
-export function makeAccountFolder(home: string): void {
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  if (!lstatSync(home).isDirectory()) return;
-  try {
-    writeFileSync(
-      join(home, ACCOUNT_MARK),
-      "Harness Relay made this folder for one account of a CLI. Keep this file: the other accounts' and CLIs' runs are kept out of a folder only while it holds it.\n",
-      { flag: 'wx', mode: 0o600 },
-    );
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-  }
+function folderIdentity(st: BigIntStats): string {
+  return `${st.dev}:${st.ino}:${st.birthtimeNs}`;
 }
 
 /**
@@ -814,8 +793,11 @@ export class SettingsStore {
    * account's besides the default one, and each default one's in the CLIs' own folder, where they are now and in
    * each agent-home folder they have been in, and every folder there named as an account's is (`<cli>-<id>`), so that
    * the copy a removed account left in a folder it moved from is kept too (only as `addAccount()` names them: a user's
-   * own `claude-code` there is not one). Each only where the folder it leads to holds Harness Relay's mark
-   * (`ACCOUNT_MARK`, `accountFolders()`). Kept from every agent below full access but the run of that account
+   * own `claude-code` there is not one). Each only where the folder its path leads to is one Harness Relay made, its
+   * identity recorded (`isAccountFolder()`): a link planted there or one folder up, or a folder a run made, leads to
+   * none, and keeps nothing it points at (a project, to deny it to its runs, or a protected secret, to take it off a
+   * CLI's list), while the user's own link to an account folder they moved on its disk still counts. Kept from every
+   * agent below full access but the run of that account
    * (`protectedReads()`, `protectSignInFolders()`; a CLI's run without those whose path its sandbox would read as a
    * pattern, `runProtectedPaths()`). Not a default account's usual home in the user's home folder (`~/.claude`), which
    * is the user's own CLI's, and which some CLIs read by themselves whatever their home.
@@ -840,38 +822,92 @@ export class SettingsStore {
     };
     const roots = [...new Set([...(this.agentHomeDir ? [this.agentHomeDir] : []), ...this.agentRootsUsed()])];
     const all = [...roots.flatMap((root) => homes(root, true)), ...(roots.includes(ACCOUNTS_DIR) ? [] : homes(ACCOUNTS_DIR, false))];
-    return [...new Set(all)];
+    return [...new Set(all)].filter((home) => this.isAccountFolder(home));
+  }
+
+  /** The identities of the account folders Harness Relay made (`makeAccountFolder()`, kept in `app_settings`, read once). */
+  private accountIdSet?: Set<string>;
+
+  private accountFolderIds(): Set<string> {
+    if (this.accountIdSet) return this.accountIdSet;
+    let ids: unknown;
+    try {
+      ids = JSON.parse(this.appSetting('account_folders') ?? '[]');
+    } catch {
+      ids = [];
+    }
+    this.accountIdSet = new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
+    return this.accountIdSet;
   }
 
   /**
-   * The account folders as they are now, made owner-only where missing and marked as Harness Relay's
+   * Whether a path leads to an account folder Harness Relay made, whichever way it gets there: the folder it really is,
+   * through any link, has an identity Harness Relay recorded (`makeAccountFolder()`), in its database, which no run
+   * writes, of no folder but that one (a copy, or a folder moved to another disk, is another).
+   */
+  isAccountFolder(path: string): boolean {
+    try {
+      const st = statSync(path, { bigint: true });
+      return st.isDirectory() && this.accountFolderIds().has(folderIdentity(st));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Make an account folder, owner-only, where missing, and record it as Harness Relay's (`isAccountFolder()`): only a
+   * folder that is one itself where it is, never through a link there (planted in place of one, pointing at a project,
+   * which would then count as an account's). Its identity is the one read at that place, so a link swapped in after it
+   * leads elsewhere, to a folder that is not recorded.
+   */
+  private makeAccountFolder(home: string): void {
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const st = lstatSync(home, { bigint: true });
+    if (!st.isDirectory()) return;
+    const ids = this.accountFolderIds();
+    const id = folderIdentity(st);
+    if (ids.has(id)) return;
+    ids.add(id);
+    this.saveAppSetting('account_folders', JSON.stringify([...ids]));
+  }
+
+  /**
+   * The account folders as they are now, made owner-only where missing and recorded as Harness Relay's
    * (`makeAccountFolder()`): there before any run, so that a turn already running when an account first signs in is
    * kept from its sign-in too (a sandbox keeps only what exists as it starts). Each is otherwise made when the account
-   * first runs (`env()`). The copies removed accounts left beside them, in the CLIs' own folder and the data folder's
-   * for accounts (folders there, not links), are marked too, as one an earlier version made; never one in a folder the
-   * CLIs' own folder has left, which Harness Relay no longer looks after (a link put there could lead anywhere).
+   * runs (`env()`). Once, the first time (none recorded yet), the folders an earlier version made in the CLIs' own folder
+   * and the data folder's for accounts are recorded too, the copies removed accounts left among them included (folders
+   * there, not links); never one in a folder the CLIs' own folder has left, nor one a run makes there later.
    */
   makeSignInHomes(): void {
     const signIn = PROVIDERS.filter((p) => !isOpenProvider(p));
     const named = new RegExp(`^(${signIn.join('|')})-[0-9a-f]{8}$`);
-    const left = [...new Set([this.accountsDir, ACCOUNTS_DIR])].flatMap((root) => {
-      try {
-        return readdirSync(root, { withFileTypes: true })
-          .filter((d) => d.isDirectory() && named.test(d.name))
-          .map((d) => join(root, d.name));
-      } catch {
-        return [];
-      }
-    });
+    const first = this.appSetting('account_folders') === undefined;
+    const left = first
+      ? [...new Set([this.accountsDir, ACCOUNTS_DIR])].flatMap((root) => {
+          try {
+            return readdirSync(root, { withFileTypes: true })
+              .filter((d) => d.isDirectory() && named.test(d.name))
+              .map((d) => join(root, d.name));
+          } catch {
+            return [];
+          }
+        })
+      : [];
     const homes = [...signIn.flatMap((p) => this.agentHomeFor(p) ?? []), ...this.accountHomes()];
-    for (const home of [...homes, ...left]) {
-      if (this.madeHomes.has(home)) continue;
-      try {
-        makeAccountFolder(home);
-        this.madeHomes.add(home);
-      } catch (err) {
-        console.warn(`[settings] could not create ${home}: ${(err as Error).message}`);
-      }
+    for (const home of [...homes, ...left]) this.keepAccountFolder(home);
+    // Recorded now, even with none: from here on only the folders Harness Relay makes.
+    if (first) this.saveAppSetting('account_folders', JSON.stringify([...this.accountFolderIds()]));
+  }
+
+  /** `makeAccountFolder()`, saying once a folder it could not make. */
+  private keepAccountFolder(home: string): void {
+    try {
+      this.makeAccountFolder(home);
+    } catch (err) {
+      if (this.madeHomes.has(home)) return;
+      this.madeHomes.add(home);
+      console.warn(`[settings] could not create ${home}: ${(err as Error).message}`);
     }
   }
 
@@ -1648,16 +1684,9 @@ export class SettingsStore {
     if (p === 'muse' && id) env[MUSE_KEY_ONLY_ENV] = '1';
     const home = this.accountHome(p, id);
     if (home) {
-      // Codex refuses a CODEX_HOME that does not exist.
-      if (!this.madeHomes.has(home)) {
-        try {
-          if (isOpenProvider(p)) mkdirSync(home, { recursive: true, mode: 0o700 });
-          else makeAccountFolder(home);
-          this.madeHomes.add(home);
-        } catch (err) {
-          console.warn(`[settings] could not create ${home}: ${(err as Error).message}`);
-        }
-      }
+      // Codex refuses a CODEX_HOME that does not exist. Each time: a folder gone since (made again by the CLI, or now)
+      // is recorded as it is now.
+      this.keepAccountFolder(home);
       env[AGENT_HOME_ENV[p]] = home;
       // Anthropic's config folder of a Claude Code home of Harness Relay's own (another account's, or the
       // default one's in the CLIs' own folder): its own, as its sign-in is (`ACCOUNT_DROPPED_ENV`). The

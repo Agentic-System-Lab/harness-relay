@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, Conversation, ConversationSchedule, JobPart, TeamPreset } from '../src/shared/types';
 import { dataLockFile, lockDataDir, openDatabase, transaction, type Database } from '../src/server/db';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
-import { accountFolders, projectInputsRoot, protectedReads } from '../src/server/protect';
+import { projectInputsRoot, protectedReads } from '../src/server/protect';
 import type { SecretStore } from '../src/server/secrets';
-import { ACCOUNT_MARK, ACCOUNTS_DIR, OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
+import { ACCOUNTS_DIR, OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
 import { envSignIn, MODEL_KEY_VARS } from '../src/server/agentEnv';
 import { Store } from '../src/server/store';
 
@@ -2519,11 +2519,13 @@ describe('SettingsStore (SQLite)', () => {
     const blocker = join(dir, 'a-file');
     writeFileSync(blocker, '');
     const s = new SettingsStore(db);
-    s.setAgentHome(blocker); // a file: its subfolders cannot be made
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
+      s.setAgentHome(blocker); // a file: its subfolders cannot be made
       expect(s.env('codex').CODEX_HOME).toBe(join(blocker, 'codex'));
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not create'));
+      expect(s.env('codex').CODEX_HOME).toBe(join(blocker, 'codex'));
+      // Said once for each folder, not again on every run.
+      expect(warn.mock.calls.filter(([m]) => String(m).includes(`could not create ${join(blocker, 'codex')}`))).toHaveLength(1);
     } finally {
       warn.mockRestore();
     }
@@ -2670,21 +2672,19 @@ describe('SettingsStore accounts', () => {
   it('names every account folder it keeps, where they are and were, and makes them before they sign in', () => {
     const s = new SettingsStore(db);
     const mode = (d: string) => statSync(d).mode & 0o777;
-    const marked = (d: string) => existsSync(join(d, ACCOUNT_MARK));
     // No CLIs' own folder: the other accounts' folders in Harness Relay's data folder, made owner-only as each is added
-    // and marked as Harness Relay's (beside those the file's earlier tests left there).
+    // and recorded as Harness Relay's (beside those the file's earlier tests left there, recorded the first time).
+    s.makeSignInHomes();
     const before = new Set(s.signInHomes());
     const work = s.addAccount('claude', 'Work');
     expect(s.signInHomes().filter((h) => !before.has(h))).toEqual([join(ACCOUNTS_DIR, `claude-${work}`)]);
-    expect(statSync(join(ACCOUNTS_DIR, `claude-${work}`)).isDirectory()).toBe(true);
-    expect(marked(join(ACCOUNTS_DIR, `claude-${work}`))).toBe(true);
+    expect(s.isAccountFolder(join(ACCOUNTS_DIR, `claude-${work}`))).toBe(true);
     if (process.platform !== 'win32') expect(mode(join(ACCOUNTS_DIR, `claude-${work}`))).toBe(0o700);
     // In the CLIs' own folder, each default account's too (not the open agents', which are no accounts), made as it is set.
     const home = join(dir, 'agents');
     s.setAgentHome(home);
     for (const d of ['claude', 'codex', 'grok', `claude-${work}`]) {
-      expect(statSync(join(home, d)).isDirectory(), d).toBe(true);
-      expect(marked(join(home, d)), d).toBe(true);
+      expect(s.isAccountFolder(join(home, d)), d).toBe(true);
       if (process.platform !== 'win32') expect(mode(join(home, d)), d).toBe(0o700);
     }
     expect(existsSync(join(home, 'opencode'))).toBe(false);
@@ -2697,41 +2697,62 @@ describe('SettingsStore accounts', () => {
     const moved = join(dir, 'agents-moved');
     s.setAgentHome(moved);
     expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, 'claude'), join(moved, 'claude'), join(moved, `codex-${second}`)]));
-    // A removed account's copy left where the folder was, and one in the data folder: still on the list, as any folder
-    // named as an account's is (8 hex digits), a link included, which counts only where it leads to a folder Harness
-    // Relay marked (`accountFolders()`); nothing else there, such as a user's own `claude-code` or `codex-cli`, which
-    // stays readable to the runs that work in it.
+    // A removed account's copy left where the folder was: still on the list (Harness Relay made it). Nothing else there:
+    // a user's own `claude-code`, a folder named as an account's a run made (`grok-3c3c3c3c`), a copy of an account's
+    // folder (its files, not its identity), a link planted there pointing at a project; but the user's own link to an
+    // account folder, by both names (`protectedReads()` adds the real one).
     s.removeAccount('codex', second);
-    const others = ['notes', 'claude-Old Notes', 'opencode-1a2b3c4d', 'claude-code', 'codex-cli', 'grok-1', 'claude-1A2B3C4D'];
-    for (const d of others) mkdirSync(join(home, d), { recursive: true });
-    if (process.platform !== 'win32') symlinkSync(dir, join(home, 'codex-0badc0de'));
     expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, `codex-${second}`), join(ACCOUNTS_DIR, `claude-${work}`)]));
-    if (process.platform !== 'win32') {
-      expect(s.signInHomes()).toContain(join(home, 'codex-0badc0de'));
-      expect(accountFolders([join(home, 'codex-0badc0de')])).toEqual([]);
-      expect(accountFolders([join(home, `codex-${second}`)])).toContain(join(home, `codex-${second}`));
-    }
-    for (const d of others) expect(s.signInHomes(), d).not.toContain(join(home, d));
-    // Copies an earlier version left unmarked: marked as the folders are made, in the CLIs' own folder and the data
-    // folder's for accounts (folders, not links), never in a folder the CLIs' own folder has left.
-    const [current, inData, inOld] = [join(moved, 'grok-1a1a1a1a'), join(ACCOUNTS_DIR, 'cursor-2b2b2b2b'), join(home, 'grok-3c3c3c3c')];
-    for (const d of [current, inData, inOld]) mkdirSync(d, { recursive: true });
-    if (process.platform !== 'win32') symlinkSync(dir, join(moved, 'codex-4d4d4d4d'));
-    s.makeSignInHomes();
-    expect([current, inData, inOld].map(marked)).toEqual([true, true, false]);
-    expect(existsSync(join(dir, ACCOUNT_MARK))).toBe(false);
-    // As the server starts: one of the folders it makes, replaced by a link (to a project), is never marked through it;
-    // and a folder gone since is made again, marked, when its account runs.
     const project = join(dir, 'project');
     mkdirSync(project);
+    const others = [
+      'notes',
+      'claude-Old Notes',
+      'opencode-1a2b3c4d',
+      'claude-code',
+      'codex-cli',
+      'grok-1',
+      'claude-1A2B3C4D',
+      'grok-3c3c3c3c',
+    ];
+    for (const d of others) mkdirSync(join(home, d), { recursive: true });
+    cpSync(join(home, 'claude'), join(home, 'claude-6f6f6f6f'), { recursive: true });
+    others.push('claude-6f6f6f6f');
+    if (process.platform !== 'win32') {
+      symlinkSync(project, join(home, 'codex-0badc0de'));
+      others.push('codex-0badc0de');
+      symlinkSync(join(home, 'grok'), join(home, 'grok-7a7a7a7a'));
+      expect(s.signInHomes()).toContain(join(home, 'grok-7a7a7a7a'));
+    }
+    for (const d of others) expect(s.signInHomes(), d).not.toContain(join(home, d));
+    expect(s.isAccountFolder(project)).toBe(false);
+    // As the server starts: one of the folders it makes, replaced by a link (to a project), is not recorded through it.
     rmSync(join(moved, 'cursor'), { recursive: true, force: true });
-    if (process.platform !== 'win32') symlinkSync(project, join(moved, 'cursor'));
-    const fresh = new SettingsStore(db);
-    fresh.makeSignInHomes();
-    expect(existsSync(join(project, ACCOUNT_MARK))).toBe(false);
+    if (process.platform !== 'win32') {
+      symlinkSync(project, join(moved, 'cursor'));
+      new SettingsStore(db).makeSignInHomes();
+      expect(new SettingsStore(db).signInHomes()).not.toContain(join(moved, 'cursor'));
+    }
+    // A folder gone while the server runs, made again (by the CLI, or now): recorded as it is now, as its account runs.
     rmSync(join(moved, `claude-${work}`), { recursive: true, force: true });
-    new SettingsStore(db).env('claude', work);
-    expect(marked(join(moved, `claude-${work}`))).toBe(true);
+    mkdirSync(join(moved, `claude-${work}`));
+    expect(s.isAccountFolder(join(moved, `claude-${work}`))).toBe(false);
+    s.env('claude', work);
+    expect(s.isAccountFolder(join(moved, `claude-${work}`))).toBe(true);
+    // The first time (an earlier version's folders, none recorded yet): those in the CLIs' own folder and the data
+    // folder's for accounts are recorded, removed accounts' copies among them (folders, not links); never one in a folder
+    // the CLIs' own folder has left, nor one made there later.
+    const upgraded = new SettingsStore(openDatabase(':memory:'));
+    const earlier = join(dir, 'earlier');
+    const [inRoot, inData, gone] = [join(earlier, 'grok-1a1a1a1a'), join(ACCOUNTS_DIR, 'cursor-2b2b2b2b'), join(earlier, 'codex-4d4d4d4d')];
+    for (const d of [inRoot, inData, join(earlier, 'claude')]) mkdirSync(d, { recursive: true });
+    if (process.platform !== 'win32') symlinkSync(project, gone);
+    upgraded.setAgentHome(earlier);
+    expect(upgraded.signInHomes()).toEqual(expect.arrayContaining([inRoot, inData, join(earlier, 'claude')]));
+    expect(upgraded.signInHomes()).not.toContain(gone);
+    mkdirSync(join(earlier, 'grok-5e5e5e5e'));
+    upgraded.makeSignInHomes();
+    expect(upgraded.signInHomes()).not.toContain(join(earlier, 'grok-5e5e5e5e'));
     // Never a default account's usual home, the user's own CLI's.
     for (const usual of ['.claude', '.codex', '.grok', '.copilot']) expect(s.signInHomes()).not.toContain(join(homedir(), usual));
     // A CLIs' own folder that is the data folder's own for accounts: the default accounts' there too.

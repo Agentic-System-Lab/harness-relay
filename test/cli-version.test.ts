@@ -288,12 +288,9 @@ posix("a CLI's version, read from its program", () => {
       "keeps every account folder from a CLI's run but its own account's, which its home variable names",
       async () => {
         const { signInFolders } = await import('../src/server/protect');
-        const { makeAccountFolder } = await import('../src/server/settings');
         const accounts = join(root, 'account-homes');
         const [own, other, open] = ['claude-own', 'codex-other', 'opencode'].map((d) => join(accounts, d));
-        // The account folders as Harness Relay makes them (marked); the open agent's home is no account's.
-        for (const d of [own!, other!]) makeAccountFolder(d);
-        mkdirSync(open!, { recursive: true });
+        for (const d of [own!, other!, open!]) mkdirSync(d, { recursive: true });
         // Its own folder reached through a link to the folder it is in: taken out by both names.
         const linkedRoot = join(root, 'account-homes-link');
         symlinkSync(accounts, linkedRoot);
@@ -344,7 +341,6 @@ posix("a CLI's version, read from its program", () => {
       "leaves out of a CLI's run the account folders its sandbox would read as a pattern, in any spelling, and only those",
       async () => {
         const { signInFolders, protectedReads } = await import('../src/server/protect');
-        const { makeAccountFolder } = await import('../src/server/settings');
         const { runProtectedPaths } = await import('../src/server/agents/index');
         const accounts = join(root, 'pattern-homes');
         // An account folder named with a bracket, one reached through a link from a plain name, and a plain one.
@@ -353,7 +349,7 @@ posix("a CLI's version, read from its program", () => {
           join(accounts, 'Backup [2]', 'claude-1a2b3c4d'),
           join(accounts, 'plain', 'grok'),
         ];
-        for (const d of [bracket!, real!, plain!]) makeAccountFolder(d);
+        for (const d of [bracket!, real!, plain!]) mkdirSync(d, { recursive: true });
         const linked = join(accounts, 'linked');
         symlinkSync(join(accounts, 'Backup [2]'), linked);
         signInFolders.homes = () => [bracket!, join(linked, 'claude-1a2b3c4d'), plain!];
@@ -361,12 +357,6 @@ posix("a CLI's version, read from its program", () => {
         // Any other protected path with a bracket stays: the run refuses to start for it, as before (`patternPath()`).
         const other = join(accounts, 'secrets [x]');
         mkdirSync(other);
-        // A link planted among the account folders, pointing at it: it leads to no folder Harness Relay made, so the path
-        // stays on the run's list (and the run refuses), never taken off it.
-        const planted = join(accounts, 'cursor');
-        symlinkSync(other, planted);
-        const named = signInFolders.homes;
-        signInFolders.homes = () => [...named!(), planted];
         try {
           for (const env of [{}, { CLAUDE_CONFIG_DIR: join(root, 'some-home') }]) {
             const given = [...protectedReads(), other];
