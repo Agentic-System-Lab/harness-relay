@@ -27,6 +27,7 @@ import { scheduleSkillsDesign } from '../shared/skills';
 import type { PendingFile } from './components/MessageFiles';
 import type { Messages } from './i18n';
 import { pickOfUse, skillRequests, type SkillPick } from './skills';
+import { budgetToDraft, parseBudgetDraft, type BudgetDraft } from './budget';
 
 /** The schedule drawer's form: every kind's fields are kept, so switching kinds and back loses nothing. */
 export interface ScheduleDraft {
@@ -71,6 +72,8 @@ export interface ScheduleDraft {
    * or in a new automation for CLIs (one skill's member is its team; several, the lead member's to give).
    */
   skills?: SkillPick[];
+  /** Optional cumulative soft budget across runs triggered by this automation. */
+  budget?: BudgetDraft;
 }
 
 export interface TriggerDraft {
@@ -194,6 +197,7 @@ export function draftFrom(s: ConversationSchedule | undefined, now: number, time
     command: '',
     commandOnly: false,
     triggers: [EMPTY_TRIGGER],
+    budget: budgetToDraft(undefined),
   };
   if (!s) return draft;
   const r = s.repeat;
@@ -215,6 +219,7 @@ export function draftFrom(s: ConversationSchedule | undefined, now: number, time
     command: s.command ?? '',
     commandOnly: Boolean(s.command && s.commandOnly),
     ...(s.skills?.length ? { skills: s.skills.map(pickOfUse) } : {}),
+    budget: budgetToDraft(s.budget),
   };
 }
 
@@ -257,6 +262,7 @@ export function editTriggers(d: Pick<ScheduleDraft, 'triggers'>, change: { add: 
 /** What the form saves. */
 export function toUpdate(d: ScheduleDraft): ScheduleUpdate {
   const skills = skillRequests(d.text.trim(), d.skills ?? []);
+  const budget = d.budget ? parseBudgetDraft(d.budget).value : undefined;
   return {
     text: d.text.trim(),
     repeat: repeatOf(d),
@@ -272,6 +278,7 @@ export function toUpdate(d: ScheduleDraft): ScheduleUpdate {
     ...(d.command && d.kind !== 'event' ? { command: d.command, ...(d.commandOnly ? { commandOnly: true } : {}) } : {}),
     // Its skills, those still typed; none when only its command runs.
     ...(skills && !(d.command && d.commandOnly && d.kind !== 'event') ? { skills } : {}),
+    ...(budget ? { budget } : {}),
   };
 }
 
@@ -318,6 +325,11 @@ export function draftProblems(d: ScheduleDraft, now: number, t: Messages): strin
   if (!text) out.push(p.text);
   else if (text.length > SCHEDULE_LIMITS.maxText) out.push(p.tooLong(SCHEDULE_LIMITS.maxText));
   if (d.goal.trim().length > SCHEDULE_LIMITS.maxGoal) out.push(t.schedule.goalTooLong(SCHEDULE_LIMITS.maxGoal));
+  if (d.budget) {
+    const parsedBudget = parseBudgetDraft(d.budget);
+    if (parsedBudget.error === 'costUsd') out.push(t.budget.invalidCost);
+    else if (parsedBudget.error === 'tokens') out.push(t.budget.invalidTokens);
+  }
   // The fixed command a proposal named, not saved yet: saved without it, the schedule would do something else.
   if (d.commandName !== undefined) out.push(t.schedule.commandNotSaved(d.commandName));
   switch (d.kind) {

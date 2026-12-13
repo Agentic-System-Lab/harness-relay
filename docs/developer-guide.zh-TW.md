@@ -34,6 +34,8 @@ src/
   shared/task.ts           專案（程式裡叫 task group）的回覆區塊（<task-message>、<task-card>、<task-purpose>）：從回覆中取出、串流時隱藏；以名稱或 id 找出一條線（伺服器與介面共用）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
+  shared/authAlert.ts      登入失效主動提醒規則（伺服器，在 bend/budget_auth.bend 中證明）：依（provider, account）冷卻去重（`AuthAlertTracker`、`authAlertDecision`、`authStateAfterEvent`）
+  shared/budget.ts         階層式軟預算上限（伺服器與介面共用，在 bend/budget_auth.bend 中證明）：對話 → 專案 → 排程門檻檢查（`checkBudgetHierarchy`）、非負剩餘美元與 Claude `--max-budget-usd` 重試收緊（`remainingBudgetUsd`、`effectiveClaudeBudgetUsd`）
   shared/share.ts          分享頁上指向附檔的佔位連結（介面寫入，伺服器填上網址），以及依分享上限的算法顯示大小
   shared/schedule.ts       排程下一次何時送出：時區中的牆上時間、時鐘調整（伺服器與介面共用）；自動任務現在的樣子是否收下送給它的事件，只收它原本要給的那一個的（eventRefusal、EventFrom）
   shared/scheduleProposal.ts  agent 在回覆裡提議的排程：取出並讀取 <schedule> 區塊、串流時把它藏起來；在某個時區建立（伺服器與介面共用）
@@ -687,6 +689,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/new-chat/skills` | `{ cwd?, extraCwds?, permission? }` → `SkillMenu`：還沒建立的對話（新對話、新自動任務、新專案）的 `/` 選單，和在那些資料夾、那個權限下還沒有團隊的對話列的一樣（`Orchestrator.newChatSkillMenu()`）：首席 agent 能用的每個 CLI 一組，它自己的排第一（`cwd` 空白：預設資料夾；`permission`：預設唯讀；表單要建立的資料夾略過不問，其他資料夾照樣詢問）。因為可能會問 CLI 在那裡載入了什麼，所以用帶 JSON 內容的 POST。權限不明或資料夾不合法時回 400 |
 | `DELETE /api/conversations/:id/queue/:messageId` | → `ChatMessage`：撤回一則還在等待送出的訊息（送達後回傳 404） |
 | `GET /api/conversations/:id/durable` | → `DurableConversationView`：對話還沒結束的執行（`activeRun`）、最近的執行、待觸發的計時器、最近的訊號與執行日誌（[持久執行](proposals/durable-runs.zh-TW.md)）；唯讀，不含任何訊息或錯誤的文字 |
+| `GET /api/conversations/:id/budget` | → `{ budget?, statuses }`：對話的軟預算上限（`BudgetLimit`）以及對話、專案、排程三層的即時 `BudgetStatus[]`（含已回報／未回報美元費用的回覆統計） |
 | `GET /api/conversations/:id/runs/:runId/events` | → `{ run, events }`：一次執行的日誌，最新的 200 筆，由舊到新；屬於其他對話的執行回傳 404 |
 | `DELETE /api/conversations/:id/messages/:messageId/limit-retry` | → `{ ok: true }`：回覆的 **取消**：取消那位成員延到方案的用量上限重置之後的那一輪（`ChatMessage.limitRetryAt`），連同它的 `usage_reset` 計時器；不是這個對話的回覆時回傳 404（[持久執行](proposals/durable-runs.zh-TW.md)） |
 | `GET /api/conversations/:id/attachments/:attachmentId` | → 附加的檔案（圖片直接顯示，其他一律下載）；附加的資料夾以 ZIP 檔傳回，邊壓縮邊送出 |
@@ -1105,7 +1108,7 @@ Notion 和 Heptabase 的官方 MCP 位址固定在 `src/shared/apps.ts`，沿用
 
 ## 用 Bend 做形式驗證
 
-Harness Relay 在 `bend/` 用 Bend 2 建模十個範圍：權限（包括誰讀得到使用者的 Anthropic 設定資料夾與 Harness Relay 替帳號保管的資料夾）、專案、回合協調、團隊檢查、安全邊界（包括每個 CLI 帳號拿到伺服器環境變數的哪些，以及 Claude Code 在使用者自己端點上的回合的模型供應商開關）、自動化、記憶和通知等成員功能（也包括首席成員每一種執行用哪一份代理設定：`LeadRunKind`，含 workflow 與 ultracode，以及帶點數上限的 Copilot 回合）、互動式回覆（`bend/generative_ui.bend`）、持久執行（`bend/durable.bend`：執行的狀態與階段、重新啟動中斷的執行怎麼處理、下一次執行開始時還沒結束的執行變成怎樣（已交棒的照它結束的樣子）、計時器（停止時留下的取走會再觸發，已觸發或已取消的絕不會）、成員的回合延到用量上限重置後再補上、看門狗、訊號與結束的執行的訊號、接續的佔住放開對話、執行準備期間對對話的 claim 與標記它們的停止、伺服器停止時標為正常停止的執行、失敗的嘗試對它開的 session 留下什麼、暫停提醒、縮短歷史），以及重點閱讀（`bend/focus.bend`：收合能藏什麼、本輪重點列出什麼、審閱摘要從哪裡來、對話何時算讀過）。`LAWS.bend` 定義模型應滿足的不變量，`PROOF.bend` 收錄對應的證明。
+Harness Relay 在 `bend/` 用 Bend 2 建模十一個範圍：權限（包括誰讀得到使用者的 Anthropic 設定資料夾與 Harness Relay 替帳號保管的資料夾）、專案、回合協調、團隊檢查、安全邊界（包括每個 CLI 帳號拿到伺服器環境變數的哪些，以及 Claude Code 在使用者自己端點上的回合的模型供應商開關）、自動化、記憶和通知等成員功能（也包括首席成員每一種執行用哪一份代理設定：`LeadRunKind`，含 workflow 與 ultracode，以及帶點數上限的 Copilot 回合）、互動式回覆（`bend/generative_ui.bend`）、持久執行（`bend/durable.bend`：執行的狀態與階段、重新啟動中斷的執行怎麼處理、下一次執行開始時還沒結束的執行變成怎樣（已交棒的照它結束的樣子）、計時器（停止時留下的取走會再觸發，已觸發或已取消的絕不會）、成員的回合延到用量上限重置後再補上、看門狗、訊號與結束的執行的訊號、接續的佔住放開對話、執行準備期間對對話的 claim 與標記它們的停止、伺服器停止時標為正常停止的執行、失敗的嘗試對它開的 session 留下什麼、暫停提醒、縮短歷史）、重點閱讀（`bend/focus.bend`：收合能藏什麼、本輪重點列出什麼、審閱摘要從哪裡來、對話何時算讀過），以及階層式軟預算與登入失效提醒（`bend/budget_auth.bend`：對話 → 專案 → 排程的 fail-closed 阻擋、非負剩餘美元與重試單調收緊、`auth` 錯誤不盲目同帳號重試、故障轉移優先、去重冷卻與恢復清除）。`LAWS.bend` 定義模型應滿足的不變量，`PROOF.bend` 收錄對應的證明。
 
 安裝 [Bend 2](https://bend-lang.com/)（macOS、Linux、WSL：`curl -fsSL https://bend-lang.com/install.sh | sh`）後執行 `npm run bend:check`。腳本依序從 `BEND_BIN`、`$BEND_HOME/bin`（預設為 `~/.bend/bin`）、`PATH` 尋找執行檔，檢查證明，再把模型編譯成暫存的 ES 模組。證明裡不用 `@unsafe` 也不留 `?TODO`；`bend guide` 可複習 Bend 2 的語法（affine 數量、依綁定順序的 `match`、不能計算出 `match`）。若已安裝該 Bend 版本要求的 Lean 工具鏈，或已用 `BENDTT` 指定編譯好的核心，可執行 `npm run bend:check -- --verdict` 由 BendTT 核心複驗。
 
@@ -1119,6 +1122,7 @@ Harness Relay 在 `bend/` 用 Bend 2 建模十個範圍：權限（包括誰讀�
 - Harness Relay 自行產生的訊息來源（`scheduled`、`job`、`autoFix`、`taskWake`、`suggested`）、`byUser`／`userMessages` 規則，或連續喚醒／重試／自動修復上限（`bend/permissions.bend`、`bend/projects.bend`、`bend/orchestrator.bend`、`bend/automations.bend`）。
 - 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門，或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
 - 持久執行：執行紀錄的狀態或階段、重新啟動中斷的執行的恢復、下一次執行開始時還沒結束的執行變成怎樣、計時器何時觸發或再被取走、成員的一輪何時因用量上限延後與何時再輪、暫停提醒、回合的看門狗、訊號的重試，或全新 session 的歷史縮短（`bend/durable.bend`）。
+- 階層式軟預算與登入失效主動提醒：各層級阻擋、Claude `--max-budget-usd` 剩餘預算與重試收緊、`auth` 失敗不盲目重試、帳號故障轉移優先、去重冷卻與恢復清除（`bend/budget_auth.bend`）。
 
 **哪些改動不需要 Bend：** 純 UI 樣式與文案、翻譯、純文件修改、CLI 串流 parser 接線，或不涉及安全性或狀態機不變量的排版調整。
 

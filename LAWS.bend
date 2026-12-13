@@ -9,6 +9,7 @@ import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
 import ./bend/durable.bend as Dur
+import ./bend/budget_auth.bend as BudAuth
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -2997,3 +2998,88 @@ law copilot_turn_without_credit_limit_starts:
   for e: Bool
   for c: Feat.CreditLimitCli
   {Feat.copilot_turn_starts(e, False{}, c) == True{} : Bool}
+
+# --- 15. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
+
+law budget_conv_exceeded_stops:
+  for proj: Bool
+  for sched: Bool
+  {BudAuth.check_budget_hierarchy(True{}, proj, sched) == BudAuth.BudgetStop{BudAuth.ScopeConversation{}} : BudAuth.BudgetDecision}
+
+law budget_proj_exceeded_stops:
+  for sched: Bool
+  {BudAuth.check_budget_hierarchy(False{}, True{}, sched) == BudAuth.BudgetStop{BudAuth.ScopeProject{}} : BudAuth.BudgetDecision}
+
+law budget_sched_exceeded_stops:
+  {BudAuth.check_budget_hierarchy(False{}, False{}, True{}) == BudAuth.BudgetStop{BudAuth.ScopeSchedule{}} : BudAuth.BudgetDecision}
+
+law budget_all_ok_allows:
+  {BudAuth.check_budget_hierarchy(False{}, False{}, False{}) == BudAuth.BudgetAllow{} : BudAuth.BudgetDecision}
+
+law budget_any_exceeded_never_allows:
+  for c: Bool
+  for p: Bool
+  for s: Bool
+  {Bool.and(Bool.or(c, Bool.or(p, s)), BudAuth.is_budget_allowed(BudAuth.check_budget_hierarchy(c, p, s))) == False{} : Bool}
+
+law budget_unconfigured_scope_never_exceeds:
+  for used: Nat
+  for limit: Nat
+  {BudAuth.scope_exceeded(False{}, used, limit) == False{} : Bool}
+
+law budget_remaining_zero_at_limit:
+  for n: Nat
+  {BudAuth.remaining_usd(n, n) == 0n : Nat}
+
+law budget_remaining_tightens_with_spend:
+  for limit: Nat
+  for used: Nat
+  {BudAuth.nat_le(BudAuth.remaining_usd(limit, 1n+used), BudAuth.remaining_usd(limit, used)) == True{} : Bool}
+
+law budget_effective_never_exceeds_scope:
+  for scope_rem: Nat
+  for agent_limit: Nat
+  for spent: Nat
+  {BudAuth.nat_le(BudAuth.effective_turn_budget(scope_rem, agent_limit, spent), scope_rem) == True{} : Bool}
+
+law budget_effective_tightens_on_retry:
+  for scope_rem: Nat
+  for agent_limit: Nat
+  for spent: Nat
+  {BudAuth.nat_le(BudAuth.effective_turn_budget(scope_rem, agent_limit, 1n+spent), BudAuth.effective_turn_budget(scope_rem, agent_limit, spent)) == True{} : Bool}
+
+law auth_non_auth_never_alerts:
+  for fb: Bool
+  for alerted: Bool
+  for cd: Bool
+  {BudAuth.auth_alert_action(False{}, fb, alerted, cd) == BudAuth.AuthNone{} : BudAuth.AuthAlertAction}
+
+law auth_with_fallback_never_alerts:
+  for alerted: Bool
+  for cd: Bool
+  {BudAuth.auth_alert_action(True{}, True{}, alerted, cd) == BudAuth.AuthNone{} : BudAuth.AuthAlertAction}
+
+law auth_dedup_suppresses_within_cooldown:
+  {BudAuth.auth_alert_action(True{}, False{}, True{}, True{}) == BudAuth.AuthSuppress{} : BudAuth.AuthAlertAction}
+
+law auth_first_failure_alerts:
+  for cd: Bool
+  {BudAuth.auth_alert_action(True{}, False{}, False{}, cd) == BudAuth.AuthAlert{} : BudAuth.AuthAlertAction}
+
+law auth_cleared_on_turn_success:
+  for was: Bool
+  {BudAuth.auth_state_after(was, BudAuth.TurnSucceeded{}) == False{} : Bool}
+
+law auth_cleared_on_sign_in:
+  for was: Bool
+  {BudAuth.auth_state_after(was, BudAuth.SignedIn{}) == False{} : Bool}
+
+law auth_never_blind_retries_same_account:
+  for said: Bool
+  for cont: Bool
+  for r: Nat
+  for rl: Nat
+  for sw: Nat
+  for sl: Nat
+  for fb: Bool
+  {Orch.is_retry(Orch.recovery_step(Orch.KAuth{}, False{}, said, cont, r, rl, sw, sl, fb)) == False{} : Bool}

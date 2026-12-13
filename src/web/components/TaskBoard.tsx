@@ -15,6 +15,8 @@ import {
   type TaskThread,
 } from '../../shared/types';
 import { api, projectFilesId } from '../api';
+import { BudgetBadge } from './BudgetFields';
+import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
 import { OPEN_ADJUSTMENTS } from '../alerts';
 import { useI18n, useT } from '../i18n';
 import { hashFor, type ProjectSection } from '../route';
@@ -433,6 +435,22 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 <dt>{k.settings.reviewTerm}</dt>
                 <dd>{k.settings.reviewValue[board.review ?? 'auto']}</dd>
               </div>
+              {board.budget && (
+                <div>
+                  <dt>{t.budget.scope.project}</dt>
+                  <dd>
+                    <BudgetBadge
+                      status={{
+                        scope: 'project',
+                        limit: board.budget,
+                        usage: board.budgetUsage ?? emptyBudgetUsage(),
+                        exceeded: checkBudgetScope('project', board.budget, board.budgetUsage ?? emptyBudgetUsage()),
+                      }}
+                      onClick={() => setAdjustingFor(id)}
+                    />
+                  </dd>
+                </div>
+              )}
             </dl>
             {board.goalAttachments && board.goalAttachments.length > 0 && (
               <div className="task-goal-files">

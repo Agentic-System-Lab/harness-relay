@@ -63,6 +63,8 @@ import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import { AlertTracker, alertFor, needsOf, suggestedAdjustments } from '../src/shared/notify';
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
+import { checkBudgetHierarchy, checkBudgetScope, effectiveClaudeBudgetUsd, remainingBudgetUsd } from '../src/shared/budget';
+import { authAlertDecision, authStateAfterEvent } from '../src/shared/authAlert';
 import { jobWakesInARow } from '../src/server/jobs';
 
 import { checkReorganize } from '../src/server/grouping';
@@ -3709,5 +3711,102 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(copilotTurnStarts(onEndpoint, aiCredits, version), `${version} endpoint=${onEndpoint} credits=${aiCredits}`).toBe(
             featMod.copilot_turn_starts!(onEndpoint, Boolean(aiCredits), cli(version)),
           );
+  });
+
+  it('cross-checks hierarchical soft budget checks and remaining USD retry tightening against budget_auth.bend', async () => {
+    const ba = await load('budget_auth');
+    const tagOf = (v: unknown) => (v as { $?: string })?.$;
+
+    // Scope exceedance & hierarchy precedence across all 8 boolean combinations
+    const usage = (costUsd: number) => ({ costUsd, totalTokens: 0, costReportedReplies: 1, costUnreportedReplies: 0 });
+    for (const cOver of [false, true]) {
+      for (const pOver of [false, true]) {
+        for (const sOver of [false, true]) {
+          const hit = checkBudgetHierarchy([
+            { scope: 'conversation', limit: { maxCostUsd: 1 }, usage: usage(cOver ? 1 : 0.5) },
+            { scope: 'project', limit: { maxCostUsd: 1 }, usage: usage(pOver ? 1 : 0.5) },
+            { scope: 'schedule', limit: { maxCostUsd: 1 }, usage: usage(sOver ? 1 : 0.5) },
+          ]);
+          const bendDecision = ba.check_budget_hierarchy!(cOver, pOver, sOver);
+          expect(hit === undefined).toBe(ba.is_budget_allowed!(bendDecision));
+          if (hit) {
+            const wantScope =
+              hit.scope === 'conversation' ? 'ScopeConversation' : hit.scope === 'project' ? 'ScopeProject' : 'ScopeSchedule';
+            expect(tagOf((bendDecision as { scope?: unknown }).scope)).toBe(wantScope);
+          }
+        }
+      }
+    }
+
+    // Unconfigured scope never exceeds
+    for (const used of [0, 1, 5]) {
+      for (const lim of [0, 1, 5]) {
+        expect(checkBudgetScope('conversation', undefined, usage(used)) !== undefined).toBe(ba.scope_exceeded!(false, used, lim));
+      }
+    }
+
+    // Remaining USD & effective per-attempt Claude budget tightening on retries (in whole dollars)
+    for (const scopeLim of [1, 3, 5]) {
+      for (const scopeUsed of [0, 1, 3, 6]) {
+        const rem = remainingBudgetUsd([{ limit: { maxCostUsd: scopeLim }, usage: usage(scopeUsed) }]);
+        expect(rem).toBe(ba.remaining_usd!(scopeLim, scopeUsed));
+        for (const agentLim of [1, 2, 4]) {
+          for (const inTurnSpent of [0, 1, 2, 5]) {
+            const scopeRem = Math.max(0, scopeLim - scopeUsed);
+            const eff = effectiveClaudeBudgetUsd(
+              [{ limit: { maxCostUsd: scopeLim }, usage: usage(Math.max(0, scopeUsed - inTurnSpent)) }],
+              agentLim,
+              inTurnSpent,
+            );
+            // When scopeUsed >= inTurnSpent, scope remaining after inTurnSpent equals scopeRem
+            if (scopeUsed >= inTurnSpent) {
+              const bendEff = ba.effective_turn_budget!(scopeRem, agentLim, inTurnSpent);
+              expect(eff).toBe(bendEff);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks proactive auth-expiry alert deduplication, state clearing, and no-blind-retry against budget_auth.bend', async () => {
+    const ba = await load('budget_auth');
+    const tagOf = (v: unknown) => (v as { $?: string })?.$;
+    const kinds: RunErrorKind[] = ['connection', 'overloaded', 'rate-limit', 'usage-limit', 'model', 'auth', 'other'];
+    for (const kind of kinds) {
+      for (const hasFallback of [false, true]) {
+        for (const alreadyAlerted of [false, true]) {
+          for (const withinCooldown of [false, true]) {
+            const got = authAlertDecision({ kind, hasFallback, alreadyAlerted, withinCooldown });
+            const bend = tagOf(ba.auth_alert_action!(kind === 'auth', hasFallback, alreadyAlerted, withinCooldown));
+            expect(got).toBe(bend === 'AuthAlert' ? 'alert' : bend === 'AuthSuppress' ? 'suppress' : 'none');
+          }
+        }
+      }
+    }
+    for (const was of [false, true]) {
+      expect(authStateAfterEvent(was, 'auth_failed')).toBe(ba.auth_state_after!(was, { $: 'AuthFailed' }));
+      expect(authStateAfterEvent(was, 'turn_succeeded')).toBe(ba.auth_state_after!(was, { $: 'TurnSucceeded' }));
+      expect(authStateAfterEvent(was, 'signed_in')).toBe(ba.auth_state_after!(was, { $: 'SignedIn' }));
+    }
+    // Auth errors never blind-retry on the same account
+    for (const said of [false, true]) {
+      for (const canContinue of [false, true]) {
+        for (const hasFallback of [false, true]) {
+          const step = recoveryStep({
+            kind: 'auth',
+            aborted: false,
+            said,
+            canContinue,
+            retries: 0,
+            retryLimit: 3,
+            switches: 0,
+            switchLimit: 2,
+            hasFallback,
+          });
+          expect(step).not.toBe('retry');
+        }
+      }
+    }
   });
 });

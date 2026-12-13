@@ -9,6 +9,7 @@ import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
 import ./bend/durable.bend as Dur
+import ./bend/budget_auth.bend as BudAuth
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -3741,3 +3742,199 @@ def Laws.copilot_turn_without_credit_limit_starts(e, c):
       {==}
     case False{} Feat.CliKeepsCreditLimit{}:
       {==}
+
+# --- 15. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
+
+def nat_le_refl(n: Nat) -> {BudAuth.nat_le(n, n) == True{} : Bool}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      nat_le_refl(k)
+
+def nat_min_le_left(a: Nat, b: Nat) -> {BudAuth.nat_le(BudAuth.nat_min(a, b), a) == True{} : Bool}:
+  match a b:
+    case 0n _:
+      {==}
+    case 1n+_ 0n:
+      {==}
+    case 1n+x 1n+y:
+      nat_min_le_left(x, y)
+
+def nat_min_step_right(a: Nat, b: Nat) -> {BudAuth.nat_le(BudAuth.nat_min(a, b), BudAuth.nat_min(a, 1n+b)) == True{} : Bool}:
+  match a b:
+    case 0n _:
+      {==}
+    case 1n+_ 0n:
+      {==}
+    case 1n+x 1n+y:
+      nat_min_step_right(x, y)
+
+def nat_min_rem_zero_step(a: Nat, l: Nat) -> {BudAuth.nat_le(BudAuth.nat_min(a, BudAuth.remaining_usd(l, 0n)), BudAuth.nat_min(a, 1n+l)) == True{} : Bool}:
+  match l:
+    case 0n:
+      nat_min_step_right(a, 0n)
+    case 1n+k:
+      nat_min_step_right(a, 1n+k)
+
+def nat_min_remaining_tightens(a: Nat, limit: Nat, used: Nat) -> {BudAuth.nat_le(BudAuth.nat_min(a, BudAuth.remaining_usd(limit, 1n+used)), BudAuth.nat_min(a, BudAuth.remaining_usd(limit, used))) == True{} : Bool}:
+  match limit used:
+    case 0n _:
+      nat_le_refl(BudAuth.nat_min(a, 0n))
+    case 1n+l 0n:
+      nat_min_rem_zero_step(a, l)
+    case 1n+l 1n+u:
+      nat_min_remaining_tightens(a, l, u)
+
+def nat_le_step(n: Nat) -> {BudAuth.nat_le(n, 1n+n) == True{} : Bool}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      nat_le_step(k)
+
+def remaining_step_le(l: Nat) -> {BudAuth.nat_le(BudAuth.remaining_usd(l, 1n), l) == True{} : Bool}:
+  match l:
+    case 0n:
+      {==}
+    case 1n+k:
+      match k:
+        case 0n:
+          {==}
+        case 1n+m:
+          nat_le_step(m)
+
+def remaining_tightens(limit: Nat, used: Nat) -> {BudAuth.nat_le(BudAuth.remaining_usd(limit, 1n+used), BudAuth.remaining_usd(limit, used)) == True{} : Bool}:
+  match limit used:
+    case 0n _:
+      {==}
+    case 1n+l 0n:
+      remaining_step_le(1n+l)
+    case 1n+l 1n+u:
+      remaining_tightens(l, u)
+
+def Laws.budget_conv_exceeded_stops(proj, sched):
+  match proj sched:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.budget_proj_exceeded_stops(sched):
+  match sched:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.budget_sched_exceeded_stops():
+  {==}
+
+def Laws.budget_all_ok_allows():
+  {==}
+
+def Laws.budget_any_exceeded_never_allows(c, p, s):
+  match c p s:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.budget_unconfigured_scope_never_exceeds(used, limit):
+  {==}
+
+def Laws.budget_remaining_zero_at_limit(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.budget_remaining_zero_at_limit(k)
+
+def Laws.budget_remaining_tightens_with_spend(limit, used):
+  remaining_tightens(limit, used)
+
+def Laws.budget_effective_never_exceeds_scope(scope_rem, agent_limit, spent):
+  nat_min_le_left(scope_rem, BudAuth.remaining_usd(agent_limit, spent))
+
+def Laws.budget_effective_tightens_on_retry(scope_rem, agent_limit, spent):
+  nat_min_remaining_tightens(scope_rem, agent_limit, spent)
+
+def Laws.auth_non_auth_never_alerts(fb, alerted, cd):
+  match fb alerted cd:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.auth_with_fallback_never_alerts(alerted, cd):
+  match alerted cd:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.auth_dedup_suppresses_within_cooldown():
+  {==}
+
+def Laws.auth_first_failure_alerts(cd):
+  match cd:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.auth_cleared_on_turn_success(was):
+  {==}
+
+def Laws.auth_cleared_on_sign_in(was):
+  {==}
+
+def is_retry_switch_if(b: Bool) -> {Orch.is_retry(Orch.switch_if(b)) == False{} : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.auth_never_blind_retries_same_account(said, cont, r, rl, sw, sl, fb):
+  match said cont:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      is_retry_switch_if(Bool.and(fb, Nat.is_lt(sw, sl)))
+    case False{} True{}:
+      is_retry_switch_if(Bool.and(fb, Nat.is_lt(sw, sl)))
+    case False{} False{}:
+      is_retry_switch_if(Bool.and(fb, Nat.is_lt(sw, sl)))

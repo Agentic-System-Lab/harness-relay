@@ -5,12 +5,22 @@ import {
   alertDetail,
   alertTag,
   alertUrl,
+  authAlertTag,
+  authAlertUrl,
   needsOf,
   projectAdjustmentTag,
   projectAdjustmentUrl,
   wanted,
 } from '../shared/notify';
-import type { AlertKind, AlertPayload, Conversation, ConversationSummary, Suggestion } from '../shared/types';
+import {
+  PROVIDER_LABEL,
+  type AlertKind,
+  type AlertPayload,
+  type Conversation,
+  type ConversationSummary,
+  type Provider,
+  type Suggestion,
+} from '../shared/types';
 import type { ProposedProjectAdjustments } from './adjustmentReviews';
 import { CONFIG } from './config';
 import { t, withLang } from './i18n';
@@ -272,6 +282,35 @@ export class AlertWatcher {
     await Promise.all(sends);
   }
 
+  /**
+   * Proactive sign-in expiry alert for a CLI provider+account (`AuthAlertTracker` deduplicates upstream):
+   * pushes to every subscribed browser wanting needs alerts, linking directly to Settings -> Members.
+   */
+  async announceAuthExpired(ev: {
+    convId: string;
+    convTitle: string;
+    provider: Provider;
+    account: string;
+    accountLabel?: string;
+    detail?: string;
+  }): Promise<void> {
+    if (!this.deps.push.hasSubscriptions()) return;
+    const sends: Promise<unknown>[] = [];
+    for (const sub of this.deps.push.subscriptions()) {
+      if (!wanted('auth', sub.prefs)) continue;
+      const held: Held = {
+        sub,
+        payload: authExpiredPayload(ev, sub),
+        kind: 'auth',
+        convId: `${AUTH_EXPIRED_TOPIC_PREFIX}${ev.provider}${ev.account ? `-${ev.account}` : ''}`,
+        at: this.now(),
+      };
+      if (this.inFront(sub.sessionId)) this.held.push(held);
+      else sends.push(this.send(held));
+    }
+    await Promise.all(sends);
+  }
+
   /** Sends what was held for browsers whose pages are no longer in front. */
   private async flush(): Promise<void> {
     const due = this.held.filter((h) => !this.inFront(h.sub.sessionId));
@@ -288,6 +327,7 @@ export class AlertWatcher {
               (h.groupId !== undefined && h.version !== undefined && this.deps.hasAdjustments(h.groupId, h.version))
             );
           }
+          if (h.kind === 'auth') return true;
           return !isNeeds(h.kind) || needsOf(states.get(h.convId) ?? { running: false }) === h.kind;
         })
         .map((h) => this.send(h)),
@@ -348,6 +388,34 @@ export function projectAdjustmentPayload(
       url: projectAdjustmentUrl(proposed.groupId),
       silent: !sub.prefs.sound,
       kind: 'adjustments',
+    };
+  });
+}
+
+/** The push topic prefix for a CLI sign-in expiry: a newer alert replaces the one before. */
+export const AUTH_EXPIRED_TOPIC_PREFIX = 'auth-expired-';
+
+/** Format the display label for a CLI provider and optional non-default account. */
+export function authAccountDisplay(provider: Provider, accountLabel?: string): string {
+  const cli = PROVIDER_LABEL[provider];
+  return accountLabel ? `${cli} (${accountLabel})` : cli;
+}
+
+/** The text of a sign-in expiry push notification, in the subscriber's language, linking to Settings. */
+export function authExpiredPayload(
+  ev: { convTitle: string; provider: Provider; account: string; accountLabel?: string; detail?: string },
+  sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>,
+): AlertPayload {
+  return withLang(sub.lang, () => {
+    const label = authAccountDisplay(ev.provider, ev.accountLabel);
+    const line = t().alert.auth(label);
+    return {
+      title: ev.convTitle.slice(0, 120) || 'Harness Relay',
+      body: ev.detail ? `${line}\n${ev.detail.slice(0, 200)}` : line,
+      tag: authAlertTag(ev.provider, ev.account),
+      url: authAlertUrl(),
+      silent: !sub.prefs.sound,
+      kind: 'auth',
     };
   });
 }

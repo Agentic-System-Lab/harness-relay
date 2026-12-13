@@ -1,6 +1,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type { CliInstallBlock, OAuthUse, Permission, FileNameProblem, HandBackReason, JobStatus, RunErrorKind } from '../shared/types';
+import type {
+  BudgetCheckHit,
+  CliInstallBlock,
+  OAuthUse,
+  Permission,
+  FileNameProblem,
+  HandBackReason,
+  JobStatus,
+  RunErrorKind,
+} from '../shared/types';
 import {
   FIXED_COMMAND_NEWS,
   INTERACTIVE_LIMITS,
@@ -706,8 +715,9 @@ const zhTW = {
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
     handback: (_agent?: string, reason?: HandBackReason): string =>
-      reason === 'task-review' ? '任務完成了，等你審核' : '團隊到了上限，交還給你',
+      reason === 'task-review' ? '任務完成了，等你審核' : reason === 'budget' ? '已達預算上限，交還給你' : '團隊到了上限，交還給你',
     adjustments: (_agent?: string) => '首席成員建議調整任務',
+    auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
     reminder: '提醒：還在等你回答',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
@@ -1040,6 +1050,14 @@ const zhTW = {
   appliedTeamNote: (files: number) =>
     `已把團隊在這個對話 worktree 裡的修改套用到資料夾（${files} 個檔案，尚未 commit）。之後團隊會回到資料夾裡工作，除非那時有別的對話正在修改它。`,
   noChanges: '這則訊息沒有檔案修改',
+  budgetReached: (hit: BudgetCheckHit) => {
+    const scope = hit.scope === 'conversation' ? '這段對話' : hit.scope === 'project' ? '這個專案' : '這個自動任務';
+    const detail =
+      hit.metric === 'costUsd'
+        ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
+        : `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} tokens`;
+    return `${scope}已達軟預算上限（${detail}），團隊先停在這裡交還給你。請到設定調高或移除預算上限後再繼續。`;
+  },
   relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給你。可按「讓團隊繼續」接著做。`,
 
   // Team checks
@@ -2597,8 +2615,14 @@ const en: ServerMessages = {
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
     handback: (_agent?: string, reason?: HandBackReason) =>
-      reason === 'task-review' ? 'A task is done and waits for your review' : 'The team reached a limit and handed the chat back to you',
+      reason === 'task-review'
+        ? 'A task is done and waits for your review'
+        : reason === 'budget'
+          ? 'A budget limit was reached and the chat was handed back to you'
+          : 'The team reached a limit and handed the chat back to you',
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
+    auth: (agent?: string) =>
+      agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
     reminder: 'Reminder: still waiting for your answer',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
@@ -2942,6 +2966,14 @@ const en: ServerMessages = {
   appliedTeamNote: (files) =>
     `Applied the team's changes from this conversation's worktree to the folder (${files} files, not committed). The team works in the folder again from now on, unless another conversation is changing it then.`,
   noChanges: 'This message changed no files',
+  budgetReached: (hit: BudgetCheckHit) => {
+    const scope = hit.scope === 'conversation' ? 'This conversation' : hit.scope === 'project' ? 'This project' : 'This automation';
+    const detail =
+      hit.metric === 'costUsd'
+        ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
+        : `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} tokens`;
+    return `${scope} reached its soft budget limit (${detail}). The team paused and handed the chat back to you — raise or remove the budget limit in settings to continue.`;
+  },
   relayLimit: (hops) => `Reached the relay limit (${hops} hand-offs); back to you. Press "Let the team continue" to keep going.`,
 
   checksTooManyFiles: (max) =>

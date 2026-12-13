@@ -67,6 +67,9 @@ export const GIT_MISSING = 'git-missing';
  * act of theirs they pressed Stop after while it was on its way, which they do again (never sent again by itself).
  */
 export const STOP_HELD = 'stop-held';
+
+/** The error `code` (with a 409) of a start stopped because a conversation, project, or automation budget limit was reached. */
+export const BUDGET_EXCEEDED = 'budget-exceeded';
 export type GitRequirement = 'git' | 'gitBash';
 
 export type AppDependency = 'github' | 'browser' | 'cua';
@@ -247,6 +250,51 @@ export const AGENT_LIMITS: Partial<Record<Provider, AgentLimitSpec>> = {
   goose: { key: 'steps', min: 1, max: 10_000, integer: true },
   opencode: { key: 'steps', min: 1, max: 10_000, integer: true },
 };
+
+/** Soft spending limit on cumulative USD cost and/or total tokens (input + output). */
+export interface BudgetLimit {
+  /** Maximum cumulative cost in US dollars (soft cap checked before each turn/retry/run). */
+  maxCostUsd?: number;
+  /** Maximum cumulative total tokens (input + output, soft cap checked before each turn/retry/run). */
+  maxTokens?: number;
+}
+
+/** Bounds for a soft budget limit (`validateBudget()`). */
+export const BUDGET_LIMITS = {
+  minCostUsd: 0.01,
+  maxCostUsd: 100_000,
+  minTokens: 1_000,
+  maxTokens: 10_000_000_000,
+} as const;
+
+export type BudgetScope = 'conversation' | 'project' | 'schedule';
+export type BudgetMetric = 'costUsd' | 'tokens';
+
+/** Cumulative recorded usage for one scope, plus USD coverage counts across agent replies. */
+export interface BudgetUsage {
+  costUsd: number;
+  totalTokens: number;
+  /** Agent replies that reported a USD cost. */
+  costReportedReplies: number;
+  /** Agent replies that did not report a USD cost (e.g., Cursor, Muse, or custom endpoints). */
+  costUnreportedReplies: number;
+}
+
+/** Which scope and limit was reached or exceeded. */
+export interface BudgetCheckHit {
+  scope: BudgetScope;
+  metric: BudgetMetric;
+  used: number;
+  limit: number;
+}
+
+/** One configured scope's budget limit, current cumulative usage, and whether it is reached. */
+export interface BudgetStatus {
+  scope: BudgetScope;
+  limit: BudgetLimit;
+  usage: BudgetUsage;
+  exceeded?: BudgetCheckHit;
+}
 
 /** Whether `v` is a value `spec` takes. */
 export function agentLimitValid(spec: AgentLimitSpec, v: unknown): v is number {
@@ -1663,7 +1711,7 @@ export interface AuthSessionView {
  * for `checks`): the chat needs the user until then (`ConversationSummary.handedBack`, the alert `handback`),
  * and nothing Harness Relay sends by itself starts it meanwhile (`relayMade()` in `src/shared/handBack.ts`).
  */
-export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-review'] as const;
+export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-review', 'budget'] as const;
 export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
 
 /**
@@ -1671,11 +1719,11 @@ export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
  * an error (`error`); an agent asks to do something its permission does not cover (`approval`), the
  * lead agent's team waits to be confirmed (`confirm`), an agent asked the user something (`answer`), a
  * tracked goal is held up and needs the user (`blocked`), Harness Relay stopped the team at one of its
- * limits and handed the chat back to the user (`handback`, `HandBackReason`), or the lead member
- * suggested task adjustments for an ongoing project (`adjustments`). The notification inbox keeps
- * these kinds alone.
+ * limits and handed the chat back to the user (`handback`, `HandBackReason`), the lead member
+ * suggested task adjustments for an ongoing project (`adjustments`), or a CLI account's sign-in
+ * expired during a run (`auth`). The notification inbox keeps these kinds alone.
  */
-export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments'] as const;
+export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'auth'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /**
@@ -3743,6 +3791,8 @@ export interface ChatMessage {
   limitRetryAt?: number;
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */
   scheduled?: boolean;
+  /** The automation (`ConversationSchedule.id`) whose run produced this agent reply, for cumulative schedule budgets. */
+  scheduleId?: string;
   /**
    * A lead-written opening sent by Relay for an exploration or project task. Approval review keeps
    * its contents separate from instructions the user personally gave (`buildApprovalPrompt()`).
@@ -4081,6 +4131,8 @@ export interface ConversationSchedule {
    * time, several to the team, each to the member that uses it. Never with `commandOnly`.
    */
   skills?: SkillUse[];
+  /** Optional cumulative soft spending limit across all runs triggered by this automation. */
+  budget?: BudgetLimit;
 }
 
 /** A moment's wall-clock date and time in a time zone (`zonedParts()`). */
@@ -4099,7 +4151,7 @@ export interface ZonedParts {
 /** What the browser sends to save a schedule (`PUT /api/conversations/:id/schedule`). */
 export type ScheduleUpdate = Pick<
   ConversationSchedule,
-  'text' | 'repeat' | 'timeZone' | 'enabled' | 'approvals' | 'missed' | 'newChat' | 'goal' | 'command' | 'commandOnly'
+  'text' | 'repeat' | 'timeZone' | 'enabled' | 'approvals' | 'missed' | 'newChat' | 'goal' | 'command' | 'commandOnly' | 'budget'
 > & {
   /** The skills picked in the form's `/` menu: for the chat's members, or a new automation's CLIs. */
   skills?: SkillRequest[];
@@ -4355,7 +4407,9 @@ export type RunEventKind =
   | 'signal_received'
   | 'signal_delivered'
   | 'signal_completed'
-  | 'signal_failed';
+  | 'signal_failed'
+  | 'budget_exceeded'
+  | 'auth_expired';
 
 /** One entry of the run log (`run_events`): never a secret, never a message's text. */
 export interface RunEventRecord {
@@ -4440,6 +4494,10 @@ export interface Conversation {
   heldByStop?: true;
   /** A message the team is sent at set times. */
   schedule?: ConversationSchedule;
+  /** Optional cumulative soft spending limit for this conversation. */
+  budget?: BudgetLimit;
+  /** Live cumulative budget usage across any configured Conversation / Project / Schedule limits (read-only view for client). */
+  budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
   branch?: ConversationBranch;
 }
@@ -4587,6 +4645,8 @@ export interface ConversationGroup {
   keptRoot?: string;
   /** The default file permission level it had as a project, offered again when it is made one. */
   keptPermission?: PermissionLevel;
+  /** The cumulative soft spending limit it had as a project, offered again when it is made one. */
+  keptBudget?: BudgetLimit;
 }
 
 /** The longest group name, and the most groups there can be. */
@@ -4616,6 +4676,8 @@ export interface TaskGroupInfo {
   review?: 'manual';
   /** How it was set to start (`ProjectStart`), as New project or Project settings last chose it; absent: not said. */
   start?: ProjectStart;
+  /** Optional cumulative soft spending limit across all threads in this project. */
+  budget?: BudgetLimit;
 }
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
@@ -4794,6 +4856,10 @@ export interface TaskBoard {
   review?: TaskReview;
   /** How it was set to start (`TaskGroupInfo.start`), when said. */
   start?: ProjectStart;
+  /** Optional cumulative soft spending limit across all threads in this project (`TaskGroupInfo.budget`). */
+  budget?: BudgetLimit;
+  /** Cumulative recorded usage across all threads in this project. */
+  budgetUsage?: BudgetUsage;
 }
 
 /**
@@ -5096,6 +5162,8 @@ export type ServerEvent =
       worktrees: Record<string, AgentWorktree[]>;
       pause?: RunPause;
       schedule?: ConversationSchedule;
+      budget?: BudgetLimit;
+      budgetStatuses?: BudgetStatus[];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment };
@@ -5109,6 +5177,8 @@ export interface ProviderAuth {
   method?: string;
   account?: string;
   detail?: string;
+  /** True when a sign-in expiry was observed during a live turn and has not yet been cleared by re-auth or a succeeding turn. */
+  expired?: boolean;
 }
 
 export interface ProviderStatus {

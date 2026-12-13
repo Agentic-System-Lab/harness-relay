@@ -17,6 +17,7 @@ import {
   type GatewayGroup,
   type JobPart,
 } from '../shared/types';
+import { RELAY_GUIDE_TOPICS, relayGuide, type RelayGuideTopic } from './prompt';
 import { currentLang, t, withLang } from './i18n';
 import type { ApprovalRequest, McpServerSpec } from './agents/types';
 import { GATEWAY_PROTOCOLS, GATEWAY_SHIM_SOURCE, socketPathMax } from './gatewayShim';
@@ -1192,6 +1193,40 @@ export function outboxTool(list: (convId: string) => OutboxItem[]): GatewayTool 
           )
           .join('\n'),
       };
+    },
+  };
+}
+
+/**
+ * On-demand detailed reference for Harness Relay's handoff blocks (`handoffs`) and app preview rules (`preview`).
+ * Read-only, offered alongside any gateway grant so agents fetch the full specification only when needed
+ * instead of paying for it in every turn's briefing.
+ */
+export function guideTool(platform: NodeJS.Platform = process.platform): GatewayTool {
+  return {
+    name: 'relay_guide',
+    tier: 'read',
+    description:
+      'Return the full Harness Relay specification for a topic: "handoffs" (secret/fixed-command/interactive card syntax, pinning, $RELAY_SECRETS_FILE, exit codes) or "preview" (Dockerfile/compose/port/viewport rules for app previews).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        topic: {
+          type: 'string',
+          enum: [...RELAY_GUIDE_TOPICS],
+          description: 'Which guide to return: "handoffs" or "preview".',
+        },
+      },
+      required: ['topic'],
+      additionalProperties: false,
+    },
+    describe: (args) => ({ title: `Read Harness Relay guide (${String(args.topic ?? '')})` }),
+    run: async (args) => {
+      const topic = typeof args.topic === 'string' ? args.topic : '';
+      if (!(RELAY_GUIDE_TOPICS as readonly string[]).includes(topic)) {
+        return { text: `Unknown guide topic "${topic}". Valid topics: ${RELAY_GUIDE_TOPICS.join(', ')}.`, isError: true };
+      }
+      return { text: relayGuide(topic as RelayGuideTopic, platform) };
     },
   };
 }

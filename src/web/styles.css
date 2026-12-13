@@ -14640,3 +14640,19 @@ summary:focus-visible,
   color: var(--muted);
   font-size: 13px;
 }
+
+/* Soft budget settings fields and header badges. */
+.budget-fields {
+  margin-top: 12px;
+}
+
+.budget-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.budget-badge {
+  white-space: nowrap;
+}

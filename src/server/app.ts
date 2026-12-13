@@ -194,6 +194,7 @@ import {
   validateProviderUpdate,
   validateInboxRead,
   validatePushSubscription,
+  validateBudget,
   validateSchedule,
   serverTimeZone,
   validateChecks,
@@ -1937,12 +1938,14 @@ export function createApp({
       permission?: unknown;
       review?: unknown;
       start?: unknown;
+      budget?: unknown;
       attachments?: unknown;
     }>(c);
     const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
-    if (!b.task && (b.review !== undefined || b.start !== undefined))
-      throw new HttpError(400, t().invalidField(b.review !== undefined ? 'review' : 'start'));
+    if (!b.task && (b.review !== undefined || b.start !== undefined || b.budget !== undefined))
+      throw new HttpError(400, t().invalidField(b.review !== undefined ? 'review' : b.start !== undefined ? 'start' : 'budget'));
+    const budget = b.budget === undefined ? undefined : validateBudget(b.budget, 'budget');
     const review = b.review === undefined ? undefined : TASK_REVIEWS.find((r) => r === b.review);
     if (b.review !== undefined && !review) throw new HttpError(400, t().invalidField('review'));
     const start = b.start === undefined ? undefined : PROJECT_STARTS.find((s) => s === b.start);
@@ -1998,8 +2001,23 @@ export function createApp({
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
     const reviewBefore = group.task?.review ?? 'auto';
     const threads = b.task ? [] : store.taskThreads(group.id).map((thread) => thread.id);
-    if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, permission, review, start, attachments }))
+    if (
+      !store.setTaskGroup(group.id, b.task, goal, Date.now(), {
+        root,
+        permission,
+        review,
+        start,
+        ...(b.budget !== undefined ? { budget: budget ?? null } : {}),
+        attachments,
+      })
+    )
       throw new HttpError(404, t().groupNotFound);
+    if (b.task && b.budget !== undefined) {
+      for (const th of store.taskThreads(group.id)) {
+        const ch = store.get(th.id);
+        if (ch) orchestrator.clearBudgetHandBack(ch);
+      }
+    }
     // A plain group again: a review its chats waited for is settled.
     if (!b.task) orchestrator.leftProject(group.id, threads);
     if (b.task && goal !== undefined) orchestrator.adjustments.changedGoal(group.id);
@@ -2499,6 +2517,7 @@ export function createApp({
       const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
       refuseRelayFolderFirst(asked, defaultCwds());
       const s = validateSettings(asked, defaultCwds(), b.createCwd === true);
+      const budget = b.budget === undefined ? undefined : validateBudget(b.budget, 'budget');
       const conv: Conversation = {
         id: randomUUID(),
         title: String(b.title ?? '').trim() || t().defaultTitle,
@@ -2509,6 +2528,7 @@ export function createApp({
         messages: [],
         agentState: {},
         worktrees: {},
+        ...(budget ? { budget } : {}),
       };
       await newConversation(conv, first, request, false, groupId, dependsOn);
       return conv;
@@ -2627,7 +2647,22 @@ export function createApp({
     return c.json({ ...forClient(conv), ...(newHook ? { newHook } : {}) });
   });
 
-  app.get('/api/conversations/:id', (c) => c.json(forClient(getConv(c.req.param('id')))));
+  const clientConv = (conv: Conversation): Conversation => {
+    const view = forClient(conv);
+    const statuses = orchestrator.budgetStatusesFor(conv);
+    return statuses.length ? { ...view, budgetStatuses: statuses } : view;
+  };
+
+  app.get('/api/conversations/:id', (c) => c.json(clientConv(getConv(c.req.param('id')))));
+
+  app.get('/api/conversations/:id/budget', (c) => {
+    const conv = getConv(c.req.param('id'));
+    return c.json({
+      budget: conv.budget ?? null,
+      usage: store.conversationUsage(conv.id),
+      statuses: orchestrator.budgetStatusesFor(conv),
+    });
+  });
 
   app.patch('/api/conversations/:id', async (c) => {
     const conv = getConv(c.req.param('id'));
@@ -2636,17 +2671,24 @@ export function createApp({
     const reviewBefore = Boolean(conv.settings.leadReview);
     // So may steering (its own request, while the team replies): that switch stands too.
     const steerBefore = Boolean(conv.settings.steer);
-    const b = await body<Partial<Conversation> & { createCwd?: unknown }>(c);
+    const b = await body<Partial<Conversation> & { createCwd?: unknown; budget?: unknown }>(c);
+    const hasBudget = 'budget' in b;
+    const nextBudget = hasBudget ? validateBudget(b.budget, 'budget') : undefined;
     const save = () => {
       if (b.title !== undefined) conv.title = String(b.title).trim().slice(0, 200) || conv.title;
+      if (hasBudget) {
+        if (nextBudget) conv.budget = nextBudget;
+        else delete conv.budget;
+      }
       conv.updatedAt = Date.now();
       store.saveMeta(conv);
+      if (hasBudget) orchestrator.clearBudgetHandBack(conv);
       orchestrator.emitConversation(conv);
       // AgentsView shows the title as the thread's name (not for a conversation being deleted).
       if (b.title !== undefined) orchestrator.trace(conv);
-      return c.json(forClient(conv));
+      return c.json(clientConv(conv));
     };
-    if (!b.agents && !b.settings) return save(); // renaming is fine while the team replies
+    if (!b.agents && !b.settings) return save(); // renaming and budget updates are fine while the team replies
     let confirmed = false;
     // The user acting, as this request reached the server, for their Stop: the team set by hand answers as their act
     // (`startConfirmed()`). The change itself is never refused for a Stop (`refuse` false): one pressed while it was on
@@ -2896,6 +2938,7 @@ export function createApp({
     const next = update.enabled ? nextRun(schedule, now) : undefined;
     if (next !== undefined) schedule.nextRunAt = next;
     store.setSchedule(conv, schedule, files.add, files.remove);
+    orchestrator.clearBudgetHandBack(conv);
     orchestrator.emitConversation(conv);
     // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries
     // again. One the user's Stop called off (pressed while this was on its way) is no failure to tell, as a start's is not.
@@ -4423,7 +4466,7 @@ export function createApp({
       stream.onAbort(unsubscribe);
       await send({
         type: 'snapshot',
-        conversation: forClient(conv),
+        conversation: clientConv(conv),
         running: orchestrator.isRunning(conv.id),
         activeAgentIds: orchestrator.activeAgentIds(conv.id),
         commandRunning: orchestrator.commandRunning(conv.id),

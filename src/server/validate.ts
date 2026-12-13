@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reservedMcpName } from './gateway';
+import { roundUsd } from '../shared/budget';
 import { commitPatternError, hasRules, tidyFolder, tidyPattern } from '../shared/checks';
 import {
   LEAD_SKILL_AGENT_ID,
@@ -10,6 +11,7 @@ import {
   AGENT_LIMITS,
   API_BACKENDS,
   BACKEND_LIMITS,
+  BUDGET_LIMITS,
   CHECK_LIMITS,
   CWD_MISSING,
   DECISION_BACKENDS,
@@ -52,6 +54,7 @@ import {
   type AgentConfig,
   type AlertPrefs,
   type ApiBackend,
+  type BudgetLimit,
   type CheckCommand,
   type CheckHook,
   type CheckList,
@@ -1102,6 +1105,33 @@ export function validSkillRequests(skills: unknown, skill?: unknown): SkillReque
   return out;
 }
 
+/**
+ * Soft spending limit (`BudgetLimit`): optional positive `maxCostUsd` and/or positive whole-number
+ * `maxTokens`. `undefined` or `null` (or an object with both fields absent/null) clears the budget.
+ * Refuses negative, zero, non-finite, or out-of-range values with 400.
+ */
+export function validateBudget(input: unknown, field = 'budget'): BudgetLimit | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== 'object' || Array.isArray(input)) bad(t().invalidField(field));
+  const raw = input as Record<string, unknown>;
+  const out: BudgetLimit = {};
+  if (raw.maxCostUsd !== undefined && raw.maxCostUsd !== null && raw.maxCostUsd !== '') {
+    const v = raw.maxCostUsd;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < BUDGET_LIMITS.minCostUsd || v > BUDGET_LIMITS.maxCostUsd) {
+      bad(t().invalidField(`${field}.maxCostUsd`));
+    }
+    out.maxCostUsd = roundUsd(v);
+  }
+  if (raw.maxTokens !== undefined && raw.maxTokens !== null && raw.maxTokens !== '') {
+    const v = raw.maxTokens;
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < BUDGET_LIMITS.minTokens || v > BUDGET_LIMITS.maxTokens) {
+      bad(t().invalidField(`${field}.maxTokens`));
+    }
+    out.maxTokens = v;
+  }
+  return out.maxCostUsd !== undefined || out.maxTokens !== undefined ? out : undefined;
+}
+
 /** A schedule to save. Missing choices take their defaults: on, refuse approvals, skip missed times. */
 export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
   const b = (input ?? {}) as Record<string, unknown>;
@@ -1128,6 +1158,7 @@ export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
   // Its skills (`/name` in its message): for the team, so never with only its command.
   const skills = validSkillRequests(b.skills);
   if (skills && commandOnly) bad(t().invalidField('skills'));
+  const budget = validateBudget(b.budget, 'schedule.budget');
   return {
     text,
     repeat,
@@ -1139,6 +1170,7 @@ export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
     ...(goal ? { goal } : {}),
     ...(runs ? { command: runs, ...(commandOnly ? { commandOnly: true } : {}) } : {}),
     ...(skills ? { skills } : {}),
+    ...(budget ? { budget } : {}),
   };
 }
 

@@ -165,6 +165,8 @@ flowchart LR
 
 簡報內容包括 agent 的角色、團隊名單（含每位隊友的角色摘要）、目前模式的規則、怎麼寫回覆（先講結論；隊友發言後只補充新的內容：見[重點閱讀](#重點閱讀)）、`[PASS]` 約定、共用的工作目錄與權限等級。平行模式中還會寫出 agent 自己的 worktree 與分支，以及每位隊友的分支和該隊友 worktree 的起始快照。有[工具庫](#工具庫)項目時，簡報也會包含成員的記憶和它的 skill 清單。[長期記憶](#長期記憶)開啟時，簡報也會說明這份記憶的用途、怎麼記下一則記憶，並附上釘選的記憶。
 
+**精簡簡報索引與按需查閱完整手冊（`relay_guide`）。** 為了大幅降低每回合的簡報字元數，同時維持 prompt cache 前綴穩定，`src/server/prompt.ts` 的 `handoffSection()` 與 `previewSection()` 改為輸出固定的精簡索引（比完整說明少逾 5,500 字元），保留安全規則（絕不把密鑰放進對話、檔案或指令；絕不在主機直接啟動應用程式伺服器）、最小可用語法（`<secret>`、`<command>`、`<command-run>`、`<interactive>`、`<steps>`、`[Preview app](path)`），以及指向唯讀 gateway 工具 `relay_guide(topic: "handoffs" | "preview")` 的提示（`src/server/gateway.ts` 的 `guideTool()`，隨內建 gateway 工具一同註冊）。精簡索引在同一對話中保持不變，也不依權限等級移除，因此唯讀回合或沒有 gateway 的 CLI 依然能正確輸出交接卡片與預覽連結，而擁有 gateway 的 agent 則可在需要複雜語法時隨時呼叫 `relay_guide` 取得完整說明（`handoffGuide()`、`previewGuide()`）。
+
 ## 發言排程（模式）
 
 使用者送出訊息（或按下「**繼續**」，等於送出空訊息）時，協調器開始一次執行：
@@ -211,6 +213,8 @@ Harness Relay 讓執行撐過兩種中斷：成員發言時模型失敗，以及
 - **換到另一個模型或帳號**：重試用完之後，以及 `usage-limit`、`model`、`auth` 立刻換，在 `modelSwitches`（預設 2）允許且還有可換的時候（`fallbackChoices()`）：登入問題換同一個模型的另一個帳號；用量上限先換同一個模型的另一個帳號，再換這個帳號的其他模型；其他情況先換這個帳號的其他模型（先它的預設模型，再依模型清單的順序），再換其他帳號。絕不換到另一個 CLI，也不換回這一輪試過的（沒有指定模型的成員，算是在 CLI 的預設模型上：`effectiveAssignment()`）。在使用者的模型連線上執行的模型（自己的端點、開源 agent 的模型來源、CLI 自己模型的端點：`placeOf()`）絕不換到任何地方：那裡每個請求都要付費，換帳號也沒有差別，這樣的回合只會重試。絕不換到已登出、或執行按用量計費的帳號（Harness Relay 存著的 API 金鑰、環境裡的，或 CLI 自己用 API 金鑰登入的，例如 Codex 的 `codex login --with-api-key`：`movableAccounts()`、`billedSignIn()`），否則方案的用量上限會變成花錢；看不出帳號的狀況時，哪裡都不換。換模型只在可以換過去的帳號上（按用量計費的帳號換模型可能更貴）、只在失敗的模型有名字時（成員用的預設模型不在 CLI 的模型清單裡時，可能會換到同一個模型）、失敗的模型已知是 Anthropic、OpenAI、Google、xAI 或 Meta 的時只換同一家的（`modelMaker()`），而在模型清單有好幾家的 Copilot 與 Cursor 上，看不出廠商的模型絕不換（`MULTI_MAKER_CLIS`）。換帳號會在那裡開新的 session；同一個帳號換模型則保留 session。成員自己的模型與帳號不會改：下一輪仍從它們開始，除非失敗的那個被略過 10 分鐘（`COOLDOWN_MS`，每個對話都一樣，以 `durable_timers` 的 `model_cooldown` 列保存，重新啟動也還在），這時會立刻換掉，並說明。這個對話把成員換到另一個帳號時，這段期間它留在那裡，用它在那裡的 session（`movedAway`），直到使用者改了它的模型或推理強度；回到自己的帳號時，會在那裡開新的 session，因為舊的 session 錯過了這段期間的對話。可以換到哪裡，只在下一步就是換的時候才問 CLI，還能重試時不問。
 
 換模型從不把重試次數還回去，新的 session 一輪也只開一次，所以一輪最多嘗試 2 + `turnRetries` + `modelSwitches` 次。每次重試與換模型都會在成員的回覆裡留一則說明原因的提示（同樣的提示只留一次）。原本的規則保留：接續的 session 因種類不明的錯誤失敗、且成員還沒說任何話時，會立刻在新的 session 再試一次（`freshSessionRetry()`，這種錯誤只有這一次機會），那次也失敗就保留原本的 session。兩個上限都是執行上限（設定 → 進階 → 執行上限，`RELAY_TURN_RETRIES`、`RELAY_MODEL_SWITCHES`），可以設為 0 關掉。這個決定、它的上限（任何到達或超過上限的次數）與新 session 的規則，建模在 `bend/orchestrator.bend`（`recovery_step`、`tries_after`、`fresh_session_retry`、`past_limit`），連同可以換到哪裡（`moves_models`、`moves_to_account`：絕不離開模型連線，絕不在按用量計費的帳號上換模型、也不換到這種帳號），並在 `PROOF.bend` 中證明。
+
+**主動偵測登入失效並提醒使用者**（`src/shared/authAlert.ts`、`Orchestrator.reportAuthExpired()`、`ProviderService.markAuthExpired()`）。當成員回合或首席審閱遇到分類為 `auth` 的錯誤（HTTP 401／403、`invalid_grant`、OAuth／access／refresh token 過期或遭撤銷、`login required`、`please sign in`、`session expired`；Claude Code 的 `--allow-account-switch` 提示仍維持 `kind: 'other'` 以保留全新 session 重試機制）時，Harness Relay 不會浪費無意義的同帳號重試。若同一個 CLI 上還有其他已登入且可用的帳號，`turnRecovery` 會直接故障轉移而不發送提醒；否則 `AuthAlertTracker` 會依 `(provider, account)` 套用去重冷卻時間（`AUTH_ALERT_COOLDOWN_MS`，6 小時），避免定期排程重複洗版，並在 `ProviderService` 上標記該帳號為執行期登入失效（`GET /api/providers` 顯示 `loggedIn: false, expired: true`）、寫入 `kind: 'auth'` 的收件匣通知（`Inbox.recordAuthExpired()`）、發送指向 `/#/settings/members` 的 Web Push 推播（`AlertWatcher.announceAuthExpired()`），同時在 `run_events` 記錄 `auth_expired`。一旦該帳號重新登入（`ProviderService.clearAuthExpired()`／`onAuthCleared`）或成功完成一次回合（`Orchestrator.clearAuthExpired()`），執行期失效標記與去重狀態都會立即清除。不盲目重試、故障轉移優先、去重冷卻與恢復清除的不變量皆已在 `bend/budget_auth.bend` 與 `PROOF.bend` 形式化證明。
 
 **Harness Relay 停止時中斷的執行**（`durable_runs`，schema 71；在那之前是 `conversations.resume`，schema 67）。每次執行從開始到結束都有一筆紀錄，不論是什麼開始的（`DurableRunStore`、`src/server/durableRuns.ts`；設計見[持久執行](proposals/durable-runs.zh-TW.md)）：它的狀態（`running`、`waiting_user`，之後是 `completed`、`failed` 或 `aborted`，此後不再改變）、它的階段（`planning`、`turns`、`checks`、`auto_fix`、`lead_review`、`done`：`done` 之後不再改變，`planning` 只在最前面）、開始它的是什麼（`origin`：使用者、自動任務的時間、它的立即執行一次、事件或 webhook、背景工作的結束、團隊檢查的修正、專案任務的喚醒），以及它的檢查點（`DurableCheckpoint`）。執行的回合進行中，協調器會在那裡記下進度（`checkpoint.resume`、`RunResume`）：在每一輪發言前（圓桌）、每一回合前（平行）或每一次接力前（接力），以及接力發言交棒之後，記下正在發言的成員（`active`）、這一回合還沒發言的成員和誰把發言權交給他們（`rest`）、第幾回合、執行的回合數與剩下的交棒次數、這是哪一種執行（後續追問、直接執行、自動化的、修正團隊檢查的）、提問的語言，以及在使用者只回答了某些成員、其他成員還在等時，這次執行回答的是誰（`answering`、`answersOne`）；紀錄本身則記著已經連續自動接續幾次（`resumes`），以及上一次停止時是否沒有 CLI 還在執行（`clean`）。回合結束後，檢查點改記執行的結尾正要做的那一步（`answerNext`：首席 agent 設計的團隊回答；`autoFixNext`：修正團隊檢查）；追蹤目標的排程的執行，在排程依賴它時記著它是為哪個時間執行的（`tracking`；排程的訊息在佇列裡等過、加入了另一次執行時，那次執行由使用者作主，記的是 `retries` 為 false 的 `tracking`：目標在那次執行結束時回報，重新啟動後也一樣，但那次執行仍是使用者的，不會有任何東西重試它）。執行結束時會了結它的紀錄（`endRunRecord()`）與它接下的訊號；Harness Relay 關閉（`stopAll()`，標為 `clean`）或當掉時，紀錄維持 `running`。對話的新執行會結束它之前還沒結束的那一次（`createRun()`、`replacedRunStatus()`：當作已回答、被取代，或已經交棒的照它結束的樣子）。結尾會開始下一次執行（回答、修正、佇列、再輪一次的一輪）的執行會交棒：它的紀錄維持 `running`，記下它是怎麼結束的（`checkpoint.outcome`），直到下一次執行有了紀錄才照那樣結束，或者什麼都沒開始（`endHandOver()`）；中間停止的話，那一步留給下次啟動。紀錄、開始這次執行的訊號，以及它的開始接手的計時器，是同一次寫入（`createRun()`），在執行佔住對話之前：寫入失敗就不會有執行佔住對話（`abortStart()`：紀錄 `aborted`，送給它的每個訊號交還（重新啟動後接續的執行的也一樣），直到開始它的那一方讓它失敗才算一次；它接手的計時器維持已觸發，和失敗的執行一樣：再輪的一輪就此結束，對話會說明原因）。每次執行都回答它所記下的那則訊息（`Run.usageQuestionId`、`checkpoint.question`），絕不猜成最新的那則。
 
@@ -561,6 +565,21 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 | OpenCode | 一輪最多走幾步（1–10,000），每步一次模型呼叫 | 這次執行的設定中，它的 `build` agent 的 `steps`；到了它只能用文字回答。 | opencode 1.19.5：binary 中的設定 schema |
 
 這些上限透過 ACP（Copilot、Goose、OpenCode）以及在使用者自己的端點上是否照上述方式作用，還沒有用真正的模型試過。RLM 的子模型只受 `RLM_LIMITS` 限制，不受這些上限限制。
+
+### 軟預算上限
+
+使用者可在三個階層選填累計軟預算上限（`BudgetLimit`：`{ maxCostUsd?: number; maxTokens?: number }`，由 `src/server/validate.ts` 的 `validateBudget()` 驗證，存於 schema 版本 75），並統一由 `src/shared/budget.ts`（`checkBudgetHierarchy()`、`remainingBudgetUsd()`、`effectiveClaudeBudgetUsd()`）評估：
+
+| 層級 | 儲存位置 | 累計用量來源 | 設定方式 |
+| --- | --- | --- | --- |
+| **對話** | `conversations.budget`（`conv.budget`） | 此對話中所有已記錄的 agent 回覆（`Store.conversationUsage()`） | `POST /api/conversations`、`PATCH /api/conversations/:id`、對話設定抽屜 |
+| **專案** | `conversation_groups.task_budget`（`group.task.budget`） | 此專案內所有討論串的 agent 回覆總和（`Store.projectUsage()`） | `PUT /api/groups/:id/task`、專案建立／設定視窗 |
+| **自動任務（排程）** | `schedules.budget`（`schedule.budget`） | 所有標記為該排程 `messages.schedule_id` 的 agent 回覆，橫跨同對話與每次開新對話的執行（`Store.scheduleUsage()`） | `PUT /api/conversations/:id/schedule`、`POST /api/schedules`、自動任務抽屜 |
+
+- **全入口 Fail-closed 閘門。** 在任何新的執行或回合開始前——包括使用者發送（`send()`、`start()`）、手動重試（`retry()`）、排程觸發（`trySendScheduled()`，會在建立 `newChat` 新對話前攔截）、`teamTurns()` 中的下一位成員／下一輪／下一棒、回合內重試（`turn()` 重試迴圈，計入本回合已花費的 `spent`）、背景工作結束喚醒（`jobEnded()`）、團隊檢查自動修復（`startAutoFix()`）、專案討論串喚醒（`wakeThread()`）、用量重置補跑（`makeUpTurn()`）、重啟自動接續（`recoverRun()`）與首席審閱（`reviewsNow()`）——系統都會依 `對話 → 專案 → 自動任務` 順序檢查。只要任一層級達到或超過上限，就不會啟動新的 CLI 回合，而是將對話交還給使用者（`handBack: 'budget'`，附上指明層級與指標的本地化訊息）、在 `run_events` 寫入 `budget_exceeded`、推送最新狀態（`Conversation.budgetStatuses` 與 `GET /api/conversations/:id/budget`），並觸發收件匣與推播通知。調高或清除上限後會自動解除 `'budget'` 交還狀態（`clearBudgetHandBack()`）。
+- **Claude Code `--max-budget-usd` 重試遞減收緊。** 當 Claude Code 回合同時受成員 `limits.usd` 與階層式美元預算限制時，`effectiveClaudeBudgetUsd()` 會傳入 `min(agentUsd, remainingScopeUsd) - inTurnSpentUsd`（最低為 0，若為 0 則直接阻擋），確保同一回合重試時不會重複給予完整的新預算。
+- **不回報美元費用 CLI 的涵蓋說明。** 未回報美元費用的 CLI（如 Codex、Cursor、Antigravity、Copilot、Muse Code）仍會計入有回報的 token 上限並受回合與時間限制保護；`BudgetUsage` 會分別統計 `costReportedReplies` 與 `costUnreportedReplies`，讓 API（`GET /api/conversations/:id/budget`）與介面（`BudgetBadge`／`BudgetFields`）清楚標示美元統計僅涵蓋有回報費用的 CLI。
+- **形式化驗證。** 階層阻擋、優先順序、剩餘美元非負與重試單調收緊不變量已於 `bend/budget_auth.bend` 建模、於 `PROOF.bend` 證明，並在 `test/bend-verify.test.ts` 與實際 TypeScript 程式碼交叉比對。
 
 ### 停止 Claude Code 的回合
 

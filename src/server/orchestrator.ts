@@ -6,6 +6,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
 import type {
   Suggestion,
+  BudgetCheckHit,
+  BudgetStatus,
+  BudgetUsage,
   CheckCommand,
   CheckOutcome,
   DurableCheckpoint,
@@ -69,6 +72,7 @@ import type {
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
 import {
+  BUDGET_EXCEEDED,
   DOCTOR_SKILL,
   SKILL_MENU_LIMITS,
   FIXED_COMMAND_NEWS,
@@ -87,6 +91,8 @@ import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '.
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
 import { eventRefusal, nextRun, signalEventFrom, type EventFrom, type EventRefusal } from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
+import { addBudgetUsage, budgetStatuses, checkBudgetHierarchy, effectiveClaudeBudgetUsd, type BudgetScopeEntry } from '../shared/budget';
+import { AuthAlertTracker } from '../shared/authAlert';
 import {
   CHECK_LIMITS,
   CHECK_RESULT_LIMITS,
@@ -1715,6 +1721,19 @@ export class Orchestrator {
 
   /** The clock tracking schedules' notes and retries go by (the scheduler's, in tests). */
   clock: () => number = Date.now;
+  /** Deduplicated runtime auth-expiry tracker per (provider, account). */
+  readonly authAlerts = new AuthAlertTracker(undefined, () => this.clock());
+  /** Called once (deduplicated per provider+account) when a turn fails due to an expired sign-in with no fallback account. */
+  onAuthExpired?: (ev: {
+    convId: string;
+    convTitle: string;
+    provider: Provider;
+    account: string;
+    accountLabel: string;
+    detail: string;
+  }) => void;
+  /** Called when an account that had an expired sign-in succeeds a turn or signs in again. */
+  onAuthRecovered?: (ev: { provider: Provider; account: string }) => void;
   /** How team checks' commands are run (swapped in tests). */
   checkCommandDeps: CheckCommandDeps = defaultCheckCommandDeps;
   /** How fixed commands run (swapped in tests). */
@@ -2868,6 +2887,12 @@ export class Orchestrator {
     if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) return woke('off');
     const limit = this.jobs.limits.jobWakesInARow;
     const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: job.automation });
+    if (budgetHit) {
+      woke('limit');
+      if (!replying) this.handleBudgetExceeded(conv, budgetHit);
+      return;
+    }
     if (jobWakesInARow(conv.messages, conv.queue) >= limit) {
       woke('limit');
       // While the team works, once its run ends (`takeHandBack()`): a later turn of the run would end the hand-back
@@ -4041,6 +4066,12 @@ export class Orchestrator {
     const content = Boolean(text || uploads?.length);
     const found = this.store.get(convId);
     if (!found) throw new HttpError(404, t().conversationNotFound);
+    // Soft budget hierarchy check before any side effect (stopping a run, posting or queuing a message).
+    const preBudgetHit = this.checkBudgetHit(found);
+    if (preBudgetHit) {
+      const msg = this.handleBudgetExceeded(found, preBudgetHit);
+      throw new HttpError(409, msg, BUDGET_EXCEEDED);
+    }
     // The user's act, as their request reached the server, for their Stop (`stopGate()`), refused before anything of it
     // is done when a Stop they pressed came after it (`refuseOutdated()`): it stops nothing, then, and asks nothing.
     let act = by === 'relay' ? undefined : (by ?? this.userAct(convId));
@@ -4397,6 +4428,12 @@ export class Orchestrator {
     // chat of its own, which no Stop holds.
     if (!s.newChat && !stopGate(conv.heldByStop !== undefined, this.actorOf(convId, act)).starts) {
       return { result: 'held', reason: stopHeldReason(act) };
+    }
+    // Soft budget hierarchy check before opening a new chat, running a fixed command, or posting a scheduled message.
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: conv.id, includeConv: !s.newChat });
+    if (budgetHit) {
+      const reason = this.handleBudgetExceeded(conv, budgetHit);
+      return { result: 'skipped', reason };
     }
     // The current team takes it (a schedule never has the lead agent design a team: nobody may be
     // there to confirm it), so there must be one.
@@ -6907,6 +6944,13 @@ export class Orchestrator {
       if (!stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, opts.act)).starts)
         throw new HttpError(409, t().stopHeld, STOP_HELD);
     }
+    // Soft budget hierarchy gate (Conversation -> Project -> Schedule) before any reservation, message post, or durable run.
+    const scheduleSourceId = opts.unattended ?? opts.scheduleSource ?? (opts.scheduled ? conv.id : undefined);
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId });
+    if (budgetHit) {
+      const msg = this.handleBudgetExceeded(conv, budgetHit);
+      throw new HttpError(409, msg, BUDGET_EXCEEDED);
+    }
     // The lead member alone, in a chat that still has no team: its team of one from now on.
     let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
     let only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
@@ -7708,6 +7752,7 @@ export class Orchestrator {
   }
 
   emitConversation(conv: Conversation): void {
+    const statuses = this.budgetStatusesFor(conv);
     this.hub.emit(conv.id, {
       type: 'conversation',
       title: conv.title,
@@ -7716,6 +7761,8 @@ export class Orchestrator {
       worktrees: conv.worktrees,
       pause: conv.pause,
       schedule: conv.schedule && scheduleForClient(conv.schedule),
+      budget: conv.budget,
+      ...(statuses.length ? { budgetStatuses: statuses } : {}),
     });
   }
 
@@ -8758,6 +8805,7 @@ export class Orchestrator {
             },
           });
           spent = addUsage(spent, result);
+          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
           // The lead agent's session belongs to this conversation too.
           if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
           review = parseReviewReply(reply, material.replies, result.structured);
@@ -8778,6 +8826,7 @@ export class Orchestrator {
             hasFallback: false,
           });
           if (step !== 'retry') {
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message, run.durableRunId);
             console.warn('[orchestrator] lead review failed:', (err as Error).message);
             failure = (err as Error).message.trim().slice(0, 500);
             break;
@@ -9678,6 +9727,11 @@ export class Orchestrator {
     const stopped = stoppedLast(conv.messages) || conv.heldByStop !== undefined;
     if (this.projectNeedsUser(conv) || conv.queue?.length || conv.agents.length === 0 || !this.mayStart(conv) || stopped) return false;
     if (!byUser && handedBack(conv.messages)) return false;
+    const budgetHit = this.checkBudgetHit(conv);
+    if (budgetHit) {
+      this.handleBudgetExceeded(conv, budgetHit);
+      return false;
+    }
     const attempt = wakesInARow(conv.messages) + 1;
     // The wakes in a row ran out: Relay hands the chat back (once; the messages wait for the user).
     if (!byUser && attempt > TASK_LIMITS.wakes) {
@@ -9740,6 +9794,11 @@ export class Orchestrator {
       !this.mayStart(conv)
     )
       return this.startNext(conv, undefined);
+    const budgetHit = this.checkBudgetHit(conv);
+    if (budgetHit) {
+      this.handleBudgetExceeded(conv, budgetHit);
+      return false;
+    }
     this.startInBackground(
       conv,
       {
@@ -10559,6 +10618,7 @@ export class Orchestrator {
     if (!conv.settings.leadReview || run.abort.signal.aborted || this.closing) return false;
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return false;
     if (conv.pause || conv.queue?.length) return false;
+    if (this.checkBudgetHit(conv, { scheduleSourceId: run.unattended })) return false;
     return hasNewReplies(conv.messages);
   }
 
@@ -10612,6 +10672,11 @@ export class Orchestrator {
       const queue = [...s.first];
       let hopsLeft = s.hopsLeft;
       while (queue.length && !aborted()) {
+        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+        if (budgetHit) {
+          this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
+          break;
+        }
         if (hopsLeft <= 0) {
           // The run's own limit: the team's, or more for the members given a skill (`relayHops()`). The chat
           // waits for the user then (`handBack()`).
@@ -10703,6 +10768,11 @@ export class Orchestrator {
         // Nobody speaks this round when the user let the team go on without answering: on to the next. Never in a run
         // that answers one member: a restart that finds that member's turn done ends it there (`restartSchedule()`).
         if (!speakers.length) continue;
+        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+        if (budgetHit) {
+          this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
+          return;
+        }
         // The round's turns run side by side: they all see what was sent before it starts.
         this.deliverBefore(conv, run, speakers);
         this.checkpoint(conv, run, s, {
@@ -10729,6 +10799,11 @@ export class Orchestrator {
       } else {
         for (const [i, a] of speakers.entries()) {
           if (aborted()) break;
+          const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+          if (budgetHit) {
+            this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
+            return;
+          }
           this.checkpoint(conv, run, s, {
             mode,
             active: [a.id],
@@ -11079,6 +11154,12 @@ export class Orchestrator {
       case 'resume_fresh':
         break;
     }
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: cp.resume?.unattended });
+    if (budgetHit) {
+      durable.transition(runId, 'aborted', { detail: { reason: 'budget', scope: budgetHit.scope, metric: budgetHit.metric } });
+      this.handleBudgetExceeded(conv, budgetHit, runId);
+      return undefined;
+    }
     const { schedule, cutOff } = restart!;
     if (step === 'resume_fresh') {
       for (const agentId of cutOff) {
@@ -11244,6 +11325,13 @@ export class Orchestrator {
   private makeUpTurn(conv: Conversation, timer: DurableTimerRecord, claims: string[]): boolean {
     const durable = this.store.durable;
     if (this.makeUpStepFor(conv, timer) !== 'take') return false;
+    const budgetHit = this.checkBudgetHit(conv, {
+      scheduleSourceId: typeof timer.payload.unattended === 'string' ? timer.payload.unattended : undefined,
+    });
+    if (budgetHit) {
+      this.handleBudgetExceeded(conv, budgetHit);
+      return false;
+    }
     // What the failed reply answered (a take needs it still there): the run answers it again.
     const questionOf = (t: DurableTimerRecord) => conv.messages.find((m) => m.id === t.payload.messageId)?.usageQuestionId;
     const now = this.clock();
@@ -11796,6 +11884,7 @@ export class Orchestrator {
     /** The run is told its state is fresh on the first attempt only (a fresh retry runs at the same permission). */
     let emptyState = mustEmpty;
 
+    const scheduleSource = run.unattended ? (run.unattended === conv.id ? conv : this.store.get(run.unattended)) : undefined;
     const msg: ChatMessage = {
       id: randomUUID(),
       author: { kind: 'agent', agentId: agent.id },
@@ -11806,6 +11895,7 @@ export class Orchestrator {
       status: 'streaming',
       usageQuestionId: run.usageQuestionId,
       meta: info.mode === 'relay' ? {} : { round: info.round },
+      ...(scheduleSource?.schedule?.id ? { scheduleId: scheduleSource.schedule.id } : {}),
       // A tracking schedule's run: kept with the reply (also one that fails), so a Retry or Continue of it goes on with the goal.
       ...(run.tracking && this.trackingSource(run) ? { tracked: runOf(run.tracking) } : {}),
     };
@@ -12462,8 +12552,22 @@ export class Orchestrator {
       const model = await this.modelFor(agent.provider, modelChoice, account);
       ranModel = model;
       triedAssignments.add(recoveryKey(agent.provider, { account, model }));
-      // The member's own limit, the one its CLI has.
-      const limits = agentLimitsFor(agent.provider, agent.limits);
+      // The member's own limit, tightened by hierarchical remaining USD budget and any spend from earlier retry attempts in this turn.
+      const baseLimits = agentLimitsFor(agent.provider, agent.limits);
+      let limits = baseLimits;
+      if (agent.provider === 'claude') {
+        const effUsd = effectiveClaudeBudgetUsd(
+          this.budgetEntries(conv, { scheduleSourceId: run.unattended }),
+          baseLimits?.usd,
+          spent.costUsd ?? 0,
+        );
+        if (effUsd === 0) {
+          const hit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+          const message = hit ? this.handleBudgetExceeded(conv, hit, run.durableRunId) : t().claudeBudgetReached(baseLimits?.usd ?? 0);
+          throw new AgentRunError(message, false);
+        }
+        if (effUsd !== undefined) limits = { ...(baseLimits ?? {}), usd: effUsd };
+      }
       // The other chats' folders in projects, and the project's secret files, kept from it (below full access).
       // (None on Windows, as the runs' other protected paths: no sandbox there reads them.) An open agent runs in
       // Harness Relay's own sandbox, which takes every path as a name: a secret file under `[projectId]` itself.
@@ -12673,6 +12777,7 @@ export class Orchestrator {
             }),
         );
         spent = addUsage(spent, result);
+        this.clearAuthExpired(agent.provider, account, 'turn_succeeded');
         if (meetingDelta) {
           (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
           run.meetingPromptedSeq = Math.max(run.meetingPromptedSeq ?? -1, meetingDelta.maxSeq);
@@ -12822,6 +12927,25 @@ export class Orchestrator {
       let fresh = false;
       let recovery: Pick<TurnInfo, 'carryOn' | 'resent'> | undefined;
       for (;;) {
+        // Before any retry / switch attempt, re-check hierarchical budget including in-turn spend so retries never bypass soft caps.
+        if (retries > 0 || switches > 0 || fresh) {
+          const retryHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+          if (retryHit) {
+            const msgText = this.handleBudgetExceeded(conv, retryHit, run.durableRunId);
+            throw new AgentRunError(msgText, false);
+          }
+          if (agent.provider === 'claude') {
+            const agentUsd = agentLimitsFor('claude', agent.limits)?.usd;
+            const effUsd = effectiveClaudeBudgetUsd(
+              this.budgetEntries(conv, { scheduleSourceId: run.unattended }),
+              agentUsd,
+              spent.costUsd ?? 0,
+            );
+            if (effUsd === 0) {
+              throw new AgentRunError(t().claudeBudgetReached(agentUsd ?? 0), false);
+            }
+          }
+        }
         // It resumed a session of an earlier turn, with what it had not been given yet (not carrying on in this one).
         const resumed = Boolean(state.sessionId) && !fresh && !recovery?.carryOn;
         try {
@@ -12867,6 +12991,9 @@ export class Orchestrator {
             // have helped, while retries were left (the turn failed for another reason: it said something, say).
             if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= limits.turnRetries))
               this.passOver(agent.provider, current, kind);
+            if (kind === 'auth') {
+              this.reportAuthExpired(conv, agent.provider, account, (err as Error).message, run.durableRunId);
+            }
             // Out of retries and models on a plan's usage limit whose reset its CLI told: the turn fails as any other,
             // the rest of the team going on, and this member takes it again by itself once the limit resets (a
             // `usage_reset` timer, kept across restarts), the reply saying when (`limitRetryAt`), once at most. Not in a
@@ -13262,6 +13389,100 @@ export class Orchestrator {
     const files = await diffFiles(root, before.commit, after.commit);
     await keepCommits(root, convId, [before.commit, after.commit]);
     return { root, base: before.commit, head: after.commit, files, isolated: false };
+  }
+
+  /** Budget scope entries for `conv` in hierarchical order: Conversation -> Project -> Schedule. */
+  private budgetEntries(
+    conv: Conversation,
+    opts: {
+      scheduleSourceId?: string;
+      includeConv?: boolean;
+      extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+    } = {},
+  ): BudgetScopeEntry[] {
+    const entries: BudgetScopeEntry[] = [];
+    const applyExtra = (u: BudgetUsage) => (opts.extra ? addBudgetUsage(u, opts.extra) : u);
+    if (opts.includeConv !== false && conv.budget) {
+      entries.push({ scope: 'conversation', limit: conv.budget, usage: applyExtra(this.store.conversationUsage(conv.id)) });
+    }
+    const group = this.store.taskGroupOf(conv.id);
+    if (group?.task?.budget) {
+      entries.push({ scope: 'project', limit: group.task.budget, usage: applyExtra(this.store.projectUsage(group.id)) });
+    }
+    if (opts.scheduleSourceId) {
+      const source = opts.scheduleSourceId === conv.id ? conv : this.store.get(opts.scheduleSourceId);
+      if (source?.schedule?.budget && source.schedule.id) {
+        entries.push({ scope: 'schedule', limit: source.schedule.budget, usage: applyExtra(this.store.scheduleUsage(source.schedule.id)) });
+      }
+    }
+    return entries;
+  }
+
+  /** Live budget status across any configured Conversation / Project / Schedule caps for client display. */
+  budgetStatusesFor(conv: Conversation): BudgetStatus[] {
+    return budgetStatuses(this.budgetEntries(conv, { scheduleSourceId: conv.schedule ? conv.id : undefined }));
+  }
+
+  /** Clear a `'budget'` hand-back once the user raised or removed the cap so the conversation is under budget again. */
+  clearBudgetHandBack(conv: Conversation): void {
+    if (handBackReason(conv.messages) !== 'budget') return;
+    if (this.checkBudgetHit(conv, { scheduleSourceId: conv.schedule ? conv.id : undefined })) return;
+    this.settleHandBack(conv, 'budget');
+  }
+
+  /** Evaluate Conversation -> Project -> Schedule budgets before starting or continuing a run, turn, or retry. */
+  private checkBudgetHit(
+    conv: Conversation,
+    opts: {
+      scheduleSourceId?: string;
+      includeConv?: boolean;
+      extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+    } = {},
+  ): BudgetCheckHit | undefined {
+    return checkBudgetHierarchy(this.budgetEntries(conv, opts));
+  }
+
+  /** Hand back the conversation once for `'budget'`, emit status, and log `budget_exceeded`. */
+  private handleBudgetExceeded(conv: Conversation, hit: BudgetCheckHit, runId?: string): string {
+    const message = t().budgetReached(hit);
+    if (handBackReason(conv.messages) !== 'budget') {
+      this.handBack(conv, 'budget', message);
+      this.emitStatus(conv.id);
+      this.store.durable.appendEvent(conv.id, runId, 'budget_exceeded', {
+        scope: hit.scope,
+        metric: hit.metric,
+        used: hit.used,
+        limit: hit.limit,
+      });
+    }
+    return message;
+  }
+
+  /** Record a sign-in expiry when no usable fallback account remains, emitting a deduplicated alert. */
+  private reportAuthExpired(conv: Conversation, provider: Provider, account: string, detail: string, runId?: string): void {
+    const { action } = this.authAlerts.recordFailure(provider, account, detail, false);
+    this.store.durable.appendEvent(conv.id, runId, 'auth_expired', {
+      provider,
+      account: account || 'default',
+      alerted: action === 'alert',
+    });
+    if (action === 'alert') {
+      this.onAuthExpired?.({
+        convId: conv.id,
+        convTitle: conv.title,
+        provider,
+        account,
+        accountLabel: this.settings.accountLabel(provider, account),
+        detail: detail.trim().slice(0, 300),
+      });
+    }
+  }
+
+  /** Clear runtime auth-expiry state once an account succeeds a turn or signs in again. */
+  clearAuthExpired(provider: Provider, account = '', event: 'turn_succeeded' | 'signed_in' = 'signed_in'): void {
+    if (this.authAlerts.clear(provider, account, event)) {
+      this.onAuthRecovered?.({ provider, account });
+    }
   }
 
   /**

@@ -1015,6 +1015,14 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE conversations ADD COLUMN held_by_stop INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE schedules ADD COLUMN made_id TEXT;
   UPDATE schedules SET made_id = lower(hex(randomblob(16))) WHERE made_id IS NULL;`,
+  // 75: soft spending limits (`BudgetLimit`, JSON) on conversations, projects (`conversation_groups.task_budget`),
+  // and automations (`schedules.budget`), plus `messages.schedule_id` (`schedules.made_id`) so cumulative
+  // automation usage is tracked across both in-chat and new-chat runs.
+  `ALTER TABLE conversations ADD COLUMN budget TEXT;
+  ALTER TABLE conversation_groups ADD COLUMN task_budget TEXT;
+  ALTER TABLE schedules ADD COLUMN budget TEXT;
+  ALTER TABLE messages ADD COLUMN schedule_id TEXT;
+  CREATE INDEX IF NOT EXISTS messages_by_schedule ON messages(schedule_id) WHERE schedule_id IS NOT NULL;`,
 ];
 
 /**

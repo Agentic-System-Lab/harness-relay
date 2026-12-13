@@ -36,7 +36,7 @@ import { ownEntry } from '../src/server/fixedCommands';
 import { HandoffStore, secretEntry } from '../src/server/handoffs';
 import type { SecretStore } from '../src/server/secrets';
 import { t, withLang } from '../src/server/i18n';
-import { commandRunNotes, handoffSection, handoffsNow, outboxNotes } from '../src/server/prompt';
+import { commandRunNotes, handoffGuide, handoffSection, handoffsNow, outboxNotes } from '../src/server/prompt';
 import type { ChatMessage, Conversation, MessagePart } from '../src/shared/types';
 
 describe('hand-off blocks in a reply', () => {
@@ -490,28 +490,32 @@ describe('the briefing on secrets and fixed commands', () => {
     expect(handoffSection('darwin')).not.toContain('Secrets kept for');
   });
 
-  it('says how many blocks a reply may have, keeps secrets out of files like .env, and how Try it gives input', () => {
+  it('keeps a compact always-on index in the briefing and the full details in the on-demand handoff guide', () => {
     const section = handoffSection('darwin');
-    expect(section).toContain(`at most ${HANDOFF_LIMITS.secretsPerReply} in a reply`);
-    expect(section).toContain(`at most ${HANDOFF_LIMITS.commandsPerReply} in a reply, so propose the ones needed first`);
-    expect(section).toContain('never from a file in the working directory such as a .env');
-    expect(section).toContain("what the user types in the card's input box on its standard input");
-    // What to type for a first try, given with the block: the card's box starts with it.
-    expect(section).toContain('add input="…" with what to type for a first try');
-    // Never for a command whose Try it would publish: that waits for the outbox, once the user agreed.
-    expect(section).toContain('never for one whose run publishes, posts or sends something');
-    // A run the user tried reaches the agent: it never asks for one again.
-    expect(section).toContain('each run the user tries from the card of a command you proposed');
-    expect(section).toContain('Never ask the user to run again what they already ran.');
-    // The secrets a command needs, asked for with it; and no account id kept as a secret, masked in every output.
-    expect(section).toContain('Ask in the same reply for each secret it names that is not kept yet');
-    expect(section).toContain("an account's id or a user name is not one");
-    // The page where the user gets a secret is the card's link, for their own browser.
-    expect(section).toContain('the card links to it, for the user to open in their own browser and paste the value on the card');
-    expect(section).not.toContain('for the user alone');
-    expect(section).toContain('Nor ask the user to run commands in a terminal to set things up');
-    // On native Windows the user gets steps instead, which may have commands in them.
-    expect(handoffSection('win32')).not.toContain('Nor ask the user to run commands in a terminal');
+    expect(section).toContain(`max ${HANDOFF_LIMITS.secretsPerReply}/reply`);
+    expect(section).toContain(`max ${HANDOFF_LIMITS.commandsPerReply}/reply`);
+    expect(section).toContain('$RELAY_SECRETS_FILE');
+    expect(section).toContain('publishes="yes"');
+    expect(section).toContain('relay_guide');
+    expect(section).toContain('Nor ask the user to run setup commands in a terminal');
+    expect(handoffSection('win32')).not.toContain('Nor ask the user to run setup commands in a terminal');
+
+    // Full detailed rules are preserved in the on-demand guide returned by `relay_guide(topic="handoffs")`.
+    const guide = handoffGuide('darwin');
+    expect(guide).toContain(`at most ${HANDOFF_LIMITS.secretsPerReply} in a reply`);
+    expect(guide).toContain(`at most ${HANDOFF_LIMITS.commandsPerReply} in a reply, so propose the ones needed first`);
+    expect(guide).toContain('never from a file in the working directory such as a .env');
+    expect(guide).toContain("what the user types in the card's input box on its standard input");
+    expect(guide).toContain('add input="…" with what to type for a first try');
+    expect(guide).toContain('never for one whose run publishes, posts or sends something');
+    expect(guide).toContain('each run the user tries from the card of a command you proposed');
+    expect(guide).toContain('Never ask the user to run again what they already ran.');
+    expect(guide).toContain('Ask in the same reply for each secret it names that is not kept yet');
+    expect(guide).toContain("an account's id or a user name is not one");
+    expect(guide).toContain('the card links to it, for the user to open in their own browser and paste the value on the card');
+    expect(guide).not.toContain('for the user alone');
+    expect(guide).toContain('Nor ask the user to run commands in a terminal to set things up');
+    expect(handoffGuide('win32')).not.toContain('Nor ask the user to run commands in a terminal');
   });
 });
 

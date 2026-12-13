@@ -140,6 +140,8 @@ import { questionUsage } from '../questionUsage';
 import { QueueTray } from './QueueTray';
 import { RoleText } from './RoleText';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
+import { BudgetBadge, BudgetFields } from './BudgetFields';
+import { budgetToDraft, parseBudgetDraft, sameBudget } from '../budget';
 import { TeamReviser } from './TeamReviser';
 import { useDialog } from './useDialog';
 import { Loading } from './Loading';
@@ -227,6 +229,8 @@ function reducer(s: State, e: ServerEvent): State {
           worktrees: e.worktrees,
           pause: e.pause,
           schedule: e.schedule,
+          budget: e.budget,
+          budgetStatuses: e.budgetStatuses,
         },
       };
   }
@@ -1817,6 +1821,15 @@ export function ChatView({
                 </span>
               </button>
             )}
+            {conv.budgetStatuses?.map((bs) => (
+              <BudgetBadge
+                key={bs.scope}
+                status={bs}
+                onClick={
+                  bs.scope === 'schedule' ? () => setScheduleOpen(true) : bs.scope === 'conversation' ? () => setTeamOpen(true) : undefined
+                }
+              />
+            ))}
           </div>
         </div>
       </header>
@@ -2430,6 +2443,9 @@ function TeamDrawer({
   /** The team as it was when the draft was copied from it. */
   const [base, setBase] = useState<Team>(current);
   const [team, setTeam] = useState<Team>(current);
+  const [budgetDraft, setBudgetDraft] = useState(() => budgetToDraft(conv.budget));
+  const parsedBudget = parseBudgetDraft(budgetDraft);
+  const budgetChanged = !parsedBudget.error && !sameBudget(parsedBudget.value, conv.budget);
   const [checksEditorVersion, setChecksEditorVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   /** The lead agent is changing the team at the user's request. */
@@ -2451,24 +2467,32 @@ function TeamDrawer({
   const reload = useCallback(() => {
     setBase(current);
     setTeam(current);
+    setBudgetDraft(budgetToDraft(conv.budget));
     // The checks editor keeps its own text and unfinished rows until the draft is reloaded.
     setChecksEditorVersion((version) => version + 1);
-  }, [current]);
+  }, [current, conv.budget]);
   useEffect(() => {
     if (status === 'refresh') reload();
   }, [status, reload]);
 
+  const budgetOnly = running && !proposed && budgetChanged && JSON.stringify(base) === JSON.stringify(team);
+
   const save = async () => {
+    if (parsedBudget.error) return;
     setSaving(true);
     try {
-      if (reviewOnly) {
+      if (reviewOnly || budgetOnly) {
         if (switches.includes('leadReview')) await api.setLeadReview(conv.id, Boolean(team.settings.leadReview));
         if (switches.includes('steer')) await api.setSteer(conv.id, Boolean(team.settings.steer));
+        if (budgetChanged) await api.updateConversation(conv.id, { budget: parsedBudget.value ?? null });
         onClose();
         return;
       }
       // While the lead agent has not designed a team yet, only the settings can change.
-      const change = members ? { agents: team.agents, settings: team.settings } : { settings: team.settings };
+      const change = {
+        ...(members ? { agents: team.agents, settings: team.settings } : { settings: team.settings }),
+        ...(budgetChanged ? { budget: parsedBudget.value ?? null } : {}),
+      };
       await orCreateCwd(
         (createCwd) => api.updateConversation(conv.id, { ...change, createCwd }),
         (missing) => confirm(t.chat.confirmCreateCwd(missing)),
@@ -2532,6 +2556,7 @@ function TeamDrawer({
             onDrafting={setChecksDrafting}
             checksEditorVersion={checksEditorVersion}
           />
+          <BudgetFields value={budgetDraft} onChange={setBudgetDraft} disabled={revising} error={parsedBudget.error} />
         </fieldset>
         <footer className="drawer-foot">
           {status === 'conflict' ? (
@@ -2555,7 +2580,14 @@ function TeamDrawer({
           </button>
           <button
             className="primary"
-            disabled={saving || revising || checksDrafting || status === 'conflict' || (!reviewOnly && (running || problems.length > 0))}
+            disabled={
+              saving ||
+              revising ||
+              checksDrafting ||
+              Boolean(parsedBudget.error) ||
+              status === 'conflict' ||
+              (!(reviewOnly || budgetOnly) && (running || problems.length > 0))
+            }
             onClick={save}
           >
             {t.common.save}
