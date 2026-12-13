@@ -31,6 +31,7 @@ import {
   effectiveMemberPermission,
   levelSettings,
   memberInheritsConvAllowRules,
+  permissionAbove,
   permissionLevel,
   taskCardEvidenceKindFor,
   leadRunForcedAllOff,
@@ -68,7 +69,9 @@ import {
 } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { ACCOUNT_DROPPED_ENV, AGENT_HOME_ENV, CREDENTIAL_ENV, SettingsStore, antigravityOtherSignIn } from '../src/server/settings';
-import { autoFixStep, blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
+import { autoFixStep, blocking, compilePattern, isProtected, needsFix, sharePreCheckDecision } from '../src/shared/checks';
+import { memoryNeedsReview } from '../src/shared/memory';
+import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import { AlertTracker, alertFor, needsOf, suggestedAdjustments } from '../src/shared/notify';
@@ -93,6 +96,7 @@ import {
   taskDone,
   stillUndone,
   undoneOf,
+  wakePermissionCeiling,
   wakesInARow,
   withdrawnOnPass,
 } from '../src/server/taskGroups';
@@ -3719,6 +3723,238 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(copilotTurnStarts(onEndpoint, aiCredits, version), `${version} endpoint=${onEndpoint} credits=${aiCredits}`).toBe(
             featMod.copilot_turn_starts!(onEndpoint, Boolean(aiCredits), cli(version)),
           );
+  });
+
+  it('cross-checks pre-share verification gate against sharePreCheckDecision across all 128 combinations', async () => {
+    const projMod = await load('projects');
+    const bools = [false, true];
+    const tagMap: Record<'allow' | 'refuse-config' | 'refuse-checks', string> = {
+      allow: 'ShareShared',
+      'refuse-config': 'ShareRefusedCheckConfig',
+      'refuse-checks': 'ShareRefusedChecks',
+    };
+    for (const hasChecks of bools)
+      for (const configChanged of bools)
+        for (const checksBlocking of bools)
+          for (const byUser of bools)
+            for (const versionMatches of bools)
+              for (const skipChecks of bools)
+                for (const confirmChecks of bools) {
+                  const real = sharePreCheckDecision({
+                    hasChecks,
+                    configChanged,
+                    checksBlocking,
+                    byUser,
+                    versionMatches,
+                    skipChecks,
+                    confirmChecks,
+                  });
+                  const bend = projMod.share_precheck_result!(
+                    hasChecks,
+                    configChanged,
+                    checksBlocking,
+                    byUser,
+                    versionMatches,
+                    skipChecks,
+                    confirmChecks,
+                  ) as { $: string };
+                  expect(
+                    bend.$,
+                    `${hasChecks},${configChanged},${checksBlocking},${byUser},${versionMatches},${skipChecks},${confirmChecks}`,
+                  ).toBe(tagMap[real]);
+                  expect(projMod.share_writes_project_root!(bend)).toBe(real === 'allow');
+                }
+  });
+
+  it('cross-checks cross-thread wake authority ceiling against wakePermissionCeiling, wake_permission_hands_back and real Store.pendingTaskWake', async () => {
+    const permMod = await load('permissions');
+    const projMod = await load('projects');
+    const perms: [Permission, { $: string }][] = [
+      ['read-only', { $: 'ReadOnly' }],
+      ['edit', { $: 'Edit' }],
+      ['full', { $: 'Full' }],
+    ];
+    for (const [r, rBend] of perms) {
+      for (const [s, sBend] of perms) {
+        expect(permissionAbove(r, s), `${r} > ${s}`).toBe(permMod.permission_above!(rBend, sBend));
+        for (const byUser of [false, true]) {
+          for (const hasNewerAgent of [false, true]) {
+            const realAllowed = wakePermissionCeiling(r, [s], byUser, hasNewerAgent ? [s] : []).allowed;
+            expect(realAllowed, `${r} <- ${s} byUser=${byUser} newer=${hasNewerAgent}`).toBe(
+              projMod.wake_permission_allowed!(rBend, sBend, byUser, hasNewerAgent),
+            );
+            // Cross-check wake_permission_hands_back across thread-readiness & hand-back states.
+            for (const isRunning of [false, true])
+              for (const isPaused of [false, true])
+                for (const hasQueue of [false, true])
+                  for (const stoppedLast of [false, true])
+                    for (const handedBack of [false, true])
+                      for (const hasTeam of [false, true]) {
+                        const ready = !isRunning && !isPaused && !hasQueue && !stoppedLast && hasTeam;
+                        const realHandsBack = ready && !handedBack && !realAllowed;
+                        expect(
+                          realHandsBack,
+                          `hb ${r}<-${s} u=${byUser} na=${hasNewerAgent} run=${isRunning} p=${isPaused} q=${hasQueue} st=${stoppedLast} hb=${handedBack} t=${hasTeam}`,
+                        ).toBe(
+                          projMod.wake_permission_hands_back!(
+                            rBend,
+                            sBend,
+                            byUser,
+                            hasNewerAgent,
+                            isRunning,
+                            isPaused,
+                            hasQueue,
+                            stoppedLast,
+                            handedBack,
+                            hasTeam,
+                          ),
+                        );
+                      }
+          }
+        }
+      }
+    }
+    // Drive real Store.pendingTaskWake() with snapshotted sender permission & user-message piggyback prevention.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      store.createGroup({ id: 'g1', name: 'Project' });
+      store.setTaskGroup('g1', true, 'Ship');
+      const mkConv = (id: string, title: string, permission: Permission) => {
+        store.create({
+          id,
+          title,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 2, permission, cwd: '/tmp' },
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        });
+        store.moveToGroup(id, 'g1');
+      };
+      mkConv('sender', 'Reader', 'read-only');
+      mkConv('recv', 'Writer', 'full');
+      store.addTaskMessage('g1', {
+        from: { threadId: 'sender', title: 'Reader', name: 'Alice' },
+        to: { threadId: 'recv', title: 'Writer' },
+        text: 'Please edit files',
+      });
+      // Escalate sender AFTER sending: the snapshotted permission MUST still be read-only.
+      const sConv = store.get('sender')!;
+      sConv.settings.permission = 'full';
+      store.saveMeta(sConv);
+      const pending = store.pendingTaskWake('recv')!;
+      expect(pending.lowestSenderPermission).toBe('read-only');
+      expect(
+        wakePermissionCeiling('full', pending.senderPermissions, Boolean(pending.request), pending.newerAgentPermissions).allowed,
+      ).toBe(projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, false, false));
+      expect(wakePermissionCeiling('full', pending.senderPermissions, false, pending.newerAgentPermissions).allowed).toBe(false);
+
+      // User board message U1 authorizes older M1, then a NEWER read-only agent message M2 arrives after U1:
+      // M2 MUST NOT piggyback on U1's byUser authorization.
+      mkConv('ro2', 'Reader2', 'read-only');
+      store.addTaskMessage('g1', { to: { threadId: 'recv', title: 'Writer' }, text: 'User board request U1' });
+      const afterU1 = store.pendingTaskWake('recv')!;
+      expect(Boolean(afterU1.request)).toBe(true);
+      expect(afterU1.newerAgentPermissions).toEqual([]);
+      expect(wakePermissionCeiling('full', afterU1.senderPermissions, true, afterU1.newerAgentPermissions).allowed).toBe(
+        projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, true, false),
+      );
+
+      store.addTaskMessage('g1', {
+        from: { threadId: 'ro2', title: 'Reader2', name: 'Alice' },
+        to: { threadId: 'recv', title: 'Writer' },
+        text: 'Piggyback M2 after U1',
+      });
+      const afterM2 = store.pendingTaskWake('recv')!;
+      expect(Boolean(afterM2.request)).toBe(true);
+      expect(afterM2.newerAgentPermissions).toEqual(['read-only']);
+      expect(wakePermissionCeiling('full', afterM2.senderPermissions, true, afterM2.newerAgentPermissions).allowed).toBe(
+        projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, true, true),
+      );
+      expect(wakePermissionCeiling('full', afterM2.senderPermissions, true, afterM2.newerAgentPermissions).allowed).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks long-term memory everywhere review governance against memoryNeedsReview, LongTermMemory and applyTidy', async () => {
+    const featMod = await load('features');
+    const actors: ['user' | 'agent' | 'lead', { $: string }][] = [
+      ['user', { $: 'MemActorUser' }],
+      ['agent', { $: 'MemActorAgent' }],
+      ['lead', { $: 'MemActorLead' }],
+    ];
+    const scopes: [string | undefined, { $: string }][] = [
+      ['/app', { $: 'ScopeProject' }],
+      [undefined, { $: 'ScopeEverywhere' }],
+    ];
+    for (const [actor, aBend] of actors)
+      for (const [cwd, sBend] of scopes)
+        for (const review of [false, true])
+          for (const replacesUserNote of [false, true]) {
+            expect(
+              memoryNeedsReview({ actor, cwd, review, replacesUserNote }),
+              `${actor} ${cwd ?? 'everywhere'} rev=${review} rep=${replacesUserNote}`,
+            ).toBe(featMod.memory_needs_review!(aBend, sBend, review, replacesUserNote));
+          }
+    // Drive real LongTermMemory and applyTidy with review=false.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const memory = new LongTermMemory(store, new SettingsStore(db));
+      memory.updateSettings({ enabled: true, review: false });
+      const conv: Conversation = {
+        id: 'c1',
+        title: 'Chat',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 2, permission: 'edit', cwd: '/app' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      store.create(conv);
+      const msg: ChatMessage = { id: 'r1', author: { kind: 'agent', agentId: 'a' }, createdAt: 1, status: 'done', parts: [] };
+      const [globalOut, projOut] = memory.apply(conv, msg, { name: 'Alice', provider: 'claude' }, [
+        { kind: 'remember', text: 'Global rule', scope: 'everywhere' },
+        { kind: 'remember', text: 'Project rule', scope: 'project' },
+      ]);
+      expect(globalOut!.status === 'pending').toBe(
+        featMod.memory_needs_review!({ $: 'MemActorAgent' }, { $: 'ScopeEverywhere' }, false, false),
+      );
+      expect(projOut!.status === 'pending').toBe(featMod.memory_needs_review!({ $: 'MemActorAgent' }, { $: 'ScopeProject' }, false, false));
+      const userGlobal = memory.add({ text: 'User global rule' });
+      expect(userGlobal.state === 'pending').toBe(
+        featMod.memory_needs_review!({ $: 'MemActorUser' }, { $: 'ScopeEverywhere' }, false, false),
+      );
+      // Lead tidy on an active everywhere note with review=false must still produce a pending proposal.
+      const activeGlobal = {
+        id: 'm_g1',
+        text: 'Old global',
+        basis: 'checked' as const,
+        state: 'active' as const,
+        author: { kind: 'agent' as const, name: 'Alice', provider: 'claude' as const },
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      const tidy = applyTidy(
+        [{ op: 'update', id: 'm_g1', text: 'New global' }],
+        new Map([['m_g1', activeGlobal]]),
+        new Set(['m_g1']),
+        'claude',
+        2,
+        false,
+      );
+      expect(tidy.saved[0]?.state === 'pending').toBe(
+        featMod.memory_needs_review!({ $: 'MemActorLead' }, { $: 'ScopeEverywhere' }, false, false),
+      );
+    } finally {
+      db.close();
+    }
   });
 
   it('cross-checks preview observation isolation against real AppPreviews and previewObserveAllowed()', async () => {

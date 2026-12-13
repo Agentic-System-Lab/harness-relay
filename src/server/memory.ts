@@ -20,7 +20,7 @@ import {
   type MemoryView,
   type Provider,
 } from '../shared/types';
-import { pinnedFor, recallFor, type MemoryOp } from '../shared/memory';
+import { memoryNeedsReview, pinnedFor, recallFor, type MemoryOp } from '../shared/memory';
 import { runners } from './agents';
 import { stateKeys } from './agents/types';
 import { CONFIG } from './config';
@@ -274,7 +274,13 @@ export class LongTermMemory {
       const cwd = op.scope === 'project' ? conv.settings.cwd : op.scope === 'everywhere' ? undefined : correcting?.cwd;
       const basis = op.basis ?? 'inferred';
       const from = { conversationId: conv.id, messageId: msg.id };
-      if (correcting && !review && !usersOwn(correcting)) {
+      const waits = memoryNeedsReview({
+        actor: 'agent',
+        cwd,
+        review,
+        replacesUserNote: Boolean(correcting && usersOwn(correcting)),
+      });
+      if (correcting && !waits) {
         const changed: MemoryNote = { ...correcting, text, basis, author, ...from, updatedAt: now };
         if (cwd) changed.cwd = cwd;
         else delete changed.cwd;
@@ -299,8 +305,8 @@ export class LongTermMemory {
         out.push({ text, op: correcting ? 'updated' : 'saved', status: 'skipped', skipped: 'full' });
         continue;
       }
-      // A correction that waits for the user: of the user's own note, or of any note while new notes do.
-      const waits = review || Boolean(correcting && usersOwn(correcting));
+      // A note or correction that waits for the user: global (`everywhere`) notes always wait,
+      // as do corrections of the user's own notes or any folder note while `review` is on.
       const note: MemoryNote = {
         id: newId(),
         text,
@@ -336,7 +342,7 @@ export class LongTermMemory {
       text,
       ...(input.cwd ? { cwd: input.cwd } : {}),
       basis: 'user',
-      state: 'active',
+      state: memoryNeedsReview({ actor: 'user', cwd: input.cwd, review: this.config.review }) ? 'pending' : 'active',
       ...(input.pinned ? { pinned: 'user' as const } : {}),
       author: { kind: 'user' },
       createdAt: now,
@@ -711,7 +717,7 @@ export function applyTidy(
       if (!n || !text) continue;
       touched.add(n.id);
       const basis = capped(c.basis, n.basis);
-      if (review) {
+      if (memoryNeedsReview({ actor: 'lead', cwd: n.cwd, review })) {
         const p = proposal(text, basis, [n.id], n);
         out.set(p.id, p);
       } else out.set(n.id, { ...n, text, basis, author, updatedAt: now });
@@ -736,7 +742,7 @@ export function applyTidy(
       const strongest = merged.reduce((b, n) => (BASIS_RANK[n.basis] > BASIS_RANK[b] ? n.basis : b), 'inferred' as MemoryBasis);
       const newest = merged.reduce((a, b) => (b.updatedAt > a.updatedAt ? b : a));
       for (const n of merged) touched.add(n.id);
-      if (review) {
+      if (memoryNeedsReview({ actor: 'lead', cwd: newest.cwd, review })) {
         const p = proposal(text, capped(c.basis, strongest), ids, newest);
         out.set(p.id, p);
         applied++;

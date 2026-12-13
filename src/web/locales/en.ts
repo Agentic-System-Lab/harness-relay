@@ -830,6 +830,8 @@ export const en: Messages = {
     share: 'Share with the project',
     shareAnyway: (detail) =>
       `These look like they hold secrets:\n\n${detail}\n\nAre you sure they hold none, and share them with the project anyway?`,
+    shareAnywayChecks: (detail) =>
+      `Team checks did not pass on the candidate share:\n\n${detail}\n\nShare with the project anyway? The failure is kept.`,
     rootLine: 'Folder',
     noRoot: 'This project has no folder yet: its tasks work in their own working directories.',
     start: {
@@ -1057,6 +1059,7 @@ export const en: Messages = {
     reviewTask: 'Review it',
     handBackReason: {
       'task-wakes': 'Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.',
+      'task-permission': 'Back to you: a lower-permission task messaged this task; paused for your confirmation.',
       relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
@@ -1192,6 +1195,9 @@ export const en: Messages = {
       shared: (n) => (n === 1 ? 'Shared with the project’s folder: 1 file' : `Shared with the project’s folder: ${n} files`),
       notShared: {
         secret: 'Not shared with the project: something in it looks like a secret. You can look and share it anyway from the board.',
+        checks: 'Not shared with the project: team checks did not pass on the candidate copy. Fix what failed, or review and share anyway.',
+        'check-config':
+          'Not shared with the project: the change touched check or test configuration files, so running commands waits for your confirmation.',
         conflict: 'Not shared with the project: the project changed the same places; bring its latest in first, then share again.',
         busy: 'Not shared with the project: another task is changing the project’s folder. Share again once it’s done.',
         nothing: 'Nothing to share: this task’s worktree is the same as the project’s folder.',
@@ -1791,6 +1797,7 @@ export const en: Messages = {
     hint: 'What members learn in a conversation that later conversations can use: your preferences and decisions, facts they checked, mistakes to avoid. Each note is kept on its own, and you can change, pin, set aside or delete it. Pinned notes come with every conversation; the others are given to members when they bear on what you said.',
     enabled: 'Let members read and save long-term memory',
     review: 'Keep notes members save or correct only once I keep them',
+    reviewHint: 'Notes members save or correct for every conversation always wait for you to keep them, even when this is off.',
     autoTidy: 'Let the lead member tidy the memory now and then',
     autoTidyHint: (changes: number, hours: number) =>
       `Once ${changes} notes were saved or changed, the lead member checks them against the conversations they came from, corrects, merges and sets aside, and pins the few every conversation needs; at most once in ${hours} hours, on the lead member's account. Notes you wrote stay as they are.`,
@@ -2462,13 +2469,19 @@ export const en: Messages = {
     whenRecheck: 'Checked again',
     whenApply: (name) => `Checked before applying: the folder with @${name}'s result in it`,
     whenApplyTeam: "Checked before applying: the folder with the team's result from this chat's worktree in it",
+    whenShare: "Checked before sharing: the project's folder with this task's candidate changes in it",
     applied: 'Applied to the folder',
+    shared: "Shared with the project's folder",
     held: 'It did not pass, so it was not applied: apply it again once fixed, or apply it anyway',
+    heldShare: 'It did not pass, so it was not shared with the project: share again once fixed, or share it anyway',
     applyAnyway: 'Apply anyway',
+    shareAnyway: 'Share anyway',
     confirmApply: 'Confirm, run the commands and apply if they pass',
+    confirmShare: 'Confirm, run the commands and share if they pass',
     applyAnywayAsk: (name) => `The team checks did not pass. Apply @${name}'s result to the folder anyway? The failure is kept.`,
     applyAnywayAskTeam:
       "The team checks did not pass. Apply the team's result from this chat's worktree to the folder anyway? The failure is kept.",
+    shareAnywayAsk: "The team checks did not pass. Share this task's changes with the project folder anyway? The failure is kept.",
     rules: { paths: 'Protected paths', commits: 'Commit format', command: 'Command', preview: 'App preview' },
     change: { added: 'added', changed: 'changed', removed: 'removed' },
     by: (name) => `in @${name}'s turn`,

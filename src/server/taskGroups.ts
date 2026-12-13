@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import {
+  PERMISSION_ORDER,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
   effectiveMemberPermission,
+  permissionAbove,
   type AgentConfig,
   type ChatMessage,
   type Conversation,
+  type Permission,
   type TaskCardStatus,
   type TaskBlockMiss,
   type TaskMessageHandoff,
@@ -80,6 +83,34 @@ export function wakesInARow(messages: readonly ChatMessage[]): number {
 export function stoppedLast(messages: readonly ChatMessage[]): boolean {
   const last = messages.findLast((m) => m.author.kind !== 'system');
   return last?.author.kind === 'agent' && last.status === 'aborted' && !last.interrupted;
+}
+
+/**
+ * Cross-thread wake authority ceiling (`Orchestrator.wakeThread()`, `wake_permission_allowed` in `bend/projects.bend`):
+ * an agent-originated wake (`!byUser`) is allowed only when the receiver's file permission is not strictly higher than
+ * any unread named agent sender's permission (`read-only < edit < full`). A user-originated board message (`byUser`)
+ * authorizes waking for messages at or before it, but NEVER authorizes unread named agent messages sent AFTER that
+ * user message (`newerAgentPermissions`): a newer lower-permission agent message cannot piggyback on an earlier user
+ * board message.
+ */
+export function wakePermissionCeiling(
+  receiver: Permission,
+  senderPermissions: readonly Permission[],
+  byUser: boolean,
+  newerAgentPermissions: readonly Permission[] = [],
+): { allowed: boolean; lowestSender?: Permission } {
+  const checked = byUser ? newerAgentPermissions : senderPermissions;
+  let lowestSender: Permission | undefined;
+  for (const p of checked) {
+    if (lowestSender === undefined || permissionAbove(lowestSender, p)) lowestSender = p;
+  }
+  if (lowestSender === undefined) return { allowed: true };
+  return { allowed: !permissionAbove(receiver, lowestSender), lowestSender };
+}
+
+/** Whether a string is a valid `Permission` (`read-only | edit | full`). */
+export function isPermission(v: unknown): v is Permission {
+  return typeof v === 'string' && (PERMISSION_ORDER as readonly string[]).includes(v);
 }
 
 /**
@@ -439,6 +470,7 @@ export function applyTaskOps(
         group.id,
         {
           from: { threadId: conv.id, title: self.title, name: agent.name },
+          fromPermission: effectiveMemberPermission(conv.settings.permission, agent.permission),
           ...(to ? { to: { threadId: to.id, title: to.title } } : {}),
           ...(target === 'user' ? { toUser: true as const } : {}),
           text,

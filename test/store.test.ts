@@ -49,10 +49,12 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 75 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_75 =
+/** What a rewind to before schema 76 takes away: its columns, which cannot be added twice. */
+const UNDO_SCHEMA_76 =
   'ALTER TABLE task_cards DROP COLUMN evidence; ALTER TABLE task_messages DROP COLUMN handoff; ALTER TABLE conversation_agents DROP COLUMN permission; ALTER TABLE preset_agents DROP COLUMN permission;';
-/** What a rewind to before schema 74 takes away: its columns (and schema 75's), which cannot be added twice. */
+/** What a rewind to before schema 75 takes away: its column, and what came after (76), which cannot be added twice. */
+const UNDO_SCHEMA_75 = `${UNDO_SCHEMA_76} ALTER TABLE task_messages DROP COLUMN from_permission;`;
+/** What a rewind to before schema 74 takes away: its columns, and what came after (75–76), which cannot be added twice. */
 const UNDO_SCHEMA_74 = `${UNDO_SCHEMA_75} ALTER TABLE conversations DROP COLUMN held_by_stop; ALTER TABLE schedules DROP COLUMN made_id;`;
 /** What a rewind to before schema 72 takes away: the columns added since, which cannot be added twice (72 and 74). */
 const UNDO_SINCE_SCHEMA_72 = `ALTER TABLE schedules DROP COLUMN held_event; ${UNDO_SCHEMA_74}`;
@@ -4110,5 +4112,130 @@ describe('Store schedules', () => {
     const migrated = new Store(reopen()).get(conv.id)!.schedule!;
     expect(migrated.newChat).toBe(false);
     expect(migrated.lastChatId).toBeUndefined();
+  });
+
+  it('migrates schema 75 (task_messages.from_permission), snapshots sender permission, preserves it on release, fails closed on NULL, and isolates newer agent messages after user wakes', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g75', name: 'Schema 75' });
+    store.setTaskGroup('g75', true, 'Verify from_permission');
+    const mk = (id: string, title: string, permission: 'read-only' | 'edit' | 'full') => {
+      const c = sampleConversation();
+      c.id = id;
+      c.title = title;
+      c.settings.permission = permission;
+      store.create(c);
+      store.moveToGroup(id, 'g75');
+      return c;
+    };
+    const fullSender = mk('s-full', 'Full sender', 'full');
+    const editSender = mk('s-edit', 'Edit sender', 'edit');
+    const roSender = mk('s-ro', 'RO sender', 'read-only');
+    mk('recv-1', 'Receiver 1', 'full');
+    mk('recv-2', 'Receiver 2', 'full');
+    mk('recv-3', 'Receiver 3', 'full');
+
+    // 1. Rewind to schema 74, insert a pre-migration row (no from_permission column), and re-run migration 75.
+    db.exec(`${UNDO_SCHEMA_75}; PRAGMA user_version = 74;`);
+    db.prepare(
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, text, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('legacy-existing', 'g75', fullSender.id, 'Full sender', 'Claude', 'recv-1', 'Receiver 1', 'Pre-migration from full sender', 100);
+    db.prepare(
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, text, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('legacy-deleted', 'g75', 'deleted-conv', 'Deleted', 'Claude', 'recv-2', 'Receiver 2', 'Pre-migration from deleted sender', 101);
+
+    const migrated = new Store(reopen());
+    // Fail-closed: pre-migration NULL from_permission MUST be treated as read-only even if the sender currently has full permission.
+    const wake1 = migrated.pendingTaskWake('recv-1')!;
+    expect(wake1.senderPermissions).toEqual(['read-only']);
+    expect(wake1.lowestSenderPermission).toBe('read-only');
+    // Fail-closed for deleted sender too.
+    const wake2 = migrated.pendingTaskWake('recv-2')!;
+    expect(wake2.senderPermissions).toEqual(['read-only']);
+    expect(wake2.lowestSenderPermission).toBe('read-only');
+
+    // 2. addTaskMessage snapshots sender permission; held release via sendOut preserves from_permission even after sender edits.
+    const hold = migrated.holdSending(editSender.id);
+    const heldMsg = migrated.addTaskMessage('g75', {
+      from: { threadId: editSender.id, title: 'Edit sender', name: 'Claude' },
+      to: { threadId: 'recv-3', title: 'Receiver 3' },
+      text: 'Held edit message',
+      held: true,
+    });
+    expect(heldMsg.fromPermission).toBe('edit');
+    // Escalate sender before release: released message must keep snapshotted 'edit'.
+    const curEdit = migrated.get(editSender.id)!;
+    curEdit.settings.permission = 'full';
+    migrated.saveMeta(curEdit);
+    migrated.releaseSending(hold);
+    migrated.releaseTaskMessages('g75', editSender.id);
+    const wake3 = migrated.pendingTaskWake('recv-3')!;
+    expect(wake3.senderPermissions).toEqual(['edit']);
+    expect(wake3.lowestSenderPermission).toBe('edit');
+
+    // 3. User board message U1 followed by newer read-only agent message M2: newerAgentPermissions captures M2 only.
+    migrated.addTaskMessage('g75', { to: { threadId: 'recv-3', title: 'Receiver 3' }, text: 'User send U1' });
+    const afterU1 = migrated.pendingTaskWake('recv-3')!;
+    expect(afterU1.request).toBeDefined();
+    expect(afterU1.newerAgentPermissions).toEqual([]);
+    migrated.addTaskMessage('g75', {
+      from: { threadId: roSender.id, title: 'RO sender', name: 'Claude' },
+      to: { threadId: 'recv-3', title: 'Receiver 3' },
+      text: 'Newer RO message M2',
+    });
+    const afterM2 = migrated.pendingTaskWake('recv-3')!;
+    expect(afterM2.request).toBeDefined();
+    expect(afterM2.senderPermissions).toEqual(['read-only', 'edit']);
+    expect(afterM2.newerAgentPermissions).toEqual(['read-only']);
+    expect(afterM2.lowestSenderPermission).toBe('read-only');
+  });
+
+  it('migrates schema 75 to 76 (task_cards.evidence, task_messages.handoff, conversation_agents.permission, preset_agents.permission)', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g76', name: 'Schema 76' });
+    store.setTaskGroup('g76', true, 'Verify schema 76');
+    const conv = sampleConversation();
+    conv.id = 'c76';
+    store.create(conv);
+    store.moveToGroup(conv.id, 'g76');
+    store.savePreset({
+      id: 'p76',
+      name: 'Preset 76',
+      agents: [{ id: 'pa1', name: 'Reviewer', provider: 'claude', role: 'review' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit' },
+    });
+
+    // Rewind to schema 75 and re-run migration 76 cleanly.
+    db.exec(`${UNDO_SCHEMA_76} PRAGMA user_version = 75;`);
+    const migrated = new Store(reopen());
+    const c = migrated.get('c76')!;
+    c.agents[0]!.permission = 'read-only';
+    migrated.saveMeta(c);
+    expect(new Store(db).get('c76')!.agents[0]!.permission).toBe('read-only');
+
+    const card = migrated.addTaskCard('g76', {
+      title: 'Migrated card',
+      status: 'done',
+      threadId: 'c76',
+      author: { kind: 'agent', name: 'Claude', threadId: 'c76' },
+    })!;
+    expect(card.evidence?.kind).toBe('self-reported');
+    const msg = migrated.addTaskMessage('g76', {
+      from: { threadId: 'c76', title: c.title, name: 'Claude' },
+      fromPermission: 'read-only',
+      text: 'Handoff',
+      handoff: { owner: 'c76', artifact: 'abc123456789', artifactVerified: true, changedFiles: 2 },
+    });
+    expect(msg.handoff?.artifactVerified).toBe(true);
+    expect(msg.fromPermission).toBe('read-only');
+    // Preset permission column round-trips cleanly after schema 76 migration too.
+    migrated.savePreset({
+      id: 'p76',
+      name: 'Preset 76',
+      agents: [{ id: 'pa1', name: 'Reviewer', provider: 'claude', role: 'review', permission: 'read-only' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit' },
+    });
+    expect(migrated.listPresets().find((p) => p.id === 'p76')?.agents[0]?.permission).toBe('read-only');
   });
 });
