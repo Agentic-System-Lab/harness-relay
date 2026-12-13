@@ -27,6 +27,7 @@ test.describe('limits the environment sets', () => {
       RELAY_JOB_MAX_HOURS: '48',
       RELAY_JOB_WAKES_IN_A_ROW: '5',
       RELAY_TURN_RETRIES: '1',
+      RELAY_PAUSE_REMINDER_HOURS: '8',
     },
   });
 
@@ -44,6 +45,11 @@ test.describe('limits the environment sets', () => {
       turnRetries: 1,
       modelSwitches: 2,
       restartResumes: 2,
+      turnHeartbeatMinutes: 15,
+      freshHistoryMaxChars: 200_000,
+      eventRetries: 2,
+      eventRetryMinutes: 2,
+      pauseReminderHours: 8,
     });
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
     await chooseChatAction(page, 'Team settings');
@@ -116,8 +122,32 @@ test.describe('limits the environment sets', () => {
     await page.goto(`${relay.base}/#/settings/limits`);
     const card = page.locator('#settings-limits');
     await expect(card).toBeVisible();
+    // Each group a folded row, as the tool library's are: all folded at first, opened with a click on its name.
+    const group = (name: string) => card.locator('.runtime-limits-group', { has: page.locator(`summary[aria-label="${name}"]`) });
+    const open = (name: string) => group(name).locator('summary').click();
+    const groups = card.locator('.runtime-limits-group');
+    await expect(groups).toHaveCount(4);
+    for (const g of await groups.all()) await expect(g).toHaveJSProperty('open', false);
+    await expect(group('Failures & restarts').locator('summary')).toContainText('Retries, model switches');
+    await open('Teams & turns');
+    await open('Background jobs');
     await expect(card.locator('[data-limit-key="maxTeamAgents"]')).toContainText('From env');
     await expect(card.locator('[data-limit-key="checkAutoFixes"]')).toContainText('Default');
+    // An automation's event retries and its reminder, in a group of their own.
+    const automations = group('Automations');
+    await open('Automations');
+    await expect(automations.locator('[data-limit-key="eventRetries"]')).toContainText('Default');
+    await expect(automations.locator('[data-limit-key="pauseReminderHours"]')).toContainText('From env');
+    await expect(automations.locator('#runtime-limit-pauseReminderHours')).toHaveValue('8');
+    // A value out of its range, folded away: its group's row says so; the edit stays.
+    const maxTeam = card.locator('#runtime-limit-maxTeamAgents');
+    await maxTeam.fill('99');
+    await open('Teams & turns');
+    await expect(group('Teams & turns').locator('summary')).toContainText('A value needs fixing');
+    await open('Teams & turns');
+    await expect(maxTeam).toHaveValue('99');
+    await maxTeam.fill('2');
+    await expect(group('Teams & turns').locator('summary')).not.toContainText('A value needs fixing');
 
     // Cross-field validation blocks saving jobsPerChat > jobsRunning.
     const jobsPerChat = card.locator('#runtime-limit-jobsPerChat');
@@ -159,6 +189,11 @@ test.describe('limits the environment sets', () => {
       turnRetries: 1,
       modelSwitches: 2,
       restartResumes: 2,
+      turnHeartbeatMinutes: 15,
+      freshHistoryMaxChars: 200_000,
+      eventRetries: 2,
+      eventRetryMinutes: 2,
+      pauseReminderHours: 8,
     });
 
     // Live effect: a 3-member preset is now accepted immediately without restarting the server.
@@ -184,6 +219,7 @@ test.describe('limits the environment sets', () => {
 
     // Return, make an unsaved draft edit on checkAutoFixes, and reset maxAutoTeamAgents alone: unsaved edit stays intact.
     await page.goto(`${relay.base}/#/settings/limits`);
+    await open('Teams & turns');
     await card.locator('#runtime-limit-checkAutoFixes').fill('7');
     await card.locator('[data-limit-key="maxAutoTeamAgents"] button', { hasText: 'Reset' }).click();
     await expect(card.locator('[data-limit-key="maxAutoTeamAgents"]')).toContainText('Default');
@@ -205,6 +241,58 @@ test.describe('limits the environment sets', () => {
       turnRetries: 1,
       modelSwitches: 2,
       restartResumes: 2,
+      turnHeartbeatMinutes: 15,
+      freshHistoryMaxChars: 200_000,
+      eventRetries: 2,
+      eventRetryMinutes: 2,
+      pauseReminderHours: 8,
     });
+  });
+
+  test("on a 320-wide screen, every limit's row keeps its name, its variable, its field and Reset inside it, in either language", async ({
+    page,
+    relay,
+  }) => {
+    const card = page.locator('#settings-limits');
+    const rows = card.locator('.runtime-limit-row');
+    // How far each row's widest part passes its right edge, and how far the page scrolls sideways.
+    const overflow = () =>
+      rows.evaluateAll((els) =>
+        els
+          .map((row) => {
+            const right = row.getBoundingClientRect().right;
+            const worst = Math.max(...[...row.querySelectorAll('*')].map((el) => el.getBoundingClientRect().right - right));
+            return { key: (row as HTMLElement).dataset.limitKey, worst: Math.round(worst) };
+          })
+          .filter((r) => r.worst > 1),
+      );
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    // Reset beside the field (one line) or under it, at the right edge either way.
+    const resetBeside = (key: string) =>
+      card.locator(`[data-limit-key="${key}"] .runtime-limit-control`).evaluate((control) => {
+        const field = control.querySelector('input')!.getBoundingClientRect();
+        const reset = control.querySelector('button')!.getBoundingClientRect();
+        return { sameLine: reset.top < field.bottom, atEnd: Math.abs(reset.right - control.getBoundingClientRect().right) <= 1 };
+      });
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.goto(`${relay.base}/#/settings/limits`);
+      await page.reload();
+      await expect(card.locator('.runtime-limits-group')).toHaveCount(4);
+      for (const summary of await card.locator('.runtime-limits-group > summary').all()) await summary.click();
+      await expect(rows).toHaveCount(17);
+      expect(await overflow(), `${lang} at 320`).toEqual([]);
+      expect(await sideways(), `${lang} at 320`).toBeLessThanOrEqual(0);
+      // The longest variable, RELAY_FRESH_HISTORY_MAX_CHARS, wraps after a `_` rather than leave its row.
+      expect(await card.locator('[data-limit-key="freshHistoryMaxChars"] .runtime-limit-env').innerText()).toBe(
+        'RELAY_FRESH_HISTORY_MAX_CHARS',
+      );
+      expect(await resetBeside('eventRetries')).toMatchObject({ atEnd: true });
+      // Where there is room, Reset stays on the field's line.
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await overflow(), `${lang} at 390`).toEqual([]);
+      expect(await resetBeside('eventRetries'), `${lang} at 390`).toEqual({ sameLine: true, atEnd: true });
+    }
   });
 });

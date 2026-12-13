@@ -62,6 +62,7 @@ import { CONFIG, CONFIG_PROBLEMS } from './config';
 import { OPEN_PROVIDERS, type Lang } from '../shared/types';
 import { runners, sessionLog } from './agents/index';
 import { RUN_TMP_DIR, clearOpenRunLeftovers, privateRoots } from './agents/open';
+import { keepMuseGrantsIn } from './agents/muse';
 import { runCodeTool, sandboxedRunner } from './runCode';
 import { BILLED_BY_USE_ENV, movableAccounts } from './turnRecovery';
 import { BILLED_KEY_ENV } from './usage';
@@ -137,6 +138,8 @@ const settings = new SettingsStore(db, secrets);
 // Every account folder kept from agents but from its own account's runs, made before any run.
 protectSignInFolders(settings);
 const store = new Store(db);
+// What each Muse Code session was made with, in the database: a session resumes after a restart under the same.
+keepMuseGrantsIn(store.sessionGrants('muse'));
 const hub = new Hub();
 const providers = new ProviderService(settings);
 // What each CLI loads by itself: Settings shows it, and the lead agent reads it when it designs a team.
@@ -190,6 +193,16 @@ const orchestrator = new Orchestrator(
       const status = await providers.status(p);
       const keys = [...(BILLED_KEY_ENV[p] ?? []), ...(BILLED_BY_USE_ENV[p] ?? [])];
       return movableAccounts(status.accounts ?? [], (id) => keys.some((k) => settings.env(p, id)[k]?.trim()));
+    },
+    // When a plan's usage limit a turn ran out on resets, as the account's usage says: once every window used up has
+    // reset (the latest of them); none when no window says it is used up, as which one ran out is not known then.
+    async usageResetAt(p, account) {
+      const usage = await providers.usage(p, account || undefined, true);
+      const now = Date.now();
+      const resets = (usage.limits ?? []).flatMap((l) =>
+        l.usedPercent >= 100 && typeof l.resetsAt === 'number' && l.resetsAt > now ? [l.resetsAt] : [],
+      );
+      return resets.length ? Math.max(...resets) : undefined;
     },
   },
   agentsView,
@@ -354,6 +367,15 @@ store.pruneCliSessions(Date.now() - 365 * 86_400_000);
 orchestrator.onSuggestions = (made) => void alerts.announce(made).catch((err) => console.warn('[alerts] could not push suggestions:', err));
 orchestrator.onProjectAdjustments = (proposed) =>
   void alerts.announceProjectAdjustments(proposed).catch((err) => console.warn('[alerts] could not push project adjustments:', err));
+// An automation that still waits for the user's answer a while after it asked: reminded as its question was.
+orchestrator.onReminder = (convId) => {
+  try {
+    inbox.remind(convId);
+  } catch (err) {
+    console.warn('[inbox] could not keep a reminder:', err);
+  }
+  void alerts.remind(convId).catch((err) => console.warn('[alerts] could not push a reminder:', err));
+};
 orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
 hub.subscribeAll(() => {
@@ -531,13 +553,14 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     const dev = !built || isDevRun();
     console.log(`Sign this browser in (once, within an hour): ${signInLink(code, { host, port: info.port, dev })}`);
   }
+  // The runs a stop of the server cut off carry on, or go back to their schedules (decided before it returns its
+  // promise, so before the scheduler's first look below); the ones that carry on start each on its own.
+  void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
   // Times missed while the server was not running are handled now, by each schedule's choice.
   scheduler.start();
   idle.start();
   alerts.start();
   inbox.start();
-  // The runs a stop of the server cut off while their teams were taking turns carry on (`RunResume`).
-  void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
 });

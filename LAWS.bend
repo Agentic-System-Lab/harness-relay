@@ -8,6 +8,7 @@ import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
+import ./bend/durable.bend as Dur
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -529,6 +530,28 @@ law ordinary_run_never_reads_goal_copy:
 law other_slot_never_reads_goal_copy:
   for reader: Bool
   {Proj.may_read_goal_copy(reader, False{}) == False{} : Bool}
+
+# A slot never has two owners: another member's runs never read a member's goal copies.
+law other_member_never_reads_goal_copy:
+  for owned: Bool
+  for same_generation: Bool
+  {Proj.may_read_goal_copy(True{}, Proj.shares_goal_slot(False{}, owned, False{}, same_generation)) == False{} : Bool}
+
+# A run with no owner shares its slot with no other run.
+law unowned_run_shares_no_goal_slot:
+  for same_owner: Bool
+  for same_generation: Bool
+  {Proj.shares_goal_slot(False{}, False{}, same_owner, same_generation) == False{} : Bool}
+
+# Each server's slots are new: none read what a run of an earlier server could.
+law new_server_shares_no_goal_slot:
+  for owned: Bool
+  for same_owner: Bool
+  {Proj.shares_goal_slot(False{}, owned, same_owner, False{}) == False{} : Bool}
+
+# A member's runs keep their slot while the server runs: the same paths denied from turn to turn.
+law member_keeps_its_goal_slot:
+  {Proj.shares_goal_slot(False{}, True{}, True{}, True{}) == True{} : Bool}
 
 law scan_never_leaves_a_match_out:
   for within: Bool
@@ -2245,7 +2268,696 @@ law ultracode_needs_workflows:
   for requested_on: Bool
   {Feat.run_allows_ultracode(False{}, requested_on) == False{} : Bool}
 
-# --- 13. Agent CLI Accounts, Sign-in Folders & Member Limits ----------------
+# --- 13. Durable runs (docs/proposals/durable-runs.md, bend/durable.bend) ----
+
+law durable_completed_is_absorbing:
+  for to: Dur.RunStatus
+  {Dur.can_transition_status(Dur.StatusCompleted{}, to) == False{} : Bool}
+
+law durable_failed_is_absorbing:
+  for to: Dur.RunStatus
+  {Dur.can_transition_status(Dur.StatusFailed{}, to) == False{} : Bool}
+
+law durable_aborted_is_absorbing:
+  for to: Dur.RunStatus
+  {Dur.can_transition_status(Dur.StatusAborted{}, to) == False{} : Bool}
+
+law durable_done_phase_is_final:
+  for to: Dur.Phase
+  {Dur.can_advance_phase(Dur.PhaseDone{}, to) == False{} : Bool}
+
+law durable_planning_never_comes_back:
+  for from: Dur.Phase
+  {Dur.can_advance_phase(from, Dur.PhasePlanning{}) == Dur.is_planning(from) : Bool}
+
+law durable_busy_run_settles:
+  for w: Bool
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(True{}, w, t, tl, n, c, r, l) == Dur.StepSettle{} : Dur.RecoveryStep}
+
+law durable_waiting_user_never_carries_on:
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, True{}, t, tl, n, c, r, l) == Dur.StepWaitUser{} : Dur.RecoveryStep}
+
+law durable_tracked_run_goes_to_its_schedule:
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, True{}, tl, n, c, r, l) == Dur.StepRetryTracked{} : Dur.RecoveryStep}
+
+law durable_turns_hand_back_at_limit:
+  for n: Dur.PendingNext
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, c, l, l) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_turns_hand_back_when_off:
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, c, r, 0n) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+# A step the run's end was about to take, past the restart limit: handed back with a note, never settled unseen (and so
+# a start that never gets past it, counted each time, ends there).
+law durable_answer_past_limit_handed_back:
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.NextAnswer{}, c, l, l) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_auto_fix_past_limit_handed_back:
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.NextAutoFix{}, c, l, l) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_drain_queue_past_limit_handed_back:
+  for c: Bool
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.NextDrainQueue{}, c, l, l) == Dur.StepHandBack{} : Dur.RecoveryStep}
+
+law durable_nothing_left_settles:
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.NextNone{}, c, r, l) == Dur.StepSettle{} : Dur.RecoveryStep}
+
+law durable_crash_resumes_fresh:
+  for n: Dur.PendingNext
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, False{}, 0n, 1n+l) == Dur.StepResumeFresh{} : Dur.RecoveryStep}
+
+law durable_clean_stop_resumes_sessions:
+  for n: Dur.PendingNext
+  for l: Nat
+  {Dur.recovery_step(False{}, False{}, False{}, True{}, n, True{}, 0n, 1n+l) == Dur.StepResumeSession{} : Dur.RecoveryStep}
+
+law durable_fired_timer_never_fires_again:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.TimerFired{}, wake_at, now) == False{} : Bool}
+
+law durable_cancelled_timer_never_fires:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.TimerCancelled{}, wake_at, now) == False{} : Bool}
+
+law durable_timer_never_fires_early:
+  for now: Nat
+  for extra: Nat
+  {Dur.timer_is_due(Dur.TimerPending{}, Nat.add(now, 1n+extra), now) == False{} : Bool}
+
+law durable_claimed_timer_never_fires:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.TimerClaimed{}, wake_at, now) == False{} : Bool}
+
+law durable_claim_left_at_a_stop_fires_again:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.released_timer_status(Dur.TimerClaimed{}), wake_at, now) == Dur.timer_is_due(Dur.TimerPending{}, wake_at, now) : Bool}
+
+law durable_start_never_revives_a_fired_timer:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.released_timer_status(Dur.TimerFired{}), wake_at, now) == False{} : Bool}
+
+law durable_start_never_revives_a_cancelled_timer:
+  for wake_at: Nat
+  for now: Nat
+  {Dur.timer_is_due(Dur.released_timer_status(Dur.TimerCancelled{}), wake_at, now) == False{} : Bool}
+
+law durable_replaced_run_always_ends:
+  for w: Bool
+  for o: Dur.Outcome
+  {Dur.is_terminal_status(Dur.replaced_run_status(w, o)) == True{} : Bool}
+
+law durable_replaced_waiting_run_is_answered:
+  for o: Dur.Outcome
+  {Dur.replaced_run_status(True{}, o) == Dur.StatusCompleted{} : Dur.RunStatus}
+
+law durable_handed_over_completed_run_never_cut_off:
+  {Dur.replaced_run_status(False{}, Dur.OutcomeCompleted{}) == Dur.StatusCompleted{} : Dur.RunStatus}
+
+law durable_handed_over_failed_run_stays_failed:
+  {Dur.replaced_run_status(False{}, Dur.OutcomeFailed{}) == Dur.StatusFailed{} : Dur.RunStatus}
+
+law durable_usage_wait_only_for_usage_limit:
+  for ab: Bool
+  for mu: Bool
+  for fut: Bool
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(Dur.ErrOther{}, ab, mu, fut, cap) == False{} : Bool}
+
+law durable_usage_wait_never_when_stopped:
+  for err: Dur.ErrorClass
+  for mu: Bool
+  for fut: Bool
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(err, True{}, mu, fut, cap) == False{} : Bool}
+
+# A turn taken again after a reset is never put off again: a plan that keeps running out wakes a member once.
+law durable_usage_wait_at_most_once:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for fut: Bool
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(err, ab, True{}, fut, cap) == False{} : Bool}
+
+law durable_usage_wait_needs_a_future_reset:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for mu: Bool
+  for cap: Bool
+  {Dur.may_put_off_for_usage_reset(err, ab, mu, False{}, cap) == False{} : Bool}
+
+# And it is put off whenever a usage limit's reset is known and within the cap (the laws above are not met by never).
+law durable_usage_wait_for_a_known_reset_within_its_cap:
+  {Dur.may_put_off_for_usage_reset(Dur.ErrUsageLimit{}, False{}, False{}, True{}, True{}) == True{} : Bool}
+
+law durable_usage_wait_within_its_cap:
+  for err: Dur.ErrorClass
+  for ab: Bool
+  for mu: Bool
+  for fut: Bool
+  {Dur.may_put_off_for_usage_reset(err, ab, mu, fut, False{}) == False{} : Bool}
+
+# A turn put off is never taken while its conversation is held (a run, a command, a question to the user).
+law durable_make_up_never_while_held:
+  for p: Bool
+  for m: Bool
+  for sp: Bool
+  for t: Bool
+  {Dur.make_up_takes(Dur.make_up_step(p, m, sp, True{}, t)) == False{} : Bool}
+
+# Nor once its member spoke since: it is moot, dropped without a word.
+law durable_make_up_moot_once_the_member_spoke:
+  for p: Bool
+  for m: Bool
+  for h: Bool
+  for t: Bool
+  {Dur.make_up_step(p, m, True{}, h, t) == Dur.MakeUpMoot{} : Dur.MakeUpStep}
+
+law durable_make_up_gives_up_without_tries:
+  {Dur.make_up_step(True{}, True{}, False{}, True{}, False{}) == Dur.MakeUpGiveUp{} : Dur.MakeUpStep}
+
+# A turn put off whose reply is gone is moot.
+law durable_make_up_moot_once_the_reply_is_gone:
+  for m: Bool
+  for sp: Bool
+  for h: Bool
+  for t: Bool
+  {Dur.make_up_step(False{}, m, sp, h, t) == Dur.MakeUpMoot{} : Dur.MakeUpStep}
+
+# One that still stands is taken as soon as the conversation is free, and looked at again while it is held.
+law durable_make_up_taken_when_free:
+  for t: Bool
+  {Dur.make_up_step(True{}, True{}, False{}, False{}, t) == Dur.MakeUpTake{} : Dur.MakeUpStep}
+
+law durable_make_up_looked_at_again_while_tries_left:
+  {Dur.make_up_step(True{}, True{}, False{}, True{}, True{}) == Dur.MakeUpLater{} : Dur.MakeUpStep}
+
+law durable_reminder_never_after_the_answer:
+  for on: Bool
+  for r: Bool
+  {Dur.pause_reminder_sends(False{}, on, r) == False{} : Bool}
+
+law durable_reminder_never_once_switched_off:
+  for w: Bool
+  for r: Bool
+  {Dur.pause_reminder_sends(w, False{}, r) == False{} : Bool}
+
+# The user turned the reminder off (`pauseReminderHours` 0): one already set holds back too.
+law durable_reminder_never_when_turned_off:
+  for on: Bool
+  for w: Bool
+  {Dur.pause_reminder_sends(w, on, False{}) == False{} : Bool}
+
+law durable_reminder_sends_while_waiting_with_both_on:
+  {Dur.pause_reminder_sends(True{}, True{}, True{}) == True{} : Bool}
+
+law durable_heartbeat_off_never_fires:
+  for w: Bool
+  for t: Bool
+  for p: Bool
+  {Dur.heartbeat_expired(False{}, w, t, p) == False{} : Bool}
+
+law durable_heartbeat_never_while_the_user_is_waited_for:
+  for e: Bool
+  for t: Bool
+  for p: Bool
+  {Dur.heartbeat_expired(e, True{}, t, p) == False{} : Bool}
+
+law durable_heartbeat_never_during_a_tool_call:
+  for e: Bool
+  for w: Bool
+  for p: Bool
+  {Dur.heartbeat_expired(e, w, True{}, p) == False{} : Bool}
+
+law durable_completed_signal_is_never_acted_on:
+  for a: Nat
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigCompleted{}, a, m, f) == Dur.DispIgnore{} : Dur.SignalDisp}
+
+law durable_dead_letter_signal_is_never_acted_on:
+  for a: Nat
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigDeadLetter{}, a, m, f) == Dur.DispIgnore{} : Dur.SignalDisp}
+
+law durable_signal_never_tried_past_its_limit:
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigDelivered{}, m, m, f) == Dur.DispDeadLetter{} : Dur.SignalDisp}
+
+law durable_pending_signal_never_tried_past_its_limit:
+  for m: Nat
+  for f: Bool
+  {Dur.signal_disposition(Dur.SigPending{}, m, m, f) == Dur.DispDeadLetter{} : Dur.SignalDisp}
+
+law durable_failed_signal_tried_again_below_its_limit:
+  for m: Nat
+  {Dur.signal_disposition(Dur.SigDelivered{}, 0n, 1n+m, True{}) == Dur.DispRetry{} : Dur.SignalDisp}
+
+# The signal of a run that ends: one failure has one owner. A turn put off until a usage limit resets carries the
+# run's work on, so its signal is settled, never tried again too; nor when stopped, nor while the user is asked.
+law durable_signal_settled_when_its_turn_is_put_off:
+  for f: Bool
+  for s: Bool
+  for w: Bool
+  {Dur.signal_fails_with_run(f, s, w, True{}) == False{} : Bool}
+
+law durable_signal_settled_when_stopped:
+  for f: Bool
+  for w: Bool
+  for p: Bool
+  {Dur.signal_fails_with_run(f, True{}, w, p) == False{} : Bool}
+
+law durable_signal_settled_while_the_user_is_asked:
+  for f: Bool
+  for s: Bool
+  for p: Bool
+  {Dur.signal_fails_with_run(f, s, True{}, p) == False{} : Bool}
+
+law durable_signal_settled_with_a_run_that_did_not_fail:
+  for s: Bool
+  for w: Bool
+  for p: Bool
+  {Dur.signal_fails_with_run(False{}, s, w, p) == False{} : Bool}
+
+law durable_signal_fails_with_a_run_that_failed_alone:
+  {Dur.signal_fails_with_run(True{}, False{}, False{}, False{}) == True{} : Bool}
+
+# A restart that ends a run: the signal it acted on (a turn of it began, or it handed over) is settled with it, never
+# sent again for a second run, and so is one whose run is in a chat its automation opened for that time (sent again, it
+# would open another); one nothing acted on yet in its own chat is tried again, never lost.
+# Whatever tries it has left: delivered to no other run after the restart (at most one run acts on it).
+law durable_signal_of_a_begun_run_never_delivered_after_restart:
+  for h: Bool
+  for o: Bool
+  for a: Nat
+  for m: Nat
+  {Dur.signal_disposition(Dur.signal_after_restart(True{}, h, o), a, m, False{}) == Dur.DispIgnore{} : Dur.SignalDisp}
+
+law durable_signal_handed_over_never_delivered_after_restart:
+  for b: Bool
+  for o: Bool
+  for a: Nat
+  for m: Nat
+  {Dur.signal_disposition(Dur.signal_after_restart(b, True{}, o), a, m, False{}) == Dur.DispIgnore{} : Dur.SignalDisp}
+
+law durable_signal_of_a_new_chat_never_delivered_after_restart:
+  for b: Bool
+  for h: Bool
+  for a: Nat
+  for m: Nat
+  {Dur.signal_disposition(Dur.signal_after_restart(b, h, False{}), a, m, False{}) == Dur.DispIgnore{} : Dur.SignalDisp}
+
+# With a try left (`a` made, `a + 1 + k` allowed), one nothing acted on in its own chat is delivered again: never lost.
+law durable_signal_never_acted_on_delivered_again_after_restart:
+  for a: Nat
+  for k: Nat
+  {Dur.signal_disposition(Dur.signal_after_restart(False{}, False{}, True{}), a, 1n+Nat.add(a, k), False{}) == Dur.DispDeliver{} : Dur.SignalDisp}
+
+# A run answering one of several members that wait (a steps card) is carried on past the others' pause while it has
+# turns left, as any run below the limit (in the members' sessions after a shutdown, fresh ones after a crash); any
+# other run in a chat that waits for an answer waits with it, whatever else holds.
+law durable_run_answering_one_carried_on_past_the_others_pause:
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, Dur.waits_at_restart(True{}, True{}, True{}), False{}, True{}, n, c, r, l) == Dur.resume_by_limit(Nat.is_lt(r, l), c) : Dur.RecoveryStep}
+
+law durable_run_in_a_paused_chat_waits_for_the_answer:
+  for t: Bool
+  for tr: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_step(False{}, Dur.waits_at_restart(True{}, False{}, t), tr, t, n, c, r, l) == Dur.StepWaitUser{} : Dur.RecoveryStep}
+
+# A restart limit of L: a run whose end keeps its step (each start of it cut off again) takes it L times, each counted,
+# then hands it back with a note, never more however many restarts follow (`d`), and never at 0.
+law durable_step_taken_as_many_times_as_the_limit:
+  for p: Dur.Pending
+  for l: Nat
+  for d: Nat
+  {Dur.restarts_taking_step(1n+Nat.add(l, d), Dur.next_of(p), 0n, l) == l : Nat}
+
+# The messages that wait for the team, through runs one after another: a run that answers a message of its own (a fix
+# of the team checks, or a member's turn taken again after a usage limit reset), whatever else it is, leaves every one
+# to the runs after it, as if it were not there; and whatever runs come before, once a run that takes them comes, the
+# runs take every one of them in all, none lost nor taken twice.
+law durable_check_fix_leaves_the_waiting_messages:
+  for m: Bool
+  for n: Nat
+  for rest: List<&2, Bool>
+  {Dur.taken_by_runs(Con{Dur.takes_waiting_messages(True{}, m), rest}, n) == Dur.taken_by_runs(rest, n) : Nat}
+
+law durable_made_up_turn_leaves_the_waiting_messages:
+  for f: Bool
+  for n: Nat
+  for rest: List<&2, Bool>
+  {Dur.taken_by_runs(Con{Dur.takes_waiting_messages(f, True{}), rest}, n) == Dur.taken_by_runs(rest, n) : Nat}
+
+law durable_waiting_messages_taken_once:
+  for n: Nat
+  for pre: List<&2, Bool>
+  for post: List<&2, Bool>
+  {Dur.taken_by_runs(List.append(&2, Bool, pre, Con{Dur.takes_waiting_messages(False{}, False{}), post}), n) == n : Nat}
+
+# An automation's event is tried at least once, whatever its retries (0 turns them off, never the first try); with
+# retries off, its first failure gives it up; with one or more, it is tried again.
+law durable_event_tried_at_least_once:
+  for r: Nat
+  {Dur.signal_disposition(Dur.SigPending{}, 0n, Dur.event_signal_attempts(r), False{}) == Dur.DispDeliver{} : Dur.SignalDisp}
+
+law durable_event_without_retries_given_up_at_first_failure:
+  {Dur.signal_disposition(Dur.SigDelivered{}, 1n, Dur.event_signal_attempts(0n), True{}) == Dur.DispDeadLetter{} : Dur.SignalDisp}
+
+law durable_event_with_retries_tried_again_at_first_failure:
+  for r: Nat
+  {Dur.signal_disposition(Dur.SigDelivered{}, 1n, Dur.event_signal_attempts(1n+r), True{}) == Dur.DispRetry{} : Dur.SignalDisp}
+
+# A signal's next try never comes at once: every wait is at least a minute, whatever the setting (no busy loop); the
+# first is the user's own.
+law durable_signal_retry_waits_at_least_a_minute:
+  for a: Nat
+  for f: Nat
+  {Nat.is_lt(0n, Dur.signal_retry_wait(a, f)) == True{} : Bool}
+
+law durable_first_signal_retry_waits_the_set_time:
+  for f: Nat
+  {Dur.signal_retry_wait(1n, 1n+f) == 1n+f : Nat}
+
+# The user's Stop holds the chat until they act. Whatever came before it, through anything after it but the user acting
+# (every other start: what waits, a message steered into a turn the Stop ended, an automation's time, event or webhook
+# call, a restart, a retry, a turn put off, a job's end, a project's wake; more Stops), the chat stays held, for the
+# user whatever else holds it or not, and none of those starts anything.
+law durable_stop_holds_until_the_user_goes_on:
+  for pre: List<&2, Dur.HoldEvent>
+  for h: Bool
+  for qs: List<&2, Dur.Quiet>
+  {Dur.hold_after(List.append(&2, Dur.HoldEvent, pre, Con{Dur.HoldStop{}, Dur.quiet_events(qs)}), h) == True{} : Bool}
+
+law durable_stop_holds_the_chat_for_the_user:
+  for qs: List<&2, Dur.Quiet>
+  for p: Bool
+  for pl: Bool
+  for d: Bool
+  for c: Bool
+  for b: Bool
+  {Dur.held_for_user(Dur.hold_after(Dur.quiet_events(qs), True{}), p, pl, d, c, b) == True{} : Bool}
+
+law durable_nothing_starts_after_a_stop_until_the_user_goes_on:
+  for h: Bool
+  for qs: List<&2, Dur.Quiet>
+  {Dur.starts_from(Dur.quiet_events(qs), Dur.hold_step(h, Dur.HoldStop{})) == 0n : Nat}
+
+# An act of the user's is theirs (`stopActorOf()`) when, from its request reaching the server to the act reaching the
+# chat, no Stop of theirs came but its request's own (Stop and ask this instead), whatever else came: it starts, held or
+# not. One a Stop came after, anywhere among what came, is outdated: Harness Relay's, it never starts a held chat nor
+# ends its hold (`QuietOutdated` in the laws above).
+law durable_an_act_no_stop_came_after_starts:
+  for h: Bool
+  for ms: List<&2, Dur.Mine>
+  {Dur.starts_of(Dur.stop_gate(h, Dur.act_after(Dur.mine_events(ms)))) == True{} : Bool}
+
+law durable_a_stop_outdates_the_act_before_it:
+  for pre: List<&2, Dur.ActEv>
+  for rest: List<&2, Dur.ActEv>
+  {Dur.stop_gate(True{}, Dur.act_after(Dur.with_stop(pre, rest))) == Dur.HoldStep{True{}, False{}} : Dur.HoldStep}
+
+# And as it reaches the chat (`refuseOutdated()`): the user's act no Stop of theirs came after lands, held or not; one a
+# Stop came after, anywhere among what came, is refused, held or not (409 `STOP_HELD`), and does nothing: no Stop of its
+# own (Stop and ask this instead), no start, the hold as it was, for the user to do it again; the user's act that lands
+# does its own Stop if it asks for one, then goes as theirs. Harness Relay's always lands, to wait on the hold.
+law durable_an_act_no_stop_came_after_lands:
+  for ms: List<&2, Dur.Mine>
+  {Dur.act_fate(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}) == Dur.ActLands{} : Dur.ActFate}
+
+law durable_a_stop_refuses_the_act_before_it:
+  for pre: List<&2, Dur.ActEv>
+  for rest: List<&2, Dur.ActEv>
+  {Dur.act_fate(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), 0n)}) == Dur.ActRefused{} : Dur.ActFate}
+
+law durable_an_outdated_act_does_nothing:
+  for pre: List<&2, Dur.ActEv>
+  for rest: List<&2, Dur.ActEv>
+  for s: Bool
+  {Dur.act_effects(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), 0n)}, s) == Nil{} : List<&2, Dur.HoldEvent>}
+
+law durable_the_users_act_goes_as_theirs:
+  for ms: List<&2, Dur.Mine>
+  for s: Bool
+  {Dur.act_effects(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}, s) == Dur.own_stop(s, Con{Dur.HoldAct{Dur.ByUser{}}, Nil{}}) : List<&2, Dur.HoldEvent>}
+
+law durable_relay_work_always_lands:
+  {Dur.act_fate(Dur.NoAct{}) == Dur.ActLands{} : Dur.ActFate}
+
+# A request counts a Stop of the user's only when they pressed one with it, once for all its attempts, and never when it
+# is refused; one they pressed that lands, the first time, counts one.
+law durable_only_a_pressed_stop_counts:
+  for a: Dur.ActIn
+  for c: Bool
+  {Dur.act_count(a, False{}, c) == 0n : Nat}
+
+law durable_a_press_counts_once:
+  for a: Dur.ActIn
+  for p: Bool
+  {Dur.act_count(a, p, True{}) == 0n : Nat}
+
+law durable_an_outdated_act_counts_nothing:
+  for k: Nat
+  for p: Bool
+  for c: Bool
+  {Dur.act_count(Dur.UserAct{1n+k}, p, c) == 0n : Nat}
+
+law durable_a_landing_press_counts_one:
+  {Dur.act_count(Dur.UserAct{0n}, True{}, False{}) == 1n : Nat}
+
+# The user acting goes on: whatever came before, it starts, and ends the hold.
+law durable_the_user_going_on_starts:
+  for h: Bool
+  {Dur.starts_of(Dur.stop_gate(h, Dur.ByUser{})) == True{} : Bool}
+
+law durable_the_user_going_on_ends_the_hold:
+  for pre: List<&2, Dur.HoldEvent>
+  for h: Bool
+  {Dur.hold_after(List.append(&2, Dur.HoldEvent, pre, Con{Dur.HoldAct{Dur.ByUser{}}, Nil{}}), h) == False{} : Bool}
+
+# A run the user stopped, cut off by Harness Relay stopping before it wound down, goes no further at the restart, whatever
+# else is so: no turn of it, no step its end was about to take, no retry of its schedule's time. One they did not stop is
+# decided as before (`recovery_step()`), so every law of that holds for it.
+law durable_stopped_run_goes_no_further_at_restart:
+  for b: Bool
+  for w: Bool
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.goes_on_after_restart(Dur.recovery_of(b, w, True{}, t, tl, n, c, r, l)) == False{} : Bool}
+
+law durable_unstopped_run_recovers_as_before:
+  for b: Bool
+  for w: Bool
+  for t: Bool
+  for tl: Bool
+  for n: Dur.PendingNext
+  for c: Bool
+  for r: Nat
+  for l: Nat
+  {Dur.recovery_of(b, w, False{}, t, tl, n, c, r, l) == Dur.recovery_step(b, w, t, tl, n, c, r, l) : Dur.RecoveryStep}
+
+# The claims on a chat while a run is set up there (`StartClaims`): the user's Stop marks the claims held when it is
+# pressed, and only those. A claim made after the Stop starts unstopped (so a Stop never reaches a later run); one let go
+# before it keeps no Stop; one held then is marked (so the run it was meant for stops as it starts).
+law durable_claim_held_within_its_life:
+  for k: Nat
+  for d: Nat
+  {Dur.held_within(k, Nat.add(k, d)) == True{} : Bool}
+
+law durable_claim_not_held_past_its_life:
+  for live: Nat
+  for d: Nat
+  {Dur.held_within(Nat.add(live, 1n+d), live) == False{} : Bool}
+
+law durable_stop_never_reaches_a_later_claim:
+  for stop: Nat
+  for d: Nat
+  for live: Nat
+  {Dur.claim_stopped_by(Nat.add(stop, 1n+d), live, stop) == False{} : Bool}
+
+law durable_stop_never_reaches_a_claim_let_go:
+  for made: Nat
+  for live: Nat
+  for d: Nat
+  {Dur.claim_stopped_by(made, live, Nat.add(made, Nat.add(live, 1n+d))) == False{} : Bool}
+
+law durable_stop_marks_a_claim_it_finds:
+  for made: Nat
+  for k: Nat
+  for d: Nat
+  {Dur.claim_stopped_by(made, Nat.add(k, d), Nat.add(made, k)) == True{} : Bool}
+
+# Harness Relay stopping while a claim holds a chat marks clean the run that claim names: never a claim naming none,
+# never one let go before; always a carry-on's hold held then.
+law durable_clean_stop_never_for_a_claim_naming_no_run:
+  for made: Nat
+  for live: Nat
+  for at: Nat
+  {Dur.claim_marked_clean(False{}, made, live, at) == False{} : Bool}
+
+law durable_clean_stop_never_reaches_a_claim_let_go:
+  for n: Bool
+  for made: Nat
+  for live: Nat
+  for d: Nat
+  {Dur.claim_marked_clean(n, made, live, Nat.add(made, Nat.add(live, 1n+d))) == False{} : Bool}
+
+law durable_clean_stop_marks_a_hold_it_finds:
+  for made: Nat
+  for k: Nat
+  for d: Nat
+  {Dur.claim_marked_clean(True{}, made, Nat.add(k, d), Nat.add(made, k)) == True{} : Bool}
+
+# What a member's session record holds (`attemptSession()`), while an attempt runs (so what a crash leaves, once the
+# orchestrator saved it: its saves are tested, not proved here) and between attempts: each session named with what it holds; one from before kept, with what it held until the member speaks in
+# it, then with what it was given; before the member says anything, what the record held as the attempt began (so a
+# crash then leaves it as it was); one the attempt began kept with what it was given once the member spoke there; and
+# the session a fresh retry set aside back while the turn has none the member spoke in.
+law durable_attempt_record_names_each_session_with_what_it_holds:
+  for had: Bool
+  for told: Bool
+  for said: Bool
+  for aside: Bool
+  {Dur.record_holds_its_own(Dur.attempt_record_session(had, told, said, aside), Dur.attempt_record_seen(had, told, said, aside)) == True{} : Bool}
+
+law durable_attempt_record_keeps_a_session_from_before:
+  for told: Bool
+  for said: Bool
+  for aside: Bool
+  {Dur.attempt_record_session(True{}, told, said, aside) == Dur.RecBefore{} : Dur.RecordSession}
+
+law durable_attempt_record_keeps_what_a_session_from_before_held_until_the_member_speaks:
+  for told: Bool
+  for aside: Bool
+  {Dur.attempt_record_seen(True{}, told, False{}, aside) == Dur.SeenBefore{} : Dur.RecordSeen}
+
+law durable_attempt_record_keeps_what_it_gave_a_session_from_before_the_member_spoke_in:
+  for told: Bool
+  for aside: Bool
+  {Dur.attempt_record_seen(True{}, told, True{}, aside) == Dur.SeenGiven{} : Dur.RecordSeen}
+
+law durable_attempt_record_before_saying_anything_names_what_came_before:
+  for had: Bool
+  for told: Bool
+  for aside: Bool
+  {Dur.attempt_record_session(had, told, False{}, aside) == Dur.attempt_record_session(had, False{}, False{}, aside) : Dur.RecordSession}
+
+law durable_attempt_record_before_saying_anything_holds_what_came_before:
+  for had: Bool
+  for told: Bool
+  for aside: Bool
+  {Dur.attempt_record_seen(had, told, False{}, aside) == Dur.attempt_record_seen(had, False{}, False{}, aside) : Dur.RecordSeen}
+
+law durable_attempt_record_keeps_a_begun_session_the_member_spoke_in:
+  for aside: Bool
+  {Dur.attempt_record_session(False{}, True{}, True{}, aside) == Dur.RecBegun{} : Dur.RecordSession}
+
+law durable_attempt_record_keeps_what_it_gave_a_begun_session_the_member_spoke_in:
+  for aside: Bool
+  {Dur.attempt_record_seen(False{}, True{}, True{}, aside) == Dur.SeenGiven{} : Dur.RecordSeen}
+
+law durable_attempt_record_brings_back_a_set_aside_session_before_the_member_speaks:
+  for told: Bool
+  {Dur.attempt_record_session(False{}, told, False{}, True{}) == Dur.RecAside{} : Dur.RecordSession}
+
+law durable_attempt_record_brings_back_a_set_aside_session_when_none_was_told:
+  for said: Bool
+  {Dur.attempt_record_session(False{}, False{}, said, True{}) == Dur.RecAside{} : Dur.RecordSession}
+
+law durable_attempt_record_names_no_session_before_the_member_speaks_without_one_set_aside:
+  for told: Bool
+  {Dur.attempt_record_session(False{}, told, False{}, False{}) == Dur.RecNone{} : Dur.RecordSession}
+
+law durable_attempt_record_names_no_session_when_none_was_told_without_one_set_aside:
+  for said: Bool
+  {Dur.attempt_record_session(False{}, False{}, said, False{}) == Dur.RecNone{} : Dur.RecordSession}
+
+# Every session the record names holds the turn's own reply, a failed one too, in the record a crash leaves as in a
+# failure's: never sent to it as news. With no session, the next fresh session reads the reply.
+law durable_attempt_record_holds_the_reply_in_a_session_from_before:
+  for told: Bool
+  for said: Bool
+  for aside: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(True{}, told, said, aside)) == True{} : Bool}
+
+law durable_attempt_record_holds_the_reply_in_a_begun_session_the_member_spoke_in:
+  for aside: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(False{}, True{}, True{}, aside)) == True{} : Bool}
+
+law durable_attempt_record_holds_the_reply_in_a_set_aside_session_it_brings_back:
+  for told: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(False{}, told, False{}, True{})) == True{} : Bool}
+
+law durable_attempt_record_never_holds_the_reply_without_a_session:
+  for told: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(False{}, told, False{}, False{})) == False{} : Bool}
+
+law durable_attempt_record_never_holds_the_reply_when_none_was_told_without_one_set_aside:
+  for said: Bool
+  {Dur.holds_own_reply(Dur.attempt_record_session(False{}, False{}, said, False{})) == False{} : Bool}
+
+law durable_continue_as_new_never_for_a_resumed_session:
+  for en: Bool
+  for ex: Bool
+  {Dur.should_continue_as_new(False{}, en, ex) == False{} : Bool}
+
+law durable_continue_as_new_never_when_off:
+  for fr: Bool
+  for ex: Bool
+  {Dur.should_continue_as_new(fr, False{}, ex) == False{} : Bool}
+
+law durable_continue_as_new_for_a_fresh_session_over_the_limit:
+  {Dur.should_continue_as_new(True{}, True{}, True{}) == True{} : Bool}
+
+# --- 14. Agent CLI Accounts, Sign-in Folders & Member Limits ----------------
 
 law other_account_never_gets_server_sign_in:
   {Sec.account_env_keeps(False{}, Sec.OwnSignIn{}) == False{} : Bool}

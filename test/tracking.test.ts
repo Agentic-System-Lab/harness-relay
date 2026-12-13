@@ -89,11 +89,7 @@ describe('the tracking state', () => {
     expect(t.notes[0]!.at).toBe(6);
     expect(t.status).toBe('working');
     // What else it holds stays.
-    expect(withNote({ ...t, inFlight: { due: 1, attempt: 0, chatId: 'c' } }, note(99, 'done')).inFlight).toEqual({
-      due: 1,
-      attempt: 0,
-      chatId: 'c',
-    });
+    expect(withNote({ ...t, retry: { due: 1, attempt: 1, at: 2 } }, note(99, 'done')).retry).toEqual({ due: 1, attempt: 1, at: 2 });
   });
 
   it('waits 5, 30 and 120 minutes before the retries of a failed time, and has no fourth', () => {

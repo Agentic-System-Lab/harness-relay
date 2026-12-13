@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
+import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
 import { claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
@@ -38,6 +39,7 @@ import {
   type Permission,
   type PermissionLevel,
   type TaskUndone,
+  STOP_HELD,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
@@ -52,6 +54,7 @@ import {
   scheduledSkillSend,
   newChatSkillSend,
   skillMayStart,
+  type Act,
 } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
 import { ACCOUNT_DROPPED_ENV, AGENT_HOME_ENV, CREDENTIAL_ENV, SettingsStore, antigravityOtherSignIn } from '../src/server/settings';
@@ -118,6 +121,37 @@ import {
   type RecoveryInput,
   type RunErrorKind,
 } from '../src/server/turnRecovery';
+import {
+  canAdvancePhase,
+  canTransitionRunStatus,
+  eventSignalAttempts,
+  heartbeatExpired,
+  isTerminalRunStatus,
+  makeUpStep,
+  pauseReminderSends,
+  recoveryStep as durableRecoveryStep,
+  shouldContinueAsNew,
+  signalDisposition,
+  heldForUser,
+  stopActorOf,
+  stopGate,
+  stopHoldAfter,
+  type StopActor,
+  type StopHoldEvent,
+  attemptSession,
+  resumesAfterStep,
+  signalAtRestart,
+  signalFailsWithRun,
+  signalRetryDelayMs,
+  takesWaitingMessages,
+  waitsAtRestart,
+  releasedTimerStatus,
+  replacedRunStatus,
+  timerIsDue,
+  usageResetWakeAt,
+  type PendingStep,
+} from '../src/shared/durable';
+import type { DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus } from '../src/shared/types';
 import { stuck } from './timeouts';
 
 describe('findBendBinary cross-platform lookup', () => {
@@ -611,7 +645,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('checks ordinary and authorized profiles against past and future goal copies', async () => {
+  it('checks ordinary and authorized profiles against past and future goal copies, a slot kept by its owner', async () => {
     const model = await load('projects');
     const dataDir = mkdtempSync(join(tmpdir(), 'relay-input-slots-'));
     try {
@@ -620,18 +654,40 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const profiles = (siblings?: string[]) =>
         [protectedReads, agentProtectedReads].map((paths) => paths({ platform: 'linux', dataDir, projectInputDenials: siblings }));
       const ordinary = profiles();
+      // Runs of members (a conversation's member as an owner, each more than once) and of no owner (a lead's draft).
+      const owners = ['c1\0a', undefined, 'c1\0b', 'c1\0a', 'c2\0a', undefined, 'c1\0b', 'c1\0a'];
       const readers = Array.from({ length: 4 }, (_, generation) => {
         const tree = new ProjectInputReaders(root, generation + 1);
-        return Array.from({ length: 8 }, () => {
-          const slot = tree.next();
-          return { path: join(slot.files, 'brief'), profiles: profiles(slot.denied) };
+        return owners.map((owner) => {
+          const slot = tree.next(owner);
+          return {
+            owner,
+            generation,
+            files: slot.files,
+            path: join(slot.files, 'brief'),
+            denied: slot.denied,
+            profiles: profiles(slot.denied),
+          };
         });
       }).flat();
+      type Reader = (typeof readers)[number];
+      const shares = (a: Reader, b: Reader) =>
+        model.shares_goal_slot!(
+          a === b,
+          a.owner !== undefined && b.owner !== undefined,
+          a.owner === b.owner,
+          a.generation === b.generation,
+        );
       for (const target of readers) {
+        for (const reader of readers) {
+          // The slot the server gave, against the model's rule; one owner's runs denied the same paths.
+          expect(reader.files === target.files).toBe(shares(reader, target));
+          if (shares(reader, target)) expect(reader.denied).toEqual(target.denied);
+        }
         for (const [owner, rules] of [[undefined, ordinary], ...readers.map((r) => [r, r.profiles] as const)] as const) {
           for (const denied of rules) {
             const allowed = !denied.some((dir) => target.path.startsWith(dir + sep));
-            expect(allowed).toBe(model.may_read_goal_copy!(owner !== undefined, owner === target));
+            expect(allowed).toBe(model.may_read_goal_copy!(owner !== undefined, owner !== undefined && shares(owner, target)));
           }
         }
       }
@@ -1464,6 +1520,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const relay = inner.schedule(chat('relay'), posted, undefined, skilled);
           const last = relay.first.findLastIndex((f) => skilled.some((a) => a.id === f.agent.id));
           expect(relay.hopsLeft, label).toBe(Number(orchMod.relay_hops!(1, last + 1)));
+        }
+      // A relay run given its members (several turns put off to one reset, taken again in one run): each of them
+      // starts, in turn, with a handoff for each however few the team's are (`relay_hops`, the last of them given one).
+      for (let k = 1; k < 8; k++)
+        for (const maxHops of [1, 2, 5]) {
+          const only = members.filter((_, i) => k & (1 << i));
+          const relay = inner.schedule(chat('relay', maxHops), [said('q')], only);
+          const label = JSON.stringify({ k, maxHops });
+          expect(
+            relay.first.map((f) => f.agent.id),
+            label,
+          ).toEqual(only.map((a) => a.id));
+          expect(relay.hopsLeft, label).toBe(Number(orchMod.relay_hops!(maxHops, only.length)));
         }
 
       // Who of the members given a skill is still to answer its question: a reply stopped or failed is no answer.
@@ -2652,6 +2721,727 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const bendTag = (featMod.recommended_decision_preset!(hasGpu) as { $: string }).$;
       expect(recommendedDecisionPreset(hasGpu)).toBe(bendTag === 'PresetWinnowE4b' ? 'winnow-e4b' : 'laya-auto');
     }
+  });
+
+  // Records, restart recovery, timers, a turn put off for a usage limit, reminders, heartbeat, signals, the Stop's hold.
+  it('cross-checks the durable runs against bend/durable.bend', { timeout: stuck(60_000) }, async () => {
+    const dur = await load('durable');
+    const tag = (v: unknown) => (v as { $: string }).$;
+    const statuses: [DurableRunStatus, string][] = [
+      ['running', 'StatusRunning'],
+      ['waiting_user', 'StatusWaitingUser'],
+      ['completed', 'StatusCompleted'],
+      ['failed', 'StatusFailed'],
+      ['aborted', 'StatusAborted'],
+    ];
+    for (const [ts, b] of statuses) {
+      expect(isTerminalRunStatus(ts)).toBe(dur.is_terminal_status!({ $: b }));
+      for (const [ts2, b2] of statuses) expect(canTransitionRunStatus(ts, ts2)).toBe(dur.can_transition_status!({ $: b }, { $: b2 }));
+    }
+
+    const phases: [DurableRunPhase, string][] = [
+      ['planning', 'PhasePlanning'],
+      ['turns', 'PhaseTurns'],
+      ['checks', 'PhaseChecks'],
+      ['auto_fix', 'PhaseAutoFix'],
+      ['lead_review', 'PhaseLeadReview'],
+      ['done', 'PhaseDone'],
+    ];
+    for (const [ts, b] of phases)
+      for (const [ts2, b2] of phases) expect(canAdvancePhase(ts, ts2)).toBe(dur.can_advance_phase!({ $: b }, { $: b2 }));
+
+    // Every run a restart cut off, whatever started it: each input the rule reads, the restart limit on both sides.
+    const steps: Record<string, string> = {
+      StepSettle: 'settle',
+      StepWaitUser: 'wait_user',
+      StepStopped: 'stopped',
+      StepRetryTracked: 'retry_tracked',
+      StepResumeSession: 'resume_session',
+      StepResumeFresh: 'resume_fresh',
+      StepHandBack: 'hand_back',
+      StepAnswer: 'answer',
+      StepAutoFix: 'auto_fix',
+      StepDrainQueue: 'drain_queue',
+    };
+    const nexts: [PendingStep | undefined, string][] = [
+      [undefined, 'NextNone'],
+      ['answer', 'NextAnswer'],
+      ['auto_fix', 'NextAutoFix'],
+      ['drain_queue', 'NextDrainQueue'],
+    ];
+    const seen = new Set<string>();
+    for (const busy of [false, true])
+      for (const waitingUser of [false, true])
+        for (const stopped of [false, true])
+          for (const tracked of [false, true])
+            for (const turnsLeft of [false, true])
+              for (const [next, bNext] of nexts)
+                for (const clean of [false, true])
+                  for (const resumes of [0, 1, 2, 3])
+                    for (const limit of [0, 1, 2]) {
+                      const ts = durableRecoveryStep({
+                        busy,
+                        waitingUser,
+                        stopped,
+                        tracked,
+                        turnsLeft,
+                        ...(next ? { next } : {}),
+                        clean,
+                        resumes,
+                        limit,
+                      });
+                      const b = dur.recovery_of!(busy, waitingUser, stopped, tracked, turnsLeft, { $: bNext }, clean, resumes, limit);
+                      expect(ts).toBe(steps[tag(b)]);
+                      seen.add(ts);
+                    }
+    expect([...seen].sort()).toEqual(Object.values(steps).sort());
+
+    // Restarts in a row on a run whose end keeps its step, each counted as the store counts it: how many take it before
+    // one hands it back, for every step and limit, with restarts to spare and too few.
+    const pending = new Set<string>(['answer', 'auto_fix', 'drain_queue']);
+    for (const [next, bNext] of nexts)
+      for (const limit of [0, 1, 2, 3])
+        for (const fuel of [0, 1, 2, 3, 4, 6]) {
+          let [taken, resumes] = [0, 0];
+          for (let restart = 0; restart < fuel; restart++) {
+            const step = durableRecoveryStep({
+              busy: false,
+              waitingUser: false,
+              stopped: false,
+              tracked: false,
+              turnsLeft: false,
+              ...(next ? { next } : {}),
+              clean: false,
+              resumes,
+              limit,
+            });
+            if (!pending.has(step)) break;
+            taken++;
+            resumes = resumesAfterStep(resumes);
+          }
+          expect(taken).toBe(Number(dur.restarts_taking_step!(fuel, { $: bNext }, 0, limit)));
+          // As the law says: the limit's number of times, given restarts enough; none with no step to take.
+          if (fuel > limit) expect(taken).toBe(next ? limit : 0);
+        }
+
+    const timers: [DurableTimerStatus, string][] = [
+      ['pending', 'TimerPending'],
+      ['claimed', 'TimerClaimed'],
+      ['fired', 'TimerFired'],
+      ['cancelled', 'TimerCancelled'],
+    ];
+    const timerTag = Object.fromEntries(timers.map(([ts, b]) => [b, ts]));
+    for (const [ts, b] of timers) {
+      for (const wake of [0, 1, 2, 3])
+        for (const now of [0, 1, 2, 3]) expect(timerIsDue(ts, wake, now)).toBe(dur.timer_is_due!({ $: b }, wake, now));
+      // A claim left when Harness Relay stopped, at the next start.
+      expect(releasedTimerStatus(ts)).toBe(timerTag[tag(dur.released_timer_status!({ $: b }))]);
+    }
+
+    // A run not over when the next run of its conversation starts: waiting for the user, or handing over (or not).
+    const runTag: Record<string, DurableRunStatus> = {
+      StatusRunning: 'running',
+      StatusWaitingUser: 'waiting_user',
+      StatusCompleted: 'completed',
+      StatusFailed: 'failed',
+      StatusAborted: 'aborted',
+    };
+    const outcomes: [undefined | 'completed' | 'failed' | 'aborted', string][] = [
+      [undefined, 'OutcomeNone'],
+      ['completed', 'OutcomeCompleted'],
+      ['failed', 'OutcomeFailed'],
+      ['aborted', 'OutcomeAborted'],
+    ];
+    for (const status of ['running', 'waiting_user'] as const)
+      for (const [outcome, b] of outcomes)
+        expect(replacedRunStatus(status, outcome)).toBe(runTag[tag(dur.replaced_run_status!(status === 'waiting_user', { $: b }))]);
+
+    // A turn put off for a usage limit: the kind, a stop, a turn itself taken again, a reset to come (or none, or
+    // past), within the longest wait or not.
+    const now = 1_000_000;
+    for (const usage of [false, true])
+      for (const aborted of [false, true])
+        for (const madeUp of [false, true])
+          for (const reset of ['none', 'past', 'near', 'far'] as const) {
+            const resetsAt = reset === 'none' ? undefined : reset === 'past' ? now - 1 : reset === 'near' ? now + 5_000 : now + 50_000;
+            const ts = usageResetWakeAt({
+              kind: usage ? 'usage-limit' : 'connection',
+              aborted,
+              madeUp,
+              ...(resetsAt !== undefined ? { resetsAt } : {}),
+              now,
+              maxWaitMs: 10_000,
+            });
+            const b = dur.may_put_off_for_usage_reset!(
+              { $: usage ? 'ErrUsageLimit' : 'ErrOther' },
+              aborted,
+              madeUp,
+              reset === 'near' || reset === 'far',
+              reset !== 'far',
+            );
+            expect(ts !== undefined).toBe(b);
+            if (ts !== undefined) expect(ts).toBeGreaterThan(resetsAt!);
+          }
+
+    // That turn, at its time: every input, the tries on both sides of the limit.
+    const makeUps: Record<string, string> = { MakeUpTake: 'take', MakeUpLater: 'later', MakeUpGiveUp: 'give_up', MakeUpMoot: 'moot' };
+    const madeSteps = new Set<string>();
+    for (const pending of [false, true])
+      for (const member of [false, true])
+        for (const spokeSince of [false, true])
+          for (const held of [false, true])
+            for (const tries of [0, 1, 2]) {
+              const ts = makeUpStep({ pending, member, spokeSince, held, tries, maxTries: 2 });
+              const b = dur.make_up_step!(pending, member, spokeSince, held, tries < 2);
+              expect(ts).toBe(makeUps[tag(b)]);
+              expect(ts === 'take').toBe(dur.make_up_takes!(b));
+              madeSteps.add(ts);
+            }
+    expect([...madeSteps].sort()).toEqual(Object.values(makeUps).sort());
+
+    for (const waitingUser of [false, true])
+      for (const automationOn of [false, true])
+        for (const reminderOn of [false, true])
+          expect(pauseReminderSends({ waitingUser, automationOn, reminderOn })).toBe(
+            dur.pause_reminder_sends!(waitingUser, automationOn, reminderOn),
+          );
+
+    for (const enabled of [false, true])
+      for (const waitingUser of [false, true])
+        for (const tools of [0, 1, 2])
+          for (const past of [false, true]) {
+            const ts = heartbeatExpired({
+              heartbeatMs: enabled ? 1000 : 0,
+              elapsedMs: past ? 1000 : 999,
+              waitingUser,
+              activeTools: tools,
+            });
+            expect(ts).toBe(dur.heartbeat_expired!(enabled, waitingUser, tools > 0, past));
+          }
+
+    const signals: [DurableSignalStatus, string][] = [
+      ['pending', 'SigPending'],
+      ['delivered', 'SigDelivered'],
+      ['completed', 'SigCompleted'],
+      ['dead_letter', 'SigDeadLetter'],
+    ];
+    const disps: Record<string, string> = {
+      DispDeliver: 'deliver',
+      DispRetry: 'retry',
+      DispDeadLetter: 'dead_letter',
+      DispIgnore: 'ignore',
+    };
+    for (const [ts, b] of signals)
+      for (const attempts of [0, 1, 2, 3])
+        for (const maxAttempts of [1, 2, 3])
+          for (const failed of [false, true]) {
+            const t1 = signalDisposition({ status: ts, attempts, maxAttempts, failed });
+            const b1 = dur.signal_disposition!({ $: b }, attempts, maxAttempts, failed);
+            expect(t1).toBe(disps[tag(b1)]);
+          }
+
+    // The signal of a run that ends: every input.
+    for (const failed of [false, true])
+      for (const stopped of [false, true])
+        for (const waitingUser of [false, true])
+          for (const turnPutOff of [false, true])
+            expect(signalFailsWithRun({ failed, stopped, waitingUser, turnPutOff })).toBe(
+              dur.signal_fails_with_run!(failed, stopped, waitingUser, turnPutOff),
+            );
+
+    // The signal still delivered to a run a restart ends: every input, and the status it is left in (tried again by
+    // `failSignal()`, pending; settled by `completeSignal()`).
+    for (const began of [false, true])
+      for (const handedOver of [false, true])
+        for (const ownChat of [false, true]) {
+          const retried = signalAtRestart({ began, handedOver, ownChat }) === 'retry';
+          expect(retried).toBe(dur.signal_retried_at_restart!(began, handedOver, ownChat));
+          expect(tag(dur.signal_after_restart!(began, handedOver, ownChat))).toBe(retried ? 'SigPending' : 'SigCompleted');
+        }
+
+    // Whether a run a restart cut off waits for the user (`recoverRun()`'s `waitingUser`): every input.
+    for (const chatPaused of [false, true])
+      for (const answersOne of [false, true])
+        for (const turnsLeft of [false, true])
+          expect(waitsAtRestart({ chatPaused, answersOne, turnsLeft })).toBe(dur.waits_at_restart!(chatPaused, answersOne, turnsLeft));
+
+    // Who takes the messages that wait, and those sent while it runs: every kind of run; and the messages through every
+    // run of up to three runs one after another, each of every kind, as `deliverBefore()` takes them.
+    const runKinds: { fixChecks: boolean; madeUp: boolean }[] = [];
+    for (const fixChecks of [false, true])
+      for (const madeUp of [false, true]) {
+        expect(takesWaitingMessages({ fixChecks, madeUp })).toBe(dur.takes_waiting_messages!(fixChecks, madeUp));
+        runKinds.push({ fixChecks, madeUp });
+      }
+    const runsOf = (n: number): (typeof runKinds)[] => (n === 0 ? [[]] : runsOf(n - 1).flatMap((r) => runKinds.map((k) => [...r, k])));
+    for (let len = 0; len <= 3; len++)
+      for (const runs of runsOf(len))
+        for (const n of [0, 1, 3]) {
+          let [left, taken] = [n, 0];
+          for (const run of runs) {
+            if (!takesWaitingMessages(run)) continue;
+            taken += left;
+            left = 0;
+          }
+          const list = runs.reduceRight<unknown>(
+            (tail, k) => ({ $: 'Con', head: dur.takes_waiting_messages!(k.fixChecks, k.madeUp), tail }),
+            { $: 'Nil' },
+          );
+          expect(taken).toBe(Number(dur.taken_by_runs!(list, n)));
+        }
+
+    // The tries an automation's event gets, and the waits between them, in minutes on the model's side: every setting the
+    // limits allow at their ends and around the default, every try.
+    for (const retries of [0, 1, 2, 3, 5]) expect(eventSignalAttempts(retries)).toBe(Number(dur.event_signal_attempts!(retries)));
+    for (const firstMin of [0, 1, 2, 7, 1440])
+      for (const attempt of [0, 1, 2, 3, 4, 6])
+        expect(signalRetryDelayMs(attempt, firstMin * 60_000)).toBe(Number(dur.signal_retry_wait!(attempt, firstMin)) * 60_000);
+
+    // The claims on a chat while a run is set up there (`StartClaims`), on every timeline of two claims (made at a step,
+    // held some steps more) and a Stop at any step: each claim is marked exactly when the model says the Stop marks it,
+    // and the chat is held exactly while one of them is.
+    for (const [made1, live1, made2, live2] of [0, 1, 2, 3].flatMap((m1) =>
+      [0, 1, 2].flatMap((l1) => [0, 1, 2, 3].flatMap((m2) => [0, 1, 2].map((l2) => [m1, l1, m2, l2] as const))),
+    ))
+      for (const stop of [0, 1, 2, 3, 4, 5, 6]) {
+        const claims = new StartClaims();
+        const life = [
+          { made: made1, live: live1, claim: undefined as ReturnType<StartClaims['claim']> | undefined, stopped: false },
+          { made: made2, live: live2, claim: undefined as ReturnType<StartClaims['claim']> | undefined, stopped: false },
+        ];
+        for (let step = 0; step <= 8; step++) {
+          for (const c of life) if (c.made === step) c.claim = claims.claim('chat');
+          if (stop === step) claims.stop('chat');
+          expect(claims.has('chat')).toBe(life.some((c) => dur.claim_held_at!(c.made, step, c.live) as boolean));
+          for (const c of life)
+            if (c.made + c.live === step) {
+              c.stopped = c.claim!.stopped;
+              claims.unclaim('chat', c.claim!);
+            }
+        }
+        for (const c of life) expect(c.stopped).toBe(dur.claim_stopped_by!(c.made, c.live, stop));
+        expect(claims.has('chat')).toBe(false);
+      }
+    // `StartClaims.stop()` resolves only once EVERY claim it marked has been unclaimed, in either order.
+    for (const reverse of [false, true]) {
+      const claims = new StartClaims();
+      const first = claims.claim('chat');
+      const second = claims.claim('chat');
+      let settled = false;
+      const done = claims.stop('chat').then(() => {
+        settled = true;
+      });
+      expect(claims.isStopped('chat')).toBe(true);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      claims.unclaim('chat', reverse ? second : first);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      claims.unclaim('chat', reverse ? first : second);
+      await done;
+      expect(settled).toBe(true);
+      expect(claims.isStopped('chat')).toBe(false);
+    }
+    // A claim knows the run record it holds the chat for, so that Harness Relay stopping meanwhile stops it cleanly.
+    const held = new StartClaims();
+    const restart = held.claim('chat', 'run-1');
+    held.claim('other');
+    expect(held.runIds()).toEqual(['run-1']);
+    held.unclaim('chat', restart);
+    expect(held.runIds()).toEqual([]);
+    // Harness Relay stopping at a step marks clean the runs the claims held then name (`runIds()`), on every timeline of
+    // two claims, each naming a run or none, as the model says (`claim_marked_clean`).
+    for (const [made1, live1, made2, live2] of [0, 1, 2].flatMap((m1) =>
+      [0, 1, 2].flatMap((l1) => [0, 1, 2].flatMap((m2) => [0, 1, 2].map((l2) => [m1, l1, m2, l2] as const))),
+    ))
+      for (const at of [0, 1, 2, 3, 4, 5])
+        for (const names of [
+          [false, false],
+          [true, false],
+          [false, true],
+          [true, true],
+        ] as const) {
+          const claims = new StartClaims();
+          const life = [
+            { made: made1, live: live1, names: names[0], run: 'run-1' },
+            { made: made2, live: live2, names: names[1], run: 'run-2' },
+          ].map((c) => ({ ...c, claim: undefined as ReturnType<StartClaims['claim']> | undefined }));
+          let marked: string[] = [];
+          for (let step = 0; step <= 6; step++) {
+            for (const c of life) if (c.made === step) c.claim = claims.claim('chat', c.names ? c.run : undefined);
+            if (at === step) marked = claims.runIds();
+            for (const c of life) if (c.made + c.live === step) claims.unclaim('chat', c.claim!);
+          }
+          for (const c of life) expect(marked.includes(c.run)).toBe(dur.claim_marked_clean!(c.names, c.made, c.live, at));
+        }
+
+    // What a member's session record holds (`attemptSession()`), while an attempt runs and between attempts, as the
+    // model says (`attempt_record_session`, `attempt_record_seen`): every input, a session from before told again under
+    // its id or another, messages steered in or none, a session a fresh retry set aside or none; the turn's own reply
+    // held by the member's own session alone (`holds_own_reply`), once, also when the record holds it already.
+    const before = ['m1', 'm2'];
+    const given = ['m1', 'm2', 'm3', 'summary'];
+    const setAside = { sessionId: 'aside', seen: ['m0'] };
+    const kinds: Record<string, string> = { RecNone: 'none', RecBefore: 'before', RecBegun: 'begun', RecAside: 'aside' };
+    for (const had of [false, true])
+      for (const told of [false, true])
+        for (const forked of [false, true])
+          for (const said of [false, true])
+            for (const aside of [false, true])
+              for (const [steered, own] of [[], ['m4'], ['m3']].flatMap((st) => [undefined, 'reply', 'm2'].map((o) => [st, o] as const))) {
+                const sessionId = told ? (had && !forked ? 'old' : 'new') : had ? 'old' : undefined;
+                const left = attemptSession({
+                  before: { ...(had ? { sessionId: 'old' } : {}), seen: before },
+                  sessionId,
+                  given,
+                  steered,
+                  said,
+                  ...(own ? { own } : {}),
+                  ...(aside ? { aside: setAside } : {}),
+                });
+                const label = JSON.stringify({ had, told, forked, said, aside, steered, own });
+                const kind = kinds[tag(dur.attempt_record_session!(had, told, said, aside))];
+                expect(left.kind, label).toBe(kind);
+                expect(left.sessionId, label).toBe(
+                  kind === 'before' ? sessionId : kind === 'begun' ? 'new' : kind === 'aside' ? 'aside' : undefined,
+                );
+                const seen = tag(dur.attempt_record_seen!(had, told, said, aside));
+                const held =
+                  seen === 'SeenBefore'
+                    ? before
+                    : seen === 'SeenAside'
+                      ? setAside.seen
+                      : [...given, ...steered.filter((id) => !given.includes(id))];
+                const holdsReply = dur.holds_own_reply!(dur.attempt_record_session!(had, told, said, aside)) as boolean;
+                expect(left.seen, label).toEqual(own && holdsReply && !held.includes(own) ? [...held, own] : held);
+                if (own) expect(left.seen.includes(own), label).toBe(holdsReply || held.includes(own));
+                expect(
+                  dur.record_holds_its_own!(
+                    dur.attempt_record_session!(had, told, said, aside),
+                    dur.attempt_record_seen!(had, told, said, aside),
+                  ),
+                ).toBe(true);
+              }
+
+    // The user's Stop (`stopGate()`, the one decision `start()`, `enqueue()` and an automation's send apply), from either
+    // state, for whoever acts; then every run of up to four events (a Stop, any start but the user's, the user acting),
+    // from either state, one at a time as the orchestrator applies them: the hold after it and how many of them start.
+    const actor: Record<StopActor, string> = { relay: 'ByRelay', user: 'ByUser' };
+    const bendEvent = (e: StopHoldEvent) => (e === 'stop' ? { $: 'HoldStop' } : { $: 'HoldAct', by: { $: actor[e] } });
+    const holdEvents: StopHoldEvent[] = ['stop', 'relay', 'user'];
+    for (const held of [false, true]) {
+      for (const by of ['relay', 'user'] as const) {
+        const b = dur.stop_gate!(held, { $: actor[by] }) as { held: boolean; starts: boolean };
+        expect(stopGate(held, by)).toEqual({ starts: b.starts, held: b.held });
+      }
+      for (const e of holdEvents) expect(stopHoldAfter(held, e)).toBe(dur.stop_hold_after!(held, bendEvent(e)));
+    }
+    const eventRuns = (n: number): StopHoldEvent[][] =>
+      n === 0 ? [[]] : eventRuns(n - 1).flatMap((r) => holdEvents.map((e) => [...r, e]));
+    for (let len = 0; len <= 4; len++)
+      for (const evs of eventRuns(len))
+        for (const from of [false, true]) {
+          let [held, starts] = [from, 0];
+          for (const e of evs) {
+            if (e !== 'stop' && stopGate(held, e).starts) starts++;
+            held = stopHoldAfter(held, e);
+          }
+          const list = evs.reduceRight<unknown>((tail, e) => ({ $: 'Con', head: bendEvent(e), tail }), { $: 'Nil' });
+          expect(held).toBe(dur.hold_after!(list, from));
+          expect(starts).toBe(Number(dur.starts_along!(list, from)));
+        }
+
+    // Who acts (`stopActorOf()`): the user by an act no Stop came after, Harness Relay for anything else, an act a Stop
+    // outdated included, as `act_actor` says from how many Stops came after it.
+    for (const found of [0, 1, 2, 5])
+      for (const since of [0, 1, 2, 3]) {
+        expect(stopActorOf(found, found + since)).toBe(tag(dur.act_actor!({ $: 'UserAct', since })) === 'ByUser' ? 'user' : 'relay');
+      }
+    expect(tag(dur.act_actor!({ $: 'NoAct' }))).toBe('ByRelay');
+    for (const now of [0, 3]) expect(stopActorOf(undefined, now)).toBe('relay');
+
+    // The same, as the orchestrator keeps the hold (`stopHold()`) and tells who acts (`userAct()`, `actorOf()`), and
+    // saves it: from a chat held or not, every run of up to five events: a Stop, an act of the user's reaching the server
+    // (`take`, its count of Stops kept), that act reaching the chat (`land`, the oldest one taken: the user's, or Harness
+    // Relay's once a Stop came after it, as `act_after` says from what came since), any other start, and Harness Relay
+    // started again with the chat as saved (what was on its way gone with the server). The hold in memory and as saved
+    // after each, as the model says (`hold_after`). Then, a request on the chat (`actsFrom()`), from a chat held or not,
+    // every run of up to five events while it is handled: a Stop of the user's (another request's), its own Stop,
+    // anything else; who its act is as it reaches the chat, as `act_after` says, and whether it lands there or is
+    // refused (`refuseOutdated()`), as `act_fate` says.
+    {
+      const db = openDatabase(':memory:');
+      try {
+        type Inner = {
+          userAct: (id: string, refuse?: boolean) => Act | undefined;
+          actorOf: (id: string, act: Act | undefined) => StopActor;
+          stopHold: (id: string, event: StopHoldEvent) => void;
+          actsFrom: <T>(id: string, fn: () => T) => T;
+          refuseOutdated: (id: string, act: Act | undefined) => void;
+          countStop: (id: string) => void;
+          send: (
+            id: string,
+            text: string,
+            uploads?: undefined,
+            interrupt?: boolean,
+            request?: { scope: string; id: string; digest: string },
+            opts?: { by?: 'relay' },
+          ) => Promise<{ queued: boolean }>;
+        };
+        const bendList = (items: unknown[]) => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+        const actorAfter = (evs: string[]) =>
+          tag(dur.act_after!(bendList(evs.map(($) => ({ $ })))) as string) === 'ByUser' ? 'user' : 'relay';
+        let store = new Store(db);
+        let inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
+        store.create({
+          id: 'holds',
+          title: 'Holds',
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: outDir },
+        });
+        const kinds = ['stop', 'take', 'land', 'other', 'restart'] as const;
+        const traces = (n: number): (typeof kinds)[number][][] =>
+          n === 0 ? [[]] : traces(n - 1).flatMap((r) => kinds.map((e) => [...r, e]));
+        let checked = 0;
+        for (let len = 0; len <= 5; len++)
+          for (const evs of traces(len))
+            for (const from of [false, true]) {
+              inner.stopHold('holds', from ? 'stop' : inner.actorOf('holds', inner.userAct('holds')));
+              const model: unknown[] = [];
+              // The acts on their way, oldest first, each with what came since it was taken.
+              const onTheirWay: { act: Act; since: string[] }[] = [];
+              for (const e of evs) {
+                if (e === 'restart') {
+                  store = new Store(db);
+                  inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
+                  onTheirWay.length = 0;
+                  continue;
+                }
+                for (const a of onTheirWay) a.since.push(e === 'stop' ? 'ActStop' : 'ActOther');
+                if (e === 'take') {
+                  onTheirWay.push({ act: inner.userAct('holds')!, since: [] });
+                  continue;
+                }
+                let event: StopHoldEvent;
+                // The chat's Stop: counted, and holding the chat.
+                if (e === 'stop') {
+                  inner.countStop('holds');
+                  event = 'stop';
+                } else if (e === 'land') {
+                  const a = onTheirWay.shift();
+                  if (!a) continue;
+                  event = inner.actorOf('holds', a.act);
+                  expect(event, JSON.stringify({ from, evs })).toBe(actorAfter(a.since));
+                } else event = 'relay';
+                inner.stopHold('holds', event);
+                model.push(bendEvent(event));
+              }
+              const conv = store.get('holds')!;
+              const list = model.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+              const label = JSON.stringify({ from, evs });
+              expect(conv.heldByStop === true, label).toBe(dur.hold_after!(list, from));
+              // Saved as it is in memory.
+              expect(new Store(db).get(conv.id)!.heldByStop, label).toBe(conv.heldByStop);
+              checked++;
+            }
+        expect(checked).toBe(2 * [0, 1, 2, 3, 4, 5].reduce((n, l) => n + kinds.length ** l, 0));
+        const actEvs = ['ActStop', 'OwnStop', 'ActOther'] as const;
+        const actRuns = (n: number): (typeof actEvs)[number][][] =>
+          n === 0 ? [[]] : actRuns(n - 1).flatMap((r) => actEvs.map((e) => [...r, e]));
+        const fateOf = (act: Act | undefined) => {
+          try {
+            inner.refuseOutdated('holds', act);
+            return 'ActLands';
+          } catch (err) {
+            expect(err).toMatchObject({ status: 409, code: STOP_HELD });
+            return 'ActRefused';
+          }
+        };
+        let acted = 0;
+        for (let len = 0; len <= 5; len++)
+          for (const evs of actRuns(len))
+            for (const from of [false, true]) {
+              inner.stopHold('holds', from ? 'stop' : inner.actorOf('holds', inner.userAct('holds')));
+              const [by, fate, taken] = inner.actsFrom('holds', () => {
+                for (const e of evs) {
+                  // The chat's Stop pressed in another request on the chat; or this request's own (Stop and ask this
+                  // instead), each holding the chat as they would.
+                  if (e === 'ActStop') inner.actsFrom('holds', () => inner.countStop('holds'));
+                  else if (e === 'OwnStop') inner.countStop('holds');
+                  if (e !== 'ActOther') inner.stopHold('holds', 'stop');
+                }
+                const act = inner.userAct('holds', false);
+                // Taking it refuses it as `refuseOutdated()` does.
+                let took = 'ActLands';
+                try {
+                  inner.userAct('holds');
+                } catch (err) {
+                  expect(err).toMatchObject({ status: 409, code: STOP_HELD });
+                  took = 'ActRefused';
+                }
+                return [inner.actorOf('holds', act), fateOf(act), took] as const;
+              });
+              const label = JSON.stringify({ from, evs });
+              expect(by, label).toBe(actorAfter(evs));
+              const since = dur.since_after!(bendList(evs.map(($) => ({ $ }))), 0);
+              // Held or not, the same (`act_fate` reads no hold).
+              expect(fate, label).toBe(tag(dur.act_fate!({ $: 'UserAct', since }) as string));
+              expect(taken, label).toBe(fate);
+              acted++;
+            }
+        expect(acted).toBe(2 * [0, 1, 2, 3, 4, 5].reduce((n, l) => n + actEvs.length ** l, 0));
+        // An act a Stop outdated, once the user's own act ended that Stop's hold: refused all the same.
+        const outdated = inner.userAct('holds')!;
+        inner.countStop('holds');
+        inner.stopHold('holds', 'stop');
+        inner.stopHold('holds', inner.actorOf('holds', inner.userAct('holds')));
+        expect(store.get('holds')!.heldByStop).toBeUndefined();
+        expect(inner.actorOf('holds', outdated)).toBe('relay');
+        expect(fateOf(outdated)).toBe(tag(dur.act_fate!({ $: 'UserAct', since: 1 }) as string));
+        expect(fateOf(outdated)).toBe('ActRefused');
+        // A card's Stop (a hold, no count) outdates nothing.
+        const before = inner.userAct('holds')!;
+        inner.stopHold('holds', 'stop');
+        expect(fateOf(before)).toBe('ActLands');
+        // Harness Relay's always lands.
+        expect(tag(dur.act_fate!({ $: 'NoAct' }) as string)).toBe('ActLands');
+        expect(fateOf(undefined)).toBe('ActLands');
+        // What an act does to the hold (`act_effects`): an outdated one nothing, Stop and ask this instead its own Stop
+        // first, the user's act then going as theirs, Harness Relay's as Harness Relay's.
+        const effects = (a: unknown, stops: boolean) => {
+          const out: string[] = [];
+          for (
+            let l = dur.act_effects!(a, stops) as { $: string; head?: { $: string; by?: { $: string } }; tail?: unknown };
+            l.$ === 'Con';
+            l = l.tail as typeof l
+          )
+            out.push(l.head!.$ === 'HoldStop' ? 'stop' : l.head!.by!.$);
+          return out;
+        };
+        for (const stops of [false, true]) {
+          expect(effects({ $: 'UserAct', since: 1 }, stops)).toEqual([]);
+          expect(effects({ $: 'UserAct', since: 0 }, stops)).toEqual([...(stops ? ['stop'] : []), 'ByUser']);
+          expect(effects({ $: 'NoAct' }, stops)).toEqual(['ByRelay']);
+        }
+        // And as the orchestrator does it (`send()`), into a chat whose run still winds down (what is sent waits in the
+        // queue), held or not: the user's message, sent plainly, with Stop and ask this instead (`interrupt`), or while
+        // the lead member reviews (it stops the review alone), as the first attempt of its request or a later one, taken
+        // before a Stop of theirs (another request's) or not; and Harness Relay's own message, which never asks to stop
+        // anything (only the messages route sends `interrupt`, and an opening is refused while the lead member reviews).
+        // What it does to the hold (`stopHold()`), in order, is what `act_effects` says, the hold after it what
+        // `hold_after` says from there, and what it adds to the user's Stops (`countStop()`) what `act_count` says.
+        const runs = (inner as unknown as { runs: Map<string, unknown> }).runs;
+        const reviewing = (inner as unknown as { reviewing: Set<string> }).reviewing;
+        const stops = (inner as unknown as { stops: Map<string, number> }).stops;
+        const counts = (a: unknown, pressed: boolean, counted: boolean) => Number(dur.act_count!(a, pressed, counted));
+        const holdNow = inner.stopHold.bind(inner);
+        let seen: string[] = [];
+        (inner as unknown as { stopHold: (id: string, event: StopHoldEvent, marks?: boolean) => void }).stopHold = (id, event, marks) => {
+          seen.push(event === 'stop' ? 'stop' : event === 'user' ? 'ByUser' : 'ByRelay');
+          (holdNow as (id: string, event: StopHoldEvent, marks?: boolean) => void)(id, event, marks);
+        };
+        let sent = 0;
+        for (const from of [false, true])
+          for (const a of [{ $: 'UserAct', since: 0 }, { $: 'UserAct', since: 1 }, { $: 'NoAct' }] as const)
+            for (const kind of a.$ === 'NoAct' ? (['plain'] as const) : (['plain', 'ask', 'review'] as const))
+              for (const again of a.$ === 'NoAct' ? [false] : [false, true]) {
+                const label = JSON.stringify({ from, a, kind, again });
+                const request = { scope: 'send/holds', id: `r${sent}`, digest: 'd' };
+                const opts = a.$ === 'NoAct' ? { by: 'relay' as const } : {};
+                const clear = () => {
+                  const conv = store.get('holds')!;
+                  delete conv.queue;
+                  store.saveQueue(conv);
+                };
+                const plant = () => {
+                  runs.set('holds', { abort: new AbortController(), done: Promise.resolve() });
+                  if (kind === 'review') reviewing.add('holds');
+                };
+                const unplant = () => {
+                  runs.delete('holds');
+                  reviewing.delete('holds');
+                };
+                // A later attempt: its first went through as the user's own act, and counted what it counted.
+                let counted = false;
+                if (again) {
+                  plant();
+                  const before = stops.get('holds') ?? 0;
+                  await inner.actsFrom('holds', () => inner.send('holds', 'MESSAGE', undefined, kind === 'ask', request, opts));
+                  const added = (stops.get('holds') ?? 0) - before;
+                  expect(added, label).toBe(counts({ $: 'UserAct', since: 0 }, kind === 'ask', false));
+                  counted = added > 0;
+                  unplant();
+                }
+                clear();
+                holdNow('holds', from ? 'stop' : 'user');
+                plant();
+                let added = 0;
+                const outcome = await inner.actsFrom('holds', async () => {
+                  // A Stop of the user's in another request while this one was on its way, holding the chat.
+                  if (a.$ === 'UserAct' && a.since > 0) {
+                    inner.actsFrom('holds', () => inner.countStop('holds'));
+                    holdNow('holds', 'stop');
+                  }
+                  const heldThen = store.get('holds')!.heldByStop === true;
+                  seen = [];
+                  const before = stops.get('holds') ?? 0;
+                  try {
+                    await inner.send('holds', 'MESSAGE', undefined, kind === 'ask', request, opts);
+                  } catch (err) {
+                    expect(err, label).toMatchObject({ status: 409, code: STOP_HELD });
+                  }
+                  added = (stops.get('holds') ?? 0) - before;
+                  return heldThen;
+                });
+                unplant();
+                const model = effects(a, kind !== 'plain');
+                expect(seen, label).toEqual(model);
+                const list = bendList(model.map((e) => bendEvent(e === 'stop' ? 'stop' : e === 'ByUser' ? 'user' : 'relay')));
+                expect(store.get('holds')!.heldByStop === true, label).toBe(dur.hold_after!(list, outcome));
+                expect(added, label).toBe(counts(a, kind === 'ask', counted));
+                // Nothing of an outdated act is kept: no message waits.
+                expect(store.get('holds')!.queue?.length ?? 0, label).toBe(model.length ? 1 : 0);
+                sent++;
+              }
+        expect(sent).toBe(26);
+        // The model itself: one Stop for a press that lands, the first time; none for anything else.
+        expect(counts({ $: 'UserAct', since: 0 }, true, false)).toBe(1);
+        for (const [a, pressed, counted] of [
+          [{ $: 'UserAct', since: 0 }, true, true],
+          [{ $: 'UserAct', since: 0 }, false, false],
+          [{ $: 'UserAct', since: 1 }, true, false],
+          [{ $: 'NoAct' }, true, false],
+        ] as const)
+          expect(counts(a, pressed, counted)).toBe(0);
+      } finally {
+        db.close();
+      }
+    }
+
+    // What holds a chat for the user: every combination of the six holds.
+    for (let bits = 0; bits < 64; bits++) {
+      const [stopped, pause, plan, designFailed, checks, handedBack] = [0, 1, 2, 3, 4, 5].map((i) => Boolean(bits & (1 << i))) as [
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+      ];
+      expect(heldForUser({ stopped, pause, plan, designFailed, checks, handedBack })).toBe(
+        dur.held_for_user!(stopped, pause, plan, designFailed, checks, handedBack),
+      );
+    }
+
+    for (const fresh of [false, true])
+      for (const max of [0, 100])
+        for (const raw of [50, 100, 101])
+          expect(shouldContinueAsNew(fresh, raw, max)).toBe(dur.should_continue_as_new!(fresh, max > 0, raw > max));
   });
 
   it('lead member agent config matches Bend: which config each lead run uses, and the subagents, workflows and ultracode it may have', async () => {

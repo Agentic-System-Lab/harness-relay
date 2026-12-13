@@ -796,6 +796,35 @@ test.describe('on a phone', () => {
     expect(await sideways()).toBeLessThanOrEqual(1);
   });
 
+  test.describe("a member that ran out of its plan's usage", () => {
+    // Its usage says the plan is used up, and when it resets.
+    test.use({ serverEnv: { E2E_EXHAUSTED_CLIS: 'claude' } });
+
+    test("its reply's Cancel of the answer after the reset is a 44px target, under the sentence at 320px, and takes it away", async ({
+      page,
+      relay,
+    }) => {
+      await page.setViewportSize({ width: 320, height: viewport.height });
+      await openTeamChat(page, relay, [
+        { name: 'Claude', provider: 'claude' },
+        { name: 'Codex', provider: 'codex' },
+      ]);
+      await composer(page).fill('Compare the vendors e2e:usagelimit@claude');
+      await page.getByRole('button', { name: 'Send' }).tap();
+      await finishedReply(page, 'Codex');
+      const line = replies(page, 'Claude').last().locator('.limit-retry');
+      const cancel = line.getByRole('button', { name: "Cancel @Claude's answer once the limit resets" });
+      await expect(cancel).toBeVisible();
+      await cancel.scrollIntoViewIfNeeded();
+      const [text, button] = await Promise.all([line.locator('.muted').boundingBox(), cancel.boundingBox()]);
+      expect(button!.height).toBeGreaterThanOrEqual(44);
+      expect(button!.y).toBeGreaterThanOrEqual(text!.y + text!.height - 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+      await cancel.tap();
+      await expect(line).toHaveCount(0);
+    });
+  });
+
   test.describe("a member's name of 32 letters with no spaces", () => {
     // Focus reading on, as by default for users: the round's digest names the members too.
     test.use({ serverEnv: { RELAY_FOCUS_READING: 'on' } });

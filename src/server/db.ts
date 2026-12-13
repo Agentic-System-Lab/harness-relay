@@ -895,6 +895,126 @@ const MIGRATIONS: string[] = [
     created_at      INTEGER NOT NULL
   );
   CREATE INDEX task_openings_group ON task_openings(group_id);`,
+  // 71: durable runs (docs/proposals/durable-runs.md): one record for each run (`durable_runs`: its status, phase,
+  // checkpoint and restarts), the timers that wake something later (`durable_timers`: a member's turn put off until a
+  // usage limit resets, a model passed over, a pause reminder, a signal or a queued job's wake tried again), what
+  // starts a run from outside (`durable_signals`, at most once for each key, with the run it was delivered to) and the
+  // run log (`run_events`), and what each Muse Code session was made with (`cli_session_grants`: its permission and
+  // denied paths, hashed), so that it resumes after a restart under the same. Where a run's turns stood (`conversations.resume`) and a tracking schedule's run in flight
+  // (`tracking.inFlight`) move into run records, and are no longer kept there; a conversation that had both keeps the
+  // turns (one run at a time), and the schedule's goal goes on at its next time.
+  `CREATE TABLE IF NOT EXISTS durable_runs (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    status          TEXT NOT NULL,
+    phase           TEXT NOT NULL,
+    origin          TEXT NOT NULL,
+    checkpoint      TEXT NOT NULL,
+    resumes         INTEGER NOT NULL DEFAULT 0,
+    clean           INTEGER NOT NULL DEFAULT 0,
+    started_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    ended_at        INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS durable_runs_conv_status ON durable_runs(conversation_id, status, updated_at);
+  CREATE INDEX IF NOT EXISTS durable_runs_active ON durable_runs(status);
+
+  CREATE TABLE IF NOT EXISTS durable_timers (
+    id              TEXT PRIMARY KEY,
+    kind            TEXT NOT NULL,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE CASCADE,
+    run_id          TEXT REFERENCES durable_runs(id) ON DELETE CASCADE,
+    dedupe_key      TEXT UNIQUE,
+    wake_at         INTEGER NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    payload         TEXT NOT NULL,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS durable_timers_due ON durable_timers(status, wake_at);
+  CREATE INDEX IF NOT EXISTS durable_timers_conv ON durable_timers(conversation_id, status);
+
+  CREATE TABLE IF NOT EXISTS durable_signals (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    idempotency_key TEXT UNIQUE,
+    payload         TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    max_attempts    INTEGER NOT NULL DEFAULT 3,
+    run_id          TEXT,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS durable_signals_conv ON durable_signals(conversation_id, status, created_at);
+
+  CREATE TABLE IF NOT EXISTS run_events (
+    seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          TEXT REFERENCES durable_runs(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL,
+    detail          TEXT,
+    created_at      INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS run_events_run ON run_events(run_id, seq);
+  CREATE INDEX IF NOT EXISTS run_events_conv ON run_events(conversation_id, seq);
+
+  CREATE TABLE IF NOT EXISTS cli_session_grants (
+    cli             TEXT NOT NULL,
+    session_id      TEXT NOT NULL,
+    grant_hash      TEXT NOT NULL,
+    at              INTEGER NOT NULL,
+    PRIMARY KEY (cli, session_id)
+  );
+
+  INSERT INTO durable_runs (id, conversation_id, status, phase, origin, checkpoint, resumes, clean, started_at, updated_at, ended_at)
+    SELECT lower(hex(randomblob(16))), id, 'running', 'turns', 'user',
+           json_object('resume', json_remove(json(resume), '$.resumes', '$.clean'), 'lang', json_extract(resume, '$.lang'),
+                       'at', coalesce(json_extract(resume, '$.at'), 0)),
+           coalesce(json_extract(resume, '$.resumes'), 0), coalesce(json_extract(resume, '$.clean'), 0),
+           coalesce(json_extract(resume, '$.at'), 0), coalesce(json_extract(resume, '$.at'), 0), NULL
+      FROM conversations WHERE resume IS NOT NULL AND json_valid(resume);
+  UPDATE conversations SET resume = NULL WHERE resume IS NOT NULL;
+
+  INSERT INTO durable_runs (id, conversation_id, status, phase, origin, checkpoint, resumes, clean, started_at, updated_at, ended_at)
+    SELECT lower(hex(randomblob(16))), json_extract(s.tracking, '$.inFlight.chatId'), 'running', 'turns', 'schedule',
+           json_object('tracking', json_object('sourceId', s.conversation_id, 'due', json_extract(s.tracking, '$.inFlight.due'),
+                                               'attempt', coalesce(json_extract(s.tracking, '$.inFlight.attempt'), 0),
+                                               'retries', json('true')),
+                       'lang', s.lang, 'at', s.updated_at),
+           0, 0, s.updated_at, s.updated_at, NULL
+      FROM schedules s
+     WHERE json_valid(s.tracking) AND json_extract(s.tracking, '$.inFlight.chatId') IS NOT NULL
+       AND json_extract(s.tracking, '$.inFlight.due') IS NOT NULL
+       AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = json_extract(s.tracking, '$.inFlight.chatId'))
+       AND NOT EXISTS (SELECT 1 FROM durable_runs r WHERE r.conversation_id = json_extract(s.tracking, '$.inFlight.chatId'));
+  UPDATE schedules SET tracking = json_remove(tracking, '$.inFlight')
+   WHERE json_valid(tracking) AND json_extract(tracking, '$.inFlight') IS NOT NULL;`,
+  // 72: what an automation's fixed command found while its chat could not take it, kept with the automation for its
+  // next try (`schedules.held_event`: the event and its source, as JSON, for the command the row names), across a
+  // restart too, and gone with the automation, or once its command changes (`Store.saveSchedule()`).
+  `ALTER TABLE schedules ADD COLUMN held_event TEXT;`,
+  // 73: the signals delivered to a run, and its timers, found by it as the run ends (`durable_signals_run`,
+  // `durable_timers_run`). Also what unreleased builds of 71 and 72 left in a development database, which those
+  // migrations, applied there already, never make again: the table of Muse Code's session grants, and signals of a kind
+  // no build reads any more (what a fixed command found, now kept with its automation).
+  `CREATE INDEX IF NOT EXISTS durable_signals_run ON durable_signals(run_id, status);
+  CREATE INDEX IF NOT EXISTS durable_timers_run ON durable_timers(run_id, status);
+  CREATE TABLE IF NOT EXISTS cli_session_grants (
+    cli             TEXT NOT NULL,
+    session_id      TEXT NOT NULL,
+    grant_hash      TEXT NOT NULL,
+    at              INTEGER NOT NULL,
+    PRIMARY KEY (cli, session_id)
+  );
+  DELETE FROM durable_signals WHERE kind NOT IN ('event_trigger', 'webhook', 'job_ended');`,
+  // 74: the user's Stop holds the chat until they go on (`conversations.held_by_stop`: Harness Relay starts nothing there
+  // by itself meanwhile, across a restart too), and an automation's own id (`schedules.made_id`, made when it is first
+  // saved): the signals of one deleted and made again in its chat name the first, and are never sent to the second.
+  `ALTER TABLE conversations ADD COLUMN held_by_stop INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE schedules ADD COLUMN made_id TEXT;
+  UPDATE schedules SET made_id = lower(hex(randomblob(16))) WHERE made_id IS NULL;`,
 ];
 
 /**

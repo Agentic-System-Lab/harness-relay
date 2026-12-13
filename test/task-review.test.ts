@@ -13,7 +13,7 @@ import { handBackOf, handBackReason, handedBack } from '../src/shared/handBack';
 import { AlertTracker, alertDetail } from '../src/shared/notify';
 import { alertPayload } from '../src/server/alerts';
 import { t, withLang } from '../src/server/i18n';
-import { TASK_LIMITS, type ChatMessage, type Conversation, type TaskReview } from '../src/shared/types';
+import { STOP_HELD, TASK_LIMITS, type ChatMessage, type Conversation, type TaskReview } from '../src/shared/types';
 import { slow } from './timeouts';
 
 const json = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```';
@@ -169,6 +169,26 @@ describe('a project whose tasks the user reviews', () => {
     });
   });
 
+  it('refuses a Start now the user pressed Stop after while it was on its way, the task still waiting to start', async () => {
+    settings.setDefaultCwd(project);
+    const g = project_('manual');
+    fake.draftReply = json(PLAN);
+    fake.gate = new Promise(() => undefined); // The rules never finish.
+    orchestrator.planProject(g, 'auto');
+    await vi.waitFor(() => expect(store.taskOpenings(g)).toHaveLength(1));
+    const convId = store.taskOpenings(g)[0]!.convId;
+    // Their click reaches the server, then the chat's Stop there (nothing going: counted, no hold).
+    const before = orchestrator.userAct(convId);
+    orchestrator.stop(convId);
+    await expect(orchestrator.openTaskNow(convId, before)).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    expect(userMessages(convId)).toEqual([]);
+    expect(store.taskOpenings(g).map((o) => o.convId)).toEqual([convId]);
+    // Done again, from after the Stop: it starts.
+    await orchestrator.openTaskNow(convId);
+    expect(userMessages(convId)).toHaveLength(1);
+    for (const th of store.taskThreads(g)) await orchestrator.stop(th.id);
+  });
+
   it('lets the user start a waiting task now, once', async () => {
     settings.setDefaultCwd(project);
     const g = project_('manual');
@@ -285,9 +305,15 @@ describe('a project whose tasks the user reviews', () => {
       };
       schema.messages.push(reply);
       store.saveMessage(schema.id, reply, true);
-      // Where the turns stood, as a server that stopped left it (as the next start reads it): Alice had answered.
-      schema.resume = { mode: 'relay', active: ['a'], rest: [], participants: ['a', 'b'], round: 1, rounds: 1, resumes: 0, lang: 'en', at };
-      store.saveResume(schema.id, schema.resume);
+      // The run's record, as a server that stopped left it (as the next start reads it): Alice had answered.
+      store.durable.createRun({
+        conversationId: schema.id,
+        origin: 'user',
+        checkpoint: {
+          resume: { mode: 'relay', active: ['a'], rest: [], participants: ['a', 'b'], round: 1, rounds: 1, lang: 'en', at },
+          lang: 'en',
+        },
+      });
       store.setTaskDepends(api.id, g, [schema.id]);
       store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
       await orchestrator.resumeInterrupted();
@@ -297,6 +323,34 @@ describe('a project whose tasks the user reviews', () => {
       orchestrator.approveTask(schema.id);
       await vi.waitFor(() => expect(userMessages(api.id)).toHaveLength(1));
       await finish(api.id);
+    });
+  });
+
+  it("asks at startup for the review of a task whose run's end was to start a fix that starts nothing now, as a run's end does", async () => {
+    await withLang('en', async () => {
+      const g = project_('manual');
+      const [schema, api] = twoTasks(g);
+      const reply: ChatMessage = {
+        id: 'r1',
+        author: { kind: 'agent', agentId: 'a' },
+        agentName: 'Alice',
+        createdAt: Date.now() + 1,
+        status: 'done',
+        parts: [{ type: 'text', text: 'Schema done.' }],
+      };
+      schema.messages.push(reply);
+      store.saveMessage(schema.id, reply, true);
+      // Its turns over, its end about to start a fix of the team checks whose result is gone since.
+      store.durable.createRun({
+        conversationId: schema.id,
+        origin: 'user',
+        checkpoint: { autoFixNext: { messageId: 'gone', agentId: 'a', attempt: 1 }, lang: 'en' },
+      });
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
+      await orchestrator.resumeInterrupted();
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
+      expect(userMessages(api.id)).toEqual([]);
     });
   });
 
@@ -340,18 +394,15 @@ describe('a project whose tasks the user reviews', () => {
       schema.messages.push(reply);
       store.saveMessage(schema.id, reply, true);
       // Bob was cut off, and Relay has carried this run on as often as it may.
-      schema.resume = {
-        mode: 'relay',
-        active: ['b'],
-        rest: [],
-        participants: ['a', 'b'],
-        round: 1,
-        rounds: 1,
+      store.durable.createRun({
+        conversationId: schema.id,
+        origin: 'user',
         resumes: 99,
-        lang: 'en',
-        at,
-      };
-      store.saveResume(schema.id, schema.resume);
+        checkpoint: {
+          resume: { mode: 'relay', active: ['b'], rest: [], participants: ['a', 'b'], round: 1, rounds: 1, lang: 'en', at },
+          lang: 'en',
+        },
+      });
       store.setTaskDepends(api.id, g, [schema.id]);
       store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'en');
       await orchestrator.resumeInterrupted();
@@ -550,7 +601,7 @@ describe('a project that goes on by itself', () => {
     store.holdTaskOpening(g, api.id, 'Build the endpoints', false, 'zh-TW');
     fake.gates.Alice = new Promise(() => undefined);
     await withLang('en', () => orchestrator.openTaskNow(api.id));
-    await vi.waitFor(() => expect(store.get(api.id)!.resume).toMatchObject({ lang: 'zh-TW' }));
+    await vi.waitFor(() => expect(store.durable.activeRun(api.id)?.checkpoint).toMatchObject({ lang: 'zh-TW' }));
     await orchestrator.stop(api.id);
     fake.gates = {};
   });
@@ -584,6 +635,87 @@ describe('a project that goes on by itself', () => {
     }
     expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['My own start']);
     expect(store.taskOpenings(g)).toEqual([]);
+  });
+
+  it("keeps a waiting task's first message while the user's Stop holds its chat as its tasks let it go, and sends it on their Start now or Read, which end the hold", async () => {
+    const g = project_('auto');
+    fake.gate = new Promise(() => undefined);
+    const heldByStop = (id: string) => {
+      const c = store.get(id)!;
+      c.heldByStop = true;
+      store.saveHeldByStop(c);
+    };
+    for (const how of ['start', 'read'] as const) {
+      const [schema, api] = twoTasks(g);
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+      // Held by a Stop of the user's in it (a fixed command's card, say).
+      heldByStop(api.id);
+      // Its tasks let it go: Harness Relay's own start, which the Stop holds back; the message kept.
+      store.setTaskDepends(api.id, g, []);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      orchestrator.releaseOpenings(g);
+      await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+      warn.mockRestore();
+      expect(userMessages(api.id), how).toEqual([]);
+      expect(
+        store.taskOpenings(g).map((o) => o.convId),
+        how,
+      ).toContain(api.id);
+      expect(store.get(api.id)!.heldByStop, how).toBe(true);
+      // The user's own act: sent, the hold ended.
+      if (how === 'start') await orchestrator.openTaskNow(api.id);
+      else {
+        store.addTaskMessage(g, { from: from(schema), to: to(api), text: 'The users table has an email column.' });
+        await orchestrator.readTaskMessages(g, api.id);
+      }
+      expect(
+        userMessages(api.id).map((m) => textOf(m)),
+        how,
+      ).toEqual(['Build the endpoints']);
+      expect(
+        store.taskOpenings(g).map((o) => o.convId),
+        how,
+      ).not.toContain(api.id);
+      expect(store.get(api.id)!.heldByStop, how).toBeUndefined();
+      await orchestrator.stop(api.id);
+    }
+  });
+
+  it('refuses a Read the user pressed Stop after while it was on its way, before the first message of a task they wrote in is dropped', async () => {
+    const g = project_('auto');
+    const [schema, api] = twoTasks(g);
+    store.setTaskDepends(api.id, g, [schema.id]);
+    store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+    store.addTaskMessage(g, { from: from(schema), to: to(api), text: 'The users table has an email column.' });
+    // The user wrote in it meanwhile: its first message is forgotten as it starts (`readTaskMessages()`).
+    const mine: ChatMessage = {
+      id: 'mine',
+      author: { kind: 'user' },
+      createdAt: Date.now(),
+      status: 'done',
+      parts: [{ type: 'text', text: 'Mine.' }],
+    };
+    api.messages.push(mine);
+    store.saveMessage(api.id, mine, true);
+    let go!: () => void;
+    const body = new Promise<void>((r) => (go = r));
+    const reading = orchestrator.actsFrom(api.id, async () => {
+      await body;
+      return orchestrator.readTaskMessages(g, api.id);
+    });
+    // The chat's Stop, another request, with nothing going: counted, the chat not held.
+    orchestrator.actsFrom(api.id, () => orchestrator.stop(api.id));
+    go();
+    await expect(reading).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    expect(store.taskOpenings(g).map((o) => o.convId)).toEqual([api.id]);
+    expect(Object.keys(store.taskWaiting(g))).toEqual([api.id]);
+    expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['Mine.']);
+    // Read again, from after the Stop: its waiting messages are read, its first message forgotten.
+    fake.gate = new Promise(() => undefined);
+    await orchestrator.readTaskMessages(g, api.id);
+    expect(store.taskOpenings(g)).toEqual([]);
+    await orchestrator.stop(api.id);
   });
 
   it('starts a waiting task with its first message when the user reads its waiting messages now', async () => {

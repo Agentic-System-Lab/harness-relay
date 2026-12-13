@@ -1,4 +1,25 @@
 import type { FollowUpSource } from '../shared/followUp';
+import { STOP_HELD } from '../shared/types';
+import { ApiError } from './api';
+
+/**
+ * Whether a message refused as it was sent goes again as an ordinary message, which queues: one following up on the
+ * member who answered last by default (not a reply the user picked; never with skills, which are for their members now
+ * or not at all), when the team started something meanwhile (an automation, an automatic fix: 409). Never one the user
+ * pressed Stop after while it was on its way (`STOP_HELD`): theirs to send again, the box keeping it.
+ */
+export function sendsAgainPlain(err: unknown, followUp: string | undefined, picked: boolean, skills: boolean): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status === 409 &&
+    err.code !== STOP_HELD &&
+    followUp !== undefined &&
+    followUp !== '' &&
+    followUp !== 'team' &&
+    !picked &&
+    !skills
+  );
+}
 
 /** Who answers what the message box sends now, shown above it before it is sent. */
 export interface FollowUpRoute {

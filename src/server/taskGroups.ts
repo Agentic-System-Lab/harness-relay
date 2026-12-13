@@ -71,10 +71,13 @@ export function wakesInARow(messages: readonly ChatMessage[]): number {
   return n;
 }
 
-/** Whether the user stopped the chat's latest reply (and has written nothing since): its project messages then wait for them. */
+/**
+ * Whether the user stopped the chat's latest reply (and has written nothing since): its project messages then wait for
+ * them. A reply cut off when Harness Relay stopped (`interrupted`) is not the user's Stop.
+ */
 export function stoppedLast(messages: readonly ChatMessage[]): boolean {
   const last = messages.findLast((m) => m.author.kind !== 'system');
-  return last?.author.kind === 'agent' && last.status === 'aborted';
+  return last?.author.kind === 'agent' && last.status === 'aborted' && !last.interrupted;
 }
 
 /**

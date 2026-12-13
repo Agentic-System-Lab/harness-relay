@@ -8,7 +8,10 @@ import {
   type ServerLimits,
 } from '../shared/types';
 
-export type LimitGroupId = 'team' | 'recovery' | 'jobs';
+export type LimitGroupId = 'team' | 'recovery' | 'automations' | 'jobs';
+
+/** The element id of a group of Runtime limits: a folded row, opened by Settings' search (`openAnchor()`). */
+export const limitGroupAnchor = (group: LimitGroupId) => `settings-limits-${group}`;
 
 /** Runtime limits grouped as Settings → Advanced → Runtime limits presents them. */
 export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLimitKey[] }[] = [
@@ -18,7 +21,11 @@ export const LIMIT_GROUPS: readonly { id: LimitGroupId; keys: readonly ServerLim
   },
   {
     id: 'recovery',
-    keys: ['turnRetries', 'modelSwitches', 'restartResumes'],
+    keys: ['turnRetries', 'modelSwitches', 'restartResumes', 'turnHeartbeatMinutes', 'freshHistoryMaxChars'],
+  },
+  {
+    id: 'automations',
+    keys: ['eventRetries', 'eventRetryMinutes', 'pauseReminderHours'],
   },
   {
     id: 'jobs',

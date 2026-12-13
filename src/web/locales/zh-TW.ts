@@ -1647,6 +1647,9 @@ export const zhTW = {
     retry: '重試',
     followUp: (name: string, lead = false) => `追問 ${lead ? name : `@${name}`}`,
     retryTitle: '讓這位成員重新回答',
+    limitRetry: (name: string, when: string) => `方案的額度重置後，@${name} 會在 ${when} 自己再回覆一次。`,
+    limitRetryCancel: '取消',
+    limitRetryCancelLabel: (name: string) => `取消 @${name} 在額度重置後自動再回覆`,
     share: '分享',
     shareTitle: '把到這則回覆為止的對話複製或分享出去',
     branch: '分支對話',
@@ -2737,6 +2740,7 @@ export const zhTW = {
       `資料夾「${name}」裡的「${path}」在有些系統上會和另一個名稱撞在一起（只差大小寫，或同名的檔案和資料夾），沒有附加。`,
     folderPickedEmpty: '這個資料夾裡沒有可以附加的檔案。',
     readFailed: '無法讀取附加的檔案。',
+    stopOutdated: '你在這之後按了停止：要繼續，請再做一次',
   },
 
   /** Settings → Advanced → Labs: experimental ways assistants use Harness Relay's own tools, one at a time (`LabsSettings.tsx`). */
@@ -4941,12 +4945,20 @@ export const zhTW = {
 
   runtimeLimits: {
     title: '執行上限與環境參數',
-    hint: '動態調整影響團隊規模、回合逾時、自動修正、失敗後的復原與背景工作的上限。儲存後立即生效，不需要重新啟動伺服器；這裡儲存的值優先於啟動時的環境變數。',
+    hint: '動態調整影響團隊規模、回合逾時、自動修正、失敗後的復原、自動化的事件重試與提醒，以及背景工作的上限。儲存後立即生效，不需要重新啟動伺服器；這裡儲存的值優先於啟動時的環境變數。',
     groups: {
       team: '團隊與問答',
       recovery: '失敗與重新啟動',
+      automations: '自動化',
       jobs: '背景工作',
     },
+    groupHints: {
+      team: '團隊人數、回合時限、檢查自動修正、帳號數',
+      recovery: '重試、換模型、重新啟動後接續、沒動靜的回合、長對話',
+      automations: '失敗事件的重送，以及等你回答時的提醒',
+      jobs: '同時幾個、最長多久、連續叫醒幾次',
+    },
+    groupNeedsFix: '有值需要修正',
     sources: {
       saved: '已自訂',
       env: '來自環境變數',
@@ -5014,6 +5026,35 @@ export const zhTW = {
         description:
           'Harness Relay 停止時（重新啟動、更新、當掉）被打斷的回覆，在它再次啟動後自動接著做，最多連續幾次。設為 0 就等你按「繼續」。',
         unit: '次',
+      },
+      turnHeartbeatMinutes: {
+        label: '回合沒有動靜多久就重試',
+        description:
+          '成員的 CLI 多久完全沒有動靜，就當它卡住了：停下這一回合再試一次。它在跑的指令、等你核准或接手的時間都不算。設為 0 就不偵測。',
+        unit: '分鐘',
+      },
+      freshHistoryMaxChars: {
+        label: '新 session 讀到的對話長度',
+        description:
+          '成員開新的 session 時（新加入的成員、換了模型），按原文讀到的對話最多幾個字；更早的訊息會整理成一段摘要給它。設為 0 就送整段對話。',
+        unit: '字',
+      },
+      eventRetries: {
+        label: '自動化事件的自動重試次數',
+        description:
+          '自動化的事件或 webhook 呼叫觸發的執行自己失敗時，再送一次同樣內容的次數。被你停止、或正在等你回答的執行不會重送。只套用到儲存之後才來的事件。設為 0 就不重試。',
+        unit: '次',
+      },
+      eventRetryMinutes: {
+        label: '事件重送前等多久',
+        description: '執行失敗後，第一次重送前等待的時間；之後每一次等這個時間的五倍（預設是 2 分鐘，再來 10 分鐘）。',
+        unit: '分鐘',
+      },
+      pauseReminderHours: {
+        label: '自動化等你回答多久就提醒',
+        description:
+          '自動化在它自己的對話裡等你回答時，過了這麼久會提醒你一次：在那個對話裡、用推播通知，也放進收件匣。在等你回答的期間，它的下一次都會略過。每次開新對話的自動化不會提醒：它的下一次照樣在新對話裡執行。設為 0 就不提醒。',
+        unit: '小時',
       },
     },
     rangeDefault: (min: number, max: number, def: number) => `範圍 ${min}–${max} · 預設 ${def}`,

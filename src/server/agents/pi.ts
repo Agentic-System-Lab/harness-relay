@@ -448,7 +448,7 @@ export function piSessionCwd(file: string, id: string): string | undefined {
  * The file of the session to resume (`<sessions>/<time>_<id>.jsonl`), checked before Pi starts, since
  * Pi itself would quietly start a new session for a missing file, and run a session in the folder its
  * header names (the file is in a folder the runs may write). Throws the resume failure (the
- * orchestrator then starts afresh with the whole history) when it is gone, its header cannot be read
+ * orchestrator then starts afresh) when it is gone, its header cannot be read
  * as this session's on its first line, or it names another working directory.
  */
 export function piSessionFile(sessionsDir: string, id: string, cwd: string): string {

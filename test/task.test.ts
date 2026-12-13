@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../src/server/db';
 import { Store } from '../src/server/store';
-import { applyTaskOps, changesTask, outstandingBlocks, taskNow, undoneOf } from '../src/server/taskGroups';
+import { applyTaskOps, changesTask, outstandingBlocks, stoppedLast, taskNow, undoneOf } from '../src/server/taskGroups';
 import { TASK_LEFT, buildTurnPrompt, replyRepairPrompt, taskContext, undoneLine, undoneNote } from '../src/server/prompt';
 import { buildOrganizePrompt, checkReorganize, decideOrganize } from '../src/server/grouping';
 import { cardStatusOf, findThread, splitTask, toEveryone, withoutTaskBlocks } from '../src/shared/task';
@@ -1526,5 +1526,25 @@ describe('what a member’s turn is told of its task', () => {
     });
     expect(prompt).toContain("This chat's task group, as it is now");
     expect(prompt).toContain('<task_group>…</task_group>\n\nM');
+  });
+
+  it('stoppedLast() counts only a reply the user stopped, never one cut off when Harness Relay stopped', () => {
+    const mk = (o: Partial<ChatMessage> & Pick<ChatMessage, 'author' | 'status'>): ChatMessage => ({
+      id: 'm',
+      createdAt: 0,
+      parts: [{ type: 'text', text: 'hi' }],
+      ...o,
+    });
+    const user = mk({ author: { kind: 'user' }, status: 'done' });
+    const note = mk({ author: { kind: 'system' }, status: 'done' });
+    const stopped = mk({ author: { kind: 'agent', agentId: 'a' }, status: 'aborted' });
+    const cutOff = mk({ author: { kind: 'agent', agentId: 'a' }, status: 'aborted', interrupted: true });
+    const done = mk({ author: { kind: 'agent', agentId: 'a' }, status: 'done' });
+    expect(stoppedLast([user, stopped])).toBe(true);
+    expect(stoppedLast([user, stopped, note])).toBe(true);
+    expect(stoppedLast([user, cutOff])).toBe(false);
+    expect(stoppedLast([user, cutOff, note])).toBe(false);
+    expect(stoppedLast([user, stopped, user])).toBe(false);
+    expect(stoppedLast([user, done])).toBe(false);
   });
 });

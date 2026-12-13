@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asksTeam, type FollowUpSource } from '../src/shared/followUp';
-import type { AgentConfig, ChatMessage, MessagePart } from '../src/shared/types';
+import { STOP_HELD, type AgentConfig, type ChatMessage, type MessagePart } from '../src/shared/types';
 import {
   answeredAfter,
   failedRound,
@@ -13,7 +13,8 @@ import {
   statusTail,
   waitingDecisions,
 } from '../src/web/chat';
-import { decisionReminder, followUpRoute } from '../src/web/followUpRoute';
+import { ApiError } from '../src/web/api';
+import { decisionReminder, followUpRoute, sendsAgainPlain } from '../src/web/followUpRoute';
 
 const claude: AgentConfig = { id: 'claude', name: 'Claude', role: '', provider: 'claude' };
 const codex: AgentConfig = { id: 'codex', name: 'Codex', role: '', provider: 'codex' };
@@ -88,6 +89,22 @@ describe('who answers a follow-up, before it is sent', () => {
   it('says nothing while the message @mentions someone, or with nothing to follow up on', () => {
     expect(route([reply('r1', claude)], { mention: true })).toBeUndefined();
     expect(route([])).toBeUndefined();
+  });
+});
+
+describe('a message refused as it was sent', () => {
+  it("goes again as an ordinary message only when it followed up on the last answer by default and the team got busy, never after the user's Stop", () => {
+    const busy = new ApiError('busy', 409);
+    expect(sendsAgainPlain(busy, 'reply-1', false, false)).toBe(true);
+    // A reply the user picked, skills, the team, no follow-up at all, or another refusal: the box keeps it.
+    expect(sendsAgainPlain(busy, 'reply-1', true, false)).toBe(false);
+    expect(sendsAgainPlain(busy, 'reply-1', false, true)).toBe(false);
+    expect(sendsAgainPlain(busy, 'team', false, false)).toBe(false);
+    expect(sendsAgainPlain(busy, undefined, false, false)).toBe(false);
+    expect(sendsAgainPlain(new ApiError('nope', 404), 'reply-1', false, false)).toBe(false);
+    expect(sendsAgainPlain(new Error('offline'), 'reply-1', false, false)).toBe(false);
+    // The user pressed Stop while it was on its way: theirs to send again, never sent again by itself.
+    expect(sendsAgainPlain(new ApiError('You pressed Stop after this', 409, STOP_HELD), 'reply-1', false, false)).toBe(false);
   });
 });
 

@@ -267,7 +267,7 @@ export function codexErrorKind(info: unknown): RunErrorKind | undefined {
 }
 
 /**
- * Whether a failed attempt is tried once more in a fresh session, with the whole chat: on a session it resumed, only
+ * Whether a failed attempt is tried once more in a fresh session (the chat from Harness Relay's own record): on a session it resumed, only
  * when the member said nothing yet, and once a turn (`bend/orchestrator.bend`'s `fresh_session_retry`). At once for
  * an error of no known kind (a session the CLI no longer has, say), which is never retried otherwise; for a kind
  * retried (`retriedBefore`: a retry of it in that session failed too, which a broken session may look like), as that
@@ -316,7 +316,5 @@ export function movableAccounts(
     .map((a) => a.id);
 }
 
-/** Whether a run cut off when Harness Relay stopped carries on by itself: while restarts are left. */
-export function resumesAfterRestart(resumes: number, limit: number): boolean {
-  return resumes < limit;
-}
+/** Whether a run cut off when Harness Relay stopped carries on by itself: while restarts are left (`recoveryStep()`). */
+export { resumesAfterRestart } from '../shared/durable';

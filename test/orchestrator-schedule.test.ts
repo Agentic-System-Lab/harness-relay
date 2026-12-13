@@ -7,8 +7,9 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../src/server/errors';
+import { withLang } from '../src/server/i18n';
 import { TEAM_WORKTREE, type Conversation, type ConversationSchedule, type ConversationSettings } from '../src/shared/types';
 import {
   agentMessages,
@@ -45,6 +46,10 @@ describe('schedules', () => {
   const T0 = Date.UTC(2026, 0, 5, 8, 0);
   let now = T0;
   const scheduler = () => new Scheduler(store, orchestrator, () => now);
+  // One clock, as on the server.
+  beforeEach(() => {
+    orchestrator.clock = () => now;
+  });
   /** Give the conversation a schedule (English notes, every hour from T0, due at T0 + 1 h). */
   const schedule = (conv: Conversation, s: Partial<ConversationSchedule> = {}) => {
     conv.schedule = {
@@ -734,7 +739,7 @@ describe('schedules', () => {
     expect(told('Alice')).toEqual([false]);
   });
 
-  it('sends an earlier scheduled message left waiting after Stop at the next time, once', async () => {
+  it("skips the next time while the user's Stop holds the chat, and sends the earlier scheduled message left waiting with what they do next, once", async () => {
     const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
     schedule(conv);
     hold('Alice');
@@ -750,11 +755,24 @@ describe('schedules', () => {
     now = T0 + 2 * HOUR;
     await scheduler().tick();
     await finish(conv.id);
+    // Skipped, as while the chat waits for the user's answer; the earlier one still waits.
+    expect(conv.queue).toHaveLength(1);
+    expect(conv.schedule).toMatchObject({ lastResult: 'skipped', nextRunAt: T0 + 3 * HOUR });
+    expect(conv.schedule!.lastError).toBe('you pressed Stop, and the chat waits for you to go on');
+    // Said in the chat as any time skipped is: one sentence, the reason in it as the other reasons are.
+    expect(conv.messages.at(-1)!.parts).toEqual([
+      expect.objectContaining({
+        text: expect.stringMatching(
+          /^The automation's message of .+ was not sent: you pressed Stop, and the chat waits for you to go on\.$/,
+        ),
+      }),
+    ]);
+    // The user goes on (Continue): it goes with that, once.
+    await orchestrator.send(conv.id, '');
+    await finish(conv.id);
     expect(conv.queue).toEqual([]);
     expect(conv.messages.filter((m) => m.scheduled)).toHaveLength(1);
     expect(said(conv).slice(-3)).toEqual(['scheduled check', '@Alice', '@Bob']);
-    expect(conv.schedule).toMatchObject({ lastResult: 'sent', nextRunAt: T0 + 3 * HOUR });
-    expect(notes(conv).some((n) => n.includes('still waiting'))).toBe(false);
   });
 
   it('sends its message while another conversation writes in the same folder: its team works in a worktree of its own', async () => {
@@ -954,7 +972,8 @@ describe('schedules', () => {
     expect(textOf(agentMessages(conv).at(-1)!)).toBe('Alice installed');
   });
 
-  it("asks when a scheduled send also delivers the user's own waiting message", async () => {
+  it("asks when a scheduled send (the user's Run once now) also delivers the user's own waiting message", async () => {
+    now = T0;
     const conv = solo();
     schedule(conv);
     hold('Alice');
@@ -966,8 +985,13 @@ describe('schedules', () => {
     expect(conv.queue).toHaveLength(1); // the user's, kept after Stop
 
     fake.gates = {};
+    // Its time, while the user's Stop holds the chat: skipped. Their Run once now goes, with what they wrote.
     now = T0 + HOUR;
     await scheduler().tick();
+    await finish(conv.id);
+    expect(conv.schedule).toMatchObject({ lastResult: 'skipped' });
+    expect(conv.queue).toHaveLength(1);
+    await orchestrator.sendScheduled(conv.id, now, { byUser: true });
     await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
     expect(said(conv).slice(-3)).toEqual(['please install', 'scheduled check', '@Alice']);
     orchestrator.stop(conv.id);
@@ -1160,7 +1184,7 @@ describe('schedules', () => {
       await finish(conv.id);
       conv.agents = [agents[0]!];
       expect(orchestrator.teamSetByHand(conv, true)).toBe(true);
-      expect(orchestrator.startConfirmed(conv)).toBe(false);
+      expect(orchestrator.startConfirmed(conv, false, undefined)).toBe(false);
       expect(orchestrator.isRunning(conv.id)).toBe(false);
     });
 
@@ -1187,6 +1211,45 @@ describe('schedules', () => {
       await finish(conv.id);
       expect(said(conv).slice(-3)).toEqual(['Weekly report', '@Alice', '@Bob']);
       expect(conv.schedule).toMatchObject({ lastResult: 'sent', lastRunAt: T0 + HOUR, enabled: false }); // the one time went out
+    });
+
+    it('sends what waits once the user confirms the team designed for the automation after their Stop: their own act, which ends the hold', async () => {
+      const conv = forSchedule();
+      let release!: () => void;
+      fake.leadGate = new Promise((r) => (release = r));
+      await orchestrator.designForSchedule(conv.id);
+      // The user writes while the lead agent designs; then their Stop holds the chat (a fixed command's, say).
+      expect(await orchestrator.send(conv.id, 'WAITING')).toEqual({ queued: true });
+      release();
+      await finish(conv.id);
+      const live = store.get(conv.id)!;
+      live.heldByStop = true;
+      store.saveHeldByStop(live);
+      calls.length = 0;
+      orchestrator.confirmPlan(conv.id, planOf(conv).id);
+      await finish(conv.id);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls[0]!.prompt).toContain('WAITING');
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+      expect(conv.queue ?? []).toEqual([]);
+    });
+
+    it('sends nothing once Harness Relay is stopping: busy, tried again at the next start, nothing said', async () => {
+      const conv = solo();
+      schedule(conv);
+      const closing = orchestrator as unknown as { closing: boolean };
+      orchestrator.stopAll();
+      try {
+        expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toEqual({
+          result: 'busy',
+          reason: 'The server is shutting down',
+        });
+      } finally {
+        closing.closing = false;
+      }
+      expect(calls).toHaveLength(0);
+      expect(conv.messages).toEqual([]);
+      expect(store.durable.listRuns(conv.id)).toEqual([]);
     });
 
     it('gives up on a time after a while when nobody confirms the team, and refuses what it cannot design for', async () => {

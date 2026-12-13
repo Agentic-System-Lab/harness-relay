@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PROVIDERS, PROVIDER_LABEL } from '../src/shared/types';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
+import { LIMIT_GROUPS, limitGroupAnchor } from '../src/web/runtimeLimits';
 import {
   APPS_ITEMS,
   CATEGORY_SECTIONS,
@@ -43,7 +44,7 @@ describe('settings search: what it finds', () => {
         list.filter((e) => e.item === item),
         item,
       ).toHaveLength(1);
-    for (const anchor of [...Object.values(LEAD_ROWS), OAUTH_SETTINGS])
+    for (const anchor of [...Object.values(LEAD_ROWS), OAUTH_SETTINGS, ...LIMIT_GROUPS.map((g) => limitGroupAnchor(g.id))])
       expect(
         list.filter((e) => e.anchor === anchor),
         anchor,
@@ -156,6 +157,19 @@ describe('settings search: ranking', () => {
     expect(first('en', 'focus reading')).toBe('lead#focus');
     expect(first('zh-TW', '重點閱讀')).toBe('lead#focus');
     expect(first('en', 'key points')).toBe('lead#focus');
+  });
+
+  it("finds Runtime limits' folded groups by their names and by the names and variables of the limits in them", () => {
+    expect(first('en', 'RELAY_TURN_HEARTBEAT_MIN')).toBe('limits#recovery');
+    expect(first('en', 'Silence before a turn is tried again')).toBe('limits#recovery');
+    expect(first('zh-TW', '回合沒有動靜多久就重試')).toBe('limits#recovery');
+    expect(first('en', 'RELAY_PAUSE_REMINDER_HOURS')).toBe('limits#automations');
+    expect(first('zh-TW', '自動化等你回答多久就提醒')).toBe('limits#automations');
+    expect(first('en', 'Wait before an event is sent again')).toBe('limits#automations');
+    expect(first('zh-TW', '背景工作最長時限')).toBe('limits#jobs');
+    const recovery = entries.en.find((e) => e.id === 'limits#recovery')!;
+    expect(recovery).toMatchObject({ section: 'limits', anchor: 'settings-limits-recovery', title: 'Failures & restarts' });
+    expect(recovery.where).toEqual(['Advanced', 'Runtime limits']);
   });
 
   it('keeps page order among results that match alike, and lists every member for what each card has', () => {

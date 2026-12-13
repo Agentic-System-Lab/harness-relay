@@ -11,6 +11,7 @@ import {
   type Lang,
 } from '../shared/types';
 import { refusedHostsToTell } from '../shared/handoffs';
+import type { EventRefusal } from '../shared/schedule';
 
 /*
  * Language of user-facing server text (errors, system notes, adapter messages).
@@ -707,6 +708,7 @@ const zhTW = {
     handback: (_agent?: string, reason?: HandBackReason): string =>
       reason === 'task-review' ? '任務完成了，等你審核' : '團隊到了上限，交還給你',
     adjustments: (_agent?: string) => '首席成員建議調整任務',
+    reminder: '提醒：還在等你回答',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
   },
@@ -1190,10 +1192,47 @@ const zhTW = {
   defaultModelLabel: '預設模型',
   defaultAccountLabel: '預設帳號',
   resumedAfterRestart: (names: string[]) => `Harness Relay 停止時團隊正在回覆，現在接著做：${names.join('、')}。`,
+  cutOffAtRestart: (kind: 'message' | 'automation' | 'skills' | 'team_check' | 'checks' | 'lead_review'): string =>
+    ({
+      message: 'Harness Relay 停止時，首席成員正在為訊息設計團隊；設計不會在重新啟動後自動接續。要繼續，請再送一次訊息。',
+      automation:
+        'Harness Relay 停止時，首席成員正在為這個自動化組隊；組隊不會在重新啟動後自動接續。要繼續，請在自動化設定裡按「請首席成員組隊」。',
+      skills:
+        'Harness Relay 停止時，首席成員正在為自動化的幾個技能組隊；組隊不會在重新啟動後自動接續。要繼續，請在自動化設定裡按「重新組隊」。',
+      team_check:
+        'Harness Relay 停止時，首席成員正在檢查你確認的團隊；檢查不會在重新啟動後自動接續。要繼續，請在團隊設計卡片上再按一次「確認團隊」。',
+      checks: 'Harness Relay 停止時團隊檢查正在進行；檢查不會在重新啟動後自動接續，請在檢查卡片上按「重新檢查」。',
+      lead_review: 'Harness Relay 停止時首席成員正在審閱；審閱不會在重新啟動後自動接續，請在審閱卡片上按「再審閱一次」。',
+    })[kind],
   notResumedAfterRestart: (limit: number) =>
     limit
-      ? `Harness Relay 停止時團隊正在回覆。已經連續自動接續 ${limit} 次，這次不再自動接續；要接著做，請按「繼續」。`
-      : 'Harness Relay 停止時團隊正在回覆。要接著做，請按「繼續」。',
+      ? `Harness Relay 停止時團隊正在回覆。已經連續自動接續 ${limit} 次，這次不再自動接續；要接著做，請按「讓團隊繼續」。`
+      : 'Harness Relay 停止時團隊正在回覆。要接著做，請按「讓團隊繼續」。',
+  stepNotTakenAfterRestart: (step: 'answer' | 'auto_fix' | 'drain_queue', limit: number): string => {
+    const why = limit ? `已經連續自動接續 ${limit} 次，這次不再自動接續；` : '';
+    return step === 'answer'
+      ? `Harness Relay 停止時，首席成員設計的團隊正要開始回答。${why}要讓它回答，請按「讓團隊繼續」。`
+      : step === 'auto_fix'
+        ? `Harness Relay 停止時，正要請成員修正沒通過的團隊檢查。${why}要修正，請在檢查卡片上按「請成員修正」。`
+        : `Harness Relay 停止時，等著送出的訊息正要送出。${why}它們留在輸入框上方的「等待送出的訊息」：可以送出、修改或收回，按「讓團隊繼續」也會先送出它們。`;
+  },
+  turnHeartbeatTimeout: (minutes: number) =>
+    `CLI 已經 ${minutes} 分鐘沒有任何動靜，當作卡住停下，再試一次。模型若需要安靜想更久（例如較慢的本機模型），可以在「設定 → 進階 → 執行上限與環境參數 → 失敗與重新啟動 → 回合沒有動靜多久就重試」調長或關閉。`,
+  limitRetryGaveUp: (name: string, why: 'busy' | 'user' | 'queue') =>
+    ({
+      busy: `方案的額度已經重置，但對話一直在忙，@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
+      user: `方案的額度已經重置，但對話一直在等你處理（回答、核准、確認團隊或沒通過的檢查），@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
+      queue: `方案的額度已經重置，但輸入框上方還有等你送出的訊息，@${name} 沒有自己再回覆一次；請送出它們，或直接問它。`,
+    })[why],
+  pauseReminderNote: '這個自動化還在等你的回答；回答之前，它的下一次都會略過。',
+  signalRetryNote: (minutes: number) => `這次執行失敗了：${minutes} 分鐘後會再送一次同樣的內容。`,
+  signalHeldNote: (minutes: number) => `對話正在忙，這次沒送出：${minutes} 分鐘後會再送一次同樣的內容。`,
+  signalRestartNote: (minutes: number) => `這次執行還沒開始，Harness Relay 就停止了：${minutes} 分鐘後會再送一次同樣的內容。`,
+  signalGaveUpNote: (tries: number, why: 'failed' | 'held' | 'restart') =>
+    tries <= 1
+      ? `${{ failed: '這次執行失敗了', held: '對話正在忙，這次沒送出', restart: '這次執行還沒開始，Harness Relay 就停止了' }[why]}；自動重試已關閉，不會再送。要再試，請按「立即執行一次」；可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」打開。`
+      : `同樣的內容已經試了 ${tries} 次都沒能完成${{ failed: '', held: '（最後一次是對話正在忙）', restart: '（最後一次是 Harness Relay 在它開始前停止了）' }[why]}，不再自動重試。要再試，請按「立即執行一次」；重試次數可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」調整。`,
+  runNotFound: '找不到這次執行',
 
   // Approvals
   approvalNotFound: '這個請求已經處理過或已失效',
@@ -1226,6 +1265,8 @@ const zhTW = {
   planLeadUnavailable: '首席成員的帳號或模型目前無法使用',
   planNoCurrentTeam: '這個對話還沒有團隊可以沿用',
   planAwaitingConfirm: '請先確認首席成員設計的團隊，團隊才會開始回答',
+  stopHeld: '你按了停止：在你繼續之前，這個對話不會自己開始任何事',
+  stopOutdated: '你在這之後按了停止：要繼續，請再做一次',
   // Asking the lead agent to change a team (team drawer)
   reviseEmpty: '請先說明想怎麼調整團隊',
   reviseTooLong: (max: number) => `調整說明最多 ${max} 個字`,
@@ -1256,6 +1297,7 @@ const zhTW = {
   scheduleNoTeam: '團隊還沒確認',
   scheduleDesigning: '首席成員正在為一個問題組隊，稍後再送出',
   scheduleWaitsForAnswer: '團隊在等你回答問題',
+  scheduleStopHeld: '你按了停止，對話在等你繼續',
   scheduleStillQueued: '自動任務的上一則訊息還在等待送出',
   scheduleBusy: '對話正在更新，請稍後再試',
   scheduleQueueFull: '等待送出的訊息已經滿了',
@@ -1558,6 +1600,16 @@ const zhTW = {
   hookTooOften: (seconds: number) => `這個 webhook 每 ${seconds} 秒最多呼叫一次`,
   hookNeedsSchedule: '請先設定自動任務，再建立 webhook',
   hookCommandOnly: '只執行固定指令的自動任務不接受 webhook：它的內容沒有人會讀，也不能讓別的程式在任何時間執行會發文的指令。',
+  eventRefused: (why: EventRefusal) =>
+    ({
+      gone: '這個對話沒有自動任務了',
+      remade: '這個自動任務刪除後重新建立過，已經不是這件事要交給的那一個',
+      commandOnly: '這個自動任務現在只執行它的固定指令，不再把事件交給團隊',
+      noHook: '這個自動任務的 webhook 已經移除',
+      goalReached: '這個自動任務追蹤的目標已經達成，它也已關閉',
+      triggerGone: '這個自動任務不再等候找到這件事的觸發條件',
+      off: '這個自動任務已經關閉',
+    })[why],
   browserNotFound: (path: string) => `「${path}」不是檔案：請填瀏覽器執行檔的完整路徑`,
   hookGoalReached: '這個自動任務追蹤的目標已經達成；重新開啟它之後才能再呼叫',
   hookBodyTooLarge: (kb: number) => `webhook 的內容最多 ${kb} KB`,
@@ -2547,6 +2599,7 @@ const en: ServerMessages = {
     handback: (_agent?: string, reason?: HandBackReason) =>
       reason === 'task-review' ? 'A task is done and waits for your review' : 'The team reached a limit and handed the chat back to you',
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
+    reminder: 'Reminder: still waiting for your answer',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
   },
@@ -3053,10 +3106,51 @@ const en: ServerMessages = {
   defaultModelLabel: 'the default model',
   defaultAccountLabel: 'default account',
   resumedAfterRestart: (names) => `Harness Relay stopped while the team was replying; carrying on now with ${names.join(', ')}.`,
+  cutOffAtRestart: (kind) =>
+    ({
+      message:
+        'Harness Relay stopped while the lead member was designing the team for the message, and a design does not carry on by itself after a restart: send the message again to go on.',
+      automation:
+        "Harness Relay stopped while the lead member was designing this automation's team, and a design does not carry on by itself after a restart: press Have the lead member design the team in the automation's settings to go on.",
+      skills:
+        "Harness Relay stopped while the lead member was designing the team for the automation's skills, and a design does not carry on by itself after a restart: press Design the team again in the automation's settings to go on.",
+      team_check:
+        'Harness Relay stopped while the lead member was checking the team you confirmed, and the check does not carry on by itself after a restart: press Confirm team on the design card again to go on.',
+      checks:
+        'Harness Relay stopped during the team checks, which do not carry on by themselves after a restart: press Check again on their card.',
+      lead_review:
+        "Harness Relay stopped during the lead member's review, which does not carry on by itself after a restart: press Review again on its card.",
+    })[kind],
   notResumedAfterRestart: (limit) =>
     limit
-      ? `Harness Relay stopped while the team was replying. It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: press Continue to go on.`
-      : 'Harness Relay stopped while the team was replying. Press Continue to go on.',
+      ? `Harness Relay stopped while the team was replying. It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: press Let the team continue to go on.`
+      : 'Harness Relay stopped while the team was replying. Press Let the team continue to go on.',
+  stepNotTakenAfterRestart: (step, limit) => {
+    const why = limit ? `It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: ` : '';
+    const press = (s: string) => (why ? s : s[0]!.toUpperCase() + s.slice(1));
+    return step === 'answer'
+      ? `Harness Relay stopped as the team the lead member designed was about to answer. ${why}${press('press Let the team continue to have it answer.')}`
+      : step === 'auto_fix'
+        ? `Harness Relay stopped as a member was about to be asked to fix the team checks that did not pass. ${why}${press('press Ask a member to fix it on the checks card.')}`
+        : `Harness Relay stopped as the messages waiting were about to go. ${why}${press('they stay above the message box in Messages waiting to be delivered: send, edit or withdraw them; Let the team continue sends them first too.')}`;
+  },
+  turnHeartbeatTimeout: (minutes) =>
+    `The CLI showed no sign of activity for ${minutes} minutes: stopped as stuck, and tried again. If the model needs to think quietly for longer (a slow local model, say), raise or turn off Settings → Advanced → Runtime limits → Failures & restarts → Silence before a turn is tried again.`,
+  limitRetryGaveUp: (name, why) =>
+    ({
+      busy: `The plan's usage limit has reset, but the chat stayed busy, so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
+      user: `The plan's usage limit has reset, but the chat kept waiting for you (an answer, an approval, a team to confirm or checks that did not pass), so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
+      queue: `The plan's usage limit has reset, but messages kept waiting above the message box for you to send, so @${name} did not take its turn again by itself. Send them, or ask it directly.`,
+    })[why],
+  pauseReminderNote: 'This automation is still waiting for your answer; its next times are skipped until you reply.',
+  signalRetryNote: (minutes) => `This run failed: the same message is sent again in ${minutes} min.`,
+  signalHeldNote: (minutes) => `The chat was busy, so this was not sent: the same message is sent again in ${minutes} min.`,
+  signalRestartNote: (minutes) => `Harness Relay stopped before this run began: the same message is sent again in ${minutes} min.`,
+  signalGaveUpNote: (tries, why) =>
+    tries <= 1
+      ? `${{ failed: 'This run failed', held: 'The chat was busy, so this was not sent', restart: 'Harness Relay stopped before this run began' }[why]}, and automatic retries are off, so it is not sent again. To try it again, click Run once now; turn retries on in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event.`
+      : `The same message was tried ${tries} times without getting through${{ failed: '', held: ' (the last time the chat was busy)', restart: ' (the last time Harness Relay stopped before it began)' }[why]}, and is not tried again by itself. To try it again, click Run once now; change how many times in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event.`,
+  runNotFound: 'Run not found',
 
   approvalNotFound: 'This request was already answered or has expired',
   handoverNotFound: 'This hand-over is over or has expired',
@@ -3090,6 +3184,8 @@ const en: ServerMessages = {
   planLeadUnavailable: 'the lead member’s account or model is currently unavailable',
   planNoCurrentTeam: 'this conversation has no team to keep yet',
   planAwaitingConfirm: 'Confirm the team the lead member designed first; then the team answers',
+  stopHeld: 'You pressed Stop: nothing starts in this chat by itself until you go on',
+  stopOutdated: 'You pressed Stop after this: do it again to go on',
   reviseEmpty: 'Say how the team should change first',
   reviseTooLong: (max) => `The request can be at most ${max} characters`,
   reviseStopped: 'Stopped changing the team',
@@ -3116,6 +3212,7 @@ const en: ServerMessages = {
   scheduleNoTeam: 'the team is not confirmed yet',
   scheduleDesigning: 'the lead member is designing a team for a question; sent a little later',
   scheduleWaitsForAnswer: 'the team is waiting for your answer',
+  scheduleStopHeld: 'you pressed Stop, and the chat waits for you to go on',
   scheduleStillQueued: "the automation's previous message is still waiting to be delivered",
   scheduleBusy: 'The conversation is being updated; try again in a moment',
   scheduleQueueFull: 'the queue of waiting messages is full',
@@ -3439,6 +3536,16 @@ const en: ServerMessages = {
   hookNeedsSchedule: 'Set up an automation before you add a webhook',
   hookCommandOnly:
     'An automation that only runs its fixed command takes no webhook: nobody would read what it sends, and no other program should run a command that posts at any time.',
+  eventRefused: (why) =>
+    ({
+      gone: 'This conversation has no automation any more',
+      remade: 'This automation was deleted and made again: it is not the one this came for',
+      commandOnly: 'This automation now only runs its fixed command, and gives the team no event',
+      noHook: "This automation's webhook was removed",
+      goalReached: 'The goal this automation tracks is reached, and it is turned off',
+      triggerGone: 'This automation no longer waits for the trigger that found this',
+      off: 'This automation is turned off',
+    })[why],
   browserNotFound: (path) => `There is no file at "${path}": give the browser's executable, as a full path`,
   hookGoalReached: 'The goal this automation tracks is reached; turn it on again before calling it',
   hookBodyTooLarge: (kb) => `A webhook's body can be at most ${kb} KB`,

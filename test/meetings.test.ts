@@ -16,7 +16,7 @@ import {
   parseMeetingTime,
   segmentLooksActionable,
 } from '../src/shared/meeting';
-import { type ChatMessage, MEETING_LIMITS, type ServerEvent } from '../src/shared/types';
+import { type ChatMessage, MEETING_LIMITS, type ServerEvent, STOP_HELD } from '../src/shared/types';
 import { captureFailure, detectCaptureEnvironment, MeetingCaptureError, systemAudioDeniedHint } from '../src/web/meetingCapture';
 import { installsDiarizationWithVoice, warmsSpeechEngines } from '../src/web/meetingSetup';
 import { downsampleMono, PauseCutter } from '../src/web/meetingCutter';
@@ -546,6 +546,146 @@ describe('MeetingService & HTTP routes', () => {
     store.saveMessage(conv.id, conv.messages[0]!, true);
     expect((await app.request(waiting, jsonReq('POST', { runner: 'lead' }))).status).toBe(200);
     expect(sendSpy.mock.lastCall?.[5]).toEqual({});
+  });
+
+  it('refuses End & summarize the user pressed Stop after while it was on its way, before the recording is touched', async () => {
+    const HOST = { host: '127.0.0.1:8787' };
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const store = new Store(db);
+    const hub = new Hub();
+    const meetings = new MeetingService(db, { prepare: vi.fn(), transcribe: vi.fn(async () => 'x') }, hub, () => 3_000_000);
+    const orchestrator = new Orchestrator(store, hub, settings);
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockResolvedValue({ queued: false });
+    const refine = vi.spyOn(meetings, 'refineSpeakers');
+    const app = createApp({ auth: null, store, settings, hub, orchestrator, providers: new ProviderService(settings), meetings });
+    store.create({
+      id: 'conv-stop',
+      title: 'Weekly Sync',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: '' }],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root },
+    });
+    const post = (path: string, body: BodyInit) =>
+      app.request(
+        new Request(`http://127.0.0.1:8787/api/conversations/conv-stop/${path}`, {
+          method: 'POST',
+          headers: { ...HOST, 'Content-Type': 'application/json', 'Accept-Language': 'en' },
+          body,
+          duplex: 'half',
+        } as RequestInit),
+      );
+    expect((await post('meeting', '{}')).status).toBe(200);
+    expect((await post('meeting/start', '{}')).status).toBe(200);
+    expect(meetings.get('conv-stop')!.status).toBe('recording');
+    // Its request reaches the server, the rest of it held back; the chat's Stop comes meanwhile.
+    let reading!: () => void;
+    const read = new Promise<void>((r) => (reading = r));
+    let send!: () => void;
+    const came = new Promise<void>((r) => (send = r));
+    const res = post(
+      'meeting/summarize',
+      new ReadableStream<Uint8Array>(
+        {
+          async pull(ctl) {
+            reading();
+            await came;
+            ctl.enqueue(new TextEncoder().encode(JSON.stringify({ runner: 'team' })));
+            ctl.close();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+    );
+    await read;
+    expect((await post('stop', '{}')).status).toBe(200);
+    send();
+    const r = await res;
+    expect(r.status).toBe(409);
+    expect(await r.json()).toMatchObject({ code: STOP_HELD });
+    expect(meetings.get('conv-stop')!.status).toBe('recording');
+    expect(refine).not.toHaveBeenCalled();
+    expect(sendSpy).not.toHaveBeenCalled();
+    // Done again, from after the Stop: the recording ends, and the summary is asked for.
+    expect((await post('meeting/summarize', JSON.stringify({ runner: 'team' }))).status).toBe(200);
+    expect(meetings.get('conv-stop')!.status).toBe('ended');
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    meetings.shutdown();
+    db.close();
+  });
+
+  it('refuses End & summarize the user pressed Stop after during each of its waits, before the transcript is moved on or anything is asked', async () => {
+    // Its waits once its act was taken and the recording stopped: the speakers worked out, and the lead member looked
+    // for when the chat has no team. A Stop pressed during either refuses it there: the transcript's cursor stays where
+    // it was, and nothing is sent to the team.
+    for (const wait of ['refineSpeakers', 'leadAlone'] as const) {
+      const HOST = { host: '127.0.0.1:8787' };
+      const db = openDatabase(':memory:');
+      const settings = new SettingsStore(db);
+      const store = new Store(db);
+      const hub = new Hub();
+      const meetings = new MeetingService(db, { prepare: vi.fn(), transcribe: vi.fn(async () => 'x') }, hub, () => 3_000_000);
+      const orchestrator = new Orchestrator(store, hub, settings);
+      const sendSpy = vi.spyOn(orchestrator, 'send').mockResolvedValue({ queued: false });
+      let entered!: () => void;
+      const waiting = new Promise<void>((r) => (entered = r));
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      if (wait === 'refineSpeakers') {
+        const real = meetings.refineSpeakers.bind(meetings);
+        vi.spyOn(meetings, 'refineSpeakers').mockImplementation(async (id) => {
+          entered();
+          await gate;
+          return real(id);
+        });
+      } else {
+        vi.spyOn(orchestrator, 'leadAlone').mockImplementation(async () => {
+          entered();
+          await gate;
+          return undefined;
+        });
+      }
+      const app = createApp({ auth: null, store, settings, hub, orchestrator, providers: new ProviderService(settings), meetings });
+      store.create({
+        id: 'conv-wait',
+        title: 'Weekly Sync',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [],
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: root },
+      });
+      const post = (path: string, body: unknown) =>
+        app.request(`http://127.0.0.1:8787/api/conversations/conv-wait/${path}`, {
+          method: 'POST',
+          headers: { ...HOST, 'Content-Type': 'application/json', 'Accept-Language': 'en' },
+          body: JSON.stringify(body),
+        });
+      expect((await post('meeting', {})).status, wait).toBe(200);
+      expect((await post('meeting/start', {})).status, wait).toBe(200);
+      db.prepare('UPDATE meetings SET last_prompt_seq = 7 WHERE conversation_id = ?').run('conv-wait');
+      const res = post('meeting/summarize', { runner: 'lead' });
+      await waiting;
+      expect((await post('stop', {})).status, wait).toBe(200);
+      release();
+      const r = await res;
+      expect(r.status, wait).toBe(409);
+      expect(await r.json(), wait).toMatchObject({ code: STOP_HELD });
+      const row = db.prepare('SELECT last_prompt_seq FROM meetings WHERE conversation_id = ?').get('conv-wait') as {
+        last_prompt_seq: number;
+      };
+      expect(row.last_prompt_seq, wait).toBe(7);
+      expect(sendSpy, wait).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+      meetings.shutdown();
+      db.close();
+    }
   });
 
   it('validates HTTP routes, status guards, SRT/Me imports, query filters, and lead vs team summarize', async () => {

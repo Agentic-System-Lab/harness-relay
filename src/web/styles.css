@@ -8968,6 +8968,27 @@ summary + .checks-editor-body {
   flex: 1 1 240px;
 }
 
+/* A reply that failed on its plan's usage limit: when its member answers again by itself, and Cancel (like the
+   question card's Skip), under its error. */
+.limit-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.limit-retry .muted {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .limit-retry .small-button {
+    min-height: 44px;
+  }
+}
+
 /* A steps card: what an agent asks the user to do outside Harness Relay, a box ticked for each step */
 .steps-card {
   display: flex;
@@ -12051,18 +12072,7 @@ a.share-action {
 
 /* Settings → Advanced → Runtime limits: editable server limits overriding startup env vars immediately. */
 .runtime-limits-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
   margin: 12px 0;
-}
-
-.runtime-limits-group-title {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: none;
 }
 
 .runtime-limits-list {
@@ -12106,6 +12116,7 @@ a.share-action {
 }
 
 .runtime-limit-env {
+  overflow-wrap: anywhere;
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 6px;
@@ -12139,11 +12150,18 @@ a.share-action {
   margin: 0;
 }
 
+/* The field, its unit and Reset; where they do not fit on one line (320 wide, in a folded group), Reset goes
+   under the field, still at the right edge. */
 .runtime-limit-control {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.runtime-limit-control > .small-button {
+  margin-inline-start: auto;
 }
 
 .runtime-limit-input-wrap {

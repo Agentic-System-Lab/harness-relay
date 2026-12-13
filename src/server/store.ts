@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { keptDepends } from '../shared/taskDepends';
@@ -40,7 +41,6 @@ import type {
   ProjectAdjustmentPlan,
   Provider,
   RunPause,
-  RunResume,
   TrackedRun,
   ScheduleHook,
   ScheduleRepeat,
@@ -171,6 +171,9 @@ interface ShareRow {
 /** How many notifications the inbox keeps: past them, the oldest go. */
 export const INBOX_KEPT = 200;
 
+/** How many sessions' grants each CLI keeps (`Store.sessionGrants()`): past them, the oldest go. */
+export const SESSION_GRANTS_KEPT = 1000;
+
 interface NotificationRow {
   id: string;
   conversation_id: string | null;
@@ -223,7 +226,7 @@ interface ConversationRow {
   allow_rules: string | null;
   queue: string | null;
   pause: string | null;
-  resume: string | null;
+  held_by_stop: number;
   branch: string | null;
 }
 
@@ -302,6 +305,7 @@ interface ScheduleRow {
   command: string | null;
   command_only: number;
   skills: string | null;
+  made_id: string | null;
 }
 
 interface ChangeRow {
@@ -979,6 +983,7 @@ function toSchedule(r: ScheduleRow): ConversationSchedule | undefined {
   const hook = parseHook(r.hook);
   const watches = repeat.kind === 'event' ? parseWatches(r.watch, repeat.triggers) : undefined;
   return {
+    ...(r.made_id ? { id: r.made_id } : {}),
     text: r.text,
     repeat,
     timeZone: r.time_zone,
@@ -1148,12 +1153,6 @@ function trackedOf(json: string | null): Pick<ChatMessage, 'tracked'> {
 function pauseOf(json: string | null): Pick<Conversation, 'pause'> {
   const pause = parseJson<RunPause | null>(json, null);
   return pause ? { pause } : {};
-}
-
-/** Where the team's turns stood when the server stopped (`RunResume`); one that cannot be read is dropped. */
-function resumeOf(json: string | null): Pick<Conversation, 'resume'> {
-  const resume = parseJson<RunResume | null>(json, null);
-  return resume && typeof resume === 'object' && Array.isArray(resume.active) && Array.isArray(resume.rest) ? { resume } : {};
 }
 
 /** Copied messages of a branch and where they were written (`BranchPart`); undefined when unreadable. */
@@ -1415,6 +1414,15 @@ function toMemoryNote(r: MemoryRow): MemoryNote {
   };
 }
 
+/**
+ * The automation an automation's fixed command's finding is held for (`Store.holdScheduleEvent()`), and read back for
+ * (`Store.heldScheduleEvent()`): that automation itself (its own id, `made_id`: never one made again in the chat, whose
+ * run of the command it was not), while it still runs that command first, then sends to the team. One that runs it alone
+ * now neither keeps a finding nor gives back one kept before, which it would send the team later without running the
+ * command again. Its parameters: the conversation's id, the automation's, then the fixed command's.
+ */
+const HELD_FOR = 'conversation_id = ? AND made_id = ? AND command = ? AND command_only = 0';
+
 export class Store {
   private cache = new Map<string, Conversation>();
   private dirty = new Map<string, Set<string>>();
@@ -1430,12 +1438,19 @@ export class Store {
    */
   private sending = new Map<string, number>();
 
+  /**
+   * The runs' records, the timers that wake them, the signals that start them and the run log (`durable_runs`,
+   * `durable_timers`, `durable_signals`, `run_events`: `DurableRunStore`).
+   */
+  readonly durable: DurableRunStore;
+
   /** Underlying SQLite handle (shared with co-located services such as meeting notes). */
   get database(): Database {
     return this.db;
   }
 
   constructor(private db: Database) {
+    this.durable = new DurableRunStore(db);
     // A previous server process died mid-turn: its replies are aborted, an approval they still waited
     // on can no longer be answered (expired, as when a run is stopped), nor a hand-over of the browser
     // taken or handed back, and a tool call they still showed running ended without a result (as a
@@ -1463,7 +1478,7 @@ export class Store {
         `UPDATE message_parts SET tool_status = 'error' WHERE type = 'tool' AND tool_status = 'running'
            AND message_id IN (SELECT id FROM messages WHERE status IN ('streaming', 'aborted'))`,
       ).run();
-      // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`Conversation.resume`).
+      // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`resumeInterrupted()`).
       db.prepare("UPDATE messages SET status = 'aborted', interrupted = 1 WHERE status = 'streaming'").run();
       // A team checks command it was still running did not finish: the card can be checked again.
       const checking = db.prepare(`SELECT id, checks FROM messages WHERE checks LIKE '%"running"%'`).all() as {
@@ -1524,6 +1539,11 @@ export class Store {
     // A reply that was sending ended with the server: what it held goes out, read at each task's next turn (the chats it
     // names woken at the start, `Orchestrator.wakePending()`).
     this.releaseSending();
+    // The timers the last server claimed, which nothing took over before it stopped, pending again: before a chat's
+    // replies are read (a turn put off until a usage limit resets says so again) and before anything is due.
+    this.durable.releaseClaims();
+    // The run records, timers, signals and log kept no longer than `DURABLE_LIMITS` says.
+    this.durable.prune();
   }
 
   // Conversations ------------------------------------------------------------
@@ -1764,6 +1784,12 @@ export class Store {
     const messages = (
       this.db.prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY seq').all(id) as unknown as MessageRow[]
     ).map((m) => toMessage(m, partsByMsg.get(m.id) ?? [], changesByMsg.get(m.id) ?? []));
+    // A reply whose member takes its turn again once a usage limit resets says when: its timer's, never saved with it.
+    const limitRetries = this.durable.limitRetries(id);
+    for (const m of messages) {
+      const at = limitRetries.get(m.id);
+      if (at !== undefined) m.limitRetryAt = at;
+    }
 
     const worktrees: Record<string, AgentWorktree[]> = {};
     const wtRows = this.db
@@ -1813,7 +1839,7 @@ export class Store {
       ...(c.allow_rules ? { allowRules: parseJson(c.allow_rules, []) } : {}),
       ...queueOf(c.queue, messages),
       ...pauseOf(c.pause),
-      ...resumeOf(c.resume),
+      ...(c.held_by_stop ? { heldByStop: true as const } : {}),
       ...(schedule ? { schedule } : {}),
       ...branchOf(c.branch),
     };
@@ -1847,8 +1873,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, resume)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -1870,22 +1896,10 @@ export class Store {
         conv.branch ? JSON.stringify(conv.branch) : null,
         s.checks ? JSON.stringify(s.checks) : null,
         s.steer ? 1 : 0,
-        conv.resume ? JSON.stringify(conv.resume) : null,
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
     if (conv.messages.length) this.insertMessages(conv.id, conv, new Set(conv.messages.map((m) => m.id)));
-  }
-
-  /** Where the team's turns stand now (`Conversation.resume`), or none: written alone, before and after each turn. */
-  saveResume(convId: string, resume: RunResume | undefined): void {
-    if (this.deleted.has(convId)) return;
-    this.db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(resume ? JSON.stringify(resume) : null, convId);
-  }
-
-  /** The conversations whose run Harness Relay stopping cut off while the team was taking turns (`Conversation.resume`). */
-  resumable(): string[] {
-    return (this.db.prepare('SELECT id FROM conversations WHERE resume IS NOT NULL').all() as { id: string }[]).map((r) => r.id);
   }
 
   /** Persist title, timestamps, settings, the team, where the team waits for the user's answer, and where a branch's copied messages end. */
@@ -1897,7 +1911,7 @@ export class Store {
         .prepare(
           `UPDATE conversations SET title = ?, updated_at = ?, mode = ?, rounds = ?, max_hops = ?, permission = ?, cwd = ?,
              extra_cwds = ?, auto_team = ?, auto_confirm = ?, lead_review = ?, approvals = ?, allow_rules = ?, pause = ?, branch = ?,
-             checks = ?, steer = ?, resume = ?
+             checks = ?, steer = ?
            WHERE id = ?`,
         )
         .run(
@@ -1918,7 +1932,6 @@ export class Store {
           conv.branch ? JSON.stringify(conv.branch) : null,
           s.checks ? JSON.stringify(s.checks) : null,
           s.steer ? 1 : 0,
-          conv.resume ? JSON.stringify(conv.resume) : null,
           conv.id,
         );
       this.writeAgents(conv);
@@ -1974,6 +1987,25 @@ export class Store {
       if (s?.lastChatId === id) delete s.lastChatId;
     }
     return linked;
+  }
+
+  /** Persist whether the user's Stop holds the chat (`Conversation.heldByStop`; 1: held, 0: not held). */
+  saveHeldByStop(conv: Conversation): void {
+    if (this.deleted.has(conv.id)) return;
+    this.db.prepare('UPDATE conversations SET held_by_stop = ? WHERE id = ?').run(conv.heldByStop ? 1 : 0, conv.id);
+  }
+
+  /**
+   * The user's Stop (`Orchestrator.stopHold()`): the chat held (`Conversation.heldByStop`) and, when it stops the team's
+   * run (`marks`), that run's record marked as theirs (`DurableRunStore.markStopped()`), in one write: a restart finds
+   * both or neither.
+   */
+  saveStop(conv: Conversation, marks: boolean): void {
+    if (this.deleted.has(conv.id)) return;
+    transaction(this.db, () => {
+      this.saveHeldByStop(conv);
+      if (marks) this.durable.markStopped(conv.id);
+    });
   }
 
   /** Persist the messages waiting to be delivered. */
@@ -2035,6 +2067,37 @@ export class Store {
     return slot;
   }
 
+  /**
+   * What each session of a CLI was made with (`museGrant()`), in the database, so that a session resumes after a restart
+   * only under the same: the newest `keep` of the CLI. A failed read or write keeps none, so the session starts afresh.
+   */
+  sessionGrants(
+    cli: string,
+    keep = SESSION_GRANTS_KEPT,
+  ): { get(sessionId: string): string | undefined; set(sessionId: string, grant: string): void } {
+    return {
+      get: (sessionId) => {
+        const row = this.db.prepare('SELECT grant_hash FROM cli_session_grants WHERE cli = ? AND session_id = ?').get(cli, sessionId);
+        return row ? String(row.grant_hash) : undefined;
+      },
+      set: (sessionId, grant) =>
+        transaction(this.db, () => {
+          this.db
+            .prepare(
+              `INSERT INTO cli_session_grants (cli, session_id, grant_hash, at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(cli, session_id) DO UPDATE SET grant_hash = excluded.grant_hash, at = excluded.at`,
+            )
+            .run(cli, sessionId, grant, Date.now());
+          this.db
+            .prepare(
+              `DELETE FROM cli_session_grants WHERE cli = ? AND rowid NOT IN
+                 (SELECT rowid FROM cli_session_grants WHERE cli = ? ORDER BY at DESC, rowid DESC LIMIT ?)`,
+            )
+            .run(cli, cli, keep);
+        }),
+    };
+  }
+
   hasProjectFiles(id: string): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM project_attachments WHERE group_id = ? LIMIT 1').get(id));
   }
@@ -2087,29 +2150,41 @@ export class Store {
     );
   }
 
-  /** Persist the conversation's schedule (none: delete it). */
+  /**
+   * Persist the conversation's schedule (none: delete it, with what it held for its next try, and, in the same
+   * transaction, the events and webhook calls that wait for a retry: a new automation of the chat never sends them). Its
+   * id is made when it is first saved and kept through every change after (`ConversationSchedule.id`), the one it was
+   * saved with given back to it.
+   */
   saveSchedule(conv: Conversation): void {
     if (this.deleted.has(conv.id)) return;
     const s = conv.schedule;
     if (!s) {
-      this.db.prepare('DELETE FROM schedules WHERE conversation_id = ?').run(conv.id);
+      transaction(this.db, () => {
+        this.db.prepare('DELETE FROM schedules WHERE conversation_id = ?').run(conv.id);
+        this.durable.settleAutomationSignals(conv.id);
+      });
       return;
     }
-    this.db
+    const saved = this.db
       .prepare(
         `INSERT INTO schedules (conversation_id, text, repeat, time_zone, lang, enabled, approvals, missed, new_chat, updated_at,
                                 next_run_at, last_run_at, last_result, last_error, last_chat_id, goal, tracking, hook, watch, command,
-                                command_only, skills)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                command_only, skills, made_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, repeat = excluded.repeat,
            time_zone = excluded.time_zone, lang = excluded.lang, enabled = excluded.enabled, approvals = excluded.approvals,
            missed = excluded.missed, new_chat = excluded.new_chat, updated_at = excluded.updated_at,
            next_run_at = excluded.next_run_at, last_run_at = excluded.last_run_at, last_result = excluded.last_result,
            last_error = excluded.last_error, last_chat_id = excluded.last_chat_id, goal = excluded.goal,
            tracking = excluded.tracking, hook = excluded.hook, watch = excluded.watch, command = excluded.command,
-           command_only = excluded.command_only, skills = excluded.skills`,
+           command_only = excluded.command_only, skills = excluded.skills,
+           held_event = CASE WHEN schedules.command IS excluded.command AND excluded.command_only = 0
+                             THEN schedules.held_event END,
+           made_id = COALESCE(schedules.made_id, excluded.made_id)
+         RETURNING made_id`,
       )
-      .run(
+      .get(
         conv.id,
         s.text,
         storedRepeat(s.repeat),
@@ -2132,9 +2207,46 @@ export class Store {
         nul(s.command),
         s.command && s.commandOnly ? 1 : 0,
         s.skills?.length && !(s.command && s.commandOnly) ? JSON.stringify(s.skills) : null,
-      );
+        s.id ?? randomUUID(),
+      ) as { made_id: string };
+    s.id = saved.made_id;
     // A schedule without a webhook has no token either.
     if (!s.hook) this.db.prepare('UPDATE schedules SET hook_hash = NULL WHERE conversation_id = ?').run(conv.id);
+  }
+
+  /**
+   * What the automation's fixed command (`command`) found while its chat could not take it, kept with the automation
+   * for its next try (`schedules.held_event`, never sent to the client), the one before replaced: across a restart, and
+   * gone with the automation, once its command changes or it runs that command alone (`saveSchedule()`), or once its
+   * message went (`dropScheduleEvent()`). None kept for an automation that runs another command now, or that command
+   * alone (`HELD_FOR`).
+   */
+  holdScheduleEvent(convId: string, automation: string | undefined, command: string, found: { event: string; eventSource: string }): void {
+    this.db
+      .prepare(`UPDATE schedules SET held_event = ? WHERE ${HELD_FOR}`)
+      .run(JSON.stringify({ event: found.event, eventSource: found.eventSource }), convId, automation ?? '', command);
+  }
+
+  /**
+   * What the automation `automation`'s fixed command `command` found and its chat holds for its next try
+   * (`holdScheduleEvent()`): the row's own id and command name whose it is, since any save that changes the command
+   * clears it (`HELD_FOR`).
+   */
+  heldScheduleEvent(convId: string, automation: string | undefined, command: string): { event: string; eventSource: string } | undefined {
+    const row = this.db.prepare(`SELECT held_event FROM schedules WHERE ${HELD_FOR}`).get(convId, automation ?? '', command) as
+      { held_event: string | null } | undefined;
+    const held = parseJson<{ event?: unknown; eventSource?: unknown }>(row?.held_event ?? null, {});
+    return typeof held.event === 'string' && typeof held.eventSource === 'string'
+      ? { event: held.event, eventSource: held.eventSource }
+      : undefined;
+  }
+
+  /**
+   * What the automation `automation` held for its next try is not to go any more: its message went
+   * (`holdScheduleEvent()`). Never another one's, made again in the chat meanwhile.
+   */
+  dropScheduleEvent(convId: string, automation: string | undefined): void {
+    this.db.prepare('UPDATE schedules SET held_event = NULL WHERE conversation_id = ? AND made_id = ?').run(convId, automation ?? '');
   }
 
   /** The SHA-256 (hex) of the token of the conversation's schedule's webhook, if it has one. */
@@ -2156,15 +2268,6 @@ export class Store {
       this.saveSchedule(conv);
       this.db.prepare('UPDATE schedules SET hook_hash = ? WHERE conversation_id = ?').run(nul(hash), conv.id);
     });
-  }
-
-  /** Conversations whose schedule tracks a goal. */
-  trackingSchedules(): string[] {
-    return (
-      this.db.prepare('SELECT conversation_id FROM schedules WHERE goal IS NOT NULL AND tracking IS NOT NULL').all() as {
-        conversation_id: string;
-      }[]
-    ).map((r) => r.conversation_id);
   }
 
   /**

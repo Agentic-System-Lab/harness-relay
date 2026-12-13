@@ -51,6 +51,7 @@ import {
   museConfigBase,
   museDataBase,
   museEnv,
+  keepMuseGrantsIn,
   museGrant,
   museKeyOnly,
   museMode,
@@ -1960,7 +1961,7 @@ describe.skipIf(process.platform === 'win32')(
       expect(leftover()).toEqual([]);
     });
 
-    it('resumes only a session this server made with the same permission and denied paths: any other starts afresh, before anything runs', async () => {
+    it('resumes only a session made with the same permission and denied paths: any other starts afresh, before anything runs', async () => {
       const shield = [join(root, 'shield', 'Cookies'), join(root, 'shield', 'relay.db')];
       const refused = async (r: Run) => {
         const err = (await withLang('en', () => museRunner.run(r.o)).catch((e: unknown) => e)) as AgentRunError;
@@ -1972,7 +1973,7 @@ describe.skipIf(process.platform === 'win32')(
         expect(r.events).toEqual([]);
       };
       const id = '01a1d2b6-32bc-7741-9ad9-901d5dc0d0c7';
-      // Unknown to this server (made before a restart, or elsewhere).
+      // Unknown: made elsewhere, or before a restart of a server that kept its grants in memory.
       await refused(run('resume', { sessionId: 'never-seen', protectedPaths: shield }));
       // Made with full access, resumed with edit: Muse would keep full access.
       rememberMuseSession(id, museGrant('full', []));
@@ -2014,6 +2015,52 @@ describe.skipIf(process.platform === 'win32')(
       expect(museGrant('edit', ['/b', '/a', '/a'])).toBe(museGrant('edit', ['/a', '/b']));
       expect(museGrant('edit', [])).not.toBe(museGrant('read-only', []));
       expect(museGrant('edit', ['/a'])).not.toBe(museGrant('edit', ['/a', '/b']));
+    });
+
+    it('keeps what a session was granted where the server keeps it, so that it resumes after a restart; a grant that cannot be read or kept is none', async () => {
+      onTestFinished(() => keepMuseGrantsIn());
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      onTestFinished(() => warn.mockRestore());
+      const shield = [join(root, 'restart', 'Cookies')];
+      const refused = async (r: Run) => {
+        await expect(withLang('en', () => museRunner.run(r.o))).rejects.toThrow(withLang('en', () => t().museSessionGrant));
+        expect(r.log()).toEqual([]);
+      };
+      // The database's table, read again by a new server.
+      const table = new Map<string, string>();
+      const database = () => ({ get: (id: string) => table.get(id), set: (id: string, grant: string) => void table.set(id, grant) });
+      keepMuseGrantsIn(database());
+      const made = run(undefined, { protectedPaths: shield });
+      expect(await museRunner.run(made.o)).toEqual({ sessionId: 's-1' });
+      expect(table.get('s-1')).toBe(museGrant(made.o.permission, shield));
+      // A restart: this process's memory is gone, the database's table is not.
+      keepMuseGrantsIn(database());
+      const again = run(undefined, { sessionId: 's-1', protectedPaths: shield });
+      await museRunner.run(again.o);
+      expect(methods(again)).toContain('session/resume');
+      // Kept in memory only, a session made before the restart starts afresh.
+      keepMuseGrantsIn();
+      await refused(run(undefined, { sessionId: 's-1', protectedPaths: shield }));
+      // A grant that cannot be read counts as none.
+      keepMuseGrantsIn({
+        get: () => {
+          throw new Error('disk I/O error');
+        },
+        set: (id, grant) => void table.set(id, grant),
+      });
+      await refused(run(undefined, { sessionId: 's-1', protectedPaths: shield }));
+      // One that cannot be kept leaves the turn as it ended, and the session starts afresh next time.
+      table.clear();
+      keepMuseGrantsIn({
+        get: (id) => table.get(id),
+        set: () => {
+          throw new Error('database is locked');
+        },
+      });
+      const unkept = run(undefined, { protectedPaths: shield });
+      expect(await museRunner.run(unkept.o)).toEqual({ sessionId: 's-1' });
+      await refused(run(undefined, { sessionId: 's-1', protectedPaths: shield }));
+      expect(warn).toHaveBeenCalledTimes(2);
     });
 
     it('stops a turn: it cancels the session, and the run ends as stopped', async () => {

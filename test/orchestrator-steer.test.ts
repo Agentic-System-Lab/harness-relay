@@ -6,7 +6,7 @@
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts (`fake.steer`).
  */
 import { describe, expect, it, vi } from 'vitest';
-import type { Conversation, ConversationSettings } from '../src/shared/types';
+import { STOP_HELD, type Conversation, type ConversationSettings } from '../src/shared/types';
 import { AgentRunError } from '../src/server/agents/types';
 import { agentMessages, calls, conversation, db, fake, finish, orchestrator, settings, Store, textOf } from './orchestrator-harness';
 
@@ -76,6 +76,25 @@ describe('steering', () => {
     expect(calls[0]!.steered).toHaveLength(1);
     expect(calls[1]!.prompt).not.toContain(userBlock('also check the tests'));
     expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'done' });
+  });
+
+  it('saves what went into a turn once its member said something there, while the turn runs: a crash then leaves it given', async () => {
+    fake.steer = new Set(['Alice']);
+    const conv = steering({ mode: 'roundtable' });
+    conv.agents = [conv.agents[0]!];
+    await orchestrator.send(conv.id, 'first');
+    await finish(conv.id);
+    calls.length = 0;
+    const alice = hold('Alice');
+    fake.inTurn = async (_name, run) => run.onEvent({ type: 'text', text: 'Half of it.' });
+    await orchestrator.send(conv.id, 'question');
+    await speaking('Alice');
+    expect(await orchestrator.send(conv.id, 'also check the tests')).toEqual({ queued: false });
+    const steered = conv.messages.find((m) => m.author.kind === 'user' && textOf(m) === 'also check the tests')!;
+    // As the turn still runs: the session it resumed holds it, as a failure now would leave it.
+    await vi.waitFor(() => expect(new Store(db).get(conv.id)!.agentState[conv.agents[0]!.id]!.seen).toContain(steered.id));
+    alice();
+    await finish(conv.id);
   });
 
   it('in roundtable mode goes into the speaking member’s turn, which counts it as seen', async () => {
@@ -232,7 +251,7 @@ describe('steering', () => {
     expect(said(conv)).toEqual(['question', '@Alice', '@Bob', '@Alice one more thing', '@Alice']);
   });
 
-  it('waits in the queue, starting nothing, when the user stops the run while it is being sent into a turn', async () => {
+  it('is refused, starting nothing, when the user stops the run while it is being sent into a turn', async () => {
     fake.steer = new Set(['Alice']);
     fake.refuseSteer = new Set(['Alice']);
     let answer!: () => void;
@@ -246,12 +265,13 @@ describe('steering', () => {
     orchestrator.stop(conv.id);
     await finish(conv.id);
     answer();
-    expect(await sent).toEqual({ queued: true });
+    // The user's Stop came after it: refused, for them to send again (the message box keeps it), as anything of theirs
+    // so outdated is.
+    await expect(sent).rejects.toMatchObject({ status: 409, code: STOP_HELD });
     await new Promise((r) => setTimeout(r, 50));
-    // No run of its own: it waits in the tray, as a message sent with steering off would after Stop.
     expect(orchestrator.isRunning(conv.id)).toBe(false);
     expect(calls.map((c) => c.name)).toEqual(['Alice']);
-    expect(conv.queue?.map(textOf)).toEqual(['one more thing']);
+    expect(conv.queue ?? []).toEqual([]);
   });
 
   it('in parallel mode waits in the queue when one member of the round cannot take it', async () => {

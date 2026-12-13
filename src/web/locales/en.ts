@@ -1584,6 +1584,9 @@ export const en: Messages = {
     retry: 'Retry',
     followUp: (name, lead = false) => `Ask ${lead ? name : `@${name}`} a follow-up question`,
     retryTitle: 'Let this member answer again',
+    limitRetry: (name, when) => `@${name} answers again by itself at ${when}, once the plan's limit has reset.`,
+    limitRetryCancel: 'Cancel',
+    limitRetryCancelLabel: (name) => `Cancel @${name}'s answer once the limit resets`,
     share: 'Share',
     shareTitle: 'Copy or share the conversation up to this reply',
     branch: 'Branch conversation',
@@ -2664,6 +2667,7 @@ export const en: Messages = {
       `In the folder "${name}", "${path}" clashes with another name on some systems (they differ only in letter case, or a file and a folder share a name), so it was not attached.`,
     folderPickedEmpty: 'That folder has no files to attach.',
     readFailed: 'Could not read an attached file.',
+    stopOutdated: 'You pressed Stop after this: do it again to go on',
   },
 
   job: {
@@ -4907,12 +4911,20 @@ export const en: Messages = {
 
   runtimeLimits: {
     title: 'Runtime limits',
-    hint: 'Adjust the limits that shape team size, turn timeouts, automatic check fixes, recovery from failures and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.',
+    hint: "Adjust the limits that shape team size, turn timeouts, automatic check fixes, recovery from failures, automations' retries and reminders, and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.",
     groups: {
       team: 'Teams & turns',
       recovery: 'Failures & restarts',
+      automations: 'Automations',
       jobs: 'Background jobs',
     },
+    groupHints: {
+      team: 'Team size, turn time limit, check fixes, accounts',
+      recovery: 'Retries, model switches, carrying on after a restart, silent turns, long chats',
+      automations: 'Failed events sent again, and the reminder while it waits for you',
+      jobs: 'How many at once, how long, wakes in a row',
+    },
+    groupNeedsFix: 'A value needs fixing',
     sources: {
       saved: 'Custom',
       env: 'From env',
@@ -4981,6 +4993,36 @@ export const en: Messages = {
         description:
           'How many times in a row a reply cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0: it waits for you to Continue.',
         unit: 'times',
+      },
+      turnHeartbeatMinutes: {
+        label: 'Silence before a turn is tried again',
+        description:
+          "How long a member's CLI may go without a word before its turn is taken for stuck, stopped and tried again. A command it runs, and an approval or a hand-over waiting for you, do not count. 0 turns it off.",
+        unit: 'min',
+      },
+      freshHistoryMaxChars: {
+        label: 'Chat history for a new session',
+        description:
+          'How much of the chat a member starting a new session (a new member, a switched model) reads as it was written; the older messages reach it as a short summary. 0 sends the whole chat.',
+        unit: 'chars',
+      },
+      eventRetries: {
+        label: "Automatic retries of an automation's event",
+        description:
+          "How many times an automation's event or webhook call is sent again when its run failed by itself. A run you stopped, or one waiting for your answer, is never sent again. Applies to events that arrive after you save. 0 turns retries off.",
+        unit: 'times',
+      },
+      eventRetryMinutes: {
+        label: 'Wait before an event is sent again',
+        description:
+          'How long after its run failed an event is sent again the first time; each later time waits five times as long (2 minutes, then 10, by default).',
+        unit: 'min',
+      },
+      pauseReminderHours: {
+        label: 'Reminder while an automation waits for you',
+        description:
+          "How long an automation's run in its own chat may wait for your answer before you are reminded, once: in that chat, by a notification and in the inbox. Its next times are skipped while it waits. An automation that starts a new chat each time is not reminded: its next times go on in new chats. 0 turns the reminder off.",
+        unit: 'hours',
       },
     },
     rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,

@@ -1,11 +1,12 @@
-// Searching Settings: every card, every row of Apps and the tool library, and the lead member's folded rows,
+// Searching Settings: every card, every row of Apps and the tool library, the lead member's and Runtime limits' folded rows,
 // found by their names, their sentences and a few words people use for them (`settings.search.keywords`),
 // ranked, each leading where its own link does (#/settings/<section>, #/settings/apps/<item>). Pure: the page
 // gives it the shown language's words; tests give it both locales.
 
-import { OPEN_PROVIDERS, PROVIDERS, PROVIDER_LABEL, isOpenProvider, type Provider } from '../shared/types';
+import { OPEN_PROVIDERS, PROVIDERS, PROVIDER_LABEL, SERVER_LIMIT_SPECS, isOpenProvider, type Provider } from '../shared/types';
 import { searchTerms } from '../shared/search';
 import type { Messages } from './i18n';
+import { LIMIT_GROUPS, limitGroupAnchor } from './runtimeLimits';
 import {
   APPS_ITEMS,
   LIBRARY_ITEMS,
@@ -209,6 +210,19 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   card('sandboxes', t.sandboxSetup.title, t.sandboxSetup.hint, 'sandboxes');
   card('env', t.agentEnv.cardTitle, t.agentEnv.cardHint, 'env');
   card('limits', t.runtimeLimits.title, t.runtimeLimits.hint, 'limits');
+  // Its groups, folded rows found by the names and environment variables of the limits in them.
+  for (const group of LIMIT_GROUPS) {
+    entries.push({
+      id: `limits#${group.id}`,
+      section: 'limits',
+      anchor: limitGroupAnchor(group.id),
+      title: t.runtimeLimits.groups[group.id],
+      description: t.runtimeLimits.groupHints[group.id],
+      where: [cat.advanced, t.runtimeLimits.title],
+      keywords: group.keys.flatMap((key) => [t.runtimeLimits.items[key].label, SERVER_LIMIT_SPECS[key].env]),
+      shared: [],
+    });
+  }
   card('handoffs', s.handoffsTitle, t.handoffs.settings.intro, 'handoffs');
   card('sessions', s.sessions, s.sessionsHint, 'sessions');
   card('publish', t.publish.card.title, t.publish.card.hint, 'publish');

@@ -24,6 +24,7 @@ import {
   type SkillRequest,
 } from '../../shared/types';
 import { api, ApiError, orCreateCwd, type AttachmentUpload } from '../api';
+import { sendsAgainPlain } from '../followUpRoute';
 import {
   DealtReplies,
   filePreviewTarget,
@@ -143,6 +144,7 @@ import { TeamReviser } from './TeamReviser';
 import { useDialog } from './useDialog';
 import { Loading } from './Loading';
 import { placeFiles } from '../filePlaces';
+import { sendsStop } from '../stopMarks';
 import { DialogClose } from './DialogShell';
 import type { FilePlace } from './ResultCard';
 
@@ -1566,18 +1568,23 @@ export function ChatView({
           : undefined))
       : undefined;
 
-  const send = async (text: string, attachments: AttachmentUpload[], interrupt = false, followUp?: string, skills?: SkillRequest[]) => {
+  const send = async (
+    text: string,
+    attachments: AttachmentUpload[],
+    interrupt = false,
+    followUp?: string,
+    skills?: SkillRequest[],
+    since?: number,
+  ) => {
     setError('');
     try {
       stick.current = true;
       try {
-        await api.send(conv.id, text, attachments, interrupt, followUp, skills);
+        await api.send(conv.id, text, attachments, interrupt, followUp, skills, since);
       } catch (e) {
-        // The member who answered last, by default (not a reply the user picked), and the team started
-        // something meanwhile (an automation, an automatic fix): sent as an ordinary message, it queues.
-        // Never skills: they are for their members now, or not at all (the box keeps them).
-        if (!(e instanceof ApiError && e.status === 409 && followUp && followUp !== 'team' && !followUpChoice && !skills)) throw e;
-        await api.send(conv.id, text, attachments, interrupt);
+        // Sent as an ordinary message, it queues, when the team started something meanwhile (`sendsAgainPlain()`).
+        if (!sendsAgainPlain(e, followUp, Boolean(followUpChoice), Boolean(skills))) throw e;
+        await api.send(conv.id, text, attachments, interrupt, undefined, undefined, since);
       }
       setFollowUpChoice(undefined);
       // A new question: where the user left off last time no longer says what is new.
@@ -2122,7 +2129,7 @@ export function ChatView({
         <QueueTray
           queue={conv.queue ?? []}
           state={awaitingConfirm || designing ? 'confirm' : reviewing ? 'review' : running ? 'busy' : checksHeld ? 'checks' : 'stopped'}
-          onSendNow={() => send('', [], running)}
+          onSendNow={() => send('', [], sendsStop(true, { running, locked: awaitingConfirm || designing, reviewing }))}
           onWithdraw={withdraw}
         />
         <Composer
@@ -2176,6 +2183,7 @@ export function ChatView({
           onSend={send}
           loadSkills={loadSkills}
           onStop={() => api.stop(conv.id).catch((e: Error) => setError(e.message))}
+          chatId={conv.id}
           onContinue={() => send('', [])}
           restore={restore}
           attachFile={attachFile}

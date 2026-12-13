@@ -524,6 +524,17 @@ def wake_cap_hands_back(
 def may_read_goal_copy(has_reader_slot: Bool, same_slot: Bool) -> Bool:
   Bool.and(has_reader_slot, same_slot)
 
+# Which runs share a slot (`ProjectInputReaders.next(owner)`): the same read, or two runs of one owner (the same member
+# of the same conversation) while one server runs, so that what a member's runs are denied stays the same from turn
+# to turn (Grok and Muse Code resume a session only under the sandbox it was made with). A run with no owner (a
+# lead's draft) has one of its own, and each server's are new.
+def shares_goal_slot(same_read: Bool, owned: Bool, same_owner: Bool, same_generation: Bool) -> Bool:
+  match same_read:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.and(owned, Bool.and(same_owner, same_generation))
+
 # What a project's tasks depend on (`task_dependencies`, `TaskThread.dependsOn`, src/shared/taskDepends.ts).
 type DependsWriter is Data:
   DependsByUser{}

@@ -9,7 +9,7 @@ import type {
 } from '../shared/types';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
 import { AUTH_KEY_HEADER, SIGNED_OUT } from '../shared/auth';
-import { CWD_MISSING, DEFAULT_ACCOUNT, GIT_MISSING } from '../shared/types';
+import { CWD_MISSING, DEFAULT_ACCOUNT, GIT_MISSING, STOP_HELD } from '../shared/types';
 import type {
   AboutInfo,
   AppDependency,
@@ -159,6 +159,7 @@ import type {
 } from '../shared/types';
 import { clearKey, readKey, signedOutAnswer, whileSigningIn, writeKey } from './auth';
 import { currentLang, currentMessages } from './i18n';
+import { markStop, stoppedSince } from './stopMarks';
 import { timeoutSignal } from './util';
 
 /**
@@ -282,12 +283,21 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
 // An uncertain delivery retains its ID across retries and reloads. Only the digest
 // is persisted, so sending attachments does not put their contents in browser storage.
 const taskAttempts = new Map<string, string>();
-async function postTask<T>(path: string, body: Record<string, unknown>): Promise<T> {
+/**
+ * `stopped`: whether the user pressed Stop in the chat since they sent it, asked after the digest, the last wait (what
+ * follows runs at once, up to the request leaving): then it is not sent, refused as the server would (`STOP_HELD`), the
+ * message box keeping it, and the slot of an earlier attempt left as it was, for a send that never left. `pressed`:
+ * told once the first attempt of a message sent with `interrupt` leaves (Stop and ask this instead), a Stop the user
+ * pressed, which the server counts as it takes the request (`Orchestrator.send()`); never for a later attempt of it,
+ * which the server takes as the same request.
+ */
+async function postTask<T>(path: string, body: Record<string, unknown>, stopped?: () => boolean, pressed?: () => void): Promise<T> {
   const serialized = JSON.stringify({ ...body, createCwd: undefined, interrupt: undefined });
   const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   const digest = crypto.subtle
     ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(serialized))))
     : serialized;
+  if (stopped?.()) throw new ApiError(currentMessages().composer.stopOutdated, 409, STOP_HELD);
   const slot = 'relay:task:' + path + ':' + digest;
   let saved = taskAttempts.get(slot);
   try {
@@ -298,6 +308,7 @@ async function postTask<T>(path: string, body: Record<string, unknown>): Promise
   // The original interrupt choice belongs to the attempt: a team may finish before the phone retries.
   const requestId = saved?.slice(0, 32) ?? hex(crypto.getRandomValues(new Uint8Array(16)));
   const interrupt = saved ? saved.endsWith('+') : body.interrupt === true;
+  if (interrupt && !saved) pressed?.();
   const entry = requestId + (interrupt ? '+' : '-');
   taskAttempts.set(slot, entry);
   try {
@@ -639,14 +650,28 @@ export const api = {
     request<{ groups: ConversationGroup[]; created: ConversationGroup[] }>('POST', '/api/groups/reorganize', b),
   /** While the team replies the message waits for the next turn (`queued`); `interrupt` stops the team and sends it now. */
   /** `skills`: those picked with `/` (one goes to its member alone; several through the team). */
-  send: (id: string, text: string, attachments: AttachmentUpload[] = [], interrupt = false, followUp?: string, skills?: SkillRequest[]) =>
-    postTask<{ ok: true; queued: boolean }>(`/api/conversations/${id}/messages`, {
-      text,
-      attachments,
-      interrupt,
-      followUp,
-      ...(skills?.length ? { skills } : {}),
-    }),
+  /** `since`: the user's Stops in this chat as they pressed Send (`stopMark()`): one pressed since keeps it from going. */
+  send: (
+    id: string,
+    text: string,
+    attachments: AttachmentUpload[] = [],
+    interrupt = false,
+    followUp?: string,
+    skills?: SkillRequest[],
+    since?: number,
+  ) =>
+    postTask<{ ok: true; queued: boolean }>(
+      `/api/conversations/${id}/messages`,
+      {
+        text,
+        attachments,
+        interrupt,
+        followUp,
+        ...(skills?.length ? { skills } : {}),
+      },
+      () => stoppedSince(id, since),
+      () => markStop(id),
+    ),
   /** The message box's `/` menu: the skills of the agents a message can be for. */
   skills: (id: string, signal?: AbortSignal) => request<SkillMenu>('GET', `/api/conversations/${id}/skills`, undefined, signal),
   /**
@@ -665,6 +690,8 @@ export const api = {
   resend: (id: string, messageId: string, text: string) =>
     request<{ ok: true }>('PUT', `/api/conversations/${id}/messages/${messageId}`, { text }),
   retry: (id: string, messageId: string) => request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/retry`),
+  cancelLimitRetry: (id: string, messageId: string) =>
+    request<{ ok: true }>('DELETE', `/api/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/limit-retry`),
   reviewAgain: (id: string, messageId: string) => request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/review`),
   /** A new conversation with the messages up to and including this agent reply; returns it. */
   branchPoint: (id: string, messageId?: string) =>
@@ -888,7 +915,10 @@ export const api = {
   /** Ask the lead agent to change the team being edited (nothing is saved); aborting `signal` stops it. */
   reviseTeam: (id: string, b: ReviseTeamRequest, signal?: AbortSignal) =>
     request<TeamRevision>('POST', `/api/conversations/${id}/revise-team`, b, signal),
-  stop: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${id}/stop`),
+  stop: (id: string) => {
+    markStop(id);
+    return request<{ ok: true }>('POST', `/api/conversations/${id}/stop`);
+  },
   /**
    * Put the conversation's shared page (made by sharePage.tsx) on the web as a secret gist; `upTo`: the
    * reply it ends with; `files`: the links to the files that go along, into a gist of their own (the page's

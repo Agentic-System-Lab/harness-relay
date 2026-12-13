@@ -8,7 +8,7 @@
 // The harness first: it sets the data folder (where team worktrees go) before any server module reads it.
 import { agentMessages, calls, conversation, fake, finish, orchestrator, project, settings, store, textOf } from './orchestrator-harness';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { handBackOf, handedBack } from '../src/shared/handBack';
 import { ALERT_SNIPPET_MAX, snippet } from '../src/shared/notify';
@@ -415,6 +415,33 @@ describe('a project message sent to a chat by name', () => {
     expect(agentMessages(store.get(a.id)!).at(-1)!.status).toBe('aborted');
     store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
     expect(orchestrator.wakeThread(a.id)).toBe(false);
+  });
+
+  it('waits for the user after a Stop that left no stopped reply (a run stopped as it was set up), until they go on', async () => {
+    const { g, a } = twoThreads();
+    const real = orchestrator.prepareWorkspace.bind(orchestrator);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    vi.spyOn(orchestrator, 'prepareWorkspace').mockImplementationOnce(async (c) => {
+      await gate;
+      return real(c);
+    });
+    const sending = orchestrator.send(a.id, 'Start');
+    await vi.waitFor(() => expect(orchestrator.isRunning(a.id)).toBe(true));
+    orchestrator.stop(a.id);
+    open();
+    await sending.catch(() => undefined);
+    await finish(a.id);
+    expect(agentMessages(store.get(a.id)!)).toEqual([]);
+    expect(store.get(a.id)!.heldByStop).toBe(true);
+    store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+    expect(calls).toEqual([]);
+    // The user goes on: the project's message goes with their run.
+    await orchestrator.send(a.id, 'Go on');
+    await finish(a.id);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.prompt).toContain('For A');
   });
 });
 
@@ -1086,9 +1113,11 @@ describe('the lead agent plans a new project’s chats', () => {
     const chat = conversation({ mode: 'relay', permission: 'edit' });
     store.moveToGroup(chat.id, g);
     const opened: string[] = [];
-    fake.inTurn = async (_, options) => {
+    const denied: Record<string, string[][]> = {};
+    fake.inTurn = async (name, options) => {
       const path = sourcePath(options.prompt);
       opened.push(path);
+      (denied[name] ??= []).push([...(options.protectedPaths ?? [])]);
       expect(readFileSync(join(path, 'nested/brief.txt'))).toEqual(bytes);
       expect(options.readDirs?.some((d) => path.startsWith(d))).toBe(true);
       expect(options.addDirs?.some((d) => path.startsWith(d))).toBeFalsy();
@@ -1102,6 +1131,26 @@ describe('the lead agent plans a new project’s chats', () => {
       expect(existsSync(opened.at(-1)!)).toBe(false);
     }
     expect(new Set(opened).size).toBe(2);
+    // A member's runs keep one slot of copies while the server runs: what they are denied stays the same from turn to
+    // turn, so a CLI that keeps the sandbox its session was made with (Grok, Muse Code) resumes it.
+    expect(denied.Alice).toHaveLength(2);
+    expect(denied.Alice![1]).toEqual(denied.Alice![0]);
+    const aliceSlot = resolve(opened[0]!, '../../..');
+    expect(resolve(opened[1]!, '../../..')).toBe(aliceSlot);
+    // Another member's runs have their own: never Alice's copies.
+    await orchestrator.send(chat.id, '@Bob read the brief too');
+    await finish(chat.id);
+    expect(denied.Bob).toHaveLength(1);
+    const bobSlot = resolve(opened.at(-1)!, '../../..');
+    expect(bobSlot).not.toBe(aliceSlot);
+    // Each kept from the other's, where a sandbox takes read rules (`agentProtectedReads()` gives none on Windows).
+    if (process.platform !== 'win32') {
+      expect(denied.Alice![0]!.length).toBeGreaterThan(0);
+      expect(coveredBy(denied.Alice![0]!, aliceSlot)).toBe(false);
+      expect(denied.Bob![0]).not.toEqual(denied.Alice![0]);
+      expect(coveredBy(denied.Bob![0]!, aliceSlot)).toBe(true);
+      expect(coveredBy(denied.Alice![0]!, bobSlot)).toBe(true);
+    }
     store.moveToGroup(chat.id, null);
     fake.inTurn = undefined;
     calls.length = 0;

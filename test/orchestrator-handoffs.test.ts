@@ -23,6 +23,8 @@ import { Scheduler } from '../src/server/scheduler';
 import { Outbox } from '../src/server/outbox';
 import { defaultInteractiveDeps } from '../src/server/interactive';
 import {
+  Hub,
+  Orchestrator,
   agentMessages,
   calls,
   conversation,
@@ -32,6 +34,7 @@ import {
   orchestrator,
   project,
   root,
+  setOrchestrator,
   settings,
   store,
   textOf,
@@ -40,6 +43,7 @@ import {
 import { repoStore } from '../src/server/workspace';
 import { slow } from './timeouts';
 import { t } from '../src/server/i18n';
+import { HttpError } from '../src/server/errors';
 
 const keys = new Map<string, string>();
 let ran: { env: NodeJS.ProcessEnv; stdin?: string }[] = [];
@@ -211,6 +215,26 @@ describe('secrets cards', () => {
     expect(calls.at(-1)!.prompt).toContain('Secrets kept for this working directory (their values are never shown to you): TOKEN.');
     expect(JSON.stringify(store.get(conv.id))).not.toContain('tok-123456');
     await expect(orchestrator.answerSecrets(conv.id, msg.id, part.id, { decline: true })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("queues the answer when its send is refused at the last moment, as the user's own act: it ends the Stop's hold", async () => {
+    const conv = conversation({ mode: 'relay' });
+    fake.reply = (name) =>
+      name === 'Alice' && !calls.some((c) => c.name === 'Alice' && c.prompt.includes('declined'))
+        ? '<secret name="TOKEN">needed</secret>'
+        : 'Thanks.';
+    await orchestrator.send(conv.id, 'go');
+    await finish(conv.id);
+    const { msg, part } = partOf(conv.id, 'secrets');
+    // Held by the user's Stop (as one read back after a restart is).
+    const held = store.get(conv.id)!;
+    held.heldByStop = true;
+    store.saveHeldByStop(held);
+    const refused = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new HttpError(409, 'busy'));
+    await withLang('en', () => orchestrator.answerSecrets(conv.id, msg.id, part.id, { decline: true }));
+    refused.mockRestore();
+    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual([expect.stringContaining('TOKEN')]);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
   });
 
   it('declines them all, and refuses an answer with no value', async () => {
@@ -385,9 +409,14 @@ describe('fixed command cards', () => {
     expect(userTexts(conv.id).at(-1)).toContain('post');
   });
 
-  it('holds its folder while it runs: nothing starts in its chat meanwhile', async () => {
+  it('holds its folder while it runs: nothing starts in its chat meanwhile, and what waits goes once it lets go', async () => {
     const { conv, msg, part } = await propose();
     const { id } = await saveSeen(conv.id, msg.id, part.id);
+    // The member's question answered: nothing but the command will hold the chat.
+    fake.reply = () => 'Noted.';
+    await orchestrator.send(conv.id, 'thanks');
+    await finish(conv.id);
+    expect(store.get(conv.id)!.pause).toBeUndefined();
     let finishRun!: () => void;
     const deps = orchestrator.fixedCommandDeps;
     orchestrator.fixedCommandDeps = {
@@ -416,8 +445,14 @@ describe('fixed command cards', () => {
         status: 409,
         message: expect.stringMatching(/command is running in this conversation's folder/),
       });
+      // What waited in the queue before (a message a run's end left there, say) goes once it lets go of the folder.
+      const c = store.get(conv.id)!;
+      c.queue = [{ id: 'mine', author: { kind: 'user' }, createdAt: 1, parts: [{ type: 'text', text: 'Mine, queued' }], status: 'done' }];
+      (orchestrator as unknown as { saveQueue: (conv: unknown) => void }).saveQueue(c);
       finishRun();
       await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run?.status).toBe('passed'));
+      await vi.waitFor(() => expect(userTexts(conv.id)).toContain('Mine, queued'));
+      await finish(conv.id);
       await orchestrator.send(conv.id, 'after');
       await finish(conv.id);
       expect(userTexts(conv.id)).toContain('after');
@@ -531,7 +566,7 @@ describe('fixed command cards', () => {
     }
   });
 
-  it("stops from the chat's Stop too, which the chat offers while it runs; and stops once its command is removed in Settings", async () => {
+  it("stops from the chat's Stop too, which the chat offers while it runs, holding the chat only with nothing of the team's going; and stops once its command is removed in Settings", async () => {
     const { conv, msg, part } = await propose();
     const { id } = await saveSeen(conv.id, msg.id, part.id);
     const deps = orchestrator.fixedCommandDeps;
@@ -561,6 +596,52 @@ describe('fixed command cards', () => {
       expect(orchestrator.folderHeld(conv.id)).toBe(false);
       expect(offered.at(-1)).toBe(false);
       expect(held.at(-1)).toBe(false);
+      // As when it stops the team, the chat's Stop holds the chat for the user until they go on (`heldByStop`).
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      await orchestrator.send(conv.id, 'go on');
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+      await finish(conv.id);
+      // Its card's own Stop is the user's Stop too: with nothing of the team's going, it holds the chat the same way, until
+      // they go on.
+      h.aborted = false;
+      await orchestrator.tryCommand(conv.id, id);
+      await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run?.status).toBe('running'));
+      // Meant for its command alone, it calls off nothing else of theirs: a message on its way as they pressed it goes.
+      const sentBefore = orchestrator.userAct(conv.id);
+      orchestrator.stopCommand(conv.id, id);
+      await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run).toMatchObject({ status: 'error', stopped: true }));
+      expect(h.aborted).toBe(true);
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      await orchestrator.send(conv.id, 'go on again', undefined, false, undefined, { by: sentBefore });
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+      await finish(conv.id);
+      // While the team's run goes on (a read-only one, which leaves the folder to the command), its card's Stop stops the
+      // command alone: that run is not the user's to hold back, and what waits for it goes on as it ends.
+      h.aborted = false;
+      const live = store.get(conv.id)!;
+      live.settings = { ...live.settings, permission: 'read-only' };
+      store.saveMeta(live);
+      // (A plain reply: one asking for a secret would hold what waits for the user's answer.)
+      fake.reply = () => 'OK.';
+      let release!: () => void;
+      fake.gate = new Promise((r) => (release = r));
+      calls.length = 0;
+      await orchestrator.send(conv.id, 'work');
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      await orchestrator.tryCommand(conv.id, id);
+      await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run?.status).toBe('running'));
+      expect(await orchestrator.send(conv.id, 'NEXT')).toEqual({ queued: true });
+      const onItsWay = orchestrator.userAct(conv.id);
+      orchestrator.stopCommand(conv.id, id);
+      await vi.waitFor(() => expect(h.aborted).toBe(true));
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+      // Nor does it outdate an act of the user's on its way: it is meant for its command alone (no `countStop()`).
+      expect((orchestrator as unknown as { actorOf: (id: string, act: unknown) => string }).actorOf(conv.id, onItsWay)).toBe('user');
+      release();
+      fake.gate = Promise.resolve();
+      await finish(conv.id);
+      expect(calls.some((c) => c.prompt.includes('NEXT'))).toBe(true);
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
 
       // Removed in Settings while it runs (the route calls forgetCommand()): its run stops.
       h.aborted = false;
@@ -1618,6 +1699,47 @@ describe('a schedule that runs a fixed command first', () => {
     expect(new Store(db).get(conv.id)!.schedule!.command).toBe(id);
   });
 
+  it('runs no fixed command once Harness Relay is stopping: neither its schedule (only the command too) nor its card', async () => {
+    const { conv, id } = await scheduled();
+    const only = await scheduled();
+    only.conv.schedule = { ...only.conv.schedule!, commandOnly: true };
+    store.saveSchedule(only.conv);
+    let ran = 0;
+    play = () => {
+      ran++;
+      return { code: 10, stdout: 'found' };
+    };
+    const closing = orchestrator as unknown as { closing: boolean };
+    try {
+      orchestrator.stopAll();
+      expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toEqual({
+        result: 'busy',
+        reason: 'The server is shutting down',
+      });
+      // One that runs only its command: tried again at the next start, nothing said (never a failed run's note).
+      expect(await withLang('en', () => orchestrator.sendScheduled(only.conv.id))).toEqual({
+        result: 'busy',
+        reason: 'The server is shutting down',
+      });
+      expect(store.get(only.conv.id)!.messages).toEqual([]);
+      // Its card too (Try it): ended at once, said why, nothing run.
+      const cmd = settings.handoffs.command(id)!;
+      const run = await withLang('en', () =>
+        (
+          orchestrator as unknown as {
+            executeCommand: (c: unknown, cmd: unknown, source: string, o: object) => Promise<{ status: string; reason?: string }>;
+          }
+        ).executeCommand(conv, cmd, 'try', {}),
+      );
+      expect(run).toMatchObject({ status: 'error', reason: 'The server is shutting down' });
+      expect(ran).toBe(0);
+      expect(calls).toHaveLength(0);
+      expect(store.get(conv.id)!.messages.some((m) => m.author.kind === 'user')).toBe(false);
+    } finally {
+      closing.closing = false;
+    }
+  });
+
   it('sends nothing when it found nothing (exit code 0): no model runs', async () => {
     const { conv } = await scheduled();
     play = () => ({ code: 0, stdout: 'nothing new' });
@@ -1699,6 +1821,10 @@ describe('a schedule that runs a fixed command first', () => {
       expect(await pending).toEqual({ result: 'skipped', reason: 'the fixed command "check" was stopped before it ended' });
       expect(calls).toHaveLength(0);
       expect(store.get(conv.id)!.messages.some((m) => m.author.kind === 'user')).toBe(false);
+      // The user's Stop holds the chat: the automation's next time waits for them, its command not run.
+      const runs = ran.length;
+      expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toMatchObject({ result: 'held' });
+      expect(ran).toHaveLength(runs);
     } finally {
       orchestrator.fixedCommandDeps = deps;
     }
@@ -1711,8 +1837,9 @@ describe('a schedule that runs a fixed command first', () => {
     };
     try {
       play = () => ({ code: 0, stdout: 'Submitted' });
-      // Exit 0 sends nothing to the team, as ever; the chat's note names the hosts.
-      expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toEqual({ result: 'ran' });
+      // Exit 0 sends nothing to the team, as ever; the chat's note names the hosts. (The user's Run once now, which
+      // goes on after their Stop.)
+      expect(await withLang('en', () => orchestrator.sendScheduled(conv.id, undefined, { byUser: true }))).toEqual({ result: 'ran' });
       expect(calls).toHaveLength(0);
       const note = store.get(conv.id)!.messages.at(-1)!;
       expect(note.author.kind).toBe('system');
@@ -1754,6 +1881,150 @@ describe('a schedule that runs a fixed command first', () => {
     await finish(conv.id);
     expect(ran).toHaveLength(1);
     expect(store.get(conv.id)!.messages.find((m) => m.author.kind === 'user')!.event).toContain('1 new item');
+  });
+
+  it('keeps what it found for the retry across a restart, and forgets it once sent, or once its command is removed', async () => {
+    const { conv, id } = await scheduled();
+    const reserved = (orchestrator as unknown as { reserved: Map<string, Promise<void>> }).reserved;
+    play = () => {
+      reserved.set(conv.id, Promise.resolve());
+      return { code: 10, stdout: '1 new item' };
+    };
+    expect((await orchestrator.sendScheduled(conv.id)).result).toBe('busy');
+    reserved.delete(conv.id);
+    expect(ran).toHaveLength(1);
+    // Kept with the automation, for this command alone: a restart finds it and does not run the command again, which may
+    // have recorded the item as seen.
+    expect(store.heldScheduleEvent(conv.id, store.get(conv.id)!.schedule!.id, id)).toMatchObject({
+      event: expect.stringContaining('1 new item'),
+      eventSource: 'command',
+    });
+    expect(store.heldScheduleEvent(conv.id, store.get(conv.id)!.schedule!.id, 'another')).toBeUndefined();
+    const s2 = new Store(db);
+    const after = new Orchestrator(s2, new Hub(), settings, {
+      context: async () => ({ available: ['claude'], catalog: [], presets: s2.listPresets() }),
+    });
+    after.fixedCommandDeps = orchestrator.fixedCommandDeps;
+    setOrchestrator(after);
+    play = () => ({ code: 10, stdout: 'not run' });
+    expect((await after.sendScheduled(conv.id)).result).toBe('sent');
+    await finish(conv.id);
+    expect(ran).toHaveLength(1);
+    expect(s2.get(conv.id)!.messages.find((m) => m.author.kind === 'user')!.event).toContain('1 new item');
+    // Sent: nothing held any more.
+    expect(s2.heldScheduleEvent(conv.id, s2.get(conv.id)!.schedule!.id, id)).toBeUndefined();
+    // Held again, then its command removed from the automation, as removing the command does: forgotten (its id may
+    // come back with its name).
+    const busy = after as unknown as { reserved: Map<string, Promise<void>> };
+    play = () => {
+      busy.reserved.set(conv.id, Promise.resolve());
+      return { code: 10, stdout: '2 new items' };
+    };
+    expect((await after.sendScheduled(conv.id)).result).toBe('busy');
+    busy.reserved.delete(conv.id);
+    expect(s2.heldScheduleEvent(conv.id, s2.get(conv.id)!.schedule!.id, id)).toBeDefined();
+    const c = s2.get(conv.id)!;
+    const { command: _gone, ...without } = c.schedule!;
+    c.schedule = without;
+    s2.saveSchedule(c);
+    c.schedule = { ...without, command: id };
+    s2.saveSchedule(c);
+    expect(s2.heldScheduleEvent(conv.id, s2.get(conv.id)!.schedule!.id, id)).toBeUndefined();
+    // Held again, then the automation set to run its command alone: that run is the team's no more, and drops it.
+    expect((await after.sendScheduled(conv.id)).result).toBe('busy');
+    busy.reserved.delete(conv.id);
+    c.schedule = { ...c.schedule, commandOnly: true };
+    s2.saveSchedule(c);
+    play = () => ({ code: 0, stdout: 'nothing new' });
+    expect((await after.sendScheduled(conv.id)).result).toBe('ran');
+    expect(s2.heldScheduleEvent(conv.id, s2.get(conv.id)!.schedule!.id, id)).toBeUndefined();
+  });
+
+  it('never sends, nor keeps for the next one, what its command found for an automation deleted, or deleted and made again, as it ran or as its message started', async () => {
+    const reserved = (orchestrator as unknown as { reserved: Map<string, Promise<void>> }).reserved;
+    for (const how of ['gone', 'remade'] as const)
+      for (const when of ['command, free', 'command, busy', 'start'] as const) {
+        const label = `${how} as its ${when}`;
+        const { conv } = await scheduled();
+        const old = store.get(conv.id)!.schedule!;
+        const change = () => {
+          const c = store.get(conv.id)!;
+          delete c.schedule;
+          store.saveSchedule(c);
+          if (how === 'gone') return;
+          const { id: _old, ...again } = old;
+          c.schedule = { ...again, text: 'Post what the new check found.' };
+          store.saveSchedule(c);
+        };
+        play = () => {
+          if (when === 'command, busy') reserved.set(conv.id, Promise.resolve());
+          if (when !== 'start') change();
+          return { code: 10, stdout: '1 new item' };
+        };
+        const real = orchestrator.prepareWorkspace.bind(orchestrator);
+        const spy = vi.spyOn(orchestrator, 'prepareWorkspace').mockImplementation(async (c) => {
+          if (when === 'start') change();
+          return real(c);
+        });
+        try {
+          const sent = await withLang('en', () => orchestrator.sendScheduled(conv.id));
+          reserved.delete(conv.id);
+          await finish(conv.id);
+          expect(sent, label).toEqual({ result: 'skipped', reason: withLang('en', () => t().eventRefused(how)) });
+        } finally {
+          spy.mockRestore();
+        }
+        // Nothing posted, no turn, and nothing kept for the new automation, nor under the old one's id.
+        expect(calls, label).toHaveLength(0);
+        expect(
+          store.get(conv.id)!.messages.filter((m) => m.author.kind === 'user'),
+          label,
+        ).toEqual([]);
+        const now = store.get(conv.id)!.schedule;
+        expect(now?.id, label).not.toBe(old.id);
+        if (now) expect(store.heldScheduleEvent(conv.id, now.id, now.command!), label).toBeUndefined();
+        expect(store.heldScheduleEvent(conv.id, old.id, old.command!), label).toBeUndefined();
+        // The new one's own run goes as any: its command runs again, and what it finds is its own.
+        if (now) {
+          ran.length = 0;
+          play = () => ({ code: 10, stdout: '2 new items' });
+          expect((await withLang('en', () => orchestrator.sendScheduled(conv.id))).result, label).toBe('sent');
+          await finish(conv.id);
+          expect(ran, label).toHaveLength(1);
+          const posted = store.get(conv.id)!.messages.filter((m) => m.author.kind === 'user');
+          expect(
+            posted.map((m) => m.event),
+            label,
+          ).toEqual([expect.stringContaining('2 new items')]);
+          expect(textOf(posted[0]!), label).toContain('Post what the new check found.');
+        }
+        calls.length = 0;
+        ran.length = 0;
+      }
+  });
+
+  it('sends what it found once: another send of the automation while one is under way is busy, and runs nothing', async () => {
+    const { conv, id } = await scheduled();
+    play = () => ({ code: 10, stdout: '1 new item' });
+    // The first send's run is set up slowly, what its command found held meanwhile.
+    const real = orchestrator.prepareWorkspace.bind(orchestrator);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    vi.spyOn(orchestrator, 'prepareWorkspace').mockImplementationOnce(async (c) => {
+      await gate;
+      return real(c);
+    });
+    const first = orchestrator.sendScheduled(conv.id);
+    await vi.waitFor(() => expect(store.heldScheduleEvent(conv.id, store.get(conv.id)!.schedule!.id, id)).toBeDefined());
+    // Run once now meanwhile: busy, the command not run again, what it found not sent a second time.
+    expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toMatchObject({ result: 'busy' });
+    open();
+    expect((await first).result).toBe('sent');
+    await finish(conv.id);
+    expect(ran).toHaveLength(1);
+    const sent = store.get(conv.id)!.messages.filter((m) => m.event?.includes('1 new item'));
+    expect(sent).toHaveLength(1);
+    expect(store.heldScheduleEvent(conv.id, store.get(conv.id)!.schedule!.id, id)).toBeUndefined();
   });
 
   it('waits, as busy, while a run writes in its folder, and never runs a held finding for another command', async () => {

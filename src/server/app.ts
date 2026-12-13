@@ -15,7 +15,7 @@ import { AppPreviews, isPreviewHost } from './appPreviews';
 import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
-import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, nativeItemsFor, nativeOffFor } from '../shared/types';
+import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, STOP_HELD, nativeItemsFor, nativeOffFor } from '../shared/types';
 import { dropPin } from './fixedCommands';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
@@ -144,7 +144,7 @@ import { NativeSetupService, listedFile, nativeForClient } from './native';
 import type { Hub } from './hub';
 import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia } from './media';
 import { titleFrom } from '../shared/conversationTitle';
-import { HttpError, forClient, scheduleForClient, type Orchestrator } from './orchestrator';
+import { HttpError, forClient, scheduleForClient, type Orchestrator, type ScheduledSend } from './orchestrator';
 import { KeyOnlyAccountError, type ProviderService } from './providers';
 import { DATA_DIR, type SettingsStore } from './settings';
 import { fileLinkCount, fileLinksIn, megabytesOver, replaceFileLinks, shareFileHref, shareSize } from '../shared/share';
@@ -220,7 +220,7 @@ import { buildMeetingSummaryPrompt, meetingSummaryTemplate } from '../shared/mee
 import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
-import { nextRun, validTimeZone, watchOf } from '../shared/schedule';
+import { eventFromPayload, eventRefusal, nextRun, validTimeZone, watchOf, type EventFrom } from '../shared/schedule';
 import { proposalUpdate } from '../shared/scheduleProposal';
 import { checkReorganize } from './grouping';
 import { cardStatus, changesTask, projectFolderOf, taskText, threadOf } from './taskGroups';
@@ -544,6 +544,13 @@ export function createApp({
       await next();
     });
   });
+
+  // A write to a conversation takes the user's act as it reaches the server, before its body is read: a Stop they
+  // press while the rest of it is on its way (a large upload, say) outdates it (`Orchestrator.actsFrom()`).
+  // (`/:id/*` matches `/api/conversations/:id` itself too.)
+  app.use('/api/conversations/:id/*', (c, next) =>
+    ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) ? next() : orchestrator.actsFrom(c.req.param('id'), next),
+  );
 
   /**
    * What a request takes without a signed-in browser: asking whether it is one, signing in, and the page
@@ -1759,13 +1766,14 @@ export function createApp({
     const b = await body<{ runner?: unknown; template?: unknown; elapsedMs?: unknown }>(c);
     const current = meetings.get(id);
     if (!current) throw new HttpError(404, t().meetingNotFound);
+    // The user's act, as their request reached the server: refused before the recording is touched when a Stop of
+    // theirs came after it (`userAct()`), and again after the last wait, for one pressed meanwhile.
+    orchestrator.userAct(id);
     const elapsedMs = typeof b.elapsedMs === 'number' ? b.elapsedMs : undefined;
     if (current.status === 'recording' || current.status === 'paused') meetings.stop(id, { elapsedMs });
     const meeting = await meetings.refineSpeakers(id);
     const runner = b.runner === 'lead' ? 'lead' : 'team';
     const template = meetingSummaryTemplate(b.template);
-    meetings.resetPromptCursor(id);
-    const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
     let only: Conversation['agents'] | undefined;
     if (runner === 'lead' && conv.agents.length > 0) {
       const lead = settings.lead;
@@ -1777,6 +1785,11 @@ export function createApp({
     }
     // In a chat with no team yet, the lead member alone: no team is designed for the summary (`leadAlone()`).
     const soleMember = runner === 'lead' && !only ? await orchestrator.leadAlone(conv) : undefined;
+    // Once the speakers and the lead member are worked out, a Stop pressed meanwhile refuses it, before the transcript's
+    // cursor is moved: nothing is awaited from here until `send()` takes the act.
+    orchestrator.userAct(id);
+    meetings.resetPromptCursor(id);
+    const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
     // The chat is named after the summary once the team answered it (`Orchestrator.nameMeetingChat()`).
     await orchestrator.send(id, promptText, undefined, false, undefined, {
       ...(only ? { only } : {}),
@@ -2635,39 +2648,51 @@ export function createApp({
     };
     if (!b.agents && !b.settings) return save(); // renaming is fine while the team replies
     let confirmed = false;
+    // The user acting, as this request reached the server, for their Stop: the team set by hand answers as their act
+    // (`startConfirmed()`). The change itself is never refused for a Stop (`refuse` false): one pressed while it was on
+    // its way calls off the start alone, which then refuses it (`refuseOutdated()`).
+    const act = orchestrator.userAct(conv.id, false);
     // Reserved while the workspace is prepared, so no run starts with half-changed settings.
-    const res = await orchestrator.exclusive(conv.id, t().busySettings, async () => {
-      const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
-      // After the agents: creating a missing working directory is a side effect.
-      if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
-      const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
-      // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
-      if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
-        throw new HttpError(409, t().projectCwdFixed);
-      }
-      refuseRelayFolder(next);
-      // Edits never switch auto team on or off; a team set by hand replaces the lead agent's pending
-      // design (the next question is designed again).
-      if (conv.settings.autoTeam) next.autoTeam = true;
-      else delete next.autoTeam;
-      if (b.settings) await orchestrator.prepareWorkspace({ ...conv, settings: next });
-      if (Boolean(conv.settings.leadReview) !== reviewBefore) {
-        if (conv.settings.leadReview) next.leadReview = true;
-        else delete next.leadReview;
-      }
-      if (Boolean(conv.settings.steer) !== steerBefore) {
-        if (conv.settings.steer) next.steer = true;
-        else delete next.steer;
-      }
-      conv.agents = agents;
-      conv.settings = next;
-      confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents));
-      return save();
-    });
-    // Its folders (or permission) changed: their change tracking prepared ahead of the next turn.
-    if (b.settings) orchestrator.warmTracking(conv);
-    // The team set by hand answers the question its design was for.
-    if (confirmed) orchestrator.startConfirmed(conv);
+    const res = await orchestrator.exclusive(
+      conv.id,
+      t().busySettings,
+      async () => {
+        const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
+        // After the agents: creating a missing working directory is a side effect.
+        if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
+        const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
+        // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
+        if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
+          throw new HttpError(409, t().projectCwdFixed);
+        }
+        refuseRelayFolder(next);
+        // Edits never switch auto team on or off; a team set by hand replaces the lead agent's pending
+        // design (the next question is designed again).
+        if (conv.settings.autoTeam) next.autoTeam = true;
+        else delete next.autoTeam;
+        if (b.settings) await orchestrator.prepareWorkspace({ ...conv, settings: next });
+        if (Boolean(conv.settings.leadReview) !== reviewBefore) {
+          if (conv.settings.leadReview) next.leadReview = true;
+          else delete next.leadReview;
+        }
+        if (Boolean(conv.settings.steer) !== steerBefore) {
+          if (conv.settings.steer) next.steer = true;
+          else delete next.steer;
+        }
+        conv.agents = agents;
+        conv.settings = next;
+        confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents));
+        return save();
+      },
+      {
+        // Once it is let go: its folders (or permission) changed, their change tracking prepared ahead of the next turn; and
+        // the team set by hand answers the question its design was for, before anything else that waits (`exclusive()`).
+        then: () => {
+          if (b.settings) orchestrator.warmTracking(conv);
+          return confirmed && orchestrator.startConfirmed(conv, false, act);
+        },
+      },
+    );
     return res;
   });
 
@@ -2862,21 +2887,22 @@ export function createApp({
     // again once the schedule is on. A new goal starts afresh, and none drops the notes.
     if (update.goal) {
       const kept = prev?.goal === update.goal ? prev.tracking : undefined;
-      const { retry: _retry, inFlight, ...tracking } = kept ?? freshTracking();
-      // A run still going stays the schedule's to try again while the schedule stays on.
-      schedule.tracking = {
-        ...tracking,
-        ...(update.enabled && tracking.status === 'done' ? { status: 'working' as const } : {}),
-        ...(inFlight && update.enabled ? { inFlight } : {}),
-      };
+      const { retry: _retry, ...tracking } = kept ?? freshTracking();
+      schedule.tracking = { ...tracking, ...(update.enabled && tracking.status === 'done' ? { status: 'working' as const } : {}) };
     }
+    // A run still going stays the schedule's to try again only while the schedule stays on with the same goal: else
+    // neither its failure nor a restart tries it again (its record's `tracking`, `DurableRunStore.releaseTracking()`).
+    if (!update.goal || prev?.goal !== update.goal || !update.enabled) store.durable.releaseTracking(conv.id);
     const next = update.enabled ? nextRun(schedule, now) : undefined;
     if (next !== undefined) schedule.nextRunAt = next;
     store.setSchedule(conv, schedule, files.add, files.remove);
     orchestrator.emitConversation(conv);
-    // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries again.
+    // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries
+    // again. One the user's Stop called off (pressed while this was on its way) is no failure to tell, as a start's is not.
     if (designs) {
-      await orchestrator.designForSchedule(conv.id).catch((err: Error) => orchestrator.systemNote(conv, t().runFailed(err.message)));
+      await orchestrator.designForSchedule(conv.id).catch((err: Error) => {
+        if (!(err instanceof HttpError && err.code === STOP_HELD)) orchestrator.systemNote(conv, t().runFailed(err.message));
+      });
     }
     return scheduleForClient(schedule);
   };
@@ -2948,10 +2974,15 @@ export function createApp({
     const stored = store.hookHash(id);
     if (!given || !stored || !sameHash(hookHash(given), stored)) throw new HttpError(404, t().hookNotFound);
     const conv = getConv(id);
-    if (!conv.schedule) throw new HttpError(404, t().hookNotFound);
-    // One that only runs its fixed command never takes a webhook's call: its body would reach no one, and a
-    // program on this computer could run a command that posts, even while the automation is paused.
-    if (conv.schedule.commandOnly) throw new HttpError(409, t().hookCommandOnly);
+    // For the automation as it is called: its send, and each retry of its signal, go to that one only, never to one made
+    // again in the chat meanwhile (the body is read first).
+    const from: EventFrom = { kind: 'webhook', automation: conv.schedule?.id ?? '' };
+    // The test its send and each retry of its signal pass too (`eventRefusal()`): one that only runs its fixed command
+    // never takes a webhook's call (its body would reach no one, and a program on this computer could run a command
+    // that posts, even while the automation is paused), nor one whose goal is reached and that was turned off.
+    const refused = eventRefusal(conv.schedule, from, { retry: false });
+    if (!conv.schedule || refused === 'gone' || refused === 'remade' || refused === 'noHook') throw new HttpError(404, t().hookNotFound);
+    if (refused === 'commandOnly') throw new HttpError(409, t().hookCommandOnly);
     // Refused before it is read when it says it is larger, and read no further than the limit when it does not say.
     const tooLarge = () => new HttpError(413, t().hookBodyTooLarge(TRACKING_LIMITS.eventBytes / 1000));
     if (Number(c.req.header('content-length') ?? 0) > TRACKING_LIMITS.eventBytes) throw tooLarge();
@@ -2971,17 +3002,37 @@ export function createApp({
     const last = hookCalls.get(id);
     if (last !== undefined && now - last < TRACKING_LIMITS.hookIntervalMs)
       throw new HttpError(429, t().hookTooOften(TRACKING_LIMITS.hookIntervalMs / 1000));
-    if (conv.schedule.goal && conv.schedule.tracking?.status === 'done' && !conv.schedule.enabled)
-      throw new HttpError(409, t().hookGoalReached);
+    if (refused === 'goalReached') throw new HttpError(409, t().hookGoalReached);
     hookCalls.set(id, now);
-    const sent = await withLang(conv.schedule.lang, () => orchestrator.sendScheduled(id, now, { event }));
+    // Recorded before it is sent (`durable_signals`): a run it starts that fails is sent again (`signal_retry`).
+    const { signal } = store.durable.recordSignal({
+      conversationId: id,
+      kind: 'webhook',
+      payload: { event, ...eventFromPayload(from) },
+      maxAttempts: orchestrator.eventSignalAttempts(),
+    });
+    // In the automation's language as it was called: the automation may be removed while its call is sent.
+    const lang = conv.schedule.lang;
+    const settle = (sent: ScheduledSend) =>
+      withLang(lang, () => orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'settle' }));
+    let sent: ScheduledSend;
+    try {
+      sent = await withLang(lang, () => orchestrator.sendScheduled(id, now, { event, from, signalId: signal.id }));
+    } catch (err) {
+      settle({ result: 'failed', reason: (err as Error).message });
+      throw err;
+    }
+    // Not taken, the caller is told now, and calls again: not sent again behind its back.
+    settle(sent);
+    // The automation it was for, when that one is still there: one made again meanwhile was not called.
     const s = store.get(id)?.schedule;
-    if (s?.hook) {
+    if (s?.hook && s.id === from.automation) {
       s.hook = { ...s.hook, lastAt: now };
       store.saveSchedule(store.get(id)!);
       orchestrator.emitConversation(store.get(id)!);
     }
-    if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed') {
+    // Not taken (the user's Stop holding the chat too, `held`): 409, and the caller calls again later.
+    if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed' || sent.result === 'held') {
       const reason = sent.reason ?? t().scheduleBusy;
       throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1));
     }
@@ -3009,10 +3060,14 @@ export function createApp({
   // Send the schedule's message now, as it would be sent when it comes due (its times stay as they are).
   // `chatId`: the conversation it opened, for a schedule that opens a new one each time.
   app.post('/api/conversations/:id/schedule/run', async (c) => {
-    const sent = await orchestrator.sendScheduled(c.req.param('id'));
-    if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed') {
+    // The user's own click: it goes after their Stop (`stopGate()`), and ends it when it sends the team its message;
+    // `held` only when they pressed Stop while it was on its way (its fixed command running, say).
+    const sent = await orchestrator.sendScheduled(c.req.param('id'), undefined, { byUser: true });
+    if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed' || sent.result === 'held') {
       const reason = sent.reason ?? t().scheduleBusy;
-      throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1), sent.result === 'failed' ? sent.code : undefined);
+      // `held`: outdated by a Stop of theirs (their own act is never held otherwise), for them to do again.
+      const code = sent.result === 'failed' ? sent.code : sent.result === 'held' ? STOP_HELD : undefined;
+      throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1), code);
     }
     const chatId = sent.result === 'sent' ? sent.chatId : undefined;
     // `ran`: its fixed command found nothing new, so nothing was sent; `noted`: run alone, it found
@@ -3240,6 +3295,17 @@ export function createApp({
 
   // Take back a message still waiting in the queue; it is returned so the user can edit it.
   app.delete('/api/conversations/:id/queue/:messageId', (c) => c.json(orchestrator.withdraw(c.req.param('id'), c.req.param('messageId'))));
+
+  // The conversation's run records, pending timers, signals and run log (docs/proposals/durable-runs.md), to inspect.
+  app.get('/api/conversations/:id/durable', (c) => c.json(store.durable.conversationView(getConv(c.req.param('id')).id)));
+
+  // One run's record and its log.
+  app.get('/api/conversations/:id/runs/:runId/events', (c) => {
+    const conv = getConv(c.req.param('id'));
+    const run = store.durable.getRun(c.req.param('runId'));
+    if (!run || run.conversationId !== conv.id) throw new HttpError(404, t().runNotFound);
+    return c.json({ run, events: store.durable.runEvents(run.id) });
+  });
 
   // A file attached to a user message. Only common image types are shown inline; anything else
   // is a download, so an attached HTML or SVG file can never run in this origin. An attached folder
@@ -4201,6 +4267,13 @@ export function createApp({
   app.post('/api/conversations/:id/messages/:messageId/retry', async (c) => {
     await orchestrator.retry(c.req.param('id'), c.req.param('messageId'));
     return c.json({ ok: true }, 202);
+  });
+
+  // A member's turn put off until its plan's usage limit resets (`ChatMessage.limitRetryAt`): called off, so the
+  // member does not take it again by itself.
+  app.delete('/api/conversations/:id/messages/:messageId/limit-retry', (c) => {
+    orchestrator.cancelLimitRetry(c.req.param('id'), c.req.param('messageId'));
+    return c.json({ ok: true });
   });
 
   // Have the replies reviewed again: the lead review that failed or was skipped, its card ending the chat.

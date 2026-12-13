@@ -1057,7 +1057,7 @@
           <section id="runtime-limits" aria-labelledby="runtime-limits-title">
             <h2 id="runtime-limits-title">Runtime limits</h2>
             <p>
-              Open <b>Settings → Advanced → Runtime limits</b> to customize the limits that shape team size, turn timeouts, automatic check fixes, accounts per CLI, background jobs, and how a turn whose model fails is tried again or moved and a conversation Harness Relay stopping cut off carries on. Saved values take effect immediately without restarting the server and override any startup environment variables. Each row shows whether its active value comes from <b>Custom</b> (Settings), <b>From env</b> (startup environment), or <b>Default</b>, and lets you reset a single value or reset all back to the environment or built-in defaults.
+              Open <b>Settings → Advanced → Runtime limits</b> to customize the limits that shape team size, turn timeouts, automatic check fixes, accounts per CLI, background jobs, how a turn whose model fails is tried again or moved and a conversation Harness Relay stopping cut off carries on, and how an automation's failed event is sent again and when it reminds you of its question. The limits come in four groups, folded like the tool library's rows (<b>Teams &amp; turns</b>, <b>Failures &amp; restarts</b>, <b>Automations</b>, <b>Background jobs</b>): click one to open it, or search Settings for a limit's name or variable to open its group. Saved values take effect immediately without restarting the server and override any startup environment variables. Each row shows whether its active value comes from <b>Custom</b> (Settings), <b>From env</b> (startup environment), or <b>Default</b>, and lets you reset a single value or reset all back to the environment or built-in defaults.
             </p>
             <table class="doc-table">
               <thead>
@@ -1140,6 +1140,36 @@
                   <td><code>RELAY_RESTART_RESUMES</code></td>
                   <td>2 (0–5)</td>
                   <td>How many times in a row a conversation Harness Relay stopping cut off carries on by itself when it starts again. 0: it waits for <b>Let the team continue</b>.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Silence before a turn is tried again</th>
+                  <td><code>RELAY_TURN_HEARTBEAT_MIN</code></td>
+                  <td>15 min (0–1440)</td>
+                  <td>How long a member's program may say and write nothing at all before its turn is taken for stuck, stopped and tried again. A command it runs, and an approval or a hand-over waiting for you, do not count. 0 turns it off.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Chat history for a new session</th>
+                  <td><code>RELAY_FRESH_HISTORY_MAX_CHARS</code></td>
+                  <td>200,000 characters (0–2,000,000)</td>
+                  <td>How much of the chat a member starting a new session reads as it was written; the older messages reach it as a short summary. 0 sends the whole chat.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Automatic retries of an automation's event</th>
+                  <td><code>RELAY_EVENT_RETRIES</code></td>
+                  <td>2 (0–5)</td>
+                  <td>How many times an automation's event or webhook call is sent again when its run failed by itself; never for a run you stopped or one waiting for your answer. Applies to events that arrive after you save. 0 turns retries off.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Wait before an event is sent again</th>
+                  <td><code>RELAY_EVENT_RETRY_MIN</code></td>
+                  <td>2 min (1–1440)</td>
+                  <td>How long after its run failed an event is sent again the first time; each later time waits five times as long (2 minutes, then 10).</td>
+                </tr>
+                <tr>
+                  <th scope="row">Reminder while an automation waits for you</th>
+                  <td><code>RELAY_PAUSE_REMINDER_HOURS</code></td>
+                  <td>4 hours (0–168)</td>
+                  <td>How long an automation's run in its own chat may wait for your answer before you are reminded, once: in that chat, by a notification and in the inbox. An automation that starts a new chat each time is not reminded: its next times go on in new chats. 0 turns the reminder off, one already set included.</td>
                 </tr>
               </tbody>
             </table>
