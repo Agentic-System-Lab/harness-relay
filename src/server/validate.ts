@@ -31,6 +31,7 @@ import {
   NATIVE_ITEM_KINDS,
   NATIVE_ON_PARTS,
   NATIVE_PARTS,
+  PERMISSION_ORDER,
   PROVIDERS,
   SCHEDULE_KINDS,
   SCHEDULE_LIMITS,
@@ -568,8 +569,18 @@ export function validateAgents(input: unknown, max = CONFIG.maxTeamAgents): Agen
       ...validAccount(a.account),
       ...validAgentTools(a.tools),
       ...validAgentLimits(a.provider!, a.limits, name),
+      ...validAgentPermission(a.permission),
     };
   });
+}
+
+/** Optional per-member file-system permission cap (`read-only` | `edit` | `full`). Absent/null means inherit conversation permission. */
+function validAgentPermission(input: unknown): Pick<AgentConfig, 'permission'> {
+  if (input === undefined || input === null || input === '') return {};
+  if (typeof input === 'string' && (PERMISSION_ORDER as readonly string[]).includes(input)) {
+    return { permission: input as Permission };
+  }
+  bad(t().invalidField('permission'));
 }
 
 /**

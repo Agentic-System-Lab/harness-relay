@@ -3,6 +3,7 @@ import {
   PERMISSION_ORDER,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
+  effectiveMemberPermission,
   permissionAbove,
   type AgentConfig,
   type ChatMessage,
@@ -10,6 +11,7 @@ import {
   type Permission,
   type TaskCardStatus,
   type TaskBlockMiss,
+  type TaskMessageHandoff,
   type TaskMessageRefusal,
   type TaskPartAction,
   type TaskUndone,
@@ -293,8 +295,14 @@ export function undoneOf(actions: readonly TaskPartAction[]): TaskUndone[] {
  * in the project's folder (in a worktree of its own), and may write. Only then is a member told to put a longer result
  * in a shared file.
  */
-export function sharesWithProject(store: Store, conv: Pick<Conversation, 'id' | 'settings'>): boolean {
-  return projectFolderOf(store, conv) !== undefined && conv.settings.permission !== 'read-only';
+export function sharesWithProject(
+  store: Store,
+  conv: Pick<Conversation, 'id' | 'settings'>,
+  member?: Pick<AgentConfig, 'permission'>,
+): boolean {
+  return (
+    projectFolderOf(store, conv) !== undefined && effectiveMemberPermission(conv.settings.permission, member?.permission) !== 'read-only'
+  );
 }
 
 /** How a message block not applied was addressed, as its line on the reply's card says it. */
@@ -397,7 +405,33 @@ export function applyTaskOps(
       // Whole: one longer than a message holds is refused, never cut (`messageSent()`); as long as its writer wrote it
       // (a secret blanked may be longer or shorter than it was).
       const text = blanked.text;
-      const hidden = hiddenOf(blanked.hidden);
+      let totalHidden = blanked.hidden;
+      let handoff: TaskMessageHandoff | undefined;
+      if (op.handoff) {
+        const cleanField = (v: string | undefined) => {
+          if (!v) return undefined;
+          const b = blank(v);
+          totalHidden += b.hidden;
+          const cleaned = oneLine(b.text).slice(0, TASK_LIMITS.handoffFieldChars);
+          return cleaned || undefined;
+        };
+        const owner = cleanField(op.handoff.owner);
+        const criteria = cleanField(op.handoff.criteria);
+        const scope = cleanField(op.handoff.scope);
+        const risks = cleanField(op.handoff.risks);
+        const artifact = cleanField(op.handoff.artifact);
+        if (owner || criteria || scope || risks || artifact) {
+          // Agents can never set `artifactVerified` or `changedFiles`: those come only from `shareWork()`.
+          handoff = {
+            ...(owner ? { owner } : {}),
+            ...(criteria ? { criteria } : {}),
+            ...(scope ? { scope } : {}),
+            ...(risks ? { risks } : {}),
+            ...(artifact ? { artifact } : {}),
+          };
+        }
+      }
+      const hidden = hiddenOf(totalHidden);
       const target = messageTarget(op.to);
       const to = target === 'thread' ? findThread(threads, op.to!) : undefined;
       const addressed = target !== 'thread' || (to !== undefined && to.id !== conv.id);
@@ -422,6 +456,7 @@ export function applyTaskOps(
           kind: 'message',
           ...recipient,
           text,
+          ...(handoff ? { handoff } : {}),
           status: 'skipped',
           reason,
           // Its length too when over, whatever refused it first: written again, it must fit as well.
@@ -435,14 +470,16 @@ export function applyTaskOps(
         group.id,
         {
           from: { threadId: conv.id, title: self.title, name: agent.name },
+          fromPermission: effectiveMemberPermission(conv.settings.permission, agent.permission),
           ...(to ? { to: { threadId: to.id, title: to.title } } : {}),
           ...(target === 'user' ? { toUser: true as const } : {}),
           text,
+          ...(handoff ? { handoff } : {}),
           ...hold,
         },
         now,
       );
-      return { kind: 'message', ...recipient, text, status: 'sent', ...hidden, ...hold };
+      return { kind: 'message', ...recipient, text, ...(handoff ? { handoff } : {}), status: 'sent', ...hidden, ...hold };
     }
     if (op.kind === 'purpose') {
       const blanked = blank(op.text);
@@ -519,6 +556,16 @@ export function applyTaskOps(
       }
       // The user's notes stay: only the user changes them.
       const kept = Boolean(notes) && notesKept(card, 'agent');
+      // Agent completion claims are strictly `self-reported`; agents can never forge `verified` or `approved`.
+      const selfEvidence =
+        op.status === 'done'
+          ? {
+              kind: 'self-reported' as const,
+              ...(notes && !kept ? { summary: notes } : {}),
+              verifiedAt: now,
+              verifiedBy: `@${agent.name}`,
+            }
+          : undefined;
       const changed = store.updateTaskCard(
         group.id,
         card.id,
@@ -528,8 +575,10 @@ export function applyTaskOps(
           ...(op.status ? { status: op.status } : {}),
           ...(threadId !== undefined ? { threadId } : {}),
           ...(source ? { source } : {}),
+          ...(selfEvidence ? { evidence: selfEvidence } : {}),
         },
         now,
+        'agent',
         'agent',
       )!;
       const on = titleOf(changed.threadId);
@@ -548,14 +597,25 @@ export function applyTaskOps(
     if (!title) {
       return { kind: 'card', title: '', op: 'created', status: op.status ?? 'todo', skipped: 'empty' };
     }
+    const status = op.status ?? 'todo';
     const made = store.addTaskCard(
       group.id,
       {
         title,
         ...(notes ? { notes } : {}),
-        status: op.status ?? 'todo',
+        status,
         ...(threadId === undefined ? { threadId: conv.id } : threadId ? { threadId } : {}),
         ...(source ? { source } : {}),
+        ...(status === 'done'
+          ? {
+              evidence: {
+                kind: 'self-reported',
+                ...(notes ? { summary: notes } : {}),
+                verifiedAt: now,
+                verifiedBy: `@${agent.name}`,
+              },
+            }
+          : {}),
         author: { kind: 'agent', name: agent.name, threadId: conv.id },
       },
       now,
@@ -628,7 +688,12 @@ export interface TaskNow {
  * messages for this thread that came since it last took them (at most `TASK_LIMITS.messagesPerTurn`, the
  * newest). Undefined when there is nothing to tell.
  */
-export function taskNow(store: Store, conv: Conversation, seen: ReadonlySet<string>): TaskNow | undefined {
+export function taskNow(
+  store: Store,
+  conv: Conversation,
+  seen: ReadonlySet<string>,
+  member?: Pick<AgentConfig, 'permission'>,
+): TaskNow | undefined {
   const group = store.taskGroupOf(conv.id);
   const ours = [...seen].filter((k) => k.startsWith(TASK_SEEN) || k.startsWith(TASK_READ_SEEN));
   if (!group) {
@@ -640,7 +705,7 @@ export function taskNow(store: Store, conv: Conversation, seen: ReadonlySet<stri
   const root = group.task.root;
   const inIt = projectFolderOf(store, conv) !== undefined;
   const folders = root
-    ? { root, ...(inIt ? { inIt: true } : {}), ...(inIt && !sharesWithProject(store, conv) ? { readOnly: true } : {}) }
+    ? { root, ...(inIt ? { inIt: true } : {}), ...(inIt && !sharesWithProject(store, conv, member) ? { readOnly: true } : {}) }
     : undefined;
   const context = taskContext({
     name: group.name,

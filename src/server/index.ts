@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
+import { previewObserveTool } from './previewObserve';
 import { startContainerPreview } from './previewContainer';
 import { cleanupPreviewRuntimes, startPreviewRuntime } from './previewRuntime';
 import { serve } from '@hono/node-server';
@@ -429,6 +430,15 @@ const previews = new AppPreviews(
   Date.now,
   (options) => startContainerPreview({ ...options, beforeDocker: beforePreviewDocker(options.signal) }),
 );
+orchestrator.usePreviews(previews);
+gateway.register([
+  previewObserveTool({
+    previews,
+    getConversation: (id) => store.get(id),
+    settings,
+    secretValues: (conv) => orchestrator.secretValuesFor(conv),
+  }),
+]);
 const publisher = new AppPublisher(settings.publish, { owner: previewOwner });
 const app = createApp({
   previews,

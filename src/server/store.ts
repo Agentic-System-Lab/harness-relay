@@ -71,10 +71,13 @@ import type {
   TaskAutomation,
   TaskBoard,
   TaskCard,
+  TaskCardEvidence,
+  TaskCardEvidenceActor,
   TaskCardStatus,
   TaskGroupInfo,
   TaskLink,
   TaskMessage,
+  TaskMessageHandoff,
   TaskPartAction,
   TaskScheduleProposal,
   TaskThread,
@@ -109,11 +112,14 @@ import {
   DECISION_USAGE_GATES,
   PROVIDERS,
   TASK_CARD_STATUSES,
+  TASK_EVIDENCE_KINDS,
   TASK_LIMITS,
   TEAM_WORKTREE,
   TOOL_CALL_KINDS,
   TRIGGER_SOURCES,
   agentLimitsFor,
+  canSetCardEvidence,
+  taskCardEvidenceKindFor,
   approvalsOf,
   cwdSettings,
   pendingPlan,
@@ -242,6 +248,7 @@ interface AgentRow {
   tools: string | null;
   account: string | null;
   limits: string | null;
+  permission: string | null;
 }
 
 interface MessageRow {
@@ -434,9 +441,57 @@ interface TaskCardRow {
   conversation_id: string | null;
   source_thread_id: string | null;
   source_message_id: string | null;
+  evidence: string | null;
   author: string;
   created_at: number;
   updated_at: number;
+}
+
+function parseCardEvidence(json: string | null): TaskCardEvidence | undefined {
+  const raw = parseJson<Record<string, unknown> | null>(json, null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const kind = TASK_EVIDENCE_KINDS.find((k) => k === raw.kind);
+  if (!kind) return undefined;
+  return {
+    kind,
+    ...(typeof raw.summary === 'string' && raw.summary ? { summary: raw.summary } : {}),
+    ...(typeof raw.ref === 'string' && raw.ref ? { ref: raw.ref } : {}),
+    ...(typeof raw.checkPassed === 'boolean' ? { checkPassed: raw.checkPassed } : {}),
+    ...(typeof raw.verifiedAt === 'number' && Number.isFinite(raw.verifiedAt) ? { verifiedAt: raw.verifiedAt } : {}),
+    ...(typeof raw.verifiedBy === 'string' && raw.verifiedBy ? { verifiedBy: raw.verifiedBy } : {}),
+  };
+}
+
+function parseMessageHandoff(json: string | null): TaskMessageHandoff | undefined {
+  const raw = parseJson<Record<string, unknown> | null>(json, null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const str = (k: string) => (typeof raw[k] === 'string' && (raw[k] as string).trim() ? (raw[k] as string).trim() : undefined);
+  const owner = str('owner');
+  const criteria = str('criteria');
+  const scope = str('scope');
+  const risks = str('risks');
+  const artifact = str('artifact');
+  const artifactVerified = raw.artifactVerified === true ? (true as const) : undefined;
+  const changedFiles =
+    typeof raw.changedFiles === 'number' && Number.isInteger(raw.changedFiles) && raw.changedFiles >= 0 ? raw.changedFiles : undefined;
+  if (!owner && !criteria && !scope && !risks && !artifact && changedFiles === undefined) return undefined;
+  return {
+    ...(owner ? { owner } : {}),
+    ...(criteria ? { criteria } : {}),
+    ...(scope ? { scope } : {}),
+    ...(risks ? { risks } : {}),
+    ...(artifact ? { artifact } : {}),
+    ...(artifact && artifactVerified ? { artifactVerified } : {}),
+    ...(changedFiles !== undefined ? { changedFiles } : {}),
+  };
+}
+
+/** Trust rank of card evidence: `self-reported` < `verified` < `approved`. */
+function evidenceRank(kind: TaskCardEvidence['kind'] | undefined): number {
+  if (kind === 'approved') return 3;
+  if (kind === 'verified') return 2;
+  if (kind === 'self-reported') return 1;
+  return 0;
 }
 
 /** Whether a card keeps its notes when `by` writes it new ones: an agent's never replace the user's. */
@@ -448,6 +503,7 @@ export function notesKept(card: Pick<TaskCard, 'notes' | 'notesBy'>, by: 'user' 
 function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
   const status = (TASK_CARD_STATUSES as readonly string[]).includes(r.status) ? (r.status as TaskCardStatus) : 'todo';
   const author = parseJson<TaskAuthor>(r.author, { kind: 'user' });
+  const evidence = parseCardEvidence(r.evidence);
   return {
     id: r.id,
     title: r.title,
@@ -457,6 +513,7 @@ function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
     ...(r.source_thread_id && r.source_message_id && threads.has(r.source_thread_id)
       ? { source: { threadId: r.source_thread_id, messageId: r.source_message_id } }
       : {}),
+    ...(evidence ? { evidence } : {}),
     author: author.kind === 'agent' && typeof author.name === 'string' ? author : { kind: 'user' },
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -485,10 +542,12 @@ interface TaskMessageRow {
   to_conversation_id: string | null;
   to_title: string | null;
   text: string;
+  handoff: string | null;
   created_at: number;
 }
 
 function messageOfRow(r: TaskMessageRow): TaskMessage {
+  const handoff = parseMessageHandoff(r.handoff);
   const fromPermission = isPermission(r.from_permission) ? r.from_permission : undefined;
   return {
     id: r.id,
@@ -499,6 +558,7 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     ...(r.handled_at !== null ? { handledAt: r.handled_at } : {}),
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
+    ...(handoff ? { handoff } : {}),
     createdAt: r.created_at,
     // Waiting for the user's review; one waiting for its reply to be done is shown as any (it goes out in moments).
     ...(r.held === HELD_REVIEW ? { held: true as const } : {}),
@@ -519,6 +579,8 @@ function toAgent(r: AgentRow): AgentConfig {
   if (r.account) agent.account = r.account;
   const limits = agentLimitsFor(r.provider, parseJson<unknown>(r.limits, undefined));
   if (limits) agent.limits = limits;
+  const permission = PERMISSION_ORDER.find((p) => p === r.permission);
+  if (permission) agent.permission = permission;
   return agent;
 }
 
@@ -1722,7 +1784,7 @@ export class Store {
     const agents = (
       this.db
         .prepare(
-          'SELECT agent_id, name, provider, role, model, effort, tools, account, limits FROM conversation_agents WHERE conversation_id = ? ORDER BY position',
+          'SELECT agent_id, name, provider, role, model, effort, tools, account, limits, permission FROM conversation_agents WHERE conversation_id = ? ORDER BY position',
         )
         .all(id) as unknown as AgentRow[]
     ).map(toAgent);
@@ -1946,11 +2008,24 @@ export class Store {
   private writeAgents(conv: Conversation): void {
     this.db.prepare('DELETE FROM conversation_agents WHERE conversation_id = ?').run(conv.id);
     const insert = this.db.prepare(
-      `INSERT INTO conversation_agents (conversation_id, agent_id, position, name, provider, role, model, effort, tools, account, limits)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO conversation_agents (conversation_id, agent_id, position, name, provider, role, model, effort, tools, account, limits, permission)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     conv.agents.forEach((a, i) =>
-      insert.run(conv.id, a.id, i, a.name, a.provider, a.role, nul(a.model), nul(a.effort), toolsJson(a), a.account || null, limitsJson(a)),
+      insert.run(
+        conv.id,
+        a.id,
+        i,
+        a.name,
+        a.provider,
+        a.role,
+        nul(a.model),
+        nul(a.effort),
+        toolsJson(a),
+        a.account || null,
+        limitsJson(a),
+        nul(a.permission),
+      ),
     );
   }
 
@@ -3307,18 +3382,30 @@ export class Store {
       status: TaskCardStatus;
       threadId?: string;
       source?: { threadId: string; messageId: string };
+      evidence?: TaskCardEvidence;
       author: TaskAuthor;
     },
     now = Date.now(),
   ): TaskCard | undefined {
+    const actor: TaskCardEvidenceActor = card.author.kind === 'agent' ? 'agent' : 'user';
+    const evidence: TaskCardEvidence | undefined =
+      card.status === 'done' && card.evidence
+        ? { ...card.evidence, kind: canSetCardEvidence(actor, card.evidence.kind) ? card.evidence.kind : taskCardEvidenceKindFor(actor) }
+        : card.status === 'done'
+          ? {
+              kind: taskCardEvidenceKindFor(actor),
+              verifiedAt: now,
+              verifiedBy: card.author.kind === 'agent' ? `@${card.author.name}` : 'user',
+            }
+          : undefined;
     return transaction(this.db, () => {
       const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM task_cards WHERE group_id = ?').get(groupId) as { n: number };
       if (n >= TASK_LIMITS.cards) return undefined;
       const id = this.newCardId();
       this.db
         .prepare(
-          `INSERT INTO task_cards (id, group_id, title, notes, notes_by, status, conversation_id, source_thread_id, source_message_id, author, position, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?), ?, ?)`,
+          `INSERT INTO task_cards (id, group_id, title, notes, notes_by, status, conversation_id, source_thread_id, source_message_id, evidence, author, position, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?), ?, ?)`,
         )
         .run(
           id,
@@ -3330,6 +3417,7 @@ export class Store {
           nul(card.threadId),
           nul(card.source?.threadId),
           nul(card.source?.messageId),
+          evidence ? JSON.stringify(evidence) : null,
           JSON.stringify(card.author),
           groupId,
           now,
@@ -3340,9 +3428,11 @@ export class Store {
   }
 
   /**
-   * Changes a card: its title, notes, column (it goes to the end of its new one) or thread (`null`:
-   * nobody). Undefined when the board has no such card. Notes `by` an agent never replace the user's
-   * (`notesKept()`): the rest of the change is made, the notes left.
+   * Changes a card: its title, notes, column (it goes to the end of its new one), thread (`null`:
+   * nobody), or completion evidence. Undefined when the board has no such card. Notes `by` an agent
+   * never replace the user's (`notesKept()`). Evidence trust is strictly enforced by `actor`: agents
+   * can NEVER write `verified` or `approved` evidence, nor downgrade higher-trust evidence while a
+   * card remains `done`.
    */
   updateTaskCard(
     groupId: string,
@@ -3353,27 +3443,55 @@ export class Store {
       status?: TaskCardStatus;
       threadId?: string | null;
       source?: { threadId: string; messageId: string };
+      evidence?: TaskCardEvidence | null;
     },
     now = Date.now(),
     by: 'user' | 'agent' = 'user',
+    evidenceActor?: TaskCardEvidenceActor,
   ): TaskCard | undefined {
+    const actor: TaskCardEvidenceActor = evidenceActor ?? (by === 'agent' ? 'agent' : 'user');
     return transaction(this.db, () => {
       const card = this.taskCard(groupId, id);
       if (!card) return undefined;
+      const nextStatus = change.status ?? card.status;
       const moved = change.status !== undefined && change.status !== card.status;
       const notes = change.notes === undefined || notesKept(card, by) ? card.notes : change.notes;
+      let nextEvidence: TaskCardEvidence | undefined = card.evidence;
+      if (nextStatus !== 'done') {
+        nextEvidence = undefined;
+      } else if (change.evidence === null) {
+        nextEvidence = by === 'user' ? undefined : card.evidence;
+      } else if (change.evidence !== undefined) {
+        const coercedKind = canSetCardEvidence(actor, change.evidence.kind) ? change.evidence.kind : taskCardEvidenceKindFor(actor);
+        const candidate: TaskCardEvidence = { ...change.evidence, kind: coercedKind };
+        // Non-user actors never downgrade existing verified/approved evidence while the card stays done.
+        if (actor !== 'user' && card.status === 'done' && evidenceRank(card.evidence?.kind) > evidenceRank(candidate.kind)) {
+          nextEvidence = card.evidence;
+        } else {
+          nextEvidence = candidate;
+        }
+      } else if (moved && nextStatus === 'done') {
+        nextEvidence = {
+          kind: taskCardEvidenceKindFor(actor),
+          verifiedAt: now,
+          verifiedBy: actor === 'user' ? 'user' : actor,
+        };
+      }
+      const evidenceJson = nextEvidence ? JSON.stringify(nextEvidence) : null;
+      const prevEvidenceJson = card.evidence ? JSON.stringify(card.evidence) : null;
       if (
         !moved &&
         (change.title ?? card.title) === card.title &&
         (notes || undefined) === card.notes &&
-        (change.threadId === undefined || (change.threadId ?? undefined) === card.threadId)
+        (change.threadId === undefined || (change.threadId ?? undefined) === card.threadId) &&
+        evidenceJson === prevEvidenceJson
       )
         return card;
       const source = change.source ?? card.source;
       this.db
         .prepare(
           `UPDATE task_cards SET title = ?, notes = ?, notes_by = ?, status = ?, conversation_id = ?,
-             source_thread_id = ?, source_message_id = ?, updated_at = ?,
+             source_thread_id = ?, source_message_id = ?, evidence = ?, updated_at = ?,
              position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?) ELSE position END
            WHERE group_id = ? AND id = ?`,
         )
@@ -3381,10 +3499,11 @@ export class Store {
           change.title ?? card.title,
           nul(notes || undefined),
           nul(notes ? (notes === card.notes ? card.notesBy : by) : undefined),
-          change.status ?? card.status,
+          nextStatus,
           change.threadId === undefined ? nul(card.threadId) : change.threadId,
           nul(source?.threadId),
           nul(source?.messageId),
+          evidenceJson,
           now,
           moved ? 1 : 0,
           groupId,
@@ -3392,6 +3511,41 @@ export class Store {
           id,
         );
       return this.taskCard(groupId, id);
+    });
+  }
+
+  /**
+   * Upgrades `done` cards assigned to `threadId` in `groupId` with system-verified or user-approved
+   * evidence. Never downgrades an already `approved` card (and never accepts `agent` as an upgrader).
+   */
+  upgradeThreadCardsEvidence(
+    groupId: string,
+    threadId: string,
+    actor: Exclude<TaskCardEvidenceActor, 'agent'>,
+    detail: Omit<TaskCardEvidence, 'kind'>,
+    now = Date.now(),
+  ): number {
+    const kind = taskCardEvidenceKindFor(actor);
+    const nextRank = evidenceRank(kind);
+    return transaction(this.db, () => {
+      const cards = this.taskCards(groupId).filter((c) => c.status === 'done' && c.threadId === threadId);
+      let updated = 0;
+      const stmt = this.db.prepare('UPDATE task_cards SET evidence = ?, updated_at = ? WHERE group_id = ? AND id = ?');
+      for (const card of cards) {
+        const curRank = evidenceRank(card.evidence?.kind);
+        // Never downgrade higher trust; allow enriching `verified` with a newer ref or checkPassed.
+        if (curRank > nextRank) continue;
+        const merged: TaskCardEvidence = {
+          ...(card.evidence?.ref ? { ref: card.evidence.ref } : {}),
+          ...(card.evidence?.checkPassed ? { checkPassed: true } : {}),
+          ...detail,
+          kind,
+          verifiedAt: detail.verifiedAt ?? now,
+        };
+        stmt.run(JSON.stringify(merged), now, groupId, card.id);
+        updated++;
+      }
+      return updated;
     });
   }
 
@@ -3439,12 +3593,13 @@ export class Store {
    */
   addTaskMessage(
     groupId: string,
-    m: Pick<TaskMessage, 'from' | 'fromPermission' | 'to' | 'toUser' | 'text' | 'held'>,
+    m: Pick<TaskMessage, 'from' | 'fromPermission' | 'to' | 'toUser' | 'text' | 'handoff' | 'held'>,
     now = Date.now(),
   ): TaskMessage {
     const id = randomUUID();
     const hold = m.from && !m.toUser ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
     const held = hold !== null;
+    const handoffJson = m.handoff ? JSON.stringify(m.handoff) : null;
     // Snapshot the sender thread's permission at send time so later permission changes cannot retroactively escalate
     // an already-sent message (`wakePermissionCeiling()`). Fail-closed to `read-only` if the sender cannot be resolved.
     const fromPermission: Permission | undefined = m.from
@@ -3453,8 +3608,8 @@ export class Store {
     return transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -3467,6 +3622,7 @@ export class Store {
           nul(m.to?.title),
           m.toUser ? 1 : 0,
           m.text,
+          handoffJson,
           now,
           // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
           m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
@@ -3542,8 +3698,8 @@ export class Store {
   private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
     const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
     const insert = this.db.prepare(
-      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
     );
     const groups = new Set<string>();
     const named = new Set<string>();
@@ -3560,6 +3716,7 @@ export class Store {
         r.to_conversation_id,
         r.to_title,
         r.text,
+        r.handoff,
         now,
         hold === null ? this.nextTaskHistoryOrder(r.group_id) : null,
         hold,
@@ -4033,7 +4190,7 @@ export class Store {
       checks: string | null;
     }[];
     const agentStmt = this.db.prepare(
-      'SELECT agent_id, name, provider, role, model, effort, tools, account, limits FROM preset_agents WHERE preset_id = ? ORDER BY position',
+      'SELECT agent_id, name, provider, role, model, effort, tools, account, limits, permission FROM preset_agents WHERE preset_id = ? ORDER BY position',
     );
     const user = rows.map<TeamPreset>((r) => ({
       id: r.id,
@@ -4068,11 +4225,24 @@ export class Store {
         );
       this.db.prepare('DELETE FROM preset_agents WHERE preset_id = ?').run(p.id);
       const insert = this.db.prepare(
-        `INSERT INTO preset_agents (preset_id, position, agent_id, name, provider, role, model, effort, tools, account, limits)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO preset_agents (preset_id, position, agent_id, name, provider, role, model, effort, tools, account, limits, permission)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       p.agents.forEach((a, i) =>
-        insert.run(p.id, i, a.id, a.name, a.provider, a.role, nul(a.model), nul(a.effort), toolsJson(a), a.account || null, limitsJson(a)),
+        insert.run(
+          p.id,
+          i,
+          a.id,
+          a.name,
+          a.provider,
+          a.role,
+          nul(a.model),
+          nul(a.effort),
+          toolsJson(a),
+          a.account || null,
+          limitsJson(a),
+          nul(a.permission),
+        ),
       );
     });
   }

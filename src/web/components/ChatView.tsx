@@ -4,6 +4,7 @@ import {
   PROVIDER_LABEL,
   TEAM_WORKTREE,
   cwdsOf,
+  effectiveMemberPermission,
   pendingPlan,
   permissionLevel,
   PREVIEW_NOT_READY,
@@ -1792,16 +1793,21 @@ export function ChatView({
             }}
           >
             {waitingForTeam && <span className="team-chip auto-chip">✦ {t.chat.autoTeam}</span>}
-            {conv.agents.map((a) => (
-              <span
-                key={a.id}
-                className={`team-chip ${active.includes(a.id) ? 'speaking' : ''}`}
-                style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}
-                title={`${PROVIDER_LABEL[a.provider]}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}\n${a.role}`}
-              >
-                <span className="avatar sm">{initials(a.name)}</span>@{a.name}
-              </span>
-            ))}
+            {conv.agents.map((a) => {
+              const mPerm = effectiveMemberPermission(conv.settings.permission, a.permission);
+              const capped = mPerm !== conv.settings.permission;
+              return (
+                <span
+                  key={a.id}
+                  className={`team-chip ${active.includes(a.id) ? 'speaking' : ''}`}
+                  style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}
+                  title={`${PROVIDER_LABEL[a.provider]}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`}
+                >
+                  <span className="avatar sm">{initials(a.name)}</span>@{a.name}
+                  {capped && <span className="muted small"> · {t.permissions[mPerm].label}</span>}
+                </span>
+              );
+            })}
           </div>
           <div className="chat-head-badges">
             {task && (
@@ -1962,6 +1968,7 @@ export function ChatView({
                 msg={m}
                 convId={conv.id}
                 cwd={conv.settings.cwd}
+                permission={conv.settings.permission}
                 agents={conv.agents}
                 mentionNames={mentionNames}
                 showRound={conv.settings.mode !== 'relay' && conv.settings.rounds > 1}

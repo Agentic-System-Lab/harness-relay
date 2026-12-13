@@ -113,7 +113,10 @@ export function AppPreview({
     if (!session) return;
     const listen = (event: MessageEvent) => {
       const error = previewFrameError(event, frame.current?.contentWindow, session.origin);
-      if (error) setProblems((old) => recordPreviewError(old, error));
+      if (error) {
+        setProblems((old) => recordPreviewError(old, error));
+        void api.appPreviewConsoleError(convId, session.id, error).catch(() => {});
+      }
     };
     window.addEventListener('message', listen);
     return () => window.removeEventListener('message', listen);

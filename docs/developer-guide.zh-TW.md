@@ -185,6 +185,7 @@ src/
     tools.ts               工具庫：MCP 伺服器（機密值放在 keyring；HTTP 伺服器自己的登入跟著它保存）、skill（SKILL.md 的 front matter）、記憶；每位成員拿到哪些
     previewFiles.ts        應用程式預覽的檔案快照、公開資源篩選與 HTTP 回應
     appPreviews.ts previewTarget.ts  一鍵 App 預覽：偵測入口與 npm 指令、選 worktree、每個 session 一個帶憑證的 origin
+    previewObserve.ts      限目前對話的唯讀 `preview_observe` gateway 工具（綁定快照的狀態、紀錄、console 錯誤、唯讀探測，或靜態入口診斷；遮蔽機密並標為資料）
     previewDocker.ts previewRuntime.ts previewDockerPackages.ts previewDockerWire.ts  偵測本機 Docker 引擎；在離線 Linux 容器裡 npm 建置、執行 Node.js 後端
     previewDockerInstall.ts  應要求為容器預覽安裝 Docker：每個平台執行什麼（previewDockerInstallPlan），安裝程式在啟動前不讓人改動
     previewContainer.ts previewCompose.ts previewTar.ts previewEngine.ts  預覽有 Dockerfile 或 compose 檔的專案：它的計畫、送給 docker build 的快照、主服務的終端機
@@ -656,7 +657,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/groups/:id/task/adjustments/apply` | 傳入 `version` 與勾選的建議 `ids`。伺服器對照保存的提案與專案現況，確認後套用並回傳新建任務的 ID。 |
 | `DELETE /api/groups/:id/task/adjustments?version=…` | 略過指定版本的調整建議。 |
 | `POST /api/groups/:id/task/cards` | `{ title, notes?, status?, threadId? }` → `TaskCard`（排在該欄最後，預設 `todo`；`threadId` 必須是任務的線；看板已有 200 張卡片時回 409） |
-| `PATCH /api/groups/:id/task/cards/:cardId` | `{ title?, notes?, status?, threadId? }`（`threadId: null`：尚未納入任務）→ `TaskCard`（換欄時排到新欄最後）；看板上沒有這張卡片時回 404 |
+| `PATCH /api/groups/:id/task/cards/:cardId` | `{ title?, notes?, status?, threadId?, approve? }`（`threadId: null`：尚未納入任務；`approve: true`：將已完成卡片的證據標為使用者確認）→ `TaskCard`（換欄時排到新欄最後）；看板上沒有這張卡片時回 404 |
 | `DELETE /api/groups/:id/task/cards/:cardId` | 刪除卡片；看板上沒有這張卡片時回 404 |
 | `GET /api/groups/:id/task/messages` | 依時間先後傳回這個專案保留的所有 `TaskMessage[]`（最近 500 則一般或已處理訊息，另含所有待使用者處理的訊息），供看板搜尋與查看前後文。一般看板只載入最新的 100 則 |
 | `GET /api/groups/:id/task/attachments/:attachmentId` | 下載專案目標的附件。資料夾以 ZIP 提供 |
@@ -796,6 +797,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/preview/changed` | `{ messageId }` → `{ folder, mode, entry, shown }`。某一輪做出的應用程式，依它新增或修改的檔案現在的位置（平行模式成員或團隊自己的 worktree，以實際路徑）找出：首頁屬於同一個工作目錄裡、上層最近一個有 compose 檔、`Dockerfile` 或 `package.json` 的資料夾，那裡不能執行時任何網頁也可以單獨開啟；取最淺而能執行的那一個，偵測方式與 `preview/target` 相同。`shown` 是它在工作目錄或 worktree 裡的位置。其他語言的應用程式入口（`app.py`、`main.go`、`server.js`…）代表上層最近一個能執行的資料夾。沒有能執行的則回傳 404；這一輪新增了還無法執行的應用程式時回傳 409 `preview-not-ready`，附上它在哪裡和原因（`appProblems()`）。 |
 | `POST /api/conversations/:id/preview/:previewId/tab` | → `{ url }`。只可使用一次、在自己的分頁開啟預覽網頁的網址，只給啟動預覽的瀏覽器（其他瀏覽器 403），一分鐘內有效；最多八個等待（429）。 |
 | `POST /api/conversations/:id/preview/:previewId/run` | `{ command? }` → `{ ok: true }`。再執行一次主服務：用它自己的指令，或給定的指令列（像 shell 那樣切開，但不經過 shell；最多 4096 字元、一行）。啟動中或失敗後回傳 409。 |
+| `POST /api/conversations/:id/preview/:previewId/console` | `{ message }` → `{ ok: true }`。在這個對話與瀏覽器擁有的執行中預覽上記錄一筆 iframe 執行期／console 錯誤（截短、環形緩衝），供 `preview_observe` 唯讀查看。 |
 | `GET /api/publish` | → `PublishSettingsView`：設定 → 進階 → 發布到雲端：遮蔽後的 Render 與 Neon 金鑰、Render 的工作區與選定的那個、區域、Neon 的組織與選定的那個、能否保存金鑰，以及已發布的應用程式。 |
 | `PUT /api/publish/render` · `PUT /api/publish/neon` | `{ apiKey }` → `PublishSettingsView`。存進憑證儲存區前先檢查金鑰（Render 的 `GET /owners`、Neon 的 `GET /users/me/organizations`）；只有一個工作區或組織時直接選定。金鑰被拒為 400，沒有憑證儲存區為 503。 |
 | `PATCH /api/publish/render` · `PATCH /api/publish/neon` | `{ ownerId?, region? }` 或 `{ orgId? }` → `PublishSettingsView`：金鑰能用的工作區或組織之一、`RENDER_REGIONS` 之一。 |
@@ -923,7 +925,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 
 ### 應用程式預覽執行環境
 
-`appPreviews.ts` 管理預覽的權限與生命週期。`previewTarget.ts` 依對話與回覆成員決定檔案根目錄，再辨識起始頁面或 npm 指令。專案若含有 start 指令或預設的 `server.js` 就會執行後端，只有 build 指令則建置前端。HTML 首頁若載入尚未編譯的模組，會使用同資料夾的 npm 專案。獨立的 HTML 頁面或已建置的網站可以直接開啟。`previewFiles.ts` 讀取快照。靜態預覽直接使用它的 HTTP 回應；`previewRuntime.ts` 負責兩種 Docker 模式。
+`appPreviews.ts` 管理預覽的權限與生命週期，追蹤預覽階段、紀錄與 console 錯誤，並提供限對話範圍的唯讀觀測供 `previewObserve.ts`（`preview_observe`）使用。`previewTarget.ts` 依對話與回覆成員決定檔案根目錄，再辨識起始頁面或 npm 指令。專案若含有 start 指令或預設的 `server.js` 就會執行後端，只有 build 指令則建置前端。HTML 首頁若載入尚未編譯的模組，會使用同資料夾的 npm 專案。獨立的 HTML 頁面或已建置的網站可以直接開啟。`previewFiles.ts` 讀取快照。靜態預覽直接使用它的 HTTP 回應；`previewRuntime.ts` 負責兩種 Docker 模式。
 
 引擎需要本機 Docker CLI 和可在 Linux x64 或 arm64 執行的容器，透過 Unix socket 或 Windows 具名管道連線。Relay 必要時會下載以 digest 固定的 Node 22 映像。它在交付專案程式前，檢查 cgroup v2 的 CPU（1 顆）、記憶體（768 MiB，禁用 swap）及程序數（96）上限，以及非 root、seccomp、禁止提升權限等條件。容器根檔案系統唯讀，工作區（384 MiB）和 `/tmp`（32 MiB）使用 tmpfs。
 
@@ -1038,7 +1040,7 @@ Schema 定義在 `src/server/db.ts` 的 `MIGRATIONS` 陣列；`PRAGMA user_versi
 2. 更新 `store.ts` / `settings.ts` 中的資料列型別與查詢。
 3. 新增或更新 `test/store.test.ts` 的測試。
 
-每個遷移在啟動時各自於一個交易中執行。[架構 → 資料保存](architecture.zh-TW.md#資料保存)列出每個資料表，以及後來加入的欄位是哪個 schema 版本（75：每則成員專案訊息記下寄件對話當時的檔案權限 `task_messages.from_permission`，供跨對話喚醒權限上限使用；74：使用者的停止是否擋住對話、直到他的下一次執行，`conversations.held_by_stop`，以及自動任務自己的 id，它的事件的訊號會記著它，`schedules.made_id`；73：依執行找到它的訊號與計時器的索引 `durable_signals_run` 與 `durable_timers_run`，並修好未發布的 71 與 72 版在開發用資料庫留下的東西；72：自動任務的固定指令在訊息沒能送出時找到的東西，留給下次嘗試，`schedules.held_event`；71：持久執行，`durable_runs`、`durable_timers`、`durable_signals` 與 `run_events`，以及每個 Muse Code session 建立時的條件 `cli_session_grants`，每個 `conversations.resume` 與 `tracking.inFlight` 搬進一筆執行紀錄；67：執行的回合進度 `conversations.resume`，與被伺服器停止中斷的回覆 `messages.interrupted`；47：Harness Relay 的執行回報的對話 `cli_sessions`，與 `app_settings` 的 `cli_sessions_since`；46：主動提議探索 `suggestions`；45：各執行階段所屬問題 `messages.usage_question_id`；44：自動任務附加的資料夾 `schedule_attachments.folder`；41：長期記憶；40：Relay 為修正團隊檢查自己送出的訊息 `messages.auto_fix`；39：每個 CLI 帳號的執行打開的項目 `native_on`，以及 agent CLI 自己的功能要存的欄位；38：自動任務附件、37：任務重送紀錄；36：團隊檢查，存清單的 `conversations.checks` 和 `presets.checks`、存結果的 `messages.checks`，以及只有伺服器會讀、記下對話最新一份結果那一輪起點的 `check_baselines`）。node:sqlite 無法綁定 `undefined`；選填值請用 `nul()`，多個寫入敘述請用 `transaction(db, fn)`（不支援巢狀）。
+每個遷移在啟動時各自於一個交易中執行。[架構 → 資料保存](architecture.zh-TW.md#資料保存)列出每個資料表，以及後來加入的欄位是哪個 schema 版本（76：任務卡片完成證據 `task_cards.evidence`、專案訊息結構化交接中繼資料 `task_messages.handoff`，以及成員個別權限上限 `conversation_agents.permission` 與 `preset_agents.permission`；75：每則成員專案訊息記下寄件對話當時的檔案權限 `task_messages.from_permission`，供跨對話喚醒權限上限使用；74：使用者的停止是否擋住對話、直到他的下一次執行，`conversations.held_by_stop`，以及自動任務自己的 id，它的事件的訊號會記著它，`schedules.made_id`；73：依執行找到它的訊號與計時器的索引 `durable_signals_run` 與 `durable_timers_run`，並修好未發布的 71 與 72 版在開發用資料庫留下的東西；72：自動任務的固定指令在訊息沒能送出時找到的東西，留給下次嘗試，`schedules.held_event`；71：持久執行，`durable_runs`、`durable_timers`、`durable_signals` 與 `run_events`，以及每個 Muse Code session 建立時的條件 `cli_session_grants`，每個 `conversations.resume` 與 `tracking.inFlight` 搬進一筆執行紀錄；67：執行的回合進度 `conversations.resume`，與被伺服器停止中斷的回覆 `messages.interrupted`；47：Harness Relay 的執行回報的對話 `cli_sessions`，與 `app_settings` 的 `cli_sessions_since`；46：主動提議探索 `suggestions`；45：各執行階段所屬問題 `messages.usage_question_id`；44：自動任務附加的資料夾 `schedule_attachments.folder`；41：長期記憶；40：Relay 為修正團隊檢查自己送出的訊息 `messages.auto_fix`；39：每個 CLI 帳號的執行打開的項目 `native_on`，以及 agent CLI 自己的功能要存的欄位；38：自動任務附件、37：任務重送紀錄；36：團隊檢查，存清單的 `conversations.checks` 和 `presets.checks`、存結果的 `messages.checks`，以及只有伺服器會讀、記下對話最新一份結果那一輪起點的 `check_baselines`）。node:sqlite 無法綁定 `undefined`；選填值請用 `nul()`，多個寫入敘述請用 `transaction(db, fn)`（不支援巢狀）。
 
 檢查資料：
 
@@ -1411,6 +1413,9 @@ npx vitest test/store.test.ts
 - `test/voice-web.test.ts`：瀏覽器端的語音輸入：WAV 編碼、靜音判斷、把辨識結果插入游標處，以及麥克風、設定頁與會議筆記顯示的狀態（隨安裝附帶的檔案不提供安裝、下載或移除；所選模型不在其中時改帶到設定頁，`meetingSetupAsks()`）。
 - `test/tools.test.ts`：工具庫：front matter、找出 skill（往下兩層、本身就是 skill 的資料夾、列出名稱並標示是否已加入）、用假的金鑰儲存區測試 MCP 機密值（遮蔽、沒送出時保留、改名時仍以伺服器 id 保存，包括在名稱不分大小寫的儲存區只改大小寫、從資料庫移出、儲存區失敗），依 CLI 的預設與成員的例外設定、被標示的 skill，以及還沒有 CLI 範圍時存下的舊資料。另外：伺服器或 skill 改名後成員的例外設定仍有效；沒能搬走的值留在資料庫；讀不到的值不會被覆蓋，金鑰儲存區打開後會再讀一次。 Harness Relay 自己的工具組別：一開始都沒有、給選定的 CLI 並可為單一 agent 調整、會保存，以及 gateway 能不能提供。也測試在設定中指定的瀏覽器：會保存，和 `RELAY_BROWSER` 的及使用中的一起顯示，其他修改不影響它，留空就忘掉。 也涵蓋重試及改名時避免重複的 App 條目，保留自訂伺服器與各助理的授權。
 - `test/appPreviews.test.ts`：預覽憑證、origin、HTTP 請求及預覽生命週期、從工作區根目錄複製的 npm workspace 成員，以及大到無法整個複製的資料夾最上層的網頁，連同它引用的檔案開啟（預覽標為 `partial`）與發布（它沒用到的檔案改了，不算它改了）。也測試容器預覽：在建置前就回應、終端機只給啟動它的瀏覽器（其他瀏覽器 403，停止後或 npm 預覽 404）、使用終端機算作活動，以及新的預覽會等仍在關閉的那一個。也測試在自己的分頁開啟網頁：只給啟動預覽的瀏覽器的一次性網址（其他瀏覽器 403，停止後 404），只能用一次、一分鐘內有效、最多八個等待，以及使用者自己在那裡的瀏覽必須帶 Cookie 才接受。也透過真的 HTTP 伺服器的升級請求測試連到應用程式的 WebSocket：應用程式收到的交握（沒有 Cookie、origin 或其他標頭）、瀏覽器收到的回應（只有 WebSocket 的標頭）、雙向的訊框、預覽結束時關閉；其他 origin、跨站網頁、沒有 Cookie、不是 WebSocket、不存在的預覽，或沒有 WebSocket 的應用程式（501）都會拒絕，並轉達應用程式自己的拒絕；在這台電腦上兌換過票券的瀏覽器不帶 Cookie 也能連線；以及網頁的政策明列自己的 `ws:` origin。另外也測發布執行中的預覽（`publishSource()`）：頁面回應過後（容器收到 `page` 事件）把檔案交給啟動它的瀏覽器、workspace 成員在根目錄裡的資料夾，另一個瀏覽器或對話、停止之後，以及檔案改變後（`publish-changed`）都會拒絕。
+- `test/preview-observe.test.ts`：唯讀 `preview_observe` gateway 工具（`src/server/previewObserve.ts` 與 `AppPreviews.observe()`）：嚴格的對話隔離（對話 A 的預覽絕不暴露給對話 B）、快照版本與目標綁定、唯讀 GET 探測與路徑淨化（絕不繞過瀏覽器 proxy 的 loopback 封鎖）、iframe console 錯誤回報（`POST …/preview/:previewId/console`）、機密遮蔽（`maskValues()` 與 `redactKeyFormats()`）與 `dataBody()` 資料框住，以及沒有執行中預覽時的靜態入口診斷。
+- `test/evidence-handoffs.test.ts`：`<task-message>` 的結構化交接屬性（`owner`、`criteria`、`scope`、`open_questions`、`risks`、`artifact`、`version`）並完全相容純文字 `<task-message>`、`shareWork()` 附上的權威已驗證 ref、`TaskCard.evidence` 防偽（agent 只能寫出 `self-reported`，系統檢查／分享升級為 `verified`，使用者操作升級為 `approved`，移離 `done` 清除證據）、`prompt.ts` 的信任層級標註，以及 `PATCH …/task/cards/:cardId` 的 `approve: true`。
+- `test/member-permissions.test.ts`：成員個別權限上限（`effectiveMemberPermission()` 與 `effectiveMemberApprovals()`）：在真實 `Orchestrator` 執行上驗證完整 `(convPermission, memberPermission)` 矩陣（adapter／沙箱權限、審批自動判斷上限、gateway 工具環境、唯讀成員的 `<task-share>` 拒絕、簡報與名單揭露、權限變更時 session 失效、`conversation_agents` 與 `preset_agents` 保存，以及 planner 修改團隊時保留權限）。
 - `test/publish-plan.test.ts`：各類預覽發布成什麼（`publishSpec()`）：靜態頁面（不是首頁時帶上它的路徑）、npm 建置（含 workspace 成員）、可以加資料庫的後端、`Dockerfile`、compose 檔（應用程式服務的 build、command 與 port；PostgreSQL 變成 Neon，用映像的主版本、它的資料庫與角色，`postgres` 用 Neon 自己的名稱，初始化腳本依映像的順序，`.sh` 列出但不執行，資料夾裡的子資料夾不算）；每一種拒絕（只有資料庫、第二個應用程式服務或 Redis、沒有 build、build 參數或 target、掛載的檔案、entrypoint、Render 的 shell 會讀成不只是路徑的 workspace 資料夾）；建議的名稱；`databaseEnv()`（指向資料庫服務的 URL、分開的 host、使用者、密碼與資料庫變數加上 `PGSSLMODE`、不相關的變數不動、沒有變數提到的資料庫給 `DATABASE_URL`、使用者的蓋過其他但不蓋 Neon 的）以及對話框變數的檢查。
 - `test/publish-hosts.test.ts`：用假的 fetch 測 Render 與 Neon 的 API：工作區與組織、金鑰只放在 header 且不跟隨重新導向、金鑰被拒與 Render 要付款資訊、從儲存庫建立不自動部署的免費 web service（靜態網站沒有 plan 與 region）、Render 的 GitHub App 讀不到儲存庫（附上連結）、名稱已被使用、部署一個 commit 與它的狀態、服務已不在、可能跳出路徑的 id、連不上的主機只說名稱不帶錯誤本身、只連結 https 位址；Neon 專案帶著組織、名稱與版本、等它的 operation 完成、operation 失敗或回應沒有連線資訊時拒絕、重新讀取連線、刪除專案（已不在也一樣）。
 - `test/publish-git.test.ts`：問 gh 登入的是誰並建立私人儲存庫（完整參數）、gh 缺少或未登入（帶代碼）、名稱已被使用（GitHub 的 422）；fast-import 的輸入與引號；用真的 git 推到本機儲存庫：快照成為一個 commit（執行權限、資料夾、含空白與中文的檔名）、作者是 Harness Relay、更新接在後面且移除已不在的檔案、不留下暫存儲存庫、推送失敗時帶著 git 的說明、只為 Relay 建立的儲存庫產生 GitHub 位址，以及清掉中斷的發布留下的東西。

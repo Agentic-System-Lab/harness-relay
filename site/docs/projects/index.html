@@ -433,6 +433,11 @@
               <b>Add a card</b> to add one. Search the board and sort its cards. Use a card’s pencil to change its title,
               notes, status or assigned task, then choose <b>Save</b>. Each card shows when it was created and last updated.
             </li>
+            <li>
+              Cards in <b>Done</b> show a completion trust badge: <b>Self-reported</b> (marked done by an agent), <b>Verified</b>
+              (backed by passing team checks or a verified project share ref), or <b>Approved</b> (confirmed by you via task review
+              or the <b>Approve</b> button on the card). Agents see these labels too so self-reported claims stay separate from verified evidence and user approval.
+            </li>
           </ul>
           <figure class="doc-figure">
             <img src="../../assets/media/docs/conversations-project-card-edit-en.webp" width="952" height="479" loading="lazy" alt="In the weekly summary board, one card is open for editing with fields for status and assigned task and buttons to cancel or save." />
@@ -449,6 +454,8 @@
             </li>
             <li>
               A project message holds up to 4,000 characters, a card or a task’s purpose its own limit, and none is sent or applied cut.
+              Messages can also carry optional structured handoff metadata (owner, acceptance criteria, scope, open questions, risks, and artifact/version);
+              sharing work with the project folder automatically attaches the verified git commit ref and file count.
               When a member writes a longer one, a block Harness Relay cannot take, or a share that could not go (including failed team checks run on a candidate copy before writing to the project folder), it is asked in the
               same reply to write it again: with the details in a file shared with the project when its chat works in the project’s
               folder, in several messages otherwise. The reply’s project card shows anything not sent or applied, and why. A lower-permission task never wakes a higher-permission task automatically; Relay hands the target task back to you to review and continue.

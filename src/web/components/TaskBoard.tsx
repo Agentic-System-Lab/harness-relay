@@ -1409,7 +1409,13 @@ function CardItem({
   formatTime: (ms: number) => string;
   threads: ConversationSummary[];
   threadTitle: string | undefined;
-  onChange: (change: { title?: string; notes?: string; status?: TaskCardStatus; threadId?: string | null }) => Promise<boolean>;
+  onChange: (change: {
+    title?: string;
+    notes?: string;
+    status?: TaskCardStatus;
+    threadId?: string | null;
+    approve?: boolean;
+  }) => Promise<boolean>;
   onDelete: () => void;
 }) {
   const { t } = useI18n();
@@ -1579,6 +1585,34 @@ function CardItem({
         </div>
       </div>
       {card.notes && <p className="task-card-notes muted small">{card.notes}</p>}
+      {card.status === 'done' && (
+        <div className="task-card-evidence">
+          <span className={`task-tag task-evidence-${card.evidence?.kind ?? 'self-reported'}`} title={card.evidence?.summary}>
+            {card.evidence?.kind === 'approved'
+              ? card.evidence.ref
+                ? k.cardEvidence.approvedRef(card.evidence.ref)
+                : k.cardEvidence.approved
+              : card.evidence?.kind === 'verified'
+                ? card.evidence.ref
+                  ? k.cardEvidence.verifiedRef(card.evidence.ref)
+                  : k.cardEvidence.verified
+                : k.cardEvidence.selfReported}
+          </span>
+          {card.evidence?.kind !== 'approved' && (
+            <button
+              type="button"
+              className="ghost small-button task-card-approve"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void onChange({ approve: true }).finally(() => setBusy(false));
+              }}
+            >
+              {k.cardEvidence.approveAction}
+            </button>
+          )}
+        </div>
+      )}
       <p className="task-card-meta">
         <span className="task-card-credit">
           {k.columns[card.status]} · {threadTitle ?? k.nobody}

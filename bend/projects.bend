@@ -860,3 +860,42 @@ def scan_protects(reach: ScanReach, matches: Bool, covered: Bool) -> Bool:
     case GoneFolder{}:
       False{}
 
+# Task card completion evidence & trust classification (`TaskCard.evidence`, src/shared/types.ts,
+# src/server/taskGroups.ts, src/server/store.ts). Agents can ONLY produce `EvSelfReported`,
+# system checks/shares produce `EvVerified`, and only user actions produce `EvApproved`.
+type EvidenceKind is Data:
+  EvSelfReported{}
+  EvVerified{}
+  EvApproved{}
+
+type EvidenceActor is Data:
+  EvActorAgent{}
+  EvActorSystemCheck{}
+  EvActorSystemShare{}
+  EvActorUser{}
+
+def card_evidence_kind_for(actor: EvidenceActor) -> EvidenceKind:
+  match actor:
+    case EvActorAgent{}:
+      EvSelfReported{}
+    case EvActorSystemCheck{}:
+      EvVerified{}
+    case EvActorSystemShare{}:
+      EvVerified{}
+    case EvActorUser{}:
+      EvApproved{}
+
+def evidence_kind_eq(a: EvidenceKind, b: EvidenceKind) -> Bool:
+  match a b:
+    case EvSelfReported{} EvSelfReported{}:
+      True{}
+    case EvVerified{} EvVerified{}:
+      True{}
+    case EvApproved{} EvApproved{}:
+      True{}
+    case _ _:
+      False{}
+
+def may_set_card_evidence(actor: EvidenceActor, requested: EvidenceKind) -> Bool:
+  evidence_kind_eq(requested, card_evidence_kind_for(actor))
+
