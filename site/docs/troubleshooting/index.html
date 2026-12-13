@@ -291,7 +291,7 @@
               </tr>
               <tr>
                 <th scope="row">A member shows <b>Sign-in expired</b> (or you received a sign-in expired alert)</th>
-                <td>That account’s session expired mid-run and no other signed-in account on the same CLI could take over. Click the alert (or open <b>Settings → Members</b>), sign in to that account again, then press <b>Let the team continue</b> in the chat. Harness Relay sends at most one alert per account every 6 hours and clears the expired status automatically once you sign in or a turn succeeds.</td>
+                <td>That account’s session expired mid-run and no other signed-in account on the same program could take over. Click the alert (or open <b>Settings → Members</b>), sign in to that account again, then press <b>Let the team continue</b> in the chat. Harness Relay sends at most one alert per account every 6 hours, and the <b>Sign-in expired</b> badge and alert cooldown clear automatically once you sign in or a turn succeeds.</td>
               </tr>
               <tr>
                 <th scope="row">A member says <i>Command not found</i></th>
@@ -362,11 +362,11 @@
               </tr>
               <tr>
                 <th scope="row">A chat shows <b>Back to you</b> because a soft budget limit was reached</th>
-                <td>Before each turn, retry, wake or scheduled run, Harness Relay checks optional USD and token caps in Conversation → Project → Automation order. Click the budget badge in the chat header, or open <b>Advanced settings</b> in <b>Team settings</b> or <b>Project settings</b> (or <b>More settings</b> in the automation), to raise or clear the cap, then press <b>Let the team continue</b>. CLIs that do not report USD cost are noted in the badge while token and turn limits still apply. <a href="../conversations/#interrupted">When the work is interrupted</a></td>
+                <td>Before each turn, retry, wake or scheduled run, Harness Relay checks optional USD and token caps in Conversation → Project → Automation order. Click the chat or automation budget badge in the chat header (or the project budget badge on the project overview), or open <b>Advanced settings</b> in <b>Team settings</b> or <b>Project settings</b> (or <b>More settings</b> in the automation), to raise or clear the cap, then press <b>Let the team continue</b>. Programs that do not report USD cost are noted in the badge while token and turn limits still apply. <a href="../conversations/#interrupted">When the work is interrupted</a></td>
               </tr>
               <tr>
                 <th scope="row">A project task shows <b>Back to you</b> after a message from another task</th>
-                <td>Expected when a lower-permission task (such as <b>Read-only</b>) sends a message to a higher-permission task (such as <b>Allow file changes</b> or <b>Full access</b>). Harness Relay never lets a lower-permission task wake a higher-permission one automatically; review the message in the target task and continue yourself if you want it to act on it. <a href="../projects/#messages">Project messages</a></td>
+                <td>Expected when a lower-permission task (such as <b>Read-only</b>) sends a message to a higher-permission task (such as <b>Allow file changes</b> or <b>Full access</b>). Harness Relay never lets a lower-permission task wake a higher-permission one automatically; review the message in the target task and choose <b>Let the team continue</b> (or send a message) if you want it to act on it. <a href="../projects/#messages">Project messages</a></td>
               </tr>
               <tr>
                 <th scope="row">The lead member always keeps the same team, or uses the General-question panel</th>
@@ -424,7 +424,7 @@
               </tr>
               <tr>
                 <th scope="row">Sharing work to a project folder is refused because team checks failed</th>
-                <td>Before writing to the project folder, Harness Relay runs the task’s <a href="../teams/#checks">team checks</a> on an isolated candidate copy so unverified changes never land in the project folder first. Let the task’s team fix the failing check (or review any edits to check-command configuration files), or explicitly choose to override or confirm the checks yourself on the share card or project board.</td>
+                <td>Before writing to the project folder, Harness Relay runs the task’s <a href="../teams/#checks">team checks</a> on an isolated candidate copy so unverified changes never land in the project folder first. Let the task’s team fix the failing check, or choose <b>Share anyway</b> on the share card or project board. If the change edits files that check commands read, review them and choose <b>Confirm, run the commands and share if they pass</b>.</td>
               </tr>
               <tr>
                 <th scope="row">Members in parallel mode cannot run the tests</th>

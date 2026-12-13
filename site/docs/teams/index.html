@@ -320,8 +320,10 @@
               a new member reads the conversation from the start.
             </li>
             <li>
-              <b>The folder and the permission stay yours.</b> The lead member cannot change the folder or the
-              permission.
+              <b>The folder and the permission stay yours.</b> The lead member cannot change the folder or raise the
+              conversation’s permission; in editable chats it may propose a lower per-member cap (such as a read-only
+              reviewer), and it sees active soft budgets as read-only staffing guidance, preferring a leaner team when
+              remaining budget is tight.
             </li>
             <li>
               <b>Only members that are ready.</b> A member on a program that is not signed in (or, for an open-source member,
@@ -644,8 +646,9 @@
             <p>
               In a <a href="../projects/">project</a>, Harness Relay runs the same pre-apply checks on an isolated candidate
               copy before sharing a task’s work into the project folder—never writing unverified changes to the project folder
-              first. If checks fail or the change edits files that check commands read, the share is refused and the task’s team
-              is asked to fix it; only you can explicitly override or confirm checks from the share card or project board.
+              first. If checks fail, the share is refused and the task’s team is asked to fix it; only you can explicitly choose
+              <b>Share anyway</b> on the share card or project board. If the change edits files that check commands read, review
+              them and choose <b>Confirm, run the commands and share if they pass</b>.
             </p>
             <p>
               In <b>Settings → Advanced → Tool library</b>, <b>Hooks</b> and <b>Default team checks</b> hold the rules every new chat and automation starts with.
