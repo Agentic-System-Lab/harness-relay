@@ -717,9 +717,10 @@ law unasked_reply_woken_once:
   {Orch.wakes_after(False{}, False{}, r) == False{} : Bool}
 
 # A reply's project messages go out together: no task reads one while the reply sends (from when its blocks are taken,
-# and through the run that asks for some again), nor once a review that held it lets it go while the reply still sends;
-# each is read once the reply is done (and the review, if any, let it go), never before the review does. The reply sends
-# through the run that asks it again exactly while its wake is owed.
+# and through the run that asks for some again; the chat's other replies of a parallel run too: `sending` is any of them),
+# nor once a review that held it lets it go while the reply still sends; each is read once the reply is done (the last of
+# its chat's that sends, and the review, if any, let it go), never before the review does. The reply sends through the
+# run that asks it again exactly while its wake is owed.
 law sending_message_unread:
   for r: Bool
   {Proj.task_reads(Proj.hold_on_send(r, True{})) == False{} : Bool}
@@ -749,6 +750,23 @@ law reviewed_message_read_when_done:
 law review_hold_outlasts_reply:
   for s: Bool
   {Proj.task_reads(Proj.hold_on_done(Proj.hold_on_send(True{}, s))) == False{} : Bool}
+
+# A message sent by name wakes the chat it names: read when sent (its reply's wake), or at the step it comes to be read,
+# whichever let it go first, the review or the reply; one a review let go while its reply still sent, once it is done.
+law named_message_woken_when_read:
+  for r: Bool
+  for s: Bool
+  for t: Bool
+  {Bool.or(Proj.task_reads(Proj.hold_on_send(r, s)), Bool.or(Proj.release_wakes(True{}, Proj.hold_on_send(r, s), Proj.hold_on_review_release(Proj.hold_on_send(r, s), t)), Proj.release_wakes(True{}, Proj.hold_on_review_release(Proj.hold_on_send(r, s), t), Proj.hold_on_done(Proj.hold_on_review_release(Proj.hold_on_send(r, s), t))))) == True{} : Bool}
+
+law named_message_woken_when_reviewed_after:
+  for r: Bool
+  for s: Bool
+  {Bool.or(Proj.task_reads(Proj.hold_on_send(r, s)), Bool.or(Proj.release_wakes(True{}, Proj.hold_on_send(r, s), Proj.hold_on_done(Proj.hold_on_send(r, s))), Proj.release_wakes(True{}, Proj.hold_on_done(Proj.hold_on_send(r, s)), Proj.hold_on_review_release(Proj.hold_on_done(Proj.hold_on_send(r, s)), False{})))) == True{} : Bool}
+
+law reviewed_while_sending_woken_when_done:
+  for s: Bool
+  {Proj.release_wakes(True{}, Proj.hold_on_review_release(Proj.hold_on_send(True{}, s), True{}), Proj.hold_on_done(Proj.hold_on_review_release(Proj.hold_on_send(True{}, s), True{}))) == True{} : Bool}
 
 law reply_sends_while_wake_owed:
   for b: Bool

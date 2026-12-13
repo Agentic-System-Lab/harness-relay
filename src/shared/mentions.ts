@@ -17,7 +17,8 @@ import { mathFromMarkdown, mathSyntax } from './math';
  * nesting; even ordinary Markdown takes more than linear time when long (157 KB in 0.7 s, 627 KB in 7 s on an M-series
  * Mac). So a text longer than `MARKDOWN_TIME.maxChars` is read as plain text unread, and where Node reads (the
  * server reads every message: who is addressed) a read has a time limit (`markdownLimitMs()`): ten times what dense,
- * ordinary Markdown of that length takes on this machine (measured once, `markdownMsPerChar()`), and half a second.
+ * ordinary Markdown of that length takes on this machine (measured once, `markdownMsPerChar()`), and half a second,
+ * two seconds at most: the server reads on its one thread, so a read holds everything else that long at worst.
  * Past it, or where the parser cannot read it (its stack runs out), the text is read as plain text, all of it prose: a
  * mention is never lost, only one in code or a link counted too. The browser has no way to stop a read on its page:
  * there only a short text is read (`setMarkdownReadable()`, `src/web/markdownGate.ts`, which has a worker read a long
@@ -26,9 +27,9 @@ import { mathFromMarkdown, mathSyntax } from './math';
 
 /**
  * What a Markdown read may take: a text longer than `maxChars` is not read (plain text); one read has `baseMs`, and
- * `times` what dense, ordinary Markdown of its length takes here (`markdownLimitMs()`).
+ * `times` what dense, ordinary Markdown of its length takes here, `maxMs` at most (`markdownLimitMs()`).
  */
-export const MARKDOWN_TIME = { maxChars: 256_000, baseMs: 500, times: 10 };
+export const MARKDOWN_TIME = { maxChars: 256_000, baseMs: 500, times: 10, maxMs: 2_000 };
 
 /** Dense, ordinary Markdown, as agents write it: what a read's time limit is measured against. */
 const ORDINARY =
@@ -56,7 +57,7 @@ export function markdownMsPerChar(): number {
 
 /** How long a read of a text of `chars` characters may take (`MARKDOWN_TIME`), given how fast this machine reads. */
 export function markdownLimitMs(chars: number, perChar = markdownMsPerChar()): number {
-  return MARKDOWN_TIME.baseMs + MARKDOWN_TIME.times * perChar * chars;
+  return Math.min(MARKDOWN_TIME.maxMs, MARKDOWN_TIME.baseMs + MARKDOWN_TIME.times * perChar * chars);
 }
 
 /** Node's `vm`, whose time limit stops whatever runs (`withinTime()`); none in the browser. */
@@ -161,7 +162,8 @@ function parse(text: string): MentionNode {
   if (text.length > MARKDOWN_TIME.maxChars || plainTexts.has(text) || (mayRead && !mayRead(text))) return plain;
   let tree: LinkNode | undefined;
   try {
-    tree = withinTime(() => readTree(text), markdownLimitMs(text.length));
+    // The limit only where a `vm` keeps it (the page reads only short texts, without measuring how fast it reads).
+    tree = withinTime(() => readTree(text), vm ? markdownLimitMs(text.length) : Infinity);
   } catch {
     // The parser could not read it: out of stack (a `RangeError`, or a `SyntaxError` from a regular expression it ran out in).
   }

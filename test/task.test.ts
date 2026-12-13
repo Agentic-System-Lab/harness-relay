@@ -224,6 +224,28 @@ describe('task blocks in a reply', () => {
         expect(split.ops, before).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
         expect(split.text, before).toBe(before);
       }
+      // After lists as agents write them, with fences in their items however far indented (nested, after `10.` or `-   `,
+      // a tab, in a quote), on lines of their own after a blank line: every container ends there, and so does any fence
+      // only a container holds, so the reading goes on (a heading or text between too).
+      for (const before of [
+        '1. Build\n   1. Run the build:\n      ```sh\n      npm run build\n      ```\n2. Tests pass.',
+        '- Step\n  - Sub:\n    ```sh\n    make\n    ```',
+        '- Step\n  - Sub:\n    ```sh\n    make\n    ```\n\n## Messages',
+        '-   Changed:\n    ```ts\n    const a = 1;\n    ```',
+        '10. Changed:\n    ```ts\n    const a = 1;\n    ```\n\nAll done.',
+        '- Run:\n\t```sh\n\tmake\n\t```',
+        '> - a\n>   ```\n>   x\n>   ```',
+        '1. Build\n   1. Run:\n      ```sh\n      make\n      ```\n   Then:\n   ```sh\n   npm test\n\n   npm run lint\n   ```',
+      ]) {
+        const split = splitTask(`${before}\n\n<task-message to="A">x</task-message>`);
+        expect(split.ops, before).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
+      }
+      // But not where a fence may be at the top level, not followed to its end: a list item's closed by a line less
+      // indented (which opens another), or one after HTML a blank line ends.
+      for (const before of ['1. Run:\n   ```sh\n   x\n```', '- a\n    ```x\n<div>\n   ```sh\n\n   ```'])
+        expect(splitTask(`${before}\n\n<task-message to="A">x</task-message>`).ops, before).toEqual([
+          { kind: 'stray', block: 'message', to: 'A', why: 'code' },
+        ]);
       // In a comment, and after one that a later `-->` (in a fence too) would close: taken, as Markdown shows it.
       expect(splitTask('<!--\n<task-message to="A">x</task-message>\n-->').ops).toEqual([{ kind: 'message', to: 'A', text: 'x' }]);
       const reviewed =

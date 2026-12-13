@@ -340,7 +340,7 @@ import {
 } from './projectFolders';
 import { redactKeyFormats, redactValues } from './redact';
 import { DATA_DIR, OPEN_HOMES_DIR, type SettingsStore } from './settings';
-import type { Store, StoredProjectPlan, TaskRequest } from './store';
+import type { SendingHold, Store, StoredProjectPlan, TaskRequest } from './store';
 import {
   applyOnto,
   applyPatch,
@@ -8771,13 +8771,15 @@ export class Orchestrator {
   }
 
   /**
-   * A reply is done sending (`reply_sending` in `bend/orchestrator.bend`): what it sent meanwhile, which no task read
-   * (`Store.holdSending()`), goes out together (`Store.releaseSending()`), and the chats its messages name take them up
-   * when its wake is owed (`wake`); otherwise at their next turn, as any message.
+   * A reply is done sending (`reply_sending` in `bend/orchestrator.bend`): what its chat sent meanwhile, which no task
+   * read (`Store.holdSending()`), goes out together once no other reply of the chat sends (`Store.releaseSending()`), and
+   * the chats those messages name take them up (`release_wakes` in `bend/projects.bend`), as do the chats its own
+   * messages name when its wake is owed (`wake`).
    */
-  private doneSending(conv: Conversation, msg: ChatMessage, wake: boolean): void {
-    this.store.releaseSending(conv.id);
+  private doneSending(conv: Conversation, msg: ChatMessage, sending: SendingHold, wake: boolean): void {
+    const named = this.store.releaseSending(sending);
     if (wake) this.wakeRecipients(conv, msg);
+    for (const id of named) if (id !== conv.id) this.wakeThread(id);
   }
 
   /** The chats a finished reply sent project messages to by name take them up now (`wakeThread()`). */
@@ -10373,6 +10375,8 @@ export class Orchestrator {
      * should it fail in between.
      */
     let owed: { wake: boolean; undone: readonly TaskUndone[]; from: number } | undefined;
+    /** The reply's sending, from when its blocks are taken until its wake is settled: done once, however the turn ends. */
+    let sending: SendingHold | undefined;
     const took = (messageId: string) => {
       if (!outcome) steered.push(messageId);
       else if (outcome === 'done' && !state.seen.includes(messageId)) {
@@ -11164,7 +11168,7 @@ export class Orchestrator {
       // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
       // then its share with the project's folder. A block not sent or applied is asked for again below. Sending from
       // here until its wake is settled: what it sends is read by no task until then (`doneSending()`).
-      this.store.holdSending(conv.id);
+      sending = this.store.holdSending(conv.id);
       const task = await this.takeTask(conv, msg, agent, true);
       // From here on, what its blocks owe is settled once, however the turn ends (`owed`).
       owed = { wake: true, undone: task.undone, from: msg.parts.length };
@@ -11184,7 +11188,7 @@ export class Orchestrator {
       });
       // Owed until it starts, never twice: a wake that throws is not tried again.
       owed.wake = !wakesBefore(asksBlocks);
-      if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, true);
+      if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, sending, true);
       // Secrets asked for and fixed commands proposed wait for the user, as a question does: never acted on from a card
       // an automation's run wrote, whichever of the reply's runs wrote it (`handoffCardBlock()`).
       const handoffRun = { automation: Boolean(run.unattended) };
@@ -11314,7 +11318,7 @@ export class Orchestrator {
       const untold = stillUndone(askedAgain, repaired, first, undoneAgain);
       // The wake at most once (owed no more before it starts), what is untold until said.
       owed = { wake: false, undone: untold, from: msg.parts.length };
-      if (this.store.isSending(conv.id) || wake) this.doneSending(conv, msg, wake);
+      this.doneSending(conv, msg, sending, wake);
       if (untold.length) msg.parts.push(this.undoneNotice(conv, agent, untold));
       owed = { wake: false, undone: [], from: msg.parts.length };
       if (this.fillGaps(conv, msg, agent, gaps)) asks = true;
@@ -11373,7 +11377,7 @@ export class Orchestrator {
       owed = undefined;
       let untold = [...(left?.undone ?? [])];
       try {
-        if (this.store.isSending(conv.id) || left?.wake) this.doneSending(conv, msg, Boolean(left?.wake));
+        if (sending) this.doneSending(conv, msg, sending, Boolean(left?.wake));
       } catch (wakeErr) {
         console.warn('[orchestrator] could not wake the chats a reply messaged:', (wakeErr as Error).message);
       }
@@ -11401,7 +11405,7 @@ export class Orchestrator {
       for (const p of msg.parts) if (p.type === 'tool' && p.status === 'running') p.status = 'error';
     } finally {
       // Never left sending, however the turn ended: what it held goes out (`doneSending()`).
-      if (this.store.isSending(conv.id)) this.doneSending(conv, msg, false);
+      if (sending && !sending.done) this.doneSending(conv, msg, sending, false);
       msg.meta = { ...msg.meta, durationMs: Date.now() - started, costUsd: spent.costUsd, ...withSubModelTokens(spent, subModel) };
       // The CLI is gone: requests it was still waiting on can no longer be answered, nor can new ones.
       turnOver = true;

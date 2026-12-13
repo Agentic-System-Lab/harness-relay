@@ -244,4 +244,115 @@ describe('a reply’s project messages while it is asked again', () => {
     expect(tookHooks()[0]!.prompt).toContain('Part A.');
     expect(store.taskMessages('g', 'all').map((m) => m.text)).toEqual(['Part A.']);
   });
+
+  it('wakes the chat an earlier message named, held for the user’s review and let go meanwhile, once the reply is done', async () => {
+    const [hooks, compare] = project(['Hooks', 'Compare'], 'manual');
+    const repair = gate();
+    // Hooks' first reply sends Compare a message by name, which waits for the user's review; its next reply sends every
+    // task its two, the second too long.
+    hooksReply(repair.shut, { toAll: true, others: { 'First pass': 'Done.\n\n<task-message to="Compare">Early note.</task-message>' } });
+    await withLang('en', () => orchestrator.send(hooks!.id, 'First pass'));
+    await finish(hooks!.id);
+    expect(store.heldTaskMessages('g', hooks!.id)).toBe(1);
+    await withLang('en', () => orchestrator.send(hooks!.id, 'Sum up the hooks'));
+    await vi.waitFor(() => expect(asked()).toBe(true));
+    // The project stops asking for reviews while Hooks is asked again: "Early note." waits for Hooks' reply now, so the
+    // wake that letting it go starts finds nothing for Compare yet.
+    store.setTaskGroup('g', true, undefined, undefined, { review: 'auto' });
+    await withLang('en', () => orchestrator.taskReviewChanged('g'));
+    expect(store.heldTaskMessages('g', hooks!.id)).toBe(0);
+    expect(orchestrator.isRunning(compare!.id)).toBe(false);
+    expect(store.pendingTaskWake(compare!.id)).toBeUndefined();
+    // Hooks' reply done: what it held goes out, and the chat "Early note." names starts with it, though this reply named
+    // nobody.
+    repair.open();
+    await finish(hooks!.id);
+    await vi.waitFor(() => expect(tookHooks()).toHaveLength(1));
+    await finish(compare!.id);
+    expect(tookHooks()).toHaveLength(1);
+    expect(tookHooks()[0]!.prompt).toContain('Early note.');
+    expect(both(tookHooks()[0]!.prompt)).toBe(true);
+  });
+});
+
+describe('a project chat’s members replying at once (parallel), each asked again', () => {
+  const REPLIES = ['Alice A.', 'Alice B.', 'Bob A.', 'Bob B.'];
+
+  /** Hooks, with Alice and Bob in parallel, and Compare, with Carol; each member's run asking again held at its gate. */
+  function team(o: { aliceFails?: boolean } = {}) {
+    store.createGroup({ id: 'g', name: 'Context' });
+    store.setTaskGroup('g', true, 'Improve the context workspace');
+    const chat = (title: string, mode: 'parallel' | 'relay', names: string[]) => {
+      const conv = conversation({ mode, permission: 'read-only' });
+      conv.title = title;
+      conv.agents = names.map((name) => ({ id: name.toLowerCase(), name, provider: 'claude' as const, role: '' }));
+      store.saveMeta(conv);
+      store.moveToGroup(conv.id, 'g');
+      return conv;
+    };
+    const hooks = chat('Hooks', 'parallel', ['Alice', 'Bob']);
+    const compare = chat('Compare', 'relay', ['Carol']);
+    const gates = { Alice: gate(), Bob: gate() };
+    fake.reply = (name, prompt) => {
+      if (name === 'Carol') return 'Read.';
+      if (prompt.includes('Once more')) return `<task-message to="Compare">${name} again.</task-message>`;
+      if (prompt.startsWith(REPAIR)) return `<task-message to="Compare">${name} B.</task-message>`;
+      return `Done.\n\n<task-message to="Compare">${name} A.</task-message>\n<task-message to="Compare">${SUMMARY}</task-message>`;
+    };
+    fake.inTurn = async (name, run) => {
+      if (!run.prompt.startsWith(REPAIR) || (name !== 'Alice' && name !== 'Bob')) return;
+      await Promise.race([gates[name].shut, new Promise((r) => run.signal?.addEventListener('abort', r, { once: true }))]);
+      if (name === 'Alice' && o.aliceFails) throw new Error('rate limited');
+    };
+    return { hooks, compare, gates };
+  }
+  const carol = () => calls.filter((c) => c.name === 'Carol');
+  const askedBoth = () => ['Alice', 'Bob'].every((name) => calls.some((c) => c.name === name && c.prompt.startsWith(REPAIR)));
+  const ended = (convId: string, agentId: string) =>
+    agentMessages(store.get(convId)!).some((m) => m.author.kind === 'agent' && m.author.agentId === agentId && m.status !== 'streaming');
+
+  it('sends what both replies held once the second is done, not when the first is', async () => {
+    const { hooks, compare, gates } = team();
+    await withLang('en', () => orchestrator.send(hooks.id, 'Go'));
+    await vi.waitFor(() => expect(askedBoth()).toBe(true));
+    gates.Alice.open();
+    await vi.waitFor(() => expect(ended(hooks.id, 'alice')).toBe(true));
+    // Bob is still asked again: none of the chat's messages is read yet, Alice's included.
+    expect(store.isSending(hooks.id)).toBe(true);
+    expect(store.pendingTaskWake(compare.id)).toBeUndefined();
+    expect(store.taskWaiting('g')).toEqual({});
+    expect(carol()).toEqual([]);
+    gates.Bob.open();
+    await finish(hooks.id);
+    expect(store.isSending(hooks.id)).toBe(false);
+    await vi.waitFor(() => expect(carol()).toHaveLength(1));
+    await finish(compare.id);
+    expect(carol()).toHaveLength(1);
+    for (const said of REPLIES) expect(carol()[0]!.prompt).toContain(said);
+  });
+
+  it('leaves nothing held when one fails and the other is stopped: the chat’s next replies go out at once', async () => {
+    const { hooks, compare, gates } = team({ aliceFails: true });
+    await withLang('en', () => orchestrator.send(hooks.id, 'Go'));
+    await vi.waitFor(() => expect(askedBoth()).toBe(true));
+    // Alice's run asking her again fails: Bob still sends.
+    gates.Alice.open();
+    await vi.waitFor(() => expect(ended(hooks.id, 'alice')).toBe(true));
+    expect(store.isSending(hooks.id)).toBe(true);
+    expect(carol()).toEqual([]);
+    // The user stops the chat: what both sent goes out, and Compare takes it up.
+    orchestrator.stop(hooks.id);
+    await finish(hooks.id);
+    expect(store.isSending(hooks.id)).toBe(false);
+    await vi.waitFor(() => expect(carol()).toHaveLength(1));
+    await finish(compare.id);
+    for (const said of ['Alice A.', 'Bob A.']) expect(carol()[0]!.prompt).toContain(said);
+    // Nothing is left held: the chat's next replies wake Compare as soon as they are done.
+    await withLang('en', () => orchestrator.send(hooks.id, 'Once more'));
+    await finish(hooks.id);
+    expect(store.isSending(hooks.id)).toBe(false);
+    await vi.waitFor(() => expect(carol()).toHaveLength(2));
+    await finish(compare.id);
+    for (const said of ['Alice again.', 'Bob again.']) expect(carol()[1]!.prompt).toContain(said);
+  });
 });

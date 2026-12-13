@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { MARKDOWN_TIME, markdownLimitMs, mentionsInMarkdown, setMarkdownReadable } from '../src/shared/mentions';
 import {
   DIRECT_CHARS,
+  ShownText,
   createMarkdownGate,
+  type MarkdownShown,
+  type Shown,
   type CheckReply,
   type CheckRequest,
   type CheckWorker,
@@ -26,6 +29,12 @@ class FakeWorker implements CheckWorker {
   }
   ready(rate = 0.001) {
     this.onmessage?.({ data: { ready: true, rate } });
+  }
+  answered = 0;
+  /** Answers the oldest question not answered yet with its text's tree. */
+  answerNext() {
+    const asked = this.posted[this.answered++]!;
+    this.answer(true, asked.id);
   }
   /** The tree of the text it was last asked for (a root holding the text), or that it could not read it. */
   answer(read: boolean, id = this.posted.at(-1)!.id) {
@@ -279,6 +288,119 @@ describe('the Markdown gate', () => {
     gate.markPlain('> deep', plainOptions);
     expect(gate.shown('> deep', plainOptions)).toBe('plain');
     expect(gate.shown('> deep', { mentions: ['Ann'] })).toBe('direct');
+  });
+});
+
+/**
+ * A message on the page as `useShownText()` (`components/Markdown.tsx`) runs it: each render asks the gate what it
+ * knows; when the text or that changes, the effect before lets go of its texts and a new one has the text read; an
+ * answer that asks for a redraw renders again.
+ */
+function message(gate: ReturnType<typeof setup>['gate'], owner = 'm') {
+  const memory = new ShownText(gate);
+  let deps: { text: string; known: MarkdownShown | undefined } | undefined;
+  let text = '';
+  let shown: Shown = { as: 'waiting' };
+  const render = () => {
+    const known = gate.shown(text, plainOptions);
+    if (!deps || deps.text !== text || deps.known !== known) {
+      if (deps) gate.release(owner);
+      deps = { text, known };
+      if (!known) memory.check(text, plainOptions, owner, render);
+    }
+    shown = memory.show(text, plainOptions, known);
+  };
+  return {
+    type(next: string) {
+      text = next;
+      render();
+    },
+    shown: () => shown,
+  };
+}
+
+/** A pseudo-random sequence, the same for each seed. */
+function random(seed: number) {
+  let s = seed;
+  return () => (s = (s * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648;
+}
+
+const shownText = (s: Shown) => (s.as === 'direct' || s.as === 'tree' ? s.text : undefined);
+
+describe('a message whose text grows', () => {
+  // A reply streaming in: short, then past what is read at once, then longer and longer.
+  const versions = ['Hello.', ...Array.from({ length: 8 }, (_, i) => `Hello. ${'more words '.repeat(220 + 40 * i)}`)];
+
+  it('shows its final text once read, whatever order the workers answer in, and never an older text after a newer', async () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const next = random(seed);
+      const { gate, made } = setup(1 + (seed % 2));
+      made.forEach((w) => w.ready());
+      const m = message(gate);
+      let typed = 0;
+      let seen = -1;
+      const check = () => {
+        const at = versions.indexOf(shownText(m.shown()) ?? '');
+        expect(at, `seed ${seed}`).toBeGreaterThanOrEqual(seen);
+        seen = Math.max(seen, at);
+      };
+      // Versions come in, and the workers answer, in an order of the seed's.
+      for (;;) {
+        const busy = made.filter((w) => !w.terminated && w.posted.length > 0 && w.answered < w.posted.length);
+        if (typed < versions.length && (!busy.length || next() < 0.5)) m.type(versions[typed++]!);
+        else if (busy.length) busy[Math.floor(next() * busy.length)]!.answerNext();
+        else break;
+        // The answers' callbacks run (microtasks).
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+        check();
+      }
+      expect(m.shown(), `seed ${seed}`).toEqual({ as: 'tree', text: versions.at(-1), tree: treeOf(versions.at(-1)!) });
+      // Shown again (a re-render or a remount), the same at once.
+      expect(gate.shown(versions.at(-1)!, plainOptions)).toEqual(treeOf(versions.at(-1)!));
+    }
+  });
+
+  it('keeps a newer text known at once over a late answer for an older one', async () => {
+    const { gate, made } = setup(2);
+    made.forEach((w) => w.ready());
+    const a = message(gate, 'a');
+    const b = message(gate, 'b');
+    a.type(versions[1]!);
+    // The same reply shown elsewhere has its newer text read first.
+    b.type(versions[2]!);
+    made[1]!.answerNext();
+    await flush();
+    a.type(versions[2]!);
+    expect(shownText(a.shown())).toBe(versions[2]);
+    made[0]!.answerNext();
+    await flush();
+    expect(shownText(a.shown())).toBe(versions[2]);
+    expect(gate.shown(versions[2]!, plainOptions)).toEqual(treeOf(versions[2]!));
+  });
+
+  it('shows the text before while the newest waits, and keeps the tree of a text read again', async () => {
+    const { gate, made } = setup(1);
+    made[0]!.ready();
+    const m = message(gate);
+    m.type(versions[1]!);
+    expect(m.shown()).toEqual({ as: 'waiting' });
+    made[0]!.answerNext();
+    await flush();
+    expect(shownText(m.shown())).toBe(versions[1]);
+    m.type(versions[2]!);
+    // Waiting for the newest: the one before.
+    expect(shownText(m.shown())).toBe(versions[1]);
+    made[0]!.answerNext();
+    await flush();
+    expect(shownText(m.shown())).toBe(versions[2]);
+    // The earlier tree is let go; the newest stays, also when its tree is dropped elsewhere and read again.
+    expect(gate.shown(versions[1]!, plainOptions)).toBeUndefined();
+    gate.drop(versions[2]!, plainOptions);
+    m.type(versions[2]!);
+    made[0]!.answerNext();
+    await flush();
+    expect(gate.shown(versions[2]!, plainOptions)).toEqual(treeOf(versions[2]!));
+    expect(shownText(m.shown())).toBe(versions[2]);
   });
 });
 

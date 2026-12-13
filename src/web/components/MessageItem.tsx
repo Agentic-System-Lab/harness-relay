@@ -2183,8 +2183,25 @@ function AgentMessage({
   // The words the lead agent quotes, marked where the reply has them (again when the reply re-renders).
   useLayoutEffect(() => {
     const el = body.current;
-    if (!el || live || !marks?.highlights.length) return;
-    return markQuotes(el, marks.highlights);
+    const highlights = marks?.highlights;
+    if (!el || live || !highlights?.length) return;
+    let unmark = markQuotes(el, highlights);
+    // What the reply draws by itself later replaces the text the marks were on (a long text's tree from its worker,
+    // `markdownGate.ts`; a formula once KaTeX has loaded): marked again then, once a frame.
+    let frame = 0;
+    const redrawn = new MutationObserver(() => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        unmark();
+        unmark = markQuotes(el, highlights);
+      });
+    });
+    redrawn.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      redrawn.disconnect();
+      cancelAnimationFrame(frame);
+      unmark();
+    };
     // The reply's text re-renders when the team's names change (mentions): mark it again then too.
   }, [marks, live, msg.parts, mentionNames]);
 

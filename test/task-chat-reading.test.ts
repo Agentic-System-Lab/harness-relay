@@ -16,12 +16,16 @@ import { stuck } from './timeouts';
  * - No example is applied: each block taken is one the chat shows as text where it was (put back alone in the text
  *   without the blocks, its opening tags are text or raw HTML), never in code, math, an image or a definition.
  *
- * A reply that breaks either is shrunk to the shortest that still does, and that is what fails.
+ * And no block is refused where it is plainly one: after lists as agents write them (nested, with fences in their items,
+ * in a quote too), each block on lines of its own after a blank line at the top level that the chat shows as text is
+ * taken. A reply that breaks any is shrunk to the shortest that still does, and that is what fails.
  */
 
 /** Replies of many lines, nested as agents nest them; and short ones of the lines most often misread. */
 const REPLIES = 3000;
 const SHORT = 6000;
+/** Replies of lists as agents write them, with blocks after them. */
+const LISTED = 1500;
 const SEED = 20261213;
 
 /** A seeded random number generator (mulberry32): the same replies on every run and system. */
@@ -253,6 +257,49 @@ interface MdNode {
 type Shown = 'text' | 'html' | 'code' | 'math' | 'image' | 'hidden';
 
 /**
+ * Lists as agents write them: nested items, fences in them (indented as the item's text or a little more, a tab, a blank
+ * line inside), in a quote now and then; then a blank line, a heading or a line of text now and then, and blocks at the
+ * top level on lines of their own. The reply, and where each block's opening tag is.
+ */
+function listed(rnd: () => number): { src: string; blocks: number[] } {
+  const pick = <T>(of: readonly T[]) => of[Math.floor(rnd() * of.length)]!;
+  const lines: string[] = [];
+  const item = (depth: number, indent: string) => {
+    const marker = pick(['- ', '* ', '1. ', '2. ', '10. ', '-   ']);
+    lines.push(`${indent}${marker}${pick(['Build', 'Run the build:', 'Changed:', 'Step `one`', 'Tests pass.'])}`);
+    // Its text's column, or a tab for one at the top level (four columns, past its marker).
+    const inner = !indent && rnd() < 0.2 ? '\t' : indent + ' '.repeat(marker.length);
+    for (let n = Math.floor(rnd() * 3); n > 0; n--) {
+      const r = rnd();
+      if (r < 0.45) {
+        const at = inner + ' '.repeat(pick([0, 0, 0, 1, 2]));
+        const fence = pick(['```', '```sh', '```ts', '~~~', '````']);
+        lines.push(at + fence, `${at}npm run build`);
+        if (rnd() < 0.3) lines.push('', `${at}npm test`);
+        lines.push(at + fence.replace(/[a-z]+$/, ''));
+      } else if (r < 0.7 && depth < 3) item(depth + 1, inner);
+      else lines.push(`${inner}Then see [the guide](https://example.com) and \`src/app.ts\`.`);
+      if (rnd() < 0.15) lines.push('');
+    }
+  };
+  for (let n = 1 + Math.floor(rnd() * 3); n > 0; n--) item(0, '');
+  const list = rnd() < 0.25 ? lines.map((l) => (l ? `> ${l}` : '>')) : lines;
+  let src = `${list.join('\n')}\n\n${pick(['', '', '## Messages\n\n', 'All done.\n\n'])}`;
+  const blocks: number[] = [];
+  for (let n = 1 + Math.floor(rnd() * 3); n > 0; n--) {
+    blocks.push(src.length);
+    src += pick([
+      `<task-message to="x${n}">The API is ready at \`/api/users\`.</task-message>`,
+      `<task-card id="c_${n}" status="done">API</task-card>`,
+      `<task-purpose>p${n}</task-purpose>`,
+      `<task-share>s${n}</task-share>`,
+    ]);
+    if (n > 1) src += pick(['\n', '\n\n']);
+  }
+  return { src, blocks };
+}
+
+/**
  * How the chat shows each place of `text`: as `Markdown.tsx` reads it (react-markdown with remark-gfm and the math
  * syntax, `src/shared/math.ts`; its own plugin, `remarkRelay()`, changes links and mentions, never what is code). A
  * ```math code block is shown as a formula; a definition is not shown.
@@ -382,6 +429,25 @@ describe('task tags as the chat shows them', () => {
       // The replies made reach every way the chat shows a tag, and blocks taken (a generator that stopped would check nothing).
       for (const kind of ['text', 'html', 'code', 'math', 'image'] as const) expect(seen.left[kind], kind).toBeGreaterThan(20);
       expect(seen.taken).toBeGreaterThan(200);
+    },
+    stuck(30_000),
+  );
+
+  it(
+    'takes every block after lists as agents write them, nested and with fences, on lines of its own after a blank line',
+    () => {
+      const rnd = random(SEED);
+      let taken = 0;
+      for (let i = 0; i < LISTED; i++) {
+        const { src, blocks } = listed(rnd);
+        const as = shownAs(src);
+        const from = new Set(takeBlocks(src).ops.map((op) => op.from));
+        if (blocks.some((at) => ['text', 'html'].includes(as(at)) && !from.has(at)))
+          expect.fail(`reply ${i} refuses a block: ${JSON.stringify(src)}`);
+        if (broken(src).length) expect.fail(`reply ${i} breaks it: ${JSON.stringify(src)}\n${broken(src).join('\n')}`);
+        taken += blocks.filter((at) => from.has(at)).length;
+      }
+      expect(taken).toBeGreaterThan(LISTED);
     },
     stuck(30_000),
   );

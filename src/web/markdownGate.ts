@@ -313,6 +313,67 @@ export function createMarkdownGate(o: GateOptions): MarkdownGate {
   };
 }
 
+/** What a message shows of its text: read at once, the tree a worker read, plain, or the text as it is while it waits. */
+export type Shown = { as: 'direct'; text: string } | { as: 'tree'; text: string; tree: Root } | { as: 'plain' } | { as: 'waiting' };
+
+interface Kept {
+  text: string;
+  options: MarkdownOptions;
+  shown: 'direct' | Root;
+  /** The number of the check it came from: only a later one replaces it. */
+  check: number;
+}
+
+/**
+ * What one message shows as its text changes (a reply streaming in): what the gate knows of its text, else what it
+ * showed last (the text before, as read), else the text as it is. A worker's answer for any of its texts is shown
+ * once it is the newest asked for, whatever the order the answers come in; an older one never replaces a newer.
+ */
+export class ShownText {
+  private last: Kept | undefined;
+  private checks = 0;
+
+  constructor(private readonly gate: MarkdownGate) {}
+
+  /** What to show of `text` now, `known` being what the gate knows of it (`shown()`). */
+  show(text: string, options: MarkdownOptions, known: MarkdownShown | undefined): Shown {
+    if (known === 'plain') return { as: 'plain' };
+    if (known) {
+      // Numbered as a new check: an answer for a text asked for before it never replaces it.
+      if (this.last?.shown !== known || this.last.text !== text) this.keep({ text, options, shown: known, check: ++this.checks });
+      return known === 'direct' ? { as: 'direct', text } : { as: 'tree', text, tree: known };
+    }
+    const last = this.last;
+    if (!last) return { as: 'waiting' };
+    return last.shown === 'direct' ? { as: 'direct', text: last.text } : { as: 'tree', text: last.text, tree: last.shown };
+  }
+
+  /** Has the gate read `text` for `owner`: `redraw()` once its answer changes what `show()` gives. */
+  check(text: string, options: MarkdownOptions, owner: string, redraw: () => void): void {
+    const check = ++this.checks;
+    void this.gate.check(text, options, owner).then((v) => {
+      if (!v || check < (this.last?.check ?? 0)) return;
+      if (v !== 'plain') this.keep({ text, options, shown: v, check });
+      // A text before the newest (a reply streaming in) shows while the newest waits; plain only once it is the newest.
+      if (v !== 'plain' || check === this.checks) redraw();
+    });
+  }
+
+  private keep(next: Kept) {
+    const before = this.last;
+    // A tree no longer shown here (the reply has grown since) is not kept for long; the same text's, read again, is.
+    if (
+      before &&
+      typeof before.shown === 'object' &&
+      before.shown !== next.shown &&
+      keyOf(before.text, before.options) !== keyOf(next.text, next.options)
+    ) {
+      this.gate.drop(before.text, before.options);
+    }
+    this.last = next;
+  }
+}
+
 let shared: MarkdownGate | null | undefined;
 
 /**

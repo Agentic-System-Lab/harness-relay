@@ -29,7 +29,7 @@ import { checkDownload, checkLater, fileClicks, type DownloadState } from '../do
 import { filePreviewTarget } from '../appPreview';
 import { useT } from '../i18n';
 import { attachmentImage } from '../notebook';
-import { markdownGate, type MarkdownOptions } from '../markdownGate';
+import { ShownText, markdownGate, type MarkdownOptions, type Shown } from '../markdownGate';
 import { rehypePlugins, remarkRelay, textOf, type HtmlNode } from '../markdownPlugins';
 import { DownloadIcon } from './icons';
 import { LocalMedia, MediaPlayer } from './LocalMedia';
@@ -419,46 +419,24 @@ const DrawnTree = memo(function DrawnTree({ tree, components }: { tree: Root; co
   return useMemo(() => drawTree(tree, components), [tree, components]);
 });
 
-type Shown = { as: 'direct'; text: string } | { as: 'tree'; text: string; tree: Root } | { as: 'plain' } | { as: 'waiting' };
-
 /**
- * What a Markdown text is shown as (`markdownGate.ts`): a short one read at once; a long one drawn from the tree a
- * worker read it into; plain text past its limit. While a long one waits for its tree, what this message showed last
- * (a reply streaming in, the tree of the text before), else the text as it is.
+ * What a Markdown text is shown as (`markdownGate.ts`, `ShownText`): a short one read at once; a long one drawn from the
+ * tree a worker read it into; plain text past its limit. While a long one waits for its tree, what this message showed
+ * last (a reply streaming in, the tree of the text before), else the text as it is.
  */
 function useShownText(text: string, options: MarkdownOptions): Shown {
   const gate = markdownGate();
   const owner = useId();
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  // What this message showed last, and the number of the check it came from: a later check's result replaces it.
-  const last = useRef<{ text: string; options: MarkdownOptions; shown: 'direct' | Root; check: number } | undefined>(undefined);
-  const checks = useRef(0);
+  const memory = useRef<ShownText | undefined>(undefined);
+  if (gate && !memory.current) memory.current = new ShownText(gate);
   const known = gate ? gate.shown(text, options) : 'direct';
-  const keep = (next: { text: string; options: MarkdownOptions; shown: 'direct' | Root; check: number }) => {
-    const before = last.current;
-    // A tree no longer shown here (the reply has grown since): not kept for long.
-    if (gate && before && typeof before.shown === 'object' && before.shown !== next.shown) gate.drop(before.text, before.options);
-    last.current = next;
-  };
   useEffect(() => {
     if (!gate || known) return;
-    const check = ++checks.current;
-    void gate.check(text, options, owner).then((v) => {
-      if (!v || check < (last.current?.check ?? 0)) return;
-      if (v !== 'plain') keep({ text, options, shown: v, check });
-      // A text before this one (a reply streaming in) shows while this one waits; plain only once it is this one.
-      if (v !== 'plain' || check === checks.current) redraw();
-    });
+    memory.current!.check(text, options, owner, redraw);
     return () => gate.release(owner);
   }, [gate, text, known, options, owner]);
-  if (known === 'plain') return { as: 'plain' };
-  if (known) {
-    if (last.current?.shown !== known || last.current.text !== text) keep({ text, options, shown: known, check: checks.current });
-    return known === 'direct' ? { as: 'direct', text } : { as: 'tree', text, tree: known };
-  }
-  const shown = last.current;
-  if (!shown) return { as: 'waiting' };
-  return shown.shown === 'direct' ? { as: 'direct', text: shown.text } : { as: 'tree', text: shown.text, tree: shown.shown };
+  return memory.current ? memory.current.show(text, options, known) : { as: 'direct', text };
 }
 
 /** A run without spaces longer than this many characters gets places to break the line in it (`breakablePieces()`). */

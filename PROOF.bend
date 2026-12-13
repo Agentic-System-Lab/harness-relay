@@ -897,6 +897,35 @@ def Laws.reviewed_message_read_when_done(s, t):
 def Laws.review_hold_outlasts_reply(s):
   {==}
 
+def Laws.named_message_woken_when_read(r, s, t):
+  match r:
+    case True{}:
+      match t:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case False{}:
+      match s:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.named_message_woken_when_reviewed_after(r, s):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      match s:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.reviewed_while_sending_woken_when_done(s):
+  {==}
+
 def Laws.reply_sends_while_wake_owed(b):
   match b:
     case True{}:

@@ -348,6 +348,86 @@ function certainCode(text: string): Array<[number, number]> {
   return readCode(text).code;
 }
 
+/**
+ * Whether a line may only be in a container (a list item, a quote, a footnote): a container's marker before it, or
+ * indented four columns or more, where nothing at the top level starts but indented code, which a line at the first
+ * column ends.
+ */
+function onlyContained(line: string): boolean {
+  const inner = CONTAINER.exec(line)![0].length;
+  return /[^ \t]/.test(line.slice(0, inner)) || indentOf(line) >= 4;
+}
+
+/**
+ * Where `readCode()` stands while lost: the line before was blank (`blank`); a fence or an HTML block a blank line does
+ * not end may be open in a container (`spoiled`, till a line at the first column ends every container); HTML or math a
+ * blank line ends may be open (`html`).
+ */
+interface Lost {
+  blank: boolean;
+  spoiled: boolean;
+  html: boolean;
+}
+
+/**
+ * Reading on while lost in what only a container holds (`readCode()`), at the line at `pos`: `pos` itself where it follows
+ * a blank line and starts at the first column with no `>`, which ends every container (and a blank line ended any
+ * paragraph, so it goes on none lazily), so the reading starts afresh there; where to read on from otherwise; undefined
+ * where something may have opened at the top level that the reading does not follow (a fence, or an HTML block a blank
+ * line does not end). A fence with no container's marker before it is followed where it is one whatever holds it, with
+ * nothing open that it may be in: closed by a line indented as it is (`pairedClose()`).
+ */
+function regained(text: string, pos: number, next: number, line: string, blank: boolean, lost: Lost): number | undefined {
+  if (blank) {
+    lost.blank = true;
+    lost.html = false;
+    return next;
+  }
+  const first = !/^[ \t>]/.test(line);
+  if (first && lost.blank) return pos;
+  lost.blank = false;
+  if (first) lost.spoiled = false;
+  const inner = CONTAINER.exec(line)![0].length;
+  const content = line.slice(inner);
+  const closer = content[0] === '<' ? htmlCloser(content) : undefined;
+  const top = indentOf(line) <= 3;
+  if (/[^ \t]/.test(line.slice(0, inner))) {
+    if (fenceOf(content) || closer) lost.spoiled = true;
+  } else {
+    const fence = fenceOf(content);
+    if (fence) {
+      const after = lost.spoiled || lost.html ? undefined : pairedClose(text, next, indentOf(line), fence);
+      if (after !== undefined) return after;
+      // One that may be at the top level, not followed to its end: nothing after it is certain.
+      if (top) return undefined;
+      lost.spoiled = true;
+      return next;
+    }
+    if (closer) {
+      if (top) return undefined;
+      lost.spoiled = true;
+    }
+  }
+  if ((content[0] === '<' && htmlBlockMay(content)) || content.startsWith('$$') || content.startsWith('\\[')) lost.html = true;
+  return next;
+}
+
+/**
+ * Where the line after a fence's closing line starts, the fence indented `indent` columns with its lines from `from`:
+ * closed by a line indented as it is, with no line less indented before it nor a closing one indented otherwise, which
+ * closes it whatever holds it; undefined otherwise.
+ */
+function pairedClose(text: string, from: number, indent: number, fence: string): number | undefined {
+  for (let p = from; p < text.length;) {
+    const e = lineEnd(text, p);
+    const l = text.slice(p, e);
+    if (closesFence(l.trimStart(), fence)) return indentOf(l) === indent ? (e < text.length ? e + 1 : text.length) : undefined;
+    if (l.trim() && indentOf(l) < indent) return undefined;
+    p = e < text.length ? e + 1 : text.length;
+  }
+  return undefined;
+}
+
 /** A run of blocks on lines of their own (`takeBlocks()`): where its first line starts, and where the line after it does. */
 interface BlockLines {
   start: number;
@@ -412,13 +492,49 @@ function readCode(text: string, blocks: readonly BlockLines[] = []): { code: Arr
   // Whether the line at `pos` (its content from `from` to `to`) leaves nothing open, read only while a block is yet to come.
   const noneOpen = (pos: number, from: number, to: number) => b >= blocks.length || lineClosed(text, from, to, () => aheadAt(pos));
   // Raw HTML or math: to its line `until` (an HTML block only a closer ends), and then, unless `real` (one at the top
-  // level, which ends right there), to a blank line.
-  let region: { until: number; real: boolean } | undefined;
+  // level, which ends right there), to a blank line. `top`: its first line may be at the top level.
+  let region: { until: number; real: boolean; top: boolean } | undefined;
+  // Lost in something only a container may hold (a list item, a quote, a footnote): read again from the first line after
+  // a blank line that starts at its first column with no `>` (`regained()`), which every container ends, so long as
+  // nothing that may be at the top level has opened since.
+  let lost: Lost | undefined;
+  /**
+   * Lose track at `line` (the next line at `next`), and where to read on from: only where a container must hold it,
+   * undefined otherwise. A fence there closed by a line indented as it is (`pairedClose()`) is closed whatever holds it.
+   */
+  const lose = (line: string, next: number, inRegion: boolean): number | undefined => {
+    if (!onlyContained(line) || (inRegion && region?.top)) return undefined;
+    endSeg(true);
+    region = undefined;
+    lost = { blank: false, spoiled: true, html: inRegion };
+    const inner = CONTAINER.exec(line)![0].length;
+    const fence = !inRegion && !/[^ \t]/.test(line.slice(0, inner)) ? fenceOf(line.slice(inner)) : undefined;
+    const after = fence ? pairedClose(text, next, indentOf(line), fence) : undefined;
+    if (after === undefined) return next;
+    lost.spoiled = false;
+    return after;
+  };
   while (pos < text.length) {
     const end = lineEnd(text, pos);
     const next = end < text.length ? end + 1 : text.length;
     const line = text.slice(pos, end);
     const blank = !line.trim();
+    if (lost) {
+      const step = regained(text, pos, next, line, blank, lost);
+      if (step === undefined) break;
+      if (step === pos) {
+        // Every container ended, nothing at the top level open: read afresh.
+        lost = undefined;
+        prevBlank = true;
+        nested = false;
+        endsBlock = false;
+        indented = false;
+        flow = true;
+      } else {
+        pos = step;
+        continue;
+      }
+    }
     if (region?.real) {
       if (pos < region.until) {
         // Raw HTML to its closer, shown as it is: a block there is certainly text.
@@ -447,11 +563,21 @@ function readCode(text: string, blocks: readonly BlockLines[] = []): { code: Arr
           const inner = CONTAINER.exec(line)![0].length;
           flow &&= noneOpen(pos, pos + inner, lineEnd(text, pos));
           // A fence's line: where the HTML or math is a paragraph, it opens or closes a fence, so which is not certain.
-          if (/^(?:`{3,}|~{3,})/.test(line.slice(inner))) break;
+          if (/^(?:`{3,}|~{3,})/.test(line.slice(inner))) {
+            const at = lose(line, next, true);
+            if (at === undefined) break;
+            pos = at;
+            continue;
+          }
           const closer = line[inner] === '<' ? htmlCloser(line.slice(inner)) : undefined;
           if (closer) {
             const hit = closerAt(closer, pos + inner + closer.skip);
-            if (hit.at < 0) break;
+            if (hit.at < 0) {
+              const at = lose(line, next, true);
+              if (at === undefined) break;
+              pos = at;
+              continue;
+            }
             region.until = Math.max(region.until, lineEnd(text, hit.at));
           }
         }
@@ -498,10 +624,15 @@ function readCode(text: string, blocks: readonly BlockLines[] = []): { code: Arr
       if (!real) flow &&= noneOpen(pos, pos + inner, end);
       if (closer) {
         const hit = closerAt(closer, pos + inner + closer.skip);
-        if (hit.at < 0 && !(real && hit.none)) break;
+        if (hit.at < 0 && !(real && hit.none)) {
+          const at = lose(line, next, false);
+          if (at === undefined) break;
+          pos = at;
+          continue;
+        }
         const last = hit.at < 0 ? text.length : lineEnd(text, hit.at);
-        region = { until: real ? last + 1 : last, real };
-      } else region = { until: pos, real: false };
+        region = { until: real ? last + 1 : last, real, top: !onlyContained(line) };
+      } else region = { until: pos, real: false, top: !onlyContained(line) };
       prevBlank = false;
       endsBlock = false;
       pos = next;
@@ -521,16 +652,16 @@ function readCode(text: string, blocks: readonly BlockLines[] = []): { code: Arr
       let p = next;
       let stop: number | undefined;
       let closed = false;
-      let lost = false;
+      let adrift = false;
       while (p < text.length) {
         const e = lineEnd(text, p);
         let l = text.slice(p, e);
         if (quoted) {
           if (!l.startsWith(quoted.prefix) || l[quoted.prefix.length] === '\t') {
             // Another quote's markers, the same spelled otherwise, or a tab after them: how far it reaches is not certain.
-            lost = /^ {0,3}>/.test(l);
+            adrift = /^ {0,3}>/.test(l);
             // A line not in the quote ends it, and its fence.
-            if (!lost) stop = p;
+            if (!adrift) stop = p;
             break;
           }
           l = l.slice(quoted.prefix.length + (l[quoted.prefix.length] === ' ' ? 1 : 0));
@@ -538,7 +669,7 @@ function readCode(text: string, blocks: readonly BlockLines[] = []): { code: Arr
         if (closesFence(l.trimStart(), fence)) {
           // A tab before it in a quote: how far in it is depends on the markers' columns, so whether it closes is not certain.
           if (quoted && /^ *\t/.test(l)) {
-            lost = true;
+            adrift = true;
             break;
           }
           // Indented in columns, a tab to the next multiple of four (one indented four or more is the fence's own line).
@@ -548,18 +679,23 @@ function readCode(text: string, blocks: readonly BlockLines[] = []): { code: Arr
             break;
           }
           if (inItem) {
-            lost = true;
+            adrift = true;
             break;
           }
         } else if (inItem && l.trim() && indentOf(l) < indent) {
-          lost = true;
+          adrift = true;
           break;
         }
         p = e < text.length ? e + 1 : text.length;
       }
       // A quote's fence ends with the text; one that never closes or whose end is not certain, nothing after it is certain.
-      if (stop === undefined && quoted && !lost) stop = text.length;
-      if (stop === undefined) break;
+      if (stop === undefined && quoted && !adrift) stop = text.length;
+      if (stop === undefined) {
+        const at = lose(line, next, false);
+        if (at === undefined) break;
+        pos = at;
+        continue;
+      }
       // A ```math fence is shown as a formula (`Markdown.tsx`), not as code: a tag in it is shown too.
       const lang = line
         .slice(line.indexOf(fence) + fence.length)
@@ -577,7 +713,12 @@ function readCode(text: string, blocks: readonly BlockLines[] = []): { code: Arr
     // A fence's line not followed as one (after a list item's marker, in a quote spelled otherwise or after a tab, indented
     // where a list item may hold it): the chat may open or close a fence there, so nothing after it is certain. Only one
     // at the top level indented four columns or more is certainly none.
-    if (fenceOf(content) && !(width >= 4 && !nested && !/[^ \t]/.test(line.slice(0, inner)))) break;
+    if (fenceOf(content) && !(width >= 4 && !nested && !/[^ \t]/.test(line.slice(0, inner)))) {
+      const at = lose(line, next, false);
+      if (at === undefined) break;
+      pos = at;
+      continue;
+    }
     prevBlank = false;
     // A heading or a thematic break at the top level ends the paragraph before it, and a heading's spans are its own.
     if (HEADING.test(line) || THEMATIC.test(line)) {

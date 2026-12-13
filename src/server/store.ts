@@ -1360,6 +1360,12 @@ export interface TaskRequest {
   digest: string;
 }
 
+/** One reply's sending (`Store.holdSending()`): done once (`Store.releaseSending()`), however its turn ends. */
+export interface SendingHold {
+  readonly convId: string;
+  done: boolean;
+}
+
 /**
  * SQLite-backed persistence. Conversations being used are kept in memory (the orchestrator mutates
  * them while streaming); changes are written back explicitly, message writes debounced.
@@ -1418,10 +1424,11 @@ export class Store {
   /** The `agent_seen` rows in the database, per conversation and agent, so saves write only the difference. */
   private savedSeen = new Map<string, Set<string>>();
   /**
-   * The project chats whose reply is sending (`holdSending()`): what it sends meanwhile waits for it (`HELD_SENDING`), read
-   * by no task until it is done (`releaseSending()`). In memory: a server that stops ends every reply.
+   * The project chats with a reply sending, and how many (members of a parallel run reply at once: `holdSending()`): what
+   * the chat sends meanwhile waits for them (`HELD_SENDING`), read by no task until the last is done (`releaseSending()`).
+   * In memory: a server that stops ends every reply.
    */
-  private sending = new Set<string>();
+  private sending = new Map<string, number>();
 
   /** Underlying SQLite handle (shared with co-located services such as meeting notes). */
   get database(): Database {
@@ -3370,43 +3377,58 @@ export class Store {
     });
   }
 
-  /** A project chat's reply is sending: what it sends waits for it, read by no task (`addTaskMessage()`). */
-  holdSending(convId: string): void {
-    this.sending.add(convId);
+  /**
+   * A project chat's reply is sending: what the chat sends waits for it, read by no task (`addTaskMessage()`), until it is
+   * done (`releaseSending()`, given what this returns) and no other reply of the chat sends.
+   */
+  holdSending(convId: string): SendingHold {
+    this.sending.set(convId, (this.sending.get(convId) ?? 0) + 1);
+    return { convId, done: false };
   }
 
-  /** Whether a project chat's reply is sending (`holdSending()`). */
+  /** Whether a reply of a project chat is sending (`holdSending()`). */
   isSending(convId: string): boolean {
     return this.sending.has(convId);
   }
 
   /**
-   * A reply is done sending (`convId`'s; none: every reply's, at a new start): what it held goes out together, each the
-   * newest of its project's (`releaseTaskMessages()`), so that every task it is for reads it at its next turn. Those also
-   * held for the user's review stay held. Returns how many went out.
+   * A reply is done sending (`hold`, done once however often it is told; none: every reply, at a new start): once no other
+   * reply of its chat sends, what the chat held goes out together, each the newest of its project's
+   * (`releaseTaskMessages()`), so that every task it is for reads it at its next turn. Those also held for the user's
+   * review stay held. Returns the chats those that went out name (`to`), which they wake (`Orchestrator.doneSending()`).
    */
-  releaseSending(convId?: string, now = Date.now()): number {
-    if (convId) this.sending.delete(convId);
+  releaseSending(hold?: SendingHold, now = Date.now()): string[] {
+    if (hold) {
+      if (hold.done) return [];
+      hold.done = true;
+      const others = (this.sending.get(hold.convId) ?? 1) - 1;
+      if (others > 0) {
+        this.sending.set(hold.convId, others);
+        return [];
+      }
+      this.sending.delete(hold.convId);
+    }
     return transaction(this.db, () => {
       const rows = this.db
-        .prepare(`SELECT * FROM task_messages WHERE held = ${HELD_SENDING} ${convId ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`)
-        .all(...(convId ? [convId] : [])) as unknown as (TaskMessageRow & { created_at: number })[];
-      this.sendOut(rows, now);
-      return rows.length;
+        .prepare(`SELECT * FROM task_messages WHERE held = ${HELD_SENDING} ${hold ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`)
+        .all(...(hold ? [hold.convId] : [])) as unknown as (TaskMessageRow & { created_at: number })[];
+      return this.sendOut(rows, now);
     });
   }
 
   /**
    * Held messages go out: each the newest of its project's, after any the tasks read meanwhile (a read cursor never passes
-   * one); one whose reply is still sending waits for it instead (`HELD_SENDING`), as newest too.
+   * one); one whose reply is still sending waits for it instead (`HELD_SENDING`), as newest too. Returns the chats those
+   * that went out name (`to`).
    */
-  private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): void {
+  private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
     const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
     const insert = this.db.prepare(
       `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
     );
     const groups = new Set<string>();
+    const named = new Set<string>();
     for (const r of rows) {
       const hold = r.from_conversation_id && this.sending.has(r.from_conversation_id) ? HELD_SENDING : null;
       remove.run(r.seq);
@@ -3423,9 +3445,12 @@ export class Store {
         hold === null ? this.nextTaskHistoryOrder(r.group_id) : null,
         hold,
       );
-      if (hold === null) groups.add(r.group_id);
+      if (hold !== null) continue;
+      groups.add(r.group_id);
+      if (r.to_conversation_id) named.add(r.to_conversation_id);
     }
     for (const groupId of groups) this.trimTaskHistory(groupId);
+    return [...named];
   }
 
   /** How many messages a task holds for the user's review (`TaskMessage.held`). */

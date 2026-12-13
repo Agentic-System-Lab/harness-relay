@@ -349,8 +349,9 @@ def hold_on_review_release(hold: MessageHold, sending: Bool) -> MessageHold:
     case HoldSending{}:
       HoldSending{}
 
-# Mirrors `Store.releaseSending()`: the reply done (or, every reply's, a new server start: a stop ends every reply), what
-# waited for it goes out together; what waits for the user's review still does.
+# Mirrors `Store.releaseSending()`: the reply done, the last of its chat's that sends (members of a parallel run reply at
+# once; or, every reply's, a new server start: a stop ends every reply), what waited for them goes out together; what
+# waits for the user's review still does.
 def hold_on_done(hold: MessageHold) -> MessageHold:
   match hold:
     case HoldSending{}:
@@ -371,6 +372,12 @@ def task_reads(hold: MessageHold) -> Bool:
       False{}
     case HoldSending{}:
       False{}
+
+# Mirrors `Store.sendOut()`'s chats and who wakes them (`Orchestrator.doneSending()`, `goOn()`, `wakePending()`): the
+# chat a message names (`named`) is woken at the step it comes to be read (`before` to `after`), whatever let it go (its
+# review, its reply done, a new start), not only when the reply that lets it go sent something by name itself.
+def release_wakes(named: Bool, before: MessageHold, after: MessageHold) -> Bool:
+  Bool.and(named, Bool.and(Bool.not(task_reads(before)), task_reads(after)))
 
 # Inter-chat wake-up bounds (`Orchestrator.wakeThread()` + `wakesInARow()`).
 # Synthetic non-user messages (JobWake, AutoFix) MUST be skipped when counting

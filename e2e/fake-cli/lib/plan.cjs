@@ -638,7 +638,8 @@ function plan(prompt, turn) {
     text += ` My environment: ${names.map((k) => `${k} is ${process.env[k] ? 'set' : 'not set'}`).join(', ')}.`;
   }
   if (d.long) {
-    const paragraphs = Number(d.long) > 0 ? Number(d.long) : 40;
+    // A bare `e2e:long` is `true` (and `Number(true)` is 1): forty paragraphs then.
+    const paragraphs = typeof d.long === 'string' && Number(d.long) > 0 ? Number(d.long) : 40;
     text += Array.from({ length: paragraphs }, (_, i) => `\n\nPadding paragraph ${i + 1} of a long reply.`).join('');
   }
   if (d.markdown) {

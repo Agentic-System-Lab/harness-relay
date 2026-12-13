@@ -74,12 +74,15 @@ describe('reading Markdown within a time limit', () => {
     stuck(30_000),
   );
 
-  it('measures how fast this machine reads ordinary Markdown, once, and allows ten times that and half a second', () => {
+  it('measures how fast this machine reads ordinary Markdown, once, and allows ten times that and half a second, two seconds at most', () => {
     const perChar = markdownMsPerChar();
     expect(perChar).toBeGreaterThanOrEqual(0.0005);
     expect(markdownMsPerChar()).toBe(perChar);
-    expect(markdownLimitMs(100_000)).toBe(MARKDOWN_TIME.baseMs + MARKDOWN_TIME.times * perChar * 100_000);
+    expect(markdownLimitMs(10_000, 0.01)).toBe(500 + 10 * 0.01 * 10_000);
+    expect(markdownLimitMs(100_000)).toBe(Math.min(2_000, MARKDOWN_TIME.baseMs + MARKDOWN_TIME.times * perChar * 100_000));
     expect(markdownLimitMs(0)).toBe(500);
+    // However slow the machine, or busy while it measured: a read holds the server two seconds at most.
+    expect(markdownLimitMs(MARKDOWN_TIME.maxChars, 1)).toBe(2_000);
   });
 
   it('reads a text longer than it may hold as plain text, without reading it as Markdown', () => {
