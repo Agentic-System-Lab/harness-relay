@@ -128,3 +128,51 @@ def path_allowed_in_root(
     Bool.and(inside_real_root,
       Bool.and(Bool.not(in_dot_git),
         Bool.and(Bool.not(is_withheld_file), is_regular_file))))
+
+# What of the server's environment an agent CLI account's runs get (`SettingsStore.env()`, `src/server/agentEnv.ts`).
+# A variable is a sign-in of the CLI's own (`CREDENTIAL_ENV`, `ACCOUNT_DROPPED_ENV`, and for Claude Code every switch
+# to a model provider: `claudeProviderSwitch()`, each `CLAUDE_CODE_USE_*` but a tool's or a transport's, so a newer
+# version's too), another key of its own that signs no one in (`OWN_KEY_VARS`: a model provider's of the user's, the
+# keys Codex's `config.toml` names), another model provider's key (`MODEL_KEY_VARS`, withheld unless the user passes
+# it on to this CLI: `withheldEnv()`), or anything else.
+type AccountVar is Data:
+  OwnSignIn{}
+  OwnModelKey{}
+  OtherCliKey{passed: Bool}
+  PlainVar{}
+
+# Only the default account runs on the server's own sign-ins: any other account gets none of them, only its own key
+# and home, whatever the user passed on.
+def account_env_keeps(is_default: Bool, v: AccountVar) -> Bool:
+  match v:
+    case OwnSignIn{}:
+      is_default
+    case OwnModelKey{}:
+      True{}
+    case OtherCliKey{+passed}:
+      passed
+    case PlainVar{}:
+      True{}
+
+# A Claude Code switch to one of its other model providers, as a turn's process sees it.
+type ProviderSwitch is Data:
+  SwitchOn{}
+  SwitchOff{}
+  SwitchAbsent{}
+
+def switch_is_on(s: ProviderSwitch) -> Bool:
+  match s:
+    case SwitchOn{}:
+      True{}
+    case _:
+      False{}
+
+# A Claude Code turn on the user's own endpoint (`claudeEndpointEnv()`, `claudeEndpointProcessEnv()`): a switch Claude
+# Code 2.1.346 has (`CLAUDE_PROVIDER_SWITCHES`, `known`) is set to 0, any other taken out of its environment, whatever
+# the shell had, so the turn reaches the endpoint and never another provider.
+def endpoint_turn_switch(known: Bool, shell: ProviderSwitch) -> ProviderSwitch:
+  match known:
+    case True{}:
+      SwitchOff{}
+    case False{}:
+      SwitchAbsent{}

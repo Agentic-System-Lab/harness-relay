@@ -43,7 +43,7 @@ import { clearShareTmp } from './share';
 import { AppPublisher } from './publish';
 import { clearPublishTmp } from './publish/git';
 import { openSecretStore, openSystemKeyring, type SecretStore } from './secrets';
-import { DATA_DIR, DB_FILE, SettingsStore } from './settings';
+import { AGENT_HOME_ENV, DATA_DIR, DB_FILE, SettingsStore } from './settings';
 import {
   agentFolderOptions,
   agentProtectedReads,
@@ -51,8 +51,10 @@ import {
   cuaHomeDir,
   dataDirInTemp,
   makeCodespaceGhDir,
+  makeUserAnthropicDir,
   protectedReads,
   relayTmpDir,
+  signInFolders,
   voiceDirProblem,
 } from './protect';
 import { prepareProjectInputs } from './projectInputs';
@@ -132,6 +134,9 @@ try {
   process.exit(1);
 }
 const settings = new SettingsStore(db, secrets);
+// Every account folder kept from agents but by its own account's runs (`protectedReads()`, `runProtectedPaths()`).
+signInFolders.homes = () => settings.signInHomes();
+signInFolders.homeVar = (p) => AGENT_HOME_ENV[p];
 const store = new Store(db);
 const hub = new Hub();
 const providers = new ProviderService(settings);
@@ -462,6 +467,13 @@ try {
 } catch (err) {
   console.error("[server] could not make gh's folder:", err);
 }
+// The user's Anthropic config folder and the account folders, for the same reason.
+try {
+  makeUserAnthropicDir();
+} catch (err) {
+  console.error('[server] could not make the Anthropic config folder:', err);
+}
+settings.makeSignInHomes();
 // What turns the server was stopped during left there (a Claude Code turn's settings may hold an
 // endpoint's key); none is running yet.
 try {

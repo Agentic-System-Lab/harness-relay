@@ -467,3 +467,27 @@ def run_allows_ultracode(workflows_on: Bool, requested_on: Bool) -> Bool:
       False{}
     case True{}:
       requested_on
+
+# What a Copilot's version, as Harness Relay reads it, says of a member's credit limit (`--max-ai-credits`).
+type CreditLimitCli is Data:
+  CliVersionUnread{}
+  CliBeforeCreditLimit{}
+  CliKeepsCreditLimit{}
+
+# A Copilot turn with a member's credit limit starts only on a Copilot that keeps it (1.0.119 or later:
+# `COPILOT_CREDIT_LIMIT_FROM` in src/server/agents/copilot.ts), or one whose version it cannot read, as `tooOld()`
+# lets that through; an older one would run past the limit without a word. On the user's own endpoint a turn has no
+# credit limit to keep.
+def copilot_turn_starts(on_endpoint: Bool, has_limit: Bool, cli: CreditLimitCli) -> Bool:
+  match on_endpoint has_limit:
+    case True{} _:
+      True{}
+    case False{} False{}:
+      True{}
+    case False{} True{}:
+      match cli:
+        case CliBeforeCreditLimit{}:
+          False{}
+        case _:
+          True{}
+

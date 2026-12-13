@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { PROVIDER_LABEL, isOpenProvider, type OpenProvider, type Provider } from '../../shared/types';
 import { beingReplaced } from '../cliReplacing';
 import { CliKilledError, CliTooOldError, tooOld } from '../cliVersion';
@@ -15,7 +16,8 @@ import { openHomeEnv, type OpenAgentDefinition } from './open';
 import { opencodeAgent } from './opencode';
 import { openhandsAgent } from './openhands';
 import { piAgent } from './pi';
-import { AgentRunError, type AgentRunner } from './types';
+import { agentProtectedReads, realPath, signInFolders } from '../protect';
+import { AgentRunError, type AgentRunner, type RunOptions } from './types';
 
 /** The open agents (OpenCode, Goose, Cline, OpenHands, Pi): each adapter's definition, from its own file. */
 export const openAgents: Record<OpenProvider, OpenAgentDefinition> = {
@@ -29,6 +31,22 @@ export const openAgents: Record<OpenProvider, OpenAgentDefinition> = {
 /** The environment a CLI's version is asked in (`--version`): an open agent's own home, not the user's. */
 export function versionEnv(p: Provider, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return isOpenProvider(p) ? openHomeEnv(openAgents[p].process, env) : env;
+}
+
+/**
+ * What a CLI's run may not read, with its own account's folder taken out: every account folder Harness Relay keeps
+ * is kept from agents (`protectedReads()`, `signInFolders`), the run's own but by its run, which its home variable
+ * names (`AGENT_HOME_ENV`, set by `SettingsStore.env()`). Undefined where nothing changes, for the adapter's own default:
+ * an open agent's run (an open agent is no account), one at full access (no sandbox), one with no folder of Harness
+ * Relay's (a default account in its usual home), or with the server not telling which (tests).
+ */
+export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permission' | 'env' | 'protectedPaths'>): string[] | undefined {
+  const variable = isOpenProvider(provider) || o.permission === 'full' ? undefined : signInFolders.homeVar?.(provider);
+  const own = variable ? o.env[variable]?.trim() : undefined;
+  if (!own) return o.protectedPaths;
+  // However each is spelled: through a link, or a folder that is one (`/var` on macOS).
+  const mine = resolve(realPath(own));
+  return (o.protectedPaths ?? agentProtectedReads()).filter((p) => resolve(realPath(p)) !== mine);
 }
 
 /**
@@ -53,7 +71,9 @@ export function newEnoughOnly(provider: Provider, runner: () => AgentRunner): Ag
         if (e.type === 'session') logSession(provider, e.sessionId);
         o.onEvent(e);
       };
-      const result = await runner().run({ ...o, onEvent });
+      // Every account folder kept from it, but its own (`runProtectedPaths()`).
+      const protectedPaths = runProtectedPaths(provider, o);
+      const result = await runner().run({ ...o, onEvent, ...(protectedPaths ? { protectedPaths } : {}) });
       if (result.sessionId) logSession(provider, result.sessionId);
       return result;
     },

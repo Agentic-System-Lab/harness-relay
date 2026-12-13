@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -283,6 +283,58 @@ posix("a CLI's version, read from its program", () => {
         sessionLog.record = undefined;
       }
     });
+
+    it.skipIf(process.platform === 'win32')(
+      "keeps every account folder from a CLI's run but its own account's, which its home variable names",
+      async () => {
+        const { signInFolders } = await import('../src/server/protect');
+        const accounts = join(root, 'account-homes');
+        const [own, other, open] = ['claude-own', 'codex-other', 'opencode'].map((d) => join(accounts, d));
+        for (const d of [own!, other!, open!]) mkdirSync(d, { recursive: true });
+        // Its own folder reached through a link: taken out by both names.
+        const link = join(root, 'own-link');
+        symlinkSync(own!, link);
+        signInFolders.homes = () => [link, other!];
+        signInFolders.homeVar = (p) => (p === 'claude' ? 'CLAUDE_CONFIG_DIR' : p === 'codex' ? 'CODEX_HOME' : 'HARNESS_RELAY_AGENT_HOME');
+        const given: (string[] | undefined)[] = [];
+        const runner = (p: Provider) =>
+          newEnoughOnly(p, () => ({
+            provider: p,
+            run: async (o) => {
+              given.push(o.protectedPaths);
+              return { sessionId: '' } as never;
+            },
+          }));
+        const claude = logging('runner-own-folder', '99.0.0 (Claude Code)');
+        const env = { ...process.env, CLAUDE_CONFIG_DIR: link };
+        try {
+          // The protected paths every run has, its own folder taken out, by its name and its link's.
+          await runner('claude').run({ ...options(claude), env, permission: 'edit' });
+          expect(given[0]).toContain(other);
+          expect(given[0]).not.toContain(link);
+          expect(given[0]).not.toContain(own);
+          // Those a run is given, alike.
+          await runner('claude').run({ ...options(claude), env, permission: 'read-only', protectedPaths: [own!, other!, '/x'] });
+          expect(given[1]).toEqual([other, '/x']);
+          // Another CLI's run has them all.
+          const codex = logging('runner-own-folder-codex', 'codex-cli 99.0.0');
+          await runner('codex').run({ ...options(codex), env: { ...process.env, CODEX_HOME: other }, permission: 'edit' });
+          expect(given[2]).toContain(link);
+          expect(given[2]).not.toContain(other);
+          // Full access (no sandbox), and an open agent (no account): the adapter's own, as before.
+          await runner('claude').run({ ...options(claude), env, permission: 'full' });
+          await runner('opencode').run({
+            ...options(logging('runner-own-folder-open', '99.0.0')),
+            env: { ...process.env, HARNESS_RELAY_AGENT_HOME: open },
+            permission: 'edit',
+          });
+          expect(given.slice(3)).toEqual([undefined, undefined]);
+        } finally {
+          signInFolders.homes = undefined;
+          signInFolders.homeVar = undefined;
+        }
+      },
+    );
 
     it("reads Antigravity's version on a Google sign-in too, and on a Gemini API key", async () => {
       for (const key of ['', 'test-key']) {

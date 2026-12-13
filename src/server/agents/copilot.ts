@@ -1653,6 +1653,15 @@ export function copilotSignedOut(message: string): boolean {
 /** The first Copilot whose `--acp` keeps `--max-ai-credits` (its 1.0.119 release notes); an older one ignores it. */
 export const COPILOT_CREDIT_LIMIT_FROM = '1.0.119';
 
+/**
+ * Whether a Copilot turn may start, as its version says (`copilot_turn_starts` in bend/features.bend): with a member's AI
+ * credit limit only on a Copilot that keeps it, or one whose version cannot be read, as `tooOld()` lets it through; on
+ * the user's own endpoint, which uses no AI credits, a turn has no limit.
+ */
+export function copilotTurnStarts(onEndpoint: boolean, aiCredits: number | undefined, version: string | undefined): boolean {
+  return onEndpoint || !aiCredits || !version || versionBefore(version, COPILOT_CREDIT_LIMIT_FROM) !== true;
+}
+
 export const copilotRunner: AgentRunner = {
   provider: 'copilot',
   async run(asked): Promise<RunResult> {
@@ -1666,8 +1675,8 @@ export const copilotRunner: AgentRunner = {
     // before anything is asked or granted (its project's hooks). A version it cannot read is let through, as `tooOld()` does.
     if (maxAiCredits) {
       const version = await cliVersion(o.bin, o.env).catch(() => undefined);
-      if (version && versionBefore(version, COPILOT_CREDIT_LIMIT_FROM) === true)
-        throw new AgentRunError(t().copilotCreditLimitTooOld(version, COPILOT_CREDIT_LIMIT_FROM));
+      if (!copilotTurnStarts(Boolean(endpoint), maxAiCredits, version))
+        throw new AgentRunError(t().copilotCreditLimitTooOld(version!, COPILOT_CREDIT_LIMIT_FROM));
     }
     const protectedPaths =
       o.permission === 'full'

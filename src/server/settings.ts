@@ -192,9 +192,14 @@ function dropVars(env: NodeJS.ProcessEnv, drop: (name: string) => boolean): void
   for (const k of Object.keys(env)) if (drop(name(k))) delete env[k];
 }
 
-/** Whether `env` has `name` (in capitals) set to more than spaces, in any letter case on Windows. */
-function hasVar(env: NodeJS.ProcessEnv, name: string): boolean {
-  return Object.keys(env).some((k) => (process.platform === 'win32' ? k.toUpperCase() : k) === name && Boolean(env[k]?.trim()));
+/**
+ * Whether `env` has `name` (in capitals) set, in any letter case on Windows: to more than spaces, or with `blank`, to
+ * anything at all.
+ */
+function hasVar(env: NodeJS.ProcessEnv, name: string, blank = false): boolean {
+  return Object.keys(env).some(
+    (k) => (process.platform === 'win32' ? k.toUpperCase() : k) === name && Boolean(blank ? env[k] : env[k]?.trim()),
+  );
 }
 
 /** The program each CLI is started as when Settings names no executable path: its name on the PATH. */
@@ -657,6 +662,7 @@ export class SettingsStore {
     this.agentHomeDir = dir;
     this.saveAppSetting('agent_home', dir);
     this.rememberOpenAgentRoot();
+    this.makeSignInHomes();
   }
 
   /** The folder the open agents' homes are in now: the agent-home folder, else the data folder's. */
@@ -766,6 +772,42 @@ export class SettingsStore {
     return PROVIDERS.flatMap((p) => this.accountList[p].map((a) => join(this.accountsDir, `${p}-${a.id}`)));
   }
 
+  /**
+   * Every account folder Harness Relay keeps for a CLI with a sign-in, with its sign-in, settings and sessions: each
+   * account's besides the default one, and each default one's in the CLIs' own folder, where they are now and in
+   * each agent-home folder they have been in. Kept from every agent below full access but the run of that account
+   * (`protectedReads()`, `signInFolders`). Not a default account's usual home in the user's home folder (`~/.claude`),
+   * which is the user's own CLI's, and which some CLIs read by themselves whatever their home.
+   */
+  signInHomes(): string[] {
+    const roots = [...new Set([...(this.agentHomeDir ? [this.agentHomeDir] : []), ...this.agentRootsUsed(), ACCOUNTS_DIR])];
+    const homes = PROVIDERS.filter((p) => !isOpenProvider(p)).flatMap((p) =>
+      roots.flatMap((root) => [
+        ...(root === ACCOUNTS_DIR ? [] : [join(root, p)]),
+        ...this.accountList[p].map((a) => join(root, `${p}-${a.id}`)),
+      ]),
+    );
+    return [...new Set(homes)];
+  }
+
+  /**
+   * The account folders as they are now, made owner-only where missing: there before any run, so that a turn already
+   * running when an account first signs in is kept from its sign-in too (a sandbox on Linux keeps only what exists
+   * as it starts). Each is otherwise made when the account first runs (`env()`).
+   */
+  makeSignInHomes(): void {
+    const homes = [...PROVIDERS.filter((p) => !isOpenProvider(p)).flatMap((p) => this.agentHomeFor(p) ?? []), ...this.accountHomes()];
+    for (const home of homes) {
+      if (this.madeHomes.has(home)) continue;
+      try {
+        mkdirSync(home, { recursive: true, mode: 0o700 });
+        this.madeHomes.add(home);
+      } catch (err) {
+        console.warn(`[settings] could not create ${home}: ${(err as Error).message}`);
+      }
+    }
+  }
+
   private saveAccount(p: Provider, a: AccountSettings): void {
     const position = this.accountList[p].indexOf(a);
     this.db
@@ -802,6 +844,8 @@ export class SettingsStore {
     const account: AccountSettings = { id, label: label.trim().slice(0, MAX_ACCOUNT_LABEL), apiKey: '', ...freshRun() };
     this.accountList[p].push(account);
     this.saveAccount(p, account);
+    // Its folder, there before it signs in: kept from the runs that start from now on (`signInHomes()`).
+    if (!isOpenProvider(p)) this.makeSignInHomes();
     return id;
   }
 
@@ -1530,7 +1574,8 @@ export class SettingsStore {
       dropVars(env, (k) => dropped.has(k) || (p === 'claude' && claudeProviderSwitch(k)));
     }
     if (keyVar && key) env[keyVar] = key;
-    if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => hasVar(env, k)))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
+    // Even a key of spaces: whatever Cursor makes of it, it never goes over the computer user's one sign-in.
+    if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => hasVar(env, k, true)))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
     if (p === 'antigravity') for (const k of Object.keys(env)) if (antigravityOtherSignIn(k)) delete env[k];
     if (p === 'antigravity' && id) env[ANTIGRAVITY_KEY_ONLY_ENV] = '1';
     if (p === 'muse' && id) env[MUSE_KEY_ONLY_ENV] = '1';

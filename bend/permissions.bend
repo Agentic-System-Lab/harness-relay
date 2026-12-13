@@ -198,3 +198,25 @@ def edit_allowed_in_folder(p: Permission, f: FolderKind) -> Bool:
       True{}
     case Full{} _:
       True{}
+
+# The folders that hold someone's sign-in, which Harness Relay keeps from agents below full access (`protectedReads()`
+# in src/server/protect.ts): the user's Anthropic config folder (`userAnthropicDir()`, the default Claude Code
+# account's profile sign-ins), and each account folder Harness Relay keeps (any account's besides the default one, and
+# a default account's in the CLIs' own folder: `SettingsStore.signInHomes()`). A CLI's run gets its own account's
+# folder back (`runProtectedPaths()` in src/server/agents/index.ts, the folder its CLI's home variable names); every other run (a background job, a fixed command, a
+# team check's command, run_code, an open agent) gets none. Full access runs without a sandbox.
+type SignInFolder is Data:
+  UserAnthropicFolder{}
+  AccountFolder{own: Bool}
+
+def run_may_read_sign_in_folder(p: Permission, f: SignInFolder) -> Bool:
+  match p:
+    case Full{}:
+      True{}
+    case _:
+      match f:
+        case UserAnthropicFolder{}:
+          False{}
+        case AccountFolder{+own}:
+          own
+

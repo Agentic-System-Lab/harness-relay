@@ -179,6 +179,16 @@ export function codespaceSecretDirs(env: NodeJS.ProcessEnv = process.env, home =
  * sandboxes keep it from every turn, also those running when gh is first signed in (`protectedReads`
  * takes only paths that exist when a turn starts). Elsewhere, nothing.
  */
+/**
+ * The user's Anthropic config folder (`userAnthropicDir()`), made owner-only when it is missing, so that every
+ * sandbox keeps it out from the first turn on, also once a profile is first signed in there during one (a sandbox
+ * on Linux keeps only what exists as it starts). Not on Windows, where no sandbox reads the protected paths.
+ */
+export function makeUserAnthropicDir(env: NodeJS.ProcessEnv = process.env, home = homedir(), platform = process.platform): void {
+  const dir = userAnthropicDir(env, home);
+  if (platform !== 'win32' && !existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+
 export function makeCodespaceGhDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): void {
   const gh = codespaceSecretDirs(env, home)[1];
   if (gh && !existsSync(gh)) mkdirSync(gh, { recursive: true, mode: 0o700 });
@@ -307,10 +317,19 @@ function real(path: string): string {
 }
 
 /**
+ * The account folders Harness Relay keeps for the CLIs with a sign-in (`SettingsStore.signInHomes()`), and the
+ * variable each CLI's home is named in (`AGENT_HOME_ENV`), set by the server as it starts: every one of those folders
+ * is kept from agents (`protectedReads()`), and a CLI's run gets its own account's back (`runProtectedPaths()` in
+ * agents/index.ts). Unset (tests), none.
+ */
+export const signInFolders: { homes?: () => readonly string[]; homeVar?: (p: Provider) => string } = {};
+
+/**
  * The paths agents below full access may not read, as their sandboxes take them: the browsers'
  * folders (the desktop app's window's too), Harness Relay's database files and its own temporary
- * folder, Cua's home and the token of the computer beside Harness Relay, in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), and in WSL2 the
- * Windows folders the desktop app names (`windowsProtectedDirs`), that exist
+ * folder, Cua's home and the token of the computer beside Harness Relay, in a GitHub codespace the files that hold its tokens (`codespaceSecretDirs`), in WSL2 the
+ * Windows folders the desktop app names (`windowsProtectedDirs`), the user's Anthropic config folder
+ * (`userAnthropicDir()`) and the account folders Harness Relay keeps (`signInFolders`, or `signInHomes`), that exist
  * now (a sandbox may refuse to start for a path that does not), each also by its real path when that
  * differs. None on Windows, where Claude Code and Grok have no sandbox to enforce
  * them.
@@ -325,6 +344,8 @@ export function protectedReads(
     projectInputDenials?: readonly string[];
     /** The token of the computer beside Harness Relay (`RELAY_COMPUTER_TOKEN_FILE`); default: this server's. */
     computerTokenFile?: string;
+    /** The account folders Harness Relay keeps; default: the server's (`signInFolders`). */
+    signInHomes?: readonly string[];
   } = {},
 ): string[] {
   const platform = o.platform ?? process.platform;
@@ -343,9 +364,11 @@ export function protectedReads(
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).
   const xdgConfig = (o.env ?? process.env).XDG_CONFIG_HOME ?? '';
   const windows = platform === 'linux' ? windowsProtectedDirs(o.env) : [];
-  // The sign-ins of Anthropic's profiles: the default Claude Code account's, which no other account's
-  // run, other CLI or job reads (an Anthropic key in the environment is withheld from them alike).
+  // The sign-ins of Anthropic's profiles, which no other account's run, other CLI or job reads (an Anthropic key
+  // in the environment is withheld from them alike); and every account's folder, of which a CLI's run gets its
+  // own back (`runProtectedPaths()`).
   const anthropic = userAnthropicDir(o.env, o.home);
+  const accounts = o.signInHomes ?? signInFolders.homes?.() ?? [];
   const paths = [
     ...browserDataDirs(platform, o.home, xdgConfig),
     ...appBrowserDirs(o.env),
@@ -353,6 +376,7 @@ export function protectedReads(
     ...codespace,
     ...windows,
     anthropic,
+    ...accounts,
   ].filter((p) => existsSync(p));
   return [...new Set(paths.flatMap((p) => [p, real(p)]))];
 }

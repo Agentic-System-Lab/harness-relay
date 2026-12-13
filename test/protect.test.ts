@@ -1,4 +1,15 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve, sep } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -14,6 +25,7 @@ import {
   CODESPACE_SHARED_DIR,
   codespaceSecretDirs,
   makeCodespaceGhDir,
+  makeUserAnthropicDir,
   commandPaths,
   overlaps,
   patternPath,
@@ -618,6 +630,55 @@ describe("the user's Anthropic config folder (Claude Code's profiles)", () => {
         agentProtectedReads({ platform: 'linux', home, dataDir: data, env: {}, computerTokenFile: undefined }).map((p) => resolve(p)),
       ).toContain(user);
       expect(reads('win32')).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the account folders Harness Relay keeps (signInFolders)', () => {
+  it.skipIf(process.platform === 'win32')(
+    'are kept from every agent when they exist, by both names, those the server names when none are given',
+    async () => {
+      const { signInFolders } = await import('../src/server/protect');
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-accounts-')));
+      try {
+        const home = join(root, 'home');
+        const data = join(root, 'no-data');
+        const [made, missing] = [join(root, 'agents', 'claude-1a2b3c4d'), join(root, 'agents', 'codex-5e6f7a8b')];
+        mkdirSync(made, { recursive: true });
+        const link = join(root, 'link');
+        symlinkSync(made, link);
+        const reads = (o: { signInHomes?: string[] } = {}) =>
+          protectedReads({ platform: 'linux', home, dataDir: data, env: {}, computerTokenFile: undefined, ...o }).map((p) => resolve(p));
+        expect(reads({ signInHomes: [link, missing] })).toEqual(expect.arrayContaining([link, made]));
+        expect(reads({ signInHomes: [link, missing] })).not.toContain(missing);
+        // None given: the server's, none in tests.
+        expect(reads()).not.toContain(made);
+        signInFolders.homes = () => [made];
+        try {
+          expect(reads()).toContain(made);
+          expect(
+            agentProtectedReads({ platform: 'linux', home, dataDir: data, env: {}, computerTokenFile: undefined }).map((p) => resolve(p)),
+          ).toContain(made);
+          expect(protectedReads({ platform: 'win32', home, dataDir: data })).toEqual([]);
+        } finally {
+          signInFolders.homes = undefined;
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("makes the user's Anthropic config folder owner-only where it is missing, but on Windows", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-anthropic-make-')));
+    try {
+      makeUserAnthropicDir({}, root, 'win32');
+      expect(existsSync(join(root, '.config', 'anthropic'))).toBe(false);
+      makeUserAnthropicDir({}, root, 'linux');
+      expect(existsSync(join(root, '.config', 'anthropic'))).toBe(true);
+      if (process.platform !== 'win32') expect(statSync(join(root, '.config', 'anthropic')).mode & 0o777).toBe(0o700);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

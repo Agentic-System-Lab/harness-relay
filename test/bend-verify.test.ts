@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
-import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
+import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
+import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
+import { claudeEndpointEnv, claudeEndpointProcessEnv } from '../src/server/agents/claude';
+import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
+import { COPILOT_CREDIT_LIMIT_FROM, copilotTurnStarts } from '../src/server/agents/copilot';
+import { runProtectedPaths } from '../src/server/agents/index';
+import { versionBefore } from '../src/shared/cliVersions';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import { mayReviewAgain } from '../src/shared/review';
@@ -15,6 +21,7 @@ import {
   NATIVE_ON_SUPPORT,
   PROVIDERS,
   SUBAGENTS_FULL_ACCESS_ONLY,
+  isOpenProvider,
   TASK_LIMITS,
   approvalsOf,
   levelSettings,
@@ -45,7 +52,7 @@ import {
   skillMayStart,
 } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
-import { SettingsStore } from '../src/server/settings';
+import { ACCOUNT_DROPPED_ENV, AGENT_HOME_ENV, CREDENTIAL_ENV, SettingsStore, antigravityOtherSignIn } from '../src/server/settings';
 import { autoFixStep, blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
@@ -2400,6 +2407,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                     expect(!run.nativeOff.includes('subagents'), where).toBe(
                       featMod.run_allows_native_subagents!(source, perm.bend, fullOnly, askedSubagents),
                     );
+                  // And Cline's run as it starts: every subagent tool of its left out, or none (`clineGlobalSettings()`).
+                  if (p === 'cline') {
+                    const disabled = (clineGlobalSettings(run).disabledTools ?? []) as string[];
+                    const allowed = featMod.run_allows_native_subagents!(source, perm.bend, fullOnly, askedSubagents);
+                    for (const tool of CLINE_SUBAGENT_TOOLS) expect(disabled.includes(tool), `${where} ${tool}`).toBe(!allowed);
+                  }
                   const workflowsOn = run.nativeOn.includes('workflows');
                   if (NATIVE_ON_SUPPORT[p].includes('workflows'))
                     expect(workflowsOn, where).toBe(
@@ -2421,5 +2434,153 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             }
     }
     db.close();
+  });
+
+  it("cross-checks what of the server's environment each account of a CLI with a sign-in gets", async () => {
+    const secMod = await load('security');
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const homeVars = new Set(Object.values(AGENT_HOME_ENV));
+    const made: string[] = [];
+    try {
+      for (const p of PROVIDERS.filter((x): x is SignInProvider => !isOpenProvider(x))) {
+        const other = settings.addAccount(p, 'Other');
+        made.push(settings.accountHome(p, other)!);
+        const signIn = [
+          ...CREDENTIAL_ENV[p],
+          ...(ACCOUNT_DROPPED_ENV[p] ?? []),
+          // Every switch Claude Code 2.1.346 has, and one a newer version might add.
+          ...(p === 'claude' ? [...CLAUDE_PROVIDER_SWITCHES, 'CLAUDE_CODE_USE_SOMETHING_NEW'] : []),
+        ];
+        const own = [...ownKeyVars(p)].filter((k) => !signIn.includes(k));
+        const others = MODEL_KEY_VARS.filter((k) => !ownKeyVars(p).has(k) && !signIn.includes(k));
+        // A tool's switch, not a provider's: Claude Code's own, kept like any other variable.
+        const plain = ['RELAY_BEND_PLAIN', ...(p === 'claude' ? ['CLAUDE_CODE_USE_POWERSHELL_TOOL'] : [])];
+        // Antigravity's other sign-ins go from every account's runs (`antigravityOtherSignIn()`), and a home's variable is
+        // the account's own: neither is the server's to keep.
+        const skipped = (k: string) => homeVars.has(k) || (p === 'antigravity' && antigravityOtherSignIn(k));
+        for (const passed of [false, true]) {
+          settings.update(p, { passEnv: passed ? others : [] });
+          const battery: [string, Record<string, unknown>][] = [
+            ...signIn.map((k): [string, Record<string, unknown>] => [k, { $: 'OwnSignIn' }]),
+            ...own.map((k): [string, Record<string, unknown>] => [k, { $: 'OwnModelKey' }]),
+            ...others.map((k): [string, Record<string, unknown>] => [k, { $: 'OtherCliKey', passed }]),
+            ...plain.map((k): [string, Record<string, unknown>] => [k, { $: 'PlainVar' }]),
+          ].filter(([k]) => !skipped(k));
+          vi.unstubAllEnvs();
+          for (const [k] of battery) vi.stubEnv(k, `value-of-${k}`);
+          for (const account of ['', other]) {
+            const env = settings.env(p, account);
+            for (const [k, cls] of battery)
+              expect(env[k] === `value-of-${k}`, `${p} ${account ? 'other' : 'default'} ${k} passed=${passed}`).toBe(
+                secMod.account_env_keeps!(!account, cls),
+              );
+          }
+        }
+        settings.update(p, { passEnv: [] });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      for (const home of made) rmSync(home, { recursive: true, force: true });
+      db.close();
+    }
+  });
+
+  it("cross-checks the provider switches of a Claude Code turn on the user's own endpoint", async () => {
+    const secMod = await load('security');
+    const run = {
+      id: 'lab/qwen3',
+      model: 'qwen3',
+      endpoint: { id: 'lab', name: 'Lab', baseUrl: 'https://lab.example/v1', models: ['qwen3'] },
+    };
+    const tag = (v: unknown) => (v as { $: string }).$;
+    const shells: [string, string | undefined][] = [
+      ['SwitchOn', '1'],
+      ['SwitchOff', '0'],
+      ['SwitchAbsent', undefined],
+    ];
+    const names: [string, boolean][] = [
+      ...CLAUDE_PROVIDER_SWITCHES.map((k): [string, boolean] => [k, true]),
+      ['CLAUDE_CODE_USE_SOMETHING_NEW', false],
+    ];
+    for (const [name, known] of names)
+      for (const [state, value] of shells) {
+        const shell: NodeJS.ProcessEnv = value === undefined ? {} : { [name]: value };
+        const env = claudeEndpointProcessEnv(shell, claudeEndpointEnv(run));
+        const want = secMod.endpoint_turn_switch!(known, { $: state });
+        const got = env[name] === undefined ? 'SwitchAbsent' : env[name] === '0' ? 'SwitchOff' : 'SwitchOn';
+        expect(got, `${name} ${state}`).toBe(tag(want));
+        expect(secMod.switch_is_on!(want), `${name} ${state}`).toBe(false);
+      }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    "cross-checks who reads the user's Anthropic config folder and the account folders Harness Relay keeps",
+    async () => {
+      const permMod = await load('permissions');
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-folders-')));
+      const db = openDatabase(':memory:');
+      const settings = new SettingsStore(db);
+      try {
+        const anthropic = join(root, 'anthropic');
+        mkdirSync(anthropic);
+        vi.stubEnv('ANTHROPIC_CONFIG_DIR', anthropic);
+        settings.setAgentHome(join(root, 'agents'));
+        const providers = ['claude', 'codex', 'copilot'] as const;
+        const accounts = providers.map((p) => ({ p, ids: ['', settings.addAccount(p, 'Other')] }));
+        signInFolders.homes = () => settings.signInHomes();
+        signInFolders.homeVar = (p) => AGENT_HOME_ENV[p];
+        const homes = accounts.flatMap(({ p, ids }) => ids.map((id) => ({ p, id, home: settings.accountHome(p, id)! })));
+        const same = (a: string, b: string) => realPath(a) === realPath(b);
+        const readable = (paths: string[], folder: string) => !paths.some((x) => same(x, folder));
+        const perms: [Permission, { $: string }][] = [
+          ['read-only', { $: 'ReadOnly' }],
+          ['edit', { $: 'Edit' }],
+          ['full', { $: 'Full' }],
+        ];
+        for (const [perm, bend] of perms) {
+          // A CLI's run, as `newEnoughOnly()` gives it its protected paths: at full access, no sandbox.
+          for (const { p, id } of homes) {
+            const env = settings.env(p, id);
+            const paths = perm === 'full' ? [] : (runProtectedPaths(p, { permission: perm, env }) ?? agentProtectedReads());
+            const where = `${p} ${id ? 'other' : 'default'} ${perm}`;
+            expect(readable(paths, anthropic), `${where} anthropic`).toBe(
+              permMod.run_may_read_sign_in_folder!(bend, { $: 'UserAnthropicFolder' }),
+            );
+            for (const folder of homes)
+              expect(readable(paths, folder.home), `${where} ${folder.p} ${folder.id || 'default'}`).toBe(
+                permMod.run_may_read_sign_in_folder!(bend, { $: 'AccountFolder', own: folder.p === p && folder.id === id }),
+              );
+          }
+          // Every other run (a job, a fixed command, a check's command, run_code, an open agent): no folder of its own.
+          const paths = perm === 'full' ? [] : protectedReads();
+          expect(readable(paths, anthropic), `job ${perm}`).toBe(permMod.run_may_read_sign_in_folder!(bend, { $: 'UserAnthropicFolder' }));
+          for (const folder of homes)
+            expect(readable(paths, folder.home), `job ${perm} ${folder.p}`).toBe(
+              permMod.run_may_read_sign_in_folder!(bend, { $: 'AccountFolder', own: false }),
+            );
+        }
+      } finally {
+        signInFolders.homes = undefined;
+        signInFolders.homeVar = undefined;
+        vi.unstubAllEnvs();
+        db.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("cross-checks a Copilot turn with a member's AI credit limit against its version", async () => {
+    const featMod = await load('features');
+    const cli = (version: string | undefined) => {
+      const before = version === undefined ? undefined : versionBefore(version, COPILOT_CREDIT_LIMIT_FROM);
+      return { $: before === undefined ? 'CliVersionUnread' : before ? 'CliBeforeCreditLimit' : 'CliKeepsCreditLimit' };
+    };
+    for (const version of [undefined, 'not a version', '0.0.400', '1.0.118', COPILOT_CREDIT_LIMIT_FROM, '1.0.125', '2.0.0'])
+      for (const onEndpoint of [false, true])
+        for (const aiCredits of [undefined, 0, 50])
+          expect(copilotTurnStarts(onEndpoint, aiCredits, version), `${version} endpoint=${onEndpoint} credits=${aiCredits}`).toBe(
+            featMod.copilot_turn_starts!(onEndpoint, Boolean(aiCredits), cli(version)),
+          );
   });
 });

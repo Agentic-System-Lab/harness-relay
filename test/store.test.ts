@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import { dataLockFile, lockDataDir, openDatabase, transaction, type Database } f
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { projectInputsRoot, protectedReads } from '../src/server/protect';
 import type { SecretStore } from '../src/server/secrets';
-import { OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
+import { ACCOUNTS_DIR, OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
 import { envSignIn, MODEL_KEY_VARS } from '../src/server/agentEnv';
 import { Store } from '../src/server/store';
 
@@ -2667,6 +2667,29 @@ describe('SettingsStore (SQLite)', () => {
 });
 
 describe('SettingsStore accounts', () => {
+  it('names every account folder it keeps, where they are and were, and makes them before they sign in', () => {
+    const s = new SettingsStore(db);
+    // No CLIs' own folder: the other accounts' folders in Harness Relay's data folder, made as each is added.
+    const work = s.addAccount('claude', 'Work');
+    expect(s.signInHomes()).toEqual([join(ACCOUNTS_DIR, `claude-${work}`)]);
+    expect(statSync(join(ACCOUNTS_DIR, `claude-${work}`)).isDirectory()).toBe(true);
+    // In the CLIs' own folder, each default account's too (not the open agents', which are no accounts), made then.
+    const home = join(dir, 'agents');
+    s.setAgentHome(home);
+    const second = s.addAccount('codex', 'Second');
+    expect(s.signInHomes()).toEqual(
+      expect.arrayContaining([join(home, 'claude'), join(home, 'codex'), join(home, `claude-${work}`), join(home, `codex-${second}`)]),
+    );
+    expect(s.signInHomes()).not.toContain(join(home, 'opencode'));
+    for (const d of ['claude', 'codex', `codex-${second}`]) expect(statSync(join(home, d)).isDirectory(), d).toBe(true);
+    // Moved elsewhere: the folders where they were stay on the list.
+    const moved = join(dir, 'agents-moved');
+    s.setAgentHome(moved);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, 'claude'), join(moved, 'claude'), join(moved, `codex-${second}`)]));
+    // Never a default account's usual home, the user's own CLI's.
+    for (const usual of ['.claude', '.codex', '.grok', '.copilot']) expect(s.signInHomes()).not.toContain(join(homedir(), usual));
+  });
+
   it("gives each account besides a CLI's default one its own home and its own key, and keeps them", () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-from-the-shell');
     vi.stubEnv('CLAUDE_CONFIG_DIR', '/users/me/.claude');
@@ -2879,6 +2902,10 @@ describe('SettingsStore accounts', () => {
       s.updateAccount('cursor', '', { apiKey: 'key_default' });
       expect(s.env('cursor')).toMatchObject({ CURSOR_API_KEY: 'key_default', AGENT_CLI_CREDENTIAL_STORE: 'memory' });
       s.updateAccount('cursor', '', { apiKey: null });
+      // Even a key of spaces, whatever Cursor makes of it.
+      vi.stubEnv('CURSOR_API_KEY', '  ');
+      expect(store()).toBe('memory');
+      vi.stubEnv('CURSOR_API_KEY', '');
       vi.stubEnv('CURSOR_AUTH_TOKEN', 'shell-token');
       expect(store()).toBe('memory');
       // The server's own credentials are the default account's only.
