@@ -121,7 +121,10 @@ function inside(dir: string, path: string): boolean {
   return part !== '..' && !part.startsWith('..' + sep) && !isAbsolute(part);
 }
 
-type PreviewSettings = Pick<SettingsStore, 'agentHome' | 'accountsDir' | 'openAgentRoots' | 'formerAgentHomes' | 'bin' | 'env'>;
+type PreviewSettings = Pick<
+  SettingsStore,
+  'agentHome' | 'accountsDir' | 'openAgentRoots' | 'formerAgentHomes' | 'signInHomes' | 'bin' | 'env'
+>;
 
 /** Browser and CLI profile folders under the Windows account's local and roaming AppData. */
 function windowsPrivateProfiles(): string[] {
@@ -180,6 +183,7 @@ export function previewPrivatePath(
         ...agentFolders(settings ? agentFolderOptions(settings) : {}),
         ...agentFolders({ env: {} }),
         ...(settings?.openAgentRoots() ?? []),
+        ...(settings?.signInHomes() ?? []),
         ...inherited,
         ...['.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker', '.cline', '.pi', '.openhands'].map((name) => join(home, name)),
         ...['opencode', 'goose', 'gh', 'gcloud'].map((name) => join(env.XDG_CONFIG_HOME || join(home, '.config'), name)),

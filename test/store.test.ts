@@ -2790,7 +2790,8 @@ describe('SettingsStore accounts', () => {
     mkdirSync(join(earlier, 'grok-5e5e5e5e'));
     upgraded.makeSignInHomes();
     expect(upgraded.signInHomes()).not.toContain(join(earlier, 'grok-5e5e5e5e'));
-    // The folders the CLIs' own folder was in before, but the one now (never the data folder's for the open agents).
+    // The folders the CLIs' own folder was in before, but those in use now (compared as folders on disk, not by
+    // spelling alone, and never the data folder's own for open agents or accounts while those are in use).
     const formerStore = new SettingsStore(openDatabase(':memory:'));
     const [firstHome, secondHome] = [join(dir, 'former-1'), join(dir, 'former-2')];
     formerStore.setAgentHome(firstHome);
@@ -2798,6 +2799,40 @@ describe('SettingsStore accounts', () => {
     expect(formerStore.formerAgentHomes()).toEqual([firstHome]);
     formerStore.setAgentHome('');
     expect(formerStore.formerAgentHomes()).toEqual([firstHome, secondHome]);
+    // Another spelling of the same folder (a link, or letter case on macOS/Windows) is not a former folder of itself,
+    // nor listed twice once moved on.
+    if (process.platform !== 'win32') {
+      const aliasStore = new SettingsStore(openDatabase(':memory:'));
+      const realFirst = join(dir, 'SameCase');
+      const linkFirst = join(dir, 'same-case-link');
+      mkdirSync(realFirst, { recursive: true });
+      symlinkSync(realFirst, linkFirst);
+      aliasStore.setAgentHome(linkFirst);
+      aliasStore.setAgentHome(realFirst);
+      expect(aliasStore.formerAgentHomes()).toEqual([]);
+      if (process.platform === 'darwin') {
+        aliasStore.setAgentHome(join(dir, 'samecase'));
+        expect(aliasStore.formerAgentHomes()).toEqual([]);
+      }
+      aliasStore.setAgentHome(secondHome);
+      expect(aliasStore.formerAgentHomes()).toEqual([linkFirst]);
+      // Non-existent folders beneath a symlinked parent (or different letter case on macOS) match via canonicalPath().
+      const goneStore = new SettingsStore(openDatabase(':memory:'));
+      goneStore.setAgentHome(join(linkFirst, 'not-created-yet'));
+      goneStore.setAgentHome(join(realFirst, 'not-created-yet'));
+      expect(goneStore.formerAgentHomes()).toEqual([]);
+      if (process.platform === 'darwin') {
+        goneStore.setAgentHome(join(realFirst, 'Not-Created-Yet'));
+        expect(goneStore.formerAgentHomes()).toEqual([]);
+      }
+    }
+    // Setting the CLIs' own folder to `<data>/agent-homes` (or `<data>/accounts`) and later clearing it never lists
+    // the open agents' or accounts' current homes as a former folder to delete.
+    const dataHomesStore = new SettingsStore(openDatabase(':memory:'));
+    dataHomesStore.setAgentHome(OPEN_HOMES_DIR);
+    dataHomesStore.setAgentHome(ACCOUNTS_DIR);
+    dataHomesStore.setAgentHome('');
+    expect(dataHomesStore.formerAgentHomes()).toEqual([]);
     // What is recorded: a folder's inode and birth time, never its device number, which a remount or a restored volume
     // can change (every folder recorded before would then be forgotten).
     const kept = join(dir, 'kept-across-remount');

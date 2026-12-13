@@ -1,13 +1,13 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROVIDERS, type Provider } from '../shared/types';
 import { CONFIG } from './config';
 import { onWindowsDrive, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
 import { secretsKeyFile } from './secrets';
-import { AGENT_HOME_ENV, ANTIGRAVITY_HOME_ENV, DATA_DIR, MUSE_HOME_ENV } from './settings';
+import { AGENT_HOME_ENV, ANTIGRAVITY_HOME_ENV, DATA_DIR, MUSE_HOME_ENV, canonicalPath as real } from './settings';
 
 /*
  * What agents below full access must not reach, besides what their sandbox already keeps them from
@@ -297,13 +297,84 @@ export function realPath(path: string): string {
   return real(path);
 }
 
-function real(path: string): string {
+const MAX_LINK_STEPS = 40;
+
+/** Reads a symbolic link's raw target, or undefined when `at` is not a link (or does not exist). */
+function readSymbolicLink(at: string): string | undefined {
   try {
-    return realpathSync.native(path);
+    if (!lstatSync(at).isSymbolicLink()) return undefined;
+    let raw = readlinkSync(at);
+    if (process.platform === 'win32' && raw.startsWith('\\\\?\\')) {
+      raw = raw.startsWith('\\\\?\\UNC\\') ? `\\\\${raw.slice(8)}` : raw.slice(4);
+    }
+    return raw;
   } catch {
-    const parent = dirname(path);
-    return parent === path ? path : join(real(parent), basename(path));
+    return undefined;
   }
+}
+
+/**
+ * Walks `path` the way the kernel does: each segment in turn, taking `..` as the parent of the real
+ * path reached so far (after following any link before it), and following each symbolic link in place
+ * (relative targets from the link's real parent directory). Calls `visit` on every step (`step`),
+ * every link followed (`link`), and every component stepped up from (`dotdot`), stopping as soon as
+ * `visit` returns true. Returns `matched: onLoop` when more than `MAX_LINK_STEPS` links are followed,
+ * and `end` (the final walked path, including across dangling links) when it finishes without matching
+ * or looping.
+ */
+function walkPath(
+  path: string,
+  visit: (step: { at: string; kind: 'step' | 'link' | 'dotdot' }) => boolean,
+  o: { onLoop?: boolean; readLink?: (at: string) => string | undefined } = {},
+): { matched: boolean; end?: string } {
+  const splitParts = (p: string) => p.split(process.platform === 'win32' ? /[\\/]/ : '/').filter((part) => part && part !== '.');
+  const readLink = o.readLink ?? readSymbolicLink;
+  const resolveAnchor = (raw: string, baseDir: string, relativeParts: (parts: string[]) => { at: string; parts: string[] }) => {
+    if (process.platform === 'win32' && /^[a-zA-Z]:(?![\\/])/.test(raw)) {
+      // Drive-relative Windows path (e.g. `D:lnk/../bar`): resolve only the drive's current dir so `..` stays uncollapsed.
+      const base = resolve(baseDir, raw.slice(0, 2));
+      const { root } = parse(base);
+      return { at: root, parts: [...splitParts(base.slice(root.length)), ...splitParts(raw.slice(2))] };
+    }
+    if (isAbsolute(raw)) {
+      const { root } = parse(raw);
+      // Root-relative Windows path (`\foo` without drive letter or UNC): keep the base directory's drive root.
+      const anchor = process.platform === 'win32' && (root === '\\' || root === '/') ? parse(baseDir).root : root;
+      return { at: anchor, parts: splitParts(raw.slice(root.length)) };
+    }
+    return relativeParts(splitParts(raw));
+  };
+  const cwd = process.cwd();
+  const initial = resolveAnchor(path, cwd, (parts) => {
+    const { root } = parse(cwd);
+    return { at: root, parts: [...splitParts(cwd.slice(root.length)), ...parts] };
+  });
+  let at = initial.at;
+  let queue = initial.parts;
+  if (visit({ at, kind: 'step' })) return { matched: true };
+  let links = 0;
+  let idx = 0;
+  while (idx < queue.length) {
+    const part = queue[idx++];
+    if (part === '..') {
+      if (visit({ at, kind: 'dotdot' })) return { matched: true };
+      at = dirname(at);
+      if (visit({ at, kind: 'step' })) return { matched: true };
+      continue;
+    }
+    at = join(at, part);
+    if (visit({ at, kind: 'step' })) return { matched: true };
+    const raw = readLink(at);
+    if (raw === undefined) continue;
+    if (visit({ at, kind: 'link' })) return { matched: true };
+    if (++links > MAX_LINK_STEPS) return { matched: o.onLoop ?? false };
+    const parent = dirname(at);
+    const next = resolveAnchor(raw, parent, (parts) => ({ at: parent, parts }));
+    at = next.at;
+    queue = [...next.parts, ...queue.slice(idx)];
+    idx = 0;
+  }
+  return { matched: false, end: at };
 }
 
 /**
@@ -537,10 +608,15 @@ export interface AgentFolderOptions {
   accountsDir?: string;
   /**
    * The folders the CLIs' own folder was in before, which may still hold the accounts' folders it had there: not
-   * among `agentFolders()`, refused only in a working directory that holds one, while it is there (one inside it
-   * could not move them).
+   * among `agentFolders()`, refused only in a working directory that holds one (or a link on the way to it), while it
+   * is there (a project inside it is fine, unless it is one of `signInHomes`).
    */
   formerAgentHomes?: string[];
+  /**
+   * The account folders Harness Relay keeps (`SettingsStore.signInHomes()`): refused when held, entered, or reached
+   * through a link in the working directory, including those left in a former CLIs' own folder.
+   */
+  signInHomes?: string[];
   bins?: string[];
   /** The folder of the CLIs Harness Relay installed (`cliFolder`, the data folder's by default). */
   clis?: string;
@@ -598,40 +674,91 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
 }
 
 /**
- * The folder `cwd` holds, or is inside, that decides how the agents run, or undefined: the home
- * folder when `cwd` is it or holds it (a project inside it is fine), and any of `agentFolders` when
- * `cwd` holds it or is inside it. On a Windows drive in WSL, under any spelling of either (`within`).
+ * Whether a run with write access to `dir` (a real path) can move or redirect `target`, or (when
+ * `inside` is true) is working inside `target`: `target`'s real or walked path (including across
+ * dangling links) is inside `dir`, `target` reaches a symbolic link (or a `..` step) whose parent
+ * directory is inside `dir`, or (`inside`) `dir` is inside `target`'s real or walked path.
  */
-export function agentFolderOverlap(cwd: string, o: AgentFolderOptions = {}): string | undefined {
+function pathMatchesDir(
+  target: string,
+  dir: string,
+  id: (path: string) => string | undefined,
+  readLink: (at: string) => string | undefined,
+  inside: boolean,
+): boolean {
+  const realTarget = real(target);
+  if (within(realTarget, dir, id) || (inside && within(dir, realTarget, id))) return true;
+  const walked = walkPath(target, ({ at, kind }) => kind !== 'step' && within(real(dirname(at)), dir, id), {
+    onLoop: false,
+    readLink,
+  });
+  if (walked.matched) return true;
+  if (walked.end === undefined) return false;
+  const realEnd = real(walked.end);
+  return within(realEnd, dir, id) || (inside && within(dir, realEnd, id));
+}
+
+/**
+ * The folder `cwd` holds, is inside, or has a link on the way to, that decides how the agents run,
+ * with whether it is a former CLIs' own folder (or an account folder left from one), or undefined:
+ * the home folder when `cwd` holds it or a link on the way to it (a project inside it is fine), any
+ * of `agentFolders` when `cwd` holds it, is inside it, or holds a link on the way to it, any
+ * existing former CLIs' own folder when `cwd` holds it or a link on the way to it, and any recorded
+ * account folder (`signInHomes`) when `cwd` holds it, is inside it, or holds a link on the way to
+ * it. On a Windows drive in WSL, under any spelling of either (`within`).
+ */
+export function agentFolderMatch(cwd: string, o: AgentFolderOptions = {}): { folder: string; former: boolean } | undefined {
   const dir = real(resolve(cwd));
   const home = o.home ?? homedir();
-  // Each folder's identity asked once for the whole check.
+  // Each folder's identity and symlink status asked once for the whole check.
   const id = onceEach(o.folderId ?? driveFolderId);
-  if (within(real(home), dir, id)) return home;
-  const folder = agentFolders(o).find((folder) => {
-    const f = real(folder);
-    return within(f, dir, id) || within(dir, f, id);
-  });
-  return folder ?? (o.formerAgentHomes ?? []).find((former) => existsSync(former) && within(real(former), dir, id));
+  const links = new Map<string, string | undefined>();
+  const readLink = (at: string) => {
+    if (!links.has(at)) links.set(at, readSymbolicLink(at));
+    return links.get(at);
+  };
+  if (pathMatchesDir(home, dir, id, readLink, false)) return { folder: home, former: false };
+  const folder = agentFolders(o).find((f) => pathMatchesDir(f, dir, id, readLink, true));
+  if (folder) return { folder, former: false };
+  const former = (o.formerAgentHomes ?? []).find((f) => existsSync(f) && pathMatchesDir(f, dir, id, readLink, false));
+  if (former) return { folder: former, former: true };
+  const account = (o.signInHomes ?? []).find((f) => pathMatchesDir(f, dir, id, readLink, true));
+  if (account) {
+    const currentRoots = [o.agentHome, o.accountsDir].filter((r): r is string => Boolean(r)).map((r) => real(resolve(r)));
+    const parent = real(dirname(resolve(account)));
+    return { folder: account, former: !currentRoots.some((r) => within(parent, r, id) && within(r, parent, id)) };
+  }
+  return undefined;
+}
+
+/**
+ * The folder `cwd` holds, is inside, or has a link on the way to, that decides how the agents run,
+ * or undefined (`agentFolderMatch`).
+ */
+export function agentFolderOverlap(cwd: string, o: AgentFolderOptions = {}): string | undefined {
+  return agentFolderMatch(cwd, o)?.folder;
 }
 
 /**
  * `agentFolderOverlap`'s options from Harness Relay's settings: the CLIs' own folder it gives them,
  * the folder of the other accounts' homes, the folders the CLIs' own folder was in before (each may still hold the
  * accounts' folders it had there, kept from runs, which edit mode in a folder that holds it could move out of
- * reach), and where each CLI's program is, as it starts them.
+ * reach), every recorded account folder (`signInHomes`, so working inside one left in a former folder is also
+ * refused), and where each CLI's program is, as it starts them.
  */
 export function agentFolderOptions(settings: {
   agentHome: string;
   accountsDir: string;
   formerAgentHomes(): string[];
+  signInHomes(): string[];
   bin(p: Provider): string;
   env(p: Provider): NodeJS.ProcessEnv;
-}): { agentHome?: string; accountsDir: string; formerAgentHomes: string[]; bins: string[] } {
+}): { agentHome?: string; accountsDir: string; formerAgentHomes: string[]; signInHomes: string[]; bins: string[] } {
   return {
     ...(settings.agentHome ? { agentHome: settings.agentHome } : {}),
     accountsDir: settings.accountsDir,
     formerAgentHomes: settings.formerAgentHomes(),
+    signInHomes: settings.signInHomes(),
     bins: PROVIDERS.flatMap((p) => commandPaths(settings.bin(p), settings.env(p))),
   };
 }
@@ -651,8 +778,8 @@ export function relayFolderRefusal(
     const overlap = relayFolderOverlap(cwd);
     if (overlap === 'voice') return t().cwdHoldsVoice(cwd, voiceFolder(), Boolean(CONFIG.voiceDir));
     if (overlap) return t().cwdIsRelay(cwd);
-    const folder = agentFolderOverlap(cwd, o);
-    if (folder) return t().cwdHoldsAgents(cwd, folder);
+    const match = agentFolderMatch(cwd, o);
+    if (match) return match.former ? t().cwdHoldsFormerAgents(cwd, match.folder) : t().cwdHoldsAgents(cwd, match.folder);
   }
   return undefined;
 }
@@ -678,34 +805,18 @@ export function dirInTemp(path: string): boolean {
 
 /**
  * Whether a run could change where `path` leads: the folder it leads to is in a temp folder (`inTemp`), or a folder on
- * the way is, each link on the way followed in turn, so that a link in a temp folder (which any run can replace,
- * wherever it points) counts however it is reached. A chain of links too long to follow counts too.
+ * the way is, walking each segment and link the way the kernel does (taking `..` as the parent of the real path reached
+ * so far), so that a link in a temp folder (which any run can replace, wherever it points) counts however it is reached.
+ * A chain of links too long to follow counts too.
  */
-export function pathThroughTemp(path: string, inTemp: (path: string) => boolean = dirInTemp, depth = 0): boolean {
+export function pathThroughTemp(path: string, inTemp: (path: string) => boolean = dirInTemp): boolean {
   if (process.platform === 'win32') return false;
-  if (depth > 40) return true;
-  const full = resolve(path);
-  const { root } = parse(full);
-  let at = root;
-  for (const part of full.slice(root.length).split(sep).filter(Boolean)) {
-    at = join(at, part);
-    if (inTemp(at)) return true;
-    let target: string | undefined;
-    try {
-      if (lstatSync(at).isSymbolicLink()) target = resolve(dirname(at), readlinkSync(at));
-    } catch {
-      // Not there (yet): what comes after is made where it leads.
-    }
-    if (target === undefined) continue;
-    if (pathThroughTemp(target, inTemp, depth + 1)) return true;
-    at = real(at);
-  }
-  return false;
+  return walkPath(path, ({ at, kind }) => kind === 'step' && inTemp(at), { onLoop: true }).matched;
 }
 
 /**
  * What to say of a CLIs' own folder, now (`former` false) or one it has been in, that a run could change (in a temp
- * folder, or reached through one: `throughTemp()`), or undefined. Any run may write there, so it could move the
+ * folder, or reached through one: `pathThroughTemp()`), or undefined. Any run may write there, so it could move the
  * folder that holds the account folders, with their sign-ins, away from the paths their sandboxes keep, or put a link
  * or a CLI's settings (its hooks, which some CLIs run outside their sandbox) at an account's path. Warned about in the
  * server's log as it starts and when the folder is set, as the data folder is (the tests keep theirs there).
@@ -713,7 +824,7 @@ export function pathThroughTemp(path: string, inTemp: (path: string) => boolean 
 export function agentHomeInTemp(dir: string, former = false): string | undefined {
   if (!dir || !pathThroughTemp(dir)) return undefined;
   return former
-    ? `[settings] ${dir}, a folder the CLIs' own folder was in, is in a temp folder or reached through one, which agents' sandboxes may write in, and still holds its accounts' folders, with their sign-ins: delete it, or move it elsewhere.`
+    ? `[settings] ${dir}, a folder the CLIs' own folder was in, is in a temp folder or reached through one, which agents' sandboxes may write in, and may still hold its accounts' folders, with their sign-ins: delete it, or move it elsewhere.`
     : `[settings] The CLIs' own folder ${dir} is in a temp folder or reached through one, which agents' sandboxes may write in: any run could then move its accounts' folders, with their sign-ins, out of reach of the rules that keep them, or put settings there that a CLI runs outside its sandbox. Choose a folder elsewhere.`;
 }
 

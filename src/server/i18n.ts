@@ -720,7 +720,9 @@ const zhTW = {
   pushTaken: '這個推播訂閱屬於另一個已登入的瀏覽器。',
   pushGone: '瀏覽器的推播服務說這個訂閱已經不存在：請重新訂閱。',
   cwdHoldsAgents: (dir: string, folder: string) =>
-    `資料夾「${dir}」包含或位於「${folder}」，那裡的檔案決定成員怎麼執行（家目錄裡的設定、CLI 自己的資料夾或它的程式）。在「允許修改檔案」下，成員不經詢問就能修改這些檔案，也就能繞過自己的沙箱。請改用專案的資料夾，或唯讀模式。`,
+    `資料夾「${dir}」包含、位於或經由連結通往「${folder}」，那裡的檔案決定成員怎麼執行（家目錄裡的設定、CLI 自己的資料夾或它的程式）。在「允許修改檔案」下，成員不經詢問就能修改這些檔案，也就能繞過自己的沙箱。請改用專案的資料夾，或唯讀模式。`,
+  cwdHoldsFormerAgents: (dir: string, folder: string) =>
+    `資料夾「${dir}」包含、位於或經由連結通往「${folder}」，那是各 CLI 自己的資料夾以前待過的地方（或留下的帳號資料夾），裡面可能還留著各帳號的登入狀態與設定。在「允許修改檔案」下，成員不經詢問就能搬動或修改它們。不需要它時，刪除「${folder}」即可解除這個限制；否則請改用其他資料夾，或改用唯讀模式。`,
   protectedPattern: (path: string) =>
     `Harness Relay 無法保護「${path}」：它的名稱含有 *、? 或 [，成員的沙箱會把它當成樣式。請改名或搬到別處，或改用完全存取。`,
   grokSettingsChanged: (names: string) =>
@@ -1803,7 +1805,9 @@ const zhTW = {
     worktreeReadOnly: '成員的 worktree 在這裡只能檢視：要改動資料夾，請套用它的結果。',
     relayFolder: '「檔案」不會改動這個資料夾：裡面有 Harness Relay 本身、它的資料或語音輸入的資料夾。',
     agentFolder: (folder: string) =>
-      `「檔案」不會改動這個資料夾：它包含 ${folder}，那裡決定成員怎麼執行（家目錄或某個 CLI 自己的資料夾）。`,
+      `「檔案」不會改動這個資料夾：它包含、位於或經由連結通往 ${folder}，那裡決定成員怎麼執行（家目錄或某個 CLI 自己的資料夾）。`,
+    formerAgentFolder: (folder: string) =>
+      `「檔案」不會改動這個資料夾：它包含、位於或經由連結通往 ${folder}，那是各 CLI 自己的資料夾以前待過的地方（或留下的帳號資料夾），裡面可能還留著各帳號的登入狀態與設定。不需要它時，刪除它即可解除這個限制。`,
     link: '「檔案」不會透過符號連結寫入：請到它實際所在的位置開啟。',
     protectedPath: '「檔案」不會寫入這裡：Harness Relay 不讓成員碰這個位置（它的資料、瀏覽器的設定檔或存放權杖的檔案）。',
     isFolder: (name: string) => `這裡已經有一個叫「${name}」的資料夾。`,
@@ -2557,7 +2561,9 @@ const en: ServerMessages = {
   pushTaken: 'This push subscription belongs to another signed-in browser.',
   pushGone: "The browser's push service says this subscription is gone: subscribe again.",
   cwdHoldsAgents: (dir, folder) =>
-    `The folder ${dir} holds or is inside ${folder}, where files decide how the members run (the settings in your home folder, a CLI's own folder or its program). With "Allow file changes", members change files there without asking, so they could get around their sandbox. Choose your project's folder instead, or read-only.`,
+    `The folder ${dir} holds, is inside, or has a link on the way to ${folder}, where files decide how the members run (the settings in your home folder, a CLI's own folder or its program). With "Allow file changes", members change files there without asking, so they could get around their sandbox. Choose your project's folder instead, or read-only.`,
+  cwdHoldsFormerAgents: (dir, folder) =>
+    `The folder ${dir} holds, is inside, or has a link on the way to ${folder}, a folder the CLIs' own folder was in before (or an account folder left from it) that may still hold its accounts' sign-ins and settings. With "Allow file changes", members could move or change them without asking. Delete ${folder} when you no longer need it to lift this refusal, or choose another folder or read-only.`,
   protectedPattern: (path) =>
     `Harness Relay cannot protect ${path}: its name has *, ? or [, which the members' sandboxes read as a pattern. Rename or move it, or use full access.`,
   grokSettingsChanged: (names) =>
@@ -3686,7 +3692,9 @@ const en: ServerMessages = {
     worktreeReadOnly: "A member's worktree is read-only here: apply its result to change the folder.",
     relayFolder: 'Files does not change this folder: it holds Harness Relay itself, its data or voice input’s folder.',
     agentFolder: (folder) =>
-      `Files does not change this folder: it holds ${folder}, which decides how the members run (the home folder or a CLI's own folder).`,
+      `Files does not change this folder: it holds, is inside, or has a link on the way to ${folder}, which decides how the members run (the home folder or a CLI's own folder).`,
+    formerAgentFolder: (folder) =>
+      `Files does not change this folder: it holds, is inside, or has a link on the way to ${folder}, a folder the CLIs' own folder was in before (or an account folder left from it) that may still hold its accounts' sign-ins and settings. Delete it when you no longer need it to lift this.`,
     link: 'Files does not write through a symbolic link: open the file where it really is.',
     protectedPath:
       "Files does not write here: Harness Relay keeps this place from the members (its data, a browser's profile or a file of tokens).",

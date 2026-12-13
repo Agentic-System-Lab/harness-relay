@@ -1,7 +1,7 @@
 import { addWindowsGitToPath } from './gitProcess';
 import { randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, statSync, type BigIntStats } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, type BigIntStats } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   ACCOUNT_ID_RE,
   MAX_ACCOUNT_LABEL,
@@ -60,6 +60,7 @@ import { claudeProviderSwitch, codexHomeFor, codexHomeKeys, envSignIn, passEnvLi
 import { INHERITED_BACKEND_VARS, ModelBackendStore, backendEnv } from './backends';
 import { CONFIG, ENV_LIMITS, limitsOf, type ServerConfig } from './config';
 import { transaction, type Database } from './db';
+import { onWindowsDrive, wslDrives } from './executable';
 import { t } from './i18n';
 import { devRunVars } from './ports';
 import { maskSecret, type SecretStore } from './secrets';
@@ -347,6 +348,64 @@ function parseJson(text: string): unknown {
 
 /** Name of an account's API key in the credential store (the default account's: `<provider>-api-key`). */
 const keyName = (p: Provider, account = '') => (account ? `${p}-api-key-${account}` : `${p}-api-key`);
+
+/** Real path of `path`, or of its longest existing prefix with the rest appended (O(log m) realpath calls). */
+export function canonicalPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    if (dirname(path) === path) return path;
+  }
+  const prefixes: string[] = [];
+  for (let p = dirname(path); ; p = dirname(p)) {
+    prefixes.push(p);
+    if (dirname(p) === p) break;
+  }
+  let resolved: string | undefined;
+  let foundAt = prefixes.length - 1;
+  try {
+    resolved = realpathSync.native(prefixes[0]);
+    foundAt = 0;
+  } catch {
+    let lo = 1;
+    let hi = prefixes.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      try {
+        resolved = realpathSync.native(prefixes[mid]);
+        foundAt = mid;
+        hi = mid - 1;
+      } catch {
+        lo = mid + 1;
+      }
+    }
+  }
+  let out = resolved ?? prefixes[prefixes.length - 1];
+  for (let i = foundAt - 1; i >= 0; i--) out = join(out, basename(prefixes[i]));
+  return join(out, basename(path));
+}
+
+/**
+ * Whether `a` and `b` name the same folder, however they are spelled (a link on the way such as
+ * `/var` against `/private/var`, or letter case on macOS, Windows and WSL's Windows drives).
+ */
+function sameFolder(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const ra = resolve(a);
+  const rb = resolve(b);
+  if (ra === rb) return true;
+  try {
+    const sa = statSync(ra, { bigint: true });
+    const sb = statSync(rb, { bigint: true });
+    if (sa.ino !== 0n && sb.ino !== 0n) return sa.dev === sb.dev && sa.ino === sb.ino;
+  } catch {
+    // One or both do not exist: compare their canonical paths (real path of the nearest existing parent).
+  }
+  const drives = wslDrives();
+  const fold = (p: string) =>
+    process.platform === 'darwin' || process.platform === 'win32' || (drives.length > 0 && onWindowsDrive(p, drives)) ? p.toLowerCase() : p;
+  return fold(canonicalPath(ra)) === fold(canonicalPath(rb));
+}
 
 /** One account of one CLI, as a key of a set. */
 const slot = (p: Provider, account = '') => `${p}\0${account}`;
@@ -700,11 +759,20 @@ export class SettingsStore {
   }
 
   /**
-   * The folders the CLIs' own folder was in before, but the one now: each may still hold the account folders it had
-   * there (`signInHomes()` keeps them). Never the data folder's for the open agents' homes, which held none.
+   * The folders the CLIs' own folder was in before, but those in use now (its current folder, and
+   * the data folder's own for open agents or accounts when those are in use), compared as folders on
+   * disk rather than by spelling alone (links such as `/var` vs `/private/var`, letter case on macOS
+   * and Windows): each may still hold the account folders it had there (`signInHomes()` keeps them).
    */
   formerAgentHomes(): string[] {
-    return this.agentRootsUsed().filter((root) => root !== this.agentHomeDir);
+    const active = [this.openAgentRoot(), this.accountsDir];
+    const seen: string[] = [];
+    for (const root of this.agentRootsUsed()) {
+      if (active.some((dir) => sameFolder(root, dir))) continue;
+      if (seen.some((dir) => sameFolder(root, dir))) continue;
+      seen.push(root);
+    }
+    return seen;
   }
 
   /** Keeps an agent-home folder the open agents' homes are in now among those they have been in. */

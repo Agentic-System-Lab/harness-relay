@@ -271,7 +271,7 @@ describe("Harness Relay's own folder as a working directory", () => {
       return;
     }
     expect(inTemp).toContain('in a temp folder');
-    expect(former).toContain('still holds');
+    expect(former).toContain('may still hold');
     // A link in a temp folder, which any run may replace, to a folder outside: and a folder through it, alike.
     const link = join(root, 'agents-link');
     symlinkSync('/usr', link);
@@ -281,7 +281,9 @@ describe("Harness Relay's own folder as a working directory", () => {
     // However it is reached, through links outside: with a folder of the test's own standing for a temp folder.
     const fakeTemp = join(root, 'fake-temp');
     const outside = join(root, 'outside');
-    for (const d of [join(fakeTemp, 'agents'), join(outside, 'plain')]) mkdirSync(d, { recursive: true });
+    for (const d of [join(fakeTemp, 'agents'), join(fakeTemp, 'inner'), join(outside, 'plain'), join(outside, 'b')]) {
+      mkdirSync(d, { recursive: true });
+    }
     const inFake = (p: string) => {
       const r = realPath(p);
       return r === fakeTemp || r.startsWith(fakeTemp + sep);
@@ -290,11 +292,40 @@ describe("Harness Relay's own folder as a working directory", () => {
     symlinkSync(join(fakeTemp, 'link'), join(outside, 'through')); // a link outside, to a link in it
     symlinkSync(join(fakeTemp, 'agents'), join(outside, 'into')); // a link outside, to a folder in it
     symlinkSync(join('outside', 'through'), join(root, 'relative')); // a relative link, to the first
+    symlinkSync(join(outside, 'plain'), join(outside, 'safe-link')); // a link outside, to another folder outside
     expect(pathThroughTemp(join(outside, 'plain'), inFake)).toBe(false);
+    expect(pathThroughTemp(join(outside, 'safe-link'), inFake)).toBe(false);
+    expect(pathThroughTemp(join(outside, 'safe-link', 'sub'), inFake)).toBe(false);
     expect(pathThroughTemp(join(outside, 'through'), inFake)).toBe(true);
     expect(pathThroughTemp(join(outside, 'through', 'relay-agents'), inFake)).toBe(true);
     expect(pathThroughTemp(join(outside, 'into'), inFake)).toBe(true);
     expect(pathThroughTemp(join(root, 'relative'), inFake)).toBe(true);
+    // A relative link reached through another link at a different depth resolves from the real parent, not the alias.
+    mkdirSync(join(outside, 'dir1/sub'), { recursive: true });
+    mkdirSync(join(outside, 'dir2'), { recursive: true });
+    symlinkSync(join('..', '..', 'dir2'), join(outside, 'dir1/sub/link1'));
+    symlinkSync(join('..', '..', 'fake-temp', 'agents'), join(outside, 'dir2/link2'));
+    expect(pathThroughTemp(join(outside, 'dir1/sub/link1/link2'), inFake)).toBe(true);
+    // `..` in a link's target applies after following the link before it, as the kernel does (not by lexical resolve).
+    // Built with raw string concatenation because `path.join()` collapses `l2/..` before writing the link.
+    mkdirSync(join(outside, 'agents'), { recursive: true });
+    symlinkSync(join(fakeTemp, 'inner'), join(outside, 'b/l2'));
+    symlinkSync(join(outside, 'agents'), join(fakeTemp, 'c'));
+    symlinkSync(`${outside}/b/l2/../c`, join(outside, 'via-dotdot'));
+    symlinkSync('b/l2/../c', join(outside, 'via-rel-dotdot'));
+    expect(pathThroughTemp(join(outside, 'via-dotdot'), inFake)).toBe(true);
+    expect(pathThroughTemp(join(outside, 'via-rel-dotdot'), inFake)).toBe(true);
+    // Even when only `<fakeTemp>/c` itself (not `<fakeTemp>/inner`) counts, `l2/..` still steps to `<fakeTemp>` then `c`.
+    const onlyC = (p: string) => p === join(fakeTemp, 'c');
+    expect(pathThroughTemp(join(outside, 'via-dotdot'), onlyC)).toBe(true);
+    expect(pathThroughTemp(join(outside, 'via-rel-dotdot'), onlyC)).toBe(true);
+    // And `..` in the input path itself stepping through a temp folder counts too (staying outside does not).
+    expect(pathThroughTemp(`${fakeTemp}/inner/../../outside/plain`, inFake)).toBe(true);
+    expect(pathThroughTemp(`${outside}/b/../plain`, inFake)).toBe(false);
+    // Relative input paths walk from process.cwd() without collapsing `..` before links.
+    expect(pathThroughTemp(relative(process.cwd(), join(outside, 'through')), inFake)).toBe(true);
+    expect(pathThroughTemp(`${relative(process.cwd(), join(outside, 'b/l2'))}/../c`, onlyC)).toBe(true);
+    expect(pathThroughTemp(relative(process.cwd(), join(outside, 'plain')), inFake)).toBe(false);
     // A loop of links counts, rather than run on.
     symlinkSync(join(outside, 'loop-b'), join(outside, 'loop-a'));
     symlinkSync(join(outside, 'loop-a'), join(outside, 'loop-b'));
@@ -308,6 +339,7 @@ describe("Harness Relay's own folder as a working directory", () => {
     expect(warnings).toHaveLength(2);
     expect(warnings[0]).toContain(`The CLIs' own folder ${join(root, 'agents-now')}`);
     expect(warnings[1]).toContain(`${kept}, a folder the CLIs' own folder was in`);
+    expect(warnings[1]).toContain('may still hold');
     expect(agentHomeWarnings({ agentHome: '', formerAgentHomes: () => [] })).toEqual([]);
   });
 
@@ -422,27 +454,165 @@ describe('what decides how the agents run, as a working directory', () => {
     );
     // A folder the CLIs' own folder was in before, which may still hold the accounts' folders it had there: refused
     // in a working directory that holds it (which could move them out of the rules' reach), while it is there; a
-    // project inside it is fine, as is one beside it.
+    // project inside it is fine, as is one beside it — unless it is one of the recorded account folders (`signInHomes`).
     const work = join(home, 'work');
     const earlier = join(work, 'old-agents');
-    mkdirSync(earlier, { recursive: true });
-    const moved = { ...o, formerAgentHomes: [earlier] };
+    const oldAccount = join(earlier, 'claude-ab12cd34');
+    mkdirSync(oldAccount, { recursive: true });
+    const moved = { ...o, formerAgentHomes: [earlier], signInHomes: [oldAccount] };
     expect(agentFolderOverlap(work, moved)).toBe(earlier);
     expect(agentFolderOverlap(earlier, moved)).toBe(earlier);
+    expect(agentFolderOverlap(oldAccount, moved)).toBe(oldAccount);
+    expect(agentFolderOverlap(join(oldAccount, 'hooks'), moved)).toBe(oldAccount);
     expect(agentFolderOverlap(join(earlier, 'proj'), moved)).toBeUndefined();
     expect(agentFolderOverlap(join(work, 'proj'), moved)).toBeUndefined();
     expect(agentFolderOverlap(work, o)).toBeUndefined();
+    // Former folder spelled through a link outside `work` still refuses `work` (compared by real path).
+    if (process.platform !== 'win32') {
+      const alias = join(root, 'old-agents-alias');
+      symlinkSync(earlier, alias);
+      expect(agentFolderOverlap(work, { ...o, formerAgentHomes: [alias] })).toBe(alias);
+    }
+    // Edit-mode refusal for a former folder (or an account folder left in it) explains why and that deleting it lifts the refusal.
+    const whyFormerEn = withLang('en', () => relayFolderRefusal({ permission: 'edit', cwd: work }, moved));
+    expect(whyFormerEn).toContain('was in before');
+    expect(whyFormerEn).toContain(`Delete ${earlier}`);
+    const whyFormerZh = withLang('zh-TW', () => relayFolderRefusal({ permission: 'edit', cwd: work }, moved));
+    expect(whyFormerZh).toContain('以前待過');
+    expect(whyFormerZh).toContain(`刪除「${earlier}」`);
+    const whyAccountEn = withLang('en', () => relayFolderRefusal({ permission: 'edit', cwd: oldAccount }, moved));
+    expect(whyAccountEn).toContain('was in before');
+    expect(whyAccountEn).toContain(`Delete ${oldAccount}`);
+    // A current account folder moved elsewhere and linked from the current agentHome or accountsDir refuses with
+    // the regular (not former) message; one in a former subfolder of the current agentHome still counts as former.
+    if (process.platform !== 'win32') {
+      const movedOut = join(root, 'moved-current-account');
+      mkdirSync(movedOut, { recursive: true });
+      mkdirSync(o.agentHome!, { recursive: true });
+      const currentLink = join(o.agentHome!, 'claude-11223344');
+      symlinkSync(movedOut, currentLink);
+      // Via agentHome alone (accountsDir omitted): regular message.
+      const whyAgentHome = withLang('en', () =>
+        relayFolderRefusal({ permission: 'edit', cwd: movedOut }, { ...o, signInHomes: [currentLink] }),
+      );
+      expect(whyAgentHome).toMatch(/where files decide how the members run/);
+      expect(whyAgentHome).not.toContain('Delete ');
+      // Via accountsDir alone (agentHome omitted): regular message.
+      const whyAccountsDir = withLang('en', () =>
+        relayFolderRefusal({ permission: 'edit', cwd: movedOut }, { home, env: {}, accountsDir: o.agentHome, signInHomes: [currentLink] }),
+      );
+      expect(whyAccountsDir).toMatch(/where files decide how the members run/);
+      expect(whyAccountsDir).not.toContain('Delete ');
+      // Direct match on agentFolders() itself (e.g. a CLI home) also uses the regular (non-former) message.
+      const whyCliFolder = withLang('en', () => relayFolderRefusal({ permission: 'edit', cwd: join(home, '.codex') }, o));
+      expect(whyCliFolder).toMatch(/where files decide how the members run/);
+      expect(whyCliFolder).not.toContain('Delete ');
+      // A former folder nested under the current agentHome whose account symlink points outside is still former.
+      const nestedFormer = join(o.agentHome!, 'nested-former');
+      mkdirSync(nestedFormer, { recursive: true });
+      const nestedLink = join(nestedFormer, 'claude-55667788');
+      symlinkSync(movedOut, nestedLink);
+      const whyNested = withLang('en', () =>
+        relayFolderRefusal({ permission: 'edit', cwd: movedOut }, { ...o, signInHomes: [nestedLink] }),
+      );
+      expect(whyNested).toContain('was in before');
+      expect(whyNested).toContain(`Delete ${nestedLink}`);
+    }
     rmSync(earlier, { recursive: true });
-    expect(agentFolderOverlap(work, moved)).toBeUndefined();
+    expect(agentFolderOverlap(work, { ...o, formerAgentHomes: [earlier] })).toBeUndefined();
     // As the settings give them.
     const options = agentFolderOptions({
       agentHome: o.agentHome!,
       accountsDir: o.agentHome!,
       formerAgentHomes: () => [earlier],
+      signInHomes: () => [oldAccount],
       bin: () => '',
       env: () => ({}),
     });
     expect(options.formerAgentHomes).toEqual([earlier]);
+    expect(options.signInHomes).toEqual([oldAccount]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    "refuses a working directory that holds a link on the way to the CLIs' own folder, a former one, or a CLI's folder",
+    () => {
+      const w = join(home, 'link-work');
+      const sibling = join(w, 'sibling');
+      const elsewhere = join(root, 'elsewhere-targets');
+      for (const d of [sibling, join(elsewhere, 'agents'), join(elsewhere, 'old-agents'), join(elsewhere, 'codex')]) {
+        mkdirSync(d, { recursive: true });
+      }
+      symlinkSync(elsewhere, join(w, 'lnk'));
+      // Direct link in `w` on the way to `agentHome`.
+      const linkedHome = join(w, 'lnk', 'agents');
+      expect(agentFolderOverlap(w, { ...o, agentHome: linkedHome })).toBe(linkedHome);
+      expect(agentFolderOverlap(sibling, { ...o, agentHome: linkedHome })).toBeUndefined();
+      // On case-insensitive macOS, spelling `w` with different letter case in the symlinked path still refuses `w`.
+      if (process.platform === 'darwin') {
+        const flipped = join(home, 'LINK-WORK', 'lnk', 'agents');
+        expect(agentFolderOverlap(w, { ...o, agentHome: flipped })).toBe(flipped);
+      }
+      // Indirect link: outside `w`, pointing to `w/lnk`.
+      symlinkSync(join(w, 'lnk'), join(root, 'indirect-to-w'));
+      const indirectHome = join(root, 'indirect-to-w', 'agents');
+      expect(agentFolderOverlap(w, { ...o, agentHome: indirectHome })).toBe(indirectHome);
+      expect(agentFolderOverlap(sibling, { ...o, agentHome: indirectHome })).toBeUndefined();
+      // Reached through `..` after a link into `w/inner` (raw string so `path.join()` does not collapse `to-inner/..`),
+      // with NO symlink inside `w` (`w/plain-target` is a plain folder; a run in `w` could still replace `w/inner` with a link).
+      const inner = join(w, 'inner');
+      mkdirSync(inner, { recursive: true });
+      mkdirSync(join(w, 'plain-target'), { recursive: true });
+      symlinkSync(inner, join(root, 'to-inner'));
+      symlinkSync(`${root}/to-inner/../plain-target`, join(root, 'dotdot-into-w'));
+      expect(agentFolderOverlap(w, { ...o, agentHome: join(root, 'dotdot-into-w') })).toBe(join(root, 'dotdot-into-w'));
+      expect(agentFolderOverlap(inner, { ...o, agentHome: join(root, 'dotdot-into-w') })).toBeUndefined();
+      // Even when `..` steps back out of `w` (`w/inner/../../elsewhere/agents`) with NO symlink in `w` at all,
+      // replacing `w/inner` with a symlink in `w` redirects `..`, so `w` must still be refused.
+      symlinkSync(`${root}/to-inner/../../elsewhere-targets/agents`, join(root, 'dotdot-out-of-w'));
+      expect(agentFolderOverlap(w, { ...o, agentHome: join(root, 'dotdot-out-of-w') })).toBe(join(root, 'dotdot-out-of-w'));
+      expect(agentFolderOverlap(inner, { ...o, agentHome: join(root, 'dotdot-out-of-w') })).toBeUndefined();
+      // Dangling symlink outside `w` pointing to a not-yet-created path inside `w`: `w` (and a cwd inside it) refused.
+      const danglingCodex = join(elsewhere, 'dangling-codex');
+      const danglingAgents = join(elsewhere, 'dangling-agents');
+      symlinkSync(join(w, 'not-made-codex'), danglingCodex);
+      symlinkSync(join(w, 'not-made-agents'), danglingAgents);
+      expect(agentFolderOverlap(w, { ...o, env: { CODEX_HOME: danglingCodex } })).toBe(danglingCodex);
+      expect(agentFolderOverlap(w, { ...o, agentHome: join(danglingAgents, 'sub') })).toBe(join(danglingAgents, 'sub'));
+      expect(agentFolderOverlap(join(w, 'not-made-agents', 'sub', 'proj'), { ...o, agentHome: join(danglingAgents, 'sub') })).toBe(
+        join(danglingAgents, 'sub'),
+      );
+      expect(agentFolderOverlap(sibling, { ...o, env: { CODEX_HOME: danglingCodex } })).toBeUndefined();
+      // Former folder reached through `w/lnk`: refused while it exists, allowed once deleted.
+      const linkedFormer = join(w, 'lnk', 'old-agents');
+      expect(agentFolderOverlap(w, { ...o, formerAgentHomes: [linkedFormer] })).toBe(linkedFormer);
+      expect(agentFolderOverlap(sibling, { ...o, formerAgentHomes: [linkedFormer] })).toBeUndefined();
+      rmSync(join(elsewhere, 'old-agents'), { recursive: true });
+      expect(agentFolderOverlap(w, { ...o, formerAgentHomes: [linkedFormer] })).toBeUndefined();
+      // A CLI's folder (`CODEX_HOME`) reached through `w/lnk`.
+      expect(agentFolderOverlap(w, { ...o, env: { CODEX_HOME: join(w, 'lnk', 'codex') } })).toBe(join(w, 'lnk', 'codex'));
+      // An unrelated loop outside `w` does not falsely refuse `w`.
+      symlinkSync(join(root, 'unrelated-b'), join(root, 'unrelated-a'));
+      symlinkSync(join(root, 'unrelated-a'), join(root, 'unrelated-b'));
+      expect(agentFolderOverlap(w, { ...o, agentHome: join(root, 'unrelated-a') })).toBeUndefined();
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('resolves realPath() in O(log m) realpath calls on long unresolvable link paths', () => {
+    const base = join(root, 'real-bench');
+    const baseLink = join(root, 'real-bench-link');
+    mkdirSync(base, { recursive: true });
+    symlinkSync(base, baseLink);
+    symlinkSync(join(base, 'loop-b'), join(base, 'loop-a'));
+    symlinkSync(join(base, 'loop-a'), join(base, 'loop-b'));
+    // A long path (~800 chars, ~200 segments) beneath an unresolvable link loop, reached through a symlinked prefix:
+    // must stay fast AND resolve the longest existing prefix (`baseLink` → `base`) while keeping the unresolvable tail.
+    const tail = Array.from({ length: 200 }, (_, i) => `d${i}`);
+    const deep = join(baseLink, 'loop-a', ...tail);
+    const t0 = performance.now();
+    const out = realPath(deep);
+    const elapsed = performance.now() - t0;
+    expect(out).toBe(join(base, 'loop-a', ...tail));
+    expect(elapsed).toBeLessThan(1000);
   });
 
   it('sees a folder still to be made through the links and letter case on its way', () => {
