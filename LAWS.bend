@@ -2536,6 +2536,43 @@ law durable_the_user_going_on_ends_the_hold:
   for h: Bool
   {Dur.hold_after(List.append(&2, Dur.HoldEvent, pre, Con{Dur.HoldAct{Dur.ByUserAfter{}}, Nil{}}), h) == False{} : Bool}
 
+# Who acts is read from when their act came in (`Act.at`, stamped on Harness Relay's clock), never from when it reaches
+# the chat. An act stamped now and delivered at once goes on, held or not, and ends the hold.
+law durable_an_act_stamped_now_goes_on:
+  for h: Bool
+  {Dur.starts_of(Dur.stand_gate(Dur.stamp_stand(h))) == True{} : Bool}
+
+law durable_an_act_stamped_now_ends_the_hold:
+  for h: Bool
+  {Dur.held_of(Dur.stand_gate(Dur.stamp_stand(h))) == False{} : Bool}
+
+# An act that came in before a Stop which still holds the chat when it reaches it (nothing since that Stop but more
+# Stops and Harness Relay's own starts), whatever came before, never starts, and leaves the chat held: a Stop pressed
+# while a message is sent, a time retried, a run winding down, outdates what came in before it.
+law durable_an_act_from_before_a_stop_that_holds_never_starts:
+  for pre: List<&2, Dur.Between>
+  for s: Dur.ActStand
+  for qs: List<&2, Dur.StillHeld>
+  {Dur.starts_of(Dur.stand_gate(Dur.stand_after(List.append(&2, Dur.Between, pre, Con{Dur.BStop{}, Dur.still_between(qs)}), s))) == False{} : Bool}
+
+law durable_an_act_from_before_a_stop_that_holds_keeps_the_hold:
+  for pre: List<&2, Dur.Between>
+  for s: Dur.ActStand
+  for qs: List<&2, Dur.StillHeld>
+  {Dur.held_of(Dur.stand_gate(Dur.stand_after(List.append(&2, Dur.Between, pre, Con{Dur.BStop{}, Dur.still_between(qs)}), s))) == True{} : Bool}
+
+# An act with no Stop pressed between when it came in and when it reaches the chat (the user going on meanwhile, Harness
+# Relay's own starts) starts, held or not when it came in, and ends the hold: however late it reaches the chat.
+law durable_an_act_with_no_stop_since_starts:
+  for ns: List<&2, Dur.NoStop>
+  for h: Bool
+  {Dur.starts_of(Dur.stand_gate(Dur.stand_after(Dur.no_stop_between(ns), Dur.stamp_stand(h)))) == True{} : Bool}
+
+law durable_an_act_with_no_stop_since_ends_the_hold:
+  for ns: List<&2, Dur.NoStop>
+  for h: Bool
+  {Dur.held_of(Dur.stand_gate(Dur.stand_after(Dur.no_stop_between(ns), Dur.stamp_stand(h)))) == False{} : Bool}
+
 # A run the user stopped, cut off by Harness Relay stopping before it wound down, goes no further at the restart, whatever
 # else is so: no turn of it, no step its end was about to take, no retry of its schedule's time. One they did not stop is
 # decided as before (`recovery_step()`), so every law of that holds for it.

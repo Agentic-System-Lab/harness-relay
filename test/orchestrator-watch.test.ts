@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { WATCH_LIMITS, type Conversation, type ConversationSchedule, type ScheduleTrigger, type ScheduleWatch } from '../src/shared/types';
+import { withLang } from '../src/server/i18n';
 import { forClient, scheduleForClient } from '../src/server/orchestrator';
 import { checkFiles, mailEvent, triggerKey, type WatchCheck, type WatchContext } from '../src/server/watch';
 import {
@@ -207,6 +208,57 @@ describe('automations that start when something happens', () => {
     expect(JSON.parse(sent[0]!.event!).mails.map((m: { uid: number }) => m.uid)).toEqual([6, 8]);
     expect(w(conv)!.held).toBeUndefined();
     expect(w(conv)!.lastUid).toBe(8);
+  });
+
+  it("keeps mail found while the team was busy held by the user's Stop that came after it, however often it is checked again, and sends it once they go on", async () => {
+    reset();
+    orchestrator.clock = () => now;
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    watching(conv);
+    newMail(5, 6);
+    await scheduler().watchTick();
+    // Found while a request holds the chat: held, when it was found kept.
+    let release!: () => void;
+    const busy = orchestrator.exclusive(conv.id, 'busy', () => new Promise<void>((r) => (release = r)));
+    now = T0 + WATCH_LIMITS.checkMinutes * MIN;
+    const found = now;
+    await scheduler().watchTick();
+    expect(w(conv)).toMatchObject({ lastUid: 5, held: expect.any(String), heldSince: found });
+    release();
+    await busy;
+    // The user's run, stopped after it was found.
+    let go!: () => void;
+    fake.gate = new Promise((r) => (go = r));
+    now += MIN;
+    await withLang('en', () => orchestrator.send(conv.id, 'something else'));
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(true));
+    now += MIN;
+    orchestrator.stop(conv.id);
+    go();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+    // Its next checks: held by the Stop, the source not asked again, when it was found kept.
+    const asked = given.length;
+    for (let i = 0; i < 3; i++) {
+      now += WATCH_LIMITS.checkMinutes * MIN;
+      await scheduler().watchTick();
+      await finish(conv.id);
+    }
+    expect(given).toHaveLength(asked);
+    expect(scheduled(conv)).toEqual([]);
+    expect(w(conv)).toMatchObject({ lastUid: 5, held: expect.stringContaining('You stopped the team'), heldSince: found });
+    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+    // The user goes on: the next check sends it.
+    await withLang('en', () => orchestrator.send(conv.id, 'go on'));
+    await finish(conv.id);
+    now += WATCH_LIMITS.checkMinutes * MIN;
+    await scheduler().watchTick();
+    await finish(conv.id);
+    expect(scheduled(conv)).toHaveLength(1);
+    expect(w(conv)!.held).toBeUndefined();
+    expect(w(conv)!.heldSince).toBeUndefined();
+    expect(w(conv)!.lastUid).toBe(6);
   });
 
   it('checks an automation that is off only when the user asks (Check now), and one check at a time', async () => {
@@ -629,6 +681,58 @@ describe('automations that start when something happens', () => {
     const sent = scheduled(conv);
     expect(sent).toHaveLength(1);
     expect(JSON.parse(sent[0]!.event!).files.map((f: { path: string }) => f.path)).toEqual(['invoice.pdf']);
+  });
+
+  it("keeps a file found while the team was busy held by the user's Stop that came after it, though each check sends it again, and sends it once they go on", async () => {
+    reset();
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    watching(conv, { repeat: { kind: 'event', triggers: [{ source: 'file', pattern: '*.pdf' }] } });
+    const checker = (t: Parameters<typeof checkFiles>[0], prev: ScheduleWatch | undefined, ctx: WatchContext) =>
+      checkFiles(t, prev, ctx.cwd, ctx.now, ctx.recordOnly, ctx.held);
+    const s = () => new Scheduler(store, orchestrator, () => now, checker as never);
+    now = Date.now();
+    orchestrator.clock = () => now;
+    await s().check(conv.id);
+    // An invoice arrives while the team is busy: held, when it was found kept.
+    writeFileSync(join(project, 'invoice.pdf'), 'pdf');
+    utimesSync(join(project, 'invoice.pdf'), (now - 60_000) / 1000, (now - 60_000) / 1000);
+    const busy = vi.spyOn(orchestrator, 'sendScheduled').mockResolvedValueOnce({ result: 'busy', reason: 'the team is busy' });
+    now += 60_000;
+    const found = now;
+    await s().check(conv.id);
+    busy.mockRestore();
+    expect(w(conv)).toMatchObject({ held: 'the team is busy', heldSince: found });
+    // The user's run, stopped after it was found.
+    let go!: () => void;
+    fake.gate = new Promise((r) => (go = r));
+    now += 1_000;
+    await withLang('en', () => orchestrator.send(conv.id, 'something else'));
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(true));
+    now += 1_000;
+    orchestrator.stop(conv.id);
+    go();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    // Each check finds it again and tries to send it (a folder is looked at all the same): held each time, when it was
+    // found kept, nothing sent.
+    for (let i = 0; i < 3; i++) {
+      now += 60_000;
+      await s().check(conv.id);
+      await finish(conv.id);
+    }
+    expect(scheduled(conv)).toEqual([]);
+    expect(w(conv)).toMatchObject({ held: expect.stringContaining('You stopped the team'), heldSince: found });
+    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
+    // The user goes on: the next check sends it.
+    await withLang('en', () => orchestrator.send(conv.id, 'go on'));
+    await finish(conv.id);
+    now += 60_000;
+    await s().check(conv.id);
+    await finish(conv.id);
+    const sent = scheduled(conv);
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]!.event!).files.map((f: { path: string }) => f.path)).toEqual(['invoice.pdf']);
+    expect(w(conv)!.held).toBeUndefined();
   });
 
   it("takes what is written while nothing is recorded (held, a failed check) as the team's, and a read-only run as no writer", async () => {

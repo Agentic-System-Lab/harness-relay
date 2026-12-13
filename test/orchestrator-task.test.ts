@@ -421,7 +421,7 @@ describe('a project message sent to a chat by name', () => {
     await sending.catch(() => undefined);
     await finish(a.id);
     expect(agentMessages(store.get(a.id)!)).toEqual([]);
-    expect(store.get(a.id)!.heldByStop).toBe(true);
+    expect(store.get(a.id)!.heldByStop).toEqual(expect.any(Number));
     store.addTaskMessage(g, { text: 'For A', to: { threadId: a.id, title: 'A' } });
     expect(orchestrator.wakeThread(a.id)).toBe(false);
     expect(calls).toEqual([]);

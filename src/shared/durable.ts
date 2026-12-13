@@ -80,8 +80,9 @@ export function canAdvancePhase(from: DurableRunPhase, to: DurableRunPhase): boo
  * What a restart does with a run it cut off (`Orchestrator.resumeInterrupted()`), whatever started it:
  * - `settle`: nothing to carry on, or the conversation was taken for something else meanwhile: the run is over;
  * - `wait_user`: a member asked the user: the answer carries it on, never Harness Relay by itself;
- * - `stopped`: the user's Stop holds the chat (`Conversation.heldByStop`): the run is over as a run they stopped is,
- *   nothing of it carried on or taken (no turn, no step its end was about to take, no retry of its schedule's time);
+ * - `stopped`: the user stopped this run (`DurableCheckpoint.stopped`): it is over as a run they stopped is, nothing of
+ *   it carried on or taken (no turn, no step its end was about to take, no retry of its schedule's time); what waits
+ *   then goes as the user's Stop says (`stopGate()`: held while it holds, else as anywhere the chat comes free);
  * - `retry_tracked`: a tracking schedule's run: its schedule tries it again, its own tries counted (`retryTracked()`);
  * - `resume_session` / `resume_fresh`: the team's turns carry on, the members cut off in their sessions after a
  *   shutdown, in fresh ones after a crash (one of their CLIs may still be running);
@@ -112,8 +113,8 @@ export interface RecoveryInput {
   /** A member asked the user (`Conversation.pause`). */
   waitingUser: boolean;
   /**
-   * The user's Stop holds the chat (`Conversation.heldByStop`): Harness Relay stopped (or crashed) before the run they
-   * stopped wound down, so its record was left `running`.
+   * The user stopped this run, as its own record says (`DurableCheckpoint.stopped`): Harness Relay stopped (or crashed)
+   * before it wound down, so its record was left `running`.
    */
   stopped: boolean;
   /** A tracking schedule's run that the schedule still counts on (`DurableCheckpoint.tracking.retries`). */
@@ -372,15 +373,27 @@ export function signalFailsWithRun(i: SignalRunEndInput): boolean {
 
 /**
  * Who a run's start, or a message put in the queue, comes from, for the user's Stop (`Conversation.heldByStop`):
- * - `relay`: Harness Relay itself: the messages that wait, a restart carrying a run on or taking the step its end was
- *   about to take, a retry of an automation's time or event, a turn put off until a usage limit reset, a job's end, a
- *   project's wake or planned first message, a fix the team checks start, the team a design made answering;
- * - `after`: the user or their automation acting after the chat's latest Stop: their message, a click that starts a run
- *   (Retry, Fix, a team confirmed), an automation's time or event as it comes, Run once now;
- * - `before`: the same, acted before the latest Stop, reaching the chat after it (a message steered into a turn the
- *   Stop ended, put in the queue instead).
+ * - `relay`: Harness Relay itself: the messages that wait, the step a restart takes, a retry of an automation's time or
+ *   event, a turn put off until a usage limit reset, a job's end, a project's wake or planned first message, a fix the
+ *   team checks start, the team a design made answering;
+ * - `after`: the user or their automation, whose act came in after the Stop that holds the chat: their message, a click
+ *   that starts a run (Retry, Fix, Skip, a team confirmed, Start now), an automation's time or event, Run once now;
+ * - `before`: the same, whose act came in before that Stop and reaches the chat after it (a message steered into a turn
+ *   the Stop ended, put in the queue instead; an automation's time that came due, or an event found, while the team was
+ *   busy, tried again).
  */
 export type StopActor = 'relay' | 'before' | 'after';
+
+/**
+ * Who acts (`StopActor`), from when: an act that came in at `at` on Harness Relay's clock (`Orchestrator.actNow()`: the
+ * user's, stamped once where it comes in; an automation's time, when it came due; its event, when first found), against
+ * the Stop that holds the chat since `since` (`Conversation.heldByStop`, on the same clock, which never gives one moment
+ * twice). No act: Harness Relay's own.
+ */
+export function stopActor(at: number | undefined, since: number | undefined): StopActor {
+  if (at === undefined) return 'relay';
+  return since === undefined || at > since ? 'after' : 'before';
+}
 
 /**
  * The user's Stop, one decision wherever a run would start (`Orchestrator.start()`), a message joins the queue

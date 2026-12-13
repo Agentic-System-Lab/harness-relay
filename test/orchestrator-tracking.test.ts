@@ -327,26 +327,37 @@ describe('a schedule that tracks a goal', () => {
     expect(stopped.schedule!.nextRunAt).toBe(T0 + 25 * HOUR);
   });
 
-  it("queues its retry while the user's Stop holds the chat, Harness Relay's own try: never started, the hold kept until the user goes on", async () => {
+  it("leaves its retry waiting while the user's Stop holds the chat, Harness Relay's own try: neither sent, queued nor counted, sent at the next look once the user goes on", async () => {
     const conv = tracked();
     const at = T0 + HOUR + 5 * MIN;
     conv.schedule!.tracking = { status: 'working', notes: [], retry: { due: T0 + HOUR, attempt: 1, at } };
     conv.schedule!.nextRunAt = at;
     store.saveSchedule(conv);
-    conv.heldByStop = true;
+    conv.heldByStop = T0;
     store.saveHeldByStop(conv);
-    now = at;
-    await scheduler().tick();
-    await finish(conv.id);
+    // Looked at again and again, for longer than a busy time is and past being late (`BUSY_RETRY_MS`, `MISSED_AFTER_MS`):
+    // it waits, never given up.
+    const s = scheduler();
+    for (const later of [0, 10, 40, 90]) {
+      now = at + later * MIN;
+      await s.tick();
+      await finish(conv.id);
+    }
     expect(calls).toEqual([]);
-    expect(store.get(conv.id)!.heldByStop).toBe(true);
-    expect(store.get(conv.id)!.queue).toHaveLength(1);
-    // The user goes on: it goes with their message.
+    expect(store.get(conv.id)!.heldByStop).toBe(T0);
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
+    expect(conv.schedule!.tracking!.retry).toEqual({ due: T0 + HOUR, attempt: 1, at });
+    expect(conv.schedule!.nextRunAt).toBe(at);
+    // The user goes on; the next look sends it.
     await orchestrator.send(conv.id, 'go on');
     await finish(conv.id);
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.prompt).toContain(conv.schedule!.text);
     expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    now += MIN;
+    await s.tick();
+    await finish(conv.id);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prompt).toContain(conv.schedule!.text);
   });
 
   /** A run of the schedule's time `due`, in flight when the server stopped (its record still `running`). */

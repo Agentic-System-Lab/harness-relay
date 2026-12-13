@@ -183,7 +183,7 @@ export interface TimerOptions {
 
 /** The same timer set again by its handler to look again later (`TimerOptions.payload`'s `tries`). */
 function looksAgain(payload: Record<string, unknown>): boolean {
-  return typeof payload.tries === 'number' && payload.tries > 0;
+  return (typeof payload.tries === 'number' && payload.tries > 0) || payload.waits === true;
 }
 
 /** When a reply says its member takes its turn again: the limit's reset a `usage_reset` timer was set to (`payload.at`). */
@@ -247,6 +247,8 @@ export class DurableRunStore {
     claims?: readonly string[];
     /** The signal that starts it, delivered to it with its record (`deliverSignal()`), its retry timer taken over. */
     signalId?: string;
+    /** Written with its record, in the same transaction (the user's Stop that its start ends: `Orchestrator.start()`). */
+    alongside?: () => void;
   }): DurableRunRecord {
     const ts = this.now();
     const rec: DurableRunRecord = {
@@ -274,8 +276,42 @@ export class DurableRunStore {
         .run(rec.id, rec.conversationId, rec.phase, rec.origin, JSON.stringify(rec.checkpoint), rec.resumes, rec.clean ? 1 : 0, ts, ts);
       this.log(rec.conversationId, rec.id, 'run_started', { origin: rec.origin, phase: rec.phase }, ts);
       if (opts.signalId) this.deliverInner(opts.signalId, rec.id, ts);
+      opts.alongside?.();
     });
     return rec;
+  }
+
+  /**
+   * The latest moment Harness Relay's clock for the user's Stop gave (`Orchestrator.tick()`; `app_settings`, key
+   * `relay_clock`), so that it never gives one twice, nor goes back, across a restart too, whatever the computer's clock
+   * says then: a Stop pressed after the restart comes after every act stamped before it (an automation's time or find,
+   * kept with its schedule). 0 before the first.
+   */
+  clockFloor(): number {
+    const row = this.db.prepare("SELECT value FROM app_settings WHERE key = 'relay_clock'").get() as { value: string } | undefined;
+    const at = Number(row?.value);
+    return Number.isSafeInteger(at) && at > 0 ? at : 0;
+  }
+
+  /** Keeps `at` as the latest moment the clock gave (`clockFloor()`), never one before the kept one. */
+  raiseClockFloor(at: number): void {
+    if (!Number.isSafeInteger(at) || at <= this.clockFloor()) return;
+    this.db
+      .prepare("INSERT INTO app_settings (key, value) VALUES ('relay_clock', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(String(at));
+  }
+
+  /**
+   * The user's Stop (`Store.saveStop()`, in its transaction): the chat's run still going, as its record is, is marked as
+   * one they stopped (`DurableCheckpoint.stopped`), so that a restart carries nothing of it on (`recoveryStep()`).
+   */
+  markStopped(convId: string): void {
+    this.db
+      .prepare(
+        `UPDATE durable_runs SET checkpoint = json_set(checkpoint, '$.stopped', json('true')), updated_at = ?
+          WHERE conversation_id = ? AND status = 'running'`,
+      )
+      .run(this.now(), convId);
   }
 
   /**
@@ -886,6 +922,22 @@ export class DurableRunStore {
    * before any turn of it began (`signalAtRestart()`). `retryFirstMs`: the
    * wait before its first retry, as the user's runtime limits have it now (`eventRetryMinutes`).
    */
+  /**
+   * A signal's try the user's Stop held back (`Orchestrator.retrySignal()`): not made, so not counted; its timer set
+   * again for `wakeAt`, a look again that the run log does not repeat (`looksAgain()`).
+   */
+  deferSignal(signalId: string, wakeAt: number): void {
+    const cur = this.getSignal(signalId);
+    if (!cur || cur.status !== 'pending') return;
+    this.scheduleTimer({
+      kind: 'signal_retry',
+      conversationId: cur.conversationId,
+      dedupeKey: `signal-retry:${signalId}`,
+      wakeAt,
+      payload: { signalId, waits: true },
+    });
+  }
+
   failSignal(
     signalId: string,
     opts: ({ runId: string; reason?: never } | { runId?: never; reason: 'queue full' | 'held' | 'not started' | 'restart' }) & {

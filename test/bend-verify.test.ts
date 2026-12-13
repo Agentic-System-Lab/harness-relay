@@ -109,6 +109,7 @@ import {
   shouldContinueAsNew,
   signalDisposition,
   heldForUser,
+  stopActor,
   stopGate,
   stopHoldAfter,
   type StopActor,
@@ -2792,6 +2793,96 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(held).toBe(dur.hold_after!(list, from));
           expect(starts).toBe(Number(dur.starts_along!(list, from)));
         }
+
+    // Who acts, from when (`stopActor()`): every act's time (none: Harness Relay's own) against every hold (none: not
+    // held), as the model says (`stop_actor`).
+    const bendTime = (at: number | undefined) => (at === undefined ? { $: 'NoAct' } : { $: 'ActAt', t: at });
+    const bendSince = (since: number | undefined) => (since === undefined ? { $: 'NotHeld' } : { $: 'HeldAt', t: since });
+    for (const at of [undefined, 0, 1, 2, 3])
+      for (const since of [undefined, 0, 1, 2, 3])
+        expect(actor[stopActor(at, since)], JSON.stringify({ at, since })).toBe(tag(dur.stop_actor!(bendTime(at), bendSince(since))));
+
+    // Who acts, from when, as the orchestrator stamps it (`actNow()`, `tick()`, `stopHold()`, `actorOf()`), whatever the
+    // computer's clock does (standing still, going back, behind the saved Stop after a restart): an act stamped in a chat
+    // held or not, then every run of up to four events before it reaches the chat (a Stop, the user going on, Harness
+    // Relay's own start, Harness Relay started again with the chat as saved), as the model says (`stamp_stand`,
+    // `stand_after`, `stand_actor`, `stand_held`, `stand_gate`; a restart changes nothing there).
+    {
+      const db = openDatabase(':memory:');
+      try {
+        type Inner = {
+          actNow: (id: string) => { at: number };
+          actorOf: (conv: Conversation, act: { at: number } | undefined) => StopActor;
+          stopHold: (id: string, event: StopHoldEvent) => void;
+          clock: () => number;
+        };
+        let store = new Store(db);
+        let inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
+        const restart = () => {
+          store = new Store(db);
+          const clock = inner.clock;
+          inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
+          // Its computer's clock behind every moment stamped before.
+          inner.clock = () => clock() - 1_000_000;
+        };
+        store.create({
+          id: 'stamps',
+          title: 'Stamps',
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: outDir },
+        });
+        const kinds = ['stop', 'goOn', 'other', 'restart'] as const;
+        const bendBetween: Record<(typeof kinds)[number], string> = { stop: 'BStop', goOn: 'BGoOn', other: 'BOther', restart: 'BOther' };
+        const traces = (n: number): (typeof kinds)[number][][] =>
+          n === 0 ? [[]] : traces(n - 1).flatMap((r) => kinds.map((e) => [...r, e]));
+        for (const [clockName, clock] of [
+          ['still', () => () => 1_000],
+          [
+            'back',
+            () => {
+              let c = 1_000_000;
+              return () => (c -= 7);
+            },
+          ],
+        ] as const) {
+          inner.clock = clock();
+          for (let len = 0; len <= 4; len++)
+            for (const evs of traces(len))
+              for (const held of [false, true]) {
+                let conv = store.get('stamps')!;
+                // From a chat held (the user's Stop) or not (an act of theirs after it).
+                inner.stopHold(conv.id, held ? 'stop' : inner.actorOf(conv, inner.actNow(conv.id)));
+                expect(conv.heldByStop !== undefined).toBe(held);
+                const act = inner.actNow(conv.id);
+                for (const e of evs) {
+                  if (e === 'restart') {
+                    restart();
+                    conv = store.get('stamps')!;
+                  } else
+                    inner.stopHold(conv.id, e === 'stop' ? 'stop' : e === 'goOn' ? inner.actorOf(conv, inner.actNow(conv.id)) : 'relay');
+                }
+                const by = inner.actorOf(conv, act);
+                const h = conv.heldByStop !== undefined;
+                const list = evs.reduceRight<unknown>((tail, e) => ({ $: 'Con', head: { $: bendBetween[e] }, tail }), { $: 'Nil' });
+                const stand = dur.stand_after!(list, dur.stamp_stand!(held));
+                const label = JSON.stringify({ clockName, held, evs });
+                expect(actor[by], label).toBe(tag(dur.stand_actor!(stand)));
+                expect(h, label).toBe(dur.stand_held!(stand));
+                const gate = dur.stand_gate!(stand) as { held: boolean; starts: boolean };
+                expect(stopGate(h, by), label).toEqual({ starts: gate.starts, held: gate.held });
+                // Saved as it is in memory.
+                expect(new Store(db).get(conv.id)!.heldByStop, label).toBe(conv.heldByStop);
+              }
+        }
+      } finally {
+        db.close();
+      }
+    }
 
     // What holds a chat for the user: every combination of the six holds.
     for (let bits = 0; bits < 64; bits++) {

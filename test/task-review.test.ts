@@ -617,6 +617,51 @@ describe('a project that goes on by itself', () => {
     expect(store.taskOpenings(g)).toEqual([]);
   });
 
+  it("keeps a waiting task's first message while the user's Stop holds its chat as its tasks let it go, and sends it on their Start now or Read, which end the hold", async () => {
+    const g = project_('auto');
+    fake.gate = new Promise(() => undefined);
+    const heldByStop = (id: string) => {
+      const c = store.get(id)!;
+      c.heldByStop = Date.now();
+      store.saveHeldByStop(c);
+    };
+    for (const how of ['start', 'read'] as const) {
+      const [schema, api] = twoTasks(g);
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build the endpoints', false);
+      // Held by a Stop of the user's in it (a fixed command's card, say).
+      heldByStop(api.id);
+      // Its tasks let it go: Harness Relay's own start, which the Stop holds back; the message kept.
+      store.setTaskDepends(api.id, g, []);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      orchestrator.releaseOpenings(g);
+      await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+      warn.mockRestore();
+      expect(userMessages(api.id), how).toEqual([]);
+      expect(
+        store.taskOpenings(g).map((o) => o.convId),
+        how,
+      ).toContain(api.id);
+      expect(store.get(api.id)!.heldByStop, how).toEqual(expect.any(Number));
+      // The user's own act: sent, the hold ended.
+      if (how === 'start') await orchestrator.openTaskNow(api.id);
+      else {
+        store.addTaskMessage(g, { from: from(schema), to: to(api), text: 'The users table has an email column.' });
+        await orchestrator.readTaskMessages(g, api.id);
+      }
+      expect(
+        userMessages(api.id).map((m) => textOf(m)),
+        how,
+      ).toEqual(['Build the endpoints']);
+      expect(
+        store.taskOpenings(g).map((o) => o.convId),
+        how,
+      ).not.toContain(api.id);
+      expect(store.get(api.id)!.heldByStop, how).toBeUndefined();
+      await orchestrator.stop(api.id);
+    }
+  });
+
   it('starts a waiting task with its first message when the user reads its waiting messages now', async () => {
     const g = project_('auto');
     const [schema, api] = twoTasks(g);

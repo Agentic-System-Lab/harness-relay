@@ -228,7 +228,7 @@ describe('secrets cards', () => {
     const { msg, part } = partOf(conv.id, 'secrets');
     // Held by the user's Stop (as one read back after a restart is).
     const held = store.get(conv.id)!;
-    held.heldByStop = true;
+    held.heldByStop = Date.now();
     store.saveHeldByStop(held);
     const refused = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new HttpError(409, 'busy'));
     await withLang('en', () => orchestrator.answerSecrets(conv.id, msg.id, part.id, { decline: true }));
@@ -566,7 +566,7 @@ describe('fixed command cards', () => {
     }
   });
 
-  it("stops from the chat's Stop too, which the chat offers while it runs; and stops once its command is removed in Settings", async () => {
+  it("stops from the chat's Stop too, which the chat offers while it runs, holding the chat only with nothing of the team's going; and stops once its command is removed in Settings", async () => {
     const { conv, msg, part } = await propose();
     const { id } = await saveSeen(conv.id, msg.id, part.id);
     const deps = orchestrator.fixedCommandDeps;
@@ -597,21 +597,46 @@ describe('fixed command cards', () => {
       expect(offered.at(-1)).toBe(false);
       expect(held.at(-1)).toBe(false);
       // As when it stops the team, the chat's Stop holds the chat for the user until they go on (`heldByStop`).
-      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
       await orchestrator.send(conv.id, 'go on');
       expect(store.get(conv.id)!.heldByStop).toBeUndefined();
       await finish(conv.id);
-      // Its card's own Stop is the user's Stop too: it holds the chat the same way, until they go on.
+      // Its card's own Stop is the user's Stop too: with nothing of the team's going, it holds the chat the same way, until
+      // they go on.
       h.aborted = false;
       await orchestrator.tryCommand(conv.id, id);
       await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run?.status).toBe('running'));
       orchestrator.stopCommand(conv.id, id);
       await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run).toMatchObject({ status: 'error', stopped: true }));
       expect(h.aborted).toBe(true);
-      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
       await orchestrator.send(conv.id, 'go on again');
       expect(store.get(conv.id)!.heldByStop).toBeUndefined();
       await finish(conv.id);
+      // While the team's run goes on (a read-only one, which leaves the folder to the command), its card's Stop stops the
+      // command alone: that run is not the user's to hold back, and what waits for it goes on as it ends.
+      h.aborted = false;
+      const live = store.get(conv.id)!;
+      live.settings = { ...live.settings, permission: 'read-only' };
+      store.saveMeta(live);
+      // (A plain reply: one asking for a secret would hold what waits for the user's answer.)
+      fake.reply = () => 'OK.';
+      let release!: () => void;
+      fake.gate = new Promise((r) => (release = r));
+      calls.length = 0;
+      await orchestrator.send(conv.id, 'work');
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      await orchestrator.tryCommand(conv.id, id);
+      await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run?.status).toBe('running'));
+      expect(await orchestrator.send(conv.id, 'NEXT')).toEqual({ queued: true });
+      orchestrator.stopCommand(conv.id, id);
+      await vi.waitFor(() => expect(h.aborted).toBe(true));
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+      release();
+      fake.gate = Promise.resolve();
+      await finish(conv.id);
+      expect(calls.some((c) => c.prompt.includes('NEXT'))).toBe(true);
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
 
       // Removed in Settings while it runs (the route calls forgetCommand()): its run stops.
       h.aborted = false;
@@ -1667,6 +1692,47 @@ describe('a schedule that runs a fixed command first', () => {
     const { conv, id } = await scheduled();
     const { Store } = await import('../src/server/store');
     expect(new Store(db).get(conv.id)!.schedule!.command).toBe(id);
+  });
+
+  it('runs no fixed command once Harness Relay is stopping: neither its schedule (only the command too) nor its card', async () => {
+    const { conv, id } = await scheduled();
+    const only = await scheduled();
+    only.conv.schedule = { ...only.conv.schedule!, commandOnly: true };
+    store.saveSchedule(only.conv);
+    let ran = 0;
+    play = () => {
+      ran++;
+      return { code: 10, stdout: 'found' };
+    };
+    const closing = orchestrator as unknown as { closing: boolean };
+    try {
+      orchestrator.stopAll();
+      expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toEqual({
+        result: 'busy',
+        reason: 'The server is shutting down',
+      });
+      // One that runs only its command: tried again at the next start, nothing said (never a failed run's note).
+      expect(await withLang('en', () => orchestrator.sendScheduled(only.conv.id))).toEqual({
+        result: 'busy',
+        reason: 'The server is shutting down',
+      });
+      expect(store.get(only.conv.id)!.messages).toEqual([]);
+      // Its card too (Try it): ended at once, said why, nothing run.
+      const cmd = settings.handoffs.command(id)!;
+      const run = await withLang('en', () =>
+        (
+          orchestrator as unknown as {
+            executeCommand: (c: unknown, cmd: unknown, source: string, o: object) => Promise<{ status: string; reason?: string }>;
+          }
+        ).executeCommand(conv, cmd, 'try', {}),
+      );
+      expect(run).toMatchObject({ status: 'error', reason: 'The server is shutting down' });
+      expect(ran).toBe(0);
+      expect(calls).toHaveLength(0);
+      expect(store.get(conv.id)!.messages.some((m) => m.author.kind === 'user')).toBe(false);
+    } finally {
+      closing.closing = false;
+    }
   });
 
   it('sends nothing when it found nothing (exit code 0): no model runs', async () => {

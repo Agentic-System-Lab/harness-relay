@@ -2837,7 +2837,7 @@ describe('a team design waiting for confirmation', () => {
       const conv = await waiting();
       // Held by the user's Stop (a card's command they stopped while the design waited, say).
       const live = store.get(conv.id)!;
-      live.heldByStop = true;
+      live.heldByStop = Date.now();
       store.saveHeldByStop(live);
       const res =
         how === 'confirm'

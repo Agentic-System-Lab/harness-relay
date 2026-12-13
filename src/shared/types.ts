@@ -3885,6 +3885,11 @@ export interface ScheduleWatch {
   failures?: number;
   /** Something new was found but the team could not take it: why. Sent at a later check, with what came since. */
   held?: string;
+  /**
+   * When what is held was first found: the automation's act for the user's Stop (`stopActor()`), so that what it found
+   * before a Stop waits for the user to go on, however often it is found again.
+   */
+  heldSince?: number;
   /** At its last check, the mail server was telling Harness Relay when mail arrives (IMAP IDLE): checked at once then. */
   listening?: boolean;
 }
@@ -4223,6 +4228,12 @@ export interface DurableCheckpoint {
    * press for each (`cutOffAtRestart()`).
    */
   design?: DurableDesign;
+  /**
+   * The user stopped this run (their Stop, the chat's or a message's "Stop and ask this instead": `Orchestrator.stopHold()`,
+   * written with the hold): a restart that finds it still `running` carries nothing of it on (`recoveryStep()`'s
+   * `stopped`), whatever the user did since.
+   */
+  stopped?: true;
   lang?: Lang;
   at: number;
 }
@@ -4409,12 +4420,14 @@ export interface Conversation {
   /** An agent asked the user something and the team waits for the answer. */
   pause?: RunPause;
   /**
-   * The user pressed Stop, and has not gone on since: Harness Relay starts nothing here by itself (`userHolds()`),
-   * neither the messages that wait, a job's end, a turn put off until a usage limit reset, nor a project's wake, until
-   * the user goes on (`stopHoldAfter()`): a run that starts, theirs or their automation's (`start()`), or a message of
-   * theirs or their automation's that waits in the queue (`enqueue()`). Saved in `conversations.held_by_stop`, schema 74.
+   * The user pressed Stop, and has not gone on since: when, on Harness Relay's clock (`Orchestrator.actNow()`). Harness
+   * Relay starts nothing here by itself (`userHolds()`), neither the messages that wait, a job's end, a turn put off
+   * until a usage limit reset, a retry, nor a project's wake, nor anything the user or their automation did before that
+   * moment, until the user goes on (`stopGate()`, `stopActor()`): a run that starts, theirs or their automation's, from
+   * an act that came in after it (`start()`), or a message of theirs or their automation's from then that waits in the
+   * queue (`enqueue()`). Saved in `conversations.held_by_stop` (0: not held), schema 74.
    */
-  heldByStop?: true;
+  heldByStop?: number;
   /** A message the team is sent at set times. */
   schedule?: ConversationSchedule;
   /** It was branched from another conversation (see `ConversationBranch`). */

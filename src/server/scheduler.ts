@@ -114,8 +114,11 @@ export class Scheduler {
   private stopped = false;
   /** When the durable tables were last kept short: the store did at its start (`Store`), taken as the first tick. */
   private prunedAt?: number;
-  /** Conversations whose due time was found busy: that time, and when it was first tried. Retried, not missed. */
-  private retrying = new Map<string, { due: number; since: number }>();
+  /**
+   * Conversations whose due time was tried already: that time, and when it was first found busy (none while only the
+   * user's Stop held it: `held`). Retried, not missed.
+   */
+  private retrying = new Map<string, { due: number; since?: number }>();
   /** The checks of what automations wait for, under way: one at a time for each (whether it is the user's own). */
   private checks = new Map<string, { done: Promise<void>; force: boolean }>();
   /** The one more check asked for after the one under way (`check(…, again)`). */
@@ -322,7 +325,9 @@ export class Scheduler {
     // Not for files: the folder is looked at all the same (it is on this computer), so that a file that
     // arrives while one waits for the team is held with it, never taken for the team's later.
     const hold =
-      prev?.held && !force && trigger.source !== 'file' ? withLang(s.lang, () => this.orchestrator.scheduledHold(convId)) : undefined;
+      prev?.held && !force && trigger.source !== 'file'
+        ? withLang(s.lang, () => this.orchestrator.scheduledHold(convId, prev.heldSince))
+        : undefined;
     // The team writes in the folder now, or did since the last check: only recorded. (A run another
     // trigger's message just started writes there too, but what was there before it is not its own:
     // the folder is taken as it was just before that message went, its write count too.)
@@ -387,7 +392,10 @@ export class Scheduler {
     // started); with nothing else holding them, it is that the team writes there, or just did.
     const stillHeld =
       recordOnly && prev?.held && prev.heldFiles
-        ? { held: withLang(s.lang, () => this.orchestrator.scheduledHold(convId) ?? t().scheduleFolderWritten) }
+        ? {
+            held: withLang(s.lang, () => this.orchestrator.scheduledHold(convId, prev.heldSince) ?? t().scheduleFolderWritten),
+            ...(prev.heldSince !== undefined ? { heldSince: prev.heldSince } : {}),
+          }
         : {};
     const seen: ScheduleWatch = {
       key,
@@ -431,6 +439,8 @@ export class Scheduler {
           eventSource: trigger.source,
           from,
           signalId: signal.id,
+          // What it found waited since it was first found: the automation acted then, for the user's Stop.
+          ...(prev?.held && prev.heldSince !== undefined ? { came: prev.heldSince } : {}),
         });
       } catch (err) {
         // Not sent: tried again as a send that failed is (`signal_retry`).
@@ -442,7 +452,7 @@ export class Scheduler {
       // never found again for a second run. Held, it is found again by a later check: not sent again by the signal too.
       this.orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'retry' });
       if (sent.result === 'sent' || sent.result === 'queued') round.started = true;
-      if (sent.result === 'busy' || sent.result === 'skipped') {
+      if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'held') {
         if (conv.schedule !== s) return;
         // Not seen yet: a later check finds it again, with what came meanwhile, in one run.
         const { error: _e, failures: _f, listening: _l, ...kept } = prev ?? { key, nextCheckAt: seen.nextCheckAt };
@@ -453,6 +463,8 @@ export class Scheduler {
           nextCheckAt: nextCheckAt(this.now()),
           ...(listening ? { listening } : {}),
           held: sent.reason ?? t().scheduleBusy,
+          // When it was first found, kept however often it is found again (`ScheduleWatch.heldSince`).
+          heldSince: prev?.held && prev.heldSince !== undefined ? prev.heldSince : now,
           // The files it found, as they are now: kept unseen through what the team writes meanwhile.
           ...heldOf(found.found, pending),
           ...(writes ? { writes } : {}),
@@ -499,24 +511,33 @@ export class Scheduler {
     const retry = s.tracking?.retry?.at === due ? s.tracking.retry : undefined;
     const late = now - due > MISSED_AFTER_MS;
     const busyFor = this.retrying.get(convId);
-    const since = busyFor?.due === due ? busyFor.since : undefined;
+    // Tried already (busy, or held by the user's Stop): never counted as missed for being late. Since when it was busy.
+    const tried = busyFor?.due === due;
+    const since = tried ? busyFor.since : undefined;
     // Notes and the run's system messages are written in the language the schedule was saved in.
     await withLang(s.lang, async () => {
       let outcome: Outcome;
-      if (late && since === undefined && s.missed === 'skip') {
+      if (late && !tried && s.missed === 'skip') {
         outcome = { result: 'missed' };
       } else if (retry && s.tracking?.notes.some((n) => n.at >= retry.due)) {
         // A report on the goal came after that time's run failed (the user's Retry of it, say): not tried again.
         outcome = { result: 'skipped', reason: t().trackingRetryNotNeeded };
       } else {
-        // A retry is Harness Relay's own send, which the user's Stop holds back (`again`); a time as it comes is the
-        // automation's.
+        // A retry is Harness Relay's own send, which the user's Stop holds back (`again`); a time is the automation's,
+        // acting when it came due, however often it is tried again (`came`).
         const sent = await this.orchestrator.sendScheduled(convId, retry?.due ?? due, {
           attempt: retry?.attempt ?? 0,
           retries: true,
-          ...(retry ? { again: true } : {}),
+          ...(retry ? { again: true } : { came: due }),
         });
         if (this.stopped) return; // shutting down: the time is still due when the server is back
+        if (sent.result === 'held') {
+          // The user's Stop holds the chat, and this is Harness Relay's own try or a time that came before the Stop: it
+          // waits for them to go on, looked at again at the next look, never missed nor given up meanwhile, its busy
+          // tries counted afresh once they did.
+          this.retrying.set(convId, { due });
+          return;
+        }
         if (sent.result === 'busy') {
           // Tried again at the next look; after a while, given up.
           if (now - (since ?? now) < BUSY_RETRY_MS) {

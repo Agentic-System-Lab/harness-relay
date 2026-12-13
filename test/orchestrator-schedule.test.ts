@@ -7,8 +7,9 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../src/server/errors';
+import { withLang } from '../src/server/i18n';
 import { TEAM_WORKTREE, type Conversation, type ConversationSchedule, type ConversationSettings } from '../src/shared/types';
 import {
   agentMessages,
@@ -45,6 +46,10 @@ describe('schedules', () => {
   const T0 = Date.UTC(2026, 0, 5, 8, 0);
   let now = T0;
   const scheduler = () => new Scheduler(store, orchestrator, () => now);
+  // One clock, as on the server: the user's Stop and an automation's times are compared on it (`stopActor()`).
+  beforeEach(() => {
+    orchestrator.clock = () => now;
+  });
   /** Give the conversation a schedule (English notes, every hour from T0, due at T0 + 1 h). */
   const schedule = (conv: Conversation, s: Partial<ConversationSchedule> = {}) => {
     conv.schedule = {
@@ -955,6 +960,8 @@ describe('schedules', () => {
   });
 
   it("asks when a scheduled send also delivers the user's own waiting message", async () => {
+    // Before its time: the user's Stop comes before it.
+    now = T0;
     const conv = solo();
     schedule(conv);
     hold('Alice');
@@ -1160,7 +1167,7 @@ describe('schedules', () => {
       await finish(conv.id);
       conv.agents = [agents[0]!];
       expect(orchestrator.teamSetByHand(conv, true)).toBe(true);
-      expect(orchestrator.startConfirmed(conv)).toBe(false);
+      expect(orchestrator.startConfirmed(conv, false, undefined)).toBe(false);
       expect(orchestrator.isRunning(conv.id)).toBe(false);
     });
 
@@ -1187,6 +1194,45 @@ describe('schedules', () => {
       await finish(conv.id);
       expect(said(conv).slice(-3)).toEqual(['Weekly report', '@Alice', '@Bob']);
       expect(conv.schedule).toMatchObject({ lastResult: 'sent', lastRunAt: T0 + HOUR, enabled: false }); // the one time went out
+    });
+
+    it('sends what waits once the user confirms the team designed for the automation after their Stop: their own act, which ends the hold', async () => {
+      const conv = forSchedule();
+      let release!: () => void;
+      fake.leadGate = new Promise((r) => (release = r));
+      await orchestrator.designForSchedule(conv.id);
+      // The user writes while the lead agent designs; then their Stop holds the chat (a fixed command's, say).
+      expect(await orchestrator.send(conv.id, 'WAITING')).toEqual({ queued: true });
+      release();
+      await finish(conv.id);
+      const live = store.get(conv.id)!;
+      live.heldByStop = Date.now();
+      store.saveHeldByStop(live);
+      calls.length = 0;
+      orchestrator.confirmPlan(conv.id, planOf(conv).id);
+      await finish(conv.id);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls[0]!.prompt).toContain('WAITING');
+      expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+      expect(conv.queue ?? []).toEqual([]);
+    });
+
+    it('sends nothing once Harness Relay is stopping: busy, tried again at the next start, nothing said', async () => {
+      const conv = solo();
+      schedule(conv);
+      const closing = orchestrator as unknown as { closing: boolean };
+      orchestrator.stopAll();
+      try {
+        expect(await withLang('en', () => orchestrator.sendScheduled(conv.id))).toEqual({
+          result: 'busy',
+          reason: 'The server is shutting down',
+        });
+      } finally {
+        closing.closing = false;
+      }
+      expect(calls).toHaveLength(0);
+      expect(conv.messages).toEqual([]);
+      expect(store.durable.listRuns(conv.id)).toEqual([]);
     });
 
     it('gives up on a time after a while when nobody confirms the team, and refuses what it cannot design for', async () => {

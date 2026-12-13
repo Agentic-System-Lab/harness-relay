@@ -710,7 +710,7 @@ describe('team checks: commands', () => {
     release();
     fake.gate = Promise.resolve();
     await finish(conv.id);
-    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
     // Check again; meanwhile the user writes: it waits for the commands' result, and they went on.
     let open!: () => void;
     orchestrator.checkCommandDeps = gated(new Promise((r) => (open = r)));
@@ -743,7 +743,7 @@ describe('team checks: commands', () => {
     await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
     await finish(conv.id);
     expect(calls).toHaveLength(before);
-    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(store.get(conv.id)!.heldByStop).toEqual(expect.any(Number));
     expect(conv.queue?.map(textOf)).toEqual(['MEANWHILE']);
     await orchestrator.send(conv.id, 'go on');
     await finish(conv.id);
@@ -759,7 +759,7 @@ describe('team checks: commands', () => {
     await finish(conv.id);
     const card = lastCard(conv);
     const live = store.get(conv.id)!;
-    live.heldByStop = true;
+    live.heldByStop = Date.now();
     store.saveHeldByStop(live);
     fake.during = (name) => name === 'Bob' && writeFileSync(join(project, '.env'), 'A=1\n');
     calls.length = 0;
@@ -767,6 +767,33 @@ describe('team checks: commands', () => {
     await finish(conv.id);
     expect(calls.map((c) => c.name)).toEqual(['Bob']);
     expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+
+  it('goes on with what waits when the user skips the result after their Stop: their own act, which starts it and ends the hold', async () => {
+    const conv = checked();
+    let open!: () => void;
+    // Written during the last turn: it waits for the user while the result fails.
+    fake.gates.Bob = new Promise((r) => (open = r));
+    fake.during = (name) => name === 'Bob' && writeFileSync(join(project, '.env'), 'A=2\n');
+    await orchestrator.send(conv.id, 'go');
+    await vi.waitFor(() => expect(calls.some((c) => c.name === 'Bob')).toBe(true));
+    expect((await orchestrator.send(conv.id, 'WAITING')).queued).toBe(true);
+    open();
+    await finish(conv.id);
+    fake.during = undefined;
+    expect(lastCard(conv).checks!.status).toBe('failed');
+    expect(conv.queue?.map(textOf)).toEqual(['WAITING']);
+    // Then the user's Stop holds the chat (one of a fixed command's, say).
+    const live = store.get(conv.id)!;
+    live.heldByStop = Date.now();
+    store.saveHeldByStop(live);
+    calls.length = 0;
+    orchestrator.skipChecks(conv.id, lastCard(conv).id);
+    await finish(conv.id);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[0]!.prompt).toContain('WAITING');
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    expect(conv.queue ?? []).toEqual([]);
   });
 
   it('tries a command on the working directory as it is, posting nothing', async () => {
