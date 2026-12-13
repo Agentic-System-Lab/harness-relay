@@ -796,6 +796,25 @@ describe('team checks: commands', () => {
     expect(conv.queue ?? []).toEqual([]);
   });
 
+  it('keeps the hold when the user skips a failed result after their Stop with nothing waiting: nothing starts, the chat still waits for them', async () => {
+    const conv = checked();
+    fake.during = (name) => name === 'Bob' && writeFileSync(join(project, '.env'), 'A=2\n');
+    await orchestrator.send(conv.id, 'go');
+    await finish(conv.id);
+    fake.during = undefined;
+    expect(lastCard(conv).checks!.status).toBe('failed');
+    expect(conv.queue ?? []).toEqual([]);
+    const live = store.get(conv.id)!;
+    live.heldByStop = true;
+    store.saveHeldByStop(live);
+    calls.length = 0;
+    orchestrator.skipChecks(conv.id, lastCard(conv).id);
+    await finish(conv.id);
+    expect(calls).toEqual([]);
+    expect(lastCard(conv).checks!.skippedAt).toBeDefined();
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+  });
+
   it('tries a command on the working directory as it is, posting nothing', async () => {
     const conv = commanded('true');
     orchestrator.checkCommandDeps = gated(Promise.resolve());

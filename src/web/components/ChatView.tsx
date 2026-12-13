@@ -24,6 +24,7 @@ import {
   type SkillRequest,
 } from '../../shared/types';
 import { api, ApiError, orCreateCwd, type AttachmentUpload } from '../api';
+import { sendsAgainPlain } from '../followUpRoute';
 import {
   DealtReplies,
   filePreviewTarget,
@@ -1573,10 +1574,8 @@ export function ChatView({
       try {
         await api.send(conv.id, text, attachments, interrupt, followUp, skills);
       } catch (e) {
-        // The member who answered last, by default (not a reply the user picked), and the team started
-        // something meanwhile (an automation, an automatic fix): sent as an ordinary message, it queues.
-        // Never skills: they are for their members now, or not at all (the box keeps them).
-        if (!(e instanceof ApiError && e.status === 409 && followUp && followUp !== 'team' && !followUpChoice && !skills)) throw e;
+        // Sent as an ordinary message, it queues, when the team started something meanwhile (`sendsAgainPlain()`).
+        if (!sendsAgainPlain(e, followUp, Boolean(followUpChoice), Boolean(skills))) throw e;
         await api.send(conv.id, text, attachments, interrupt);
       }
       setFollowUpChoice(undefined);

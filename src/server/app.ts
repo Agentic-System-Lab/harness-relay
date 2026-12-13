@@ -545,6 +545,13 @@ export function createApp({
     });
   });
 
+  // A write to a conversation takes the user's act as it reaches the server, before its body is read: a Stop they
+  // press while the rest of it is on its way (a large upload, say) outdates it (`Orchestrator.actsFrom()`).
+  // (`/:id/*` matches `/api/conversations/:id` itself too.)
+  app.use('/api/conversations/:id/*', (c, next) =>
+    ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) ? next() : orchestrator.actsFrom(c.req.param('id'), next),
+  );
+
   /**
    * What a request takes without a signed-in browser: asking whether it is one, signing in, and the page
    * an OAuth provider sent the browser back to posting what it got (its state is the proof: the
@@ -2634,7 +2641,8 @@ export function createApp({
     };
     if (!b.agents && !b.settings) return save(); // renaming is fine while the team replies
     let confirmed = false;
-    // The user acting now, for their Stop: the team set by hand answers as their act (`startConfirmed()`).
+    // The user acting, as this request reached the server, for their Stop: the team set by hand answers as their act
+    // (`startConfirmed()`).
     const act = orchestrator.userAct(conv.id);
     // Reserved while the workspace is prepared, so no run starts with half-changed settings.
     const res = await orchestrator.exclusive(
@@ -3041,8 +3049,8 @@ export function createApp({
   // Send the schedule's message now, as it would be sent when it comes due (its times stay as they are).
   // `chatId`: the conversation it opened, for a schedule that opens a new one each time.
   app.post('/api/conversations/:id/schedule/run', async (c) => {
-    // The user's own click: it goes after their Stop (`stopGate()`), so it is never `held`, and ends it when it sends
-    // the team its message.
+    // The user's own click: it goes after their Stop (`stopGate()`), and ends it when it sends the team its message;
+    // `held` only when they pressed Stop while it was on its way (its fixed command running, say).
     const sent = await orchestrator.sendScheduled(c.req.param('id'), undefined, { byUser: true });
     if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed' || sent.result === 'held') {
       const reason = sent.reason ?? t().scheduleBusy;

@@ -3134,9 +3134,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     // The same, as the orchestrator keeps the hold (`stopHold()`) and tells who acts (`userAct()`, `actorOf()`), and
     // saves it: from a chat held or not, every run of up to five events: a Stop, an act of the user's reaching the server
     // (`take`, its count of Stops kept), that act reaching the chat (`land`, the oldest one taken: the user's, or Harness
-    // Relay's once a Stop came after it, as `act_actor` says from the Stops since), any other start, and Harness Relay
+    // Relay's once a Stop came after it, as `act_after` says from what came since), any other start, and Harness Relay
     // started again with the chat as saved (what was on its way gone with the server). The hold in memory and as saved
-    // after each, as the model says (`hold_after`).
+    // after each, as the model says (`hold_after`). Then, a request on the chat (`actsFrom()`), every run of up to five
+    // events while it is handled: a Stop of the user's, its own Stop, anything else; who its act is as it reaches the
+    // chat, as `act_after` says.
     {
       const db = openDatabase(':memory:');
       try {
@@ -3144,7 +3146,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           userAct: (id: string) => Act;
           actorOf: (id: string, act: Act | undefined) => StopActor;
           stopHold: (id: string, event: StopHoldEvent) => void;
+          actsFrom: <T>(id: string, fn: () => T) => T;
+          requests: { exit: <T>(fn: () => T) => T };
         };
+        const bendList = (items: unknown[]) => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+        const actorAfter = (evs: string[]) =>
+          tag(dur.act_after!(bendList(evs.map(($) => ({ $ })))) as string) === 'ByUser' ? 'user' : 'relay';
         let store = new Store(db);
         let inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
         store.create({
@@ -3167,8 +3174,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             for (const from of [false, true]) {
               inner.stopHold('holds', from ? 'stop' : inner.actorOf('holds', inner.userAct('holds')));
               const model: unknown[] = [];
-              // The acts on their way, oldest first, each with the Stops pressed since it was taken.
-              const onTheirWay: { act: Act; since: number }[] = [];
+              // The acts on their way, oldest first, each with what came since it was taken.
+              const onTheirWay: { act: Act; since: string[] }[] = [];
               for (const e of evs) {
                 if (e === 'restart') {
                   store = new Store(db);
@@ -3176,21 +3183,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   onTheirWay.length = 0;
                   continue;
                 }
+                for (const a of onTheirWay) a.since.push(e === 'stop' ? 'ActStop' : 'ActOther');
                 if (e === 'take') {
-                  onTheirWay.push({ act: inner.userAct('holds'), since: 0 });
+                  onTheirWay.push({ act: inner.userAct('holds'), since: [] });
                   continue;
                 }
                 let event: StopHoldEvent;
-                if (e === 'stop') {
-                  event = 'stop';
-                  for (const a of onTheirWay) a.since++;
-                } else if (e === 'land') {
+                if (e === 'stop') event = 'stop';
+                else if (e === 'land') {
                   const a = onTheirWay.shift();
                   if (!a) continue;
                   event = inner.actorOf('holds', a.act);
-                  expect(event, JSON.stringify({ from, evs })).toBe(
-                    tag(dur.act_actor!({ $: 'UserAct', since: a.since })) === 'ByUser' ? 'user' : 'relay',
-                  );
+                  expect(event, JSON.stringify({ from, evs })).toBe(actorAfter(a.since));
                 } else event = 'relay';
                 inner.stopHold('holds', event);
                 model.push(bendEvent(event));
@@ -3204,6 +3208,24 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               checked++;
             }
         expect(checked).toBe(2 * [0, 1, 2, 3, 4, 5].reduce((n, l) => n + kinds.length ** l, 0));
+        const actEvs = ['ActStop', 'OwnStop', 'ActOther'] as const;
+        const actRuns = (n: number): (typeof actEvs)[number][][] =>
+          n === 0 ? [[]] : actRuns(n - 1).flatMap((r) => actEvs.map((e) => [...r, e]));
+        let acted = 0;
+        for (let len = 0; len <= 5; len++)
+          for (const evs of actRuns(len)) {
+            const by = inner.actsFrom('holds', () => {
+              for (const e of evs) {
+                // Another request's Stop, outside this one; or this request's own.
+                if (e === 'ActStop') inner.requests.exit(() => inner.stopHold('holds', 'stop'));
+                else if (e === 'OwnStop') inner.stopHold('holds', 'stop');
+              }
+              return inner.actorOf('holds', inner.userAct('holds'));
+            });
+            expect(by, JSON.stringify(evs)).toBe(actorAfter(evs));
+            acted++;
+          }
+        expect(acted).toBe([0, 1, 2, 3, 4, 5].reduce((n, l) => n + actEvs.length ** l, 0));
       } finally {
         db.close();
       }

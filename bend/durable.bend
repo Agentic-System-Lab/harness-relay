@@ -645,6 +645,62 @@ def act_actor(a: ActIn) -> StopActor:
         case 1n+k:
           ByRelay{}
 
+# What comes to the chat while an act of the user's is on its way, from its request reaching the server (`actsFrom()`)
+# to the act reaching the chat: a Stop of theirs (`ActStop`), its request's own Stop (`OwnStop`: Stop and ask this
+# instead, a card's Stop before its answer), or anything else (`ActOther`).
+type ActEv is Data:
+  ActStop{}
+  OwnStop{}
+  ActOther{}
+
+# Mirrors the act's count of Stops against the chat's (`Act.stops`, `stops`, `stopHold()`): how many Stops came after the
+# act once `evs` came (`since` before them). Every Stop counts, but its request's own while none came before it, which
+# carries the act along.
+def since_after(evs: List<&2, ActEv>, since: Nat) -> Nat:
+  match evs:
+    case Nil{}:
+      since
+    case Con{e, rest}:
+      match e:
+        case ActStop{}:
+          since_after(rest, 1n+since)
+        case OwnStop{}:
+          match since:
+            case 0n:
+              since_after(rest, 0n)
+            case 1n+k:
+              since_after(rest, 1n+1n+k)
+        case ActOther{}:
+          since_after(rest, since)
+
+# Who an act of the user's is once `evs` came since its request reached the server (`actorOf()` of `userAct()`).
+def act_after(evs: List<&2, ActEv>) -> StopActor:
+  act_actor(UserAct{since_after(evs, 0n)})
+
+# `pre`, then a Stop of the user's, then `rest`: what came with a Stop somewhere in it.
+def with_stop(pre: List<&2, ActEv>, rest: List<&2, ActEv>) -> List<&2, ActEv>:
+  match pre:
+    case Nil{}:
+      Con{ActStop{}, rest}
+    case Con{e, p}:
+      Con{e, with_stop(p, rest)}
+
+# What came with no Stop of the user's but their request's own.
+type Mine is Data:
+  MineOwnStop{}
+  MineOther{}
+
+def mine_events(ms: List<&2, Mine>) -> List<&2, ActEv>:
+  match ms:
+    case Nil{}:
+      Nil{}
+    case Con{m, rest}:
+      match m:
+        case MineOwnStop{}:
+          Con{OwnStop{}, mine_events(rest)}
+        case MineOther{}:
+          Con{ActOther{}, mine_events(rest)}
+
 # The hold after events one after the other.
 def hold_after(evs: List<&2, HoldEvent>, held: Bool) -> Bool:
   match evs:

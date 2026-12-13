@@ -26,6 +26,7 @@ import { eventFromPayload, triggerKey, type EventFrom } from '../src/shared/sche
 import { DURABLE_LIMITS, cutOffKind, designOf } from '../src/shared/durable';
 import {
   DEFAULT_LIMITS,
+  STOP_HELD,
   type ChatMessage,
   type Conversation,
   type ConversationSchedule,
@@ -4495,7 +4496,7 @@ describe("the user's Stop", () => {
       }
       expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now())), when).toEqual({
         result: 'held',
-        reason: 'you stopped the team, and the chat waits for you to go on',
+        reason: 'you pressed Stop, and the chat waits for you to go on',
       });
       expect(store.get(conv.id)!.heldByStop, when).toBe(true);
     }
@@ -4574,7 +4575,8 @@ describe("the user's Stop", () => {
     // The other chat stopped first, then an act of theirs reaches the server there: theirs since that Stop.
     o.stop(other.id);
     const otherAct = o.userAct(other.id);
-    // A message of theirs reaches the server here (an upload, say, still on its way), then they press Stop here.
+    // A message of theirs reaches the server here, then they press Stop while it is still handled (the HTTP API's own
+    // window, its body on its way, is tried below).
     const before = o.userAct(conv.id);
     o.stop(conv.id);
     release();
@@ -4589,9 +4591,16 @@ describe("the user's Stop", () => {
     expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['BEFORE THE STOP']);
     expect(store.get(conv.id)!.heldByStop).toBe(true);
     expect(calls).toEqual([]);
-    // Refused so at a start too (a click from before the Stop).
+    // Refused at a start (a click from before the Stop), for them to do again; and so is a message the queue would change
+    // (here, to one member alone): nothing of it queued.
+    const outdated = { status: 409, code: STOP_HELD, message: 'You pressed Stop after this: do it again to go on' };
     const start = (o as unknown as { start: (c: Conversation, text: string, opts: object) => Promise<void> }).start.bind(o);
-    await expect(withLang('en', () => start(store.get(conv.id)!, 'NOT STARTED', { act: before }))).rejects.toMatchObject({ status: 409 });
+    await expect(withLang('en', () => start(store.get(conv.id)!, 'NOT STARTED', { act: before }))).rejects.toMatchObject(outdated);
+    const alone = store.get(conv.id)!.agents[0]!;
+    await expect(
+      withLang('en', () => o.send(conv.id, 'TO ONE', undefined, false, undefined, { by: before, soleMember: alone })),
+    ).rejects.toMatchObject(outdated);
+    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['BEFORE THE STOP']);
     // A Stop in one chat outdates nothing in another: the other chat's act, from after its own Stop, goes and ends it.
     expect(store.get(other.id)!.heldByStop).toBe(true);
     expect(await withLang('en', () => o.send(other.id, 'GOES', undefined, false, undefined, { by: otherAct }))).toEqual({
@@ -4619,8 +4628,80 @@ describe("the user's Stop", () => {
     release();
     fake.gate = Promise.resolve();
     await finish(conv.id);
+    // A Stop (a card's, winding down) as the chat is deleted, before its row goes; and one after: neither kept.
+    const stopHold = (o as unknown as { stopHold: (id: string, event: 'stop') => void }).stopHold.bind(o);
+    const drop = store.delete.bind(store);
+    vi.spyOn(store, 'delete').mockImplementationOnce((id: string) => {
+      stopHold(id, 'stop');
+      return drop(id);
+    });
     await o.deleteConversation(conv.id);
     expect(stops.has(conv.id)).toBe(false);
+    stopHold(conv.id, 'stop');
+    expect(stops.has(conv.id)).toBe(false);
+  });
+
+  it("keeps each chat's act apart: a request on one chat neither takes another's Stop for its own nor gives its act there", () => {
+    const o = orchestratorWith();
+    const one = solo();
+    const two = solo();
+    const inner = o as unknown as { stopHold: (id: string, event: 'stop') => void; actorOf: (id: string, act: unknown) => string };
+    o.actsFrom(one.id, () => {
+      // A Stop in the other chat while this request is handled: not this request's own, and nothing of its act.
+      inner.stopHold(two.id, 'stop');
+      expect(inner.actorOf(one.id, o.userAct(one.id))).toBe('user');
+      // The other chat's act, asked for here, is its own, from now.
+      expect(o.userAct(two.id)).toEqual({ stops: 1 });
+      expect(inner.actorOf(two.id, o.userAct(two.id))).toBe('user');
+    });
+  });
+
+  it('refuses a message with a skill the user pressed Stop after while its skill was looked up: never queued without it, the hold kept', async () => {
+    const o = orchestratorWith();
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [agents[0]!, agents[1]!];
+    store.saveMeta(conv);
+    const a = conv.agents[0]!;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let looking!: () => void;
+    const looked = new Promise<void>((r) => (looking = r));
+    vi.spyOn(o as unknown as { resolveSkill: () => Promise<unknown> }, 'resolveSkill').mockImplementation(async () => {
+      looking();
+      await gate;
+      return { agent: a, sole: false, skill: { name: 'review', source: 'cli', agentId: a.id, agentName: a.name } };
+    });
+    const sending = withLang('en', () =>
+      o.send(conv.id, '/review the diff', undefined, false, undefined, { skills: [{ name: 'review', source: 'cli', agentId: a.id }] }),
+    );
+    await looked;
+    // A Stop of theirs meanwhile (a fixed command's card, the team not replying).
+    (o as unknown as { stopHold: (id: string, event: 'stop') => void }).stopHold(conv.id, 'stop');
+    open();
+    await expect(sending).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("opens an automation's new chat on Run once now while the user's Stop holds the chat it belongs to, which still waits for them", async () => {
+    const o = orchestratorWith();
+    const conv = solo();
+    conv.schedule = automation({ repeat: { kind: 'manual' }, hook: undefined, newChat: true });
+    store.saveSchedule(conv);
+    const live = store.get(conv.id)!;
+    live.heldByStop = true;
+    store.saveHeldByStop(live);
+    // Its own time, and the user's Run once now: each a chat of its own, which no Stop holds.
+    for (const opts of [{ retries: true }, { byUser: true }]) {
+      const sent = await withLang('en', () => o.sendScheduled(conv.id, Date.now(), opts));
+      expect(sent, JSON.stringify(opts)).toMatchObject({ result: 'sent', chatId: expect.any(String) });
+      const chatId = (sent as { chatId: string }).chatId;
+      await finish(chatId);
+      expect(store.get(chatId)!.heldByStop).toBeUndefined();
+    }
+    expect(calls).toHaveLength(2);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
   });
 
   it("answers the tray's Stop and send now, with no text, as quietly when the user presses Stop again: what waits keeps waiting", async () => {
@@ -4981,13 +5062,13 @@ describe("the user's Stop", () => {
     const conv = solo();
     conv.schedule = automation({ repeat: { kind: 'interval', hours: 24 }, hook: undefined, nextRunAt: now, updatedAt: now - 60_000 });
     store.saveSchedule(conv);
-    const stopHeld = 'You stopped the team: nothing starts in this chat by itself until you send a message';
+    const stopHeld = 'You pressed Stop: nothing starts in this chat by itself until you go on';
     const refuse = () =>
-      vi.spyOn(o as unknown as { start: () => Promise<void> }, 'start').mockRejectedValueOnce(new HttpError(409, stopHeld, 'stop_held'));
+      vi.spyOn(o as unknown as { start: () => Promise<void> }, 'start').mockRejectedValueOnce(new HttpError(409, stopHeld, STOP_HELD));
     let start = refuse();
     expect(await withLang('en', () => o.sendScheduled(conv.id, now))).toEqual({
       result: 'held',
-      reason: 'you stopped the team, and the chat waits for you to go on',
+      reason: 'you pressed Stop, and the chat waits for you to go on',
     });
     start.mockRestore();
     // Its time, so refused: skipped with a note, its next time a day on, not looked at again as a busy one is.
@@ -4996,7 +5077,7 @@ describe("the user's Stop", () => {
     start.mockRestore();
     expect(store.get(conv.id)!.schedule).toMatchObject({
       lastResult: 'skipped',
-      lastError: 'you stopped the team, and the chat waits for you to go on',
+      lastError: 'you pressed Stop, and the chat waits for you to go on',
       nextRunAt: now - 60_000 + 24 * HOUR,
     });
     now += 5 * 60_000;
@@ -5014,7 +5095,7 @@ describe("the user's Stop", () => {
     const own = o as unknown as { runScheduledCommand: () => Promise<{ event: string }>; start: () => Promise<void> };
     vi.spyOn(own, 'runScheduledCommand').mockResolvedValue({ event: 'FOUND IT' });
     // The command ran (and may have recorded what it found as seen) when the Stop came: held, what it found kept.
-    vi.spyOn(own, 'start').mockRejectedValueOnce(new HttpError(409, 'stopped', 'stop_held'));
+    vi.spyOn(own, 'start').mockRejectedValueOnce(new HttpError(409, 'stopped', STOP_HELD));
     const sent = await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { attempt: 0, retries: true }));
     expect(sent.result).toBe('held');
     expect(store.heldScheduleEvent(conv.id, s.id, 'cmd-1')).toMatchObject({ event: 'FOUND IT' });
@@ -5153,7 +5234,7 @@ describe("the user's Stop", () => {
         who,
       ).rejects.toMatchObject({
         status: 409,
-        message: 'You stopped the team: nothing starts in this chat by itself until you send a message',
+        message: 'You pressed Stop: nothing starts in this chat by itself until you go on',
       });
       expect(store.get(conv.id)!.heldByStop, who).toBe(true);
     }
@@ -5173,6 +5254,91 @@ describe("the user's Stop", () => {
     await finish(conv.id);
     expect(calls).toHaveLength(2);
     expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+  });
+});
+
+describe("the user's Stop over the HTTP API", () => {
+  /** A message posted with its body held back until the test lets it go: `reading` once the server reads it. */
+  const slowPost = (app: ReturnType<typeof createApp>, convId: string, headers: Record<string, string>, b: object) => {
+    let reading!: () => void;
+    const read = new Promise<void>((r) => (reading = r));
+    let send!: () => void;
+    const came = new Promise<void>((r) => (send = r));
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        async pull(ctl) {
+          reading();
+          await came;
+          ctl.enqueue(new TextEncoder().encode(JSON.stringify(b)));
+          ctl.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const res = app.request(
+      new Request(`http://127.0.0.1:8787/api/conversations/${convId}/messages`, {
+        method: 'POST',
+        headers,
+        body: stream,
+        duplex: 'half',
+      } as RequestInit),
+    );
+    return { read, send, res };
+  };
+
+  it('takes the act as the request reaches the server: a Stop while its body is on its way outdates it, its own Stop never', async () => {
+    const auth = new AuthStore(db);
+    const o = orchestratorWith();
+    const app = createApp({ store, hub: new Hub(), orchestrator: o, providers: new ProviderService(settings), settings, auth });
+    const signIn = auth.redeem(auth.createCode(60_000).code, 'Durable test')!;
+    const headers = {
+      Host: '127.0.0.1:8787',
+      Origin: 'http://127.0.0.1:8787',
+      Cookie: `${SESSION_COOKIE}=${signIn.cookie}`,
+      'x-relay-key': signIn.key,
+      'Content-Type': 'application/json',
+      'Accept-Language': 'en',
+    };
+    const conv = solo();
+    const stop = async () =>
+      expect((await app.request(`/api/conversations/${conv.id}/stop`, { method: 'POST', headers })).status).toBe(200);
+    const working = async (text: string) => {
+      fake.gate = new Promise(() => undefined);
+      await withLang('en', () => o.send(conv.id, text));
+      await vi.waitFor(() => expect(o.isRunning(conv.id)).toBe(true));
+      fake.gate = Promise.resolve();
+    };
+    // A message's request reaches the server while the team works; the user presses Stop before the rest of it (a large
+    // upload, say) came: it waits in the tray for them, the hold kept.
+    await working('first');
+    const late = slowPost(app, conv.id, headers, { text: 'SENT BEFORE THE STOP' });
+    await late.read;
+    await stop();
+    late.send();
+    expect(await (await late.res).json()).toMatchObject({ queued: true });
+    await finish(conv.id);
+    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['SENT BEFORE THE STOP']);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // Stop and ask this instead: the request's own Stop never outdates it, the rest of it coming later.
+    calls.length = 0;
+    await working('second');
+    const own = slowPost(app, conv.id, headers, { text: 'ASK THIS INSTEAD', interrupt: true });
+    await own.read;
+    own.send();
+    expect(await (await own.res).json()).toMatchObject({ queued: false });
+    await finish(conv.id);
+    expect(calls.at(-1)!.prompt).toContain('ASK THIS INSTEAD');
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    // But another Stop while it was on its way outdates it, its own Stop after notwithstanding.
+    await working('third');
+    const both = slowPost(app, conv.id, headers, { text: 'OUTDATED INSTEAD', interrupt: true });
+    await both.read;
+    await stop();
+    both.send();
+    expect(await (await both.res).json()).toMatchObject({ queued: true });
+    await finish(conv.id);
+    expect(store.get(conv.id)!.queue?.map(textOf)).toEqual(['OUTDATED INSTEAD']);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
   });
 });
 

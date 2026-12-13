@@ -246,7 +246,7 @@ describe('automations that start when something happens', () => {
     }
     expect(given).toHaveLength(asked);
     expect(scheduled(conv)).toEqual([]);
-    expect(w(conv)).toMatchObject({ lastUid: 5, held: 'you stopped the team, and the chat waits for you to go on' });
+    expect(w(conv)).toMatchObject({ lastUid: 5, held: 'you pressed Stop, and the chat waits for you to go on' });
     expect(store.get(conv.id)!.heldByStop).toBe(true);
     // The user goes on: the next check sends it.
     await withLang('en', () => orchestrator.send(conv.id, 'go on'));
@@ -717,7 +717,7 @@ describe('automations that start when something happens', () => {
       await finish(conv.id);
     }
     expect(scheduled(conv)).toEqual([]);
-    expect(w(conv)).toMatchObject({ held: 'you stopped the team, and the chat waits for you to go on' });
+    expect(w(conv)).toMatchObject({ held: 'you pressed Stop, and the chat waits for you to go on' });
     expect(store.get(conv.id)!.heldByStop).toBe(true);
     // The user goes on: the next check sends it.
     await withLang('en', () => orchestrator.send(conv.id, 'go on'));

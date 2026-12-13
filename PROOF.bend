@@ -3286,15 +3286,59 @@ def quiet_starts_nothing(qs: List<&2, Dur.Quiet>) -> {Dur.starts_from(Dur.quiet_
 def Laws.durable_nothing_starts_after_a_stop_until_the_user_goes_on(h, qs):
   quiet_starts_nothing(qs)
 
-def Laws.durable_an_act_no_stop_came_after_starts(h):
-  match h:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
+# Helper: with no Stop but its request's own come since, the act is still the user's.
+def still_the_users(ms: List<&2, Dur.Mine>, h: Bool) -> {Dur.starts_of(Dur.stop_gate(h, Dur.act_actor(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}))) == True{} : Bool}:
+  match ms:
+    case Nil{}:
+      match h:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case Con{m, rest}:
+      match m:
+        case Dur.MineOwnStop{}:
+          still_the_users(rest, h)
+        case Dur.MineOther{}:
+          still_the_users(rest, h)
 
-def Laws.durable_a_stop_outdates_the_act_before_it(k):
-  {==}
+def Laws.durable_an_act_no_stop_came_after_starts(h, ms):
+  still_the_users(ms, h)
+
+# Helper: an act a Stop came after (`1 + k` of them) stays outdated, whatever comes next, its request's own Stop too.
+def stays_outdated(evs: List<&2, Dur.ActEv>, k: Nat) -> {Dur.stop_gate(True{}, Dur.act_actor(Dur.UserAct{Dur.since_after(evs, 1n+k)})) == Dur.HoldStep{True{}, False{}} : Dur.HoldStep}:
+  match evs:
+    case Nil{}:
+      {==}
+    case Con{e, rest}:
+      match e:
+        case Dur.ActStop{}:
+          stays_outdated(rest, 1n+k)
+        case Dur.OwnStop{}:
+          stays_outdated(rest, 1n+k)
+        case Dur.ActOther{}:
+          stays_outdated(rest, k)
+
+# Helper: from any count of Stops since (`s`), a Stop of the user's among what comes outdates the act.
+def outdated_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: Nat) -> {Dur.stop_gate(True{}, Dur.act_actor(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), s)})) == Dur.HoldStep{True{}, False{}} : Dur.HoldStep}:
+  match pre:
+    case Nil{}:
+      stays_outdated(rest, s)
+    case Con{e, p}:
+      match e:
+        case Dur.ActStop{}:
+          outdated_by_a_stop(p, rest, 1n+s)
+        case Dur.OwnStop{}:
+          match s:
+            case 0n:
+              outdated_by_a_stop(p, rest, 0n)
+            case 1n+k:
+              outdated_by_a_stop(p, rest, 1n+1n+k)
+        case Dur.ActOther{}:
+          outdated_by_a_stop(p, rest, s)
+
+def Laws.durable_a_stop_outdates_the_act_before_it(pre, rest):
+  outdated_by_a_stop(pre, rest, 0n)
 
 def Laws.durable_the_user_going_on_starts(h):
   match h:

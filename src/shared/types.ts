@@ -61,6 +61,12 @@ export const CWD_MISSING = 'cwd-missing';
 
 /** Git needed by a user action is missing on the Harness Relay host. */
 export const GIT_MISSING = 'git-missing';
+
+/**
+ * The error `code` (with a 409) of a start the user's Stop holds back: Harness Relay's own, which waits for them; or an
+ * act of theirs they pressed Stop after while it was on its way, which they do again (never sent again by itself).
+ */
+export const STOP_HELD = 'stop-held';
 export type GitRequirement = 'git' | 'gitBash';
 
 export type AppDependency = 'github' | 'browser' | 'cua';

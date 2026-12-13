@@ -629,9 +629,12 @@ describe('fixed command cards', () => {
       await orchestrator.tryCommand(conv.id, id);
       await vi.waitFor(() => expect(partOf(conv.id, 'command').part.run?.status).toBe('running'));
       expect(await orchestrator.send(conv.id, 'NEXT')).toEqual({ queued: true });
+      const onItsWay = orchestrator.userAct(conv.id);
       orchestrator.stopCommand(conv.id, id);
       await vi.waitFor(() => expect(h.aborted).toBe(true));
       expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+      // Nor does it outdate an act of the user's on its way: no Stop of theirs that holds the chat (`actorOf()`).
+      expect((orchestrator as unknown as { actorOf: (id: string, act: unknown) => string }).actorOf(conv.id, onItsWay)).toBe('user');
       release();
       fake.gate = Promise.resolve();
       await finish(conv.id);

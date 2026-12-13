@@ -5027,7 +5027,7 @@ describe('schedules', () => {
       store.saveHeldByStop(live);
       const res = await call(conv.id, made!.token, JSON.stringify({ event: 'ci-failed' }));
       expect(res.status).toBe(409);
-      expect(((await res.json()) as { error: string }).error).toBe('You stopped the team, and the chat waits for you to go on');
+      expect(((await res.json()) as { error: string }).error).toBe('You pressed Stop, and the chat waits for you to go on');
       expect(orchestrator.isRunning(conv.id)).toBe(false);
       expect(store.get(conv.id)!.messages).toEqual([]);
       expect(store.get(conv.id)!.heldByStop).toBe(true);

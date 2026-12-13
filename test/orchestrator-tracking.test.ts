@@ -342,7 +342,7 @@ describe('a schedule that tracks a goal', () => {
     expect(calls).toEqual([]);
     expect(store.get(conv.id)!.heldByStop).toBe(true);
     expect(store.get(conv.id)!.queue ?? []).toEqual([]);
-    expect(conv.schedule).toMatchObject({ lastResult: 'skipped', lastError: 'you stopped the team, and the chat waits for you to go on' });
+    expect(conv.schedule).toMatchObject({ lastResult: 'skipped', lastError: 'you pressed Stop, and the chat waits for you to go on' });
     expect(conv.schedule!.tracking!.retry).toBeUndefined();
     expect(conv.schedule!.nextRunAt).toBe(T0 + 25 * HOUR);
     // Not tried again at a later look.
