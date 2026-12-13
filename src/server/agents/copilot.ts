@@ -1654,6 +1654,15 @@ export function copilotSignedOut(message: string): boolean {
 export const COPILOT_CREDIT_LIMIT_FROM = '1.0.119';
 
 /**
+ * The paths a Copilot run's sandbox denies (`deniedPaths` in its policy): the protected paths, and with team hooks Harness
+ * Relay's temporary folder, where their socket's token is; none at full access, which runs without its sandbox.
+ */
+export function copilotProtectedPaths(o: Pick<RunOptions, 'permission' | 'protectedPaths' | 'hooks'>): string[] {
+  if (o.permission === 'full') return [];
+  return [...new Set([...(o.protectedPaths ?? agentProtectedReads()), ...(o.hooks ? spellings(relayTmpDir()) : [])])];
+}
+
+/**
  * Whether a Copilot turn may start, as its version says (`copilot_turn_starts` in bend/features.bend): with a member's AI
  * credit limit only on a Copilot that keeps it, or one whose version cannot be read, as `tooOld()` lets it through; on
  * the user's own endpoint, which uses no AI credits, a turn has no limit.
@@ -1678,10 +1687,7 @@ export const copilotRunner: AgentRunner = {
       if (!copilotTurnStarts(Boolean(endpoint), maxAiCredits, version))
         throw new AgentRunError(t().copilotCreditLimitTooOld(version!, COPILOT_CREDIT_LIMIT_FROM));
     }
-    const protectedPaths =
-      o.permission === 'full'
-        ? []
-        : [...new Set([...(o.protectedPaths ?? agentProtectedReads()), ...(o.hooks ? spellings(relayTmpDir()) : [])])];
+    const protectedPaths = copilotProtectedPaths(o);
     // A path its sandbox would read as a pattern would be left unprotected: the run does not start.
     const pattern = patternPath(protectedPaths);
     if (pattern) throw new AgentRunError(t().protectedPattern(pattern));

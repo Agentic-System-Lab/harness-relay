@@ -8,7 +8,7 @@ import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvid
 import { claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
 import { codexProfile } from '../src/server/agents/codex';
 import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
-import { COPILOT_CREDIT_LIMIT_FROM, copilotTurnStarts } from '../src/server/agents/copilot';
+import { COPILOT_CREDIT_LIMIT_FROM, copilotProtectedPaths, copilotTurnStarts } from '../src/server/agents/copilot';
 import { runProtectedPaths } from '../src/server/agents/index';
 import { versionBefore } from '../src/shared/cliVersions';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
@@ -2540,7 +2540,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           ['full', { $: 'Full' }],
         ];
         // What each CLI's sandbox denies its run, as its adapter builds it from the paths `newEnoughOnly()` gives
-        // (`runProtectedPaths()`): Claude Code's sandbox settings, Codex's profile; none at full access, no sandbox.
+        // (`runProtectedPaths()`): Claude Code's sandbox settings, Codex's profile, Copilot's policy; none at full
+        // access, no sandbox.
         const denied: Record<string, (perm: Permission, paths: string[]) => string[]> = {
           claude: (perm, paths) =>
             (claudeSandboxSettings(perm, process.platform, paths) as { sandbox?: { filesystem?: { denyRead?: string[] } } } | undefined)
@@ -2549,9 +2550,10 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             Object.entries((codexProfile(perm, paths, process.platform)?.filesystem ?? {}) as Record<string, string>)
               .filter(([, how]) => how === 'deny')
               .map(([path]) => path),
+          copilot: (perm, paths) => copilotProtectedPaths({ permission: perm, protectedPaths: paths }),
         };
         for (const [perm, bend] of perms) {
-          for (const { p, id } of homes.filter((h) => h.p in denied)) {
+          for (const { p, id } of homes) {
             const env = settings.env(p, id);
             const paths = denied[p]!(perm, runProtectedPaths(p, { permission: perm, env }) ?? agentProtectedReads());
             const where = `${p} ${id ? 'other' : 'default'} ${perm}`;

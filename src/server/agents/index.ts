@@ -34,19 +34,32 @@ export function versionEnv(p: Provider, env: NodeJS.ProcessEnv): NodeJS.ProcessE
 }
 
 /**
- * What a CLI's run may not read, with its own account's folder taken out: every account folder Harness Relay keeps
- * is kept from agents (`protectedReads()`, `signInFolders`), the run's own but by its run, which its home variable
- * names (`AGENT_HOME_ENV`, set by `SettingsStore.env()`). Undefined where nothing changes, for the adapter's own default:
- * an open agent's run (an open agent is no account), one at full access (no sandbox), one with no folder of Harness
- * Relay's (a default account in its usual home), or with the server not telling which (tests).
+ * The CLIs whose own sandbox reads a protected path as a pattern, and which refuse to run for one that looks like it
+ * (`patternPath()`). Antigravity matches its protected paths by name, as Harness Relay's own sandbox does.
+ */
+export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['claude', 'codex', 'copilot', 'cursor', 'grok', 'muse']);
+
+/**
+ * What a CLI's run may not read, as its own sandbox takes it: every account folder Harness Relay keeps is kept from
+ * agents (`protectedReads()`, `signInFolders`), but the run's own, which its home variable names (`AGENT_HOME_ENV`,
+ * set by `SettingsStore.env()`), and, for a CLI whose sandbox reads them as patterns (`PATTERN_SANDBOXES`), those with
+ * `*`, `?` or `[` in any spelling of their path (`patternPath()` would refuse every run for one), which Harness Relay's
+ * own sandbox and Antigravity, taking every path as a name, keep from their runs all the same. Undefined where nothing changes, for the adapter's own
+ * default: an open agent's run (an open agent is no account, and runs in that sandbox), one at full access (no
+ * sandbox), or with the server not telling which folders (tests).
  */
 export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permission' | 'env' | 'protectedPaths'>): string[] | undefined {
-  const variable = isOpenProvider(provider) || o.permission === 'full' ? undefined : signInFolders.homeVar?.(provider);
-  const own = variable ? o.env[variable]?.trim() : undefined;
-  if (!own) return o.protectedPaths;
+  const variable = signInFolders.homeVar?.(provider);
+  if (isOpenProvider(provider) || o.permission === 'full' || !variable) return o.protectedPaths;
   // However each is spelled: through a link, or a folder that is one (`/var` on macOS).
-  const mine = resolve(realPath(own));
-  return (o.protectedPaths ?? agentProtectedReads()).filter((p) => resolve(realPath(p)) !== mine);
+  const at = (p: string) => resolve(realPath(p));
+  const own = o.env[variable]?.trim();
+  const mine = own ? at(own) : undefined;
+  const accounts = new Set(PATTERN_SANDBOXES.has(provider) ? (signInFolders.homes?.() ?? []).map(at) : []);
+  return (o.protectedPaths ?? agentProtectedReads()).filter((p) => {
+    const real = at(p);
+    return real !== mine && !(/[*?[]/.test(p) && accounts.has(real));
+  });
 }
 
 /**

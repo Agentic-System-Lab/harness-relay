@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -2694,24 +2694,26 @@ describe('SettingsStore accounts', () => {
     const moved = join(dir, 'agents-moved');
     s.setAgentHome(moved);
     expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, 'claude'), join(moved, 'claude'), join(moved, `codex-${second}`)]));
-    // A removed account's copy left where the folder was, and one in the data folder: still on the list, as any folder
-    // named as an account's is; nothing else there.
+    // A removed account's copy left where the folder was (a link to one too), and one in the data folder: still on the
+    // list, as any folder named as an account's is (8 hex digits); nothing else there, such as a user's own
+    // `claude-code` or `codex-cli`, which stays readable to the runs that work in it.
     s.removeAccount('codex', second);
-    for (const d of [join(home, 'notes'), join(home, 'claude-Old Notes'), join(home, 'opencode-1a2b3c4d')])
-      mkdirSync(d, { recursive: true });
+    const others = ['notes', 'claude-Old Notes', 'opencode-1a2b3c4d', 'claude-code', 'codex-cli', 'grok-1', 'claude-1A2B3C4D'];
+    for (const d of others) mkdirSync(join(home, d), { recursive: true });
+    if (process.platform !== 'win32') symlinkSync(join(home, `codex-${second}`), join(home, 'codex-0badc0de'));
     expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, `codex-${second}`), join(ACCOUNTS_DIR, `claude-${work}`)]));
-    for (const d of ['notes', 'claude-Old Notes', 'opencode-1a2b3c4d']) expect(s.signInHomes()).not.toContain(join(home, d));
+    if (process.platform !== 'win32') expect(s.signInHomes()).toContain(join(home, 'codex-0badc0de'));
+    for (const d of others) expect(s.signInHomes(), d).not.toContain(join(home, d));
     // Never a default account's usual home, the user's own CLI's.
     for (const usual of ['.claude', '.codex', '.grok', '.copilot']) expect(s.signInHomes()).not.toContain(join(homedir(), usual));
     // A CLIs' own folder that is the data folder's own for accounts: the default accounts' there too.
     s.setAgentHome(ACCOUNTS_DIR);
     expect(s.signInHomes()).toEqual(expect.arrayContaining([join(ACCOUNTS_DIR, 'claude'), join(ACCOUNTS_DIR, `claude-${work}`)]));
-    // One a sandbox would read as a pattern (set before Settings refused it): none of its folders, which would refuse
-    // every run; the others as before.
+    // One a CLI's sandbox would read as a pattern (set before Settings refused it): on the list all the same, for
+    // Harness Relay's own sandbox, which takes it as a name (a CLI's run leaves it out: `runProtectedPaths()`).
     const pattern = join(dir, 'agents [work]');
     s.setAgentHome(pattern);
-    expect(s.signInHomes().some((h) => /[*?[]/.test(h))).toBe(false);
-    expect(s.signInHomes()).toContain(join(home, 'claude'));
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(pattern, 'claude'), join(home, 'claude')]));
   });
 
   it("gives each account besides a CLI's default one its own home and its own key, and keeps them", () => {

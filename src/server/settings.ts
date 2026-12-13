@@ -784,20 +784,20 @@ export class SettingsStore {
    * Every account folder Harness Relay keeps for a CLI with a sign-in, with its sign-in, settings and sessions: each
    * account's besides the default one, and each default one's in the CLIs' own folder, where they are now and in
    * each agent-home folder they have been in, and every folder there named as an account's is (`<cli>-<id>`), so that
-   * the copy a removed account left in a folder it moved from is kept too. Kept from every agent below full access
-   * but the run of that account (`protectedReads()`, `protectSignInFolders()`). Not a default account's usual home in
-   * the user's home folder (`~/.claude`), which is the user's own CLI's, and which some CLIs read by themselves
-   * whatever their home; nor a folder whose path has `*`, `?` or `[`, which the CLIs' sandboxes would read as a
-   * pattern, refusing every run (`patternPath()`): Settings takes no such agent-home folder (`validAgentHome()`).
+   * the copy a removed account left in a folder it moved from is kept too (only as `addAccount()` names them: a user's
+   * own `claude-code` there is not one). Kept from every agent below full access but the run of that account
+   * (`protectedReads()`, `protectSignInFolders()`; a CLI's run without those whose path its sandbox would read as a
+   * pattern, `runProtectedPaths()`). Not a default account's usual home in the user's home folder (`~/.claude`), which
+   * is the user's own CLI's, and which some CLIs read by themselves whatever their home.
    */
   signInHomes(): string[] {
     const signIn = PROVIDERS.filter((p) => !isOpenProvider(p));
-    const named = new RegExp(`^(${signIn.join('|')})-[a-z0-9]{1,32}$`);
+    const named = new RegExp(`^(${signIn.join('|')})-[0-9a-f]{8}$`);
     const homes = (root: string, defaults: boolean): string[] => {
       let found: string[] = [];
       try {
         found = readdirSync(root, { withFileTypes: true })
-          .filter((d) => d.isDirectory() && named.test(d.name))
+          .filter((d) => (d.isDirectory() || d.isSymbolicLink()) && named.test(d.name))
           .map((d) => join(root, d.name));
       } catch {
         // Not there (yet): what its accounts would be named still counts.
@@ -810,7 +810,7 @@ export class SettingsStore {
     };
     const roots = [...new Set([...(this.agentHomeDir ? [this.agentHomeDir] : []), ...this.agentRootsUsed()])];
     const all = [...roots.flatMap((root) => homes(root, true)), ...(roots.includes(ACCOUNTS_DIR) ? [] : homes(ACCOUNTS_DIR, false))];
-    return [...new Set(all)].filter((h) => !/[*?[]/.test(h));
+    return [...new Set(all)];
   }
 
   /**

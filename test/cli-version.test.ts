@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -329,6 +329,56 @@ posix("a CLI's version, read from its program", () => {
             permission: 'edit',
           });
           expect(given.slice(3)).toEqual([undefined, undefined]);
+        } finally {
+          signInFolders.homes = undefined;
+          signInFolders.homeVar = undefined;
+        }
+      },
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      "leaves out of a CLI's run the account folders its sandbox would read as a pattern, in any spelling, and only those",
+      async () => {
+        const { signInFolders, protectedReads } = await import('../src/server/protect');
+        const { runProtectedPaths } = await import('../src/server/agents/index');
+        const accounts = join(root, 'pattern-homes');
+        // An account folder named with a bracket, one reached through a link from a plain name, and a plain one.
+        const [bracket, real, plain] = [
+          join(accounts, 'agents [work]', 'codex'),
+          join(accounts, 'Backup [2]', 'claude-1a2b3c4d'),
+          join(accounts, 'plain', 'grok'),
+        ];
+        for (const d of [bracket!, real!, plain!]) mkdirSync(d, { recursive: true });
+        const linked = join(accounts, 'linked');
+        symlinkSync(join(accounts, 'Backup [2]'), linked);
+        signInFolders.homes = () => [bracket!, join(linked, 'claude-1a2b3c4d'), plain!];
+        signInFolders.homeVar = (p) => (p === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME');
+        // Any other protected path with a bracket stays: the run refuses to start for it, as before (`patternPath()`).
+        const other = join(accounts, 'secrets [x]');
+        mkdirSync(other);
+        try {
+          for (const env of [{}, { CLAUDE_CONFIG_DIR: join(root, 'some-home') }]) {
+            const given = [...protectedReads(), other];
+            const paths = runProtectedPaths('claude', { permission: 'edit', env, protectedPaths: given })!;
+            expect(paths).toContain(plain);
+            expect(paths).toContain(other);
+            expect(paths.filter((p) => p.includes('[') && p !== other)).toEqual([]);
+            // Harness Relay's own sandbox takes them as names: every spelling stays on its list.
+            expect(protectedReads()).toEqual(
+              expect.arrayContaining([bracket, join(linked, 'claude-1a2b3c4d'), realpathSync(real!), plain]),
+            );
+            // The default protected paths, when the run is given none: alike.
+            expect(runProtectedPaths('codex', { permission: 'read-only', env })!.filter((p) => p.includes('['))).toEqual([]);
+            // Antigravity matches its protected paths by name: it keeps them all.
+            expect(runProtectedPaths('antigravity', { permission: 'edit', env, protectedPaths: given })).toEqual(given);
+          }
+          // Exactly the CLIs whose adapter refuses a path that looks like a pattern (`patternPath()`).
+          const { PATTERN_SANDBOXES } = await import('../src/server/agents/index');
+          const { PROVIDERS, isOpenProvider } = await import('../src/shared/types');
+          const refusing = PROVIDERS.filter(
+            (p) => !isOpenProvider(p) && readFileSync(join(process.cwd(), 'src/server/agents', `${p}.ts`), 'utf8').includes('patternPath('),
+          );
+          expect([...PATTERN_SANDBOXES].sort()).toEqual(refusing.sort());
         } finally {
           signInFolders.homes = undefined;
           signInFolders.homeVar = undefined;

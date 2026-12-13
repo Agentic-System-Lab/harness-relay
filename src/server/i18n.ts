@@ -1736,7 +1736,7 @@ const zhTW = {
     `${cli} 只會拿到「設定 → 成員 → 模型連線」裡它這次用的金鑰，不會拿到啟動 Harness Relay 的環境裡的任何金鑰。`,
   desktopLangNotHere: '只有在執行 Harness Relay 的這台電腦上，桌面 app 自己的視窗才能設定它選單的語言。',
   agentHomeTooBroad: (dir: string) => `請用一個專用的資料夾（例如 ~/.relay-agents），不要用 ${dir}`,
-  agentHomePattern: (dir: string) => `請用名稱裡沒有 *、? 或 [ 的資料夾：各 CLI 的沙箱會把 ${dir} 當成樣式，擋不住帳號彼此的資料夾`,
+  agentHomePattern: (dir: string) => `請用路徑裡沒有 *、? 或 [ 的資料夾：各 CLI 的沙箱會把 ${dir} 當成樣式，擋不住帳號彼此的資料夾`,
   agentHomeCreateFailed: (dir: string, reason: string) => `無法建立資料夾 ${dir}（${reason}）`,
   agentHomeNotAbsolute: (dir: string) => `請填完整路徑，或以 ~ 開頭的路徑（例如 ~/.relay-agents），不要用 ${dir}`,
   agentHomeInside: (dir: string, folder: string) =>
