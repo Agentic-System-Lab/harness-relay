@@ -102,6 +102,7 @@ import {
   MEMORY_STATES,
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
+  permissionAbove,
   PROJECT_STARTS,
   type ProjectStart,
   type TaskReview,
@@ -134,6 +135,7 @@ import { overallStatus } from '../shared/checks';
 import { replyBlocksGoal } from '../shared/tracking';
 import { handBackNote, handBackReason } from '../shared/handBack';
 import { builtinPresets } from './presets';
+import { isPermission } from './taskGroups';
 
 /** Fixed SQL identifiers for the two kinds of uploads whose private originals survive a run. */
 const UPLOAD_TABLES = {
@@ -492,6 +494,7 @@ interface TaskMessageRow {
   from_conversation_id: string | null;
   from_title: string | null;
   from_name: string | null;
+  from_permission: string | null;
   to_user: number;
   handled_at: number | null;
   to_conversation_id: string | null;
@@ -501,10 +504,12 @@ interface TaskMessageRow {
 }
 
 function messageOfRow(r: TaskMessageRow): TaskMessage {
+  const fromPermission = isPermission(r.from_permission) ? r.from_permission : undefined;
   return {
     id: r.id,
     seq: r.seq,
     ...(r.from_conversation_id ? { from: { threadId: r.from_conversation_id, title: r.from_title ?? '', name: r.from_name ?? '' } } : {}),
+    ...(r.from_conversation_id && fromPermission ? { fromPermission } : {}),
     ...(r.to_user ? { toUser: true as const } : {}),
     ...(r.handled_at !== null ? { handledAt: r.handled_at } : {}),
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
@@ -3460,15 +3465,24 @@ export class Store {
    * while it is sending (`holdSending()`) waits for that reply alike (`HELD_SENDING`, `releaseSending()`), so that no task
    * reads part of what a reply sends.
    */
-  addTaskMessage(groupId: string, m: Pick<TaskMessage, 'from' | 'to' | 'toUser' | 'text' | 'held'>, now = Date.now()): TaskMessage {
+  addTaskMessage(
+    groupId: string,
+    m: Pick<TaskMessage, 'from' | 'fromPermission' | 'to' | 'toUser' | 'text' | 'held'>,
+    now = Date.now(),
+  ): TaskMessage {
     const id = randomUUID();
     const hold = m.from && !m.toUser ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
     const held = hold !== null;
+    // Snapshot the sender thread's permission at send time so later permission changes cannot retroactively escalate
+    // an already-sent message (`wakePermissionCeiling()`). Fail-closed to `read-only` if the sender cannot be resolved.
+    const fromPermission: Permission | undefined = m.from
+      ? (m.fromPermission ?? this.get(m.from.threadId)?.settings.permission ?? 'read-only')
+      : undefined;
     return transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -3476,6 +3490,7 @@ export class Store {
           nul(m.from?.threadId),
           nul(m.from?.title),
           nul(m.from?.name),
+          nul(fromPermission),
           nul(m.to?.threadId),
           nul(m.to?.title),
           m.toUser ? 1 : 0,
@@ -3555,8 +3570,8 @@ export class Store {
   private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
     const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
     const insert = this.db.prepare(
-      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, created_at, history_order, held)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
     );
     const groups = new Set<string>();
     const named = new Set<string>();
@@ -3569,6 +3584,7 @@ export class Store {
         r.from_conversation_id,
         r.from_title,
         r.from_name,
+        r.from_permission,
         r.to_conversation_id,
         r.to_title,
         r.text,
@@ -3720,22 +3736,52 @@ export class Store {
 
   /**
    * Whether a project message sent to this thread by name (not to every thread) waits for it: one its agents
-   * have not taken yet, which starts its turn (`Orchestrator.wakeThread()`).
+   * have not taken yet, which starts its turn (`Orchestrator.wakeThread()`). Inspects all unread named messages
+   * awaiting the thread so the wake authority ceiling (`wakePermissionCeiling()`) sees every unread agent sender's
+   * snapshotted permission (failing closed to `read-only` when `from_permission` is null or unknown) and separately
+   * tracks any unread named agent messages sent AFTER the newest unreceipted user board message (`newerAgentPermissions`)
+   * so newer lower-permission agent messages cannot piggyback on an earlier user send.
    */
-  pendingTaskWake(convId: string): { request?: TaskRequest } | undefined {
-    // The newest unread named user send authorizes one uncapped wake. Its receipt is saved in
-    // the same transaction as Relay's opening message, even if the subsequent CLI run fails.
-    const row = this.db
+  pendingTaskWake(convId: string):
+    | {
+        request?: TaskRequest;
+        senderPermissions: Permission[];
+        newerAgentPermissions: Permission[];
+        lowestSenderPermission?: Permission;
+      }
+    | undefined {
+    // The newest unread named user send authorizes one uncapped wake for messages at or before its seq.
+    // Its receipt is saved in the same transaction as Relay's opening message, even if the subsequent CLI run fails.
+    const rows = this.db
       .prepare(
-        `SELECT m.id, m.from_conversation_id IS NULL AS byUser
-       FROM task_messages m JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
+        `SELECT m.id, m.seq, m.from_conversation_id AS fromId, m.from_permission AS fromPerm
+       FROM task_messages m
+       JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
        WHERE m.to_conversation_id = c.id AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
-       ORDER BY byUser DESC, m.seq DESC LIMIT 1`,
+       ORDER BY (m.from_conversation_id IS NULL) DESC, m.seq DESC`,
       )
-      .get(convId) as { id: string; byUser: number } | undefined;
-    if (!row) return undefined;
-    const request = { scope: 'project-wake', id: row.id, digest: row.id };
-    return row.byUser && !this.taskReceipt(request) ? { request } : {};
+      .all(convId) as { id: string; seq: number; fromId: string | null; fromPerm: string | null }[];
+    if (!rows.length) return undefined;
+    const userRow = rows.find((r) => r.fromId === null);
+    const req = userRow ? { scope: 'project-wake', id: userRow.id, digest: userRow.id } : undefined;
+    const request = req && !this.taskReceipt(req) ? req : undefined;
+    const senderPermissions: Permission[] = [];
+    const newerAgentPermissions: Permission[] = [];
+    let lowestSenderPermission: Permission | undefined;
+    for (const r of rows) {
+      if (r.fromId === null) continue;
+      // Fail-closed: pre-migration rows (`from_permission IS NULL`) or unknown values are treated as `read-only`.
+      const perm: Permission = isPermission(r.fromPerm) ? r.fromPerm : 'read-only';
+      senderPermissions.push(perm);
+      if (request && userRow && r.seq > userRow.seq) newerAgentPermissions.push(perm);
+      if (lowestSenderPermission === undefined || permissionAbove(lowestSenderPermission, perm)) lowestSenderPermission = perm;
+    }
+    return {
+      ...(request ? { request } : {}),
+      senderPermissions,
+      newerAgentPermissions,
+      ...(lowestSenderPermission ? { lowestSenderPermission } : {}),
+    };
   }
 
   /**

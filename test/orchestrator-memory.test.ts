@@ -104,19 +104,25 @@ describe('long-term memory in team runs', () => {
     expect(card()).toMatchObject({ notes: [{ id: n!.id, status: 'deleted' }] });
   });
 
-  it('is on in a new install, with nothing turned on: members are told of it and a note is kept', async () => {
+  it('is on in a new install, with nothing turned on: members are told of it, project notes activate and everywhere notes wait for review', async () => {
     const was = CONFIG.longTermMemory;
     store.saveMemoryMeta('{}');
     CONFIG.longTermMemory = true;
     try {
       expect(orchestrator.memory.config.enabled).toBe(true);
       const conv = conversation({ mode: 'relay' });
-      fake.reply = () => 'Noted.\n<remember basis="user">Releases go out on Fridays.</remember>';
-      await orchestrator.send(conv.id, 'We release on Fridays.');
+      fake.reply = () =>
+        'Noted.\n<remember basis="user">Releases go out on Fridays.</remember>\n<remember scope="project" basis="user">Build uses vite.</remember>';
+      await orchestrator.send(conv.id, 'We release on Fridays and build with vite.');
       await finish(conv.id);
       expect(calls.find((c) => c.name === 'Alice')!.systemPrompt).toContain('# Long-term memory');
       expect(textOf(agentMessages(store.get(conv.id)!)[0]!)).toBe('Noted.');
-      expect(orchestrator.memory.view().notes).toMatchObject([{ text: 'Releases go out on Fridays.', state: 'active' }]);
+      expect(orchestrator.memory.view().notes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ text: 'Releases go out on Fridays.', state: 'pending' }),
+          expect.objectContaining({ text: 'Build uses vite.', cwd: conv.settings.cwd, state: 'active' }),
+        ]),
+      );
     } finally {
       CONFIG.longTermMemory = was;
     }
@@ -164,7 +170,9 @@ describe('long-term memory in team runs', () => {
 
   it(`has the lead agent tidy once ${MEMORY_LIMITS.tidyAfterChanges} notes changed, checking them against their source`, async () => {
     const conv = conversation({ mode: 'relay' });
-    const blocks = Array.from({ length: MEMORY_LIMITS.tidyAfterChanges }, (_, i) => `<remember>fact ${i}</remember>`).join('\n');
+    const blocks = Array.from({ length: MEMORY_LIMITS.tidyAfterChanges }, (_, i) => `<remember scope="project">fact ${i}</remember>`).join(
+      '\n',
+    );
     fake.reply = () => `Saved them.\n${blocks}`;
     let release!: () => void;
     fake.tidyGate = new Promise((r) => (release = r));
@@ -233,7 +241,7 @@ describe('long-term memory in team runs', () => {
     await finish(conv.id);
     const [alice] = agentMessages(store.get(conv.id)!);
     expect(alice!.passed).toBe(true);
-    expect(alice!.parts.find((p) => p.type === 'memory')).toMatchObject({ notes: [{ op: 'saved', status: 'active' }] });
+    expect(alice!.parts.find((p) => p.type === 'memory')).toMatchObject({ notes: [{ op: 'saved', status: 'pending' }] });
     expect(calls.find((c) => c.name === 'Bob')!.prompt).toContain('[PASS]\n\n<memory_saved>\n- saved [');
   });
 

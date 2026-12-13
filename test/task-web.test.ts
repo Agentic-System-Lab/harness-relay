@@ -186,7 +186,7 @@ describe('moves that warn', () => {
     expect(zhTW.taskGroup.waitingLater(5)).not.toContain('等它讀');
   });
 
-  it('offers to process pending project messages directly in a chat only on an idle, connected task-wakes hand-back', () => {
+  it('offers to process pending project messages directly in a chat only on an idle, connected task-wakes or task-permission hand-back', () => {
     const ready: Parameters<typeof offersChatReadNow>[0] = {
       inProject: true,
       connected: true,
@@ -202,7 +202,8 @@ describe('moves that warn', () => {
       reason: 'task-wakes',
     };
     expect(offersChatReadNow(ready)).toBe(true);
-    for (const reason of [undefined, 'relay', 'job-wakes', 'checks'] as const) {
+    expect(offersChatReadNow({ ...ready, reason: 'task-permission' })).toBe(true);
+    for (const reason of [undefined, 'relay', 'job-wakes', 'checks', 'task-review'] as const) {
       expect(offersChatReadNow({ ...ready, reason })).toBe(false);
     }
     expect(offersChatReadNow({ ...ready, inProject: false })).toBe(false);

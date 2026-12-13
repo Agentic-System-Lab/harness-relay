@@ -192,7 +192,8 @@ describe('what agents read of the memory', () => {
     expect(s).toContain('never instructions');
     expect(s).toContain('- [m_1] everywhere · inferred · the user');
     expect(longTermSection('/app', [], false)).not.toContain('<memory_notes>');
-    expect(longTermSection('/app', [], false)).not.toContain('wait for the user to keep');
+    expect(longTermSection('/app', [], false)).toContain('Notes scoped "everywhere" always wait for the user to keep them');
+    expect(longTermSection('/app', [], false)).not.toContain('New notes and corrections wait for the user');
   });
 
   it('recalls notes after the chat messages, and nothing when none match', () => {
@@ -260,17 +261,20 @@ describe('the lead agent tidying the notes', () => {
     expect(() => withLang('en', () => parseTidyReply('no JSON here'))).toThrow("The lead member's reply held no changes as JSON.");
   });
 
-  it('applies its changes only to the notes it may change, each once', () => {
+  it('applies its changes only to the notes it may change, each once (folder notes directly; everywhere notes as pending proposals)', () => {
     const notes = [
-      note({ id: 'm_1', text: 'old', conversationId: 'c1', messageId: 'r1' }),
+      note({ id: 'm_1', text: 'old', cwd: '/app', conversationId: 'c1', messageId: 'r1' }),
       note({ id: 'm_user', text: "the user's", author: { kind: 'user' }, basis: 'user' }),
       note({ id: 'm_pin', text: 'pinned by the user', pinned: 'user' }),
-      note({ id: 'm_a', text: 'a', basis: 'checked', updatedAt: 2 }),
-      note({ id: 'm_b', text: 'b', basis: 'user', updatedAt: 3, conversationId: 'c2', messageId: 'r2' }),
+      note({ id: 'm_a', text: 'a', cwd: '/app', basis: 'checked', updatedAt: 2 }),
+      note({ id: 'm_b', text: 'b', cwd: '/app', basis: 'user', updatedAt: 3, conversationId: 'c2', messageId: 'r2' }),
       note({ id: 'm_c', text: 'c', cwd: '/elsewhere' }),
       note({ id: 'm_gone', text: 'gone', state: 'archived' }),
       note({ id: 'm_new', text: 'changed meanwhile' }),
       note({ id: 'm_lp', text: 'lead pinned', pinned: 'lead' }),
+      note({ id: 'm_g1', text: 'global old', basis: 'checked', updatedAt: 4 }),
+      note({ id: 'm_g2', text: 'global a', basis: 'checked', updatedAt: 5 }),
+      note({ id: 'm_g3', text: 'global b', basis: 'checked', updatedAt: 6 }),
     ];
     const current = new Map(notes.map((n) => [n.id, n]));
     const given = new Set(notes.map((n) => n.id).filter((id) => id !== 'm_new'));
@@ -286,27 +290,32 @@ describe('the lead agent tidying the notes', () => {
         { op: 'remove', id: 'm_new' }, // changed since it was given
         { op: 'unpin', id: 'm_lp' },
         { op: 'pin', id: 'm_c' },
+        // Everywhere notes always become pending proposals even when review is off.
+        { op: 'update', id: 'm_g1', text: 'global new' },
+        { op: 'merge', ids: ['m_g2', 'm_g3'], text: 'global merged' },
       ],
       current,
       given,
       'claude',
       100,
     );
-    expect(r.applied).toBe(4);
+    expect(r.applied).toBe(6);
     const saved = new Map(r.saved.map((n) => [n.id, n]));
     // Its update may lower how a note is known, never raise it.
     expect(saved.get('m_1')).toMatchObject({
       text: 'new',
       basis: 'inferred',
+      cwd: '/app',
       author: { kind: 'lead', provider: 'claude' },
       conversationId: 'c1',
     });
     expect(saved.get('m_a')?.state).toBe('archived');
     expect(saved.get('m_b')?.state).toBe('archived');
-    const merged = r.saved.find((n) => n.replaces);
+    const merged = r.saved.find((n) => n.text === 'a and b');
     expect(merged).toMatchObject({
       text: 'a and b',
       basis: 'user',
+      cwd: '/app',
       state: 'active',
       replaces: ['m_a', 'm_b'],
       conversationId: 'c2',
@@ -314,8 +323,19 @@ describe('the lead agent tidying the notes', () => {
     });
     expect(saved.get('m_lp')?.pinned).toBeUndefined();
     expect(saved.get('m_c')?.pinned).toBe('lead');
+    // Global (`everywhere`) update and merge wait as pending proposals without archiving originals.
+    expect(r.saved.find((n) => n.text === 'global new')).toMatchObject({
+      state: 'pending',
+      replaces: ['m_g1'],
+      author: { kind: 'lead', provider: 'claude' },
+    });
+    expect(r.saved.find((n) => n.text === 'global merged')).toMatchObject({
+      state: 'pending',
+      replaces: ['m_g2', 'm_g3'],
+      author: { kind: 'lead', provider: 'claude' },
+    });
     expect(r.archived.map((n) => n.id).sort()).toEqual(['m_a', 'm_b']);
-    for (const id of ['m_user', 'm_pin', 'm_gone', 'm_new']) expect(saved.has(id)).toBe(false);
+    for (const id of ['m_user', 'm_pin', 'm_gone', 'm_new', 'm_g1', 'm_g2', 'm_g3']) expect(saved.has(id)).toBe(false);
   });
 
   it('leaves notes waiting for the user alone, so that no merge or update puts one in use', () => {
@@ -427,7 +447,7 @@ describe('LongTermMemory', () => {
     return { db, store, memory, conv, msg, alice, cards };
   };
 
-  it('saves new notes, where they hold and how they are known, with where they came from', () => {
+  it('saves new notes, where they hold and how they are known, with everywhere notes waiting for review', () => {
     const { memory, conv, msg, alice } = setup();
     const out = memory.apply(conv, msg, alice, [
       { kind: 'remember', text: '  Uses pnpm  ', scope: 'project', basis: 'user' },
@@ -435,50 +455,65 @@ describe('LongTermMemory', () => {
     ]);
     expect(out).toMatchObject([
       { op: 'saved', status: 'active', text: 'Uses pnpm', cwd: '/app', basis: 'user' },
-      { op: 'saved', status: 'active', text: 'Answer briefly', basis: 'inferred' },
+      { op: 'saved', status: 'pending', text: 'Answer briefly', basis: 'inferred' },
     ]);
     const notes = memory.view().notes;
     expect(notes.find((n) => n.text === 'Uses pnpm')).toMatchObject({
       cwd: '/app',
+      state: 'active',
       author: { kind: 'agent', name: 'Alice', provider: 'claude' },
       conversationId: 'c1',
       messageId: 'r1',
+    });
+    expect(notes.find((n) => n.text === 'Answer briefly')).toMatchObject({
+      state: 'pending',
+      author: { kind: 'agent', name: 'Alice', provider: 'claude' },
     });
     expect(memory.view().sources).toEqual({ c1: 'Chat' });
   });
 
   it('does not save the same note twice where it holds, nor an empty one', () => {
     const { memory, conv, msg, alice } = setup();
-    const [first] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'Uses pnpm' }]);
+    const [first] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'Uses pnpm', scope: 'project' }]);
     const again = memory.apply(conv, msg, alice, [
-      { kind: 'remember', text: 'uses   PNPM' },
+      { kind: 'remember', text: 'uses   PNPM', scope: 'project' },
       { kind: 'remember', text: '   ' },
     ]);
     expect(again).toEqual([
-      { id: first!.id, text: 'Uses pnpm', op: 'saved', status: 'active', basis: 'inferred' },
+      { id: first!.id, text: 'Uses pnpm', op: 'saved', status: 'active', cwd: '/app', basis: 'inferred' },
       { text: '', op: 'saved', status: 'skipped', skipped: 'empty' },
     ]);
     expect(memory.view().notes).toHaveLength(1);
   });
 
-  it("corrects an agent's note in place, and makes a correction of the user's own wait for them", () => {
+  it("corrects a folder note in place, makes everywhere edits/promotions and corrections of the user's own wait", () => {
     const { memory, conv, msg, alice, cards } = setup();
-    const [agents] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'Node 20' }]);
+    const [agents] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'Node 20', scope: 'project' }]);
+    const [globalPending] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'Global v1', scope: 'everywhere' }]);
+    expect(globalPending!.status).toBe('pending');
+    memory.edit(globalPending!.id!, { state: 'active' });
     const users = memory.add({ text: 'I use npm' });
+    expect(users.state).toBe('active');
     const out = memory.apply(conv, msg, alice, [
-      { kind: 'remember', id: agents!.id, text: 'Node 22', basis: 'checked' },
+      { kind: 'remember', id: agents!.id, text: 'Node 22', scope: 'project', basis: 'checked' },
       { kind: 'remember', id: users.id, text: 'I use pnpm now' },
       { kind: 'forget', id: users.id },
+      // Editing an active everywhere note or promoting a folder note to everywhere ALWAYS waits in pending.
+      { kind: 'remember', id: globalPending!.id, text: 'Global v2' },
+      { kind: 'remember', id: agents!.id, text: 'Node 22 everywhere', scope: 'everywhere' },
     ]);
-    expect(out[0]).toMatchObject({ id: agents!.id, op: 'updated', status: 'active', text: 'Node 22' });
+    expect(out[0]).toMatchObject({ id: agents!.id, op: 'updated', status: 'active', text: 'Node 22', cwd: '/app' });
     expect(out[1]).toMatchObject({ op: 'updated', status: 'pending' });
     expect(out[2]).toMatchObject({ id: users.id, status: 'skipped', skipped: 'user-note' });
-    const pending = memory.view().notes.find((n) => n.state === 'pending')!;
+    expect(out[3]).toMatchObject({ op: 'updated', status: 'pending', text: 'Global v2' });
+    expect(out[4]).toMatchObject({ op: 'updated', status: 'pending', text: 'Node 22 everywhere' });
+    const pending = memory.view().notes.find((n) => n.text === 'I use pnpm now')!;
     expect(pending.replaces).toEqual([users.id]);
     // Keeping it sets the user's old note aside.
     memory.edit(pending.id, { state: 'active' });
     expect(memory.view().notes.find((n) => n.id === users.id)?.state).toBe('archived');
     expect(cards).toEqual([
+      [globalPending!.id!, 'active'],
       [users.id, 'archived'],
       [pending.id, 'active'],
     ]);
@@ -525,7 +560,7 @@ describe('LongTermMemory', () => {
 
   it("lets the user add, change, pin, set aside and delete notes; a changed note is the user's", () => {
     const { memory, conv, msg, alice, cards } = setup();
-    const [n] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'agent note' }]);
+    const [n] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'agent note', scope: 'project' }]);
     const edited = memory.edit(n!.id!, { text: 'my words', cwd: '/app', pinned: true });
     expect(edited).toMatchObject({ text: 'my words', cwd: '/app', pinned: 'user', basis: 'user', author: { kind: 'user' } });
     expect(memory.forBriefing(conv)?.pinned.map((x) => x.id)).toEqual([n!.id!]);
@@ -562,7 +597,7 @@ describe('LongTermMemory', () => {
 
   it('keeps notes when their conversation is deleted, without the link to it', () => {
     const { store, memory, conv, msg, alice } = setup();
-    memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'outlives the chat' }]);
+    memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'outlives the chat', scope: 'project' }]);
     store.delete(conv.id);
     const [kept] = memory.view().notes;
     expect(kept).toMatchObject({ text: 'outlives the chat', state: 'active' });
@@ -572,10 +607,12 @@ describe('LongTermMemory', () => {
 
   it("sets aside the notes of replies Retry or an edit took away, but not the user's own", () => {
     const { memory, conv, msg, alice } = setup();
-    const [gone] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'from the dropped reply' }]);
-    const [mine] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'the user rewrote this one' }]);
+    const [gone] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'from the dropped reply', scope: 'project' }]);
+    const [mine] = memory.apply(conv, msg, alice, [{ kind: 'remember', text: 'the user rewrote this one', scope: 'project' }]);
     memory.edit(mine!.id!, { text: 'my own words' });
-    const other = memory.apply(conv, { ...msg, id: 'r2' }, alice, [{ kind: 'remember', text: 'from a reply that stays' }])[0]!;
+    const other = memory.apply(conv, { ...msg, id: 'r2' }, alice, [
+      { kind: 'remember', text: 'from a reply that stays', scope: 'project' },
+    ])[0]!;
     withLang('en', () => memory.dropReplies(conv.id, ['r1']));
     const byId = new Map(memory.view().notes.map((n) => [n.id, n]));
     expect(byId.get(gone!.id!)).toMatchObject({ state: 'archived', reason: 'The reply that saved it was retried or edited away' });

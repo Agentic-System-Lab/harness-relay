@@ -41,6 +41,36 @@ def can_agent_touch_memory(
     case MemEdit{}:
       Bool.and(Bool.not(authored_by_user), Bool.not(pinned_by_user))
 
+# Long-term memory review governance (`memoryNeedsReview()` in src/shared/memory.ts,
+# `LongTermMemory.applyOps()`, `LongTermMemory.add()`, `applyTidy()`):
+# - User writes in Settings take effect immediately (`MemActorUser{}` -> `False{}`).
+# - Agent or lead-tidy writes to global `everywhere` scope ALWAYS enter `pending`, even when `review` is off.
+# - Folder-scoped writes follow `review` (or wait when correcting a user's own note).
+type MemoryScopeKind is Data:
+  ScopeProject{}
+  ScopeEverywhere{}
+
+type MemoryActor is Data:
+  MemActorUser{}
+  MemActorAgent{}
+  MemActorLead{}
+
+def memory_needs_review(
+  actor: MemoryActor,
+  scope: MemoryScopeKind,
+  review_on: Bool,
+  replaces_user_note: Bool
+) -> Bool:
+  match actor:
+    case MemActorUser{}:
+      False{}
+    case _:
+      match scope:
+        case ScopeEverywhere{}:
+          True{}
+        case ScopeProject{}:
+          Bool.or(review_on, replaces_user_note)
+
 # Exploration chat permissions (`Orchestrator.startExploration()`).
 # Without a safe editable folder, auto-exploration ALWAYS falls back to ReadOnly + Deny.
 def exploration_settings(has_folder: Bool, edit_allowed: Bool) -> P.PermSettings:

@@ -121,6 +121,7 @@ export function ChecksCard({ msg, latest, agents, running, onRecheck, onSkip, on
             {c.applyOf.agentId === TEAM_WORKTREE ? t.checks.whenApplyTeam : t.checks.whenApply(c.applyOf.name)}
           </span>
         )}
+        {c.when === 'share' && <span className="muted small">{t.checks.whenShare}</span>}
       </header>
       <ul className="checks-outcomes">
         {c.outcomes.map((o) =>
@@ -149,7 +150,8 @@ export function ChecksCard({ msg, latest, agents, running, onRecheck, onSkip, on
       </ul>
       {c.stale && <p className="small warn-text checks-note">{t.checks.stale}</p>}
       {c.when === 'apply' && c.applied && <p className="small muted checks-note">{t.checks.applied}</p>}
-      {heldFor && <p className="small warn-text checks-note">{t.checks.held}</p>}
+      {c.when === 'share' && c.applied && <p className="small muted checks-note">{t.checks.shared}</p>}
+      {heldFor && <p className="small warn-text checks-note">{c.when === 'share' ? t.checks.heldShare : t.checks.held}</p>}
       {c.skippedAt ? (
         <p className="small muted checks-note">{t.checks.skipped}</p>
       ) : c.fixBy && c.fixAuto ? (
@@ -200,11 +202,16 @@ export function ChecksCard({ msg, latest, agents, running, onRecheck, onSkip, on
             type="button"
             className="ghost small-button"
             onClick={() =>
-              confirm(c.applyOf!.agentId === TEAM_WORKTREE ? t.checks.applyAnywayAskTeam : t.checks.applyAnywayAsk(c.applyOf!.name)) &&
-              void act(() => onApplyAnyway(heldFor, 'force'))
+              confirm(
+                c.when === 'share'
+                  ? t.checks.shareAnywayAsk
+                  : c.applyOf!.agentId === TEAM_WORKTREE
+                    ? t.checks.applyAnywayAskTeam
+                    : t.checks.applyAnywayAsk(c.applyOf!.name),
+              ) && void act(() => onApplyAnyway(heldFor, 'force'))
             }
           >
-            {t.checks.applyAnyway}
+            {c.when === 'share' ? t.checks.shareAnyway : t.checks.applyAnyway}
           </button>
         )}
         {heldFor && gatedFiles(msg).length > 0 && (
@@ -213,7 +220,7 @@ export function ChecksCard({ msg, latest, agents, running, onRecheck, onSkip, on
             className="ghost small-button"
             onClick={() => confirm(t.checks.confirmRunAsk(gatedFiles(msg).join('\n'))) && void act(() => onApplyAnyway(heldFor, 'confirm'))}
           >
-            {t.checks.confirmApply}
+            {c.when === 'share' ? t.checks.confirmShare : t.checks.confirmApply}
           </button>
         )}
         {actions.skip && (
@@ -225,8 +232,8 @@ export function ChecksCard({ msg, latest, agents, running, onRecheck, onSkip, on
             {t.checks.skip}
           </button>
         )}
-        {/* Before applying, nothing happened yet: the card says whether it was applied. */}
-        {c.when !== 'apply' && <span className="msg-meta muted small">{t.checks.afterFact}</span>}
+        {/* Before applying or sharing, nothing happened yet: the card says whether it was applied/shared. */}
+        {c.when !== 'apply' && c.when !== 'share' && <span className="msg-meta muted small">{t.checks.afterFact}</span>}
       </div>
       {error && (
         <p className="small warn-text plan-note" role="alert">

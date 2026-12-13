@@ -114,6 +114,7 @@ export function LongTermMemorySection({
               <input type="checkbox" checked={settings.review} onChange={(e) => setting({ review: e.target.checked })} />
               <span>{m.review}</span>
             </label>
+            <p className="muted small">{m.reviewHint}</p>
             <label className="check-row">
               <input type="checkbox" checked={settings.autoTidy} onChange={(e) => setting({ autoTidy: e.target.checked })} />
               <span>{m.autoTidy}</span>

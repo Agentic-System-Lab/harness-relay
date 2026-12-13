@@ -2775,14 +2775,19 @@ export function createApp({
   });
 
   // The chat's folder shared with its project's by the user (the board's Share): checked as an agent's share is,
-  // but for the secrets when the user says to share anyway (`force`). Never while its agents are at work.
+  // with explicit user-only overrides (`force` for secrets, `confirmChecks` to run commands after check-config
+  // changes, `skipChecks` to share a checked candidate despite failed team checks). Never while its agents are at work.
   app.post('/api/conversations/:id/task-share', async (c) => {
     const conv = getConv(c.req.param('id'));
-    const b = await body<{ force?: unknown }>(c);
+    const b = await body<{ force?: unknown; skipChecks?: unknown; confirmChecks?: unknown }>(c);
     return c.json(
       await orchestrator.exclusive(conv.id, t().busy, async () => {
         if (!store.taskGroupOf(conv.id)) throw new HttpError(409, t().notTaskThread);
-        return orchestrator.shareWork(conv.id, '', undefined, b.force === true);
+        return orchestrator.shareWork(conv.id, '', undefined, {
+          force: b.force === true,
+          skipChecks: b.skipChecks === true,
+          confirmChecks: b.confirmChecks === true,
+        });
       }),
     );
   });

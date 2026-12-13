@@ -2999,7 +2999,127 @@ law copilot_turn_without_credit_limit_starts:
   for c: Feat.CreditLimitCli
   {Feat.copilot_turn_starts(e, False{}, c) == True{} : Bool}
 
-# --- 15. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
+# --- 15. Immediate Safety Gates: Pre-Share Checks, Wake Authority Ceiling & Memory Governance ---
+
+law agent_share_never_skips_failed_checks:
+  for vm: Bool
+  for skip: Bool
+  for conf: Bool
+  {Proj.share_precheck_result(True{}, False{}, True{}, False{}, vm, skip, conf) == Proj.ShareRefusedChecks{} : Proj.ShareResult}
+
+law agent_share_never_confirms_check_config:
+  for blk: Bool
+  for vm: Bool
+  for skip: Bool
+  for conf: Bool
+  {Proj.share_precheck_result(True{}, True{}, blk, False{}, vm, skip, conf) == Proj.ShareRefusedCheckConfig{} : Proj.ShareResult}
+
+law stale_user_override_never_skips_failed_checks:
+  for skip: Bool
+  for conf: Bool
+  {Proj.share_precheck_result(True{}, False{}, True{}, True{}, False{}, skip, conf) == Proj.ShareRefusedChecks{} : Proj.ShareResult}
+
+law stale_user_override_never_bypasses_check_config:
+  for blk: Bool
+  for skip: Bool
+  for conf: Bool
+  {Proj.share_precheck_result(True{}, True{}, blk, True{}, False{}, skip, conf) == Proj.ShareRefusedCheckConfig{} : Proj.ShareResult}
+
+law matched_user_override_allows_share:
+  for cc: Bool
+  for blk: Bool
+  for conf: Bool
+  {Proj.share_precheck_result(True{}, cc, blk, True{}, True{}, True{}, conf) == Proj.ShareShared{} : Proj.ShareResult}
+
+law refused_checks_share_never_writes_root:
+  {Proj.share_writes_project_root(Proj.ShareRefusedChecks{}) == False{} : Bool}
+
+law refused_check_config_share_never_writes_root:
+  {Proj.share_writes_project_root(Proj.ShareRefusedCheckConfig{}) == False{} : Bool}
+
+law lower_permission_agent_never_wakes_higher_edit:
+  for hna: Bool
+  {Proj.wake_permission_allowed(Perm.Edit{}, Perm.ReadOnly{}, False{}, hna) == False{} : Bool}
+
+law lower_permission_agent_never_wakes_higher_full_from_readonly:
+  for hna: Bool
+  {Proj.wake_permission_allowed(Perm.Full{}, Perm.ReadOnly{}, False{}, hna) == False{} : Bool}
+
+law lower_permission_agent_never_wakes_higher_full_from_edit:
+  for hna: Bool
+  {Proj.wake_permission_allowed(Perm.Full{}, Perm.Edit{}, False{}, hna) == False{} : Bool}
+
+law newer_lower_permission_agent_never_piggybacks_on_user_board_wake_edit:
+  {Proj.wake_permission_allowed(Perm.Edit{}, Perm.ReadOnly{}, True{}, True{}) == False{} : Bool}
+
+law newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_readonly:
+  {Proj.wake_permission_allowed(Perm.Full{}, Perm.ReadOnly{}, True{}, True{}) == False{} : Bool}
+
+law newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_edit:
+  {Proj.wake_permission_allowed(Perm.Full{}, Perm.Edit{}, True{}, True{}) == False{} : Bool}
+
+law newer_lower_permission_agent_piggyback_hands_back_idle_thread:
+  {Proj.wake_permission_hands_back(Perm.Full{}, Perm.ReadOnly{}, True{}, True{}, False{}, False{}, False{}, False{}, False{}, True{}) == True{} : Bool}
+
+law equal_permission_agent_wake_allowed:
+  for p: Perm.Permission
+  for hna: Bool
+  {Proj.wake_permission_allowed(p, p, False{}, hna) == True{} : Bool}
+
+law user_board_wake_always_allowed_regardless_of_permissions:
+  for r: Perm.Permission
+  for s: Perm.Permission
+  {Proj.wake_permission_allowed(r, s, True{}, False{}) == True{} : Bool}
+
+law wake_permission_ceiling_hands_back_once:
+  for r: Perm.Permission
+  for s: Perm.Permission
+  for bu: Bool
+  for hna: Bool
+  for run: Bool
+  for p: Bool
+  for q: Bool
+  for st: Bool
+  for team: Bool
+  {Proj.wake_permission_hands_back(r, s, bu, hna, run, p, q, st, True{}, team) == False{} : Bool}
+
+law wake_permission_ceiling_never_hands_back_for_user:
+  for r: Perm.Permission
+  for s: Perm.Permission
+  for run: Bool
+  for p: Bool
+  for q: Bool
+  for st: Bool
+  for hb: Bool
+  for team: Bool
+  {Proj.wake_permission_hands_back(r, s, True{}, False{}, run, p, q, st, hb, team) == False{} : Bool}
+
+law user_memory_write_never_waits_for_review:
+  for sc: Feat.MemoryScopeKind
+  for rev: Bool
+  for rep: Bool
+  {Feat.memory_needs_review(Feat.MemActorUser{}, sc, rev, rep) == False{} : Bool}
+
+law agent_everywhere_memory_always_waits_for_review:
+  for rev: Bool
+  for rep: Bool
+  {Feat.memory_needs_review(Feat.MemActorAgent{}, Feat.ScopeEverywhere{}, rev, rep) == True{} : Bool}
+
+law lead_everywhere_memory_always_waits_for_review:
+  for rev: Bool
+  for rep: Bool
+  {Feat.memory_needs_review(Feat.MemActorLead{}, Feat.ScopeEverywhere{}, rev, rep) == True{} : Bool}
+
+law agent_project_memory_follows_review_setting:
+  for rev: Bool
+  {Feat.memory_needs_review(Feat.MemActorAgent{}, Feat.ScopeProject{}, rev, False{}) == rev : Bool}
+
+law agent_correcting_user_memory_always_waits_for_review:
+  for sc: Feat.MemoryScopeKind
+  for rev: Bool
+  {Feat.memory_needs_review(Feat.MemActorAgent{}, sc, rev, True{}) == True{} : Bool}
+
+# --- 16. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
 
 law budget_conv_exceeded_stops:
   for proj: Bool

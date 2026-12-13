@@ -505,13 +505,15 @@ export const api = {
    */
   moveToGroup: (id: string, groupId: string | null, confirmTask = false) =>
     request<{ ok: true }>('PUT', `/api/conversations/${id}/group`, { groupId, ...(confirmTask ? { confirmTask: true } : {}) }),
-  /** The chat's folder shared with its project's (`force`: past what looked like a secret, the user having seen it). */
-  shareWithProject: (id: string, force = false) =>
-    request<Extract<TaskPartAction, { kind: 'share' }>>(
-      'POST',
-      `/api/conversations/${encodeURIComponent(id)}/task-share`,
-      force ? { force } : {},
-    ),
+  /**
+   * The chat's folder shared with its project's (`force`: past what looked like a secret; `confirmChecks`:
+   * confirm running check commands after check-config changes; `skipChecks`: bypass failed team checks on
+   * the checked candidate version).
+   */
+  shareWithProject: (id: string, opts: boolean | { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean } = false) => {
+    const body = typeof opts === 'boolean' ? (opts ? { force: true } : {}) : opts;
+    return request<Extract<TaskPartAction, { kind: 'share' }>>('POST', `/api/conversations/${encodeURIComponent(id)}/task-share`, body);
+  },
   readTaskMessages: (groupId: string, id: string) =>
     postTask<{ ok: true }>(`/api/conversations/${encodeURIComponent(id)}/task-read`, { groupId }),
   /** What a thread of a task group is for in the task ('' clears it). */

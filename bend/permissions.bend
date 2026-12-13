@@ -8,6 +8,18 @@ type Permission is Data:
   Edit{}
   Full{}
 
+# Whether permission `a` is strictly higher than permission `b` (`permissionAbove()` in src/shared/types.ts).
+def permission_above(a: Permission, b: Permission) -> Bool:
+  match a b:
+    case Edit{} ReadOnly{}:
+      True{}
+    case Full{} ReadOnly{}:
+      True{}
+    case Full{} Edit{}:
+      True{}
+    case _ _:
+      False{}
+
 type ApprovalPolicy is Data:
   Ask{}
   Deny{}

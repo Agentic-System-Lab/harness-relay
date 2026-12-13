@@ -1711,7 +1711,7 @@ export interface AuthSessionView {
  * for `checks`): the chat needs the user until then (`ConversationSummary.handedBack`, the alert `handback`),
  * and nothing Harness Relay sends by itself starts it meanwhile (`relayMade()` in `src/shared/handBack.ts`).
  */
-export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-review', 'budget'] as const;
+export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-permission', 'task-review', 'budget'] as const;
 export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
 
 /**
@@ -2307,7 +2307,7 @@ export interface CheckOutcome {
  */
 export interface ChecksResult {
   status: CheckStatus;
-  when: 'run' | 'pause' | 'recheck' | 'apply';
+  when: 'run' | 'pause' | 'recheck' | 'apply' | 'share';
   /**
    * `apply`: checked before a member's parallel-mode result was applied, on the working directories as
    * they were with that result in them: whose, and whether it was then applied (not when it did not pass,
@@ -4744,6 +4744,8 @@ export interface TaskMessage {
   seq: number;
   /** The thread an agent sent it from (its title then, and the agent's name); absent: the user sent it. */
   from?: { threadId: string; title: string; name: string };
+  /** The sender thread's file permission snapshotted when the message was sent (for cross-thread wake authority ceiling). */
+  fromPermission?: Permission;
   /** For the user, who can mark it handled from the project board. */
   toUser?: true;
   handledAt?: number;
@@ -5055,21 +5057,38 @@ export type TaskPartAction =
       /** The files it changed (a project's path, with `/`). */
       files?: string[];
       /**
-       * `secret`: a file or line looks like it holds one; `conflict`: the project changed the same lines; `busy`: another
-       * conversation (one outside the project) was writing in the project's folder; `too-long`: its summary longer than a
-       * project message holds (`chars`), which goes to the other tasks as one, so nothing was shared rather than it cut;
-       * `failed`: Harness Relay could not share it (`detail`: why, the project being deleted for one); `nothing`;
-       * `no-folder`.
+       * `secret`: a file or line looks like it holds one; `checks`: team checks failed or could not run on the candidate
+       * merged copy before writing to the project's folder; `check-config`: the candidate changed files that check
+       * commands read, so running commands waits for the user's confirmation; `conflict`: the project changed the same
+       * lines; `busy`: another conversation (one outside the project) was writing in the project's folder; `too-long`:
+       * its summary longer than a project message holds (`chars`), which goes to the other tasks as one, so nothing was
+       * shared rather than it cut; `failed`: Harness Relay could not share it (`detail`: why, the project being deleted
+       * for one); `nothing`; `no-folder`.
        */
-      reason?: 'secret' | 'conflict' | 'busy' | 'too-long' | 'failed' | 'nothing' | 'no-folder';
+      reason?: 'secret' | 'checks' | 'check-config' | 'conflict' | 'busy' | 'too-long' | 'failed' | 'nothing' | 'no-folder';
       /** For `too-long`, how long its summary was (UTF-16 units). */
       chars?: number;
       /**
-       * What was found, a line each (`secret`), git's reason (`conflict`), the conversation writing there (`busy`), or what
-       * kept it from being shared (`failed`).
+       * What was found, a line each (`secret`), failing check summary (`checks`), changed check-config files
+       * (`check-config`), git's reason (`conflict`), the conversation writing there (`busy`), or what kept it from
+       * being shared (`failed`).
        */
       detail?: string;
+      /** The system message id of the `when: 'share'` team-checks card produced for this share attempt, when checked. */
+      checkMessageId?: string;
+      /** Structured pre-share team check outcomes bound to the exact candidate version (`<rootTree>:<worktreeTip>`). */
+      checks?: { status: CheckStatus; version: string; outcomes: CheckOutcome[] };
     };
+
+/** User-only override flags for `POST /api/conversations/:id/task-share` (`Orchestrator.shareWork()`). */
+export interface ShareWorkOptions {
+  /** User-only: bypass secret scan refusal. Never honored for agent `<task-share>`. */
+  force?: boolean;
+  /** User-only: bypass failed pre-share team checks bound to the exact checked candidate version. Never honored for agent `<task-share>`. */
+  skipChecks?: boolean;
+  /** User-only: confirm running check commands after check/test config files changed in the exact checked candidate version. Never honored for agent `<task-share>`. */
+  confirmChecks?: boolean;
+}
 
 /**
  * A block of a reply Harness Relay did not send or apply (`isUndone()` in `src/shared/task.ts`): a block not applied, a

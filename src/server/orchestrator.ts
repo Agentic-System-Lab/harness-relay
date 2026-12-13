@@ -66,6 +66,7 @@ import type {
   FixedCommandRun,
   InteractiveSession,
   SecretAsk,
+  ShareWorkOptions,
   HandoffBlock,
   StepsPart,
   TaskUndone,
@@ -176,6 +177,7 @@ import {
   sharesWithProject,
   stillUndone,
   undoneOf,
+  wakePermissionCeiling,
   wakesInARow,
   withdrawnOnPass,
 } from './taskGroups';
@@ -352,6 +354,8 @@ import {
   autoFixStep,
   overallStatus,
   protectedPatterns,
+  resolveShareOverrides,
+  sharePreCheckDecision,
 } from '../shared/checks';
 import {
   PACKAGE_JSON_KEYS,
@@ -462,6 +466,26 @@ function mapCheckFolder<T extends { cwd?: string }>(rule: T, copies: readonly { 
     }
   }
   return best ? { ...rule, cwd: best.cwd } : rule;
+}
+
+/** Concise one-line-per-rule summary of blocking team check outcomes for a refused project share. */
+function summarizeBlockingChecks(outcomes: readonly CheckOutcome[]): string {
+  const parts: string[] = [];
+  for (const o of outcomes) {
+    if (!blocking(o)) continue;
+    if (o.rule === 'command') {
+      const why = o.reason ?? (o.exitCode !== undefined ? `exit ${o.exitCode}` : o.status);
+      parts.push(`${o.command ?? 'command'}: ${why}`);
+    } else if (o.rule === 'paths') {
+      const names = (o.findings ?? []).map((f) => f.path).filter(Boolean);
+      parts.push(names.length ? `protected paths: ${names.join(', ')}` : (o.reason ?? 'protected paths'));
+    } else if (o.rule === 'preview') {
+      parts.push(o.reason ?? 'app preview');
+    } else {
+      parts.push(o.reason ?? o.rule);
+    }
+  }
+  return parts.join('\n').slice(0, 600);
 }
 
 export { HttpError };
@@ -3602,13 +3626,14 @@ export class Orchestrator {
     msg: ChatMessage,
     agent: AgentConfig,
     shares: string[],
+    signal?: AbortSignal,
   ): Promise<Extract<TaskPartAction, { kind: 'share' }> | undefined> {
     if (!shares.length) return undefined;
     const group = this.store.taskGroupOf(conv.id);
     if (!group) return undefined;
     let action: Extract<TaskPartAction, { kind: 'share' }>;
     try {
-      action = await this.shareWork(conv.id, shares.join('\n'), agent);
+      action = await this.shareWork(conv.id, shares.join('\n'), agent, {}, signal);
     } catch (err) {
       console.warn('[orchestrator] could not share a chat with its project:', (err as Error).message);
       action = { kind: 'share', text: shares.join('\n'), status: 'refused', reason: 'failed', detail: (err as Error).message };
@@ -5154,7 +5179,14 @@ export class Orchestrator {
    * chats. `by`: the agent that wrote `<task-share>`, or the user (the board, a reply's Apply). Never applies
    * anything partly.
    */
-  async shareWork(convId: string, summary: string, by?: AgentConfig, force = false): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
+  async shareWork(
+    convId: string,
+    summary: string,
+    by?: AgentConfig,
+    options: boolean | ShareWorkOptions = false,
+    signal?: AbortSignal,
+  ): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
+    const opts: ShareWorkOptions = typeof options === 'boolean' ? { force: options } : options;
     const conv = this.store.get(convId);
     const group = this.store.taskGroupOf(convId);
     const root = conv ? projectFolderOf(this.store, conv) : undefined;
@@ -5177,16 +5209,22 @@ export class Orchestrator {
     // Counted before anything is awaited: from the call on, the project is not removed nor the chat moved under it.
     const share = { groupId: group.id, convId };
     this.sharing.add(share);
-    try {
+    const runShare = async () => {
       const { known, blanked, result } = await said();
       return await this.inProject(root, async () => {
         const current = this.store.taskGroupOf(convId);
         if (current?.id !== group.id || current.task.root !== root) return result({ status: 'skipped', reason: 'no-folder' });
-        const done = await this.shareInProject(conv, group, root, blanked, known, result, by, force);
+        const done = await this.shareInProject(conv, group, root, blanked, known, result, by, opts, signal);
         if (done.status === 'shared' || done.reason === 'nothing') this.store.setTaskUnshared(convId, false);
         return done;
       });
+    };
+    const work = runShare();
+    if (!signal) this.checkWork.add(work);
+    try {
+      return await work;
     } finally {
+      if (!signal) this.checkWork.delete(work);
       this.sharing.delete(share);
     }
   }
@@ -5200,9 +5238,11 @@ export class Orchestrator {
     known: string[],
     result: (r: Omit<Extract<TaskPartAction, { kind: 'share' }>, 'kind' | 'text'>) => Extract<TaskPartAction, { kind: 'share' }>,
     by: AgentConfig | undefined,
-    force: boolean,
+    opts: ShareWorkOptions,
+    signal?: AbortSignal,
   ): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
     const convId = conv.id;
+    const byUser = !by;
     // Its team never wrote there (or its work was dropped): nothing of its own to share.
     const wt = this.projectWorktree(conv, root);
     if (!wt) return result({ status: 'skipped', reason: 'nothing' });
@@ -5211,7 +5251,8 @@ export class Orchestrator {
     const changed = await diffFiles(root, wt.base, tip);
     const files = changed.map((f) => f.path);
     if (!changed.length) return result({ status: 'skipped', reason: 'nothing' });
-    if (!force) {
+    // Secret scan: only an explicit user override (`force`) bypasses it, never an agent `<task-share>`.
+    if (!resolveShareOverrides(byUser, opts, false).force) {
       const found = await secretsInChange(root, wt.base, tip, changed, known);
       if (found.length) return result({ status: 'refused', reason: 'secret', files, detail: found.join('\n') });
     }
@@ -5220,6 +5261,7 @@ export class Orchestrator {
     const taken = this.dirLocks.get(root) === conv.id ? { title: conv.title } : this.lockHolder([root], conv);
     if (taken) return result({ status: 'refused', reason: 'busy', files, detail: taken.title });
     this.lockDirs([root], conv);
+    let card: ChatMessage | undefined;
     try {
       let patch;
       try {
@@ -5230,9 +5272,99 @@ export class Orchestrator {
         throw err;
       }
       if (!patch) return result({ status: 'skipped', reason: 'nothing' });
+      // Pre-share team checks (`share_precheck_result` in `bend/projects.bend`): evaluate configured checks on an
+      // isolated candidate merged copy (`rootSnap` + `patch`) BEFORE writing to the project root, bound to the exact
+      // candidate version (`<rootTree>:<tip>:<checksDigest>`). Only an explicit user override bound to the latest
+      // non-stale `when: 'share'` check card for this exact candidate and check configuration may skip.
+      if (hasApplyChecks(conv.settings.checks)) {
+        const rootSnap = await snapshot(root, this.snapshotExcludes());
+        const checksDigest = createHash('sha256')
+          .update(JSON.stringify(conv.settings.checks ?? null))
+          .digest('hex')
+          .slice(0, 16);
+        const shareVersion = `${rootSnap.tree}:${tip}:${checksDigest}`;
+        const of = { agentId: TEAM_WORKTREE, name: t().teamName, heads: shareVersion };
+        const latest = latestChecks(conv.messages);
+        const mine =
+          latest?.checks?.when === 'share' &&
+          !latest.checks.stale &&
+          latest.checks.applyOf?.agentId === TEAM_WORKTREE &&
+          latest.checks.applyOf.heads === shareVersion &&
+          !latest.checks.applied
+            ? latest
+            : undefined;
+        const eff = resolveShareOverrides(byUser, opts, Boolean(mine));
+        if (eff.skipChecks) {
+          card = mine;
+        } else {
+          const ownAbort = signal ? undefined : new AbortController();
+          const checkSignal = signal ?? ownAbort!.signal;
+          if (ownAbort) {
+            this.checking.set(convId, ownAbort);
+            this.emitStatus(convId);
+          }
+          try {
+            card = await this.checkBeforeShare(conv, root, rootSnap.commit, of, patch, wt.base, tip, by, checkSignal, eff.confirmChecks);
+          } finally {
+            if (ownAbort) {
+              this.checking.delete(convId);
+              this.emitStatus(convId);
+            }
+          }
+          const outcomes = card.checks!.outcomes;
+          const checksPayload = { status: card.checks!.status, version: shareVersion, outcomes };
+          if (checkSignal.aborted) {
+            return result({
+              status: 'refused',
+              reason: 'failed',
+              files,
+              detail: t().stoppedNote,
+              checkMessageId: card.id,
+              checks: checksPayload,
+            });
+          }
+          const configFiles = [...new Set(outcomes.flatMap((o) => o.configChanged ?? []))];
+          const nonConfigBlocking = outcomes.some((o) => blocking(o) && !o.configChanged?.length);
+          const decision = sharePreCheckDecision({
+            hasChecks: true,
+            configChanged: configFiles.length > 0 && !nonConfigBlocking,
+            checksBlocking: outcomes.some(blocking),
+            byUser,
+            versionMatches: Boolean(mine),
+            skipChecks: Boolean(opts.skipChecks),
+            confirmChecks: eff.confirmChecks,
+          });
+          if (decision === 'refuse-config') {
+            return result({
+              status: 'refused',
+              reason: 'check-config',
+              files,
+              detail: configFiles.join(', '),
+              checkMessageId: card.id,
+              checks: checksPayload,
+            });
+          }
+          if (decision === 'refuse-checks') {
+            return result({
+              status: 'refused',
+              reason: 'checks',
+              files,
+              detail: summarizeBlockingChecks(outcomes),
+              checkMessageId: card.id,
+              checks: checksPayload,
+            });
+          }
+        }
+      }
       await applyPatch(patch);
     } finally {
       this.unlockDirs([root], conv.id);
+    }
+    if (card?.checks) {
+      this.markChecksStale(conv, card);
+      card.checks = { ...card.checks, applied: true };
+      this.hub.emit(conv.id, { type: 'message', message: card });
+      this.store.saveMessage(conv.id, card, true);
     }
     const head = await projectRebaseHead(root, this.snapshotExcludes(), tip);
     // The others' changes since its worktree's base come back (the worktree as recorded, `tip`, to the project now).
@@ -5251,7 +5383,115 @@ export class Orchestrator {
       },
       Date.now(),
     );
-    return result({ status: 'shared', files });
+    return result({ status: 'shared', files, ...(card ? { checkMessageId: card.id } : {}) });
+  }
+
+  /**
+   * Team checks of a project chat's candidate share before writing to the project root, posted as a `when: 'share'`
+   * card: evaluates protected paths against the patch and runs configured commands inside an isolated check tree
+   * (`rootCommit` with `patch` applied on top and installed dependencies linked via `linkDependencies()`), never
+   * modifying the project root before checks pass. Commands wait for user confirmation when check/test config files
+   * changed in the candidate (`confirm`). Cleans up the check tree in `finally`.
+   */
+  private async checkBeforeShare(
+    conv: Conversation,
+    root: string,
+    rootCommit: string,
+    of: { agentId: string; name: string; heads: string },
+    patch: CheckedPatch,
+    base: string,
+    head: string,
+    by: AgentConfig | undefined,
+    signal: AbortSignal,
+    confirm: boolean,
+  ): Promise<ChatMessage> {
+    const list = conv.settings.checks!;
+    const started = Date.now();
+    const outcomes: CheckOutcome[] = [];
+    const patterns = listPatterns(list);
+    if (patterns.length) {
+      const status = { A: 'added', M: 'changed', D: 'removed' } as const;
+      const findings = patch.files.flatMap((file) =>
+        isProtected(file.path, patterns) ? [{ path: file.path, change: status[file.status], ...(by ? { by: by.name } : {}) }] : [],
+      );
+      outcomes.push({ rule: 'paths', status: findings.length ? 'failed' : 'passed', ...(findings.length ? { findings } : {}) });
+    }
+    if (list.commitPattern) {
+      outcomes.push({ rule: 'commits', status: 'na', reason: t().checksCommitsTeam });
+    }
+    let appReplies: string[] | undefined;
+    if (list.previewApp) {
+      const ranIdx = conv.messages.findLastIndex(
+        (m) => m.checks && m.checks.when !== 'apply' && m.checks.when !== 'share' && !m.checks.historical,
+      );
+      const ran = ranIdx >= 0 ? conv.messages[ranIdx]?.checks : undefined;
+      const prevIds = ran?.appReplies ?? ran?.replyIds ?? [];
+      const recentIds = conv.messages
+        .slice(ranIdx + 1)
+        .filter((m) => m.author.kind === 'agent' && m.changes?.some((c) => c.files.length))
+        .map((m) => m.id);
+      appReplies = this.appReplies(conv, [...prevIds, ...recentIds]);
+      outcomes.push(this.previewOutcome(conv, appReplies));
+    }
+    const commands = list.commands ?? [];
+    const windows = this.checkCommandDeps.platform === 'win32';
+    const msg = this.postChecks(
+      conv,
+      checksResult(
+        [
+          ...outcomes,
+          ...commands.map((c) =>
+            windows
+              ? { ...this.commandPending(c), status: 'error' as const, reason: t().checksCommandWindows, notRun: 'platform' as const }
+              : this.commandPending(c),
+          ),
+        ],
+        {
+          when: 'share',
+          applyOf: of,
+          ...(appReplies?.length ? { appReplies } : {}),
+          checkedAt: started,
+          durationMs: Date.now() - started,
+        },
+      ),
+    );
+    if (!commands.length || windows) return msg;
+    let why: string | undefined;
+    const span = new Map<string, { base: string; head: string; files: Set<string> }>([
+      [root, { base, head, files: new Set(patch.files.map((f) => f.path)) }],
+    ]);
+    const gate = confirm ? [] : await this.configChangesIn(conv, span, commands).catch((err: Error) => ((why = err.message), []));
+    if (gate.length) {
+      await this.runResultCommands(conv, msg, commands, { signal, startedAt: started, gate: { files: gate, unattended: false } });
+      return msg;
+    }
+    const trees = join(checkTreesDir(), `${conv.id.slice(0, 8)}-${randomUUID().slice(0, 8)}`);
+    const path = join(trees, '0');
+    let made = false;
+    try {
+      if (why) throw new Error(why);
+      await addCheckTree(root, path, rootCommit);
+      made = true;
+      await applyPatchIn(path, patch);
+      linkDependencies(root, path, this.snapshotExcludes());
+      const copies = [{ userCwd: root, cwd: path }];
+      // In the sandbox whenever it starts here; with full access and none, as the agents run.
+      const sandboxed = conv.settings.permission !== 'full' || (await this.checkCommandDeps.sandboxAvailable()).ok;
+      await this.runResultCommands(conv, msg, commands, {
+        signal,
+        startedAt: started,
+        cwds: [path],
+        mapCommand: (command) => mapCheckFolder(command, copies),
+        as: sandboxed ? 'edit' : 'full',
+      });
+    } catch (err) {
+      why = (err as Error).message;
+    } finally {
+      this.settleCommands(conv, msg, started, why);
+      if (made) await removeWorktree(root, path).catch(() => undefined);
+      rmSync(trees, { recursive: true, force: true });
+    }
+    return msg;
   }
 
   /**
@@ -8297,7 +8537,9 @@ export class Orchestrator {
     // The apps in this result, as the run's own result checked them (in the worktree, not applied yet):
     // this card becomes the latest, so it says so too.
     if (list.previewApp) {
-      const ran = conv.messages.findLast((m) => m.checks && m.checks.when !== 'apply' && !m.checks.historical)?.checks;
+      const ran = conv.messages.findLast(
+        (m) => m.checks && m.checks.when !== 'apply' && m.checks.when !== 'share' && !m.checks.historical,
+      )?.checks;
       const mine = (ran?.appReplies ?? ran?.replyIds ?? []).filter((id) => {
         const reply = conv.messages.find((m) => m.id === id);
         return of.agentId === TEAM_WORKTREE || (reply?.author.kind === 'agent' && reply.author.agentId === of.agentId);
@@ -9271,6 +9513,27 @@ export class Orchestrator {
     if ((!run.checks && !run.checksError) || run.abort.signal.aborted || this.closing) return;
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return;
     const replies = conv.messages.slice(run.from).filter((m) => m.author.kind === 'agent');
+    // In a project folder chat, if this run already ran pre-share team checks (`when: 'share'`) on the worktree's
+    // final state (no agent turn or file edits happened afterwards, and previewApp covered every changed reply in
+    // this run when enabled), keep that card as the latest check result rather than shadowing it with a `when: 'run'`
+    // card that marks commands N/A.
+    const projRoot = run.ws.team ? projectFolderOf(this.store, conv) : undefined;
+    if (projRoot) {
+      const runMsgs = conv.messages.slice(run.from);
+      const lastShareIdx = runMsgs.findLastIndex((m) => m.checks?.when === 'share' && !m.checks.historical);
+      const lastAgentIdx = runMsgs.findLastIndex((m) => m.author.kind === 'agent');
+      if (lastShareIdx > lastAgentIdx) {
+        const shareCard = runMsgs[lastShareIdx]!;
+        const wt = this.projectWorktree(conv, projRoot);
+        const tip = wt ? await worktreeHead(projRoot, wt.branch).catch(() => undefined) : undefined;
+        const checkedTip = shareCard.checks?.applyOf?.heads?.split(':')[1];
+        const checkedApps = new Set(shareCard.checks?.appReplies ?? []);
+        const previewCovered =
+          !conv.settings.checks?.previewApp ||
+          replies.filter((r) => r.changes?.some((c) => c.files.length)).every((r) => checkedApps.has(r.id));
+        if (previewCovered && (shareCard.checks?.applied || (tip && checkedTip && tip === checkedTip))) return;
+      }
+    }
     const started = Date.now();
     let outcomes: CheckOutcome[];
     let touched = true;
@@ -9743,6 +10006,17 @@ export class Orchestrator {
     const stopped = stoppedLast(conv.messages) || conv.heldByStop !== undefined;
     if (this.projectNeedsUser(conv) || conv.queue?.length || conv.agents.length === 0 || !this.mayStart(conv) || stopped) return false;
     if (!byUser && handedBack(conv.messages)) return false;
+    // Delegated authority isolation (`wake_permission_allowed` in `bend/projects.bend`):
+    // an agent-originated wake must not auto-start a thread whose permission exceeds any unread agent sender's,
+    // and an unread agent message sent AFTER the newest unreceipted user board message cannot piggyback on `byUser`.
+    const ceiling = wakePermissionCeiling(conv.settings.permission, pending.senderPermissions, byUser, pending.newerAgentPermissions);
+    if (!ceiling.allowed) {
+      if (!handedBack(conv.messages)) {
+        this.handBack(conv, 'task-permission', t().taskWakePermission(ceiling.lowestSender!, conv.settings.permission));
+      }
+      this.emitStatus(conv.id);
+      return false;
+    }
     const budgetHit = this.checkBudgetHit(conv);
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
@@ -13081,7 +13355,10 @@ export class Orchestrator {
       const task = await this.takeTask(conv, msg, agent, true);
       // From here on, what its blocks owe is settled once, however the turn ends (`owed`).
       owed = { wake: true, undone: task.undone, from: msg.parts.length };
-      const shared = await this.shareFromReply(conv, msg, agent, task.shares);
+      // When previewApp checks are enabled and this reply shares with the project, record its file changes first
+      // so `checkBeforeShare()` evaluates `previewOutcome()` on the reply's new/changed app before sharing.
+      if (task.shares.length && conv.settings.checks?.previewApp) await recordChanges();
+      const shared = await this.shareFromReply(conv, msg, agent, task.shares, run.abort.signal);
       // Its blocks not sent or applied: its own, and a share that did not reach the project's folder.
       const first = [...task.undone, ...undoneOf(shared ? [shared] : [])];
       const shares = sharesWithProject(this.store, conv);
@@ -13181,7 +13458,7 @@ export class Orchestrator {
           undone: stillUndone(true, repaired, first, repairTask.undone),
           from: msg.parts.length,
         };
-        const sharedAgain = repaired ? await this.shareFromReply(conv, msg, agent, repairTask.shares) : undefined;
+        const sharedAgain = repaired ? await this.shareFromReply(conv, msg, agent, repairTask.shares, run.abort.signal) : undefined;
         undoneAgain = [...repairTask.undone, ...undoneOf(sharedAgain ? [sharedAgain] : [])];
         owed.undone = stillUndone(true, repaired, first, undoneAgain);
         if (!failed) {

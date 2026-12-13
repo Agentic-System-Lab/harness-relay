@@ -427,3 +427,43 @@ export function checksHold(messages: readonly ChatMessage[]): ChatMessage | unde
   const c = latest?.checks;
   return c && checksFailed(c) && !c.skippedAt && c.outcomes.some(blocking) ? latest : undefined;
 }
+
+/**
+ * Effective user-only override flags for sharing a project worktree (`Orchestrator.shareWork()`):
+ * an agent `<task-share>` (`byUser = false`) NEVER bypasses secrets, NEVER skips team checks, and
+ * NEVER self-confirms check-config changes. `skipChecks` and `confirmChecks` also require `versionMatches`
+ * so a stale override from an earlier candidate (`rootTree:worktreeTip`) cannot skip checks on changed files.
+ */
+export function resolveShareOverrides(
+  byUser: boolean,
+  opts: { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean },
+  versionMatches: boolean,
+): { force: boolean; skipChecks: boolean; confirmChecks: boolean } {
+  return {
+    force: byUser && Boolean(opts.force),
+    skipChecks: byUser && versionMatches && Boolean(opts.skipChecks),
+    confirmChecks: byUser && versionMatches && Boolean(opts.confirmChecks),
+  };
+}
+
+/**
+ * Pre-share team check gate decision (`share_precheck_result` in `bend/projects.bend`):
+ * decides whether a project share may write to the project root, or must be refused for check-config
+ * drift (`refuse-config`) or blocking check failures (`refuse-checks`).
+ */
+export function sharePreCheckDecision(o: {
+  hasChecks: boolean;
+  configChanged: boolean;
+  checksBlocking: boolean;
+  byUser: boolean;
+  versionMatches: boolean;
+  skipChecks: boolean;
+  confirmChecks: boolean;
+}): 'allow' | 'refuse-config' | 'refuse-checks' {
+  if (!o.hasChecks) return 'allow';
+  const eff = resolveShareOverrides(o.byUser, { skipChecks: o.skipChecks, confirmChecks: o.confirmChecks }, o.versionMatches);
+  if (eff.skipChecks) return 'allow';
+  if (o.configChanged && !eff.confirmChecks) return 'refuse-config';
+  if (o.checksBlocking) return 'refuse-checks';
+  return 'allow';
+}
