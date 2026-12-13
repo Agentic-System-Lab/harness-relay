@@ -4,8 +4,13 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } fr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
+import type { AppPreviews } from './appPreviews';
+import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
   Suggestion,
+  BudgetCheckHit,
+  BudgetStatus,
+  BudgetUsage,
   CheckCommand,
   CheckOutcome,
   DurableCheckpoint,
@@ -70,6 +75,7 @@ import type {
 } from '../shared/types';
 import { titleFrom } from '../shared/conversationTitle';
 import {
+  BUDGET_EXCEEDED,
   DOCTOR_SKILL,
   SKILL_MENU_LIMITS,
   FIXED_COMMAND_NEWS,
@@ -77,7 +83,10 @@ import {
   INTERACTIVE_LIMITS,
   STOP_HELD,
   attachmentLabel,
+  effectiveMemberApprovals,
+  effectiveMemberPermission,
   levelSettings,
+  memberInheritsConvAllowRules,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type { DurableRunPhase, GatewayGroup, HandBackReason, JobPart, JobWake, Mode } from '../shared/types';
@@ -88,6 +97,8 @@ import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '.
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
 import { eventRefusal, nextRun, signalEventFrom, type EventFrom, type EventRefusal } from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
+import { addBudgetUsage, budgetStatuses, checkBudgetHierarchy, effectiveClaudeBudgetUsd, type BudgetScopeEntry } from '../shared/budget';
+import { AuthAlertTracker } from '../shared/authAlert';
 import {
   CHECK_LIMITS,
   CHECK_RESULT_LIMITS,
@@ -1739,6 +1750,19 @@ export class Orchestrator {
 
   /** The clock tracking schedules' notes and retries go by (the scheduler's, in tests). */
   clock: () => number = Date.now;
+  /** Deduplicated runtime auth-expiry tracker per (provider, account). */
+  readonly authAlerts = new AuthAlertTracker(undefined, () => this.clock());
+  /** Called once (deduplicated per provider+account) when a turn fails due to an expired sign-in with no fallback account. */
+  onAuthExpired?: (ev: {
+    convId: string;
+    convTitle: string;
+    provider: Provider;
+    account: string;
+    accountLabel: string;
+    detail: string;
+  }) => void;
+  /** Called when an account that had an expired sign-in succeeds a turn or signs in again. */
+  onAuthRecovered?: (ev: { provider: Provider; account: string }) => void;
   /** How team checks' commands are run (swapped in tests). */
   checkCommandDeps: CheckCommandDeps = defaultCheckCommandDeps;
   /** How fixed commands run (swapped in tests). */
@@ -1815,6 +1839,8 @@ export class Orchestrator {
   jobs!: JobManager;
   /** Local meeting notes service (`meetings.ts`): supplies transcript deltas and the `meeting_transcript` tool. */
   meetings?: MeetingService;
+  /** App preview manager (`appPreviews.ts`): grants the read-only `preview_observe` tool scoped to each conversation. */
+  previews?: AppPreviews;
   /** Harness Relay's own tools (`gateway.ts`), when the server runs them, and their outbox. */
   gateway?: ToolGateway;
   outbox?: Outbox;
@@ -1886,6 +1912,16 @@ export class Orchestrator {
   /** Local meeting notes service: supplies `<meeting_transcript>` deltas and grants the `meeting_transcript` tool. */
   useMeetings(meetings: MeetingService): void {
     this.meetings = meetings;
+  }
+
+  /** App preview manager: supplies the read-only `preview_observe` tool for each conversation's own preview. */
+  usePreviews(previews: AppPreviews): void {
+    this.previews = previews;
+  }
+
+  /** Known secret values for `conv`, used to mask read-only preview observation output. */
+  secretValuesFor(conv: Conversation): Promise<string[]> {
+    return this.threadSecrets(conv);
   }
 
   /**
@@ -2761,8 +2797,12 @@ export class Orchestrator {
    * Whether this conversation's turns may start background jobs: Settings → Advanced → Tool library has them on,
    * on a system that runs them, in a chat that may edit files (a read-only one runs no code of its own).
    */
-  private jobsOn(conv: Conversation): boolean {
-    return this.jobs.available() && this.settings.jobsOn() && conv.settings.permission !== 'read-only';
+  private jobsOn(conv: Conversation, agent?: Pick<AgentConfig, 'permission'>): boolean {
+    return (
+      this.jobs.available() &&
+      this.settings.jobsOn() &&
+      effectiveMemberPermission(conv.settings.permission, agent?.permission) !== 'read-only'
+    );
   }
 
   /** A conversation's job cards, the oldest first. */
@@ -2793,7 +2833,12 @@ export class Orchestrator {
         const stopping = () => new JobRefused('Harness Relay is stopping: no background job can start now.');
         if (this.closing) throw stopping();
         // What it may not reach, the project's secret files found first (without holding the event loop).
-        const where = await this.jobPlace(conv, place.cwd, place.addDirs);
+        const where = await this.jobPlace(
+          conv,
+          place.cwd,
+          place.addDirs,
+          effectiveMemberPermission(conv.settings.permission, agent.permission),
+        );
         if (this.closing) throw stopping();
         // The turn stopped or ended meanwhile: its reply is done, and nobody may be woken for a job of it.
         if (turn.aborted) throw new JobRefused('This turn has ended: no background job can start from it now.');
@@ -2832,8 +2877,13 @@ export class Orchestrator {
    * chat, also what its member's own turn may not read (`projectDenials()`): the other chats' worktrees and the
    * project's secret files.
    */
-  private async jobPlace(conv: Conversation, cwd: string, addDirs: string[]): Promise<JobPlace> {
-    const unsandboxed = conv.settings.permission === 'full';
+  private async jobPlace(
+    conv: Conversation,
+    cwd: string,
+    addDirs: string[],
+    permission: Permission = conv.settings.permission,
+  ): Promise<JobPlace> {
+    const unsandboxed = permission === 'full';
     const worktreesDir = join(DATA_DIR, 'worktrees');
     if (!unsandboxed) mkdirSync(worktreesDir, { recursive: true, mode: 0o700 });
     return {
@@ -2892,6 +2942,12 @@ export class Orchestrator {
     if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) return woke('off');
     const limit = this.jobs.limits.jobWakesInARow;
     const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: job.automation });
+    if (budgetHit) {
+      woke('limit');
+      if (!replying) this.handleBudgetExceeded(conv, budgetHit);
+      return;
+    }
     if (jobWakesInARow(conv.messages, conv.queue) >= limit) {
       woke('limit');
       // While the team works, once its run ends (`takeHandBack()`): a later turn of the run would end the hand-back
@@ -3567,7 +3623,7 @@ export class Orchestrator {
     return {
       type: 'notice',
       text: t().taskUndone(agent.name, untold.length),
-      forAgent: undoneNote(untold, { shares: sharesWithProject(this.store, conv) }),
+      forAgent: undoneNote(untold, { shares: sharesWithProject(this.store, conv, agent) }),
     };
   }
 
@@ -3958,7 +4014,7 @@ export class Orchestrator {
       request: req,
       messages: conv.messages,
       agent: { name: agent.name, provider: agent.provider },
-      permission: conv.settings.permission,
+      permission: effectiveMemberPermission(conv.settings.permission, agent.permission),
       cwds: dirs,
       ...(group ? { project: { name: group.name, goal: group.task.goal, ...(readRoot ? { root: readRoot } : {}) } } : {}),
     };
@@ -4066,6 +4122,12 @@ export class Orchestrator {
     const content = Boolean(text || uploads?.length);
     const found = this.store.get(convId);
     if (!found) throw new HttpError(404, t().conversationNotFound);
+    // Soft budget hierarchy check before any side effect (stopping a run, posting or queuing a message).
+    const preBudgetHit = this.checkBudgetHit(found);
+    if (preBudgetHit) {
+      const msg = this.handleBudgetExceeded(found, preBudgetHit);
+      throw new HttpError(409, msg, BUDGET_EXCEEDED);
+    }
     // The user's act, as their request reached the server, for their Stop (`stopGate()`), refused before anything of it
     // is done when a Stop they pressed came after it (`refuseOutdated()`): it stops nothing, then, and asks nothing.
     let act = by === 'relay' ? undefined : (by ?? this.userAct(convId));
@@ -4422,6 +4484,12 @@ export class Orchestrator {
     // chat of its own, which no Stop holds.
     if (!s.newChat && !stopGate(conv.heldByStop !== undefined, this.actorOf(convId, act)).starts) {
       return { result: 'held', reason: stopHeldReason(act) };
+    }
+    // Soft budget hierarchy check before opening a new chat, running a fixed command, or posting a scheduled message.
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: conv.id, includeConv: !s.newChat });
+    if (budgetHit) {
+      const reason = this.handleBudgetExceeded(conv, budgetHit);
+      return { result: 'skipped', reason };
     }
     // The current team takes it (a schedule never has the lead agent design a team: nobody may be
     // there to confirm it), so there must be one.
@@ -5164,6 +5232,13 @@ export class Orchestrator {
       return { known, blanked, result };
     };
     if (!conv || !group || !root) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
+    if (by && !sharesWithProject(this.store, conv, by)) {
+      return (await said()).result({
+        status: 'refused',
+        reason: 'failed',
+        detail: 'Read-only member cannot share changes into the project folder.',
+      });
+    }
     // Whole: its summary goes to the other tasks as a project message, so one longer, as written, than a message holds
     // shares nothing rather than go cut.
     const written = summary.trim().length;
@@ -5333,18 +5408,43 @@ export class Orchestrator {
     // The others' changes since its worktree's base come back (the worktree as recorded, `tip`, to the project now).
     const back = await applyOnto(root, tip, head.commit, wt.path).catch(() => ({ conflict: '' }));
     if (!back || 'files' in back) await this.rebaseProjectWorktree(conv, wt, head.commit, 'Brought the project in after sharing');
+    const shareAt = Date.now();
+    const shareRef = head.commit.slice(0, 12);
     this.store.addTaskMessage(
       group.id,
       {
-        ...(by ? { from: { threadId: convId, title: conv.title, name: by.name } } : {}),
+        ...(by
+          ? {
+              from: { threadId: convId, title: conv.title, name: by.name },
+              fromPermission: effectiveMemberPermission(conv.settings.permission, by.permission),
+            }
+          : {}),
         // Its summary whole, and the files it changed (the first of many, and how many more: all are in the folder).
         text: `${t().projectShared(files.length)}${blanked ? `: ${blanked}` : ''}\n${
           files.length > SHARED_FILES_LISTED
             ? `${files.slice(0, SHARED_FILES_LISTED).join(', ')}${t().projectSharedMore(files.length - SHARED_FILES_LISTED)}`
             : files.join(', ')
         }`,
+        // Authoritative delivery version recorded by Harness Relay after applying to the project folder.
+        handoff: {
+          owner: by ? `${conv.title} (@${by.name})` : conv.title,
+          artifact: shareRef,
+          artifactVerified: true,
+          changedFiles: files.length,
+        },
       },
-      Date.now(),
+      shareAt,
+    );
+    this.store.upgradeThreadCardsEvidence(
+      group.id,
+      convId,
+      'system-share',
+      {
+        ref: shareRef,
+        summary: `Shared ${files.length} file${files.length === 1 ? '' : 's'}`,
+        verifiedBy: 'share-work',
+      },
+      shareAt,
     );
     return result({ status: 'shared', files, ...(card ? { checkMessageId: card.id } : {}) });
   }
@@ -6235,8 +6335,8 @@ export class Orchestrator {
         // Harness Relay stopping: what it was to start is taken again at the next start (a claimed timer, a run that
         // handed over), so the chat says nothing of a failure.
         if (this.closing) return;
-        // Not found (deleted meanwhile), or held back by the user's Stop, which it waits for: no failure to tell.
-        const quiet = err instanceof HttpError && (err.status === 404 || err.code === STOP_HELD);
+        // Not found (deleted meanwhile), held back by the user's Stop, or already handed back at a soft budget cap: no failure to tell.
+        const quiet = err instanceof HttpError && (err.status === 404 || err.code === STOP_HELD || err.code === BUDGET_EXCEEDED);
         if (!quiet) this.systemNote(conv, t().runFailed((err as Error).message));
         if (!this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
         this.emitStatus(conv.id);
@@ -6699,9 +6799,10 @@ export class Orchestrator {
   /** The tool library's skills a member gets, when it can read them (they are read from their SKILL.md). */
   private librarySkills(
     settings: Pick<ConversationSettings, 'permission'>,
-    agent: Pick<AgentConfig, 'provider' | 'tools' | 'account'>,
+    agent: Pick<AgentConfig, 'provider' | 'tools' | 'account' | 'permission'>,
   ): SkillInfo[] {
-    const { nativeOff, nativeItems } = this.settings.runNative(agent.provider, agent.account, settings.permission);
+    const memberPerm = effectiveMemberPermission(settings.permission, agent.permission);
+    const { nativeOff, nativeItems } = this.settings.runNative(agent.provider, agent.account, memberPerm);
     return canReadFiles(agent.provider, nativeOff, nativeItems) ? this.settings.tools.forAgent(agent).skills : [];
   }
 
@@ -7027,7 +7128,13 @@ export class Orchestrator {
     return Promise.all(
       [...pairs.values()].map(async ({ provider, account, members }) => {
         const native = await this.nativeFor(provider, cwd, account || undefined, extraCwds);
-        const run = this.settings.runNative(provider, account || undefined, conv.settings.permission);
+        const pairPerm = members.length
+          ? members.reduce<Permission>((best, m) => {
+              const eff = effectiveMemberPermission(conv.settings.permission, m.permission);
+              return permissionAbove(eff, best) ? eff : best;
+            }, 'read-only')
+          : conv.settings.permission;
+        const run = this.settings.runNative(provider, account || undefined, pairPerm);
         // The lead member's own agent config, on its own CLI and account: what the lead's runs use instead.
         const leadOwn =
           provider === lead.provider && account === leadAccount && lead.native
@@ -7146,6 +7253,26 @@ export class Orchestrator {
       this.refuseOutdated(conv.id, opts.act);
       if (!stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, opts.act)).starts)
         throw new HttpError(409, t().stopHeld, STOP_HELD);
+    }
+    // Soft budget hierarchy gate (Conversation -> Project -> Schedule) before any reservation, message post, or durable run.
+    const scheduleSources = new Set<string>();
+    const directScheduleSource =
+      opts.unattended ?? opts.scheduleSource ?? opts.restart?.record.unattended ?? (opts.scheduled ? conv.id : undefined);
+    if (directScheduleSource) scheduleSources.add(directScheduleSource);
+    if (opts.queue) {
+      for (const m of conv.queue ?? []) {
+        const eligible = m.scheduled ? !conv.pause : !opts.scheduledQueueOnly;
+        if (!eligible) continue;
+        if (m.scheduled) scheduleSources.add(conv.id);
+        if (m.job?.automation) scheduleSources.add(m.job.automation);
+      }
+    }
+    const budgetHit = scheduleSources.size
+      ? [...scheduleSources].map((id) => this.checkBudgetHit(conv, { scheduleSourceId: id })).find(Boolean)
+      : this.checkBudgetHit(conv);
+    if (budgetHit) {
+      const msg = this.handleBudgetExceeded(conv, budgetHit);
+      throw new HttpError(409, msg, BUDGET_EXCEEDED);
     }
     // The lead member alone, in a chat that still has no team: its team of one from now on.
     let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
@@ -7463,6 +7590,7 @@ export class Orchestrator {
           conv.updatedAt = Date.now();
           this.store.flush(conv.id);
           this.store.saveMeta(conv);
+          if (this.hasBudgetScope(conv, run.unattended)) this.emitConversation(conv);
         } catch (err) {
           console.error('[orchestrator] could not save the end of a run:', err);
         } finally {
@@ -7948,6 +8076,7 @@ export class Orchestrator {
   }
 
   emitConversation(conv: Conversation): void {
+    const statuses = this.budgetStatusesFor(conv);
     this.hub.emit(conv.id, {
       type: 'conversation',
       title: conv.title,
@@ -7956,6 +8085,8 @@ export class Orchestrator {
       worktrees: conv.worktrees,
       pause: conv.pause,
       schedule: conv.schedule && scheduleForClient(conv.schedule),
+      budget: conv.budget,
+      ...(statuses.length ? { budgetStatuses: statuses } : {}),
     });
   }
 
@@ -8692,7 +8823,7 @@ export class Orchestrator {
           bin: this.settings.bin(a.provider),
           env: this.settings.env(a.provider, account),
           backends: this.settings.backendsFor(a.provider),
-          permission: conv.settings.permission === 'full' ? 'full' : 'read-only',
+          permission: effectiveMemberPermission(conv.settings.permission, a.permission) === 'full' ? 'full' : 'read-only',
           sandboxTerminal: this.settings.sandboxTerminal(a.provider),
           model: await this.modelFor(a.provider, a.model, account),
           signal,
@@ -8709,7 +8840,8 @@ export class Orchestrator {
     for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
       const results = await Promise.all(
         agents.map((a) => {
-          const key = assignmentKey(ctx, a);
+          const probePerm = effectiveMemberPermission(conv.settings.permission, a.permission) === 'full' ? 'full' : 'read-only';
+          const key = `${assignmentKey(ctx, a)}\0${probePerm}`;
           let check = checks.get(key);
           if (!check) {
             check = verify(a);
@@ -8812,6 +8944,7 @@ export class Orchestrator {
       if (msg.plan!.leadUnavailable) throw new Error(t().planLeadUnavailable);
       const planning: PlanUsage = { kind: 'planning' };
       stages.push(planning);
+      const budgets = this.budgetStatusesFor(conv);
       const leadRun = runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -8824,6 +8957,7 @@ export class Orchestrator {
           ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
           ...(project ? { project } : {}),
           ...(skills?.length ? { skills } : {}),
+          ...(budgets.length ? { budgets } : {}),
         }),
         systemPrompt: PLANNER_BRIEFING,
         outputSchema: PLAN_SCHEMA,
@@ -8849,7 +8983,7 @@ export class Orchestrator {
       if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
       Object.assign(planning, reportedUsage(result));
       const answer = leadReply(reply, result.structured);
-      decision = decidePlan(answer, ctx, lead, current);
+      decision = decidePlan(answer, ctx, lead, current, conv.settings.permission);
       rawSkills = answer.skills;
     } catch (err) {
       if (!run.abort.signal.aborted) {
@@ -9000,6 +9134,7 @@ export class Orchestrator {
             },
           });
           spent = addUsage(spent, result);
+          this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
           // The lead agent's session belongs to this conversation too.
           if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
           review = parseReviewReply(reply, material.replies, result.structured);
@@ -9020,6 +9155,7 @@ export class Orchestrator {
             hasFallback: false,
           });
           if (step !== 'retry') {
+            if (kind === 'auth') this.reportAuthExpired(conv, lead.provider, lead.account ?? '', (err as Error).message, run.durableRunId);
             console.warn('[orchestrator] lead review failed:', (err as Error).message);
             failure = (err as Error).message.trim().slice(0, 500);
             break;
@@ -9163,6 +9299,21 @@ export class Orchestrator {
     msg.checks = { ...msg.checks!, outcomes, status: overallStatus(outcomes), durationMs: Date.now() - startedAt };
     this.hub.emit(conv.id, { type: 'message', message: msg });
     this.store.saveMessage(conv.id, msg, true);
+    this.maybeVerifyCardsFromChecks(conv, msg);
+  }
+
+  /** Upgrades `done` project cards assigned to `conv` to `verified` when objective team checks pass. */
+  private maybeVerifyCardsFromChecks(conv: Conversation, msg: ChatMessage): void {
+    const checks = msg.checks;
+    if (!checks || checks.status !== 'passed' || !checks.outcomes.some((o) => o.status === 'passed')) return;
+    const group = this.store.taskGroupOf(conv.id);
+    if (!group) return;
+    this.store.upgradeThreadCardsEvidence(group.id, conv.id, 'system-check', {
+      checkPassed: true,
+      ref: `checks:${msg.id.slice(0, 8)}`,
+      summary: 'Team checks passed',
+      verifiedBy: 'team-checks',
+    });
   }
 
   /**
@@ -9257,12 +9408,13 @@ export class Orchestrator {
     notice: (text: string) => void,
   ): TurnHooks | undefined {
     const list = conv.settings.checks?.hooks;
-    if (!list?.length || conv.settings.permission === 'read-only' || this.checkCommandDeps.platform === 'win32') return undefined;
+    const memberPerm = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    if (!list?.length || memberPerm === 'read-only' || this.checkCommandDeps.platform === 'win32') return undefined;
     if (!HOOK_PROVIDERS.includes(agent.provider)) {
       notice(t().hooksUnsupported(PROVIDER_LABEL[agent.provider]));
       return undefined;
     }
-    const place = { ...this.commandPlace(conv, signal), cwds };
+    const place = { ...this.commandPlace(conv, signal, memberPerm), cwds };
     const gateway = this.gateway;
     const hooks = workspace.kind !== 'shared' ? list.map((hook) => mapCheckFolder(hook, workspace.folders)) : list;
     return turnHooks(hooks, {
@@ -9387,6 +9539,7 @@ export class Orchestrator {
     conv.messages.push(msg);
     this.hub.emit(conv.id, { type: 'message', message: msg });
     this.store.saveMessage(conv.id, msg, true);
+    this.maybeVerifyCardsFromChecks(conv, msg);
     return msg;
   }
 
@@ -9771,6 +9924,10 @@ export class Orchestrator {
     if (this.isRunning(convId)) throw new HttpError(409, t().busy);
     if (!group || handBackReason(conv.messages) !== 'task-review') throw new HttpError(409, t().taskReview.gone);
     this.approvedNote(conv);
+    this.store.upgradeThreadCardsEvidence(group.id, convId, 'user', {
+      summary: 'Approved by user',
+      verifiedBy: 'user',
+    });
     this.goOn(group.id, [convId], convId);
   }
 
@@ -9855,6 +10012,8 @@ export class Orchestrator {
       if (!conv || this.store.taskGroupOf(id)?.id === groupId) continue;
       this.clearHeldTags(id);
       this.settleHandBack(conv, 'task-review');
+      this.clearBudgetHandBack(conv);
+      this.emitConversation(conv);
     }
   }
 
@@ -9952,6 +10111,11 @@ export class Orchestrator {
       this.emitStatus(conv.id);
       return false;
     }
+    const budgetHit = this.checkBudgetHit(conv);
+    if (budgetHit) {
+      this.handleBudgetExceeded(conv, budgetHit);
+      return false;
+    }
     const attempt = wakesInARow(conv.messages) + 1;
     // The wakes in a row ran out: Relay hands the chat back (once; the messages wait for the user).
     if (!byUser && attempt > TASK_LIMITS.wakes) {
@@ -10014,6 +10178,11 @@ export class Orchestrator {
       !this.mayStart(conv)
     )
       return this.startNext(conv, undefined);
+    const budgetHit = this.checkBudgetHit(conv);
+    if (budgetHit) {
+      this.handleBudgetExceeded(conv, budgetHit);
+      return false;
+    }
     this.startInBackground(
       conv,
       {
@@ -10584,6 +10753,7 @@ export class Orchestrator {
         maxAutoTeamAgents: rawCtx.maxAutoTeamAgents ?? liveLimits.maxAutoTeamAgents,
       };
       if (signal.aborted) throw stopped();
+      const budgets = this.budgetStatusesFor(conv);
       result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -10600,6 +10770,7 @@ export class Orchestrator {
               : undefined,
           // Told only when the drawer names another folder (not the same one spelled another way).
           savedCwd: sameFolder(place.cwd, conv.settings.cwd) ? undefined : conv.settings.cwd,
+          ...(budgets.length ? { budgets } : {}),
         }),
         systemPrompt: REVISER_BRIEFING,
         outputSchema: REVISION_SCHEMA,
@@ -10624,7 +10795,7 @@ export class Orchestrator {
     if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
     if (signal.aborted) throw stopped();
     try {
-      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead);
+      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead, place.permission);
       return {
         ...revised,
         meta: {
@@ -10833,6 +11004,7 @@ export class Orchestrator {
     if (!conv.settings.leadReview || run.abort.signal.aborted || this.closing) return false;
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return false;
     if (conv.pause || conv.queue?.length) return false;
+    if (this.checkBudgetHit(conv, { scheduleSourceId: run.unattended })) return false;
     return hasNewReplies(conv.messages);
   }
 
@@ -10886,6 +11058,11 @@ export class Orchestrator {
       const queue = [...s.first];
       let hopsLeft = s.hopsLeft;
       while (queue.length && !aborted()) {
+        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+        if (budgetHit) {
+          this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
+          break;
+        }
         if (hopsLeft <= 0) {
           // The run's own limit: the team's, or more for the members given a skill (`relayHops()`). The chat
           // waits for the user then (`handBack()`).
@@ -10977,6 +11154,11 @@ export class Orchestrator {
         // Nobody speaks this round when the user let the team go on without answering: on to the next. Never in a run
         // that answers one member: a restart that finds that member's turn done ends it there (`restartSchedule()`).
         if (!speakers.length) continue;
+        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+        if (budgetHit) {
+          this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
+          return;
+        }
         // The round's turns run side by side: they all see what was sent before it starts.
         this.deliverBefore(conv, run, speakers);
         this.checkpoint(conv, run, s, {
@@ -11003,6 +11185,11 @@ export class Orchestrator {
       } else {
         for (const [i, a] of speakers.entries()) {
           if (aborted()) break;
+          const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+          if (budgetHit) {
+            this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
+            return;
+          }
           this.checkpoint(conv, run, s, {
             mode,
             active: [a.id],
@@ -11353,6 +11540,12 @@ export class Orchestrator {
       case 'resume_fresh':
         break;
     }
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: cp.resume?.unattended });
+    if (budgetHit) {
+      durable.transition(runId, 'aborted', { detail: { reason: 'budget', scope: budgetHit.scope, metric: budgetHit.metric } });
+      this.handleBudgetExceeded(conv, budgetHit, runId);
+      return undefined;
+    }
     const { schedule, cutOff } = restart!;
     if (step === 'resume_fresh') {
       for (const agentId of cutOff) {
@@ -11422,7 +11615,9 @@ export class Orchestrator {
       if (cp.signalId) this.settleRunSignal(conv, cp.signalId, runId, { failed: true, stopped: false });
       this.store.durable.transition(runId, 'aborted', { detail: { reason: 'start_failed' } });
       console.warn('[orchestrator] could not carry on a run:', (err as Error).message);
-      if (!(err instanceof HttpError && err.status === 404)) this.systemNote(conv, t().runFailed((err as Error).message));
+      if (!(err instanceof HttpError && (err.status === 404 || err.code === BUDGET_EXCEEDED))) {
+        this.systemNote(conv, t().runFailed((err as Error).message));
+      }
     }
   }
 
@@ -11518,6 +11713,13 @@ export class Orchestrator {
   private makeUpTurn(conv: Conversation, timer: DurableTimerRecord, claims: string[]): boolean {
     const durable = this.store.durable;
     if (this.makeUpStepFor(conv, timer) !== 'take') return false;
+    const budgetHit = this.checkBudgetHit(conv, {
+      scheduleSourceId: typeof timer.payload.unattended === 'string' ? timer.payload.unattended : undefined,
+    });
+    if (budgetHit) {
+      this.handleBudgetExceeded(conv, budgetHit);
+      return false;
+    }
     // What the failed reply answered (a take needs it still there): the run answers it again.
     const questionOf = (t: DurableTimerRecord) => conv.messages.find((m) => m.id === t.payload.messageId)?.usageQuestionId;
     const now = this.clock();
@@ -12036,7 +12238,8 @@ export class Orchestrator {
     // is in the other home, and the folder in this one may hold what an older run, at any permission,
     // left there. All of it is recorded in the database before the run, never in a file the agent can
     // write, and the flag that the folder must be emptied stays there until it has been.
-    const permission = conv.settings.permission;
+    const permission = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const memberApprovals = effectiveMemberApprovals(conv.settings.permission, conv.settings.approvals, agent.permission);
     const home = isOpenProvider(agent.provider) ? this.settings.openAgentHome(agent.provider) : undefined;
     // Saved before the record per CLI: the latest run's permission, when it was on this CLI.
     const lastRun = state.byCli
@@ -12070,6 +12273,7 @@ export class Orchestrator {
     /** The run is told its state is fresh on the first attempt only (a fresh retry runs at the same permission). */
     let emptyState = mustEmpty;
 
+    const scheduleSource = run.unattended ? (run.unattended === conv.id ? conv : this.store.get(run.unattended)) : undefined;
     const msg: ChatMessage = {
       id: randomUUID(),
       author: { kind: 'agent', agentId: agent.id },
@@ -12080,6 +12284,7 @@ export class Orchestrator {
       status: 'streaming',
       usageQuestionId: run.usageQuestionId,
       meta: info.mode === 'relay' ? {} : { round: info.round },
+      ...(scheduleSource?.schedule?.id ? { scheduleId: scheduleSource.schedule.id } : {}),
       // A tracking schedule's run: kept with the reply (also one that fails), so a Retry or Continue of it goes on with the goal.
       ...(run.tracking && this.trackingSource(run) ? { tracked: runOf(run.tracking) } : {}),
     };
@@ -12384,6 +12589,7 @@ export class Orchestrator {
     // (in a schedule's run too), and the user is asked about the rest as before. A CLI that stops
     // waiting for the answer while its turn goes on (`withdrawn`, from its adapter) has its card say so
     // at once: neither the user's answer nor the lead agent's verdict would reach it any more.
+    const inheritsConvRules = memberInheritsConvAllowRules(conv.settings.permission, agent.permission);
     const requestApproval =
       conv.settings.approvals === 'deny'
         ? undefined
@@ -12394,7 +12600,8 @@ export class Orchestrator {
             if (turnOver || withdrawn?.aborted) return { allow: false };
             // Keys come from the command as it will run; `detail` may be tidied up for display.
             // A request nothing tells apart gets no keys: no "always allow" (it would allow every such request).
-            const keys = req.noRule ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
+            // A member capped stricter than the conversation neither inherits nor writes conversation-wide allow rules.
+            const keys = req.noRule || !inheritsConvRules ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
             const part: Extract<MessagePart, { type: 'approval' }> = {
               type: 'approval',
               id: randomUUID(),
@@ -12410,7 +12617,7 @@ export class Orchestrator {
             };
             textOpen = false;
             msg.parts.push(part);
-            if (isAllowed(conv.allowRules, req.kind, keys)) {
+            if (inheritsConvRules && isAllowed(conv.allowRules, req.kind, keys)) {
               const busy = req.noLock ? undefined : this.lockForApproval(conv, run);
               Object.assign(part, busy ? { status: 'denied', note: busy } : { status: 'allowed', always: true, auto: true });
               this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -12418,7 +12625,7 @@ export class Orchestrator {
               return busy ? { allow: false, note: busy } : { allow: true };
             }
             const review =
-              conv.settings.approvals === 'auto' ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot) : undefined;
+              memberApprovals === 'auto' ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot) : undefined;
             if (review) part.review = review.first;
             const reviewing = part.review?.status === 'reviewing';
             if (run.refuseApprovals && !reviewing && part.review?.status !== 'approved') {
@@ -12500,8 +12707,9 @@ export class Orchestrator {
               return { allow: false, note: UNATTENDED_REFUSAL };
             }
             // One the lead agent flagged is allowed this once only: a rule would let every request like it
-            // through from now on, unreviewed, which is what it warned about.
-            if (answer.allow && answer.always && part.review?.status !== 'flagged') {
+            // through from now on, unreviewed, which is what it warned about. A member capped stricter than
+            // the conversation never persists conversation-wide allow rules either.
+            if (inheritsConvRules && answer.allow && answer.always && part.review?.status !== 'flagged') {
               part.always = true;
               const rules = conv.allowRules ?? [];
               for (const key of keys) if (!isAllowed(rules, req.kind, [key])) rules.push({ kind: req.kind, key });
@@ -12630,7 +12838,7 @@ export class Orchestrator {
         const scheduled = this.scheduleNow(conv, seen);
         // Its task group, told when it changed since this session last heard it, and the task's messages
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
-        const tasked = taskNow(this.store, conv, seen);
+        const tasked = taskNow(this.store, conv, seen, agent);
         taskReadSeq = tasked?.readSeq;
         // Its background jobs still running, told each turn: their ends come as messages of their own.
         const jobsRunning = this.jobs.running(conv.id);
@@ -12729,21 +12937,34 @@ export class Orchestrator {
       // attempt runs as (a move to another account included); else the account's own; at this run's permission.
       const { nativeOff, nativeItems, nativeOn } =
         agent.id === LEAD_SKILL_AGENT_ID
-          ? this.settings.leadSkillNative(agent.provider, account, conv.settings.permission)
-          : this.settings.runNative(agent.provider, account, conv.settings.permission);
+          ? this.settings.leadSkillNative(agent.provider, account, permission)
+          : this.settings.runNative(agent.provider, account, permission);
       const freshState = emptyState;
       emptyState = false;
       const model = await this.modelFor(agent.provider, modelChoice, account);
       ranModel = model;
       triedAssignments.add(recoveryKey(agent.provider, { account, model }));
-      // The member's own limit, the one its CLI has.
-      const limits = agentLimitsFor(agent.provider, agent.limits);
+      // The member's own limit, tightened by hierarchical remaining USD budget and any spend from earlier retry attempts in this turn.
+      const baseLimits = agentLimitsFor(agent.provider, agent.limits);
+      let limits = baseLimits;
+      if (agent.provider === 'claude') {
+        const effUsd = effectiveClaudeBudgetUsd(
+          this.budgetEntries(conv, { scheduleSourceId: run.unattended }),
+          baseLimits?.usd,
+          spent.costUsd ?? 0,
+        );
+        if (effUsd === 0) {
+          const hit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+          const message = hit ? this.handleBudgetExceeded(conv, hit, run.durableRunId) : t().claudeBudgetReached(baseLimits?.usd ?? 0);
+          throw new AgentRunError(message, false);
+        }
+        if (effUsd !== undefined) limits = { ...(baseLimits ?? {}), usd: effUsd };
+      }
       // The other chats' folders in projects, and the project's secret files, kept from it (below full access).
       // (None on Windows, as the runs' other protected paths: no sandbox there reads them.) An open agent runs in
       // Harness Relay's own sandbox, which takes every path as a name: a secret file under `[projectId]` itself.
       const literal = isOpenProvider(agent.provider);
-      const denial =
-        conv.settings.permission === 'full' || process.platform === 'win32' ? undefined : await this.projectDenials(conv, literal);
+      const denial = permission === 'full' || process.platform === 'win32' ? undefined : await this.projectDenials(conv, literal);
       const denied = denial?.paths ?? [];
       // The project's folder, read as part of the project (never written: the team works in its worktree), where the
       // run's sandbox keeps its secret files from it whatever their spelling. The review is told only then.
@@ -12791,7 +13012,7 @@ export class Orchestrator {
       // Over loopback HTTP for the CLIs that keep its token in memory (`GATEWAY_OVER_HTTP`), else the stdio
       // program; below full access, a CLI whose sandbox holds its MCP servers gets no stdio stand-in
       // (`GATEWAY_SANDBOXED_MCP`), and one with no HTTP way at all none (`GATEWAY_FULL_ACCESS_ONLY`).
-      const full = conv.settings.permission === 'full';
+      const full = permission === 'full';
       // End gateway calls and hooks when the CLI finishes, fails, times out, or receives Stop.
       const turnEnd = new AbortController();
       // Steering: while the CLI can take a message into this turn, one the user sends may go in
@@ -12810,8 +13031,9 @@ export class Orchestrator {
       const turnSignal = AbortSignal.any([run.abort.signal, turnEnd.signal]);
       const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
       // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
-      const jobsOn = this.jobsOn(conv);
+      const jobsOn = this.jobsOn(conv, agent);
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
+      const hasPreview = Boolean(this.previews && (this.previews.hasSession(conv.id) || conversationHasPreviewCandidate(conv)));
       const meetingDelta =
         hasMeeting && repair === undefined
           ? this.meetings?.forPrompt(conv.id, currentLang(), run.meetingPromptedBy?.get(agent.id))
@@ -12820,6 +13042,7 @@ export class Orchestrator {
         ...tools.relayGroups,
         ...(jobsOn ? (['jobs'] as const) : []),
         ...(hasMeeting ? (['meeting'] as const) : []),
+        ...(hasPreview ? (['preview'] as const) : []),
       ];
       const relay =
         this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
@@ -12830,7 +13053,7 @@ export class Orchestrator {
                 agentName: agent.name,
                 messageId: msg.id,
                 cwd,
-                permission: conv.settings.permission,
+                permission,
                 lang: currentLang(),
                 unattended: Boolean(run.refuseApprovals),
                 ...(requestApproval ? { ask: requestApproval } : {}),
@@ -12907,6 +13130,7 @@ export class Orchestrator {
                   grantedGroups: relay ? tools.relayGroups : undefined,
                   ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
                   ...(hasMeeting ? { meeting: true } : {}),
+                  ...(relay && hasPreview ? { preview: true } : {}),
                   longTerm: this.memory.forBriefing(conv),
                   generativeUi: this.settings.generativeUiOn(),
                 },
@@ -12921,7 +13145,7 @@ export class Orchestrator {
               ...(addDirs.length ? { addDirs } : {}),
               ...guarded,
               ...(hooks ? { hooks } : {}),
-              permission: conv.settings.permission,
+              permission,
               timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
               stateKey: stateKeys.member(conv.id, agent.id),
               freshState,
@@ -12947,6 +13171,7 @@ export class Orchestrator {
             }),
         );
         spent = addUsage(spent, result);
+        this.clearAuthExpired(agent.provider, account, 'turn_succeeded');
         if (meetingDelta) {
           (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
           run.meetingPromptedSeq = Math.max(run.meetingPromptedSeq ?? -1, meetingDelta.maxSeq);
@@ -13096,6 +13321,25 @@ export class Orchestrator {
       let fresh = false;
       let recovery: Pick<TurnInfo, 'carryOn' | 'resent'> | undefined;
       for (;;) {
+        // Before any retry / switch attempt, re-check hierarchical budget including in-turn spend so retries never bypass soft caps.
+        if (retries > 0 || switches > 0 || fresh) {
+          const retryHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+          if (retryHit) {
+            const msgText = this.handleBudgetExceeded(conv, retryHit, run.durableRunId);
+            throw new AgentRunError(msgText, false);
+          }
+          if (agent.provider === 'claude') {
+            const agentUsd = agentLimitsFor('claude', agent.limits)?.usd;
+            const effUsd = effectiveClaudeBudgetUsd(
+              this.budgetEntries(conv, { scheduleSourceId: run.unattended }),
+              agentUsd,
+              spent.costUsd ?? 0,
+            );
+            if (effUsd === 0) {
+              throw new AgentRunError(t().claudeBudgetReached(agentUsd ?? 0), false);
+            }
+          }
+        }
         // It resumed a session of an earlier turn, with what it had not been given yet (not carrying on in this one).
         const resumed = Boolean(state.sessionId) && !fresh && !recovery?.carryOn;
         try {
@@ -13141,6 +13385,9 @@ export class Orchestrator {
             // have helped, while retries were left (the turn failed for another reason: it said something, say).
             if (SWITCHED_KINDS.includes(kind) && (!RETRIED_KINDS.includes(kind) || retries >= limits.turnRetries))
               this.passOver(agent.provider, current, kind);
+            if (kind === 'auth') {
+              this.reportAuthExpired(conv, agent.provider, account, (err as Error).message, run.durableRunId);
+            }
             // Out of retries and models on a plan's usage limit whose reset its CLI told: the turn fails as any other,
             // the rest of the team going on, and this member takes it again by itself once the limit resets (a
             // `usage_reset` timer, kept across restarts), the reply saying when (`limitRetryAt`), once at most. Not in a
@@ -13216,7 +13463,7 @@ export class Orchestrator {
       const shared = await this.shareFromReply(conv, msg, agent, task.shares, run.abort.signal);
       // Its blocks not sent or applied: its own, and a share that did not reach the project's folder.
       const first = [...task.undone, ...undoneOf(shared ? [shared] : [])];
-      const shares = sharesWithProject(this.store, conv);
+      const shares = sharesWithProject(this.store, conv, agent);
       owed.undone = first;
       // Its share done, the chats it sent messages to by name take them up: once the blocks it is asked to write again
       // are in too, when it is (below), so that none starts on part of what it was sent.
@@ -13256,13 +13503,20 @@ export class Orchestrator {
       const worktrees = run.ws.isolated ? wts : undefined;
       let { gaps, scripts } = await this.replyGaps(conv, msg, { worktrees });
       const cardGaps = run.unattended ? [] : gaps;
-      const askedAgain = asksAgain({
+      let askedAgain = asksAgain({
         stopped: run.abort.signal.aborted,
         session: Boolean(state.sessionId),
         unattended: Boolean(run.unattended),
         cardGaps: cardGaps.length > 0,
         undone: first.length > 0,
       });
+      if (askedAgain) {
+        const repairHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+        if (repairHit) {
+          this.handleBudgetExceeded(conv, repairHit, run.durableRunId);
+          askedAgain = false;
+        }
+      }
       let repaired = false;
       let undoneAgain: TaskUndone[] = [];
       if (askedAgain) {
@@ -13473,6 +13727,7 @@ export class Orchestrator {
         saveReply(true);
         this.store.saveAgentState(conv.id, agent.id, state);
         this.store.saveMeta(conv);
+        if (this.hasBudgetScope(conv, run.unattended)) this.emitConversation(conv);
       } catch (err) {
         console.error('[orchestrator] could not save the end of a turn:', err);
       }
@@ -13539,6 +13794,149 @@ export class Orchestrator {
     const files = await diffFiles(root, before.commit, after.commit);
     await keepCommits(root, convId, [before.commit, after.commit]);
     return { root, base: before.commit, head: after.commit, files, isolated: false };
+  }
+
+  /** Budget scope entries for `conv` in hierarchical order: Conversation -> Project -> Schedule. */
+  private budgetEntries(
+    conv: Conversation,
+    opts: {
+      scheduleSourceId?: string;
+      includeConv?: boolean;
+      extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+    } = {},
+  ): BudgetScopeEntry[] {
+    const entries: BudgetScopeEntry[] = [];
+    const applyExtra = (u: BudgetUsage) => (opts.extra ? addBudgetUsage(u, opts.extra) : u);
+    if (opts.includeConv !== false && conv.budget) {
+      entries.push({ scope: 'conversation', limit: conv.budget, usage: applyExtra(this.store.conversationUsage(conv.id)) });
+    }
+    const group = this.store.taskGroupOf(conv.id);
+    if (group?.task?.budget) {
+      entries.push({ scope: 'project', limit: group.task.budget, usage: applyExtra(this.store.projectUsage(group.id)) });
+    }
+    if (opts.scheduleSourceId) {
+      const source = opts.scheduleSourceId === conv.id ? conv : this.store.get(opts.scheduleSourceId);
+      if (source?.schedule?.budget && source.schedule.id) {
+        entries.push({ scope: 'schedule', limit: source.schedule.budget, usage: applyExtra(this.store.scheduleUsage(source.schedule.id)) });
+      }
+    }
+    return entries;
+  }
+
+  /** Resolve the owning schedule conversation ID for `conv` (its own schedule, or the schedule that spawned it via `newChat`). */
+  private scheduleSourceFor(conv: Conversation): string | undefined {
+    if (conv.schedule) return conv.id;
+    for (let i = conv.messages.length - 1; i >= 0; i--) {
+      const sid = conv.messages[i]?.scheduleId;
+      if (sid) return this.store.scheduleSourceByMadeId(sid);
+    }
+    return undefined;
+  }
+
+  /** Whether `conv` currently sits under any configured Conversation / Project / Schedule soft budget. */
+  private hasBudgetScope(conv: Conversation, scheduleSourceId?: string): boolean {
+    if (conv.budget || conv.schedule?.budget || this.store.taskGroupOf(conv.id)?.task?.budget) return true;
+    const sourceId = scheduleSourceId ?? this.scheduleSourceFor(conv);
+    return Boolean(sourceId && this.store.get(sourceId)?.schedule?.budget);
+  }
+
+  /** Live budget status across any configured Conversation / Project / Schedule caps for client display. */
+  budgetStatusesFor(conv: Conversation): BudgetStatus[] {
+    return budgetStatuses(this.budgetEntries(conv, { scheduleSourceId: this.scheduleSourceFor(conv) }));
+  }
+
+  /** Clear a `'budget'` hand-back once the user raised or removed the cap so the conversation is under budget again. */
+  clearBudgetHandBack(conv: Conversation): void {
+    if (handBackReason(conv.messages) !== 'budget') return;
+    if (this.checkBudgetHit(conv, { scheduleSourceId: this.scheduleSourceFor(conv) })) return;
+    this.settleHandBack(conv, 'budget');
+  }
+
+  /** Clear `'budget'` hand-backs and refresh live statuses on a schedule's conversation and any `newChat` conversations it spawned. */
+  clearScheduleBudgetHandBacks(conv: Conversation, scheduleId?: string, extraChatId?: string): void {
+    this.clearBudgetHandBack(conv);
+    const seen = new Set<string>([conv.id]);
+    const related: string[] = [];
+    if (extraChatId && !seen.has(extraChatId)) {
+      seen.add(extraChatId);
+      related.push(extraChatId);
+    }
+    if (conv.schedule?.lastChatId && !seen.has(conv.schedule.lastChatId)) {
+      seen.add(conv.schedule.lastChatId);
+      related.push(conv.schedule.lastChatId);
+    }
+    if (scheduleId) {
+      for (const id of this.store.conversationsByScheduleId(scheduleId)) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          related.push(id);
+        }
+      }
+    }
+    for (const id of related) {
+      const ch = this.store.get(id);
+      if (!ch) continue;
+      this.clearBudgetHandBack(ch);
+      this.emitConversation(ch);
+    }
+  }
+
+  /** Evaluate Conversation -> Project -> Schedule budgets before starting or continuing a run, turn, or retry. */
+  private checkBudgetHit(
+    conv: Conversation,
+    opts: {
+      scheduleSourceId?: string;
+      includeConv?: boolean;
+      extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+    } = {},
+  ): BudgetCheckHit | undefined {
+    return checkBudgetHierarchy(this.budgetEntries(conv, opts));
+  }
+
+  /** Hand back the conversation once for `'budget'`, emit status + updated conversation budget statuses, and log `budget_exceeded`. */
+  private handleBudgetExceeded(conv: Conversation, hit: BudgetCheckHit, runId?: string): string {
+    const message = t().budgetReached(hit);
+    if (handBackReason(conv.messages) !== 'budget') {
+      this.handBack(conv, 'budget', message);
+      this.emitStatus(conv.id);
+      this.store.durable.appendEvent(conv.id, runId, 'budget_exceeded', {
+        scope: hit.scope,
+        metric: hit.metric,
+        used: hit.used,
+        limit: hit.limit,
+      });
+    }
+    this.emitConversation(conv);
+    return message;
+  }
+
+  /** Record a sign-in expiry when no usable fallback account remains, emitting a deduplicated alert. */
+  private reportAuthExpired(conv: Conversation, provider: Provider, account: string, detail: string, runId?: string): void {
+    const id = this.settings.resolveAccount(provider, account);
+    const { action } = this.authAlerts.recordFailure(provider, id, detail, false);
+    this.store.durable.appendEvent(conv.id, runId, 'auth_expired', {
+      provider,
+      account: id || 'default',
+      alerted: action === 'alert',
+    });
+    if (action === 'alert') {
+      this.onAuthExpired?.({
+        convId: conv.id,
+        convTitle: conv.title,
+        provider,
+        account: id,
+        accountLabel: this.settings.accountLabel(provider, id),
+        detail: detail.trim().slice(0, 300),
+      });
+    }
+  }
+
+  /** Clear runtime auth-expiry state once an account succeeds a turn or signs in again. */
+  clearAuthExpired(provider: Provider, account = '', event: 'turn_succeeded' | 'signed_in' = 'signed_in'): void {
+    const id = this.settings.resolveAccount(provider, account);
+    if (this.authAlerts.clear(provider, id, event)) {
+      this.onAuthRecovered?.({ provider, account: id });
+    }
   }
 
   /**

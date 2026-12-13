@@ -34,6 +34,8 @@ src/
   shared/task.ts           專案（程式裡叫 task group）的回覆區塊（<task-message>、<task-card>、<task-purpose>）：從回覆中取出、串流時隱藏；以名稱或 id 找出一條線（伺服器與介面共用）
   server/tailscale.ts       從 Tailscale Serve 取得手機用的私有 HTTPS 網址；桌面 App 也用它設定分享
   shared/auth.ts           讓瀏覽器登入（伺服器與介面共用）：一次性代碼（Crockford base 32）、連結的 #code= 片段、瀏覽器的名稱、金鑰標頭
+  shared/authAlert.ts      登入失效主動提醒規則（伺服器，在 bend/budget_auth.bend 中證明）：依（provider, account）冷卻去重（`AuthAlertTracker`、`authAlertDecision`、`authStateAfterEvent`）
+  shared/budget.ts         階層式軟預算上限（伺服器與介面共用，在 bend/budget_auth.bend 中證明）：對話 → 專案 → 排程門檻檢查（`checkBudgetHierarchy`）、非負剩餘美元與 Claude `--max-budget-usd` 重試收緊（`remainingBudgetUsd`、`effectiveClaudeBudgetUsd`）
   shared/share.ts          分享頁上指向附檔的佔位連結（介面寫入，伺服器填上網址），以及依分享上限的算法顯示大小
   shared/schedule.ts       排程下一次何時送出：時區中的牆上時間、時鐘調整（伺服器與介面共用）；自動任務現在的樣子是否收下送給它的事件，只收它原本要給的那一個的（eventRefusal、EventFrom）
   shared/scheduleProposal.ts  agent 在回覆裡提議的排程：取出並讀取 <schedule> 區塊、串流時把它藏起來；在某個時區建立（伺服器與介面共用）
@@ -185,6 +187,7 @@ src/
     tools.ts               工具庫：MCP 伺服器（機密值放在 keyring；HTTP 伺服器自己的登入跟著它保存）、skill（SKILL.md 的 front matter）、記憶；每位成員拿到哪些
     previewFiles.ts        應用程式預覽的檔案快照、公開資源篩選與 HTTP 回應
     appPreviews.ts previewTarget.ts  一鍵 App 預覽：偵測入口與 npm 指令、選 worktree、每個 session 一個帶憑證的 origin
+    previewObserve.ts      限目前對話的唯讀 `preview_observe` gateway 工具（綁定快照的狀態、紀錄、console 錯誤、唯讀探測，或靜態入口診斷；遮蔽機密並標為資料）
     previewDocker.ts previewRuntime.ts previewDockerPackages.ts previewDockerWire.ts  偵測本機 Docker 引擎；在離線 Linux 容器裡 npm 建置、執行 Node.js 後端
     previewDockerInstall.ts  應要求為容器預覽安裝 Docker：每個平台執行什麼（previewDockerInstallPlan），安裝程式在啟動前不讓人改動
     previewContainer.ts previewCompose.ts previewTar.ts previewEngine.ts  預覽有 Dockerfile 或 compose 檔的專案：它的計畫、送給 docker build 的快照、主服務的終端機
@@ -257,6 +260,7 @@ src/
     backends.ts            設定 → 成員 → 模型連線：端點表單的純邏輯（從名稱產生 id、選取或手動輸入的模型 ID、每個模型輸入的上下文長度與輸出上限、表單的問題）
     labs.ts                設定 → 進階 → 實驗室：它的純邏輯（子模型能用的模型連線、能透過哪些 CLI 帳號問與它們的模型、模型欄位的建議、儲存時送出什麼或為什麼還不能存、有沒有東西可存）
     memberLimits.ts        團隊編輯器中成員自己的上限：哪些 CLI 有、它的單位與範圍、讀取輸入的值
+    budget.ts              軟預算表單草稿、驗證與標記格式（`components/BudgetFields.tsx`：`BudgetFields`、`BudgetBadge`）
     native.ts              NativeSetupPanel 的純邏輯：各 CLI 的分頁與數量、勾選個別項目、執行時不載入幾項、設定是否已變更；以及「Subagent 與 workflow」框（CliFeatures）的
     usage.ts               UsagePanel 的純邏輯：額度的名稱、剩下多少、長條的顏色、何時重置、點數，以及帳號沒有額度的原因
     route.ts               前端放在網址 hash 的路由：#/（首頁）、#/new（新對話）、#/schedule、#/c/<id>（及 #/c/<id>/<messageId> 捲動到指定回覆）、#/settings/<區塊>，以及常用 App 或工具庫的某一列：#/settings/apps/<列> 或 #/settings/tools/<列>（APPS_ITEMS、LIBRARY_ITEMS；由 openItem() 展開；openAnchor() 展開卡片裡沒有自己網址的收合列，markCard() 把焦點放到卡片標題（或它唯一的控制項）並閃一下；OAUTH_SETTINGS 是登入設定的元素 id）
@@ -656,7 +660,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/groups/:id/task/adjustments/apply` | 傳入 `version` 與勾選的建議 `ids`。伺服器對照保存的提案與專案現況，確認後套用並回傳新建任務的 ID。 |
 | `DELETE /api/groups/:id/task/adjustments?version=…` | 略過指定版本的調整建議。 |
 | `POST /api/groups/:id/task/cards` | `{ title, notes?, status?, threadId? }` → `TaskCard`（排在該欄最後，預設 `todo`；`threadId` 必須是任務的線；看板已有 200 張卡片時回 409） |
-| `PATCH /api/groups/:id/task/cards/:cardId` | `{ title?, notes?, status?, threadId? }`（`threadId: null`：尚未納入任務）→ `TaskCard`（換欄時排到新欄最後）；看板上沒有這張卡片時回 404 |
+| `PATCH /api/groups/:id/task/cards/:cardId` | `{ title?, notes?, status?, threadId?, approve? }`（`threadId: null`：尚未納入任務；`approve: true`：將已完成卡片的證據標為使用者確認）→ `TaskCard`（換欄時排到新欄最後）；看板上沒有這張卡片時回 404 |
 | `DELETE /api/groups/:id/task/cards/:cardId` | 刪除卡片；看板上沒有這張卡片時回 404 |
 | `GET /api/groups/:id/task/messages` | 依時間先後傳回這個專案保留的所有 `TaskMessage[]`（最近 500 則一般或已處理訊息，另含所有待使用者處理的訊息），供看板搜尋與查看前後文。一般看板只載入最新的 100 則 |
 | `GET /api/groups/:id/task/attachments/:attachmentId` | 下載專案目標的附件。資料夾以 ZIP 提供 |
@@ -687,6 +691,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/new-chat/skills` | `{ cwd?, extraCwds?, permission? }` → `SkillMenu`：還沒建立的對話（新對話、新自動任務、新專案）的 `/` 選單，和在那些資料夾、那個權限下還沒有團隊的對話列的一樣（`Orchestrator.newChatSkillMenu()`）：首席 agent 能用的每個 CLI 一組，它自己的排第一（`cwd` 空白：預設資料夾；`permission`：預設唯讀；表單要建立的資料夾略過不問，其他資料夾照樣詢問）。因為可能會問 CLI 在那裡載入了什麼，所以用帶 JSON 內容的 POST。權限不明或資料夾不合法時回 400 |
 | `DELETE /api/conversations/:id/queue/:messageId` | → `ChatMessage`：撤回一則還在等待送出的訊息（送達後回傳 404） |
 | `GET /api/conversations/:id/durable` | → `DurableConversationView`：對話還沒結束的執行（`activeRun`）、最近的執行、待觸發的計時器、最近的訊號與執行日誌（[持久執行](proposals/durable-runs.zh-TW.md)）；唯讀，不含任何訊息或錯誤的文字 |
+| `GET /api/conversations/:id/budget` | → `{ budget: BudgetLimit \| null, usage: BudgetUsage, statuses: BudgetStatus[] }`：對話的軟預算上限、已記錄的用量，以及對話、專案、排程三層的即時 `BudgetStatus[]`（含已回報／未回報美元費用的回覆統計） |
 | `GET /api/conversations/:id/runs/:runId/events` | → `{ run, events }`：一次執行的日誌，最新的 200 筆，由舊到新；屬於其他對話的執行回傳 404 |
 | `DELETE /api/conversations/:id/messages/:messageId/limit-retry` | → `{ ok: true }`：回覆的 **取消**：取消那位成員延到方案的用量上限重置之後的那一輪（`ChatMessage.limitRetryAt`），連同它的 `usage_reset` 計時器；不是這個對話的回覆時回傳 404（[持久執行](proposals/durable-runs.zh-TW.md)） |
 | `GET /api/conversations/:id/attachments/:attachmentId` | → 附加的檔案（圖片直接顯示，其他一律下載）；附加的資料夾以 ZIP 檔傳回，邊壓縮邊送出 |
@@ -796,6 +801,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/preview/changed` | `{ messageId }` → `{ folder, mode, entry, shown }`。某一輪做出的應用程式，依它新增或修改的檔案現在的位置（平行模式成員或團隊自己的 worktree，以實際路徑）找出：首頁屬於同一個工作目錄裡、上層最近一個有 compose 檔、`Dockerfile` 或 `package.json` 的資料夾，那裡不能執行時任何網頁也可以單獨開啟；取最淺而能執行的那一個，偵測方式與 `preview/target` 相同。`shown` 是它在工作目錄或 worktree 裡的位置。其他語言的應用程式入口（`app.py`、`main.go`、`server.js`…）代表上層最近一個能執行的資料夾。沒有能執行的則回傳 404；這一輪新增了還無法執行的應用程式時回傳 409 `preview-not-ready`，附上它在哪裡和原因（`appProblems()`）。 |
 | `POST /api/conversations/:id/preview/:previewId/tab` | → `{ url }`。只可使用一次、在自己的分頁開啟預覽網頁的網址，只給啟動預覽的瀏覽器（其他瀏覽器 403），一分鐘內有效；最多八個等待（429）。 |
 | `POST /api/conversations/:id/preview/:previewId/run` | `{ command? }` → `{ ok: true }`。再執行一次主服務：用它自己的指令，或給定的指令列（像 shell 那樣切開，但不經過 shell；最多 4096 字元、一行）。啟動中或失敗後回傳 409。 |
+| `POST /api/conversations/:id/preview/:previewId/console` | `{ message }` → `{ ok: true }`。在這個對話與瀏覽器擁有的執行中預覽上記錄一筆 iframe 執行期／console 錯誤（截短、環形緩衝），供 `preview_observe` 唯讀查看。 |
 | `GET /api/publish` | → `PublishSettingsView`：設定 → 進階 → 發布到雲端：遮蔽後的 Render 與 Neon 金鑰、Render 的工作區與選定的那個、區域、Neon 的組織與選定的那個、能否保存金鑰，以及已發布的應用程式。 |
 | `PUT /api/publish/render` · `PUT /api/publish/neon` | `{ apiKey }` → `PublishSettingsView`。存進憑證儲存區前先檢查金鑰（Render 的 `GET /owners`、Neon 的 `GET /users/me/organizations`）；只有一個工作區或組織時直接選定。金鑰被拒為 400，沒有憑證儲存區為 503。 |
 | `PATCH /api/publish/render` · `PATCH /api/publish/neon` | `{ ownerId?, region? }` 或 `{ orgId? }` → `PublishSettingsView`：金鑰能用的工作區或組織之一、`RENDER_REGIONS` 之一。 |
@@ -923,7 +929,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 
 ### 應用程式預覽執行環境
 
-`appPreviews.ts` 管理預覽的權限與生命週期。`previewTarget.ts` 依對話與回覆成員決定檔案根目錄，再辨識起始頁面或 npm 指令。專案若含有 start 指令或預設的 `server.js` 就會執行後端，只有 build 指令則建置前端。HTML 首頁若載入尚未編譯的模組，會使用同資料夾的 npm 專案。獨立的 HTML 頁面或已建置的網站可以直接開啟。`previewFiles.ts` 讀取快照。靜態預覽直接使用它的 HTTP 回應；`previewRuntime.ts` 負責兩種 Docker 模式。
+`appPreviews.ts` 管理預覽的權限與生命週期，追蹤預覽階段、紀錄與 console 錯誤，並提供限對話範圍的唯讀觀測供 `previewObserve.ts`（`preview_observe`）使用。`previewTarget.ts` 依對話與回覆成員決定檔案根目錄，再辨識起始頁面或 npm 指令。專案若含有 start 指令或預設的 `server.js` 就會執行後端，只有 build 指令則建置前端。HTML 首頁若載入尚未編譯的模組，會使用同資料夾的 npm 專案。獨立的 HTML 頁面或已建置的網站可以直接開啟。`previewFiles.ts` 讀取快照。靜態預覽直接使用它的 HTTP 回應；`previewRuntime.ts` 負責兩種 Docker 模式。
 
 引擎需要本機 Docker CLI 和可在 Linux x64 或 arm64 執行的容器，透過 Unix socket 或 Windows 具名管道連線。Relay 必要時會下載以 digest 固定的 Node 22 映像。它在交付專案程式前，檢查 cgroup v2 的 CPU（1 顆）、記憶體（768 MiB，禁用 swap）及程序數（96）上限，以及非 root、seccomp、禁止提升權限等條件。容器根檔案系統唯讀，工作區（384 MiB）和 `/tmp`（32 MiB）使用 tmpfs。
 
@@ -1038,7 +1044,7 @@ Schema 定義在 `src/server/db.ts` 的 `MIGRATIONS` 陣列；`PRAGMA user_versi
 2. 更新 `store.ts` / `settings.ts` 中的資料列型別與查詢。
 3. 新增或更新 `test/store.test.ts` 的測試。
 
-每個遷移在啟動時各自於一個交易中執行。[架構 → 資料保存](architecture.zh-TW.md#資料保存)列出每個資料表，以及後來加入的欄位是哪個 schema 版本（75：每則成員專案訊息記下寄件對話當時的檔案權限 `task_messages.from_permission`，供跨對話喚醒權限上限使用；74：使用者的停止是否擋住對話、直到他的下一次執行，`conversations.held_by_stop`，以及自動任務自己的 id，它的事件的訊號會記著它，`schedules.made_id`；73：依執行找到它的訊號與計時器的索引 `durable_signals_run` 與 `durable_timers_run`，並修好未發布的 71 與 72 版在開發用資料庫留下的東西；72：自動任務的固定指令在訊息沒能送出時找到的東西，留給下次嘗試，`schedules.held_event`；71：持久執行，`durable_runs`、`durable_timers`、`durable_signals` 與 `run_events`，以及每個 Muse Code session 建立時的條件 `cli_session_grants`，每個 `conversations.resume` 與 `tracking.inFlight` 搬進一筆執行紀錄；67：執行的回合進度 `conversations.resume`，與被伺服器停止中斷的回覆 `messages.interrupted`；47：Harness Relay 的執行回報的對話 `cli_sessions`，與 `app_settings` 的 `cli_sessions_since`；46：主動提議探索 `suggestions`；45：各執行階段所屬問題 `messages.usage_question_id`；44：自動任務附加的資料夾 `schedule_attachments.folder`；41：長期記憶；40：Relay 為修正團隊檢查自己送出的訊息 `messages.auto_fix`；39：每個 CLI 帳號的執行打開的項目 `native_on`，以及 agent CLI 自己的功能要存的欄位；38：自動任務附件、37：任務重送紀錄；36：團隊檢查，存清單的 `conversations.checks` 和 `presets.checks`、存結果的 `messages.checks`，以及只有伺服器會讀、記下對話最新一份結果那一輪起點的 `check_baselines`）。node:sqlite 無法綁定 `undefined`；選填值請用 `nul()`，多個寫入敘述請用 `transaction(db, fn)`（不支援巢狀）。
+每個遷移在啟動時各自於一個交易中執行。[架構 → 資料保存](architecture.zh-TW.md#資料保存)列出每個資料表，以及後來加入的欄位是哪個 schema 版本（77：階層式軟預算，`conversations.budget`、`conversation_groups.task_budget`、`schedules.budget` 與 `messages.schedule_id` 及索引 `messages_by_schedule`；76：任務卡片完成證據 `task_cards.evidence`、專案訊息結構化交接中繼資料 `task_messages.handoff`，以及成員個別權限上限 `conversation_agents.permission` 與 `preset_agents.permission`；75：每則成員專案訊息記下寄件對話當時的檔案權限 `task_messages.from_permission`，供跨對話喚醒權限上限使用；74：使用者的停止是否擋住對話、直到他的下一次執行，`conversations.held_by_stop`，以及自動任務自己的 id，它的事件的訊號會記著它，`schedules.made_id`；73：依執行找到它的訊號與計時器的索引 `durable_signals_run` 與 `durable_timers_run`，並修好未發布的 71 與 72 版在開發用資料庫留下的東西；72：自動任務的固定指令在訊息沒能送出時找到的東西，留給下次嘗試，`schedules.held_event`；71：持久執行，`durable_runs`、`durable_timers`、`durable_signals` 與 `run_events`，以及每個 Muse Code session 建立時的條件 `cli_session_grants`，每個 `conversations.resume` 與 `tracking.inFlight` 搬進一筆執行紀錄；67：執行的回合進度 `conversations.resume`，與被伺服器停止中斷的回覆 `messages.interrupted`；47：Harness Relay 的執行回報的對話 `cli_sessions`，與 `app_settings` 的 `cli_sessions_since`；46：主動提議探索 `suggestions`；45：各執行階段所屬問題 `messages.usage_question_id`；44：自動任務附加的資料夾 `schedule_attachments.folder`；41：長期記憶；40：Relay 為修正團隊檢查自己送出的訊息 `messages.auto_fix`；39：每個 CLI 帳號的執行打開的項目 `native_on`，以及 agent CLI 自己的功能要存的欄位；38：自動任務附件、37：任務重送紀錄；36：團隊檢查，存清單的 `conversations.checks` 和 `presets.checks`、存結果的 `messages.checks`，以及只有伺服器會讀、記下對話最新一份結果那一輪起點的 `check_baselines`）。node:sqlite 無法綁定 `undefined`；選填值請用 `nul()`，多個寫入敘述請用 `transaction(db, fn)`（不支援巢狀）。
 
 檢查資料：
 
@@ -1105,7 +1111,7 @@ Notion 和 Heptabase 的官方 MCP 位址固定在 `src/shared/apps.ts`，沿用
 
 ## 用 Bend 做形式驗證
 
-Harness Relay 在 `bend/` 用 Bend 2 建模十個範圍：權限（包括誰讀得到使用者的 Anthropic 設定資料夾與 Harness Relay 替帳號保管的資料夾）、專案、回合協調、團隊檢查、安全邊界（包括每個 CLI 帳號拿到伺服器環境變數的哪些，以及 Claude Code 在使用者自己端點上的回合的模型供應商開關）、自動化、記憶和通知等成員功能（也包括首席成員每一種執行用哪一份代理設定：`LeadRunKind`，含 workflow 與 ultracode，以及帶點數上限的 Copilot 回合）、互動式回覆（`bend/generative_ui.bend`）、持久執行（`bend/durable.bend`：執行的狀態與階段、重新啟動中斷的執行怎麼處理、下一次執行開始時還沒結束的執行變成怎樣（已交棒的照它結束的樣子）、計時器（停止時留下的取走會再觸發，已觸發或已取消的絕不會）、成員的回合延到用量上限重置後再補上、看門狗、訊號與結束的執行的訊號、接續的佔住放開對話、執行準備期間對對話的 claim 與標記它們的停止、伺服器停止時標為正常停止的執行、失敗的嘗試對它開的 session 留下什麼、暫停提醒、縮短歷史），以及重點閱讀（`bend/focus.bend`：收合能藏什麼、本輪重點列出什麼、審閱摘要從哪裡來、對話何時算讀過）。`LAWS.bend` 定義模型應滿足的不變量，`PROOF.bend` 收錄對應的證明。
+Harness Relay 在 `bend/` 用 Bend 2 建模十一個範圍：權限（包括誰讀得到使用者的 Anthropic 設定資料夾與 Harness Relay 替帳號保管的資料夾）、專案、回合協調、團隊檢查、安全邊界（包括每個 CLI 帳號拿到伺服器環境變數的哪些，以及 Claude Code 在使用者自己端點上的回合的模型供應商開關）、自動化、記憶和通知等成員功能（也包括首席成員每一種執行用哪一份代理設定：`LeadRunKind`，含 workflow 與 ultracode，以及帶點數上限的 Copilot 回合）、互動式回覆（`bend/generative_ui.bend`）、持久執行（`bend/durable.bend`：執行的狀態與階段、重新啟動中斷的執行怎麼處理、下一次執行開始時還沒結束的執行變成怎樣（已交棒的照它結束的樣子）、計時器（停止時留下的取走會再觸發，已觸發或已取消的絕不會）、成員的回合延到用量上限重置後再補上、看門狗、訊號與結束的執行的訊號、接續的佔住放開對話、執行準備期間對對話的 claim 與標記它們的停止、伺服器停止時標為正常停止的執行、失敗的嘗試對它開的 session 留下什麼、暫停提醒、縮短歷史）、重點閱讀（`bend/focus.bend`：收合能藏什麼、本輪重點列出什麼、審閱摘要從哪裡來、對話何時算讀過），以及階層式軟預算與登入失效提醒（`bend/budget_auth.bend`：對話 → 專案 → 排程的 fail-closed 阻擋、非負剩餘美元與重試單調收緊、`auth` 錯誤不盲目同帳號重試、故障轉移優先、去重冷卻與恢復清除）。`LAWS.bend` 定義模型應滿足的不變量，`PROOF.bend` 收錄對應的證明。
 
 安裝 [Bend 2](https://bend-lang.com/)（macOS、Linux、WSL：`curl -fsSL https://bend-lang.com/install.sh | sh`）後執行 `npm run bend:check`。腳本依序從 `BEND_BIN`、`$BEND_HOME/bin`（預設為 `~/.bend/bin`）、`PATH` 尋找執行檔，檢查證明，再把模型編譯成暫存的 ES 模組。證明裡不用 `@unsafe` 也不留 `?TODO`；`bend guide` 可複習 Bend 2 的語法（affine 數量、依綁定順序的 `match`、不能計算出 `match`）。若已安裝該 Bend 版本要求的 Lean 工具鏈，或已用 `BENDTT` 指定編譯好的核心，可執行 `npm run bend:check -- --verdict` 由 BendTT 核心複驗。
 
@@ -1119,6 +1125,7 @@ Harness Relay 在 `bend/` 用 Bend 2 建模十個範圍：權限（包括誰讀�
 - Harness Relay 自行產生的訊息來源（`scheduled`、`job`、`autoFix`、`taskWake`、`suggested`）、`byUser`／`userMessages` 規則，或連續喚醒／重試／自動修復上限（`bend/permissions.bend`、`bend/projects.bend`、`bend/orchestrator.bend`、`bend/automations.bend`）。
 - 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門，或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
 - 持久執行：執行紀錄的狀態或階段、重新啟動中斷的執行的恢復、下一次執行開始時還沒結束的執行變成怎樣、計時器何時觸發或再被取走、成員的一輪何時因用量上限延後與何時再輪、暫停提醒、回合的看門狗、訊號的重試，或全新 session 的歷史縮短（`bend/durable.bend`）。
+- 階層式軟預算與登入失效主動提醒：各層級阻擋、Claude `--max-budget-usd` 剩餘預算與重試收緊、`auth` 失敗不盲目重試、帳號故障轉移優先、去重冷卻與恢復清除（`bend/budget_auth.bend`）。
 
 **哪些改動不需要 Bend：** 純 UI 樣式與文案、翻譯、純文件修改、CLI 串流 parser 接線，或不涉及安全性或狀態機不變量的排版調整。
 
@@ -1167,6 +1174,7 @@ npx vitest test/store.test.ts
 - `test/hub.test.ts`：瀏覽器重新連線時的 SSE 分送，以及所有對話的監聽者（`subscribeAll()`）。
 - `test/notify.test.ts`：要通知使用者什麼（`src/shared/notify.ts`）：結束時留下了開始時還沒有的回覆的執行，依那則回覆怎麼結束（使用者停止的不算）；沒有留下自己回覆的執行不通知（設計團隊、還沒有人回答就被停止，也包括首席 agent 的執行結束、團隊的執行還沒開始時）；第一次查看時就在執行的，以及比兩次查看間隔還短的執行（列表裡多了先前沒有的回覆；先前沒看過的對話不算，但在完整列表上（`new AlertTracker(true)`）：上次查看之後建立而且已經回覆的對話，不論執行已經結束還是還在收尾，都通知一次，有需要時通知需要而不是回覆，分支不通知，第一份列表仍是起點；`madeSince()`、`newConversationNews()`）；需要使用者的事只通知一次，最緊急的優先，也會從一種需要換成另一種；執行開始時就需要、那次執行結束時沒有留下自己回覆後又出現的（接收回答的執行沒能準備好）不算消息，而那次執行中提出的問題或等待的核准算；執行期間記住它開始時的回覆，以及當時需要使用者的事；`AlertTracker` 從第一份列表開始、`reset()` 後重新開始，以及接收回答的執行被看到在準備、卻沒能開始時，問題只通知一次；瀏覽器想要哪幾種；誰回覆了、說了什麼，成為一行短文字（去掉 Markdown 與提問標記，太長會截斷）、問的問題、等待核准的指令（或待送出匣裡等待的項目的標題）；第一次看到時就在執行、結束時沒有留下自己回覆的執行（不通知），或它的回覆還在寫（通知）；第一次看到的分支對話不算消息，連在等回答的也是。也測試回報追蹤目標卡住的回覆：有自己的 `blocked` 通知（問題優先），只通知一次，寫出卡住的原因，之後的回覆不再這麼說時就沒有。Harness Relay 在它的某個上限停下團隊、交還給使用者時：一則 `handback` 通知，只通知一次，不是回覆完成，團隊在執行時沒有，排在核准、問題與目標卡住之後（`needsOf()`，算在「需要你」裡）；接著做的執行會記住它，那次執行的新回覆算回覆完成；那次執行又被交還時，又是新的消息；內容是 Harness Relay 的說明、沒有 agent，之後有回覆時就沒有。專案調整任務建議：`suggestedAdjustments()`（僅非空的 `proposed` 且無 `retryIds`）、`adjustmentSnippet()`、`projectAdjustmentUrl()`、`projectAdjustmentTag()` 與 `wanted('adjustments', …)`。
 - `test/hand-back.test.ts`：Harness Relay 在它的某個上限把對話交還給使用者（`src/shared/handBack.ts`）：只從它自己的說明讀原因，也只認得知道的原因（`handBackOf()`）；說明之後只有 Harness Relay 的其他說明時就是它，任何訊息或回覆（使用者的、自動任務的、背景工作的、專案的、agent 的）都會結束它，又被交還時是最新的那一則（`handBackNote()`、`handedBack()`、`handBackReason()`）；每個原因都讀得回來（`checks`、`task-wakes` 也是）；Harness Relay 自己送的東西（`relayMade()`：背景工作的結束、檢查的修正、agent 的專案叫醒、建議的提示；絕不是使用者自己的訊息、他的自動任務的，或他在看板傳的）；處理掉的說明拿掉標記、保留文字（`withoutHandBack()`）；團隊工作時被拒絕的工作結束，在執行結束時（`pendingJobHandBack()`）：連續叫醒仍在上限時寫下，Harness Relay 停止時保留，停止後、使用者說過話或已經交還時不寫。
+- `test/budget-briefing-auth.test.ts`：跨對話、專案與排程三層的階層式軟預算上限（純函式檢查、SQLite 累計加總、全入口表格驅動測試、Claude `--max-budget-usd` 重試收緊、修補回合閘門、HTTP API 與交還解除）、精簡簡報與 `relay_guide` gateway 工具，以及登入失效主動提醒（分類、不盲目重試、故障轉移優先、冷卻去重、API 金鑰與登入狀態處理、過期推播濾除與恢復清除）。
 - `test/push.test.ts`：推播通知（`src/server/push.ts`）：加密結果與 RFC 8291 自己的範例逐位元組相同，瀏覽器也讀得出收到的內容（每次都用新的金鑰與 salt）；VAPID token 對應推播服務的 origin，並能以公鑰驗證；只接受推播服務的 HTTPS 網址、長度正確且在曲線上的金鑰；讀取選擇；把內容截短到一則訊息放得下；每個對話一個 `Topic`。`PushService`：第一次被問時產生金鑰並存在資料庫，下次啟動沿用同一組，私鑰與公鑰成對；私鑰不見（較早的版本把它放在 keyring）或屬於另一組時，產生新金鑰（並清掉訂閱）；每個瀏覽器一個訂閱，跟著它的已登入瀏覽器一起移除，也只有它能移除，其他瀏覽器不能接手；訊息經過加密、簽章並帶有正確的標頭；推播服務回報已不存在（404、410）或拒絕（401、403）的訂閱會被移除，再送來時拒絕，失敗的則保留，網址不是推播服務的訂閱從不送出；沒有金鑰的原因以每個請求的語言說明；session 超過 400 天的瀏覽器不再收到；每個瀏覽器保留最新的五個訂閱。
 - `test/alerts.test.ts`：伺服器的監看（`src/server/alerts.ts`）：有瀏覽器訂閱之前什麼都不送，訂閱後重新取得狀態；每個瀏覽器收到它要的通知，使用它的語言、有聲或靜音，需要你的通知為緊急，為離線的瀏覽器保留一天、回合能等核准更久時保留那麼久（`pushTtlS()`，也包括伺服器的回合逾時設得更長時），回覆完的保留六小時；兩次檢查之間的執行、兩次檢查之間建立而且已經回覆的對話（第一次檢查時執行還在收尾的也算，只通知一次）會通知，沒有留下回覆的執行不通知；瀏覽器有頁面在前景時保留通知，那個頁面下次輪詢時丟掉，通知之後才出現的頁面第一次輪詢時不丟，瀏覽器還有其他頁面在前景時繼續保留，頁面都進到背景或不再輪詢時送出，使用者已處理的「需要你」則丟掉；只在有事件或 agent 正在工作時才讀取對話；某個推播服務不回應時，其他瀏覽器照樣收到；沒有對話可讀時的文字，以及測試通知；頁面的輪詢說它不在前景時，送出保留的通知（即使它進到背景的通知遺失了）；新的主動提議探索會告訴每個要知道回覆完成的瀏覽器（有瀏覽器訂閱之前誰都不告訴），標題寫著有幾則、內文是它們的主題、點了打開收件匣，瀏覽器有頁面在前景時先保留。在上限交還給使用者的對話：先是那一行，再來是 Harness Relay 的說明，用瀏覽器的語言。專案調整任務建議（`announceProjectAdjustments()`、`projectAdjustmentPayload()`）：高緊急度推播給開啟「需要你」的訂閱者，頁面在前景時保留，背景送出前透過 `hasAdjustments` 略過已失效的提案。仍在等的「需要你」的提醒（`remind()`，暫停提醒）：當作提醒再推播給開啟「需要你」的瀏覽器，有頁面在前景的瀏覽器不送，已回答後也不送。
 - `test/push-api.test.ts`：透過 `app.request()`（有登入）測 `/api/push`：只有已登入的瀏覽器拿得到金鑰；以請求的語言保存訂閱，拒絕不是推播服務的網址、錯誤的金鑰與選擇；測試通知只送給自己的瀏覽器（推播服務回報已不存在時回 502 並移除），已不存在的訂閱再送來時拒絕（`push-gone`），其他瀏覽器不能接手，也只有自己的瀏覽器能移除；收到頁面（帶著它的 id）的輪詢與進到背景；沒有推播服務時回錯誤與 503；屬於另一個瀏覽器的訂閱以 `push-taken` 拒絕；每次輪詢帶著頁面的 id，在前景或不在前景。
@@ -1411,6 +1419,9 @@ npx vitest test/store.test.ts
 - `test/voice-web.test.ts`：瀏覽器端的語音輸入：WAV 編碼、靜音判斷、把辨識結果插入游標處，以及麥克風、設定頁與會議筆記顯示的狀態（隨安裝附帶的檔案不提供安裝、下載或移除；所選模型不在其中時改帶到設定頁，`meetingSetupAsks()`）。
 - `test/tools.test.ts`：工具庫：front matter、找出 skill（往下兩層、本身就是 skill 的資料夾、列出名稱並標示是否已加入）、用假的金鑰儲存區測試 MCP 機密值（遮蔽、沒送出時保留、改名時仍以伺服器 id 保存，包括在名稱不分大小寫的儲存區只改大小寫、從資料庫移出、儲存區失敗），依 CLI 的預設與成員的例外設定、被標示的 skill，以及還沒有 CLI 範圍時存下的舊資料。另外：伺服器或 skill 改名後成員的例外設定仍有效；沒能搬走的值留在資料庫；讀不到的值不會被覆蓋，金鑰儲存區打開後會再讀一次。 Harness Relay 自己的工具組別：一開始都沒有、給選定的 CLI 並可為單一 agent 調整、會保存，以及 gateway 能不能提供。也測試在設定中指定的瀏覽器：會保存，和 `RELAY_BROWSER` 的及使用中的一起顯示，其他修改不影響它，留空就忘掉。 也涵蓋重試及改名時避免重複的 App 條目，保留自訂伺服器與各助理的授權。
 - `test/appPreviews.test.ts`：預覽憑證、origin、HTTP 請求及預覽生命週期、從工作區根目錄複製的 npm workspace 成員，以及大到無法整個複製的資料夾最上層的網頁，連同它引用的檔案開啟（預覽標為 `partial`）與發布（它沒用到的檔案改了，不算它改了）。也測試容器預覽：在建置前就回應、終端機只給啟動它的瀏覽器（其他瀏覽器 403，停止後或 npm 預覽 404）、使用終端機算作活動，以及新的預覽會等仍在關閉的那一個。也測試在自己的分頁開啟網頁：只給啟動預覽的瀏覽器的一次性網址（其他瀏覽器 403，停止後 404），只能用一次、一分鐘內有效、最多八個等待，以及使用者自己在那裡的瀏覽必須帶 Cookie 才接受。也透過真的 HTTP 伺服器的升級請求測試連到應用程式的 WebSocket：應用程式收到的交握（沒有 Cookie、origin 或其他標頭）、瀏覽器收到的回應（只有 WebSocket 的標頭）、雙向的訊框、預覽結束時關閉；其他 origin、跨站網頁、沒有 Cookie、不是 WebSocket、不存在的預覽，或沒有 WebSocket 的應用程式（501）都會拒絕，並轉達應用程式自己的拒絕；在這台電腦上兌換過票券的瀏覽器不帶 Cookie 也能連線；以及網頁的政策明列自己的 `ws:` origin。另外也測發布執行中的預覽（`publishSource()`）：頁面回應過後（容器收到 `page` 事件）把檔案交給啟動它的瀏覽器、workspace 成員在根目錄裡的資料夾，另一個瀏覽器或對話、停止之後，以及檔案改變後（`publish-changed`）都會拒絕。
+- `test/preview-observe.test.ts`：唯讀 `preview_observe` gateway 工具（`src/server/previewObserve.ts` 與 `AppPreviews.observe()`）：嚴格的對話隔離（對話 A 的預覽絕不暴露給對話 B）、快照版本與目標綁定、唯讀 GET 探測與路徑淨化（絕不繞過瀏覽器 proxy 的 loopback 封鎖）、iframe console 錯誤回報（`POST …/preview/:previewId/console`）、機密遮蔽（`maskValues()` 與 `redactKeyFormats()`）與 `dataBody()` 資料框住，以及沒有執行中預覽時的靜態入口診斷。
+- `test/evidence-handoffs.test.ts`：`<task-message>` 的結構化交接屬性（`owner`、`criteria`、`scope`、`open_questions`、`risks`、`artifact`、`version`）並完全相容純文字 `<task-message>`、`shareWork()` 附上的權威已驗證 ref、`TaskCard.evidence` 防偽（agent 只能寫出 `self-reported`，系統檢查／分享升級為 `verified`，使用者操作升級為 `approved`，移離 `done` 清除證據）、`prompt.ts` 的信任層級標註，以及 `PATCH …/task/cards/:cardId` 的 `approve: true`。
+- `test/member-permissions.test.ts`：成員個別權限上限（`effectiveMemberPermission()` 與 `effectiveMemberApprovals()`）：在真實 `Orchestrator` 執行上驗證完整 `(convPermission, memberPermission)` 矩陣（adapter／沙箱權限、審批自動判斷上限、gateway 工具環境、唯讀成員的 `<task-share>` 拒絕、簡報與名單揭露、權限變更時 session 失效、`conversation_agents` 與 `preset_agents` 保存，以及 planner 修改團隊時保留權限）。
 - `test/publish-plan.test.ts`：各類預覽發布成什麼（`publishSpec()`）：靜態頁面（不是首頁時帶上它的路徑）、npm 建置（含 workspace 成員）、可以加資料庫的後端、`Dockerfile`、compose 檔（應用程式服務的 build、command 與 port；PostgreSQL 變成 Neon，用映像的主版本、它的資料庫與角色，`postgres` 用 Neon 自己的名稱，初始化腳本依映像的順序，`.sh` 列出但不執行，資料夾裡的子資料夾不算）；每一種拒絕（只有資料庫、第二個應用程式服務或 Redis、沒有 build、build 參數或 target、掛載的檔案、entrypoint、Render 的 shell 會讀成不只是路徑的 workspace 資料夾）；建議的名稱；`databaseEnv()`（指向資料庫服務的 URL、分開的 host、使用者、密碼與資料庫變數加上 `PGSSLMODE`、不相關的變數不動、沒有變數提到的資料庫給 `DATABASE_URL`、使用者的蓋過其他但不蓋 Neon 的）以及對話框變數的檢查。
 - `test/publish-hosts.test.ts`：用假的 fetch 測 Render 與 Neon 的 API：工作區與組織、金鑰只放在 header 且不跟隨重新導向、金鑰被拒與 Render 要付款資訊、從儲存庫建立不自動部署的免費 web service（靜態網站沒有 plan 與 region）、Render 的 GitHub App 讀不到儲存庫（附上連結）、名稱已被使用、部署一個 commit 與它的狀態、服務已不在、可能跳出路徑的 id、連不上的主機只說名稱不帶錯誤本身、只連結 https 位址；Neon 專案帶著組織、名稱與版本、等它的 operation 完成、operation 失敗或回應沒有連線資訊時拒絕、重新讀取連線、刪除專案（已不在也一樣）。
 - `test/publish-git.test.ts`：問 gh 登入的是誰並建立私人儲存庫（完整參數）、gh 缺少或未登入（帶代碼）、名稱已被使用（GitHub 的 422）；fast-import 的輸入與引號；用真的 git 推到本機儲存庫：快照成為一個 commit（執行權限、資料夾、含空白與中文的檔名）、作者是 Harness Relay、更新接在後面且移除已不在的檔案、不留下暫存儲存庫、推送失敗時帶著 git 的說明、只為 Relay 建立的儲存庫產生 GitHub 位址，以及清掉中斷的發布留下的東西。

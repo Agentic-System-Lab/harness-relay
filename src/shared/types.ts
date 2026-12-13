@@ -67,6 +67,9 @@ export const GIT_MISSING = 'git-missing';
  * act of theirs they pressed Stop after while it was on its way, which they do again (never sent again by itself).
  */
 export const STOP_HELD = 'stop-held';
+
+/** The error `code` (with a 409) of a start stopped because a conversation, project, or automation budget limit was reached. */
+export const BUDGET_EXCEEDED = 'budget-exceeded';
 export type GitRequirement = 'git' | 'gitBash';
 
 export type AppDependency = 'github' | 'browser' | 'cua';
@@ -142,6 +145,56 @@ export function permissionAbove(a: Permission, b: Permission): boolean {
 }
 
 /**
+ * The effective file-system permission for a member's turn: the stricter (lower) of the
+ * conversation's permission and the member's own optional permission under
+ * `read-only < edit < full`. A member can NEVER exceed the conversation's permission.
+ * Mirrors `effective_member_permission` in `bend/permissions.bend`.
+ */
+export function effectiveMemberPermission(convPermission: Permission, memberPermission?: Permission): Permission {
+  if (!memberPermission) return convPermission;
+  const convIdx = PERMISSION_ORDER.indexOf(convPermission);
+  const memIdx = PERMISSION_ORDER.indexOf(memberPermission);
+  if (convIdx < 0 || memIdx < 0) return 'read-only';
+  return PERMISSION_ORDER[Math.min(convIdx, memIdx)]!;
+}
+
+/**
+ * Effective approval policy for a member's turn: `"auto"` ("Approve for me") only applies when
+ * the member's effective permission is `'edit'`; otherwise it degrades via `approvalsOf()`.
+ */
+export function effectiveMemberApprovals(
+  convPermission: Permission,
+  convApprovals: Approvals | undefined,
+  memberPermission?: Permission,
+): Approvals | undefined {
+  const eff = effectiveMemberPermission(convPermission, memberPermission);
+  return approvalsOf(convApprovals, eff).approvals;
+}
+
+/**
+ * Whether a member may inherit conversation-wide `conv.allowRules` (and persist new conversation-wide
+ * "always allow" rules). False whenever the member is capped stricter than the conversation, so a
+ * higher-tier conversation allow rule can never bypass a read-only or lower-privilege member's cap.
+ * Mirrors `member_inherits_conv_allow_rules` in `bend/permissions.bend`.
+ */
+export function memberInheritsConvAllowRules(convPermission: Permission, memberPermission?: Permission): boolean {
+  return effectiveMemberPermission(convPermission, memberPermission) === convPermission;
+}
+
+/**
+ * Normalize an optional per-member permission proposed or carried into a conversation whose file
+ * permission is `convPermission`: clamps through `effectiveMemberPermission()` so a member can never
+ * exceed the conversation's permission, and returns `undefined` (inherit conversation permission) when
+ * the clamped permission equals `convPermission`.
+ * Mirrors `normalize_planned_member_permission` in `bend/permissions.bend`.
+ */
+export function normalizePlannedMemberPermission(convPermission: Permission, proposed?: Permission): Permission | undefined {
+  if (!proposed) return undefined;
+  const eff = effectiveMemberPermission(convPermission, proposed);
+  return eff === convPermission ? undefined : eff;
+}
+
+/**
  * What happens when an agent wants to do something its permission does not cover: the user is asked
  * in the chat (`ask`, the default), the lead agent reviews it first and only what it judges
  * potentially unsafe is asked (`auto`, "Approve for me": with Edit only), or it is refused (`deny`).
@@ -212,6 +265,12 @@ export interface AgentConfig {
   tools?: Record<string, boolean>;
   /** This member's own limits, for the CLIs that have one (`AGENT_LIMITS`); absent = none. */
   limits?: AgentLimits;
+  /**
+   * Optional per-member file-system permission cap (`read-only` | `edit` | `full`).
+   * Always bounded above by the conversation's permission via `effectiveMemberPermission()`.
+   * Absent means inherit the conversation's permission.
+   */
+  permission?: Permission;
 }
 
 // --- A member's own limits: what one turn (or session) of its CLI may spend --------------------
@@ -248,6 +307,51 @@ export const AGENT_LIMITS: Partial<Record<Provider, AgentLimitSpec>> = {
   opencode: { key: 'steps', min: 1, max: 10_000, integer: true },
 };
 
+/** Soft spending limit on cumulative USD cost and/or total tokens (input + output). */
+export interface BudgetLimit {
+  /** Maximum cumulative cost in US dollars (soft cap checked before each turn/retry/run). */
+  maxCostUsd?: number;
+  /** Maximum cumulative total tokens (input + output, soft cap checked before each turn/retry/run). */
+  maxTokens?: number;
+}
+
+/** Bounds for a soft budget limit (`validateBudget()`). */
+export const BUDGET_LIMITS = {
+  minCostUsd: 0.01,
+  maxCostUsd: 100_000,
+  minTokens: 1_000,
+  maxTokens: 10_000_000_000,
+} as const;
+
+export type BudgetScope = 'conversation' | 'project' | 'schedule';
+export type BudgetMetric = 'costUsd' | 'tokens';
+
+/** Cumulative recorded usage for one scope, plus USD coverage counts across agent replies. */
+export interface BudgetUsage {
+  costUsd: number;
+  totalTokens: number;
+  /** Agent replies that reported a USD cost. */
+  costReportedReplies: number;
+  /** Agent replies that did not report a USD cost (e.g., Cursor, Muse, or custom endpoints). */
+  costUnreportedReplies: number;
+}
+
+/** Which scope and limit was reached or exceeded. */
+export interface BudgetCheckHit {
+  scope: BudgetScope;
+  metric: BudgetMetric;
+  used: number;
+  limit: number;
+}
+
+/** One configured scope's budget limit, current cumulative usage, and whether it is reached. */
+export interface BudgetStatus {
+  scope: BudgetScope;
+  limit: BudgetLimit;
+  usage: BudgetUsage;
+  exceeded?: BudgetCheckHit;
+}
+
 /** Whether `v` is a value `spec` takes. */
 export function agentLimitValid(spec: AgentLimitSpec, v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= spec.min && v <= spec.max && (!spec.integer || Number.isInteger(v));
@@ -278,10 +382,11 @@ export const RELAY_TOOL_GROUPS = ['browser', 'computer', 'mail', 'calendar', 'dr
 export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
 /**
- * The gateway's groups: the tool groups the user gives to CLIs, and `jobs`, the background job tools,
- * which a turn gets while Settings → Advanced → Tool library has them on and its chat may edit files.
+ * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background job tools, while
+ * Settings → Advanced → Tool library has them on and the member may edit files), `meeting` (local meeting
+ * notes transcript tool), and `preview` (read-only observation of this conversation's app preview).
  */
-export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -1663,7 +1768,7 @@ export interface AuthSessionView {
  * for `checks`): the chat needs the user until then (`ConversationSummary.handedBack`, the alert `handback`),
  * and nothing Harness Relay sends by itself starts it meanwhile (`relayMade()` in `src/shared/handBack.ts`).
  */
-export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-permission', 'task-review'] as const;
+export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-permission', 'task-review', 'budget'] as const;
 export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
 
 /**
@@ -1671,11 +1776,11 @@ export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
  * an error (`error`); an agent asks to do something its permission does not cover (`approval`), the
  * lead agent's team waits to be confirmed (`confirm`), an agent asked the user something (`answer`), a
  * tracked goal is held up and needs the user (`blocked`), Harness Relay stopped the team at one of its
- * limits and handed the chat back to the user (`handback`, `HandBackReason`), or the lead member
- * suggested task adjustments for an ongoing project (`adjustments`). The notification inbox keeps
- * these kinds alone.
+ * limits and handed the chat back to the user (`handback`, `HandBackReason`), the lead member
+ * suggested task adjustments for an ongoing project (`adjustments`), or a CLI account's sign-in
+ * expired during a run (`auth`). The notification inbox keeps these kinds alone.
  */
-export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments'] as const;
+export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'auth'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /**
@@ -3743,6 +3848,8 @@ export interface ChatMessage {
   limitRetryAt?: number;
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */
   scheduled?: boolean;
+  /** The automation (`ConversationSchedule.id`) whose run produced this agent reply, for cumulative schedule budgets. */
+  scheduleId?: string;
   /**
    * A lead-written opening sent by Relay for an exploration or project task. Approval review keeps
    * its contents separate from instructions the user personally gave (`buildApprovalPrompt()`).
@@ -4081,6 +4188,8 @@ export interface ConversationSchedule {
    * time, several to the team, each to the member that uses it. Never with `commandOnly`.
    */
   skills?: SkillUse[];
+  /** Optional cumulative soft spending limit across all runs triggered by this automation. */
+  budget?: BudgetLimit;
 }
 
 /** A moment's wall-clock date and time in a time zone (`zonedParts()`). */
@@ -4099,7 +4208,7 @@ export interface ZonedParts {
 /** What the browser sends to save a schedule (`PUT /api/conversations/:id/schedule`). */
 export type ScheduleUpdate = Pick<
   ConversationSchedule,
-  'text' | 'repeat' | 'timeZone' | 'enabled' | 'approvals' | 'missed' | 'newChat' | 'goal' | 'command' | 'commandOnly'
+  'text' | 'repeat' | 'timeZone' | 'enabled' | 'approvals' | 'missed' | 'newChat' | 'goal' | 'command' | 'commandOnly' | 'budget'
 > & {
   /** The skills picked in the form's `/` menu: for the chat's members, or a new automation's CLIs. */
   skills?: SkillRequest[];
@@ -4355,7 +4464,9 @@ export type RunEventKind =
   | 'signal_received'
   | 'signal_delivered'
   | 'signal_completed'
-  | 'signal_failed';
+  | 'signal_failed'
+  | 'budget_exceeded'
+  | 'auth_expired';
 
 /** One entry of the run log (`run_events`): never a secret, never a message's text. */
 export interface RunEventRecord {
@@ -4440,6 +4551,10 @@ export interface Conversation {
   heldByStop?: true;
   /** A message the team is sent at set times. */
   schedule?: ConversationSchedule;
+  /** Optional cumulative soft spending limit for this conversation. */
+  budget?: BudgetLimit;
+  /** Live cumulative budget usage across any configured Conversation / Project / Schedule limits (read-only view for client). */
+  budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
   branch?: ConversationBranch;
 }
@@ -4587,6 +4702,8 @@ export interface ConversationGroup {
   keptRoot?: string;
   /** The default file permission level it had as a project, offered again when it is made one. */
   keptPermission?: PermissionLevel;
+  /** The cumulative soft spending limit it had as a project, offered again when it is made one. */
+  keptBudget?: BudgetLimit;
 }
 
 /** The longest group name, and the most groups there can be. */
@@ -4616,6 +4733,8 @@ export interface TaskGroupInfo {
   review?: 'manual';
   /** How it was set to start (`ProjectStart`), as New project or Project settings last chose it; absent: not said. */
   start?: ProjectStart;
+  /** Optional cumulative soft spending limit across all threads in this project. */
+  budget?: BudgetLimit;
 }
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
@@ -4654,6 +4773,71 @@ export type TaskCardStatus = (typeof TASK_CARD_STATUSES)[number];
 /** Who wrote a card or a task message: the user, or an agent of one of the task's threads. */
 export type TaskAuthor = { kind: 'user' } | { kind: 'agent'; name: string; threadId: string };
 
+/**
+ * Trust tier of a task card's completion/verification evidence (`TaskCard.evidence`).
+ * - `self-reported`: claimed by an agent via `<task-card>` (agents can never forge `verified` or `approved`).
+ * - `verified`: backed by objective system verification (passing team checks or an authoritative `shareWork()` ref).
+ * - `approved`: explicitly confirmed by the human user (`approveTask()` or board verification).
+ */
+export const TASK_EVIDENCE_KINDS = ['self-reported', 'verified', 'approved'] as const;
+export type TaskEvidenceKind = (typeof TASK_EVIDENCE_KINDS)[number];
+
+/** Who wrote or upgraded a task card's evidence. */
+export type TaskCardEvidenceActor = 'agent' | 'system-check' | 'system-share' | 'user';
+
+/**
+ * Objective trust & verification evidence attached to a `done` task card (`TaskCard.evidence`).
+ */
+export interface TaskCardEvidence {
+  kind: TaskEvidenceKind;
+  summary?: string;
+  ref?: string;
+  checkPassed?: boolean;
+  verifiedAt?: number;
+  verifiedBy?: string;
+}
+
+/**
+ * The only trust tier an actor may stamp on a task card's evidence.
+ * Mirrors `card_evidence_kind_for` in `bend/projects.bend`.
+ */
+export function taskCardEvidenceKindFor(actor: TaskCardEvidenceActor): TaskEvidenceKind {
+  if (actor === 'user') return 'approved';
+  if (actor === 'system-check' || actor === 'system-share') return 'verified';
+  return 'self-reported';
+}
+
+/**
+ * Whether `actor` is permitted to write card evidence of `kind`: agents can ONLY produce
+ * `'self-reported'` (never `'verified'` or `'approved'`); system checks/shares produce `'verified'`;
+ * only explicit user actions produce `'approved'`.
+ * Mirrors `may_set_card_evidence` in `bend/projects.bend`.
+ */
+export function canSetCardEvidence(actor: TaskCardEvidenceActor, kind: TaskEvidenceKind): boolean {
+  return kind === taskCardEvidenceKindFor(actor);
+}
+
+/**
+ * Optional structured handoff metadata on a cross-thread `<task-message>` or an authoritative
+ * `shareWork()` delivery message. Plain `<task-message>` blocks omit it for full compatibility.
+ */
+export interface TaskMessageHandoff {
+  /** Responsible thread or member for the handoff/deliverable. */
+  owner?: string;
+  /** Acceptance criteria for the handed-off work. */
+  criteria?: string;
+  /** Execution scope or boundaries. */
+  scope?: string;
+  /** Open questions or risks the receiving thread should weigh. */
+  risks?: string;
+  /** Deliverable artifact or commit/snapshot version ref. */
+  artifact?: string;
+  /** True only when Harness Relay itself verified and attached `artifact` (e.g. `shareWork()`); never settable by an agent. */
+  artifactVerified?: true;
+  /** Authoritative count of changed files when attached by `shareWork()`. */
+  changedFiles?: number;
+}
+
 /** One card of a task board. */
 export interface TaskCard {
   id: string;
@@ -4666,6 +4850,8 @@ export interface TaskCard {
   threadId?: string;
   /** The thread and message that created or last updated this card, when an agent wrote it. */
   source?: { threadId: string; messageId: string };
+  /** Completion trust & verification evidence (set when `status === 'done'`). */
+  evidence?: TaskCardEvidence;
   author: TaskAuthor;
   createdAt: number;
   updatedAt: number;
@@ -4690,6 +4876,8 @@ export interface TaskMessage {
   /** The specific thread it is for (its title then); without either address it goes to every thread. */
   to?: { threadId: string; title: string };
   text: string;
+  /** Optional structured handoff metadata (owner, criteria, scope, risks, artifact/version). */
+  handoff?: TaskMessageHandoff;
   createdAt: number;
   /**
    * Sent by a task of a project whose tasks the user reviews (`TaskReview` `manual`): it goes out to the other tasks once
@@ -4796,6 +4984,10 @@ export interface TaskBoard {
   review?: TaskReview;
   /** How it was set to start (`TaskGroupInfo.start`), when said. */
   start?: ProjectStart;
+  /** Optional cumulative soft spending limit across all threads in this project (`TaskGroupInfo.budget`). */
+  budget?: BudgetLimit;
+  /** Cumulative recorded usage across all threads in this project. */
+  budgetUsage?: BudgetUsage;
 }
 
 /**
@@ -4904,6 +5096,8 @@ export type TaskPartAction =
       to?: string;
       /** What it says (secrets blanked); for one not sent, what the agent wrote, whole, which its reply's text no longer has. */
       text: string;
+      /** Optional structured handoff metadata sent with the message. */
+      handoff?: TaskMessageHandoff;
       /** `skipped`: not sent (`reason`), its writer asked to send it again in the same reply (`asksAgain()`) or told at its next turn. */
       status: 'sent' | 'skipped';
       /**
@@ -5068,6 +5262,8 @@ export const TASK_LIMITS = {
    * (`ChatMessage.taskWake`), with no message of the user's between them; then it waits for the user.
    */
   wakes: 3,
+  /** The longest value of each optional structured handoff attribute on `<task-message>` (UTF-16 units). */
+  handoffFieldChars: 500,
   /** The most tasks one task depends on (`TaskThread.dependsOn`). */
   dependsOn: 10,
 } as const;
@@ -5115,6 +5311,8 @@ export type ServerEvent =
       worktrees: Record<string, AgentWorktree[]>;
       pause?: RunPause;
       schedule?: ConversationSchedule;
+      budget?: BudgetLimit;
+      budgetStatuses?: BudgetStatus[];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment };
@@ -5128,6 +5326,8 @@ export interface ProviderAuth {
   method?: string;
   account?: string;
   detail?: string;
+  /** True when a sign-in expiry was observed during a live turn and has not yet been cleared by re-auth or a succeeding turn. */
+  expired?: boolean;
 }
 
 export interface ProviderStatus {

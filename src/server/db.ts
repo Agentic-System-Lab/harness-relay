@@ -1019,6 +1019,21 @@ const MIGRATIONS: string[] = [
   // so cross-thread wakes enforce delegated authority isolation (`wakePermissionCeiling()`) even if the sender is later
   // escalated or deleted.
   `ALTER TABLE task_messages ADD COLUMN from_permission TEXT;`,
+  // 76: evidence-bound task cards (`task_cards.evidence`: nullable JSON `TaskCardEvidence`), structured
+  // cross-thread handoff metadata on project messages (`task_messages.handoff`: nullable JSON `TaskMessageHandoff`),
+  // and optional per-member permission caps (`conversation_agents.permission`, `preset_agents.permission`).
+  `ALTER TABLE task_cards ADD COLUMN evidence TEXT;
+  ALTER TABLE task_messages ADD COLUMN handoff TEXT;
+  ALTER TABLE conversation_agents ADD COLUMN permission TEXT;
+  ALTER TABLE preset_agents ADD COLUMN permission TEXT;`,
+  // 77: soft spending limits (`BudgetLimit`, JSON) on conversations, projects (`conversation_groups.task_budget`),
+  // and automations (`schedules.budget`), plus `messages.schedule_id` (`schedules.made_id`) so cumulative
+  // automation usage is tracked across both in-chat and new-chat runs.
+  `ALTER TABLE conversations ADD COLUMN budget TEXT;
+  ALTER TABLE conversation_groups ADD COLUMN task_budget TEXT;
+  ALTER TABLE schedules ADD COLUMN budget TEXT;
+  ALTER TABLE messages ADD COLUMN schedule_id TEXT;
+  CREATE INDEX IF NOT EXISTS messages_by_schedule ON messages(schedule_id) WHERE schedule_id IS NOT NULL;`,
 ];
 
 /**

@@ -3,13 +3,18 @@ import type { AgentConfig, ChatMessage, Conversation, ScheduleTrigger } from '..
 import {
   buildBriefing,
   buildTurnPrompt,
+  handoffGuide,
+  handoffSection,
   notesForAgent,
   canReadFiles,
   forwardText,
   isForwardable,
   isPass,
   parseMentions,
+  previewGuide,
+  previewSection,
   proposalRules,
+  relayGuide,
   renderMessage,
   scheduleNow,
   subagentRules,
@@ -455,20 +460,35 @@ describe('buildBriefing', () => {
     expect(briefing).toContain('Images from websites are shown only as links');
   });
 
-  it('tells agents an app is done only once it opens in the preview: a Dockerfile, linked, nothing run on the host', () => {
+  it('tells agents an app is done only once it opens in the preview: compact index in briefing, full guide on demand', () => {
     const briefing = buildBriefing(conv, team[0]!);
     expect(briefing).toContain("is done only when the user can open it in Harness Relay's preview");
-    expect(briefing).toContain('a Dockerfile in its folder, in any language, Node too');
+    expect(briefing).toContain('Dockerfile');
     expect(briefing).toContain('[Preview app](api/Dockerfile)');
     expect(briefing).toContain('[Preview app](compose.yaml)');
     expect(briefing).toContain('[Preview site](site/index.html)');
     expect(briefing).toContain('web pages and HTML slide decks');
-    expect(briefing).toContain('a browser tool that can resize the viewport');
     expect(briefing).toContain('320 CSS pixels');
     expect(briefing).toContain('touch navigation');
     expect(briefing).toContain("Do not start the app's server on the user's computer");
-    expect(briefing).toContain('When team checks say the app cannot be previewed, fix that first.');
+    expect(briefing).toContain('when team checks say the app cannot be previewed, fix that first');
     expect(briefing).toContain('<preview_console>');
+    expect(briefing).toContain('relay_guide');
+    // Full Docker/port/viewport details live in the on-demand preview guide.
+    const guide = previewGuide();
+    expect(guide).toContain('a Dockerfile in its folder, in any language, Node too');
+    expect(guide).toContain('a browser tool that can resize the viewport');
+    expect(guide).toContain('320 CSS pixels');
+    expect(guide).toContain('touch navigation');
+    expect(relayGuide('preview')).toBe(guide);
+    // Significant compression: compact preview + handoff sections are dramatically smaller than full guides.
+    expect(previewSection().length).toBeLessThan(guide.length * 0.5);
+    expect(handoffSection('darwin').length).toBeLessThan(handoffGuide('darwin').length * 0.35);
+    // Briefing is stable across turns in the same conversation and not stripped in read-only mode.
+    const readOnlyConv = { ...conv, settings: { ...conv.settings, permission: 'read-only' as const } };
+    expect(buildBriefing(readOnlyConv, team[0]!)).toContain('<secret name="NAME"');
+    expect(buildBriefing(readOnlyConv, team[0]!)).toContain('[Preview app](api/Dockerfile)');
+    expect(buildBriefing(conv, team[0]!)).toBe(buildBriefing(conv, team[0]!));
     // The team checks' rule, and the messages Relay sends by itself to fix what failed.
     const checked = buildBriefing(
       { ...conv, settings: { ...conv.settings, permission: 'edit', checks: { previewApp: true, autoFix: true } } },

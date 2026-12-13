@@ -176,3 +176,17 @@ def endpoint_turn_switch(known: Bool, shell: ProviderSwitch) -> ProviderSwitch:
       SwitchOff{}
     case False{}:
       SwitchAbsent{}
+
+# Read-only agent preview observation (`preview_observe`, src/server/appPreviews.ts & src/server/previewObserve.ts).
+# Strictly read-only (tier `TierRead`) and strictly scoped to the turn's own active conversation (`same_conversation`).
+type GatewayTier is Data:
+  TierRead{}
+  TierAct{}
+  TierSend{}
+
+def preview_observe_allowed(same_conversation: Bool, tier: GatewayTier, session_active: Bool) -> Bool:
+  match same_conversation tier session_active:
+    case True{} TierRead{} True{}:
+      True{}
+    case _ _ _:
+      False{}
