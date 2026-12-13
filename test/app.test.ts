@@ -1458,13 +1458,15 @@ describe('settings', () => {
     writeFileSync(file, '');
     expect((await put({ agentHome: file })).status).toBe(400);
     // A path the CLIs' sandboxes would read as a pattern, in the account folders they keep from one another: never made.
-    // (Not on Windows, where no CLI keeps a path from a run, and `*` and `?` name no file.)
-    for (const name of process.platform === 'win32' ? [] : ['agents [work]', 'agents*', 'agents?']) {
-      const res = await put({ agentHome: join(project, name) });
-      expect(res.status, name).toBe(400);
-      expect(((await res.json()) as { error: string }).error, name).toBe(t().agentHomePattern(join(project, name)));
-      expect(existsSync(join(project, name)), name).toBe(false);
-    }
+    // Taken on Windows, where no CLI keeps a path from a run (and `*` and `?` name no file).
+    if (process.platform === 'win32') expect((await put({ agentHome: join(project, 'agents [work]') })).status).toBe(200);
+    else
+      for (const name of ['agents [work]', 'agents*', 'agents?']) {
+        const res = await put({ agentHome: join(project, name) });
+        expect(res.status, name).toBe(400);
+        expect(((await res.json()) as { error: string }).error, name).toBe(t().agentHomePattern(join(project, name)));
+        expect(existsSync(join(project, name)), name).toBe(false);
+      }
 
     const off = (await (await put({ agentHome: '  ' })).json()) as SettingsView;
     expect(off.agentHome).toBe('');

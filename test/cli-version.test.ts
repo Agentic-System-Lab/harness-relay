@@ -291,9 +291,10 @@ posix("a CLI's version, read from its program", () => {
         const accounts = join(root, 'account-homes');
         const [own, other, open] = ['claude-own', 'codex-other', 'opencode'].map((d) => join(accounts, d));
         for (const d of [own!, other!, open!]) mkdirSync(d, { recursive: true });
-        // Its own folder reached through a link: taken out by both names.
-        const link = join(root, 'own-link');
-        symlinkSync(own!, link);
+        // Its own folder reached through a link to the folder it is in: taken out by both names.
+        const linkedRoot = join(root, 'account-homes-link');
+        symlinkSync(accounts, linkedRoot);
+        const link = join(linkedRoot, 'claude-own');
         signInFolders.homes = () => [link, other!];
         signInFolders.homeVar = (p) => (p === 'claude' ? 'CLAUDE_CONFIG_DIR' : p === 'codex' ? 'CODEX_HOME' : 'HARNESS_RELAY_AGENT_HOME');
         const given: (string[] | undefined)[] = [];
@@ -379,21 +380,18 @@ posix("a CLI's version, read from its program", () => {
           // under the profile it began with).
           signInFolders.homes = () => [plain!];
           expect(runProtectedPaths('grok', { permission: 'edit', env: {} })).toBeUndefined();
+          // A folder of its own that is not on the list (the user's own home variable in the server's environment): alike.
+          expect(runProtectedPaths('grok', { permission: 'edit', env: { CODEX_HOME: join(root, 'elsewhere') } })).toBeUndefined();
           const list = [plain!, other];
           expect(runProtectedPaths('grok', { permission: 'edit', env: {}, protectedPaths: list })).toBe(list);
-          // Exactly the CLIs whose adapter calls `patternPath()` to refuse a path that looks like a pattern (in its
-          // code, not its comments).
+          // Exactly the CLIs whose adapter calls `patternPath()` to refuse a path that looks like a pattern: a call
+          // passes the paths, where a comment names the function with empty brackets.
           const { PATTERN_SANDBOXES } = await import('../src/server/agents/index');
           const { PROVIDERS, isOpenProvider } = await import('../src/shared/types');
           const refusing = PROVIDERS.filter(
             (p) =>
               !isOpenProvider(p) &&
-              /\bpatternPath\(/.test(
-                readFileSync(join(process.cwd(), 'src/server/agents', `${p}.ts`), 'utf8')
-                  .replace(/\/\*[\s\S]*?\*\//g, '')
-                  .replace(/^\s*\/\/.*$/gm, '')
-                  .replace(/`[^`\n]*`/g, ''),
-              ),
+              /\bpatternPath\(\s*[^)\s]/.test(readFileSync(join(process.cwd(), 'src/server/agents', `${p}.ts`), 'utf8')),
           );
           expect([...PATTERN_SANDBOXES].sort()).toEqual(refusing.sort());
         } finally {

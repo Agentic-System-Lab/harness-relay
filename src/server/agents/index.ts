@@ -42,11 +42,12 @@ export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['clau
 /**
  * What a CLI's run may not read, as its own sandbox takes it: every account folder Harness Relay keeps is kept from
  * agents (`protectedReads()`, `signInFolders`), but the run's own, which its home variable names (`AGENT_HOME_ENV`,
- * set by `SettingsStore.env()`), and, for a CLI whose sandbox reads them as patterns (`PATTERN_SANDBOXES`), those with
- * `*`, `?` or `[` in any spelling of their path (`patternPath()` would refuse every run for one), which Harness Relay's
- * own sandbox and Antigravity, taking every path as a name, keep from their runs all the same. Undefined where nothing changes, for the adapter's own
- * default: an open agent's run (an open agent is no account, and runs in that sandbox), one at full access (no
- * sandbox), or with the server not telling which folders (tests).
+ * set by `SettingsStore.env()`), in any spelling; and, for a CLI whose sandbox reads them as patterns
+ * (`PATTERN_SANDBOXES`), the spellings of the others with `*`, `?` or `[` (`patternPath()` would refuse every run for
+ * one), which Harness Relay's own sandbox and Antigravity, taking every path as a name, keep from their runs all the
+ * same. The list as given (undefined for the adapter's own default) where nothing is left out, and always for an open
+ * agent's run (an open agent is no account, and runs in that sandbox), one at full access (no sandbox), or with the
+ * server not telling which folders (tests).
  */
 export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permission' | 'env' | 'protectedPaths'>): string[] | undefined {
   const variable = signInFolders.homeVar?.(provider);

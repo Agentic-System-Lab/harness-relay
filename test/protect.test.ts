@@ -638,7 +638,7 @@ describe("the user's Anthropic config folder (Claude Code's profiles)", () => {
 
 describe('the account folders Harness Relay keeps (signInFolders)', () => {
   it.skipIf(process.platform === 'win32')(
-    'are kept from every agent when they exist, by both names, those the server names when none are given',
+    'are kept from every agent when they exist as folders, by both names, never through a link, those the server names when none are given',
     async () => {
       const { signInFolders } = await import('../src/server/protect');
       const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-accounts-')));
@@ -647,12 +647,23 @@ describe('the account folders Harness Relay keeps (signInFolders)', () => {
         const data = join(root, 'no-data');
         const [made, missing] = [join(root, 'agents', 'claude-1a2b3c4d'), join(root, 'agents', 'codex-5e6f7a8b')];
         mkdirSync(made, { recursive: true });
-        const link = join(root, 'link');
-        symlinkSync(made, link);
+        // A folder reached through a link to the folder it is in (a CLIs' own folder that is a link): by both names.
+        const linkedRoot = join(root, 'linked-agents');
+        symlinkSync(join(root, 'agents'), linkedRoot);
         const reads = (o: { signInHomes?: string[] } = {}) =>
           protectedReads({ platform: 'linux', home, dataDir: data, env: {}, computerTokenFile: undefined, ...o }).map((p) => resolve(p));
-        expect(reads({ signInHomes: [link, missing] })).toEqual(expect.arrayContaining([link, made]));
-        expect(reads({ signInHomes: [link, missing] })).not.toContain(missing);
+        const through = join(linkedRoot, 'claude-1a2b3c4d');
+        expect(reads({ signInHomes: [through, missing] })).toEqual(expect.arrayContaining([through, made]));
+        expect(reads({ signInHomes: [through, missing] })).not.toContain(missing);
+        // An account folder that is itself a link (planted where the CLIs' own folder once was, pointing at a project):
+        // never kept, nor what it points at, which its runs would otherwise be denied.
+        const project = join(root, 'project');
+        mkdirSync(project);
+        const planted = join(root, 'agents', 'cursor');
+        symlinkSync(project, planted);
+        expect(reads({ signInHomes: [planted, through] })).not.toContain(project);
+        expect(reads({ signInHomes: [planted, through] })).not.toContain(planted);
+        expect(reads({ signInHomes: [planted, through] })).toContain(made);
         // None given: the server's, none in tests.
         expect(reads()).not.toContain(made);
         signInFolders.homes = () => [made];

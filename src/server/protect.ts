@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -367,9 +367,11 @@ export function protectedReads(
   const windows = platform === 'linux' ? windowsProtectedDirs(o.env) : [];
   // The sign-ins of Anthropic's profiles, which no other account's run, other CLI or job reads (an Anthropic key
   // in the environment is withheld from them alike); and every account's folder, of which a CLI's run gets its
-  // own back (`runProtectedPaths()`).
+  // own back (`runProtectedPaths()`). Only those that are folders, never a link, which whoever can write where it is
+  // (a folder the CLIs' own folder was once in) could point at any folder, a working directory to deny it to its runs:
+  // Harness Relay makes them as folders.
   const anthropic = userAnthropicDir(o.env, o.home);
-  const accounts = o.signInHomes ?? signInFolders.homes?.() ?? [];
+  const accounts = (o.signInHomes ?? signInFolders.homes?.() ?? []).filter((p) => isFolderNotLink(p));
   const paths = [
     ...browserDataDirs(platform, o.home, xdgConfig),
     ...appBrowserDirs(o.env),
@@ -380,6 +382,15 @@ export function protectedReads(
     ...accounts,
   ].filter((p) => existsSync(p));
   return [...new Set(paths.flatMap((p) => [p, real(p)]))];
+}
+
+/** Whether a path is a folder itself, not a link to one (nor missing). */
+function isFolderNotLink(path: string): boolean {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**

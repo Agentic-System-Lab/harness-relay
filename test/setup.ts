@@ -43,12 +43,14 @@ process.env.RELAY_DATA_DIR = dataDir;
 // Plain `rmSync`: no server module loads here, before the test file's (they read the environment as they load).
 afterAll(() => {
   try {
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 3 });
+    // Two retries a second and two seconds later (Node sleeps whole seconds between them), for a file still held.
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 2, retryDelay: 1000 });
   } catch (err) {
     // A file git or the antivirus still holds on Windows: the folder is a temporary one, and no test fails for it.
     // Elsewhere a folder that cannot go is a test's own leftover (a mode it did not give back), and fails the file.
-    if (process.platform !== 'win32') throw err;
-    console.warn(`[setup] could not remove the test data folder ${dataDir}: ${(err as Error).message}`);
+    const message = `could not remove the test data folder ${dataDir}: ${(err as Error).message}`;
+    if (process.platform === 'win32') console.warn(`[setup] ${message}`);
+    else throw new Error(`${message} (a test's leftover, such as a folder whose mode it did not give back?)`);
   }
 });
 
