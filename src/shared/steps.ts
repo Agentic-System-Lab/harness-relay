@@ -1,3 +1,4 @@
+import { linkWords, replaceLinks } from './links';
 import { findMentions, mentionsInMarkdown } from './mentions';
 import { STEPS_LIMITS, type ChatMessage, type MessagePart, type StepItem, type StepsPart, type StepsWords } from './types';
 
@@ -38,8 +39,11 @@ const OPEN = /^[ \t]{0,3}[*_`]{0,3}<steps(?:\s[^>\n]*)?>[*_`]{0,3}(.*)$/i;
 const CLOSE_LINE = /^[ \t]*[*_`]{0,3}<\/steps\s*>[*_`]{0,3}[ \t]*$/i;
 /** The closing tag at the end of a step's line. */
 const CLOSE_END = /[*_]{0,3}<\/steps\s*>[*_]{0,3}[ \t]*$/i;
-/** The ask marker: a reply with steps asks already, so a marker among them is no step's words. */
-const ASK = /[*_`]*\[ASK_USER\][*_`]*/gi;
+/**
+ * The ask marker: a reply with steps asks already, so a marker among them is no step's words. Tried only where a run
+ * of marks starts, in linear time (`ASK_AT_END` in `./ask`).
+ */
+const ASK = /(?<![*_`])[*_`]*\[ASK_USER\][*_`]*/gi;
 /** A step's number or bullet at the start of its line. */
 const MARKER =
   /^(?:\d{1,3}[.)]|\(\d{1,3}\)|[-*+•])(?:[ \t]+|$)|^\d{1,3}[、．:：][ \t]*|^(?:step|步驟)[ \t]*\d{1,3}[ \t]*[.:：)、][ \t]*|^第[ \t]*\d{1,3}[ \t]*步[ \t]*[.:：、]?[ \t]*/i;
@@ -48,8 +52,39 @@ const TASK_BOX = /^\[[ xX]\][ \t]+/;
 
 const blank = (line: string) => !line.trim();
 
-/** A line with its inline code spans blanked out (the same length, so that positions still hold). */
-const withoutInlineCode = (line: string) => line.replace(/(`+)(?:(?!\1)[^\n])*?\1/g, (m) => ' '.repeat(m.length));
+/**
+ * A line with its inline code spans blanked out (the same length, so that positions still hold): as Markdown reads
+ * them, a run of backticks to the next run of as many. In linear time: each run is looked up once, by its length (a
+ * regular expression that looked for the closing run from every backtick took minutes on a line of them).
+ */
+function withoutInlineCode(line: string): string {
+  const runs = Array.from(line.matchAll(/`+/g), (m) => ({ start: m.index, end: m.index + m[0].length }));
+  // For each length, the runs of that length, in order, and how far through them the search has gone.
+  const byLength = new Map<number, { at: number; runs: number[] }>();
+  runs.forEach((r, i) => {
+    const len = r.end - r.start;
+    const same = byLength.get(len) ?? { at: 0, runs: [] };
+    same.runs.push(i);
+    byLength.set(len, same);
+  });
+  let out = '';
+  let copied = 0;
+  for (let i = 0; i < runs.length;) {
+    const open = runs[i]!;
+    const same = byLength.get(open.end - open.start)!;
+    while (same.at < same.runs.length && same.runs[same.at]! <= i) same.at++;
+    const closing = same.runs[same.at];
+    if (closing === undefined) {
+      i++;
+      continue;
+    }
+    const end = runs[closing]!.end;
+    out += line.slice(copied, open.start) + ' '.repeat(end - open.start);
+    copied = end;
+    i = closing + 1;
+  }
+  return out + line.slice(copied);
+}
 
 /** Where a line closes a block (the text before it is the block's): the closing tag alone on it, or at its end outside inline code. */
 function closeOf(line: string): number | undefined {
@@ -130,6 +165,10 @@ function stepsOf(body: readonly string[]): string[] {
 export function splitSteps(text: string): { text: string; steps?: string[] } {
   if (!/<steps\b/i.test(text)) return { text };
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  // The reply's last line that is not blank, found once (looking at every line after each fence took the square of
+  // the reply's length on a reply of fences).
+  let lastFilled = lines.length - 1;
+  while (lastFilled >= 0 && blank(lines[lastFilled]!)) lastFilled--;
   let found: { start: number; end: number; body: string[] } | undefined;
   for (let i = 0; i < lines.length; i++) {
     const fence = FENCE.exec(lines[i]!);
@@ -139,7 +178,7 @@ export function splitSteps(text: string): { text: string; steps?: string[] } {
       const close = fenceClose(lines, i, fence[1]!);
       let inner = i + 1;
       while (inner < close && blank(lines[inner]!)) inner++;
-      const ends = close < lines.length && lines.slice(close + 1).every(blank);
+      const ends = close < lines.length && lastFilled <= close;
       const block = ends && inner < close ? readBlock(lines, inner, close) : undefined;
       if (block && lines.slice(block.end + 1, close).every(blank)) found = { start: i, end: close, body: block.body };
       i = close;
@@ -207,10 +246,52 @@ const blankOut = (m: string) => ' '.repeat(m.length);
  * fenced with backticks), links and images, bare URLs.
  */
 const proseOnly = (text: string) =>
-  text
-    .replace(/(`+)[\s\S]*?\1/g, blankOut)
-    .replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, blankOut)
-    .replace(/<?https?:\/\/[^\s>]+>?/g, blankOut);
+  replaceLinks(blankCodeSpans(text), blankOut, { lineBreaks: false }).replace(/<?https?:\/\/[^\s>]+>?/g, blankOut);
+
+/**
+ * `text` with its code spans blanked out as `text.replace(/(`+)[\s\S]*?\1/g, blankOut)` does, in linear time: from a
+ * run of backticks, the most of them that a later run as long closes, or else half the run, closed by its other half.
+ * That expression looked for each length's closing to the end of the text, so a long run took the square of its length.
+ */
+function blankCodeSpans(text: string): string {
+  const runs = Array.from(text.matchAll(/`+/g), (m) => ({ start: m.index, end: m.index + m[0].length }));
+  // The longest run from each one on.
+  const longest = runs.map((r) => r.end - r.start);
+  for (let i = longest.length - 2; i >= 0; i--) longest[i] = Math.max(longest[i]!, longest[i + 1]!);
+  let out = '';
+  let copied = 0;
+  let next = 0; // the first run after the one read
+  let start = -1; // the run read, or what a closing left of one
+  let end = -1;
+  for (;;) {
+    if (start < 0) {
+      if (next >= runs.length) break;
+      ({ start, end } = runs[next++]!);
+    }
+    const length = end - start;
+    const later = next < runs.length ? longest[next]! : 0;
+    const half = Math.floor(length / 2);
+    const k = later >= length ? length : later > half ? later : half;
+    if (k === 0) break; // a backtick with none after it
+    let closed: number;
+    let left = -1;
+    let leftEnd = -1;
+    if (later <= half) {
+      // Closed within the run: no later run is as long as more than half of it.
+      closed = start + 2 * k;
+      if (closed < end) [left, leftEnd] = [closed, end];
+    } else {
+      while (runs[next]!.end - runs[next]!.start < k) next++;
+      const closing = runs[next++]!;
+      closed = closing.start + k;
+      if (closed < closing.end) [left, leftEnd] = [closed, closing.end];
+    }
+    out += text.slice(copied, start) + ' '.repeat(closed - start);
+    copied = closed;
+    [start, end] = [left, leftEnd];
+  }
+  return out + text.slice(copied);
+}
 
 /**
  * `text` with the @ of each mention of `names` in its prose taken out (never in code or links): words
@@ -227,12 +308,25 @@ export function unmention(text: string, names: readonly string[]): string {
   return out + text.slice(last);
 }
 
+const SPACE = /\s/;
+
+/**
+ * Whether a run of `*` and `_` is emphasis to leave out of a step's words, by the characters before and after it: one
+ * that opens a word after a space or the start (a single mark before a space stays, as in `a * b`), or one that closes
+ * a word before a space, the end or punctuation. What `/(^|\s)[*_]+(?=\S)|(?<=\S)[*_]+(?=\s|$|[.,;:!?。，、！？])/g`
+ * left out, decided once for each run: that expression tried every mark of a run again to its end, which took seconds
+ * on a long run of them.
+ */
+function emphasisMarks(length: number, before: string | undefined, after: string | undefined): boolean {
+  if (before === undefined || SPACE.test(before)) return length > 1 || (after !== undefined && !SPACE.test(after));
+  return after === undefined || SPACE.test(after) || '.,;:!?。，、！？'.includes(after);
+}
+
 /** A step in a few plain words: links' words, no Markdown marks, on one line, cut short at `max` characters. */
 export function plainStep(text: string, max = 120): string {
-  const plain = text
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  const plain = linkWords(text)
     .replace(/`+|\*\*|__|~~/g, '')
-    .replace(/(^|\s)[*_]+(?=\S)|(?<=\S)[*_]+(?=\s|$|[.,;:!?。，、！？])/g, '$1')
+    .replace(/[*_]+/g, (run, at: number, all: string) => (emphasisMarks(run.length, all[at - 1], all[at + run.length]) ? '' : run))
     .replace(/\s+/g, ' ')
     .trim();
   return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;

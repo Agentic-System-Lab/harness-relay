@@ -211,10 +211,11 @@ export function parseFrontMatter(text: string): Record<string, string> {
   const lines = m[1]!.split(/\r?\n/);
   const indented = (i: number) => i < lines.length && /^\s+\S/.test(lines[i]!);
   for (let i = 0; i < lines.length; i++) {
-    const kv = /^([A-Za-z0-9_-]+):(?:\s+(.*)|\s*)$/.exec(lines[i]!);
+    // The spaces after the colon taken at once (given back one by one, a line break later took their square).
+    const kv = /^([A-Za-z0-9_-]+):(?:(?=(\s+))\2(.*)|\s*)$/.exec(lines[i]!);
     if (!kv) continue;
     const key = kv[1]!;
-    let value = (kv[2] ?? '').trim();
+    let value = (kv[3] ?? '').trim();
     if (/^[|>][+-]?$/.test(value)) {
       const folded = value.startsWith('>');
       const block: string[] = [];

@@ -464,6 +464,90 @@ def Laws.opening_waits_for_handed_back_dependency(s):
     case False{}:
       {==}
 
+def Laws.unfinished_reply_applies_no_block(w, b):
+  {==}
+
+def Laws.stray_block_never_applied(f, b):
+  match f:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.block_past_reply_limit_never_applied(f, w):
+  match f w:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.whole_block_applied():
+  {==}
+
+def Laws.too_long_message_never_sent(t, a):
+  match t a:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.unaddressed_message_never_sent(t, c):
+  match t:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.empty_message_never_sent(a, c):
+  {==}
+
+def Laws.whole_addressed_message_sent():
+  {==}
+
+def Laws.unapplied_block_sends_no_message(m):
+  {==}
+
+def Laws.applied_sent_message_goes():
+  {==}
+
+def Laws.undone_block_always_heard(asked, repaired, again):
+  match asked repaired again:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.refused_block_line_never_withdrawn(p):
+  {==}
+
+def Laws.stray_line_kept_without_pass(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.undone_again_always_told(a, r, f):
+  match a r f:
+    case False{} _ True{}:
+      {==}
+    case False{} _ False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
+
 def Laws.project_chat_never_writes_root():
   {==}
 
@@ -740,6 +824,133 @@ def Laws.checks_hold_blocks_user_queue(stopped, waiting, paused):
 
 def Laws.busy_refuses_steps_answer(rev, wait, ans):
   {==}
+
+def Laws.stopped_run_never_asks_again(s, u, c, m):
+  {==}
+
+def Laws.sessionless_run_never_asks_again(u, c, m):
+  {==}
+
+def Laws.unattended_run_never_asks_for_cards_alone(st, s, c):
+  match st s c:
+    case True{} _ _:
+      {==}
+    case False{} False{} _:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+
+def Laws.undone_block_asked_again(u, c):
+  {==}
+
+def Laws.automation_card_never_open():
+  {==}
+
+def Laws.windows_card_never_open(a):
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.asked_blocks_never_woken_before():
+  {==}
+
+def Laws.asked_blocks_woken_after(a, r):
+  {==}
+
+def Laws.finished_reply_always_woken(b, a, r):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.unasked_reply_woken_once(r):
+  {==}
+
+def Laws.sending_message_unread(r):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.taken_reply_unread(r, b):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.asked_reply_unread(r):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.review_release_waits_for_reply(r):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.sent_message_read_when_done(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.reviewed_message_read_when_done(s, t):
+  match t:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.review_hold_outlasts_reply(s):
+  {==}
+
+def Laws.named_message_woken_when_read(r, s, t):
+  match r:
+    case True{}:
+      match t:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case False{}:
+      match s:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.named_message_woken_when_reviewed_after(r, s):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      match s:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.reviewed_while_sending_woken_when_done(s):
+  {==}
+
+def Laws.reply_sends_while_wake_owed(b):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 def Laws.busy_refuses_review_again(p, q, u, l):
   {==}

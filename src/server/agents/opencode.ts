@@ -18,6 +18,7 @@ import { API_BACKEND_ENV, backendLabel, type BackendRun } from '../backends';
 import { outputReserve, runLimits, toolOutputChars } from '../contextWindow';
 import type { TokenLimits } from '../../shared/types';
 import { commandLine } from '../commands';
+import { nextOf } from '../../shared/scan';
 import { openRunDatabase, readRunDatabase } from '../db';
 import { t } from '../i18n';
 import type { NativeProbe, NativeProblem } from '../native';
@@ -1196,12 +1197,18 @@ const OPENCODE_HEADER_KEYWORDS = new Set(['for', 'select', 'function']);
  * the relay sandbox's file and network rules are the real boundary, and `relay-shell` refuses the
  * metaprogramming forms OpenCode misses (`opencodeShellScript`).
  */
-export function opencodeWouldAsk(command: string): boolean {
-  // Each command substitution is a command list OpenCode parses on its own.
-  for (const body of commandSubstitutions(command)) if (opencodeWouldAsk(body)) return true;
+export function opencodeWouldAsk(command: string, depth = 0): boolean {
+  // Each command substitution is a command list OpenCode parses on its own. Read MAX_SUBSTITUTION_DEPTH deep at most:
+  // each level reads all the levels inside it again, so `$($($(…)))` thousands deep took the square of its length (and
+  // ran out of stack). Deeper, a command is not counted: towards not asking, as above.
+  if (depth > MAX_SUBSTITUTION_DEPTH) return false;
+  for (const body of commandSubstitutions(command)) if (opencodeWouldAsk(body, depth + 1)) return true;
   for (const words of shellSegments(command)) if (segmentCommand(words) !== undefined) return true;
   return false;
 }
+
+/** How many command substitutions deep `opencodeWouldAsk()` reads. */
+const MAX_SUBSTITUTION_DEPTH = 16;
 
 /** The program word of a simple command, or undefined when it has none (assignment, redirection, declaration, test, header). */
 export function segmentCommand(words: string[]): string | undefined {
@@ -1313,26 +1320,23 @@ export function commandSubstitutions(command: string): string[] {
  * shell parser: enough to find each command's first word the way OpenCode's grammar does.
  */
 export function shellSegments(command: string): string[][] {
-  let s = skeletonLine(command);
-  s = s.replace(/\[\[[^\]]*\]\]/g, ' '); // [[ … ]] test
-  let prev: string;
-  do {
-    prev = s;
-    s = s.replace(/\(\([^()]*\)\)/g, ' '); // (( … )) arithmetic
-  } while (s !== prev);
+  let s = withoutTests(skeletonLine(command)); // [[ … ]] test
+  s = withoutArithmetic(s); // (( … )) arithmetic
   // An array assignment's `(…)` is a value, not a subshell, and a function header's `()` is not one either:
   // tree-sitter makes no command node of them, so they must not split into a command (`arr=(a b)`, `f() { … }`,
   // `declare -A m=([k]=v)`). The commands inside a function body (its `{ … }`) are still reached by the split.
-  s = s.replace(/([A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=)\([^()]*\)/g, '$1 '); // name=( … ) / name[i]=( … ) / name+=( … )
-  s = s.replace(/\b[A-Za-z_][A-Za-z0-9_-]*[ \t]*\(\)/g, ' '); // name() function header
+  s = withoutArrayValues(s); // name=( … ) / name[i]=( … ) / name+=( … )
+  s = withoutFunctionHeaders(s); // name() function header
 
   const segments: string[][] = [];
   let words: string[] = [];
   let word = '';
+  let wordEnd = ''; // the word's last character, read without reading the word
   let hasWord = false;
   const endWord = () => {
     if (hasWord) words.push(word);
     word = '';
+    wordEnd = '';
     hasWord = false;
   };
   const endSegment = () => {
@@ -1347,8 +1351,9 @@ export function shellSegments(command: string): string[][] {
       continue;
     }
     // An `&` that belongs to a redirection (`2>&1`, `>&2`, `&>file`) is part of the word, not a separator.
-    if (c === '&' && s[i + 1] !== '&' && (/[<>]$/.test(word) || s[i + 1] === '>')) {
+    if (c === '&' && s[i + 1] !== '&' && (wordEnd === '<' || wordEnd === '>' || s[i + 1] === '>')) {
       word += c;
+      wordEnd = c;
       hasWord = true;
       continue;
     }
@@ -1358,10 +1363,115 @@ export function shellSegments(command: string): string[][] {
       continue;
     }
     word += c;
+    wordEnd = c;
     hasWord = true;
   }
   endSegment();
   return segments;
+}
+
+/*
+ * The steps of `shellSegments()`, each in linear time. Text an agent wrote is read in time in proportion to its length
+ * (`test/linear-text.test.ts`): a regular expression that looks for the end of something from every place it may start
+ * reads the rest again from each of them.
+ */
+
+/** `s.replace(/\[\[[^\]]*\]\]/g, ' ')`: that expression looked for the next `]` again from every `[[`. */
+function withoutTests(s: string): string {
+  const nextClose = nextOf(s, ']');
+  let out = '';
+  let copied = 0;
+  for (let at = s.indexOf('[['); at >= 0;) {
+    const close = nextClose(at + 2);
+    if (close < 0) break;
+    if (s[close + 1] === ']') {
+      out += `${s.slice(copied, at)} `;
+      copied = close + 2;
+      at = s.indexOf('[[', copied);
+    } else at = s.indexOf('[[', at + 1);
+  }
+  return out + s.slice(copied);
+}
+
+/**
+ * Every `(( … ))` that holds no other parenthesis replaced by a space, again until none is left, as replacing
+ * `/\(\([^()]*\)\)/g` until nothing changes does, in one pass: that took a pass for each level of `((((…))))`. Which
+ * is replaced first does not change the end (two never overlap), so each is replaced as its `))` comes.
+ */
+function withoutArithmetic(s: string): string {
+  const out: string[] = [];
+  const parens: number[] = []; // where each parenthesis kept is in `out`, in order
+  for (const c of s) {
+    out.push(c);
+    if (c !== '(' && c !== ')') continue;
+    parens.push(out.length - 1);
+    const n = parens.length;
+    if (
+      c === ')' &&
+      n >= 4 &&
+      parens[n - 2] === out.length - 2 &&
+      out[parens[n - 2]!] === ')' &&
+      out[parens[n - 3]!] === '(' &&
+      parens[n - 4] === parens[n - 3]! - 1 &&
+      out[parens[n - 4]!] === '('
+    ) {
+      out.length = parens[n - 4]!;
+      parens.length = n - 4;
+      out.push(' ');
+    }
+  }
+  return out.join('');
+}
+
+const NAME_START = /[A-Za-z_]/;
+
+/**
+ * `s.replace(/([A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=)\([^()]*\)/g, '$1 ')`: that expression read each name again from
+ * each of its letters, and to the next `]` again from each name. A name ends where its run of letters and digits does
+ * (the expression's from any letter of it), so each run is tried once, from its first letter.
+ */
+function withoutArrayValues(s: string): string {
+  const nextClose = nextOf(s, ']');
+  let out = '';
+  let copied = 0;
+  // The last value read (`=(` at `valueAt`, to the parenthesis at `valueEnd`): names in a subscript reach the same one.
+  let valueAt = -1;
+  let valueEnd = -1;
+  for (const run of s.matchAll(/[A-Za-z0-9_]+/g)) {
+    if (run.index < copied) continue;
+    let from = run.index;
+    while (from < run.index + run[0].length && !NAME_START.test(s[from]!)) from++;
+    let at = run.index + run[0].length;
+    if (from === at) continue;
+    if (s[at] === '[') {
+      const close = nextClose(at + 1);
+      if (close < 0) continue;
+      at = close + 1;
+    }
+    if (s[at] === '+') at++;
+    if (s[at] !== '=' || s[at + 1] !== '(') continue;
+    if (valueAt !== at) {
+      valueAt = at;
+      valueEnd = at + 2;
+      while (valueEnd < s.length && s[valueEnd] !== '(' && s[valueEnd] !== ')') valueEnd++;
+    }
+    if (s[valueEnd] !== ')') continue;
+    out += `${s.slice(copied, at + 1)} `;
+    copied = valueEnd + 1;
+  }
+  return out + s.slice(copied);
+}
+
+/**
+ * `s.replace(/\b[A-Za-z_][A-Za-z0-9_-]*[ \t]*\(\)/g, ' ')`: that expression read each name again from each of its words'
+ * starts. It ends where the run of name characters does, so each run is tried once, from its first word that starts
+ * with a letter or `_` (at the run's start, or after a `-`).
+ */
+function withoutFunctionHeaders(s: string): string {
+  return s.replace(/(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)[ \t]*\(\)/g, (all: string, run: string) => {
+    for (let i = 0; i < run.length; i++) if (NAME_START.test(run[i]!) && (i === 0 || run[i - 1] === '-')) return `${run.slice(0, i)} `;
+    return all;
+  });
 }
 
 /**
@@ -1375,37 +1485,43 @@ export function shellSegments(command: string): string[][] {
  */
 export function skeletonLine(command: string): string {
   let out = '';
+  // `out`'s last character, kept as it is written: a regular expression run on `out` would copy it whole each time.
+  let last = '';
+  const put = (text: string) => {
+    out += text;
+    if (text) last = text;
+  };
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!;
     if (c === '\\') {
       const next = command[++i] ?? '';
-      if (next !== '\n') out += next; // a line continuation is no separator
+      if (next !== '\n') put(next); // a line continuation is no separator
     } else if (c === "'") {
       const e = command.indexOf("'", i + 1);
-      out += '_';
+      put('_');
       i = e < 0 ? command.length : e;
     } else if (c === '"') {
       let k = i + 1;
       while (k < command.length && command[k] !== '"') k += command[k] === '\\' ? 2 : 1;
-      out += '_';
+      put('_');
       i = Math.min(k, command.length);
     } else if (c === '`') {
       const e = command.indexOf('`', i + 1);
-      out += ' ';
+      put(' ');
       i = e < 0 ? command.length : e;
     } else if (c === '$' && command[i + 1] === '(') {
-      out += ' ';
+      put(' ');
       i = matchParen(command, i + 1);
     } else if (c === '$' && command[i + 1] === '{') {
-      out += '_'; // a `${ … }` parameter expansion is part of its word (a command substitution within is found separately)
+      put('_'); // a `${ … }` parameter expansion is part of its word (a command substitution within is found separately)
       i = matchBrace(command, i + 1);
-    } else if (c === '#' && (out === '' || /\s$/.test(out))) {
+    } else if (c === '#' && (last === '' || /\s/.test(last))) {
       const nl = command.indexOf('\n', i);
       if (nl < 0) return out;
-      out += '\n';
+      put('\n');
       i = nl;
     } else {
-      out += c;
+      put(c);
     }
   }
   return out;

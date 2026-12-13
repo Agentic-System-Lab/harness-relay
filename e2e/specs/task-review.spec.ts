@@ -120,6 +120,43 @@ test('a task done waits for my review, its message held, and goes on once I appr
   await expect(page.locator('.msg-system').last()).toHaveText('You approved this task’s result, and the project goes on.');
 });
 
+test('a task whose replies did not pass something on says so beside Approve and continue, wherever I approve it', async ({
+  page,
+  relay,
+}) => {
+  test.setTimeout(TURN_MS * 3);
+  const { id, chats } = await project(relay, 'Launch', 'manual', ['Schema', 'API']);
+  await page.goto(`${relay.base}/#/c/${chats.Schema}`);
+  // A message to a task the project does not have: refused; asked again, it answers that none is needed.
+  await send(page, 'The endpoints can start e2e:taskmsg=Nobody');
+  await expect((await finishedReply(page, 'Claude')).locator('.task-part')).toContainText('"Nobody"');
+  await expect(page.locator('.msg-system').last()).toContainText(
+    "Something it wrote for the project was not sent or applied (its reply's project card says why): approving goes on without it.",
+    { timeout: TURN_MS },
+  );
+  const warning = en.taskGroup.reviewUndone(1);
+  const approve = en.taskGroup.decideIn(en.taskGroup.approve, 'Schema');
+  await page.goto(`${relay.base}/#/task/${id}`);
+  // For me to handle: under the task's sentence, describing its Approve and continue.
+  const pending = page.getByRole('region', { name: 'For me to handle' });
+  await expect(pending.locator('.task-review-undone')).toHaveText(warning);
+  await expect(pending.getByRole('button', { name: approve })).toHaveAccessibleDescription(warning);
+  // The task's row: a line of its own above its actions, whole on a narrow phone too.
+  await showTaskList(page);
+  const row = page.locator('.task-thread').filter({ has: page.locator('.task-thread-title', { hasText: 'Schema' }) });
+  const line = row.locator('.task-review-undone');
+  await expect(line).toHaveText(warning);
+  await expect(row.getByRole('button', { name: approve })).toHaveAccessibleDescription(warning);
+  await page.setViewportSize({ width: 320, height: 700 });
+  const [said, button] = await Promise.all([line.boundingBox(), row.getByRole('button', { name: approve }).boundingBox()]);
+  expect(said!.y + said!.height).toBeLessThanOrEqual(button!.y + 1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // Approved: nothing waits, nothing more is said.
+  await pending.getByRole('button', { name: approve }).click();
+  await expect(pending).toContainText('Nothing to handle');
+  await expect(page.locator('.task-review-undone')).toHaveCount(0);
+});
+
 test('a planned task that waits for another says so on the map and in the list, and Start now starts it at once', async ({
   page,
   relay,

@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, symlinkSyn
 import { basename, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { CHECK_LIMITS, CHECK_RESULT_LIMITS, type CheckCommand, type CheckOutcome } from '../shared/types';
 import { AgentRunError } from './agents/types';
+import { nextOf } from '../shared/scan';
 import { removeTree } from './fsRemove';
 import { t } from './i18n';
 import { DATA_DIR } from './settings';
@@ -89,11 +90,56 @@ const PHANTOM_RE = new RegExp(
 );
 
 /** The first thing in a sandboxed command's output that the sandbox refused, if any. */
+/**
+ * Whether some line of `text` has, after an `opener` (the first on the line: what follows a later one follows the first
+ * too), from where it ends to the line's end, what `found(from, lineEnd)` looks for. Each line is read once: an
+ * expression such as `/\b(?:listen|bind) EPERM:?[^\n]*?\s\//` read the rest of the line again from each opener on it.
+ */
+function afterOnLine(text: string, opener: RegExp, found: (from: number, lineEnd: number) => boolean): boolean {
+  const nextBreak = nextOf(text, '\n');
+  let tested = -1;
+  for (const m of text.matchAll(opener)) {
+    if (m.index < tested) continue;
+    const from = m.index + m[0].length;
+    const lineEnd = nextBreak(from);
+    tested = lineEnd < 0 ? text.length : lineEnd;
+    if (found(from, tested)) return true;
+  }
+  return false;
+}
+
+/** A socket's name: `.sock` or `socket`, where a word ends. */
+const SOCKET_NAME = /(?:\.sock|socket)\b/iy;
+/** An address of this machine. */
+const LOCAL_ADDRESS = /127\.0\.0\.1|0\.0\.0\.0|::1|\[::\]|localhost/y;
+const at = (re: RegExp, text: string, i: number) => ((re.lastIndex = i), re.test(text));
+
 export function sandboxDenial(output: string, platform: NodeJS.Platform): SandboxDenial | undefined {
-  if (/\b(?:listen|bind|connect) EPERM:?[^\n]*?(?:\/|\\\\)[^\s'"]*(?:\.sock|socket)\b/i.test(output)) return 'unixSockets';
-  if (platform === 'linux' && /\b(?:listen|bind) EPERM:?[^\n]*?\s\//.test(output)) return 'unixSockets';
-  if (platform === 'darwin' && /\b(?:listen|bind|connect) EPERM:?[^\n]*?(?:127\.0\.0\.1|0\.0\.0\.0|::1|\[::\]|localhost)/.test(output))
-    return 'localPorts';
+  // What `/\b(?:listen|bind|connect) EPERM:?[^\n]*?(?:\/|\\\\)[^\s'"]*(?:\.sock|socket)\b/i` finds: a socket's name
+  // after a `/` or two `\` of the same word (no space or quote between) on the line.
+  const unixSocket = (from: number, lineEnd: number) => {
+    let slash = false;
+    for (let i = from; i < lineEnd; i++) {
+      if (slash && at(SOCKET_NAME, output, i)) return true;
+      const ch = output[i]!;
+      if (/[\s'"]/.test(ch)) slash = false;
+      else if (ch === '/' || (ch === '\\' && output[i + 1] === '\\')) slash = true;
+    }
+    return false;
+  };
+  if (afterOnLine(output, /\b(?:listen|bind|connect) EPERM/gi, unixSocket)) return 'unixSockets';
+  // `/\b(?:listen|bind) EPERM:?[^\n]*?\s\//`: a space before a `/` (the space may be the line's break).
+  const spaceSlash = (from: number, lineEnd: number) => {
+    for (let i = from; i <= lineEnd && i < output.length; i++) if (output[i + 1] === '/' && /\s/.test(output[i]!)) return true;
+    return false;
+  };
+  if (platform === 'linux' && afterOnLine(output, /\b(?:listen|bind) EPERM/g, spaceSlash)) return 'unixSockets';
+  // `/\b(?:listen|bind|connect) EPERM:?[^\n]*?(?:127\.0\.0\.1|0\.0\.0\.0|::1|\[::\]|localhost)/`.
+  const localAddress = (from: number, lineEnd: number) => {
+    for (let i = from; i < lineEnd; i++) if (at(LOCAL_ADDRESS, output, i)) return true;
+    return false;
+  };
+  if (platform === 'darwin' && afterOnLine(output, /\b(?:listen|bind|connect) EPERM/g, localAddress)) return 'localPorts';
   if (/\bEROFS\b|Read-only file system/.test(output)) return 'readOnly';
   if (platform === 'linux' && PHANTOM_RE.test(output)) return 'phantom';
   if (

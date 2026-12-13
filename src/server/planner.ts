@@ -1019,7 +1019,9 @@ export function skillsForPlan(
 
 /** The JSON object in the lead's reply (a ```json block, or the outermost braces). */
 export function parsePlanReply(text: string): Record<string, any> {
-  const blocks = [...text.matchAll(/```(?:json)?\s*\n?([\s\S]*?)```/g)].map((m) => m[1]!);
+  // The spaces after the fence taken at once (`(?=(\s*))\1`): given back one by one, a fence of spaces never closed
+  // took the square of their number.
+  const blocks = [...text.matchAll(/```(?:json)?(?=(\s*))\1\n?([\s\S]*?)```/g)].map((m) => m[2]!);
   const candidates = [...blocks.reverse()];
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');

@@ -33,7 +33,7 @@ export function fileNameProblem(name: string): FileNameProblem | undefined {
     name
       .replace(/\p{Cf}/gu, '')
       .toLowerCase()
-      .replace(/[. ]+$/, '') === '.git'
+      .replace(/(?<![. ])[. ]+$/, '') === '.git'
   )
     return 'git';
   if (/[<>:"|?*]/.test(name) || /[. ]$/.test(name) || WINDOWS_DEVICE.test(name)) return 'reserved';

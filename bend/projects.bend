@@ -313,6 +313,72 @@ def share_work_decision(
     case True{} True{} False{} _ _:
       share_after_secret(has_conflict, root_busy)
 
+# How a project message waits (`task_messages.held`: `HELD_REVIEW`, `HELD_SENDING` in src/server/store.ts): not at all
+# (`HoldNone`: every task it is for reads it), for the user's review of its sender's work (`HoldReview`), or for the
+# reply that sends it to be done (`HoldSending`), so that no task reads part of what a reply sends.
+type MessageHold is Data:
+  HoldNone{}
+  HoldReview{}
+  HoldSending{}
+
+# Mirrors `Store.addTaskMessage()`: held for the user's review when its task's review holds its messages (`review`), else
+# while its reply sends (`sending`: `reply_sending` in bend/orchestrator.bend).
+def hold_on_send(review: Bool, sending: Bool) -> MessageHold:
+  match review:
+    case True{}:
+      HoldReview{}
+    case False{}:
+      match sending:
+        case True{}:
+          HoldSending{}
+        case False{}:
+          HoldNone{}
+
+# Mirrors `Store.releaseTaskMessages()` (`sendOut()`): what the user's review held goes out (the task approved, or the
+# project no longer asking for reviews); to wait for its reply instead while that still sends (`sending`).
+def hold_on_review_release(hold: MessageHold, sending: Bool) -> MessageHold:
+  match hold:
+    case HoldReview{}:
+      match sending:
+        case True{}:
+          HoldSending{}
+        case False{}:
+          HoldNone{}
+    case HoldNone{}:
+      HoldNone{}
+    case HoldSending{}:
+      HoldSending{}
+
+# Mirrors `Store.releaseSending()`: the reply done, the last of its chat's that sends (members of a parallel run reply at
+# once; or, every reply's, a new server start: a stop ends every reply), what waited for them goes out together; what
+# waits for the user's review still does.
+def hold_on_done(hold: MessageHold) -> MessageHold:
+  match hold:
+    case HoldSending{}:
+      HoldNone{}
+    case HoldNone{}:
+      HoldNone{}
+    case HoldReview{}:
+      HoldReview{}
+
+# Mirrors every read of the project's messages for a task (`held IS NULL`): its turns (`taskMessagesFor()`), its wakes
+# (`pendingTaskWake()`, `pendingTaskWakeThreads()`) and what waits for it (`taskWaiting()`): only a message that waits
+# for nothing. (The board shows them all to the user.)
+def task_reads(hold: MessageHold) -> Bool:
+  match hold:
+    case HoldNone{}:
+      True{}
+    case HoldReview{}:
+      False{}
+    case HoldSending{}:
+      False{}
+
+# Mirrors `Store.sendOut()`'s chats and who wakes them (`Orchestrator.doneSending()`, `goOn()`, `wakePending()`): the
+# chat a message names (`named`) is woken at the step it comes to be read (`before` to `after`), whatever let it go (its
+# review, its reply done, a new start), not only when the reply that lets it go sent something by name itself.
+def release_wakes(named: Bool, before: MessageHold, after: MessageHold) -> Bool:
+  Bool.and(named, Bool.and(Bool.not(task_reads(before)), task_reads(after)))
+
 # Inter-chat wake-up bounds (`Orchestrator.wakeThread()` + `wakesInARow()`).
 # Synthetic non-user messages (JobWake, AutoFix) MUST be skipped when counting
 # consecutive agent task wakes so they can never reset the cap.
@@ -568,6 +634,91 @@ def releases_dependents(step: RunEndStep) -> Bool:
 # (in a project the user reviews, until they approve it).
 def task_finished(settled: Bool, handed_back: Bool) -> Bool:
   Bool.and(settled, Bool.not(handed_back))
+
+# What becomes of a project block a reply wrote (`blockApplied()`, `applyTaskOps()` in src/server/taskGroups.ts): applied
+# only when its reply finished (`finished`: not failed, not stopped), it was taken as a block (`well_formed`: on lines of
+# its own, closed, nothing after its closing tag, no code fence or other task tag in it, where the chat certainly shows it
+# as text; one that is not is still found, `splitTask()`'s strays, never left unsaid) and it comes within the blocks a reply may hold (`within_blocks`,
+# `TASK_LIMITS.blocksPerReply`, shares aside). Otherwise it is not applied, its line on the reply's card saying why.
+type BlockFate is Data:
+  Applied{}
+  Unapplied{}
+
+def block_fate(finished: Bool, well_formed: Bool, within_blocks: Bool) -> BlockFate:
+  match finished:
+    case False{}:
+      Unapplied{}
+    case True{}:
+      match well_formed:
+        case False{}:
+          Unapplied{}
+        case True{}:
+          match within_blocks:
+            case False{}:
+              Unapplied{}
+            case True{}:
+              Applied{}
+
+# What becomes of a project message whose block is applied (`messageSent()`): sent whole when it has text, names a task
+# of the project other than its own (or every task, or the user) and is within the characters a message holds
+# (`TASK_LIMITS.messageChars`); refused whole otherwise, its line on the reply's card saying why. Never cut.
+type MessageFate is Data:
+  MessageSent{}
+  MessageRefused{}
+
+def message_fate(has_text: Bool, addressed: Bool, within_chars: Bool) -> MessageFate:
+  match has_text:
+    case False{}:
+      MessageRefused{}
+    case True{}:
+      match addressed:
+        case False{}:
+          MessageRefused{}
+        case True{}:
+          match within_chars:
+            case False{}:
+              MessageRefused{}
+            case True{}:
+              MessageSent{}
+
+# Whether a message goes out (stored for its reader, held or not): its block applied and the message sent; a block not
+# applied sends nothing whatever it says.
+def message_goes(block: BlockFate, message: MessageFate) -> Bool:
+  match block:
+    case Unapplied{}:
+      False{}
+    case Applied{}:
+      match message:
+        case MessageRefused{}:
+          False{}
+        case MessageSent{}:
+          True{}
+
+# Mirrors `stillUndone()`: whether the project blocks of a reply that were not sent or applied are told to their writer
+# at its next turn (a note of the reply's, `forAgent`). Once it was asked again in the same reply (`asks_again` in
+# bend/orchestrator.bend) and that run finished (`repaired`), the first ones were named to it then, and those it wrote in
+# that run and were not done either (`again`) are told; otherwise the reply's own ones (`first`) are, a reply that did
+# not finish among them, and those the run that asked wrote before it failed (`again`).
+def still_undone(asked: Bool, repaired: Bool, first: Bool, again: Bool) -> Bool:
+  match asked:
+    case False{}:
+      Bool.or(first, again)
+    case True{}:
+      match repaired:
+        case False{}:
+          Bool.or(first, again)
+        case True{}:
+          again
+
+# Mirrors `withdrawnOnPass()`: whether the line of a reply's card saying a block was not done stays once its writer, asked
+# again for it, answered [PASS] alone (`passed_alone`). Only the line of a tag not taken as a block (`not_taken`: a stray,
+# which the answer says was only mentioned) goes; a block refused or not applied for another reason keeps its line.
+def undone_line_kept(not_taken: Bool, passed_alone: Bool) -> Bool:
+  match not_taken:
+    case False{}:
+      True{}
+    case True{}:
+      Bool.not(passed_alone)
 
 # Mirrors `openingGoes()`: a lead-planned chat's first message goes out once no task it depends on is unfinished, or
 # when the user starts it now.

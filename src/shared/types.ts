@@ -3060,6 +3060,14 @@ export type MessagePart =
       skills?: SkillUse[];
       /** A note of Harness Relay's (a system message) that hands the chat back to the user at one of its limits: which. */
       handBack?: HandBackReason;
+      /**
+       * A project task's review note (`task-review`): how many project blocks its replies did not send or apply since the
+       * user last approved its work, nor wrote again (`outstandingBlocks()`), which approving goes on without; shown
+       * wherever the user approves it.
+       */
+      undone?: number;
+      /** A project task's review note the user approved: the replies before it were reviewed (`outstandingBlocks()`). */
+      approved?: true;
     }
   /** The agent's reasoning, as far as its CLI shares it. Never forwarded to other agents. */
   | { type: 'thinking'; text: string }
@@ -3149,10 +3157,12 @@ export type MessagePart =
   /** What the reply saved to long-term memory (its `<remember>` and `<forget>` blocks, taken out of its text). */
   | { type: 'memory'; notes: MemoryPartNote[] }
   /**
-   * What the reply did in its task group (its `<task-message>`, `<task-card>` and `<task-purpose>` blocks,
-   * taken out of its text): the group (its id and name then) and each block's outcome.
+   * What the reply did in its task group (its `<task-message>`, `<task-card>`, `<task-purpose>` and `<task-share>` blocks,
+   * taken out of its text): the group (its id and name then) and each block's outcome. `lang`: the language of the turn
+   * that wrote it, in which a chat its messages wake after a restart runs (`Orchestrator.wakePending()`). `againFrom`: where
+   * the lines of the blocks the run asking the reply again wrote begin, written after the reply's own (`outstandingBlocks()`).
    */
-  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[] }
+  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[]; lang?: Lang; againFrom?: number }
   /** A schedule the agent proposed (its `<schedule>` block, taken out of its text), for the user to create or dismiss. */
   | { type: 'schedule'; proposal: ScheduleProposal; status?: ScheduleProposalStatus }
   /**
@@ -4508,6 +4518,8 @@ export interface ConversationSummary {
   handedBack?: boolean;
   /** Why Harness Relay handed the chat back (`handBackReason()`), when `handedBack` is set. */
   handBackReason?: HandBackReason;
+  /** A project task waiting for the user's review: the project blocks it did not pass on, which approving goes on without (its note's `undone`). */
+  reviewUndone?: number;
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**
@@ -4855,6 +4867,32 @@ export interface ProjectAdjustmentPlan {
 /** A plan's sizes: the most chats it proposes, and how long each part may be. */
 export const PROJECT_PLAN_LIMITS = { threads: 6, title: 80, message: 4000, direction: 1200 } as const;
 
+/** Why a project message whose block was applied was not sent (`TaskPartAction` of kind `message`, `applyTaskOps()`). */
+export type TaskMessageRefusal = 'unknown-thread' | 'self' | 'empty' | 'too-long';
+/** A reply's task block, by what it writes: `<task-message>`, `<task-card>`, `<task-purpose>`, `<task-share>`. */
+export type TaskBlockKind = 'message' | 'card' | 'purpose' | 'share';
+/**
+ * Why a reply's task block was not applied, for where or how it was written (`TaskPartAction` of kind `unapplied`):
+ * `malformed`, not taken as a block (an opening task tag not certainly code that is not a block on lines of its own: in a
+ * list, a quote or a sentence, not closed, text after its closing tag on that line, a code fence or another task tag in it,
+ * after a fence that never closes);
+ * `too-many`, past the `TASK_LIMITS.blocksPerReply` of its run; `unfinished`, its run failed or was stopped; `failed`,
+ * Harness Relay could not apply it (an error writing it, which the other blocks of the reply did not share).
+ */
+export type TaskBlockMiss = 'malformed' | 'too-many' | 'unfinished' | 'failed';
+/**
+ * What was wrong with a block not taken (`malformed`), when its tag says it: `no-id`, a `<task-card/>` closing itself with
+ * no id (only a card's change does, naming the card); `open`, its opening tag not closed on its line (its attributes, its
+ * address too, then unread); `unclosed`, after a code fence that never closes (all after it is its code); `code`, a block
+ * written as one where it may be code as the chat reads it (a fence in a list item, a code span or math running on from
+ * the line before), so not applied: an example is never.
+ */
+export type TaskStrayWhy = 'no-id' | 'open' | 'unclosed' | 'code';
+/** Why a card block applied was not done (`TaskPartAction` of kind `card`). */
+export type TaskCardSkip = 'unknown-card' | 'unknown-thread' | 'empty' | 'full' | 'too-long';
+/** Why a purpose block applied was not done (`TaskPartAction` of kind `purpose`). */
+export type TaskPurposeSkip = 'user' | 'empty' | 'too-long';
+
 /** What one task block of a reply did (`MessagePart` `task`). */
 export type TaskPartAction =
   | {
@@ -4862,11 +4900,20 @@ export type TaskPartAction =
       toUser?: true;
       /** The thread it went to (its title); without either address, every other thread. */
       to?: string;
+      /** What it says (secrets blanked); for one not sent, what the agent wrote, whole, which its reply's text no longer has. */
       text: string;
-      /** `skipped`: not sent (`reason`). */
+      /** `skipped`: not sent (`reason`), its writer asked to send it again in the same reply (`asksAgain()`) or told at its next turn. */
       status: 'sent' | 'skipped';
-      /** `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text. */
-      reason?: 'unknown-thread' | 'self' | 'empty';
+      /**
+       * `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text; `too-long`: longer than
+       * `TASK_LIMITS.messageChars` (`chars`), refused whole rather than cut.
+       */
+      reason?: TaskMessageRefusal;
+      /**
+       * A message not sent and longer than `TASK_LIMITS.messageChars` (`too-long`, or refused first for another reason): how
+       * long it was, in characters as that limit counts them (UTF-16 units).
+       */
+      chars?: number;
       /** How many secrets were blanked in it before the other threads saw it (`taskGroups.ts`). */
       hidden?: number;
       /** Sent, but held until the user approves this task's work (`TaskMessage.held`). */
@@ -4879,22 +4926,53 @@ export type TaskPartAction =
       title: string;
       op: 'created' | 'updated';
       status: TaskCardStatus;
-      /** The thread it is on now (its title); absent: nobody. */
+      /** The thread it is on now (its title); absent: nobody. Not done for `unknown-thread`: the name its block gave. */
       thread?: string;
-      /** The notes the block gave it. */
+      /** The notes the block gave it (whole, for notes `too-long`). */
       notes?: string;
       /** Its notes left as they were: the user wrote them, and only the user changes them. */
       notesKept?: boolean;
-      /** Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board holds `TASK_LIMITS.cards`. */
-      skipped?: 'unknown-card' | 'unknown-thread' | 'empty' | 'full';
+      /**
+       * Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board
+       * holds `TASK_LIMITS.cards`; `too-long`, its title or notes (`field`) longer than they hold (`chars`), never cut.
+       */
+      skipped?: TaskCardSkip;
+      /** Of a card `too-long`: which of its title or notes, and how long it was. */
+      field?: 'title' | 'notes';
+      chars?: number;
       /** How many secrets were blanked in its title and notes. */
       hidden?: number;
     }
   | {
       kind: 'purpose';
       text: string;
-      /** `user`: the user wrote this thread's purpose, which only they change; `empty`. */
-      skipped?: 'user' | 'empty';
+      /**
+       * `user`: the user wrote this thread's purpose, which only they change (its agents' briefing says so); `empty`;
+       * `too-long`: longer than `TASK_LIMITS.purposeChars` (`chars`), never cut.
+       */
+      skipped?: TaskPurposeSkip;
+      /** Of a purpose `too-long`: how long it was. */
+      chars?: number;
+      /** How many secrets were blanked in it. */
+      hidden?: number;
+    }
+  | {
+      /**
+       * A block of the reply not applied, for where or how it was written (`reason`), whatever it said: its writer is asked
+       * to write it again in the same reply, or told at its next turn (`asksAgain()`, `stillUndone()`).
+       */
+      kind: 'unapplied';
+      block: TaskBlockKind;
+      reason: TaskBlockMiss;
+      /** For one not taken (`malformed`), what its tag shows was wrong, when it does. */
+      why?: TaskStrayWhy;
+      /** A message's address as written; for the user, `toUser`. */
+      to?: string;
+      toUser?: true;
+      /** A card's id as written (none: a new card, or not read), secrets blanked. */
+      id?: string;
+      /** What it said, secrets blanked (a message's text, a card's title, a purpose, a share's summary); empty for a block not taken. */
+      text: string;
       /** How many secrets were blanked in it. */
       hidden?: number;
     }
@@ -4912,12 +4990,33 @@ export type TaskPartAction =
       files?: string[];
       /**
        * `secret`: a file or line looks like it holds one; `conflict`: the project changed the same lines; `busy`: another
-       * conversation (one outside the project) was writing in the project's folder; `nothing`; `no-folder`.
+       * conversation (one outside the project) was writing in the project's folder; `too-long`: its summary longer than a
+       * project message holds (`chars`), which goes to the other tasks as one, so nothing was shared rather than it cut;
+       * `failed`: Harness Relay could not share it (`detail`: why, the project being deleted for one); `nothing`;
+       * `no-folder`.
        */
-      reason?: 'secret' | 'conflict' | 'busy' | 'nothing' | 'no-folder';
-      /** What was found, a line each (`secret`), git's reason (`conflict`), or the conversation writing there (`busy`). */
+      reason?: 'secret' | 'conflict' | 'busy' | 'too-long' | 'failed' | 'nothing' | 'no-folder';
+      /** For `too-long`, how long its summary was (UTF-16 units). */
+      chars?: number;
+      /**
+       * What was found, a line each (`secret`), git's reason (`conflict`), the conversation writing there (`busy`), or what
+       * kept it from being shared (`failed`).
+       */
       detail?: string;
     };
+
+/**
+ * A block of a reply Harness Relay did not send or apply (`isUndone()` in `src/shared/task.ts`): a block not applied, a
+ * message refused, a card or purpose not done (but a purpose the user wrote, which stands), a share refused or with no
+ * project folder to go to (but one with nothing to share). Its writer is asked to write it again in the same reply, or
+ * told at its next turn: no block goes undone unsaid.
+ */
+export type TaskUndone =
+  | Extract<TaskPartAction, { kind: 'unapplied' }>
+  | (Extract<TaskPartAction, { kind: 'message' }> & { status: 'skipped' })
+  | (Extract<TaskPartAction, { kind: 'card' }> & { skipped: TaskCardSkip })
+  | (Extract<TaskPartAction, { kind: 'purpose' }> & { skipped: Exclude<TaskPurposeSkip, 'user'> })
+  | (Extract<TaskPartAction, { kind: 'share' }> & ({ status: 'refused' } | { status: 'skipped'; reason: 'no-folder' }));
 
 /** Task groups' sizes. */
 export const TASK_LIMITS = {
@@ -4927,6 +5026,11 @@ export const TASK_LIMITS = {
   cardNotesChars: 2000,
   /** The most cards a board holds. */
   cards: 200,
+  /**
+   * The longest project message an agent or the user writes (UTF-16 units): one written longer is not sent, never sent
+   * cut (`applyTaskOps()`). A share's summary is held to it too (`shareWork()`); the message saying what was shared
+   * adds the files to it, so may be longer.
+   */
   messageChars: 4000,
   /** The most ordinary and handled messages kept. Pending messages for the user are retained separately. */
   messagesKept: 500,
@@ -4934,7 +5038,11 @@ export const TASK_LIMITS = {
   messagesShown: 100,
   /** The newest messages an agent is given in one turn (those waiting for its thread). */
   messagesPerTurn: 20,
-  /** The most task blocks taken from a reply: those past it are taken out of its text too, and dropped. */
+  /**
+   * The most task blocks applied from one run of a member, its shares aside (they make one share): its reply, and the run
+   * that asks it again for what was not done (whose answer may hold as many). Those past it are taken out of its text
+   * too, and each is said not applied (`unapplied`, `too-many`).
+   */
   blocksPerReply: 10,
   /**
    * The most turns in a row a chat starts by itself for the project messages other chats sent it by name

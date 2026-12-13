@@ -1136,8 +1136,9 @@ describe('task groups API', () => {
     store.addTaskMessage(group.id, { from: { threadId: a.id, title: 'A', name: 'Alice' }, text: 'For everyone', held: true });
     expect(store.taskWaiting(group.id)).toEqual({});
     await json(await send('POST', `/api/conversations/${a.id}/task-review`));
+    // Marked approved: what its replies did not pass on before it was reviewed (`outstandingBlocks()`).
     expect(store.get(a.id)!.messages.at(-1)!.parts).toEqual([
-      { type: 'text', text: 'You approved this task’s result, and the project goes on.' },
+      { type: 'text', text: 'You approved this task’s result, and the project goes on.', approved: true },
     ]);
     expect(store.taskWaiting(group.id)).toEqual({ [b.id]: 1 });
     expect((await send('POST', `/api/conversations/${a.id}/task-review`)).status).toBe(409);

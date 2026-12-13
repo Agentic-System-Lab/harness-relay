@@ -141,7 +141,7 @@ function fitted(text: string): string {
   return Buffer.from(text)
     .subarray(0, HOOK_CALL_MAX)
     .toString('utf8')
-    .replace(/\uFFFD+$/, '');
+    .replace(/(?<!\uFFFD)\uFFFD+$/, '');
 }
 
 /** Whether a call's command line or its list of files is longer than a hook can be given. */

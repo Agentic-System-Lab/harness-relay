@@ -1,3 +1,5 @@
+import { nextOf } from './scan';
+
 /*
  * Where a bare URL ends (one written without `<…>` or `[text](…)`). GFM ends it only at a space, so in
  * Chinese or Japanese, written without spaces, the words right after it become part of the link:
@@ -28,12 +30,71 @@ export function urlLength(url: string): number {
   const stop = URL_END.exec(url);
   if (!stop) return url.length;
   let end = stop.index;
+  // The URL's parentheses, counted once and then as its end moves back (counting again at each `)` took seconds on a run of them).
+  const opened = count(url.slice(0, end), '(');
+  let closed = count(url.slice(0, end), ')');
   while (end > 0 && TRAILING.includes(url[end - 1]!)) {
-    if (url[end - 1] === ')' && count(url.slice(0, end), '(') >= count(url.slice(0, end), ')')) break;
+    if (url[end - 1] === ')') {
+      if (opened >= closed) break;
+      closed--;
+    }
     end--;
   }
   // Nothing left after `https://` or `www.`: no link at all.
   return /^(?:https?:\/\/|www\.)?$/i.test(url.slice(0, end)) ? 0 : end;
+}
+
+/** How a reader writes a Markdown link: what `replaceLinks()` takes for one. */
+export interface LinkSyntax {
+  /** `![words](…)` too, the `!` and all (the default). */
+  image?: boolean;
+  /** No words, or nothing in the parentheses (`[](…)`, `[a]()`), allowed (the default). */
+  empty?: boolean;
+  /** The words and what is in the parentheses may run across lines (the default). */
+  lineBreaks?: boolean;
+}
+
+/**
+ * `text` with each Markdown link, `[words](…)`, replaced by what `replace` makes of it and its words: what
+ * `text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, …)` gives (or `\[([^\]]+)\]\([^)]+\)`, `[^\]\n]`… as `syntax` says), in
+ * linear time. Such an expression looked for the `]` and the `)` again from every `[`, so a reply of `[`s took
+ * seconds; here each is looked for once (`nextOf()`).
+ */
+export function replaceLinks(text: string, replace: (link: string, words: string) => string, syntax: LinkSyntax = {}): string {
+  const { image = true, empty = true, lineBreaks = true } = syntax;
+  const nextClose = nextOf(text, ']');
+  const nextParen = nextOf(text, ')');
+  const breakInWords = nextOf(text, '\n');
+  const breakInTarget = nextOf(text, '\n');
+  let out = '';
+  let copied = 0;
+  for (let open = text.indexOf('['); open >= 0; open = text.indexOf('[', open + 1)) {
+    const close = nextClose(open + 1);
+    // No `]` after this `[`, or no `)` after its `](`: none after any later `[` either.
+    if (close < 0) break;
+    if (!lineBreaks) {
+      const lineEnd = breakInWords(open + 1);
+      if (lineEnd >= 0 && lineEnd < close) continue;
+    }
+    if ((!empty && close === open + 1) || text[close + 1] !== '(') continue;
+    const end = nextParen(close + 2);
+    if (end < 0) break;
+    if (!empty && end === close + 2) continue;
+    if (!lineBreaks) {
+      const lineEnd = breakInTarget(close + 2);
+      if (lineEnd >= 0 && lineEnd < end) continue;
+    }
+    const start = image && open > copied && text[open - 1] === '!' ? open - 1 : open;
+    out += text.slice(copied, start) + replace(text.slice(start, end + 1), text.slice(open + 1, close));
+    copied = end + 1;
+    open = end;
+  }
+  return out + text.slice(copied);
+}
+
+/** `text` with each Markdown link or image, `[words](…)` or `![words](…)`, as its words alone (`replaceLinks()`). */
+export function linkWords(text: string): string {
+  return replaceLinks(text, (_link, words) => words);
 }
 
 /** A piece of text, with the URL it links to when it is a bare URL. */

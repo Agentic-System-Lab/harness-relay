@@ -30,6 +30,7 @@ import {
   type LeadRunKind,
   type Permission,
   type PermissionLevel,
+  type TaskUndone,
 } from '../src/shared/types';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
@@ -62,7 +63,20 @@ import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
 import { checkRandomScans } from './scanTrees';
 import { attemptsOf } from './turnAttempts';
 import { messageTarget, splitTask } from '../src/shared/task';
-import { applyTaskOps, holdsTaskMessage, openingGoes, runEndStep, taskDone, wakesInARow } from '../src/server/taskGroups';
+import {
+  applyTaskOps,
+  holdsTaskMessage,
+  blockApplied,
+  messageSent,
+  openingGoes,
+  runEndStep,
+  taskDone,
+  stillUndone,
+  undoneOf,
+  wakesInARow,
+  withdrawnOnPass,
+} from '../src/server/taskGroups';
+import { asksAgain, handoffCardBlock, wakesAfter, wakesBefore } from '../src/server/handoffGaps';
 import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
@@ -941,6 +955,232 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
+  it('applies a project block only from a finished reply, taken as a block, within those a reply may hold; sends a message whole or not at all; asks its writer again in the same reply, and tells it what still did not go', async () => {
+    const projects = await load('projects');
+    const orch = await load('orchestrator');
+    const bools = [false, true] as const;
+    // What becomes of a block and its message: the real parser and `applyTaskOps()` on a real store, against `block_fate`,
+    // `message_fate` and `message_goes`.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const g = 'g-fate';
+      store.createGroup({ id: g, name: g });
+      store.setTaskGroup(g, true, 'Ship');
+      const ids = ['fate-a', 'fate-b'];
+      for (const [i, id] of ids.entries()) {
+        store.create({
+          id,
+          title: i ? 'API' : 'Schema',
+          createdAt: i + 1,
+          updatedAt: 1,
+          agents: [{ id: 'a', name: 'Ann', provider: 'claude', role: '' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        });
+        store.moveToGroup(id, g);
+      }
+      const ann = { id: 'a', name: 'Ann', provider: 'claude' as const, role: '' };
+      // Each way a block is not taken as one (a stray), in turn.
+      const strays = [
+        (b: string) => `- ${b}`,
+        (b: string) => `> ${b}`,
+        (b: string) => `${b} (sent)`,
+        (b: string) => b.replace(/^<task-message\b[^>]*>/, (open) => `${open}Code:\n\`\`\`\nx\n\`\`\`\n`),
+        (b: string) => b.replace(/<\/task-message>$/, ''),
+        (b: string) => b.replace(/^<task-message\b[^>]*>/, (open) => `${open}See <task-share>.\n`),
+      ];
+      let n = 0;
+      for (const finished of bools) {
+        for (const wellFormed of bools) {
+          for (const withinBlocks of bools) {
+            for (const hasText of bools) {
+              for (const addressed of bools) {
+                for (const withinChars of bools) {
+                  // At the limit, one past it, and three times it: a block is one by its shape however long.
+                  for (const extra of withinChars ? [0] : [1, 2 * TASK_LIMITS.messageChars]) {
+                    const at = JSON.stringify({ finished, wellFormed, withinBlocks, hasText, addressed, withinChars, extra });
+                    const body = hasText ? '字'.repeat(TASK_LIMITS.messageChars + extra) : '';
+                    const before = withinBlocks
+                      ? []
+                      : Array.from({ length: TASK_LIMITS.blocksPerReply }, (_, i) => `<task-purpose>Part ${i}</task-purpose>`);
+                    const block = `<task-message to="${addressed ? 'API' : 'Nobody'}">${body}</task-message>`;
+                    const written = wellFormed ? block : strays[n++ % strays.length]!(block);
+                    const reply = splitTask([...before, written].join('\n'));
+                    // A block taken is out of the text, however long; a stray stays, and is found all the same.
+                    if (wellFormed) expect(reply.text, at).toBe('');
+                    else expect(reply.text, at).toContain('<task-message');
+                    // The message's own op (a task tag inside a block not taken is a stray of its own, after it).
+                    const mine = reply.ops.findIndex((op) => op.kind === 'message' || (op.kind === 'stray' && op.block === 'message'));
+                    expect(mine, at).toBe(before.length);
+                    expect(reply.ops[mine]!.kind, at).toBe(wellFormed ? 'message' : 'stray');
+                    const count = store.taskMessages(g, 'all').length;
+                    const purpose = store.taskThreads(g).find((th) => th.id === ids[0])!.purpose;
+                    const done = applyTaskOps(store, store.get(ids[0]!)!, ann, reply.ops, Date.now(), [], undefined, finished)!;
+                    const line = done.actions[mine]!;
+                    const blockFate = projects.block_fate!(finished, wellFormed, withinBlocks) as { $: string };
+                    const messageFate = projects.message_fate!(hasText, addressed, withinChars) as { $: string };
+                    const goes = projects.message_goes!(blockFate, messageFate) as boolean;
+                    expect(blockApplied(finished, wellFormed, withinBlocks), at).toBe(blockFate.$ === 'Applied');
+                    expect(messageSent(hasText, addressed, withinChars), at).toBe(messageFate.$ === 'MessageSent');
+                    const stored = store.taskMessages(g, 'all');
+                    if (goes) {
+                      // Whole: the very text, never cut.
+                      expect(stored.length, at).toBe(count + 1);
+                      expect(stored.at(-1)!.text, at).toBe(body);
+                      expect(line, at).toMatchObject({ kind: 'message', status: 'sent', text: body });
+                    } else expect(stored.length, at).toBe(count);
+                    if (blockFate.$ === 'Unapplied') {
+                      // Said not applied and why; what it said kept for the user to read, whole (none for a stray).
+                      const reason = !finished ? 'unfinished' : !wellFormed ? 'malformed' : 'too-many';
+                      expect(line, at).toMatchObject({ kind: 'unapplied', block: 'message', reason, text: wellFormed ? body : '' });
+                    } else if (!goes) expect(line, at).toMatchObject({ kind: 'message', status: 'skipped', text: body });
+                    // Each line not done is one its writer hears of (`isUndone()`, `undoneOf()`), and only those.
+                    expect(undoneOf([line]), at).toHaveLength(goes ? 0 : 1);
+                    // A reply that did not finish applies nothing at all, its purposes neither.
+                    if (!finished) {
+                      expect(
+                        done.actions.every((a) => a.kind === 'unapplied'),
+                        at,
+                      ).toBe(true);
+                      expect(store.taskThreads(g).find((th) => th.id === ids[0])!.purpose, at).toBe(purpose);
+                    }
+                    // Every block has its line on the card: none goes unsaid.
+                    expect(done.actions, at).toHaveLength(reply.ops.length);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+    // Asking again in the same reply (`asksAgain()`), and who is told the rest (`stillUndone()`).
+    for (const stopped of bools) {
+      for (const session of bools) {
+        for (const unattended of bools) {
+          for (const cardGaps of bools) {
+            for (const undone of bools) {
+              expect(
+                asksAgain({ stopped, session, unattended, cardGaps, undone }),
+                JSON.stringify({ stopped, session, unattended, cardGaps, undone }),
+              ).toBe(orch.asks_again!(stopped, session, unattended, cardGaps, undone));
+            }
+          }
+        }
+      }
+    }
+    // A hand-off card's block (`handoffCardBlock()`).
+    for (const windows of bools) {
+      for (const automation of bools) {
+        const model = orch.handoff_card_block!(windows, automation) as { $: string };
+        expect(handoffCardBlock(windows, automation) ?? 'open', JSON.stringify({ windows, automation })).toBe(
+          { CardOpen: 'open', CardBlockedWindows: 'windows', CardBlockedAutomation: 'automation' }[model.$],
+        );
+      }
+    }
+    // What a [PASS] to being asked again withdraws (`withdrawnOnPass()`): for each kind of line not done, a stray or not.
+    const notDone: TaskUndone[] = [
+      { kind: 'unapplied', block: 'message', reason: 'malformed', to: 'A', text: '' },
+      { kind: 'unapplied', block: 'card', reason: 'malformed', why: 'unclosed', text: '' },
+      { kind: 'unapplied', block: 'message', reason: 'too-many', text: 'x' },
+      { kind: 'unapplied', block: 'purpose', reason: 'failed', text: 'x' },
+      { kind: 'message', to: 'A', text: 'x', status: 'skipped', reason: 'too-long', chars: 9000 },
+      { kind: 'card', title: 'T', op: 'created', status: 'todo', skipped: 'full' },
+      { kind: 'share', text: 'x', status: 'refused', reason: 'secret' },
+    ];
+    for (const line of notDone) {
+      for (const passed of bools) {
+        const stray = line.kind === 'unapplied' && line.reason === 'malformed';
+        expect(withdrawnOnPass([line], passed).length === 0, JSON.stringify({ line, passed })).toBe(
+          projects.undone_line_kept!(stray, passed),
+        );
+      }
+    }
+    for (const asked of bools) {
+      for (const repaired of bools) {
+        for (const first of bools) {
+          for (const again of bools) {
+            const told = stillUndone(asked, repaired, first ? ['first'] : [], again ? ['again'] : []).length > 0;
+            expect(told, JSON.stringify({ asked, repaired, first, again })).toBe(projects.still_undone!(asked, repaired, first, again));
+          }
+        }
+        // When the chats its messages name are woken (`wakesBefore()`, `wakesAfter()`).
+        for (const asksBlocks of bools) {
+          const at = JSON.stringify({ asksBlocks, asked, repaired });
+          expect(wakesBefore(asksBlocks), at).toBe(orch.wakes_before!(asksBlocks));
+          expect(wakesAfter(asksBlocks, asked, repaired), at).toBe(orch.wakes_after!(asksBlocks, asked, repaired));
+          // Still sending through the run that asks it again exactly while its wake is owed (`doneSending()` before it otherwise).
+          expect(orch.reply_sending!(asksBlocks, { $: 'ReplyAsking' }), at).toBe(!wakesBefore(asksBlocks));
+        }
+      }
+    }
+    // The orchestrator decides through them, where a reply's turn ends: whether it is asked again (and its messages' chats
+    // woken once, after), what it is told then, and what a reply that did not finish tells; its blocks applied in one place.
+    const source = readFileSync(join(process.cwd(), 'src', 'server', 'orchestrator.ts'), 'utf8');
+    expect(source.match(/\basksAgain\(\{/g)).toHaveLength(2);
+    expect(source.match(/\bstillUndone\(askedAgain, repaired, first, undoneAgain\)/g)).toHaveLength(1);
+    expect(source).toContain('const taken = await this.takeTask(conv, msg, agent, false, left?.from ?? 0);');
+    expect(source.match(/\bstillUndone\(false, false, taken\.undone, \[\]\)/g)).toHaveLength(1);
+    expect(source.match(/\bstillUndone\(true, repaired, first, (?:repairTask\.undone|undoneAgain)\)/g)).toHaveLength(2);
+    // Woken through them alone, as the reply stops sending (`doneSending()`, `reply_sending`), what it held going out then:
+    // before the run that asks, once the asking is done, what is owed should the turn fail, and, whatever else, as its
+    // turn ends. Sending from before its blocks are taken (`ReplyTaken`), its messages held meanwhile (`hold_on_send`).
+    expect(source.match(/\bwakeRecipients\(conv, msg\)/g)).toHaveLength(1);
+    // What goes out wakes the chats it names, whatever reply lets it go (`release_wakes`), as a review's release does.
+    expect(source).toContain(
+      'const named = this.store.releaseSending(sending);\n    if (wake) this.wakeRecipients(conv, msg);\n    for (const id of named) if (id !== conv.id) this.wakeThread(id);',
+    );
+    expect(source).toContain('const released = this.store.releaseTaskMessages(groupId, from) > 0;');
+    expect(source).toContain('if ((released && thread.id !== from) || approved.includes(thread.id)) this.wakeThread(thread.id);');
+    expect(source.match(/\bthis\.doneSending\(/g)).toHaveLength(4);
+    expect(source).toContain('sending = this.store.holdSending(conv.id);\n      const task = await this.takeTask(conv, msg, agent, true);');
+    expect(source).toContain('if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, sending, true);');
+    expect(source).toContain('const wake = wakesAfter(asksBlocks, askedAgain, repaired);');
+    expect(source).toContain('\n      this.doneSending(conv, msg, sending, wake);');
+    expect(source).toContain('wake: wakesAfter(asksBlocks, true, repaired),');
+    expect(source).toContain('if (sending) this.doneSending(conv, msg, sending, Boolean(left?.wake));');
+    expect(source).toContain('if (sending && !sending.done) this.doneSending(conv, msg, sending, false);');
+    expect(source.match(/\bthis\.store\.holdSending\(/g)).toHaveLength(1);
+    // Every read of the project's messages for a task waits for what is held (`task_reads`), and a new start sends what a
+    // stopped server's replies held (`hold_on_done`).
+    const stored = readFileSync(join(process.cwd(), 'src', 'server', 'store.ts'), 'utf8');
+    for (const name of ['taskMessagesFor', 'taskWaiting', 'pendingTaskWake', 'pendingTaskWakeThreads']) {
+      const body = stored.slice(stored.indexOf(`  ${name}(`), stored.indexOf('\n  }\n', stored.indexOf(`  ${name}(`)));
+      // Each query: its own `held IS NULL`, or the function's `where`, which has it.
+      const queries = body
+        .split('FROM task_messages')
+        .slice(1)
+        .map((q) => q.slice(0, q.indexOf('`')));
+      expect(queries.length, name).toBeGreaterThan(0);
+      for (const q of queries)
+        expect(
+          q.includes('held IS NULL') || (q.includes('${where}') && /const where = `[^`]*held IS NULL/.test(body)),
+          `${name}: ${q}`,
+        ).toBe(true);
+    }
+    expect(stored).toContain('    });\n    // A reply that was sending ended with the server');
+    expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
+    expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished)');
+    expect(source).toContain('attempt(false, replyRepairPrompt(');
+    // Each run of a reply takes its hand-off cards with the reply's run's automation, and blocks them through it alone.
+    expect(source).toContain('const handoffRun = { automation: Boolean(run.unattended) };');
+    expect(source.match(/\bthis\.takeHandoffs\(/g)).toHaveLength(2);
+    expect(source).toContain('const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);');
+    expect(source).toContain('this.takeHandoffs(conv, msg, agent, { ...handoffRun, again: true })');
+    expect(source.match(/= handoffCardBlock\(/g)).toHaveLength(2);
+    expect(
+      source.match(/\bhandoffCardBlock\(this\.(?:fixedCommandDeps|interactiveDeps)\.platform === 'win32', o\.automation\)/g),
+    ).toHaveLength(2);
+    // A [PASS] to being asked again withdraws lines through it alone.
+    expect(source.match(/\bwithdrawLines\(/g)).toHaveLength(2);
+    expect(source).toContain('const mentions = withdrawnOnPass(first, passedAlone);');
+  });
+
   it('reads a project’s folder only where its run is told what to keep from it, and only the user writes its goal', async () => {
     const model = await load('projects');
     const root = join(tmpdir(), 'relay-bend-read', 'game');
@@ -1796,6 +2036,88 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
+      // How a message waits (`hold_on_send`, `hold_on_review_release`, `hold_on_done`, `task_reads`): one its reply sends while
+      // it sends (`reply_sending`), or held for the user's review, is read by no task, in a turn, a wake, what waits for it
+      // or the start's wakes, until its reply is done (the last of its chat's that sends: `parallel`, two at once; or a new
+      // server starts) and the review lets it go; the step that lets it be read wakes the chat it names (`release_wakes`).
+      const reads = (s: InstanceType<typeof Store>, id: string, at: string) => {
+        const { read, joined } = s.taskCursor(id);
+        const turn = s.taskMessagesFor('project', id, Math.max(read, joined), -1).messages.length > 0;
+        const others = [
+          s.pendingTaskWake(id) !== undefined,
+          Boolean(s.taskWaiting('project')[id]),
+          s.pendingTaskWakeThreads().some((thread) => thread.id === id),
+        ];
+        expect(others, at).toEqual([turn, turn, turn]);
+        return turn;
+      };
+      for (const review of bools)
+        for (const stage of ['ReplyTaken', 'ReplyAsking', 'ReplySettled'] as const)
+          for (const asksBlocks of bools)
+            for (const reviewFirst of bools)
+              for (const restart of bools)
+                for (const parallel of bools) {
+                  const id = `hold-${review}-${stage}-${asksBlocks}-${reviewFirst}-${restart}-${parallel}`;
+                  const at = (step: string) => JSON.stringify({ review, stage, asksBlocks, reviewFirst, restart, parallel, step });
+                  store.create({
+                    id,
+                    title: id,
+                    createdAt: 1,
+                    updatedAt: 1,
+                    agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+                    messages: [mkUser({ id: `${id}-user` })],
+                    agentState: {},
+                    worktrees: {},
+                    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmpdir() },
+                  });
+                  store.moveToGroup(id, 'project');
+                  const writer = `${id}-writer`;
+                  const sending = orchMod.reply_sending!(asksBlocks, { $: stage }) as boolean;
+                  // Each reply that sends holds its chat's messages (a parallel run's two members at once).
+                  const holds = sending ? [store.holdSending(writer), ...(parallel ? [store.holdSending(writer)] : [])] : [];
+                  store.addTaskMessage('project', {
+                    from: { threadId: writer, title: 'Writer', name: 'Alice' },
+                    to: { threadId: id, title: id },
+                    text: 'Part A.',
+                    ...(review ? { held: true as const } : {}),
+                  });
+                  let hold = projMod.hold_on_send!(review, sending);
+                  expect(reads(store, id, at('sent')), at('sent')).toBe(projMod.task_reads!(hold));
+                  // The review lets it go (approved, or no longer asked for) while the reply still sends, or after it is done.
+                  const reviewed = () => {
+                    const before = hold;
+                    const released = store.releaseTaskMessages('project', writer);
+                    hold = projMod.hold_on_review_release!(hold, store.isSending(writer));
+                    expect(reads(store, id, at('reviewed')), at('reviewed')).toBe(projMod.task_reads!(hold));
+                    // Anything let go wakes every other task (`goOn()`): the one it names among them, when it reads it now.
+                    if (projMod.release_wakes!(true, before, hold)) expect(released, at('reviewed')).toBeGreaterThan(0);
+                  };
+                  if (review && reviewFirst) reviewed();
+                  // The reply done: by itself, or with the server (a new one on the same data sends what every reply held).
+                  if (restart) {
+                    const next = new Store(db);
+                    hold = projMod.hold_on_done!(hold);
+                    expect(reads(next, id, at('restarted')), at('restarted')).toBe(projMod.task_reads!(hold));
+                    // The stopped server's replies end with nothing left to send.
+                    for (const h of holds) expect(store.releaseSending(h), at('restarted')).toEqual([]);
+                  } else {
+                    // A parallel run's first member done: the other still sends, so nothing goes out, nor wakes anyone.
+                    if (holds.length > 1) {
+                      expect(store.releaseSending(holds[0]!), at('first done')).toEqual([]);
+                      expect(store.releaseSending(holds[0]!), at('first done again')).toEqual([]);
+                      expect(store.isSending(writer), at('first done')).toBe(true);
+                      expect(reads(store, id, at('first done')), at('first done')).toBe(projMod.task_reads!(hold));
+                    }
+                    const before = hold;
+                    const named = holds.length ? store.releaseSending(holds.at(-1)!) : [];
+                    hold = projMod.hold_on_done!(hold);
+                    expect(reads(store, id, at('done')), at('done')).toBe(projMod.task_reads!(hold));
+                    // What went out wakes the chat it names, whatever the reply that let it go sent itself.
+                    expect(named.includes(id), at('done')).toBe(projMod.release_wakes!(true, before, hold));
+                  }
+                  if (review && !reviewFirst) reviewed();
+                  expect(store.isSending(writer), at('end')).toBe(false);
+                }
     } finally {
       db.close();
     }

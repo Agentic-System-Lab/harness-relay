@@ -16,6 +16,7 @@ import {
   trackingSection,
 } from '../src/server/prompt';
 import { ASK_TOKEN, splitAsk } from '../src/shared/ask';
+import { slow } from './timeouts';
 
 const team: AgentConfig[] = [
   { id: 'b', name: 'Builder', provider: 'claude', role: '' },
@@ -524,6 +525,15 @@ describe('asking the user', () => {
       asks: false,
     });
     expect(splitAsk('  [ASK_USER]  ')).toEqual({ text: '', asks: false });
+  });
+
+  it('finds it in linear time however long a run of Markdown marks the reply ends with', () => {
+    // The marker was looked for from every mark in the run: 18 s for 90 KB of `**_`, on the server and in the page.
+    const marks = `The rest.\n\n${'**_'.repeat(100_000)}`;
+    const started = performance.now();
+    expect(splitAsk(marks)).toEqual({ text: marks, asks: false });
+    expect(splitAsk(`${marks}[ASK_USER]`)).toEqual({ text: 'The rest.', asks: true });
+    expect(performance.now() - started).toBeLessThan(slow(1_000));
   });
 
   it('tells agents when to ask, and the one that asked that the user replied', () => {

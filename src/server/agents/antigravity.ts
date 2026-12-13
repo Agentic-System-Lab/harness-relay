@@ -702,7 +702,7 @@ const AGENT_CONFIG = new Set([
  * A path part as the file system may take it: letter case aside (macOS's usual disk and Windows ignore
  * it, so `.Claude` is `.claude`), and on Windows without trailing dots and spaces, which it drops.
  */
-const folded = (part: string) => part.replace(/[. ]+$/, (m) => (m === part ? m : '')).toLowerCase();
+const folded = (part: string) => part.replace(/(?<![. ])[. ]+$/, (m) => (m === part ? m : '')).toLowerCase();
 
 /**
  * Whether a path inside `dir` is one where a write could change how agents run: `AGENT_CONFIG` at any

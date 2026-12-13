@@ -87,6 +87,8 @@ export function PendingProjectMessages({
             const reviewing = awaitsReview(conv);
             const canReadNow = status === 'handback' && !reviewing && offersReadNow(conv, waitingCount, status);
             const link = reviewing ? k.reviewTask : k.taskDecision[status];
+            const undone = reviewing ? (conv.reviewUndone ?? 0) : 0;
+            const undoneId = `${list}-undone-${conv.id}`;
             const summary = status === 'handback' && conv.handBackReason ? k.handBackReason[conv.handBackReason] : t.sidebar.status[status];
             return (
               <li key={`decision-${conv.id}`} className="project-pending-decision">
@@ -95,6 +97,11 @@ export function PendingProjectMessages({
                   {status === 'handback' && waitingCount > 0 && <span>{k.waiting(waitingCount)}</span>}
                 </div>
                 <p className="task-message-text">{summary}</p>
+                {undone > 0 && (
+                  <p id={undoneId} className="task-review-undone">
+                    {k.reviewUndone(undone)}
+                  </p>
+                )}
                 <div className="project-pending-actions">
                   {canReadNow && (
                     <button
@@ -128,6 +135,7 @@ export function PendingProjectMessages({
                       className="primary small-button"
                       disabled={reading !== undefined}
                       aria-label={k.decideIn(k.approve, conv.title)}
+                      aria-describedby={undone > 0 ? undoneId : undefined}
                       onClick={async () => {
                         setReading(conv.id);
                         try {
