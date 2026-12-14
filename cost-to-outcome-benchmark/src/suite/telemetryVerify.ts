@@ -212,21 +212,23 @@ function buildNormalizedBuckets(usage: RelayRunUsage, harness: HarnessProvider):
 
   const semantics = usage.usageSemantics ?? (harness === 'codex' ? 'codex_inclusive' : 'exclusive');
 
-  // Cache write map: preserve TTL classes when explicitly reported (RB1)
+  // Cache write map: preserve TTL classes when explicitly reported (RB1) and propagate negative values
+  // (never silently clamp/drop negatives so extractors.ts detects them as usage conflicts per Spec §8.2)
   let cacheWriteByClass: Record<string, number> | null = null;
   if (cacheWrite5m !== null || cacheWrite1h !== null) {
     cacheWriteByClass = {};
-    if (cacheWrite5m !== null && cacheWrite5m > 0) cacheWriteByClass['5m'] = cacheWrite5m;
-    if (cacheWrite1h !== null && cacheWrite1h > 0) cacheWriteByClass['1h'] = cacheWrite1h;
+    if (cacheWrite5m !== null && cacheWrite5m !== 0) cacheWriteByClass['5m'] = cacheWrite5m;
+    if (cacheWrite1h !== null && cacheWrite1h !== 0) cacheWriteByClass['1h'] = cacheWrite1h;
     const classifiedSum = (cacheWrite5m ?? 0) + (cacheWrite1h ?? 0);
-    if (cacheWriteTotal !== null && cacheWriteTotal > classifiedSum) {
+    if (cacheWriteTotal !== null && cacheWriteTotal !== classifiedSum) {
       cacheWriteByClass.default = cacheWriteTotal - classifiedSum;
     }
   } else if (cacheWriteTotal !== null) {
-    cacheWriteByClass = cacheWriteTotal > 0 ? { '5m': cacheWriteTotal } : {};
+    cacheWriteByClass = cacheWriteTotal !== 0 ? { '5m': cacheWriteTotal } : {};
   }
 
   // Input buckets: preserve T5 null-vs-0 semantics (only split when cacheRead is explicitly reported)
+  // Do NOT clamp negative remainders — propagate so extractors.ts flags a usage conflict (Spec §8.2).
   let inputUncached: number | null = null;
   let inputTotalKnown: number | null | undefined;
   let inputTotalIncludes: Array<'input_uncached' | 'cache_read' | 'cache_write'> | undefined;
@@ -234,7 +236,7 @@ function buildNormalizedBuckets(usage: RelayRunUsage, harness: HarnessProvider):
   if (rawIn !== null && cacheRead !== null) {
     const writeSum = cacheWriteByClass ? Object.values(cacheWriteByClass).reduce((a, b) => a + b, 0) : 0;
     if (semantics === 'codex_inclusive') {
-      inputUncached = Math.max(0, rawIn - cacheRead - writeSum);
+      inputUncached = rawIn - cacheRead - writeSum;
     } else {
       inputUncached = rawIn;
     }
@@ -252,7 +254,7 @@ function buildNormalizedBuckets(usage: RelayRunUsage, harness: HarnessProvider):
 
   if (rawOut !== null && reasoning !== null) {
     if (semantics === 'codex_inclusive') {
-      outputNonreasoning = Math.max(0, rawOut - reasoning);
+      outputNonreasoning = rawOut - reasoning;
     } else {
       outputNonreasoning = rawOut;
     }
@@ -274,15 +276,36 @@ function buildNormalizedBuckets(usage: RelayRunUsage, harness: HarnessProvider):
   };
 }
 
+function effectiveCacheWriteSum(usage: RelayRunUsage): number | null {
+  const explicit = asFiniteNumber(usage.cacheWriteTokens);
+  const w5 = asFiniteNumber(usage.cacheWriteTtl5mTokens);
+  const w1 = asFiniteNumber(usage.cacheWriteTtl1hTokens);
+  if (explicit !== null) return explicit;
+  if (w5 === null && w1 === null) return null;
+  return (w5 ?? 0) + (w1 ?? 0);
+}
+
+function sameRunUsage(a: RelayRunUsage | undefined, b: RelayRunUsage | undefined): boolean {
+  return (
+    asFiniteNumber(a?.inputTokens) === asFiniteNumber(b?.inputTokens) &&
+    asFiniteNumber(a?.outputTokens) === asFiniteNumber(b?.outputTokens) &&
+    asFiniteNumber(a?.cacheReadTokens) === asFiniteNumber(b?.cacheReadTokens) &&
+    asFiniteNumber(a?.cacheWriteTokens) === asFiniteNumber(b?.cacheWriteTokens) &&
+    asFiniteNumber(a?.cacheWriteTtl5mTokens) === asFiniteNumber(b?.cacheWriteTtl5mTokens) &&
+    asFiniteNumber(a?.cacheWriteTtl1hTokens) === asFiniteNumber(b?.cacheWriteTtl1hTokens) &&
+    asFiniteNumber(a?.reasoningTokens) === asFiniteNumber(b?.reasoningTokens) &&
+    asFiniteNumber(a?.aiCredits) === asFiniteNumber(b?.aiCredits) &&
+    asFiniteNumber(a?.costUsd) === asFiniteNumber(b?.costUsd)
+  );
+}
+
 function rawInputTotalForUsageRaw(usage: RelayRunUsage, harness: HarnessProvider): number | null {
   const rawIn = asFiniteNumber(usage.inputTokens);
   if (rawIn === null) return null;
   const semantics = usage.usageSemantics ?? (harness === 'codex' ? 'codex_inclusive' : 'exclusive');
   if (semantics === 'codex_inclusive') return rawIn;
   const cacheRead = asFiniteNumber(usage.cacheReadTokens) ?? 0;
-  const cacheWrite =
-    asFiniteNumber(usage.cacheWriteTokens) ??
-    (asFiniteNumber(usage.cacheWriteTtl5mTokens) ?? 0) + (asFiniteNumber(usage.cacheWriteTtl1hTokens) ?? 0);
+  const cacheWrite = effectiveCacheWriteSum(usage) ?? 0;
   return rawIn + cacheRead + cacheWrite;
 }
 
@@ -368,12 +391,7 @@ export function extractRelayMessageTelemetry(
   // 2. Append top-level final turn unless already mirrored as the final `ok` snapshot in `meta.attempts[]`
   const lastSnap = rawAttempts.length > 0 ? rawAttempts[rawAttempts.length - 1] : null;
   const topAlreadyInAttempts =
-    lastSnap !== null &&
-    lastSnap !== undefined &&
-    lastSnap.outcome === 'ok' &&
-    asFiniteNumber(lastSnap.usage?.inputTokens) === asFiniteNumber(topUsage.inputTokens) &&
-    asFiniteNumber(lastSnap.usage?.outputTokens) === asFiniteNumber(topUsage.outputTokens) &&
-    asFiniteNumber(lastSnap.usage?.aiCredits) === asFiniteNumber(topUsage.aiCredits);
+    lastSnap !== null && lastSnap !== undefined && lastSnap.outcome === 'ok' && sameRunUsage(lastSnap.usage, topUsage);
 
   const shouldAppendTop =
     !topAlreadyInAttempts &&
@@ -524,16 +542,7 @@ export function extractRelayMessageTelemetry(
 
   const totalInput = sumNullable(normalizedAttempts.map((a) => rawInputTotalForUsageRaw(a.usage, opts.harness)));
   const totalCacheRead = sumNullable(normalizedAttempts.map((a) => asFiniteNumber(a.usage.cacheReadTokens)));
-  const totalCacheWrite = sumNullable(
-    normalizedAttempts.map((a) => {
-      const explicit = asFiniteNumber(a.usage.cacheWriteTokens);
-      if (explicit !== null) return explicit;
-      const w5 = asFiniteNumber(a.usage.cacheWriteTtl5mTokens);
-      const w1 = asFiniteNumber(a.usage.cacheWriteTtl1hTokens);
-      if (w5 === null && w1 === null) return null;
-      return (w5 ?? 0) + (w1 ?? 0);
-    }),
-  );
+  const totalCacheWrite = sumNullable(normalizedAttempts.map((a) => effectiveCacheWriteSum(a.usage)));
   const totalOutput = sumNullable(normalizedAttempts.map((a) => rawOutputTotalForUsageRaw(a.usage, opts.harness)));
   const totalReasoning = sumNullable(normalizedAttempts.map((a) => asFiniteNumber(a.usage.reasoningTokens)));
   const totalCostUsd = sumNullable(normalizedAttempts.map((a) => asFiniteNumber(a.usage.costUsd)));

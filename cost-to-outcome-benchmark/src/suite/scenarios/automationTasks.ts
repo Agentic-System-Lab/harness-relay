@@ -113,12 +113,12 @@ if __name__ == "__main__":
       },
     }),
 
-    // 2. sm-automation-02 (smoke, L1)
+    // 2. sm-automation-02 (smoke, L2)
     buildTaskSpec({
       taskId: 'sm-automation-02',
       taskFamilyId: 'B2-automation-access-log-summary',
       scenario: 'automation',
-      difficulty: 'L1',
+      difficulty: 'L2',
       set: 'smoke',
       baseId: 'B2',
       protectedPaths: b2Protected,
@@ -200,12 +200,12 @@ if __name__ == "__main__":
       },
     }),
 
-    // 3. dev-automation-01 (dev, L2)
+    // 3. dev-automation-01 (dev, L3)
     buildTaskSpec({
       taskId: 'dev-automation-01',
       taskFamilyId: 'B2-automation-config-drift',
       scenario: 'automation',
-      difficulty: 'L2',
+      difficulty: 'L3',
       set: 'dev',
       baseId: 'B2',
       protectedPaths: b2Protected,
@@ -281,12 +281,12 @@ if __name__ == "__main__":
       },
     }),
 
-    // 4. dev-automation-02 (dev, L2)
+    // 4. dev-automation-02 (dev, L4)
     buildTaskSpec({
       taskId: 'dev-automation-02',
       taskFamilyId: 'B2-automation-cron-sla',
       scenario: 'automation',
-      difficulty: 'L2',
+      difficulty: 'L4',
       set: 'dev',
       baseId: 'B2',
       protectedPaths: b2Protected,

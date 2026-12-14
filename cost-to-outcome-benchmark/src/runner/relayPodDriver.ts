@@ -344,6 +344,10 @@ export class RelayPodDriver implements TrialPodDriver {
         };
         child.stdout?.on('data', onData);
         child.stderr?.on('data', onData);
+        child.once('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
         child.once('exit', (code) => {
           clearTimeout(timer);
           reject(new Error(`Relay server exited (${code}) during startup:\n${outputLog}`));
@@ -389,7 +393,29 @@ export class RelayPodDriver implements TrialPodDriver {
     if (!loginRes.ok) {
       child.kill('SIGKILL');
       fs.rmSync(rootDir, { recursive: true, force: true });
-      throw new Error(`Relay login failed (${loginRes.status}): ${await loginRes.text()}`);
+      return {
+        pod_id: podId,
+        host_id: this.opts.host_id ?? os.hostname(),
+        workspace_path: workspaceDir,
+        head_commit: headCommit,
+        git_status_porcelain: gitStatus,
+        start_snapshot: startSnap,
+        agent_sessions_count: 0,
+        open_agent_state_fresh: true,
+        home_whitelist_clean: true,
+        sandbox_probe_available: false,
+        settings_probe: {
+          memory: false,
+          suggestions: false,
+          background_jobs: false,
+          chat_titles: false,
+          generative_ui: false,
+          run_code: false,
+          decision_model: false,
+        },
+        data_dir_created_at: createdAt,
+        pod_provision_failed: true,
+      };
     }
     const cookie = (loginRes.headers.get('set-cookie') ?? '').split(';')[0]!;
     const { key } = (await loginRes.json()) as { key: string };
@@ -484,6 +510,9 @@ export class RelayPodDriver implements TrialPodDriver {
     billing_provider: string | null;
     billing_plan_id: string | null;
     quota_pool_id: string | null;
+    config_id?: string;
+    config_build_id?: string;
+    effort_effective?: string | null;
     onApproval: (event: IncomingApprovalEvent) => Promise<{ allow: boolean }>;
     onClarification: (questionIndex: number, question: string) => Promise<{ action: 'reply' | 'stop'; text?: string }>;
   }): Promise<TrialExecutionOutcome> {
@@ -506,10 +535,14 @@ export class RelayPodDriver implements TrialPodDriver {
     }
 
     // Create single-member bench-v1 conversation
+    const effortArg =
+      params.effort_effective && params.effort_effective !== 'cli_default' && params.effort_effective !== 'dropped'
+        ? params.effort_effective
+        : null;
     const payload = buildBenchConversationPayload({
       harness: params.harness,
       model: effectiveModelArg,
-      effort: null,
+      effort: effortArg,
       cwd: pod.workspace_dir,
     });
     const conv = await this.relayApi<{ id: string }>(pod, '/api/conversations', {
@@ -773,6 +806,7 @@ export class RelayPodDriver implements TrialPodDriver {
       (e) => e.component === 'lead' || e.component === 'plan' || e.component === 'model_check' || e.component === 'decision',
     ).length;
 
+    const gatewayConfirmsComplete = gatewayEvents.length > 0 && terminalState === 'completed';
     const harvestedEvents = gatewayEvents.length > 0 ? gatewayEvents : homeEvents.length > 0 ? homeEvents : metaUsageEvents;
     const checkPasses = this.opts.run_deterministic_checks
       ? await this.opts.run_deterministic_checks(params.task, pod.workspace_dir, params.execution_id)
@@ -816,6 +850,9 @@ export class RelayPodDriver implements TrialPodDriver {
       egress_hosts_contacted: [],
       usage_raw: usageRaw,
       harvested_usage_events: harvestedEvents,
+      gateway_usage_events: gatewayEvents,
+      home_harvest_usage_events: homeEvents,
+      gateway_confirms_complete: gatewayConfirmsComplete,
       check_passes: checkPasses,
       rubric_scores: rubricScores,
     };

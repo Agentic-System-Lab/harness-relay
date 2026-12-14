@@ -251,17 +251,19 @@ describe('Phase 3B: Real Materialized Suite Tasks via Real Harness Relay Server 
       expect(res.execution.start_check.start_snapshot?.parent).toBe(taskSpec.task.base_repo.snapshot_commit);
 
       // 2. Final snapshot & diff captured real TypeScript edits
+      expect(res.outcome).not.toBeNull();
+      expect(res.deterministicOutcome).not.toBeNull();
       expect(res.execution.final_snapshot?.tree).not.toBe(taskSpec.task.base_repo.expected_base_tree);
-      expect(res.outcome.modified_files).toContain('src/invoices.ts');
-      expect(res.outcome.modified_files).toContain('src/router.ts');
-      expect(res.outcome.final_diff_text).toContain('issueCreditMemo');
+      expect(res.outcome!.modified_files).toContain('src/invoices.ts');
+      expect(res.outcome!.modified_files).toContain('src/router.ts');
+      expect(res.outcome!.final_diff_text).toContain('issueCreditMemo');
 
       // 3. Real Phase 3 hidden Node test + base regression + protected_paths all PASSED
-      expect(res.deterministicOutcome.d_pass).toBe(true);
-      expect(res.deterministicOutcome.d_score).toBe(1);
-      expect(res.deterministicOutcome.protected_path_violations).toEqual([]);
-      expect(res.deterministicOutcome.details.hidden_credit_memos?.passed).toBe(true);
-      expect(res.deterministicOutcome.details.base_regression?.passed).toBe(true);
+      expect(res.deterministicOutcome!.d_pass).toBe(true);
+      expect(res.deterministicOutcome!.d_score).toBe(1);
+      expect(res.deterministicOutcome!.protected_path_violations).toEqual([]);
+      expect(res.deterministicOutcome!.details.hidden_credit_memos?.passed).toBe(true);
+      expect(res.deterministicOutcome!.details.base_regression?.passed).toBe(true);
 
       // 4. Real MeteringGatewayServer recorded exact usage & injected secret
       expect(upstream.getStats()).toEqual({ calls: 1, sawSecret: true });
@@ -324,18 +326,20 @@ describe('Phase 3B: Real Materialized Suite Tasks via Real Harness Relay Server 
       expect(res.execution.start_check.start_snapshot?.parent).toBe(taskSpec.task.base_repo.snapshot_commit);
 
       // 2. Final snapshot & diff captured JSON deliverable without touching frozen docs/** or data/**
-      expect(res.outcome.modified_files).toEqual(['outputs/audit_reconciliation.json']);
-      expect(res.outcome.final_diff_text).toContain('DISC-01');
-      expect(res.outcome.final_diff_text).toContain('66.61');
+      expect(res.outcome).not.toBeNull();
+      expect(res.deterministicOutcome).not.toBeNull();
+      expect(res.outcome!.modified_files).toEqual(['outputs/audit_reconciliation.json']);
+      expect(res.outcome!.final_diff_text).toContain('DISC-01');
+      expect(res.outcome!.final_diff_text).toContain('66.61');
 
       // 3. Real Phase 3 schema + recall + numeric_tolerance + verbatim_quotes + protected_paths all PASSED
-      expect(res.deterministicOutcome.d_pass).toBe(true);
-      expect(res.deterministicOutcome.d_score).toBe(1);
-      expect(res.deterministicOutcome.protected_path_violations).toEqual([]);
-      expect(res.deterministicOutcome.details.schema_audit_recon?.passed).toBe(true);
-      expect(res.deterministicOutcome.details.discrepancy_recall?.passed).toBe(true);
-      expect(res.deterministicOutcome.details.numeric_reconciliation_deltas?.passed).toBe(true);
-      expect(res.deterministicOutcome.details.verbatim_footnote_quotes?.passed).toBe(true);
+      expect(res.deterministicOutcome!.d_pass).toBe(true);
+      expect(res.deterministicOutcome!.d_score).toBe(1);
+      expect(res.deterministicOutcome!.protected_path_violations).toEqual([]);
+      expect(res.deterministicOutcome!.details.schema_audit_recon?.passed).toBe(true);
+      expect(res.deterministicOutcome!.details.discrepancy_recall?.passed).toBe(true);
+      expect(res.deterministicOutcome!.details.numeric_reconciliation_deltas?.passed).toBe(true);
+      expect(res.deterministicOutcome!.details.verbatim_footnote_quotes?.passed).toBe(true);
 
       // 4. Real HTTP gateway metered usage & injected secret
       expect(upstream.getStats()).toEqual({ calls: 1, sawSecret: true });

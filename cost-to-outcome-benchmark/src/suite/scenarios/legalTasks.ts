@@ -346,12 +346,12 @@ export function buildLegalTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 2. sm-legal_contract-02 (smoke, L1)
+    // 2. sm-legal_contract-02 (smoke, L2)
     buildTaskSpec({
       taskId: 'sm-legal_contract-02',
       taskFamilyId: 'B3-legal-dpa-sla-check',
       scenario: 'legal_contract',
-      difficulty: 'L1',
+      difficulty: 'L2',
       set: 'smoke',
       baseId: 'B3',
       protectedPaths: b3Protected,
@@ -415,12 +415,12 @@ export function buildLegalTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 3. dev-legal_contract-01 (dev, L2)
+    // 3. dev-legal_contract-01 (dev, L3)
     buildTaskSpec({
       taskId: 'dev-legal_contract-01',
       taskFamilyId: 'B3-legal-order-form-review',
       scenario: 'legal_contract',
-      difficulty: 'L2',
+      difficulty: 'L3',
       set: 'dev',
       baseId: 'B3',
       protectedPaths: b3Protected,
@@ -484,12 +484,12 @@ export function buildLegalTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 4. dev-legal_contract-02 (dev, L2)
+    // 4. dev-legal_contract-02 (dev, L4)
     buildTaskSpec({
       taskId: 'dev-legal_contract-02',
       taskFamilyId: 'B3-legal-security-exhibit-review',
       scenario: 'legal_contract',
-      difficulty: 'L2',
+      difficulty: 'L4',
       set: 'dev',
       baseId: 'B3',
       protectedPaths: b3Protected,

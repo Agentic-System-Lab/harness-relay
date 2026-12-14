@@ -324,7 +324,14 @@ export function buildReleaseFromSlotResults(params: BuildReleaseParams): Frontie
             const allRatedZero =
               cRes.exact!.isZero() &&
               slots.every((s) => {
-                const cv = s.price_cases[priceCaseId]?.cost_ref ?? s.conditional_cost_ref_usd;
+                const cv =
+                  costAxis === 'cost_api_list_usd'
+                    ? s.conditional_cost_api_list_usd
+                    : costAxis === 'cost_api_list_cold_usd'
+                      ? s.conditional_cost_api_list_cold_usd
+                      : costAxis === 'cost_ref_cold_usd'
+                        ? (s.price_cases[makePriceCaseId(pc.n_per_month, 'cold')]?.cost_ref ?? s.conditional_cost_ref_cold_usd)
+                        : (s.price_cases[priceCaseId]?.cost_ref ?? s.conditional_cost_ref_usd);
                 return cv.status === 'rated';
               });
             candidates.push({
@@ -462,7 +469,23 @@ export function buildReleaseFromSlotResults(params: BuildReleaseParams): Frontie
             return cv.value !== null && (cv.status === 'rated' || cv.status === 'allocated') ? Rational.parse(cv.value) : null;
           });
 
+          const slotAxisCostValue = (sl: LogicalSlotResult) => {
+            if (costAxis === 'cost_api_list_usd') return sl.conditional_cost_api_list_usd;
+            if (costAxis === 'cost_api_list_cold_usd') return sl.conditional_cost_api_list_cold_usd;
+            if (costAxis === 'cost_ref_cold_usd') {
+              return sl.price_cases[coldPairId]?.cost_ref ?? sl.conditional_cost_ref_cold_usd;
+            }
+            return sl.price_cases[priceCaseId]?.cost_ref ?? sl.conditional_cost_ref_usd;
+          };
+
           const slotStatusCounts: Record<CostStatus, number> = {
+            rated: 0,
+            allocated: 0,
+            bounded: 0,
+            missing: 0,
+            conflict: 0,
+          };
+          const refSlotStatusCounts: Record<CostStatus, number> = {
             rated: 0,
             allocated: 0,
             bounded: 0,
@@ -473,7 +496,7 @@ export function buildReleaseFromSlotResults(params: BuildReleaseParams): Frontie
           let knownSubtotal = Rational.ZERO;
           let anyKnown = false;
           for (const sl of slots) {
-            const cv = sl.price_cases[priceCaseId]?.cost_ref ?? sl.conditional_cost_ref_usd;
+            const cv = slotAxisCostValue(sl);
             slotStatusCounts[cv.status]++;
             if (cv.value !== null && (cv.status === 'rated' || cv.status === 'allocated')) {
               knownSubtotal = knownSubtotal.add(Rational.parse(cv.value));
@@ -481,21 +504,25 @@ export function buildReleaseFromSlotResults(params: BuildReleaseParams): Frontie
             } else {
               missingReasons[cv.source] = (missingReasons[cv.source] ?? 0) + 1;
             }
+            const refCv = sl.price_cases[priceCaseId]?.cost_ref ?? sl.conditional_cost_ref_usd;
+            refSlotStatusCounts[refCv.status]++;
           }
           const allSlotsPriced =
             slots.length > 0 && slotStatusCounts.missing === 0 && slotStatusCounts.bounded === 0 && slotStatusCounts.conflict === 0;
           const pricedSlotFraction = slots.length > 0 ? (slotStatusCounts.rated + slotStatusCounts.allocated) / slots.length : 0;
 
-          const costStatusLabel =
-            slotStatusCounts.conflict > 0
+          const statusLabelFromCounts = (counts: Record<CostStatus, number>): CostStatus =>
+            counts.conflict > 0
               ? 'conflict'
-              : !allSlotsPriced
-                ? slotStatusCounts.bounded > 0
+              : slots.length === 0 || counts.missing > 0 || counts.bounded > 0
+                ? counts.bounded > 0
                   ? 'bounded'
                   : 'missing'
-                : slotStatusCounts.allocated > 0
+                : counts.allocated > 0
                   ? 'allocated'
                   : 'rated';
+
+          const refCostStatusLabel = statusLabelFromCounts(refSlotStatusCounts);
 
           const cps = computeCostPerSuccess(refCostRes.exact, pRes.exact);
           const costP50 = weightedQuantile(
@@ -602,9 +629,17 @@ export function buildReleaseFromSlotResults(params: BuildReleaseParams): Frontie
           const pMetric = makeSimpleMetric(pRes);
           pMetric.fixed_suite_ci = boot.marginal_success_ci[bId] ?? null;
 
-          const refCostMetric = makeSimpleMetric(refCostRes, costStatusLabel);
+          const refCostMetric = makeSimpleMetric(refCostRes, refCostStatusLabel);
           if (costAxis === 'cost_ref_usd') {
             refCostMetric.fixed_suite_ci = boot.marginal_cost_ci[bId] ?? null;
+          }
+          const apiListMetric = makeSimpleMetric(apiListRes, apiListRes.exact !== null ? 'rated' : 'missing');
+          if (costAxis === 'cost_api_list_usd') {
+            apiListMetric.fixed_suite_ci = boot.marginal_cost_ci[bId] ?? null;
+          }
+          const apiListColdMetric = makeSimpleMetric(apiListColdRes, apiListColdRes.exact !== null ? 'rated' : 'missing');
+          if (costAxis === 'cost_api_list_cold_usd') {
+            apiListColdMetric.fixed_suite_ci = boot.marginal_cost_ci[bId] ?? null;
           }
 
           const tokenMean = (getter: (t: NonNullable<LogicalSlotResult['usage_tokens_terminal']>) => number | null): Metric => {
@@ -699,9 +734,9 @@ export function buildReleaseFromSlotResults(params: BuildReleaseParams): Frontie
                 },
               },
               cost_ref_mean_usd: refCostMetric,
-              cost_ref_cold_mean_usd: makeSimpleMetric(refColdRes, refColdRes.exact !== null ? costStatusLabel : 'missing'),
-              cost_api_list_mean_usd: makeSimpleMetric(apiListRes, apiListRes.exact !== null ? 'rated' : 'missing'),
-              cost_api_list_cold_mean_usd: makeSimpleMetric(apiListColdRes, apiListColdRes.exact !== null ? 'rated' : 'missing'),
+              cost_ref_cold_mean_usd: makeSimpleMetric(refColdRes, refColdRes.exact !== null ? refCostStatusLabel : 'missing'),
+              cost_api_list_mean_usd: apiListMetric,
+              cost_api_list_cold_mean_usd: apiListColdMetric,
               cache_read_input_fraction: makeSimpleMetric(
                 weightedMeanExact(items, missing_scenarios, (s) =>
                   s.cache_read_input_fraction !== null ? Rational.parse(s.cache_read_input_fraction) : null,

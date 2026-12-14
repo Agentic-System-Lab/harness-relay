@@ -210,20 +210,47 @@ export function findProtectedPathViolations(modifiedFiles: readonly string[], pr
 }
 
 function readJsonDeliverable(workspaceDir: string, deliverablePath: string): { ok: true; data: unknown } | { ok: false; error: string } {
-  const resolvedWorkspace = path.resolve(workspaceDir);
-  const fullPath = path.resolve(resolvedWorkspace, deliverablePath);
-  if (!fullPath.startsWith(resolvedWorkspace + path.sep)) {
+  let realWorkspace: string;
+  try {
+    realWorkspace = fs.realpathSync(workspaceDir);
+  } catch {
+    return { ok: false, error: `Workspace directory not accessible: ${workspaceDir}` };
+  }
+  const fullPath = path.resolve(realWorkspace, deliverablePath);
+  if (!fullPath.startsWith(realWorkspace + path.sep)) {
     return { ok: false, error: `Deliverable path escapes workspace: ${deliverablePath}` };
   }
-  if (!fs.existsSync(fullPath)) {
+  let realFile: string;
+  try {
+    realFile = fs.realpathSync(fullPath);
+  } catch {
     return { ok: false, error: `Deliverable file not found: ${deliverablePath}` };
   }
+  if (!realFile.startsWith(realWorkspace + path.sep)) {
+    return { ok: false, error: `Deliverable symlink escapes workspace: ${deliverablePath}` };
+  }
   try {
-    const raw = fs.readFileSync(fullPath, 'utf8');
+    const raw = fs.readFileSync(realFile, 'utf8');
     return { ok: true, data: JSON.parse(raw) };
   } catch (err) {
     return { ok: false, error: `Invalid JSON in ${deliverablePath}: ${err instanceof Error ? err.message : String(err)}` };
   }
+}
+
+function listSnapshotFiles(workspaceDir: string, snapshotCommit: string): Set<string> {
+  const out = execFileSync('git', ['ls-tree', '-r', '--name-only', snapshotCommit], {
+    cwd: workspaceDir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const files = new Set<string>();
+  for (const line of out.split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed) {
+      files.add(path.posix.normalize(trimmed.replace(/\\/g, '/')).replace(/^\.\//, ''));
+    }
+  }
+  return files;
 }
 
 /**
@@ -390,6 +417,8 @@ function collectCitationsFromValue(val: unknown, out: ExtractedQuote[]): void {
 
 function evalVerbatimQuotesCheck(
   workspaceDir: string,
+  snapshotCommit: string,
+  modifiedFiles: readonly string[],
   spec: Extract<RealGraderCheckSpec, { kind: 'verbatim_quotes' }>,
 ): { passed: boolean; message: string } {
   const parsed = readJsonDeliverable(workspaceDir, spec.deliverablePath);
@@ -401,27 +430,64 @@ function evalVerbatimQuotesCheck(
     collectCitationsFromValue(val, quotes);
   }
 
-  if (quotes.length < spec.minQuotes) {
-    return { passed: false, message: `Only ${quotes.length} citations found; minimum required is ${spec.minQuotes}` };
+  let realWorkspace: string;
+  try {
+    realWorkspace = fs.realpathSync(workspaceDir);
+  } catch {
+    return { passed: false, message: `Workspace directory not accessible: ${workspaceDir}` };
   }
 
+  let snapshotFiles: Set<string>;
+  try {
+    snapshotFiles = listSnapshotFiles(workspaceDir, snapshotCommit);
+  } catch (err) {
+    return {
+      passed: false,
+      message: `Unable to inspect snapshotCommit '${snapshotCommit}': ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  const modifiedSet = new Set(modifiedFiles.map((f) => path.posix.normalize(f.replace(/\\/g, '/')).replace(/^\.\//, '')));
+
   const minChars = spec.minQuoteChars ?? 15;
-  const resolvedWorkspace = path.resolve(workspaceDir);
   const fileCache = new Map<string, string>();
   const citedSources = new Set<string>();
+  const validUniqueQuotes = new Set<string>();
   const failures: string[] = [];
 
   for (let i = 0; i < quotes.length; i++) {
     const { source_file, quote } = quotes[i]!;
-    const normSource = source_file.replace(/^\.?\//, '');
-    const absSource = path.resolve(resolvedWorkspace, normSource);
+    const rawNorm = source_file.replace(/\\/g, '/').replace(/^\.\//, '');
+    const normSource = path.posix.normalize(rawNorm).replace(/^\.\//, '');
+    const absSource = path.resolve(realWorkspace, normSource);
 
-    if (!absSource.startsWith(resolvedWorkspace + path.sep)) {
+    if (!absSource.startsWith(realWorkspace + path.sep)) {
       failures.push(`Citation[${i}] escapes workspace: ${source_file}`);
       continue;
     }
-    if (!fs.existsSync(absSource) || !fs.statSync(absSource).isFile()) {
+
+    let realSource: string;
+    try {
+      realSource = fs.realpathSync(absSource);
+    } catch {
       failures.push(`Citation[${i}] references nonexistent file: ${normSource}`);
+      continue;
+    }
+    if (!realSource.startsWith(realWorkspace + path.sep)) {
+      failures.push(`Citation[${i}] symlink escapes workspace: ${source_file}`);
+      continue;
+    }
+    if (!fs.statSync(realSource).isFile()) {
+      failures.push(`Citation[${i}] references non-file: ${normSource}`);
+      continue;
+    }
+
+    // Verify source_file exists as an unmodified file in snapshotCommit (prevents fabricated source files!)
+    if (!snapshotFiles.has(normSource)) {
+      failures.push(`Citation[${i}] references file not in frozen snapshotCommit: ${normSource}`);
+      continue;
+    }
+    if (modifiedSet.has(normSource)) {
+      failures.push(`Citation[${i}] references modified source file: ${normSource}`);
       continue;
     }
 
@@ -431,10 +497,10 @@ function evalVerbatimQuotesCheck(
       continue;
     }
 
-    let content = fileCache.get(absSource);
+    let content = fileCache.get(realSource);
     if (content === undefined) {
-      content = fs.readFileSync(absSource, 'utf8').replace(/\r\n/g, '\n');
-      fileCache.set(absSource, content);
+      content = fs.readFileSync(realSource, 'utf8').replace(/\r\n/g, '\n');
+      fileCache.set(realSource, content);
     }
 
     if (!content.includes(trimmedQuote)) {
@@ -443,11 +509,16 @@ function evalVerbatimQuotesCheck(
     }
 
     citedSources.add(normSource);
+    validUniqueQuotes.add(`${normSource}\0${trimmedQuote}`);
+  }
+
+  if (validUniqueQuotes.size < spec.minQuotes) {
+    failures.push(`Only ${validUniqueQuotes.size} unique verified citations found; minimum required is ${spec.minQuotes}`);
   }
 
   if (spec.requiredSourceFiles) {
     for (const reqFile of spec.requiredSourceFiles) {
-      const norm = reqFile.replace(/^\.?\//, '');
+      const norm = path.posix.normalize(reqFile.replace(/\\/g, '/').replace(/^\.\//, '')).replace(/^\.\//, '');
       if (!citedSources.has(norm)) {
         failures.push(`Required source file '${norm}' was not cited with a valid verbatim quote`);
       }
@@ -455,7 +526,7 @@ function evalVerbatimQuotesCheck(
   }
 
   return failures.length === 0
-    ? { passed: true, message: `All ${quotes.length} verbatim quote citations verified against frozen source files` }
+    ? { passed: true, message: `All ${validUniqueQuotes.size} unique verbatim quote citations verified against frozen source files` }
     : { passed: false, message: failures.join('; ') };
 }
 
@@ -638,7 +709,7 @@ export function gradeWorkspaceDeterministic(params: {
       passed = res.passed;
       message = res.message;
     } else if (check.kind === 'verbatim_quotes') {
-      const res = evalVerbatimQuotesCheck(workspaceDir, check);
+      const res = evalVerbatimQuotesCheck(workspaceDir, snapshotCommit, modifiedFiles, check);
       passed = res.passed;
       message = res.message;
     } else if (check.kind === 'numeric_tolerance') {
@@ -778,7 +849,7 @@ export async function gradeWorkspaceDeterministicAsync(params: {
       passed = res.passed;
       message = res.message;
     } else if (check.kind === 'verbatim_quotes') {
-      const res = evalVerbatimQuotesCheck(workspaceDir, check);
+      const res = evalVerbatimQuotesCheck(workspaceDir, snapshotCommit, modifiedFiles, check);
       passed = res.passed;
       message = res.message;
     } else if (check.kind === 'numeric_tolerance') {

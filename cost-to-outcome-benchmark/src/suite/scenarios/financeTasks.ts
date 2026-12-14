@@ -167,12 +167,12 @@ export function buildFinanceTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 2. sm-finance_audit-02 (smoke, L1)
+    // 2. sm-finance_audit-02 (smoke, L2)
     buildTaskSpec({
       taskId: 'sm-finance_audit-02',
       taskFamilyId: 'B4-finance-gl-segment-rollup',
       scenario: 'finance_audit',
-      difficulty: 'L1',
+      difficulty: 'L2',
       set: 'smoke',
       baseId: 'B4',
       protectedPaths: b4Protected,
@@ -315,12 +315,12 @@ export function buildFinanceTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 4. dev-finance_audit-02 (dev, L2)
+    // 4. dev-finance_audit-02 (dev, L4)
     buildTaskSpec({
       taskId: 'dev-finance_audit-02',
       taskFamilyId: 'B4-finance-working-capital-ccc',
       scenario: 'finance_audit',
-      difficulty: 'L2',
+      difficulty: 'L4',
       set: 'dev',
       baseId: 'B4',
       protectedPaths: b4Protected,

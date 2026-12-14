@@ -119,7 +119,9 @@ export interface CampaignRelayConfig {
   gatewayServer?: MeteringGatewayServer;
   extraServerEnv?: Record<string, string>;
   extraPathDirs?: string[];
+  startupTimeoutMs?: number;
   turnTimeoutOverrideMs?: number;
+  driverOverrideForSlot?: (taskSpec: Phase3TaskSpec, build: ConfigBuildSpec) => TrialPodDriver;
 }
 
 export interface CampaignConfigEntry {
@@ -175,6 +177,7 @@ export interface CampaignConfigSummaryRow {
   model_id: string;
   slots_total: number;
   slots_passed: number;
+  unresolved_slots: number;
   pass_rate: number;
   mean_cost_ref_usd: number | null;
   mean_cost_cold_usd: number | null;
@@ -490,16 +493,16 @@ class MaterializedSimPodDriver implements TrialPodDriver {
   private readonly templateCache = new Map<BaseId, { dir: string; mat: MaterializedBase }>();
   private readonly activePods = new Map<string, ActiveSimPod>();
   private readonly taskSpecsById: ReadonlyMap<string, Phase3TaskSpec>;
-  private readonly configEntriesByKey: ReadonlyMap<string, CampaignConfigEntry>;
+  private readonly configEntriesByBuildId: ReadonlyMap<string, CampaignConfigEntry>;
+  private readonly configEntriesByConfigId: ReadonlyMap<string, CampaignConfigEntry>;
   private readonly repeatCounterByKey = new Map<string, number>();
   readonly deterministicOutcomes = new Map<string, DeterministicGradingOutcome>();
 
   constructor(params: { taskSpecs: readonly Phase3TaskSpec[]; configEntries: readonly CampaignConfigEntry[] }) {
     this.templateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'c2o-camp-tpl-'));
     this.taskSpecsById = new Map(params.taskSpecs.map((t) => [t.task.task_id, t]));
-    this.configEntriesByKey = new Map(
-      params.configEntries.map((c) => [`${c.build.config.harness}:${c.build.config.model_id}:${c.build.quota_pool_id ?? ''}`, c]),
-    );
+    this.configEntriesByBuildId = new Map(params.configEntries.map((c) => [c.build.config_build_id, c]));
+    this.configEntriesByConfigId = new Map(params.configEntries.map((c) => [c.build.config_id, c]));
   }
 
   private getOrMaterializeBase(baseId: BaseId): { dir: string; mat: MaterializedBase } {
@@ -577,12 +580,17 @@ class MaterializedSimPodDriver implements TrialPodDriver {
     billing_provider: string | null;
     billing_plan_id: string | null;
     quota_pool_id: string | null;
+    config_id?: string;
+    config_build_id?: string;
+    effort_effective?: string | null;
   }): Promise<TrialExecutionOutcome> {
     const pod = this.activePods.get(params.probe.pod_id);
     if (!pod) throw new Error(`Unknown active sim pod ${params.probe.pod_id}`);
     const spec = this.taskSpecsById.get(params.task.task_id)!;
-    const cfgKey = `${params.harness}:${params.model_id}:${params.quota_pool_id ?? ''}`;
-    const entry = this.configEntriesByKey.get(cfgKey);
+    const cfgKey = params.config_build_id ?? params.config_id ?? `${params.harness}:${params.model_id}:${params.quota_pool_id ?? ''}`;
+    const entry =
+      (params.config_build_id ? this.configEntriesByBuildId.get(params.config_build_id) : undefined) ??
+      (params.config_id ? this.configEntriesByConfigId.get(params.config_id) : undefined);
 
     const repKey = `${cfgKey}:${params.task.task_id}`;
     const repIdx = (this.repeatCounterByKey.get(repKey) ?? 0) + 1;
@@ -997,6 +1005,7 @@ export async function runSuiteCampaign(opts: RunSuiteCampaignOptions): Promise<R
             taskSpec,
             relayRepoRoot,
             storeDir: trialStoreDir,
+            build,
             provider: build.config.harness,
             cliBin,
             modelId: build.config.model_id,
@@ -1011,69 +1020,92 @@ export async function runSuiteCampaign(opts: RunSuiteCampaignOptions): Promise<R
             costPolicy,
             extraServerEnv: relayCfg.extraServerEnv,
             extraPathDirs: relayCfg.extraPathDirs,
+            startupTimeoutMs: relayCfg.startupTimeoutMs,
             turnTimeoutOverrideMs: relayCfg.turnTimeoutOverrideMs,
+            driverOverride: relayCfg.driverOverrideForSlot ? relayCfg.driverOverrideForSlot(taskSpec, build) : undefined,
           });
 
-          // Re-key execution/grade/cost/slot onto the campaign's unified locked BatchPlan & Catalog
-          const mappedExec: ExecutionRecord = {
-            ...relayRes.execution,
-            slot_id: slot.slot_id,
-            batch_id: plan.batch_id,
-            config_id: build.config_id,
-            config_build_id: build.config_build_id,
-            config: build.config,
-            config_build: {
-              harness_version: build.harness_version,
-              bin_path: build.bin_path,
-              bin_sha256: build.bin_sha256,
-              model_resolved_id: build.model_resolved_id,
-              model_is_alias: build.model_is_alias,
-              model_family: build.model_family,
-              relay_commit: build.relay_commit,
-              bench_profile_version: build.bench_profile_version,
-              account_class: build.account_class,
-              sandbox_class: build.sandbox_class,
-              effort_requested: build.effort_requested,
-              billing_provider: build.billing_provider,
-              billing_plan_id: build.billing_plan_id,
-              quota_pool_id: build.quota_pool_id,
-              pool_equivalence_id: build.pool_equivalence_id,
-            },
-            wave_id: slot.wave_id,
-            inference_block_id: slot.inference_block_id,
-            planned_quota_pool_id: slot.planned_quota_pool_id,
-            trial_index: slot.trial_index,
-            run_order: slot.run_order,
-          };
+          // Re-key ALL physical executions (including prior infra/contaminated replacement retries),
+          // grades, and costs onto the campaign's unified locked BatchPlan & Catalog
+          const mappedExecs: ExecutionRecord[] = [];
+          const mappedGradesByExec = new Map<string, GradeRecord>();
+          const mappedCostsByExec = new Map<string, CostRecord>();
 
-          const mappedGrade: GradeRecord = {
-            ...relayRes.grade,
-            grader_freeze_id: graderFreezeId,
-          };
-          const mappedCost: CostRecord = {
-            ...relayRes.cost,
-            measurement_version: measurementVersion,
-          };
+          for (const rawExec of relayRes.executions) {
+            const mappedExec: ExecutionRecord = {
+              ...rawExec,
+              slot_id: slot.slot_id,
+              batch_id: plan.batch_id,
+              config_id: build.config_id,
+              config_build_id: build.config_build_id,
+              config: build.config,
+              config_build: {
+                harness_version: build.harness_version,
+                bin_path: build.bin_path,
+                bin_sha256: build.bin_sha256,
+                model_resolved_id: build.model_resolved_id,
+                model_is_alias: build.model_is_alias,
+                model_family: build.model_family,
+                relay_commit: build.relay_commit,
+                bench_profile_version: build.bench_profile_version,
+                account_class: build.account_class,
+                sandbox_class: build.sandbox_class,
+                effort_requested: build.effort_requested,
+                billing_provider: build.billing_provider,
+                billing_plan_id: build.billing_plan_id,
+                quota_pool_id: build.quota_pool_id,
+                pool_equivalence_id: build.pool_equivalence_id,
+              },
+              wave_id: slot.wave_id,
+              inference_block_id: slot.inference_block_id,
+              planned_quota_pool_id: slot.planned_quota_pool_id,
+              trial_index: slot.trial_index,
+              run_order: slot.run_order,
+            };
 
-          cas.putJson(mappedExec);
-          catalog.saveExecution(mappedExec);
-          catalog.saveGrade(mappedGrade);
-          catalog.saveCost(mappedCost);
+            const rawGrade = relayRes.gradesByExecutionId.get(rawExec.execution_id);
+            const rawCost = relayRes.costsByExecutionId.get(rawExec.execution_id);
+
+            cas.putJson(mappedExec);
+            catalog.saveExecution(mappedExec);
+            mappedExecs.push(mappedExec);
+            allExecutions.push(mappedExec);
+
+            if (rawGrade) {
+              const mappedGrade: GradeRecord = {
+                ...rawGrade,
+                grader_freeze_id: graderFreezeId,
+              };
+              catalog.saveGrade(mappedGrade);
+              mappedGradesByExec.set(mappedExec.execution_id, mappedGrade);
+              allGrades.push(mappedGrade);
+            }
+
+            if (rawCost) {
+              const mappedCost: CostRecord = {
+                ...rawCost,
+                measurement_version: measurementVersion,
+              };
+              catalog.saveCost(mappedCost);
+              mappedCostsByExec.set(mappedExec.execution_id, mappedCost);
+              allCosts.push(mappedCost);
+            }
+
+            const detOut = relayRes.deterministicOutcomesByExecutionId.get(rawExec.execution_id);
+            if (detOut) {
+              allDetOutcomes.set(mappedExec.execution_id, detOut);
+            }
+          }
 
           const slotResult = assembleLogicalSlotResult({
             slot,
-            executions: [mappedExec],
-            gradesByExecutionId: new Map([[mappedExec.execution_id, mappedGrade]]),
-            costsByExecutionId: new Map([[mappedExec.execution_id, mappedCost]]),
+            executions: mappedExecs,
+            gradesByExecutionId: mappedGradesByExec,
+            costsByExecutionId: mappedCostsByExec,
             grader_freeze_id: graderFreezeId,
             measurement_version: measurementVersion,
           });
           catalog.saveSlotResult(slotResult);
-
-          allDetOutcomes.set(mappedExec.execution_id, relayRes.deterministicOutcome);
-          allExecutions.push(mappedExec);
-          allGrades.push(mappedGrade);
-          allCosts.push(mappedCost);
           allSlotResults.push(slotResult);
         }
         catalog.updateBatchStatus(plan.batch_id, 'complete');
@@ -1207,14 +1239,17 @@ export async function runSuiteCampaign(opts: RunSuiteCampaignOptions): Promise<R
     }
 
     const compositeFrontierSet = new Set(paretoComposite);
+    const summarySlots = frontierSlots.length > 0 ? frontierSlots : allSlotResults;
     const configRows: CampaignConfigSummaryRow[] = builds.map((b) => {
-      const bSlots = allSlotResults.filter((s) => s.config_build_id === b.config_build_id);
-      const passedCount = bSlots.filter((s) => s.success === true).length;
-      const refCosts = bSlots
+      const bSlots = summarySlots.filter((s) => s.config_build_id === b.config_build_id);
+      const resolvedSlots = bSlots.filter((s) => !s.unresolved);
+      const unresolvedCount = bSlots.length - resolvedSlots.length;
+      const passedCount = resolvedSlots.filter((s) => s.success === true).length;
+      const refCosts = resolvedSlots
         .map((s) => s.conditional_cost_ref_usd.value)
         .filter((v): v is string => v !== null)
         .map(Number);
-      const coldCosts = bSlots
+      const coldCosts = resolvedSlots
         .map((s) => s.conditional_cost_api_list_cold_usd.value)
         .filter((v): v is string => v !== null)
         .map(Number);
@@ -1225,7 +1260,8 @@ export async function runSuiteCampaign(opts: RunSuiteCampaignOptions): Promise<R
         model_id: b.config.model_id,
         slots_total: bSlots.length,
         slots_passed: passedCount,
-        pass_rate: bSlots.length > 0 ? passedCount / bSlots.length : 0,
+        unresolved_slots: unresolvedCount,
+        pass_rate: resolvedSlots.length > 0 ? passedCount / resolvedSlots.length : 0,
         mean_cost_ref_usd: refCosts.length > 0 ? refCosts.reduce((a, x) => a + x, 0) / refCosts.length : null,
         mean_cost_cold_usd: coldCosts.length > 0 ? coldCosts.reduce((a, x) => a + x, 0) / coldCosts.length : null,
         on_composite_frontier: compositeFrontierSet.has(b.config_build_id),
@@ -1356,7 +1392,9 @@ export function calibrateSuiteBudgets(
     if (split === 'heldout') rejectedHeldout++;
 
     const bc = lookupBillingClass(slot.config_build_id);
-    observedBillingClasses.add(bc);
+    if (split !== 'heldout') {
+      observedBillingClasses.add(bc);
+    }
 
     // Spec §8.8: cold resource cost (C_list,cold or C_ref,cold) must be deterministically priced
     const coldApi = slot.conditional_cost_api_list_cold_usd;
@@ -1392,7 +1430,9 @@ export function calibrateSuiteBudgets(
     min_trajectories_per_stratum: opts.minTrajectoriesPerStratum ?? 10,
   });
 
-  const eligiblePassing = trajectories.filter((t) => (t.split === 'smoke' || t.split === 'dev') && t.passed).length;
+  const eligiblePassing = trajectories.filter(
+    (t) => (t.split === 'smoke' || t.split === 'dev') && t.passed && t.cold_cost_usd !== null,
+  ).length;
 
   const frozenCore = {
     schema_version: 'budget-calibration/1' as const,

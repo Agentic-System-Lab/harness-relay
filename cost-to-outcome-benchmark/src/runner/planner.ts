@@ -169,8 +169,8 @@ export function createLockedBatchPlan(
   if (params.builds.length === 0) {
     throw new Error('Comparison set cannot be empty');
   }
-  if (params.repeats_per_task < 1) {
-    throw new Error('repeats_per_task must be >= 1');
+  if (!Number.isInteger(params.repeats_per_task) || params.repeats_per_task < 1) {
+    throw new Error('repeats_per_task must be a finite integer >= 1');
   }
 
   const startMs = Date.parse(params.window_start);

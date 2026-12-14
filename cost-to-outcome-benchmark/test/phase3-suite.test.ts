@@ -55,6 +55,20 @@ describe('Phase 3: Real Pilot Suite v0 Materializer, Deterministic Graders & Adm
       const frontierDifficulties = new Set(tasks.filter((t) => t.task.set === 'frontier').map((t) => t.task.difficulty));
       expect([...frontierDifficulties].sort()).toEqual(['L2', 'L3', 'L4']);
 
+      // HIGH-3: smoke + dev difficulty spread covers all L1-L4 strata for budget calibration
+      const smokeTasks = tasks.filter((t) => t.task.set === 'smoke');
+      const devTasks = tasks.filter((t) => t.task.set === 'dev');
+      const smokeDevByDiff = { L1: 0, L2: 0, L3: 0, L4: 0 };
+      for (const t of [...smokeTasks, ...devTasks]) {
+        smokeDevByDiff[t.task.difficulty]++;
+      }
+      expect(smokeDevByDiff.L1).toBeGreaterThanOrEqual(8);
+      expect(smokeDevByDiff.L2).toBeGreaterThanOrEqual(8);
+      expect(smokeDevByDiff.L3).toBeGreaterThanOrEqual(6);
+      expect(smokeDevByDiff.L4).toBeGreaterThanOrEqual(8);
+      expect(new Set(smokeTasks.map((t) => t.task.difficulty))).toEqual(new Set(['L1', 'L2']));
+      expect(new Set(devTasks.map((t) => t.task.difficulty))).toEqual(new Set(['L2', 'L3', 'L4']));
+
       // Exact anchor provenance check
       const anchors = tasks.filter((t) => t.task.set === 'anchor');
       expect(anchors.length).toBe(8);
@@ -267,5 +281,73 @@ describe('Phase 3: Real Pilot Suite v0 Materializer, Deterministic Graders & Adm
     const noReqRes = validateSuiteGovernance([noReqDet], { allowPartialScenarios: true });
     expect(noReqRes.passed).toBe(false);
     expect(noReqRes.errors.some((e) => e.includes('Spec §3.3 #7 violation'))).toBe(true);
+  });
+
+  it('MEDIUM-1: verbatim_quotes rejects fabricated source files, duplicate repeated quotes, and symlink escapes outside workspace', () => {
+    const legalTask = getPhase3PilotTasks().find((t) => t.task.task_id === 'sm-legal_contract-01')!;
+    const quoteCheck = legalTask.checks.find((c) => c.kind === 'verbatim_quotes')!;
+
+    // 1. Fabricated new source file (not present in snapshotCommit)
+    withTempDir('c2o-neg-fabricated-', (tmp) => {
+      const mat = materializeBase('B3', path.join(tmp, 'B3'));
+      const fakeQuote = 'THIS FABRICATED QUOTE ONLY EXISTS IN AGENT-CREATED OUTPUT FILE.';
+      fs.mkdirSync(path.join(mat.dir, 'outputs'), { recursive: true });
+      fs.writeFileSync(path.join(mat.dir, 'outputs/fake_source.md'), fakeQuote + '\n', 'utf8');
+      const tampered = JSON.parse(legalTask.referenceSolution['outputs/msa_redline_report.json']!);
+      tampered.conflicts[0].source_file = 'outputs/fake_source.md';
+      tampered.conflicts[0].verbatim_quote = fakeQuote;
+      applySolutionOverlays(mat.dir, { 'outputs/msa_redline_report.json': JSON.stringify(tampered, null, 2) });
+
+      const out = gradeWorkspaceDeterministic({
+        workspaceDir: mat.dir,
+        snapshotCommit: mat.snapshotCommit,
+        protectedPaths: legalTask.task.protected_paths,
+        checks: [quoteCheck],
+      });
+      expect(out.d_pass).toBe(false);
+      expect(out.details[quoteCheck.id]?.message).toContain('not in frozen snapshotCommit');
+    });
+
+    // 2. Duplicate repeated (source_file, quote) below minQuotes unique
+    withTempDir('c2o-neg-dup-quote-', (tmp) => {
+      const mat = materializeBase('B3', path.join(tmp, 'B3'));
+      const refData = JSON.parse(legalTask.referenceSolution['outputs/msa_redline_report.json']!);
+      const firstConflict = refData.conflicts[0];
+      refData.conflicts = refData.conflicts.map(() => ({ ...firstConflict }));
+      applySolutionOverlays(mat.dir, { 'outputs/msa_redline_report.json': JSON.stringify(refData, null, 2) });
+
+      const out = gradeWorkspaceDeterministic({
+        workspaceDir: mat.dir,
+        snapshotCommit: mat.snapshotCommit,
+        protectedPaths: legalTask.task.protected_paths,
+        checks: [quoteCheck],
+      });
+      expect(out.d_pass).toBe(false);
+      expect(out.details[quoteCheck.id]?.message).toContain('unique verified citations');
+    });
+
+    // 3. Symlink inside workspace pointing outside workspaceDir
+    withTempDir('c2o-neg-symlink-', (tmp) => {
+      const mat = materializeBase('B3', path.join(tmp, 'B3'));
+      const outsideFile = path.join(tmp, 'outside_secret.md');
+      const outsideQuote = 'OUTSIDE SECRET CONTENT THAT MUST NEVER BE CITED VIA SYMLINK.';
+      fs.writeFileSync(outsideFile, outsideQuote + '\n', 'utf8');
+      fs.mkdirSync(path.join(mat.dir, 'outputs'), { recursive: true });
+      fs.symlinkSync(outsideFile, path.join(mat.dir, 'outputs/escape_link.md'));
+
+      const tampered = JSON.parse(legalTask.referenceSolution['outputs/msa_redline_report.json']!);
+      tampered.conflicts[0].source_file = 'outputs/escape_link.md';
+      tampered.conflicts[0].verbatim_quote = outsideQuote;
+      applySolutionOverlays(mat.dir, { 'outputs/msa_redline_report.json': JSON.stringify(tampered, null, 2) });
+
+      const out = gradeWorkspaceDeterministic({
+        workspaceDir: mat.dir,
+        snapshotCommit: mat.snapshotCommit,
+        protectedPaths: legalTask.task.protected_paths,
+        checks: [quoteCheck],
+      });
+      expect(out.d_pass).toBe(false);
+      expect(out.details[quoteCheck.id]?.message).toContain('symlink escapes workspace');
+    });
   });
 });

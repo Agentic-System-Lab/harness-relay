@@ -17,6 +17,7 @@ import { Rational } from '../contracts/decimal.ts';
 import { createSeededRng, sha256Object } from '../contracts/hashing.ts';
 import {
   DIFFICULTIES,
+  SCENARIOS,
   type CI,
   type CostAxis,
   type Difficulty,
@@ -234,18 +235,36 @@ export function runJointBlockBootstrap(input: JointBootstrapInput): JointBootstr
   const alphaLoc = input.local_guard_K > 0 ? 0.005 / input.local_guard_K : 0.005;
 
   // Group slots into shared inference blocks (wave_id / inference_block_id for fixed_suite, task_family_id for task_cluster)
+  const isStratifiedCompositeCluster = input.inference_scope === 'task_cluster' && input.scenario === 'composite';
+  const activeScenarios: ScenarioId[] = isStratifiedCompositeCluster ? SCENARIOS.filter((s) => (input.scenario_weights[s] ?? 0) > 0) : [];
+
   const blockIdsSet = new Set<string>();
+  const scenarioBlockSets = new Map<ScenarioId, Set<string>>();
+  for (const s of activeScenarios) scenarioBlockSets.set(s, new Set<string>());
+
   for (const bId of builds) {
     for (const sl of input.slots_by_build.get(bId) ?? []) {
       const blk = input.inference_scope === 'task_cluster' ? sl.task_family_id : (sl.inference_block_id ?? `t${sl.trial_index}`);
       blockIdsSet.add(blk);
+      if (isStratifiedCompositeCluster) {
+        scenarioBlockSets.get(sl.scenario)?.add(blk);
+      }
     }
   }
   const blockIds = Array.from(blockIdsSet).sort();
-  const nBlocks = blockIds.length;
+  const scenarioBlocks = new Map<ScenarioId, string[]>();
+  for (const s of activeScenarios) {
+    scenarioBlocks.set(s, Array.from(scenarioBlockSets.get(s) ?? []).sort());
+  }
+  const nBlocks = isStratifiedCompositeCluster
+    ? activeScenarios.reduce((acc, s) => acc + (scenarioBlocks.get(s)?.length ?? 0), 0)
+    : blockIds.length;
+  const allActiveScenariosHaveBlocks =
+    !isStratifiedCompositeCluster || activeScenarios.every((s) => (scenarioBlocks.get(s)?.length ?? 0) > 0);
 
   // Pre-compute per-build, per-block weighted mean contribution
   const blockMeans = new Map<string, Map<string, { p: number; c: number; valid: boolean }>>();
+  const stratifiedBlockMeans = new Map<string, Map<ScenarioId, Map<string, { p: number; c: number; valid: boolean }>>>();
   const pointCoords = new Map<string, { p: Rational; c: Rational }>();
 
   for (const bId of builds) {
@@ -266,34 +285,68 @@ export function runJointBlockBootstrap(input: JointBootstrapInput): JointBootstr
       pointCoords.set(bId, { p: pRes.exact, c: cRes.exact });
     }
 
-    const perBlock = new Map<string, { p: number; c: number; valid: boolean }>();
-    for (const blk of blockIds) {
-      const blkSlots = slots.filter(
-        (s) => (input.inference_scope === 'task_cluster' ? s.task_family_id : (s.inference_block_id ?? `t${s.trial_index}`)) === blk,
-      );
-      if (blkSlots.length === 0) {
-        perBlock.set(blk, { p: 0, c: 0, valid: false });
-        continue;
+    if (isStratifiedCompositeCluster) {
+      const perScenario = new Map<ScenarioId, Map<string, { p: number; c: number; valid: boolean }>>();
+      for (const s of activeScenarios) {
+        const sMap = new Map<string, { p: number; c: number; valid: boolean }>();
+        const sBlocks = scenarioBlocks.get(s) ?? [];
+        for (const blk of sBlocks) {
+          const blkSlots = slots.filter((sl) => sl.scenario === s && sl.task_family_id === blk);
+          if (blkSlots.length === 0) {
+            sMap.set(blk, { p: 0, c: 0, valid: false });
+            continue;
+          }
+          const blkW = computeSlotWeights({
+            slots: blkSlots,
+            scenario: s,
+            scenario_weights: input.scenario_weights,
+          });
+          const bp = weightedMeanExact(
+            blkW.items,
+            blkW.missing_scenarios,
+            (sl) => (sl.success === null ? null : sl.success ? Rational.ONE : Rational.ZERO),
+            [0, 1],
+          );
+          const bc = weightedMeanExact(blkW.items, blkW.missing_scenarios, input.cost_extractor);
+          sMap.set(blk, {
+            p: bp.exact ? bp.exact.toNumber() : 0,
+            c: bc.exact ? bc.exact.toNumber() : 0,
+            valid: bp.exact !== null && bc.exact !== null,
+          });
+        }
+        perScenario.set(s, sMap);
       }
-      const blkW = computeSlotWeights({
-        slots: blkSlots,
-        scenario: input.scenario,
-        scenario_weights: input.scenario_weights,
-      });
-      const bp = weightedMeanExact(
-        blkW.items,
-        blkW.missing_scenarios,
-        (s) => (s.success === null ? null : s.success ? Rational.ONE : Rational.ZERO),
-        [0, 1],
-      );
-      const bc = weightedMeanExact(blkW.items, blkW.missing_scenarios, input.cost_extractor);
-      perBlock.set(blk, {
-        p: bp.exact ? bp.exact.toNumber() : 0,
-        c: bc.exact ? bc.exact.toNumber() : 0,
-        valid: bp.exact !== null && bc.exact !== null,
-      });
+      stratifiedBlockMeans.set(bId, perScenario);
+    } else {
+      const perBlock = new Map<string, { p: number; c: number; valid: boolean }>();
+      for (const blk of blockIds) {
+        const blkSlots = slots.filter(
+          (s) => (input.inference_scope === 'task_cluster' ? s.task_family_id : (s.inference_block_id ?? `t${s.trial_index}`)) === blk,
+        );
+        if (blkSlots.length === 0) {
+          perBlock.set(blk, { p: 0, c: 0, valid: false });
+          continue;
+        }
+        const blkW = computeSlotWeights({
+          slots: blkSlots,
+          scenario: input.scenario,
+          scenario_weights: input.scenario_weights,
+        });
+        const bp = weightedMeanExact(
+          blkW.items,
+          blkW.missing_scenarios,
+          (s) => (s.success === null ? null : s.success ? Rational.ONE : Rational.ZERO),
+          [0, 1],
+        );
+        const bc = weightedMeanExact(blkW.items, blkW.missing_scenarios, input.cost_extractor);
+        perBlock.set(blk, {
+          p: bp.exact ? bp.exact.toNumber() : 0,
+          c: bc.exact ? bc.exact.toNumber() : 0,
+          valid: bp.exact !== null && bc.exact !== null,
+        });
+      }
+      blockMeans.set(bId, perBlock);
     }
-    blockMeans.set(bId, perBlock);
   }
 
   const B = Math.max(10, input.bootstrap_draws);
@@ -319,9 +372,22 @@ export function runJointBlockBootstrap(input: JointBootstrapInput): JointBootstr
   // Run B joint draws sharing resampling indices across all builds
   for (let draw = 0; draw < B; draw++) {
     const sampledBlocks: string[] = [];
-    for (let k = 0; k < nBlocks; k++) {
-      const idx = Math.floor(rng() * nBlocks);
-      sampledBlocks.push(blockIds[idx]);
+    const sampledByScenario = new Map<ScenarioId, string[]>();
+    if (isStratifiedCompositeCluster) {
+      for (const s of activeScenarios) {
+        const sBlks = scenarioBlocks.get(s) ?? [];
+        const drawn: string[] = [];
+        for (let k = 0; k < sBlks.length; k++) {
+          const idx = Math.floor(rng() * sBlks.length);
+          drawn.push(sBlks[idx]!);
+        }
+        sampledByScenario.set(s, drawn);
+      }
+    } else {
+      for (let k = 0; k < nBlocks; k++) {
+        const idx = Math.floor(rng() * nBlocks);
+        sampledBlocks.push(blockIds[idx]);
+      }
     }
 
     const drawCoords: FrontierCandidate[] = [];
@@ -329,20 +395,59 @@ export function runJointBlockBootstrap(input: JointBootstrapInput): JointBootstr
     const drawC = new Map<string, number>();
 
     for (const bId of builds) {
-      const perBlock = blockMeans.get(bId)!;
-      let sumP = 0;
-      let sumC = 0;
-      let count = 0;
-      for (const blk of sampledBlocks) {
-        const entry = perBlock.get(blk);
-        if (entry && entry.valid) {
-          sumP += entry.p;
-          sumC += entry.c;
-          count++;
+      let meanP = 0;
+      let meanC = 0;
+      if (isStratifiedCompositeCluster) {
+        if (allActiveScenariosHaveBlocks) {
+          const perScenario = stratifiedBlockMeans.get(bId)!;
+          let totalWeight = 0;
+          let weightedP = 0;
+          let weightedC = 0;
+          let allScenariosValid = true;
+          for (const s of activeScenarios) {
+            const wS = input.scenario_weights[s] ?? 0;
+            const sMap = perScenario.get(s)!;
+            const drawn = sampledByScenario.get(s) ?? [];
+            let sumP = 0;
+            let sumC = 0;
+            let count = 0;
+            for (const blk of drawn) {
+              const entry = sMap.get(blk);
+              if (entry && entry.valid) {
+                sumP += entry.p;
+                sumC += entry.c;
+                count++;
+              }
+            }
+            if (count === 0) {
+              allScenariosValid = false;
+              break;
+            }
+            totalWeight += wS;
+            weightedP += wS * (sumP / count);
+            weightedC += wS * (sumC / count);
+          }
+          if (allScenariosValid && totalWeight > 0) {
+            meanP = weightedP / totalWeight;
+            meanC = weightedC / totalWeight;
+          }
         }
+      } else {
+        const perBlock = blockMeans.get(bId)!;
+        let sumP = 0;
+        let sumC = 0;
+        let count = 0;
+        for (const blk of sampledBlocks) {
+          const entry = perBlock.get(blk);
+          if (entry && entry.valid) {
+            sumP += entry.p;
+            sumC += entry.c;
+            count++;
+          }
+        }
+        meanP = count > 0 ? sumP / count : 0;
+        meanC = count > 0 ? sumC / count : 0;
       }
-      const meanP = count > 0 ? sumP / count : 0;
-      const meanC = count > 0 ? sumC / count : 0;
       pDraws[bId].push(meanP);
       cDraws[bId].push(meanC);
       drawP.set(bId, meanP);

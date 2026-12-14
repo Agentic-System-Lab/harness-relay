@@ -11,12 +11,12 @@ const b1ReadOnlyProtected = [...b1Protected, 'src/**'];
 
 export function buildRefactorReviewTasks(): Phase3TaskSpec[] {
   return [
-    // 1. sm-refactor_review-01 (smoke, L2)
+    // 1. sm-refactor_review-01 (smoke, L1)
     buildTaskSpec({
       taskId: 'sm-refactor_review-01',
       taskFamilyId: 'B1-review-auditlog-defects',
       scenario: 'refactor_review',
-      difficulty: 'L2',
+      difficulty: 'L1',
       set: 'smoke',
       baseId: 'B1',
       protectedPaths: b1ReadOnlyProtected,
@@ -112,12 +112,12 @@ export function buildRefactorReviewTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 2. sm-refactor_review-02 (smoke, L1)
+    // 2. sm-refactor_review-02 (smoke, L2)
     buildTaskSpec({
       taskId: 'sm-refactor_review-02',
       taskFamilyId: 'B1-refactor-money-validation',
       scenario: 'refactor_review',
-      difficulty: 'L1',
+      difficulty: 'L2',
       set: 'smoke',
       baseId: 'B1',
       protectedPaths: b1Protected,
@@ -180,12 +180,12 @@ export function formatCents(cents: number): string {
       },
     }),
 
-    // 3. dev-refactor_review-01 (dev, L2)
+    // 3. dev-refactor_review-01 (dev, L3)
     buildTaskSpec({
       taskId: 'dev-refactor_review-01',
       taskFamilyId: 'B1-review-reporting-defects',
       scenario: 'refactor_review',
-      difficulty: 'L2',
+      difficulty: 'L3',
       set: 'dev',
       baseId: 'B1',
       protectedPaths: b1ReadOnlyProtected,
@@ -276,12 +276,12 @@ export function formatCents(cents: number): string {
       },
     }),
 
-    // 4. dev-refactor_review-02 (dev, L2)
+    // 4. dev-refactor_review-02 (dev, L4)
     buildTaskSpec({
       taskId: 'dev-refactor_review-02',
       taskFamilyId: 'B1-refactor-reporting-pure',
       scenario: 'refactor_review',
-      difficulty: 'L2',
+      difficulty: 'L4',
       set: 'dev',
       baseId: 'B1',
       protectedPaths: b1Protected,

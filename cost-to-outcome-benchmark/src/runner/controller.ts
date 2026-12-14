@@ -473,6 +473,9 @@ export class ExecutionController {
       billing_provider: params.build.billing_provider,
       billing_plan_id: params.build.billing_plan_id,
       quota_pool_id: params.build.quota_pool_id,
+      config_id: params.build.config_id,
+      config_build_id: params.build.config_build_id,
+      effort_effective: params.build.config.effort_effective,
       onApproval: async (evt) => {
         const decision = evaluateApprovalPolicy(evt);
         if (!seenApprovalIds.has(evt.event_id)) {

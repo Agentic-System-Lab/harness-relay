@@ -94,6 +94,12 @@ export interface TrialExecutionOutcome {
   egress_hosts_contacted: string[];
   usage_raw: UsageRawEntry[];
   harvested_usage_events: UsageEvent[];
+  /** Optional raw Gateway usage events preserved separately for multi-source cross-checking & RB4 */
+  gateway_usage_events?: UsageEvent[];
+  /** Optional raw HOME harvest usage events preserved separately for >1% cross-source conflict detection */
+  home_harvest_usage_events?: UsageEvent[];
+  /** Explicit signal that MeteringGatewayServer independently observed complete request coverage (RB4/CI-5) */
+  gateway_confirms_complete?: boolean;
   /** Simulated deterministic check results from frozen workspace */
   check_passes: Record<string, boolean>;
   /** Simulated rubric blocking & quality scores (0..3) */
@@ -119,6 +125,9 @@ export interface TrialPodDriver {
     billing_provider: string | null;
     billing_plan_id: string | null;
     quota_pool_id: string | null;
+    config_id?: string;
+    config_build_id?: string;
+    effort_effective?: string | null;
     onApproval: (event: IncomingApprovalEvent) => Promise<{ allow: boolean }>;
     onClarification: (questionIndex: number, question: string) => Promise<{ action: 'reply' | 'stop'; text?: string }>;
   }): Promise<TrialExecutionOutcome>;

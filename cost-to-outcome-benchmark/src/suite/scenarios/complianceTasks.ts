@@ -312,12 +312,12 @@ export function buildComplianceTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 2. sm-regulatory_compliance-02 (smoke, L1)
+    // 2. sm-regulatory_compliance-02 (smoke, L2)
     buildTaskSpec({
       taskId: 'sm-regulatory_compliance-02',
       taskFamilyId: 'B5-compliance-beta-research',
       scenario: 'regulatory_compliance',
-      difficulty: 'L1',
+      difficulty: 'L2',
       set: 'smoke',
       baseId: 'B5',
       protectedPaths: b5Protected,
@@ -380,12 +380,12 @@ export function buildComplianceTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 3. dev-regulatory_compliance-01 (dev, L2)
+    // 3. dev-regulatory_compliance-01 (dev, L3)
     buildTaskSpec({
       taskId: 'dev-regulatory_compliance-01',
       taskFamilyId: 'B5-compliance-gamma-telehealth',
       scenario: 'regulatory_compliance',
-      difficulty: 'L2',
+      difficulty: 'L3',
       set: 'dev',
       baseId: 'B5',
       protectedPaths: b5Protected,
@@ -448,12 +448,12 @@ export function buildComplianceTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 4. dev-regulatory_compliance-02 (dev, L2)
+    // 4. dev-regulatory_compliance-02 (dev, L4)
     buildTaskSpec({
       taskId: 'dev-regulatory_compliance-02',
       taskFamilyId: 'B5-compliance-delta-postmortem',
       scenario: 'regulatory_compliance',
-      difficulty: 'L2',
+      difficulty: 'L4',
       set: 'dev',
       baseId: 'B5',
       protectedPaths: b5Protected,

@@ -299,4 +299,194 @@ describe('Release Builder Invariants I1–I14, analysis_invalid Negative Test, L
 
     catalog.close();
   });
+
+  it('MEDIUM-5 & LOW-1: unverified-capacity subscription passes Invariant I7 on cost_api_list_usd and planner rejects invalid repeats_per_task', async () => {
+    const storeDir = mkTmpDir();
+    const cas = new ContentAddressableStore(storeDir);
+    const catalog = new BenchmarkCatalog(storeDir);
+    const suite = buildPilotSuiteV0();
+    const now = '2026-12-10T00:00:00.000Z';
+    const rc = createDefaultRateCard(now);
+    const cp = createDefaultCostPolicy(rc.rate_card_id, now);
+    catalog.saveFreeze('grader_freeze', 'gf1', { v: 1 }, now);
+    catalog.saveFreeze('rate_card', rc.rate_card_id, rc, now);
+    catalog.saveFreeze('cost_policy', cp.cost_policy_id, cp, now);
+    catalog.saveFreeze('cache_policy', cp.cache_policy_id, { v: 1 }, now);
+    catalog.saveFreeze('bench_profile', BENCH_PROFILE_VERSION, BENCH_PROFILE_DEFINITION, now);
+    catalog.saveFreeze('inference_plan', 'ip1', { draws: 40 }, now);
+
+    // Subscription plan whose capacity is NOT in cost_policy -> cost_ref is 'missing' (unverified),
+    // while cost_api_list_usd is 'rated' from token usage!
+    const config = {
+      track: 'P' as const,
+      harness: 'codex' as const,
+      model_route: 'native' as const,
+      api_protocol: 'responses' as const,
+      model_id: 'gpt-5.2-20261101',
+      effort_effective: 'medium',
+      tool_profile: 'edit-shell',
+    };
+    const configId = computeConfigId(config);
+    const subBuild: ConfigBuildSpec = {
+      config_id: configId,
+      config_build_id: computeConfigBuildId({
+        config_id: configId,
+        harness_version: '0.170.0',
+        bin_sha256: 'sha_sub',
+        model_resolved_id: 'gpt-5.2-20261101',
+        relay_commit: '20f349e',
+        bench_profile_version: BENCH_PROFILE_VERSION,
+        account_class: 'subscription',
+        sandbox_class: 'cli_native',
+        billing_provider: 'openai',
+        billing_plan_id: 'unverified-enterprise-plan',
+        quota_pool_id: 'pool_unverified_sub',
+      }),
+      config,
+      harness_version: '0.170.0',
+      bin_path: '/opt/codex',
+      bin_sha256: 'sha_sub',
+      model_resolved_id: 'gpt-5.2-20261101',
+      model_is_alias: false,
+      model_family: 'openai',
+      relay_commit: '20f349e',
+      bench_profile_version: BENCH_PROFILE_VERSION,
+      account_class: 'subscription',
+      sandbox_class: 'cli_native',
+      effort_requested: 'medium',
+      billing_provider: 'openai',
+      billing_plan_id: 'unverified-enterprise-plan',
+      quota_pool_id: 'pool_unverified_sub',
+      pool_equivalence_id: null,
+      batch_id: 'b_sub_i7',
+      build_flags: [],
+    };
+
+    const tasks = suite.tasks.filter((t) => t.set === 'frontier' && t.scenario === 'impl').slice(0, 2);
+
+    // LOW-1: planner strictly rejects NaN, Infinity, non-integer, and < 1 repeats_per_task
+    for (const badRepeats of [0, -2, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        createLockedBatchPlan(catalog, {
+          batch_id: `b_bad_${String(badRepeats)}`,
+          track: 'P',
+          suite_version: suite.suite_version,
+          task_set: 'frontier',
+          tasks,
+          builds: [subBuild],
+          repeats_per_task: badRepeats,
+          freezes: {
+            grader_freeze_id: 'gf1',
+            cost_policy_id: cp.cost_policy_id,
+            rate_card_id: rc.rate_card_id,
+            cache_policy_id: cp.cache_policy_id,
+            bench_profile_version: BENCH_PROFILE_VERSION,
+            inference_plan_id: 'ip1',
+          },
+          window_start: now,
+          window_end: '2026-12-11T00:00:00.000Z',
+          schedule_seed: 7,
+          pod_spec: { runtime: 'fake', cpu: 4, memory_gb: 8 },
+          now,
+        }),
+      ).toThrow(/repeats_per_task/);
+    }
+
+    const { plan, manifest } = createLockedBatchPlan(catalog, {
+      batch_id: 'b_sub_i7',
+      track: 'P',
+      suite_version: suite.suite_version,
+      task_set: 'frontier',
+      tasks,
+      builds: [subBuild],
+      repeats_per_task: 2,
+      freezes: {
+        grader_freeze_id: 'gf1',
+        cost_policy_id: cp.cost_policy_id,
+        rate_card_id: rc.rate_card_id,
+        cache_policy_id: cp.cache_policy_id,
+        bench_profile_version: BENCH_PROFILE_VERSION,
+        inference_plan_id: 'ip1',
+      },
+      window_start: now,
+      window_end: '2026-12-11T00:00:00.000Z',
+      schedule_seed: 7,
+      pod_spec: { runtime: 'fake', cpu: 4, memory_gb: 8 },
+      now,
+    });
+
+    const driver = new FakeTrialPodDriver({ faultFor: () => 'none' });
+    const ctrl = new ExecutionController({ catalog, cas, driver });
+    const run = await ctrl.runBatch({
+      plan,
+      manifest,
+      tasksById: new Map(tasks.map((t) => [t.task_id, t])),
+      buildsById: new Map([[subBuild.config_build_id, subBuild]]),
+    });
+
+    const grades = new Map(
+      run.executions.map((e) => [
+        e.execution_id,
+        gradeExecution({
+          execution: e,
+          task: tasks.find((t) => t.task_id === e.task_id)!,
+          grader_freeze_id: 'gf1',
+          check_passes: run.trial_outcomes.get(e.execution_id)?.check_passes ?? {},
+          rubric_scores: run.trial_outcomes.get(e.execution_id)?.rubric_scores ?? {},
+          modified_files: ['src/solution.ts'],
+          final_diff_text: 'diff',
+          judge_pool_id: 'pool_judge_1',
+          judge_identity_id: 'bid_judge_1',
+        }),
+      ]),
+    );
+    const costs = new Map(
+      run.executions.map((e) => [
+        e.execution_id,
+        computeExecutionCostRecord({ execution: e, track: 'P', rate_card: rc, cost_policy: cp, measurement_version: 'mv1' }),
+      ]),
+    );
+
+    // Confirm cost_ref is missing (unverified capacity) while cost_api_list_usd is rated
+    expect(Array.from(costs.values()).every((c) => c.cost_ref_usd.status === 'missing')).toBe(true);
+    expect(Array.from(costs.values()).every((c) => c.cost_api_list_usd.status === 'rated')).toBe(true);
+
+    const slotResults = manifest.map((slot) =>
+      assembleLogicalSlotResult({
+        slot,
+        executions: run.executions.filter((e) => e.slot_id === slot.slot_id),
+        gradesByExecutionId: grades,
+        costsByExecutionId: costs,
+        grader_freeze_id: 'gf1',
+        measurement_version: 'mv1',
+      }),
+    );
+
+    const rel = buildReleaseFromSlotResults({
+      release_id: 'rel_sub_i7',
+      plan,
+      manifest,
+      builds: [subBuild],
+      slot_results: slotResults,
+      rate_card: rc,
+      cost_policy: cp,
+      measurement_version: 'mv1',
+      scenarios_to_emit: ['impl'],
+      price_cases_to_emit: [{ n_per_month: 100, cache_price: 'original' }],
+      cost_axes_to_emit: ['cost_ref_usd', 'cost_api_list_usd'],
+      bootstrap_draws: 30,
+    });
+
+    const inv = validateReleaseInvariants(rel, { isV0Pilot: true });
+    expect(inv.passed).toBe(true);
+    expect(inv.violations).toEqual([]);
+
+    const apiListScope = rel.scopes.find((s) => s.result.cost_axis === 'cost_api_list_usd')!;
+    const refScope = rel.scopes.find((s) => s.result.cost_axis === 'cost_ref_usd')!;
+    expect(apiListScope.ext.cost_eligibility.all_slots_priced).toBe(true);
+    expect(apiListScope.ext.cost_eligibility.slot_status_counts.rated).toBe(4);
+    expect(refScope.ext.cost_eligibility.all_slots_priced).toBe(false);
+    expect(refScope.ext.cost_eligibility.slot_status_counts.missing).toBe(4);
+    catalog.close();
+  });
 });

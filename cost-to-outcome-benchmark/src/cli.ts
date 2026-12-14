@@ -18,6 +18,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { computeConfigBuildId, computeConfigId, sha256Object } from './contracts/hashing.ts';
 import {
@@ -54,6 +55,46 @@ import { BASE_DEFINITIONS, BASE_IDS, materializeAllBases } from './suite/bases.t
 import { calibrateSuiteBudgets, runSuiteCampaign, type CampaignMode, type CampaignTaskSet } from './suite/campaignRunner.ts';
 import { runMaterializedTaskThroughRelay } from './suite/runnerBridge.ts';
 import { getPhase3PilotTasks, getPhase3TaskById } from './suite/tasks.ts';
+
+export function resolveSafeAssetPath(distUiDir: string, reqPath: string): string | null {
+  const root = path.resolve(distUiDir);
+  const rel = reqPath.replace(/^\/+/, '');
+  const full = path.resolve(root, rel);
+  if (!full.startsWith(root + path.sep)) return null;
+  return full;
+}
+
+export function parsePositiveIntOption(raw: string | boolean | undefined, flagName: string, defaultValue?: number): number | undefined {
+  if (raw === undefined) return defaultValue;
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    throw new Error(`Invalid --${flagName} '${String(raw)}'. Must be a positive integer (>= 1).`);
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`Invalid --${flagName} '${raw}'. Must be a positive integer (>= 1).`);
+  }
+  return n;
+}
+
+export function parseDifficultiesOption(raw: string | boolean | undefined): Difficulty[] {
+  if (raw === undefined) return [...DIFFICULTIES];
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    throw new Error(`Invalid --difficulties '${String(raw)}'. Valid values: ${DIFFICULTIES.join(', ')}`);
+  }
+  const items = raw
+    .split(',')
+    .map((d) => d.trim())
+    .filter(Boolean);
+  if (items.length === 0) {
+    throw new Error(`Invalid --difficulties '${raw}'. Valid values: ${DIFFICULTIES.join(', ')}`);
+  }
+  for (const d of items) {
+    if (!(DIFFICULTIES as readonly string[]).includes(d)) {
+      throw new Error(`Invalid difficulty '${d}' in --difficulties. Valid values: ${DIFFICULTIES.join(', ')}`);
+    }
+  }
+  return items as Difficulty[];
+}
 
 function parseArgs(argv: string[]): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
@@ -395,9 +436,8 @@ function serveExplorer(port: number, releasePath?: string): void {
   if (fs.existsSync(path.join(distUiDir, 'index.html'))) {
     app.get('/', (c) => c.html(fs.readFileSync(path.join(distUiDir, 'index.html'), 'utf8')));
     app.get('/assets/*', (c) => {
-      const rel = c.req.path.replace(/^\/+/, '');
-      const full = path.join(distUiDir, rel);
-      if (!fs.existsSync(full)) return c.notFound();
+      const full = resolveSafeAssetPath(distUiDir, c.req.path);
+      if (!full || !fs.existsSync(full) || !fs.statSync(full).isFile()) return c.notFound();
       const ct = full.endsWith('.js') ? 'application/javascript' : full.endsWith('.css') ? 'text/css' : 'application/octet-stream';
       return c.body(fs.readFileSync(full), 200, { 'content-type': ct });
     });
@@ -716,10 +756,10 @@ async function runSuiteSmoke(args: Record<string, string | boolean>): Promise<vo
         terminal_state: res.execution.terminal_state,
         start_snapshot_tree: res.execution.start_check.start_snapshot?.tree ?? null,
         final_snapshot_tree: res.execution.final_snapshot?.tree ?? null,
-        modified_files: res.deterministicOutcome.modified_files,
-        protected_path_violations: res.deterministicOutcome.protected_path_violations,
-        d_pass: res.deterministicOutcome.d_pass,
-        d_score: res.deterministicOutcome.d_score,
+        modified_files: res.deterministicOutcome?.modified_files ?? [],
+        protected_path_violations: res.deterministicOutcome?.protected_path_violations ?? [],
+        d_pass: res.deterministicOutcome?.d_pass ?? false,
+        d_score: res.deterministicOutcome?.d_score ?? null,
         grade_success: res.grade.success,
         cost_ref_usd: res.cost.cost_ref_usd,
         slot_success: res.slotResult.success,
@@ -761,13 +801,15 @@ async function runCampaignCli(args: Record<string, string | boolean>): Promise<v
     }
   }
 
-  const limitPerScenario = typeof args['per-scenario'] === 'string' ? Number(args['per-scenario']) : undefined;
-  if (limitPerScenario !== undefined && (!Number.isInteger(limitPerScenario) || limitPerScenario < 1)) {
-    console.error(`Invalid --per-scenario '${args['per-scenario']}'. Must be a positive integer.`);
+  let limitPerScenario: number | undefined;
+  let repeatsPerTask: number;
+  try {
+    limitPerScenario = parsePositiveIntOption(args['per-scenario'], 'per-scenario');
+    repeatsPerTask = parsePositiveIntOption(args.repeats, 'repeats', 1)!;
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
-
-  const repeatsPerTask = typeof args.repeats === 'string' ? Number(args.repeats) : 1;
   const outDir = path.resolve(typeof args.out === 'string' ? args.out : path.resolve(import.meta.dirname, '../campaign-out'));
   const relayRepoRoot = path.resolve(import.meta.dirname, '../..');
 
@@ -838,15 +880,16 @@ async function runCampaignCli(args: Record<string, string | boolean>): Promise<v
 
 async function runCalibrateBudgetsCli(args: Record<string, string | boolean>): Promise<void> {
   const outDir = path.resolve(typeof args.out === 'string' ? args.out : path.resolve(import.meta.dirname, '../calibration-out'));
-  const limitPerScenario = typeof args['per-scenario'] === 'string' ? Number(args['per-scenario']) : undefined;
-  const minPerStratum = typeof args['min-per-stratum'] === 'string' ? Number(args['min-per-stratum']) : 10;
-
-  let difficulties: Difficulty[] = [...DIFFICULTIES];
-  if (typeof args.difficulties === 'string') {
-    difficulties = args.difficulties
-      .split(',')
-      .map((d) => d.trim())
-      .filter(Boolean) as Difficulty[];
+  let limitPerScenario: number | undefined;
+  let minPerStratum: number;
+  let difficulties: Difficulty[];
+  try {
+    limitPerScenario = parsePositiveIntOption(args['per-scenario'], 'per-scenario');
+    minPerStratum = parsePositiveIntOption(args['min-per-stratum'], 'min-per-stratum', 10)!;
+    difficulties = parseDifficultiesOption(args.difficulties);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
   }
 
   const startedAt = Date.now();
@@ -910,35 +953,39 @@ async function runCalibrateBudgetsCli(args: Record<string, string | boolean>): P
   console.log(`\nFrozen calibration artifact written: ${calOutPath}`);
 }
 
-const cmd = process.argv[2] ?? 'offline-demo';
-const args = parseArgs(process.argv.slice(3));
+const isDirectRun = process.argv[1] ? path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)) : false;
 
-if (cmd === 'offline-demo') {
-  const storeDir = path.resolve(typeof args.store === 'string' ? args.store : path.resolve(import.meta.dirname, '../bench-store-demo'));
-  await runOfflineDemo(storeDir);
-} else if (cmd === 'serve-explorer') {
-  const port = Number(args.port ?? process.env.BENCH_PORT ?? 8791);
-  const releasePath = typeof args.release === 'string' ? args.release : undefined;
-  serveExplorer(port, releasePath);
-} else if (cmd === 'gateway') {
-  await runGateway(args);
-} else if (cmd === 'drain-inbox') {
-  runDrainInbox(args);
-} else if (cmd === 'smoke-relay') {
-  await runSmokeRelay(args);
-} else if (cmd === 'materialize-suite') {
-  runMaterializeSuite(args);
-} else if (cmd === 'verify-admission') {
-  await runVerifyAdmission(args);
-} else if (cmd === 'run-suite-smoke') {
-  await runSuiteSmoke(args);
-} else if (cmd === 'run-campaign') {
-  await runCampaignCli(args);
-} else if (cmd === 'calibrate-budgets') {
-  await runCalibrateBudgetsCli(args);
-} else {
-  console.error(
-    `Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", "smoke-relay", "materialize-suite", "verify-admission", "run-suite-smoke", "run-campaign", or "calibrate-budgets".`,
-  );
-  process.exit(1);
+if (isDirectRun) {
+  const cmd = process.argv[2] ?? 'offline-demo';
+  const args = parseArgs(process.argv.slice(3));
+
+  if (cmd === 'offline-demo') {
+    const storeDir = path.resolve(typeof args.store === 'string' ? args.store : path.resolve(import.meta.dirname, '../bench-store-demo'));
+    await runOfflineDemo(storeDir);
+  } else if (cmd === 'serve-explorer') {
+    const port = Number(args.port ?? process.env.BENCH_PORT ?? 8791);
+    const releasePath = typeof args.release === 'string' ? args.release : undefined;
+    serveExplorer(port, releasePath);
+  } else if (cmd === 'gateway') {
+    await runGateway(args);
+  } else if (cmd === 'drain-inbox') {
+    runDrainInbox(args);
+  } else if (cmd === 'smoke-relay') {
+    await runSmokeRelay(args);
+  } else if (cmd === 'materialize-suite') {
+    runMaterializeSuite(args);
+  } else if (cmd === 'verify-admission') {
+    await runVerifyAdmission(args);
+  } else if (cmd === 'run-suite-smoke') {
+    await runSuiteSmoke(args);
+  } else if (cmd === 'run-campaign') {
+    await runCampaignCli(args);
+  } else if (cmd === 'calibrate-budgets') {
+    await runCalibrateBudgetsCli(args);
+  } else {
+    console.error(
+      `Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", "smoke-relay", "materialize-suite", "verify-admission", "run-suite-smoke", "run-campaign", or "calibrate-budgets".`,
+    );
+    process.exit(1);
+  }
 }

@@ -108,12 +108,12 @@ export function buildBizOpsTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 2. sm-business_ops-02 (smoke, L1)
+    // 2. sm-business_ops-02 (smoke, L2)
     buildTaskSpec({
       taskId: 'sm-business_ops-02',
       taskFamilyId: 'B6-bizops-tier-arr-snapshot',
       scenario: 'business_ops',
-      difficulty: 'L1',
+      difficulty: 'L2',
       set: 'smoke',
       baseId: 'B6',
       protectedPaths: b6Protected,
@@ -181,12 +181,12 @@ export function buildBizOpsTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 3. dev-business_ops-01 (dev, L2)
+    // 3. dev-business_ops-01 (dev, L3)
     buildTaskSpec({
       taskId: 'dev-business_ops-01',
       taskFamilyId: 'B6-bizops-pipeline-forecast',
       scenario: 'business_ops',
-      difficulty: 'L2',
+      difficulty: 'L3',
       set: 'dev',
       baseId: 'B6',
       protectedPaths: b6Protected,
@@ -256,12 +256,12 @@ export function buildBizOpsTasks(): Phase3TaskSpec[] {
       },
     }),
 
-    // 4. dev-business_ops-02 (dev, L2)
+    // 4. dev-business_ops-02 (dev, L4)
     buildTaskSpec({
       taskId: 'dev-business_ops-02',
       taskFamilyId: 'B6-bizops-support-capacity-plan',
       scenario: 'business_ops',
-      difficulty: 'L2',
+      difficulty: 'L4',
       set: 'dev',
       baseId: 'B6',
       protectedPaths: b6Protected,

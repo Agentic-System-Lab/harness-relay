@@ -25,14 +25,17 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { parseDifficultiesOption, parsePositiveIntOption, resolveSafeAssetPath } from '../src/cli.ts';
 import { Rational } from '../src/contracts/decimal.ts';
 import { computeConfigBuildId, computeConfigId, sha256Object } from '../src/contracts/hashing.ts';
 import { SCENARIOS, type ConfigBuildSpec, type ExecutionRecord, type LogicalSlotResult, type UsageEvent } from '../src/contracts/types.ts';
 import { computeExecutionCostRecord } from '../src/cost/costEngine.ts';
+import { extractNormalizedUsageEvents } from '../src/cost/extractors.ts';
 import { MeteringGatewayServer } from '../src/cost/gatewayServer.ts';
 import { createDefaultCostPolicy, createDefaultRateCard } from '../src/fixtures/pilotTasks.ts';
 import { validateReleaseInvariants } from '../src/release/releaseBuilder.ts';
 import { BenchmarkViewService, createBenchmarkApiApp } from '../src/release/viewService.ts';
+import { FakeTrialPodDriver } from '../src/runner/fakeEnvironment.ts';
 import { BENCH_PROFILE_VERSION } from '../src/runner/harnessProfiles.ts';
 import { DEFAULT_B_FLOOR_USD, type JudgeCalibrationSample } from '../src/stats/calibration.ts';
 import {
@@ -41,6 +44,7 @@ import {
   runSuiteJudgeCalibration,
   type CampaignConfigEntry,
 } from '../src/suite/campaignRunner.ts';
+import { runMaterializedTaskThroughRelay } from '../src/suite/runnerBridge.ts';
 import { getPhase3PilotTasks, getPhase3TaskById, type Phase3TaskSpec } from '../src/suite/tasks.ts';
 import { extractRelayMessageTelemetry, verifyRb1ToRb4Compatibility } from '../src/suite/telemetryVerify.ts';
 
@@ -1026,4 +1030,493 @@ describe('Phase 4: Multi-Config Campaign, Real FrontierRelease, Calibration & RB
     expect(gwConfirmedCost.cost_ref_usd.status).toBe('rated');
     expect(Rational.parse(gwConfirmedCost.cost_ref_usd.value!).eq(Rational.parse('0.1'))).toBe(true);
   });
+
+  // ── Test 5: HIGH-1 (Campaign build preservation, infra retries, unresolved relay trial) ──
+  it('Test 5 (HIGH-1): preserves full ConfigBuildSpec, multi-execution infra retries, and unresolved relay slots without crashing', async () => {
+    const tmpDir = mkTmp('c2o-p4-high1-');
+    const outDir = path.join(tmpDir, 'out');
+    const taskA = getPhase3TaskById('sm-impl-01')!;
+    const taskB = getPhase3TaskById('sm-impl-02')!;
+
+    // Subscription build with explicit effort_effective, billing_plan_id, quota_pool_id, model_route
+    const subConfig = {
+      track: 'P' as const,
+      harness: 'codex' as const,
+      model_route: 'native' as const,
+      api_protocol: 'responses' as const,
+      model_id: 'gpt-5.2-20261101',
+      effort_effective: 'high',
+      tool_profile: 'edit-shell',
+    };
+    const subConfigId = computeConfigId(subConfig);
+    const subBuild: ConfigBuildSpec = {
+      config_id: subConfigId,
+      config_build_id: computeConfigBuildId({
+        config_id: subConfigId,
+        harness_version: '0.170.0',
+        bin_sha256: 'sha_h1_sub',
+        model_resolved_id: 'gpt-5.2-20261101',
+        relay_commit: 'high1-test',
+        bench_profile_version: BENCH_PROFILE_VERSION,
+        account_class: 'subscription',
+        sandbox_class: 'cli_native',
+        billing_provider: 'openai',
+        billing_plan_id: 'pro-20-monthly',
+        quota_pool_id: 'pool_h1_sub_custom',
+      }),
+      config: subConfig,
+      harness_version: '0.170.0',
+      bin_path: '/opt/codex',
+      bin_sha256: 'sha_h1_sub',
+      model_resolved_id: 'gpt-5.2-20261101',
+      model_is_alias: false,
+      model_family: 'openai',
+      relay_commit: 'high1-test',
+      bench_profile_version: BENCH_PROFILE_VERSION,
+      account_class: 'subscription',
+      sandbox_class: 'cli_native',
+      effort_requested: 'high',
+      billing_provider: 'openai',
+      billing_plan_id: 'pro-20-monthly',
+      quota_pool_id: 'pool_h1_sub_custom',
+      pool_equivalence_id: null,
+      batch_id: 'batch_h1',
+      build_flags: [],
+    };
+
+    const rateCard = createDefaultRateCard('2026-12-14T00:00:00.000Z');
+    const costPolicy = createDefaultCostPolicy(rateCard.rate_card_id, '2026-12-14T00:00:00.000Z');
+
+    // Task A: 1st attempt crashes (infra_error), 2nd replacement succeeds!
+    // Task B: all 3 attempts crash -> exhausted infra retries -> unresolved LogicalSlotResult (must NOT crash campaign!)
+    const attemptsByTask = new Map<string, number>();
+    const camp = await runSuiteCampaign({
+      mode: 'relay',
+      taskIds: [taskA.task.task_id, taskB.task.task_id],
+      repeatsPerTask: 1,
+      configs: [
+        {
+          build: subBuild,
+          relay: {
+            driverOverrideForSlot: (spec) =>
+              new FakeTrialPodDriver({
+                faultFor: () => {
+                  const n = (attemptsByTask.get(spec.task.task_id) ?? 0) + 1;
+                  attemptsByTask.set(spec.task.task_id, n);
+                  if (spec.task.task_id === taskA.task.task_id) {
+                    return n === 1 ? 'controller_restart' : 'none';
+                  }
+                  return 'pod_crash';
+                },
+              }),
+          },
+        },
+      ],
+      outDir,
+      rateCard,
+      costPolicy,
+      relayRepoRoot: path.resolve(import.meta.dirname, '../..'),
+    });
+
+    // Full subscription ConfigBuildSpec preserved (NOT fabricated api_key build!)
+    expect(camp.executions.every((e) => e.config_id === subConfigId)).toBe(true);
+    expect(camp.executions.every((e) => e.config.effort_effective === 'high')).toBe(true);
+    expect(camp.executions.every((e) => e.config_build.account_class === 'subscription')).toBe(true);
+    expect(camp.executions.every((e) => e.config_build.billing_plan_id === 'pro-20-monthly')).toBe(true);
+    expect(camp.executions.every((e) => e.config_build.quota_pool_id === 'pool_h1_sub_custom')).toBe(true);
+
+    // Task A preserved BOTH executions (infra retry + valid terminal) into LogicalSlotResult
+    const slotA = camp.slotResults.find((s) => s.task_id === taskA.task.task_id)!;
+    expect(slotA.unresolved).toBe(false);
+    expect(slotA.executions).toHaveLength(2);
+    expect(slotA.infra_executions).toBe(1);
+    expect(slotA.replacements_infra).toBe(1);
+    expect(slotA.conditional_cost_ref_usd.status).toBe('allocated');
+    expect(slotA.conditional_cost_ref_usd.value).toBe('0.2');
+    expect(slotA.operational_cost_ref_usd.value).toBe('0.2');
+
+    // Task B exhausted infra retries -> structured unresolved slot without crashing campaign!
+    const slotB = camp.slotResults.find((s) => s.task_id === taskB.task.task_id)!;
+    expect(slotB.unresolved).toBe(true);
+    expect(slotB.executions).toHaveLength(3);
+    expect(slotB.infra_executions).toBe(3);
+    expect(slotB.success).toBeNull();
+
+    // LOW-2: config_rows reports unresolved_slots and excludes unresolved from pass_rate denominator
+    const row = camp.summary.config_rows[0]!;
+    expect(row.slots_total).toBe(2);
+    expect(row.unresolved_slots).toBe(1);
+    expect(row.slots_passed).toBe(1);
+    expect(row.pass_rate).toBe(1);
+  });
+
+  // ── Test 6: HIGH-2 (Real E2E RelayPodDriver + runnerBridge -> computeExecutionCostRecord RB4 & >1% conflict) ──
+  it('Test 6 (HIGH-2): E2E through RelayPodDriver + runnerBridge passes gateway_events, home_harvest_events, and gateway_confirms_complete into computeExecutionCostRecord', async () => {
+    const relayRepoRoot = path.resolve(import.meta.dirname, '../..');
+    const tmpDir = mkTmp('c2o-p4-high2-');
+    const binDir = path.join(tmpDir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+
+    const taskSpec = getPhase3TaskById('sm-impl-01')!;
+    const overlayFile = path.join(tmpDir, 'overlay.json');
+    fs.writeFileSync(overlayFile, JSON.stringify(taskSpec.referenceSolution), 'utf8');
+
+    // Helper creating a Claude shim where:
+    // - mode='rb4_incomplete_cli': omits usage from Claude `result` event (so usage_raw has usage_complete=false!)
+    //   while sending real HTTP request through MeteringGatewayServer (matching HOME JSONL)
+    // - mode='home_divergence': writes inflated token counts (> 1% divergence) into HOME JSONL while Gateway sees true counts
+    const createHigh2Shim = (name: string, mode: 'rb4_incomplete_cli' | 'home_divergence'): string => {
+      const shimPath = path.join(binDir, name);
+      const script = `#!/usr/bin/env node
+'use strict';
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const readline = require('node:readline');
+
+const args = process.argv.slice(2);
+const out = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+if (args.includes('--version')) { process.stdout.write('2.1.999 (Claude Code)\\n'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status') { process.stdout.write(JSON.stringify({ loggedIn: true, authMethod: 'apiKey', apiProvider: 'firstParty' }) + '\\n'); process.exit(0); }
+if (args[0] === 'plugin' && args[1] === 'list') { process.stdout.write('[]\\n'); process.exit(0); }
+if (args[0] === 'mcp' && args[1] === 'list') { process.stdout.write('No MCP servers configured.\\n'); process.exit(0); }
+
+const modelIdx = args.indexOf('--model');
+const requestedModel = modelIdx >= 0 ? args[modelIdx + 1] : 'claude-opus-4-6-20260205';
+const sessionId = 'sess_h2_' + process.pid;
+let busy = false;
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', async (line) => {
+  if (!line.trim()) return;
+  let m;
+  try { m = JSON.parse(line); } catch { return; }
+  if (m.type === 'control_request') {
+    const sub = m.request && m.request.subtype;
+    out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: sub === 'initialize' ? { claude_code_version: '2.1.999', commands: [], agents: [], models: [] } : {} } });
+    return;
+  }
+  if (m.type !== 'user' || busy) return;
+  busy = true;
+  out({ type: 'system', subtype: 'init', session_id: sessionId, cwd: process.cwd(), tools: ['Bash', 'Read', 'Write', 'Edit'], mcp_servers: [], model: requestedModel, permissionMode: 'acceptEdits' });
+
+  const baseUrl = (process.env.ANTHROPIC_BASE_URL || '').replace(/\\/+$/, '');
+  let usage = { input_tokens: 4000, cache_read_input_tokens: 800, cache_creation_input_tokens: 200, output_tokens: 1000 };
+  let resolvedModel = requestedModel;
+  if (baseUrl) {
+    const res = await fetch(baseUrl + '/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: requestedModel, max_tokens: 512, messages: [{ role: 'user', content: 'Solve task.' }] }),
+    });
+    const body = await res.json();
+    if (body && body.usage) usage = body.usage;
+    if (body && body.model) resolvedModel = body.model;
+  }
+
+  const overlays = JSON.parse(fs.readFileSync(${JSON.stringify(overlayFile)}, 'utf8'));
+  for (const [relPath, content] of Object.entries(overlays)) {
+    const target = path.resolve(process.cwd(), relPath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content, 'utf8');
+  }
+
+  const homeUsage = ${JSON.stringify(mode)} === 'home_divergence'
+    ? { ...usage, input_tokens: (usage.input_tokens || 0) * 3 }
+    : usage;
+  const claudeHome = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const projDir = path.join(claudeHome, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(projDir, { recursive: true });
+  fs.writeFileSync(path.join(projDir, sessionId + '.jsonl'), JSON.stringify({ type: 'assistant', message: { model: resolvedModel, usage: homeUsage } }) + '\\n', 'utf8');
+
+  const replyText = 'Done.';
+  out({ type: 'assistant', session_id: sessionId, message: { id: 'msg_final', role: 'assistant', content: [{ type: 'text', text: replyText }] } });
+  if (${JSON.stringify(mode)} === 'rb4_incomplete_cli') {
+    // Deliberately omit usage/modelUsage in CLI result so Relay MessageMeta has usageComplete=false!
+    out({ type: 'result', subtype: 'success', is_error: false, duration_ms: 60, num_turns: 1, session_id: sessionId, result: replyText });
+  } else {
+    out({
+      type: 'result', subtype: 'success', is_error: false, duration_ms: 60, num_turns: 1, session_id: sessionId, result: replyText,
+      total_cost_usd: 0.05, usage,
+      modelUsage: { [resolvedModel]: { inputTokens: usage.input_tokens || 0, outputTokens: usage.output_tokens || 0, cacheReadInputTokens: usage.cache_read_input_tokens || 0, cacheCreationInputTokens: usage.cache_creation_input_tokens || 0, costUSD: 0.05 } },
+    });
+  }
+  process.exit(0);
+});
+`;
+      fs.writeFileSync(shimPath, script, { mode: 0o755 });
+      return shimPath;
+    };
+
+    const rb4Shim = createHigh2Shim('claude-rb4', 'rb4_incomplete_cli');
+    const divShim = createHigh2Shim('claude-div', 'home_divergence');
+
+    const secret = 'sk-p4-high2-secret';
+    const upstream = await startMultiModelMockAnthropicUpstream(secret);
+    try {
+      // 6a. RB4 gateway_confirms_complete override E2E: CLI omitted usage -> usage_raw.usage_complete=false,
+      //     yet Gateway confirmed complete coverage -> computeExecutionCostRecord rates cost_ref_usd cleanly!
+      const rb4Res = await runMaterializedTaskThroughRelay({
+        taskSpec,
+        relayRepoRoot,
+        storeDir: path.join(tmpDir, 'store-rb4'),
+        provider: 'claude',
+        cliBin: rb4Shim,
+        modelId: 'claude-opus-4-6-20260205',
+        upstreamBaseUrl: upstream.baseUrl,
+        upstreamApiKey: secret,
+        upstreamAuthMode: 'x-api-key',
+        billingProvider: 'anthropic',
+        turnTimeoutOverrideMs: 25_000,
+      });
+      expect(rb4Res.execution.usage_raw.every((r) => r.usage_complete === false)).toBe(true);
+      expect(rb4Res.gatewayEvents).toHaveLength(1);
+      expect(rb4Res.homeHarvestEvents).toHaveLength(1);
+      expect(rb4Res.outcome?.gateway_confirms_complete).toBe(true);
+      expect(rb4Res.cost.source_conflicts).toEqual([]);
+      expect(rb4Res.cost.cost_ref_usd.status).toBe('rated');
+      expect(Number(rb4Res.cost.cost_ref_usd.value)).toBeGreaterThan(0);
+
+      // 6b. Cross-source >1% divergence E2E: RelayPodDriver keeps BOTH gateway & home events,
+      //     runnerBridge passes both into computeExecutionCostRecord -> conflict detected!
+      const divRes = await runMaterializedTaskThroughRelay({
+        taskSpec,
+        relayRepoRoot,
+        storeDir: path.join(tmpDir, 'store-div'),
+        provider: 'claude',
+        cliBin: divShim,
+        modelId: 'claude-opus-4-6-20260205',
+        upstreamBaseUrl: upstream.baseUrl,
+        upstreamApiKey: secret,
+        upstreamAuthMode: 'x-api-key',
+        billingProvider: 'anthropic',
+        turnTimeoutOverrideMs: 25_000,
+      });
+      expect(divRes.gatewayEvents).toHaveLength(1);
+      expect(divRes.homeHarvestEvents).toHaveLength(1);
+      expect(divRes.cost.source_conflicts.some((c) => c.includes('Cross-source input total diverges'))).toBe(true);
+      expect(divRes.cost.cost_ref_usd.status).toBe('conflict');
+    } finally {
+      await upstream.close();
+    }
+  }, 120_000);
+
+  // ── Test 7: MEDIUM-2, MEDIUM-3, MEDIUM-4, LOW-1, LOW-2 ───────────────────
+  it('Test 7 (MED-2/3/4 & LOW-1/2): verifies telemetry negative/dedup fixes, multi-effort no-collision, heldout billing isolation, and CLI validation', async () => {
+    // MEDIUM-2a: Negative token remainders & negative cacheWrite counts propagate to extractors.ts as conflicts (no silent clamping)
+    const negCodex = extractRelayMessageTelemetry(
+      {
+        inputTokens: 1_000,
+        cacheReadTokens: 1_500, // remainder = -500!
+        outputTokens: 200,
+        reasoningTokens: 350, // remainder = -150!
+        usageSemantics: 'codex_inclusive',
+        usageComplete: true,
+      },
+      { harness: 'codex', executionId: 'exec_neg_codex', defaultModelSku: 'gpt-5.2-20261101' },
+    );
+    expect(negCodex.metaUsageEvents[0]!.normalized.input_uncached).toBe(-500);
+    expect(negCodex.metaUsageEvents[0]!.normalized.output_nonreasoning).toBe(-150);
+
+    const negCacheWrite = extractRelayMessageTelemetry(
+      {
+        inputTokens: 2_000,
+        cacheReadTokens: 100,
+        cacheWriteTokens: 150,
+        cacheWriteTtl5mTokens: 200, // default remainder = -50!
+        outputTokens: 300,
+        reasoningTokens: 0,
+        usageSemantics: 'exclusive',
+        usageComplete: true,
+      },
+      { harness: 'claude', executionId: 'exec_neg_cw', defaultModelSku: 'claude-opus-4-6-20260205' },
+    );
+    expect(negCacheWrite.metaUsageEvents[0]!.normalized.cache_write_by_class?.default).toBe(-50);
+    // rawInputTotalForUsageRaw matches buildNormalizedBuckets total (2000 + 100 + 150 = 2250)
+    expect(negCacheWrite.usageRawEntries[0]!.input_tokens).toBe(2_250);
+
+    // Confirm extractNormalizedUsageEvents detects negative cache_write_by_class as a conflict!
+    const dummyExecForNeg = {
+      execution_id: 'exec_neg_cw',
+      config: { harness: 'claude' as const },
+      usage_raw: negCacheWrite.usageRawEntries,
+      harvested_usage_events: negCacheWrite.metaUsageEvents,
+    } as unknown as ExecutionRecord;
+    const negExtracted = extractNormalizedUsageEvents({ execution: dummyExecForNeg });
+    expect(negExtracted.source_conflicts.some((c) => c.includes('Negative token bucket'))).toBe(true);
+
+    // MEDIUM-2b: topAlreadyInAttempts does NOT falsely deduplicate when inputTokens/outputTokens/aiCredits are undefined but costUsd/cache differ
+    const dedupCheck = extractRelayMessageTelemetry(
+      {
+        costUsd: 0.12,
+        cacheReadTokens: 800,
+        attempts: [
+          {
+            attemptIndex: 0,
+            outcome: 'ok',
+            usage: { costUsd: 0.05, cacheReadTokens: 200 },
+          },
+        ],
+      },
+      { harness: 'claude', executionId: 'exec_dedup_diff' },
+    );
+    expect(dedupCheck.attemptCount).toBe(2);
+    expect(dedupCheck.totals.cost_usd_cli_estimate).toBeCloseTo(0.17, 6);
+    expect(dedupCheck.totals.cache_read_tokens).toBe(1_000);
+
+    // MEDIUM-3: Multi-effort configs sharing the SAME harness, model_id, and quota_pool_id never collide in MaterializedSimPodDriver
+    const sharedPool = 'pool_shared_multi_effort';
+    const makeEffortBuild = (effort: string): ConfigBuildSpec => {
+      const config = {
+        track: 'P' as const,
+        harness: 'claude' as const,
+        model_route: 'native' as const,
+        api_protocol: 'messages' as const,
+        model_id: 'claude-sonnet-4-6-20260217',
+        effort_effective: effort,
+        tool_profile: 'edit-shell',
+      };
+      const configId = computeConfigId(config);
+      return {
+        config_id: configId,
+        config_build_id: computeConfigBuildId({
+          config_id: configId,
+          harness_version: '2.1.10',
+          bin_sha256: 'sha_me',
+          model_resolved_id: 'claude-sonnet-4-6-20260217',
+          relay_commit: 'med3',
+          bench_profile_version: BENCH_PROFILE_VERSION,
+          account_class: 'api_key',
+          sandbox_class: 'cli_native',
+          billing_provider: 'anthropic',
+          billing_plan_id: null,
+          quota_pool_id: sharedPool,
+        }),
+        config,
+        harness_version: '2.1.10',
+        bin_path: '/opt/claude',
+        bin_sha256: 'sha_me',
+        model_resolved_id: 'claude-sonnet-4-6-20260217',
+        model_is_alias: false,
+        model_family: 'anthropic',
+        relay_commit: 'med3',
+        bench_profile_version: BENCH_PROFILE_VERSION,
+        account_class: 'api_key',
+        sandbox_class: 'cli_native',
+        effort_requested: effort,
+        billing_provider: 'anthropic',
+        billing_plan_id: null,
+        quota_pool_id: sharedPool,
+        pool_equivalence_id: null,
+        batch_id: 'batch_med3',
+        build_flags: [],
+      };
+    };
+
+    const lowBuild = makeEffortBuild('low');
+    const highBuild = makeEffortBuild('high');
+    const outDirMed3 = mkTmp('c2o-p4-med3-');
+    const med3Camp = await runSuiteCampaign({
+      mode: 'materialized-sim',
+      sets: ['smoke', 'frontier'],
+      scenarios: ['impl'],
+      limitPerScenario: 1,
+      configs: [
+        {
+          build: lowBuild,
+          simProfile: {
+            shouldPass: () => false,
+            estimateUsage: () => ({ input_uncached: 5_000, cache_read: 0, output_nonreasoning: 500, wall_ms: 4_000 }),
+          },
+        },
+        {
+          build: highBuild,
+          simProfile: {
+            shouldPass: () => true,
+            estimateUsage: () => ({ input_uncached: 20_000, cache_read: 0, output_nonreasoning: 3_000, wall_ms: 12_000 }),
+          },
+        },
+      ],
+      outDir: outDirMed3,
+      bootstrapDraws: 30,
+    });
+
+    // lowBuild failed every slot while highBuild passed every slot (zero collision despite identical harness+model+quota_pool!)
+    const lowSlots = med3Camp.slotResults.filter((s) => s.config_build_id === lowBuild.config_build_id);
+    const highSlots = med3Camp.slotResults.filter((s) => s.config_build_id === highBuild.config_build_id);
+    expect(lowSlots.every((s) => s.success === false)).toBe(true);
+    expect(highSlots.every((s) => s.success === true)).toBe(true);
+
+    // LOW-2: when frontier is included alongside smoke, config_rows is scoped to frontier!
+    const lowRow = med3Camp.summary.config_rows.find((r) => r.config_build_id === lowBuild.config_build_id)!;
+    const highRow = med3Camp.summary.config_rows.find((r) => r.config_build_id === highBuild.config_build_id)!;
+    expect(lowRow.slots_total).toBe(1); // 1 frontier task (not 2 smoke+frontier!)
+    expect(lowRow.pass_rate).toBe(0);
+    expect(highRow.slots_total).toBe(1);
+    expect(highRow.pass_rate).toBe(1);
+
+    // MEDIUM-4: calibrateSuiteBudgets excludes heldout billing classes & requires cold_cost_usd !== null for eligible_passing_trajectories
+    const smokeTask = getPhase3TaskById('sm-impl-01')!;
+    const frontierTask = getPhase3TaskById('fr-impl-01')!;
+    const baseSlot = highSlots[0]!;
+    const smokePricedSlot: LogicalSlotResult = {
+      ...baseSlot,
+      slot_id: 's_smoke_ok',
+      task_id: smokeTask.task.task_id,
+      task_set: 'smoke',
+      difficulty: 'L1',
+      config_build_id: 'bld_api',
+      success: true,
+    };
+    const smokeUnpricedSlot: LogicalSlotResult = {
+      ...smokePricedSlot,
+      slot_id: 's_smoke_unpriced',
+      terminal_execution_id: 'exec_unpriced',
+      conditional_cost_api_list_cold_usd: { value: null, lower: null, upper: null, status: 'missing', source: 'none', evidence_ref: null },
+      conditional_cost_ref_cold_usd: { value: null, lower: null, upper: null, status: 'missing', source: 'none', evidence_ref: null },
+    };
+    const heldoutSubSlot: LogicalSlotResult = {
+      ...baseSlot,
+      slot_id: 's_heldout_sub',
+      task_id: frontierTask.task.task_id,
+      task_set: 'frontier',
+      difficulty: 'L3',
+      config_build_id: 'bld_heldout_sub',
+      success: true,
+    };
+
+    const calMed4Heldout = calibrateSuiteBudgets([smokePricedSlot, heldoutSubSlot], [smokeTask, frontierTask], {
+      billingClassByBuildId: { bld_api: 'api_key', bld_heldout_sub: 'subscription' },
+      difficulties: ['L1'],
+      minTrajectoriesPerStratum: 1,
+    });
+    expect(calMed4Heldout.registered_billing_classes).toEqual(['api_key']); // subscription from heldout NOT added!
+    expect(calMed4Heldout.eligible_passing_trajectories).toBe(1);
+    expect(calMed4Heldout.rejected_heldout_trajectories).toBe(1);
+    expect(calMed4Heldout.result.calibration_status).toBe('calibrated');
+
+    const calMed4Unpriced = calibrateSuiteBudgets([smokePricedSlot, smokeUnpricedSlot, heldoutSubSlot], [smokeTask, frontierTask], {
+      billingClassByBuildId: { bld_api: 'api_key', bld_heldout_sub: 'subscription' },
+      difficulties: ['L1'],
+      minTrajectoriesPerStratum: 1,
+    });
+    expect(calMed4Unpriced.registered_billing_classes).toEqual(['api_key']);
+    expect(calMed4Unpriced.eligible_passing_trajectories).toBe(1); // unpriced smoke passing slot NOT counted!
+    expect(calMed4Unpriced.result.calibration_status).toBe('uncalibrated');
+
+    // LOW-1: CLI safe asset path & strict flag validation
+    const distDir = path.resolve('/tmp/fake-dist-ui');
+    expect(resolveSafeAssetPath(distDir, '/assets/app.js')).toBe(path.join(distDir, 'assets', 'app.js'));
+    expect(resolveSafeAssetPath(distDir, '/assets/../../etc/passwd')).toBeNull();
+    expect(resolveSafeAssetPath(distDir, '/../package.json')).toBeNull();
+
+    expect(parsePositiveIntOption('3', 'repeats', 1)).toBe(3);
+    expect(parsePositiveIntOption(undefined, 'repeats', 1)).toBe(1);
+    for (const bad of ['0', '-1', '1.5', 'NaN', 'abc', true]) {
+      expect(() => parsePositiveIntOption(bad, 'repeats', 1)).toThrow(/Invalid --repeats/);
+    }
+    expect(parseDifficultiesOption('L1,L4')).toEqual(['L1', 'L4']);
+    expect(() => parseDifficultiesOption('L1,L5')).toThrow(/Invalid difficulty/);
+    expect(() => parseDifficultiesOption('')).toThrow(/Invalid --difficulties/);
+  }, 60_000);
 });

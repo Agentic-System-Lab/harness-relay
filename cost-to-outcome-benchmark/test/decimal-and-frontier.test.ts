@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Rational } from '../src/contracts/decimal.ts';
-import type { LogicalSlotResult, RateCard, UsageEvent } from '../src/contracts/types.ts';
+import { SCENARIOS, WEIGHT_PRESETS, type LogicalSlotResult, type RateCard, type UsageEvent } from '../src/contracts/types.ts';
 import { computeGeneralizedCost, rateUsageEvent } from '../src/cost/costEngine.ts';
 import { createDefaultRateCard } from '../src/fixtures/pilotTasks.ts';
 import { computeCostPerSuccess, computePassAllK, computeSlotWeights, weightedMeanExact } from '../src/stats/aggregation.ts';
@@ -10,6 +10,7 @@ import {
   computeLocalGuardK,
   evaluateReproductionDrift,
   oneSidedBinomialUpperBound,
+  runJointBlockBootstrap,
 } from '../src/stats/inference.ts';
 
 describe('Exact Rational & Spec §11.7 Numerical Verification', () => {
@@ -229,5 +230,109 @@ describe('Exact Rational & Spec §11.7 Numerical Verification', () => {
     expect(evaluateReproductionDrift({ diff_success_ci: { lower: -0.06, upper: 0.04, valid: true } })).toBe('supported_reproduction');
     expect(evaluateReproductionDrift({ diff_success_ci: { lower: -0.18, upper: -0.11, valid: true } })).toBe('drift_detected');
     expect(evaluateReproductionDrift({ diff_success_ci: { lower: -0.12, upper: 0.02, valid: true } })).toBe('inconclusive');
+  });
+
+  it('MEDIUM-5: runJointBlockBootstrap stratifies by scenario for task_cluster on composite without collapsing to [0, 0]', () => {
+    const mkCompositeSlots = (buildId: string, baseCost: number, passMask: boolean[]): LogicalSlotResult[] => {
+      const out: LogicalSlotResult[] = [];
+      let idx = 0;
+      for (const sc of SCENARIOS) {
+        for (let fam = 1; fam <= 3; fam++) {
+          const ok = passMask[idx % passMask.length]!;
+          const cost = (baseCost + fam * 0.15 + (ok ? 0.05 : 0)).toFixed(4);
+          out.push({
+            slot_id: `sl_${buildId}_${sc}_${fam}`,
+            batch_id: 'b1',
+            config_id: `cfg_${buildId}`,
+            config_build_id: buildId,
+            task_id: `fr-${sc}-0${fam}`,
+            task_set: 'frontier',
+            task_family_id: `fam_${sc}_${fam}`,
+            scenario: sc,
+            difficulty: 'L2',
+            trial_index: 1,
+            wave_id: 'wave_1',
+            inference_block_id: 'wave_1',
+            grader_freeze_id: 'gf1',
+            grade_revision_set: 'r1',
+            measurement_version: 'mv1',
+            executions: [`e_${idx}`],
+            terminal_execution_id: `e_${idx}`,
+            unresolved: false,
+            terminal_validity: 'valid',
+            terminal_state: 'completed',
+            failure_class: null,
+            success: ok,
+            quality: ok ? 1 : 0,
+            d_score: ok ? 1 : 0,
+            budget_eligible: true,
+            operational_success: ok,
+            conditional_cost_ref_usd: { value: cost, lower: cost, upper: cost, status: 'rated', source: 'rc', evidence_ref: null },
+            conditional_cost_ref_cold_usd: { value: cost, lower: cost, upper: cost, status: 'rated', source: 'rc', evidence_ref: null },
+            conditional_cost_api_list_usd: { value: cost, lower: cost, upper: cost, status: 'rated', source: 'rc', evidence_ref: null },
+            conditional_cost_api_list_cold_usd: {
+              value: cost,
+              lower: cost,
+              upper: cost,
+              status: 'rated',
+              source: 'rc',
+              evidence_ref: null,
+            },
+            operational_cost_ref_usd: { value: cost, lower: cost, upper: cost, status: 'rated', source: 'rc', evidence_ref: null },
+            infra_variable_cost_usd: { value: '0', lower: '0', upper: '0', status: 'rated', source: 'rc', evidence_ref: null },
+            contaminated_variable_cost_usd: { value: '0', lower: '0', upper: '0', status: 'rated', source: 'rc', evidence_ref: null },
+            infra_executions: 0,
+            provider_incident_executions: 0,
+            contaminated_executions: 0,
+            replacements_infra: 0,
+            replacements_contaminated: 0,
+            block_window_violated: false,
+            price_cases: {},
+            conditional_wall_seconds: 10,
+            operational_elapsed_seconds: 10,
+            operational_elapsed_source: 'sum_executions',
+            human_approvals: 0,
+            clarifications: 0,
+            usage_tokens_terminal: null,
+            cache_read_input_fraction: 0,
+          });
+          idx++;
+        }
+      }
+      return out;
+    };
+
+    const slotsByBuild = new Map<string, LogicalSlotResult[]>([
+      ['bld_a', mkCompositeSlots('bld_a', 1.0, [true, true, false])],
+      ['bld_b', mkCompositeSlots('bld_b', 0.4, [true, false, false])],
+    ]);
+
+    const res = runJointBlockBootstrap({
+      comparison_scope_id: 'scp_tc',
+      comparison_family_id: 'fam_tc',
+      cost_axis: 'cost_ref_usd',
+      price_case_id: 'N100_original',
+      inference_scope: 'task_cluster',
+      scenario: 'composite',
+      scenario_weights: WEIGHT_PRESETS.equal,
+      eligible_build_ids: ['bld_a', 'bld_b'],
+      slots_by_build: slotsByBuild,
+      cost_extractor: (s) => Rational.parse(s.conditional_cost_ref_usd.value!),
+      bootstrap_draws: 120,
+      seed: 12345,
+      local_guard_K: 100,
+      provisional: true,
+    });
+
+    expect(res.independent_units).toBe(24);
+    expect(res.marginal_cost_ci.bld_a.valid).toBe(true);
+    expect(res.marginal_cost_ci.bld_a.lower).toBeGreaterThan(1.0);
+    expect(res.marginal_cost_ci.bld_a.upper).toBeGreaterThan(res.marginal_cost_ci.bld_a.lower!);
+    expect(res.marginal_success_ci.bld_a.valid).toBe(true);
+    expect(res.marginal_success_ci.bld_a.lower).toBeGreaterThan(0.4);
+    expect(res.marginal_success_ci.bld_b.lower).toBeGreaterThan(0.1);
+    expect(res.contrasts).toHaveLength(1);
+    expect(res.contrasts[0]!.d_cost.simultaneous_ci?.valid).toBe(true);
+    expect(res.contrasts[0]!.d_cost.simultaneous_ci?.lower).toBeGreaterThan(0.4);
   });
 });

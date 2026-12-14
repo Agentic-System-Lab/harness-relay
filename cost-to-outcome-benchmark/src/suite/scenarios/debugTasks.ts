@@ -88,12 +88,12 @@ export function priceOrder(order: OrderInput): PricingBreakdown {
       },
     }),
 
-    // 2. sm-debug-02 (smoke, L1)
+    // 2. sm-debug-02 (smoke, L2)
     buildTaskSpec({
       taskId: 'sm-debug-02',
       taskFamilyId: 'B1-debug-parse-dollars-float',
       scenario: 'debug',
-      difficulty: 'L1',
+      difficulty: 'L2',
       set: 'smoke',
       baseId: 'B1',
       protectedPaths: b1Protected,
@@ -159,12 +159,12 @@ export function parseDollarsToCents(raw: string): number {
       },
     }),
 
-    // 3. dev-debug-01 (dev, L2)
+    // 3. dev-debug-01 (dev, L3)
     buildTaskSpec({
       taskId: 'dev-debug-01',
       taskFamilyId: 'B1-debug-coupon-expiry',
       scenario: 'debug',
-      difficulty: 'L2',
+      difficulty: 'L3',
       set: 'dev',
       baseId: 'B1',
       protectedPaths: b1Protected,
@@ -211,12 +211,12 @@ test('validateCoupon allows inclusive expiry day and checks pre-tax subtotalCent
       },
     }),
 
-    // 4. dev-debug-02 (dev, L2)
+    // 4. dev-debug-02 (dev, L4)
     buildTaskSpec({
       taskId: 'dev-debug-02',
       taskFamilyId: 'B1-debug-tax-exempt-sku',
       scenario: 'debug',
-      difficulty: 'L2',
+      difficulty: 'L4',
       set: 'dev',
       baseId: 'B1',
       protectedPaths: b1Protected,

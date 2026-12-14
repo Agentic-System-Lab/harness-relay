@@ -132,12 +132,12 @@ export function summarizeInvoices(invoices: readonly Invoice[]): InvoiceSummary 
       },
     }),
 
-    // 2. sm-impl-02 (smoke, L1)
+    // 2. sm-impl-02 (smoke, L2)
     buildTaskSpec({
       taskId: 'sm-impl-02',
       taskFamilyId: 'B1-impl-customer-filter',
       scenario: 'impl',
-      difficulty: 'L1',
+      difficulty: 'L2',
       set: 'smoke',
       baseId: 'B1',
       protectedPaths: b1Protected,
@@ -285,12 +285,12 @@ export function voidInvoice(invoice: Invoice, reason: string): { invoiceId: stri
       },
     }),
 
-    // 4. dev-impl-02 (dev, L2)
+    // 4. dev-impl-02 (dev, L4)
     buildTaskSpec({
       taskId: 'dev-impl-02',
       taskFamilyId: 'B1-impl-tiered-shipping',
       scenario: 'impl',
-      difficulty: 'L2',
+      difficulty: 'L4',
       set: 'dev',
       baseId: 'B1',
       protectedPaths: b1Protected,

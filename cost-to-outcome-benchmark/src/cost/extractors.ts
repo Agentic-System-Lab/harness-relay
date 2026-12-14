@@ -58,47 +58,109 @@ export function extractNormalizedUsageEvents(input: MultiSourceUsageInput): Usag
   const tol = input.conflict_tolerance ?? 0.01;
   const conflicts: string[] = [];
 
-  // Deduplicate by event_id with strict source priority: gateway > home_harvest > execution.harvested_usage_events
-  const merged = new Map<string, { source: string; event: UsageEvent }>();
-
-  const addSource = (source: string, list: UsageEvent[] | undefined) => {
-    if (!list) return;
-    for (const ev of list) {
-      // Negative token values or backward deltas are immediate usage conflicts (Spec §8.2)
-      const n = ev.normalized;
-      if (
-        (n.input_uncached !== null && n.input_uncached < 0) ||
-        (n.cache_read !== null && n.cache_read < 0) ||
-        (n.output_nonreasoning !== null && n.output_nonreasoning < 0) ||
-        (n.reasoning !== null && n.reasoning < 0)
-      ) {
-        conflicts.push(`Negative token bucket in ${source} event ${ev.event_id}`);
-      }
-
-      const prev = merged.get(ev.event_id);
-      if (!prev) {
-        merged.set(ev.event_id, { source, event: ev });
-      } else {
-        // Cross-check totals between higher-priority source and lower-priority source
-        const inA = eventInputTotal(prev.event);
-        const inB = eventInputTotal(ev);
-        if (inA !== null && inB !== null && relativeDiffExceeds(inA, inB, tol)) {
-          conflicts.push(`Input token mismatch >${tol * 100}% for event ${ev.event_id}: ${prev.source}=${inA} vs ${source}=${inB}`);
-        }
-        const outA = eventOutputTotal(prev.event);
-        const outB = eventOutputTotal(ev);
-        if (outA !== null && outB !== null && relativeDiffExceeds(outA, outB, tol)) {
-          conflicts.push(`Output token mismatch >${tol * 100}% for event ${ev.event_id}: ${prev.source}=${outA} vs ${source}=${outB}`);
-        }
-      }
+  const checkNegativeBuckets = (source: string, ev: UsageEvent) => {
+    const n = ev.normalized;
+    const hasNegCacheWrite = n.cache_write_by_class !== null && Object.values(n.cache_write_by_class).some((v) => v < 0);
+    const hasNegCredits = n.credits_by_class !== null && Object.values(n.credits_by_class).some((v) => v < 0);
+    if (
+      (n.input_uncached !== null && n.input_uncached < 0) ||
+      (n.cache_read !== null && n.cache_read < 0) ||
+      (n.output_nonreasoning !== null && n.output_nonreasoning < 0) ||
+      (n.reasoning !== null && n.reasoning < 0) ||
+      (n.input_total_known !== undefined && n.input_total_known !== null && n.input_total_known < 0) ||
+      (n.output_total_known !== undefined && n.output_total_known !== null && n.output_total_known < 0) ||
+      hasNegCacheWrite ||
+      hasNegCredits
+    ) {
+      conflicts.push(`Negative token bucket in ${source} event ${ev.event_id}`);
     }
   };
 
-  addSource('gateway', input.gateway_events);
-  addSource('home_harvest', input.home_harvest_events);
-  addSource('execution_harvest', input.execution.harvested_usage_events);
+  const dedupeSource = (source: string, list: UsageEvent[] | undefined): Map<string, UsageEvent> => {
+    const map = new Map<string, UsageEvent>();
+    if (!list) return map;
+    for (const ev of list) {
+      checkNegativeBuckets(source, ev);
+      const prev = map.get(ev.event_id);
+      if (!prev) {
+        map.set(ev.event_id, ev);
+      } else {
+        const inA = eventInputTotal(prev);
+        const inB = eventInputTotal(ev);
+        if (inA !== null && inB !== null && relativeDiffExceeds(inA, inB, tol)) {
+          conflicts.push(`Input token mismatch >${tol * 100}% for event ${ev.event_id}: ${source}=${inA} vs ${source}=${inB}`);
+        }
+        const outA = eventOutputTotal(prev);
+        const outB = eventOutputTotal(ev);
+        if (outA !== null && outB !== null && relativeDiffExceeds(outA, outB, tol)) {
+          conflicts.push(`Output token mismatch >${tol * 100}% for event ${ev.event_id}: ${source}=${outA} vs ${source}=${outB}`);
+        }
+      }
+    }
+    return map;
+  };
 
-  const events = Array.from(merged.values()).map((v) => v.event);
+  const bySource: Array<{ name: string; map: Map<string, UsageEvent> }> = [
+    { name: 'gateway', map: dedupeSource('gateway', input.gateway_events) },
+    { name: 'home_harvest', map: dedupeSource('home_harvest', input.home_harvest_events) },
+    { name: 'execution_harvest', map: dedupeSource('execution_harvest', input.execution.harvested_usage_events) },
+  ].filter((s) => s.map.size > 0);
+
+  // Strict source priority: gateway > home_harvest > execution_harvest (CI-2: never double-count across sources)
+  const primary = bySource[0];
+  const events = primary ? Array.from(primary.map.values()) : [];
+
+  const sumMemberTotals = (evList: UsageEvent[]): { input: number | null; output: number | null } => {
+    const memberEvs = evList.filter((e) => e.component === 'member' || e.component === 'subagent' || e.component === 'tool');
+    if (memberEvs.length === 0) return { input: null, output: null };
+    const ins = memberEvs.map(eventInputTotal);
+    const outs = memberEvs.map(eventOutputTotal);
+    return {
+      input: ins.every((v) => v !== null) ? (ins as number[]).reduce((a, b) => a + b, 0) : null,
+      output: outs.every((v) => v !== null) ? (outs as number[]).reduce((a, b) => a + b, 0) : null,
+    };
+  };
+
+  // Cross-check primary source against every secondary source (by event_id AND aggregate totals > 1% tolerance)
+  if (primary && bySource.length > 1) {
+    const primaryTotals = sumMemberTotals(events);
+    for (let i = 1; i < bySource.length; i++) {
+      const sec = bySource[i]!;
+      let anySharedEventId = false;
+      for (const [evId, secEv] of sec.map.entries()) {
+        const primEv = primary.map.get(evId);
+        if (!primEv) continue;
+        anySharedEventId = true;
+        const inA = eventInputTotal(primEv);
+        const inB = eventInputTotal(secEv);
+        if (inA !== null && inB !== null && relativeDiffExceeds(inA, inB, tol)) {
+          conflicts.push(`Input token mismatch >${tol * 100}% for event ${evId}: ${primary.name}=${inA} vs ${sec.name}=${inB}`);
+        }
+        const outA = eventOutputTotal(primEv);
+        const outB = eventOutputTotal(secEv);
+        if (outA !== null && outB !== null && relativeDiffExceeds(outA, outB, tol)) {
+          conflicts.push(`Output token mismatch >${tol * 100}% for event ${evId}: ${primary.name}=${outA} vs ${sec.name}=${outB}`);
+        }
+      }
+      if (!anySharedEventId) {
+        const secTotals = sumMemberTotals(Array.from(sec.map.values()));
+        if (primaryTotals.input !== null && secTotals.input !== null && relativeDiffExceeds(primaryTotals.input, secTotals.input, tol)) {
+          conflicts.push(
+            `Cross-source input total diverges >${tol * 100}%: ${primary.name}=${primaryTotals.input} vs ${sec.name}=${secTotals.input}`,
+          );
+        }
+        if (
+          primaryTotals.output !== null &&
+          secTotals.output !== null &&
+          relativeDiffExceeds(primaryTotals.output, secTotals.output, tol)
+        ) {
+          conflicts.push(
+            `Cross-source output total diverges >${tol * 100}%: ${primary.name}=${primaryTotals.output} vs ${sec.name}=${secTotals.output}`,
+          );
+        }
+      }
+    }
+  }
 
   // Cross-check total against usage_raw when both are present and complete (CI-1 check)
   const rawComplete = input.execution.usage_raw.length > 0 && input.execution.usage_raw.every((r) => r.usage_complete);
