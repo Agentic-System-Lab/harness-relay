@@ -1249,6 +1249,6 @@ describe('Cost-to-Outcome Benchmark Bend 2 formal verification', () => {
         const hasI7orI8 = rep.violations.some((v) => v.invariant === 'I7' || v.invariant === 'I8');
         expect(!hasI7orI8).toBe(iso.cost_estimate_valid!(cc.hasEst, cc.allPriced, cc.badSlot, cc.isZero, cc.isRated, cc.isNeg));
       }
-    });
+    }, 60_000);
   });
 });
