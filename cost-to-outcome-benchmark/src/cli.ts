@@ -9,7 +9,8 @@
  * - `smoke-relay`: spawns a real Harness Relay server + MeteringGatewayServer and runs a 1-trial
  *   smoke execution (supports `--provider`, `--bin`, `--upstream`, `--model`, `--api-key`, `--store`).
  * - `materialize-suite`: deterministically materializes frozen bases B1–B6 git repos + `manifest.json`.
- * - `verify-admission`: executes the Phase 3 governance, contamination, and 3/3 reference admission gate.
+ * - `verify-admission`: executes the Phase 3 governance, contamination, and 3/3 reference admission gate (supports `--set` & `--scenario`).
+ * - `run-suite-smoke`: runs a materialized Phase 3 task end-to-end through a real Relay server + MeteringGatewayServer + Phase 3 deterministic grader.
  */
 
 import fs from 'node:fs';
@@ -23,6 +24,7 @@ import {
   type HarnessProvider,
   type LogicalSlotResult,
   type ScenarioId,
+  type TaskSet,
 } from './contracts/types.ts';
 import { assembleLogicalSlotResult, computeExecutionCostRecord } from './cost/costEngine.ts';
 import { MeteringGatewayServer } from './cost/gatewayServer.ts';
@@ -41,9 +43,10 @@ import { createLockedBatchPlan } from './runner/planner.ts';
 import { RelayPodDriver } from './runner/relayPodDriver.ts';
 import { ContentAddressableStore } from './store/cas.ts';
 import { BenchmarkCatalog } from './store/catalog.ts';
-import { runSuiteAdmission } from './suite/admission.ts';
+import { runSuiteAdmissionAsync } from './suite/admission.ts';
 import { BASE_DEFINITIONS, BASE_IDS, materializeAllBases } from './suite/bases.ts';
-import { getPhase3PilotTasks } from './suite/tasks.ts';
+import { runMaterializedTaskThroughRelay } from './suite/runnerBridge.ts';
+import { getPhase3PilotTasks, getPhase3TaskById } from './suite/tasks.ts';
 
 function parseArgs(argv: string[]): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
@@ -567,7 +570,8 @@ function runMaterializeSuite(args: Record<string, string | boolean>): void {
   console.log(`Manifest written: ${manifestPath}`);
 }
 
-function runVerifyAdmission(args: Record<string, string | boolean>): void {
+async function runVerifyAdmission(args: Record<string, string | boolean>): Promise<void> {
+  const VALID_SETS = ['smoke', 'dev', 'frontier', 'anchor', 'all'] as const;
   let scenarioFilter: ScenarioId | undefined;
   if (typeof args.scenario === 'string') {
     if (!SCENARIOS.includes(args.scenario as ScenarioId)) {
@@ -577,12 +581,27 @@ function runVerifyAdmission(args: Record<string, string | boolean>): void {
     scenarioFilter = args.scenario as ScenarioId;
   }
 
+  let setFilter: TaskSet | undefined;
+  if (typeof args.set === 'string') {
+    if (!(VALID_SETS as readonly string[]).includes(args.set)) {
+      console.error(`Invalid --set '${args.set}'. Valid values: ${VALID_SETS.join(', ')}`);
+      process.exit(1);
+    }
+    if (args.set !== 'all') {
+      setFilter = args.set as TaskSet;
+    }
+  }
+
+  const startedAt = Date.now();
   const tasks = getPhase3PilotTasks();
-  const report = runSuiteAdmission(tasks, { scenario: scenarioFilter, runs: 3 });
+  const report = await runSuiteAdmissionAsync(tasks, { scenario: scenarioFilter, set: setFilter, runs: 3 });
+  const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+  const s = report.governance.summary;
 
   console.log('=== Phase 3 Pilot Suite v0 Admission & Contamination Gate ===');
   console.log(
-    `Governance Gate: ${report.governance.passed ? 'PASS' : 'FAIL'} (tasks=${report.governance.summary.totalTasks}, eng=${report.governance.summary.engineeringCount}, pro=${report.governance.summary.professionalCount}, anchors=${report.governance.summary.anchorCount})`,
+    `Governance Gate: ${report.governance.passed ? 'PASS' : 'FAIL'} ` +
+      `(total=${s.totalTasks}, frontier=${s.bySet.frontier}, smoke=${s.bySet.smoke}, dev=${s.bySet.dev}, anchor=${s.bySet.anchor}, eng=${s.engineeringCount}, pro=${s.professionalCount})`,
   );
   for (const err of report.governance.errors) {
     console.error(`  [GOV ERROR] ${err}`);
@@ -632,10 +651,68 @@ function runVerifyAdmission(args: Record<string, string | boolean>): void {
 
   console.log('');
   const passedCount = report.results.filter((r) => r.passed).length;
-  console.log(`Admission Summary: ${passedCount}/${report.results.length} tasks passed | Overall: ${report.passed ? 'PASS' : 'FAIL'}`);
+  console.log(
+    `Admission Summary: ${passedCount}/${report.results.length} tasks passed in ${elapsedSec}s | Overall: ${report.passed ? 'PASS' : 'FAIL'}`,
+  );
   if (!report.passed) {
     process.exit(1);
   }
+}
+
+async function runSuiteSmoke(args: Record<string, string | boolean>): Promise<void> {
+  const taskId = typeof args.task === 'string' ? args.task : 'sm-impl-01';
+  const taskSpec = getPhase3TaskById(taskId);
+  if (!taskSpec) {
+    console.error(`Unknown Phase 3 task '${taskId}'. Example valid IDs: sm-impl-01, fr-finance_audit-01, fr-legal_contract-01`);
+    process.exit(1);
+  }
+
+  const provider = (typeof args.provider === 'string' ? args.provider : 'claude') as HarnessProvider;
+  const bin = typeof args.bin === 'string' ? args.bin : undefined;
+  const model = typeof args.model === 'string' ? args.model : 'claude-opus-4-6-20260205';
+  const upstream = typeof args.upstream === 'string' ? args.upstream : process.env.UPSTREAM_BASE_URL;
+  const apiKey = typeof args['api-key'] === 'string' ? args['api-key'] : process.env.GATEWAY_API_KEY;
+  const storeDir = path.resolve(
+    typeof args.store === 'string' ? args.store : path.resolve(import.meta.dirname, '../bench-store-suite-smoke'),
+  );
+  const relayRepoRoot = path.resolve(import.meta.dirname, '../..');
+
+  const res = await runMaterializedTaskThroughRelay({
+    taskSpec,
+    relayRepoRoot,
+    storeDir,
+    provider,
+    cliBin: bin,
+    modelId: model,
+    upstreamBaseUrl: upstream,
+    upstreamApiKey: apiKey,
+  });
+
+  console.log(`=== Phase 3 Suite Smoke Complete (${taskSpec.task.task_id}) ===`);
+  console.log(
+    JSON.stringify(
+      {
+        task_id: taskSpec.task.task_id,
+        scenario: taskSpec.task.scenario,
+        set: taskSpec.task.set,
+        base_id: taskSpec.baseId,
+        validity: res.execution.validity,
+        terminal_state: res.execution.terminal_state,
+        start_snapshot_tree: res.execution.start_check.start_snapshot?.tree ?? null,
+        final_snapshot_tree: res.execution.final_snapshot?.tree ?? null,
+        modified_files: res.deterministicOutcome.modified_files,
+        protected_path_violations: res.deterministicOutcome.protected_path_violations,
+        d_pass: res.deterministicOutcome.d_pass,
+        d_score: res.deterministicOutcome.d_score,
+        grade_success: res.grade.success,
+        cost_ref_usd: res.cost.cost_ref_usd,
+        slot_success: res.slotResult.success,
+        gateway_events: res.gatewayEvents.length,
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 const cmd = process.argv[2] ?? 'offline-demo';
@@ -656,10 +733,12 @@ if (cmd === 'offline-demo') {
 } else if (cmd === 'materialize-suite') {
   runMaterializeSuite(args);
 } else if (cmd === 'verify-admission') {
-  runVerifyAdmission(args);
+  await runVerifyAdmission(args);
+} else if (cmd === 'run-suite-smoke') {
+  await runSuiteSmoke(args);
 } else {
   console.error(
-    `Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", "smoke-relay", "materialize-suite", or "verify-admission".`,
+    `Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", "smoke-relay", "materialize-suite", "verify-admission", or "run-suite-smoke".`,
   );
   process.exit(1);
 }

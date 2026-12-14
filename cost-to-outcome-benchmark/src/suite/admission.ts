@@ -26,8 +26,8 @@ import {
   type TaskDefinition,
   type TaskSet,
 } from '../contracts/types.ts';
-import { materializeBase, type BaseId } from './bases.ts';
-import { gradeWorkspaceDeterministic, type DeterministicGradingOutcome } from './graders.ts';
+import { materializeBase, type BaseId, type MaterializedBase } from './bases.ts';
+import { gradeWorkspaceDeterministic, gradeWorkspaceDeterministicAsync, type DeterministicGradingOutcome } from './graders.ts';
 import type { Phase3TaskSpec } from './tasks.ts';
 
 export interface GovernanceValidationOptions {
@@ -208,14 +208,23 @@ export function applySolutionOverlays(workspaceDir: string, overlays: Record<str
  * 3. Apply reference solution overlays
  * 4. Grade `runs` times (default 3) confirming 3/3 passes and zero `protected_paths` violations
  */
-export function runTaskAdmission(taskSpec: Phase3TaskSpec, options: { runs?: number } = {}): TaskAdmissionResult {
+export function runTaskAdmission(
+  taskSpec: Phase3TaskSpec,
+  options: { runs?: number; baseTemplates?: ReadonlyMap<BaseId, MaterializedBase> } = {},
+): TaskAdmissionResult {
   const runs = options.runs ?? 3;
   const started = Date.now();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `c2o-admit-${taskSpec.task.task_id}-`));
 
   try {
     const baseDir = path.join(tmpDir, taskSpec.baseId);
-    const mat = materializeBase(taskSpec.baseId, baseDir);
+    const tpl = options.baseTemplates?.get(taskSpec.baseId);
+    const mat: MaterializedBase = tpl
+      ? (() => {
+          fs.cpSync(tpl.dir, baseDir, { recursive: true });
+          return { ...tpl, dir: baseDir };
+        })()
+      : materializeBase(taskSpec.baseId, baseDir);
 
     // Step 1: Unmodified base MUST fail deterministic grading
     const baseOutcome = gradeWorkspaceDeterministic({
@@ -277,23 +286,174 @@ export function runTaskAdmission(taskSpec: Phase3TaskSpec, options: { runs?: num
 
 export function runSuiteAdmission(
   tasks: readonly Phase3TaskSpec[],
-  options: { scenario?: ScenarioId; runs?: number } = {},
+  options: { scenario?: ScenarioId; set?: TaskSet; runs?: number; useBaseTemplateCache?: boolean } = {},
 ): SuiteAdmissionReport {
-  const selected = options.scenario ? tasks.filter((t) => t.task.scenario === options.scenario) : [...tasks];
+  const selected = tasks.filter(
+    (t) => (!options.scenario || t.task.scenario === options.scenario) && (!options.set || t.task.set === options.set),
+  );
   const governance = validateSuiteGovernance(
     selected.map((t) => t.task),
     { allowPartialScenarios: Boolean(options.scenario) },
   );
 
-  const results: TaskAdmissionResult[] = [];
-  for (const spec of selected) {
-    results.push(runTaskAdmission(spec, { runs: options.runs ?? 3 }));
-  }
+  const useCache = options.useBaseTemplateCache ?? true;
+  let tplRoot: string | null = null;
+  const baseTemplates = new Map<BaseId, MaterializedBase>();
 
-  const allTasksPassed = results.length > 0 && results.every((r) => r.passed);
-  return {
-    governance,
-    results,
-    passed: governance.passed && allTasksPassed,
-  };
+  try {
+    if (useCache) {
+      tplRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'c2o-base-tpl-'));
+      const neededBases = new Set<BaseId>(selected.map((s) => s.baseId));
+      for (const baseId of neededBases) {
+        baseTemplates.set(baseId, materializeBase(baseId, path.join(tplRoot, baseId)));
+      }
+    }
+
+    const results: TaskAdmissionResult[] = [];
+    for (const spec of selected) {
+      results.push(runTaskAdmission(spec, { runs: options.runs ?? 3, baseTemplates: useCache ? baseTemplates : undefined }));
+    }
+
+    const allTasksPassed = results.length > 0 && results.every((r) => r.passed);
+    return {
+      governance,
+      results,
+      passed: governance.passed && allTasksPassed,
+    };
+  } finally {
+    if (tplRoot) {
+      fs.rmSync(tplRoot, { recursive: true, force: true });
+    }
+  }
+}
+
+export async function runTaskAdmissionAsync(
+  taskSpec: Phase3TaskSpec,
+  options: { runs?: number; baseTemplates?: ReadonlyMap<BaseId, MaterializedBase> } = {},
+): Promise<TaskAdmissionResult> {
+  const runs = options.runs ?? 3;
+  const started = Date.now();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `c2o-admit-${taskSpec.task.task_id}-`));
+
+  try {
+    const baseDir = path.join(tmpDir, taskSpec.baseId);
+    const tpl = options.baseTemplates?.get(taskSpec.baseId);
+    const mat: MaterializedBase = tpl
+      ? (() => {
+          fs.cpSync(tpl.dir, baseDir, { recursive: true });
+          return { ...tpl, dir: baseDir };
+        })()
+      : materializeBase(taskSpec.baseId, baseDir);
+
+    const baseOutcome = await gradeWorkspaceDeterministicAsync({
+      workspaceDir: baseDir,
+      snapshotCommit: mat.snapshotCommit,
+      protectedPaths: taskSpec.task.protected_paths,
+      checks: taskSpec.checks,
+      executionId: `admit_base_${taskSpec.task.task_id}`,
+    });
+
+    applySolutionOverlays(baseDir, taskSpec.referenceSolution);
+
+    let referencePasses = 0;
+    let lastReferenceOutcome!: DeterministicGradingOutcome;
+    const allProtectedViolations = new Set<string>();
+
+    for (let i = 1; i <= runs; i++) {
+      const outcome = await gradeWorkspaceDeterministicAsync({
+        workspaceDir: baseDir,
+        snapshotCommit: mat.snapshotCommit,
+        protectedPaths: taskSpec.task.protected_paths,
+        checks: taskSpec.checks,
+        executionId: `admit_ref_${taskSpec.task.task_id}_r${i}`,
+      });
+      lastReferenceOutcome = outcome;
+      for (const v of outcome.protected_path_violations) {
+        allProtectedViolations.add(v);
+      }
+      if (outcome.d_pass && outcome.protected_path_violations.length === 0) {
+        referencePasses++;
+      }
+    }
+
+    const protectedViolations = [...allProtectedViolations];
+    const passed = !baseOutcome.d_pass && referencePasses === runs && protectedViolations.length === 0;
+
+    return {
+      task_id: taskSpec.task.task_id,
+      scenario: taskSpec.task.scenario,
+      set: taskSpec.task.set,
+      baseId: taskSpec.baseId,
+      snapshotCommit: mat.snapshotCommit,
+      expectedBaseTree: mat.expectedBaseTree,
+      basePasses: baseOutcome.d_pass,
+      referencePasses,
+      referenceTotal: runs,
+      protectedViolations,
+      passed,
+      durationMs: Date.now() - started,
+      baseOutcome,
+      lastReferenceOutcome,
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Parallel async suite admission runner using cached base templates (`fs.cpSync`) and
+ * bounded concurrency so all 88 tasks x 3 reference runs complete in ~10-15 seconds.
+ */
+export async function runSuiteAdmissionAsync(
+  tasks: readonly Phase3TaskSpec[],
+  options: { scenario?: ScenarioId; set?: TaskSet; runs?: number; concurrency?: number; useBaseTemplateCache?: boolean } = {},
+): Promise<SuiteAdmissionReport> {
+  const selected = tasks.filter(
+    (t) => (!options.scenario || t.task.scenario === options.scenario) && (!options.set || t.task.set === options.set),
+  );
+  const governance = validateSuiteGovernance(
+    selected.map((t) => t.task),
+    { allowPartialScenarios: Boolean(options.scenario) },
+  );
+
+  const useCache = options.useBaseTemplateCache ?? true;
+  const concurrency = Math.max(1, Math.min(options.concurrency ?? Math.min(8, os.cpus().length || 4), selected.length || 1));
+  let tplRoot: string | null = null;
+  const baseTemplates = new Map<BaseId, MaterializedBase>();
+
+  try {
+    if (useCache) {
+      tplRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'c2o-base-tpl-'));
+      const neededBases = new Set<BaseId>(selected.map((s) => s.baseId));
+      for (const baseId of neededBases) {
+        baseTemplates.set(baseId, materializeBase(baseId, path.join(tplRoot, baseId)));
+      }
+    }
+
+    const results = new Array<TaskAdmissionResult>(selected.length);
+    let cursor = 0;
+
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= selected.length) break;
+        results[idx] = await runTaskAdmissionAsync(selected[idx]!, {
+          runs: options.runs ?? 3,
+          baseTemplates: useCache ? baseTemplates : undefined,
+        });
+      }
+    });
+    await Promise.all(workers);
+
+    const allTasksPassed = results.length > 0 && results.every((r) => r.passed);
+    return {
+      governance,
+      results,
+      passed: governance.passed && allTasksPassed,
+    };
+  } finally {
+    if (tplRoot) {
+      fs.rmSync(tplRoot, { recursive: true, force: true });
+    }
+  }
 }

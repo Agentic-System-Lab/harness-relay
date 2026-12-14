@@ -147,10 +147,12 @@ export interface RelayPodDriverOptions {
   cli_bins?: Partial<Record<HarnessProvider, string>>;
   /** Optional live MeteringGatewayServer for API-routed trials */
   gateway_server?: MeteringGatewayServer;
+  /** Optional deterministic workspace materializer (e.g., Phase 3 `materializeBase`) */
+  materialize_workspace_for_task?: (task: TaskDefinition, workspaceDir: string) => { snapshot_commit: string; expected_base_tree: string };
   /** Optional seed files builder per task (defaults to README + src/index.ts) */
   seed_files_for_task?: (task: TaskDefinition) => Record<string, string>;
-  /** Optional real deterministic check runner executed on frozen workspace */
-  run_deterministic_checks?: (task: TaskDefinition, workspaceDir: string) => Promise<Record<string, boolean>>;
+  /** Optional real deterministic check runner executed on frozen workspace before pod teardown */
+  run_deterministic_checks?: (task: TaskDefinition, workspaceDir: string, executionId: string) => Promise<Record<string, boolean>>;
   /** Optional extra PATH directories (e.g., e2e fake-cli bin dir) */
   extra_path_dirs?: string[];
   /** Optional extra server env overrides */
@@ -238,13 +240,25 @@ export class RelayPodDriver implements TrialPodDriver {
       fs.mkdirSync(dir, { recursive: true });
     }
 
-    const seedFiles = this.opts.seed_files_for_task
-      ? this.opts.seed_files_for_task(params.task)
-      : {
-          'README.md': `# Workspace for ${params.task.scenario}\n`,
-          'src/index.ts': 'export const ok = true;\n',
-        };
-    const seed = initTaskSeedWorkspace(workspaceDir, seedFiles, snapshotGitDir);
+    const seed = this.opts.materialize_workspace_for_task
+      ? (() => {
+          const mat = this.opts.materialize_workspace_for_task!(params.task, workspaceDir);
+          return {
+            workspace_dir: workspaceDir,
+            snapshot_commit: mat.snapshot_commit,
+            expected_base_tree: mat.expected_base_tree,
+          };
+        })()
+      : initTaskSeedWorkspace(
+          workspaceDir,
+          this.opts.seed_files_for_task
+            ? this.opts.seed_files_for_task(params.task)
+            : {
+                'README.md': `# Workspace for ${params.task.scenario}\n`,
+                'src/index.ts': 'export const ok = true;\n',
+              },
+          snapshotGitDir,
+        );
     const headCommit = runGit(workspaceDir, ['rev-parse', 'HEAD']);
     const gitStatus = runGit(workspaceDir, ['status', '--porcelain']);
     const startSnap = captureIsolatedSnapshot(workspaceDir, snapshotGitDir, headCommit);
@@ -752,7 +766,7 @@ export class RelayPodDriver implements TrialPodDriver {
 
     const harvestedEvents = gatewayEvents.length > 0 ? gatewayEvents : homeEvents;
     const checkPasses = this.opts.run_deterministic_checks
-      ? await this.opts.run_deterministic_checks(params.task, pod.workspace_dir)
+      ? await this.opts.run_deterministic_checks(params.task, pod.workspace_dir, params.execution_id)
       : Object.fromEntries(params.task.graders.deterministic.map((c) => [c.id, terminalState === 'completed']));
 
     const allChecksPass = Object.values(checkPasses).every(Boolean);
@@ -817,6 +831,58 @@ export class RelayPodDriver implements TrialPodDriver {
       fs.rmSync(pod.root_dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
       // Best-effort cleanup of disposable temp dir
+    }
+  }
+
+  /**
+   * Convenience single-trial lifecycle helper: provisions a fresh pod, executes the trial,
+   * runs optional post-freeze inspection while workspace is still mounted, and always tears down.
+   */
+  async executeTrial(params: {
+    execution_id: string;
+    task: TaskDefinition;
+    harness: HarnessProvider;
+    sandbox_class: SandboxClass;
+    model_id: string;
+    model_resolved_id: string | null;
+    billing_provider: string | null;
+    billing_plan_id: string | null;
+    quota_pool_id: string | null;
+    attempt_prep?: number;
+    onApproval: (event: IncomingApprovalEvent) => Promise<{ allow: boolean }>;
+    onClarification: (questionIndex: number, question: string) => Promise<{ action: 'reply' | 'stop'; text?: string }>;
+    onFrozenWorkspace?: (workspaceDir: string, probe: PodProbeResult, outcome: TrialExecutionOutcome) => Promise<void> | void;
+  }): Promise<{ probe: PodProbeResult; outcome: TrialExecutionOutcome }> {
+    const probe = await this.provisionAndProbe({
+      execution_id: params.execution_id,
+      task: params.task,
+      harness: params.harness,
+      sandbox_class: params.sandbox_class,
+      attempt_prep: params.attempt_prep ?? 1,
+    });
+    try {
+      if (probe.pod_provision_failed) {
+        throw new Error(`Pod provisioning failed for ${params.execution_id}`);
+      }
+      const outcome = await this.runTrial({
+        execution_id: params.execution_id,
+        probe,
+        task: params.task,
+        harness: params.harness,
+        model_id: params.model_id,
+        model_resolved_id: params.model_resolved_id,
+        billing_provider: params.billing_provider,
+        billing_plan_id: params.billing_plan_id,
+        quota_pool_id: params.quota_pool_id,
+        onApproval: params.onApproval,
+        onClarification: params.onClarification,
+      });
+      if (params.onFrozenWorkspace) {
+        await params.onFrozenWorkspace(probe.workspace_path, probe, outcome);
+      }
+      return { probe, outcome };
+    } finally {
+      await this.destroyPod(probe.pod_id);
     }
   }
 }

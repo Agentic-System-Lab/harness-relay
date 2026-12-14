@@ -15,6 +15,7 @@
     "drain-inbox": "tsx src/cli.ts drain-inbox",
     "smoke-relay": "tsx src/cli.ts smoke-relay",
     "materialize-suite": "tsx src/cli.ts materialize-suite",
-    "verify-admission": "tsx src/cli.ts verify-admission"
+    "verify-admission": "tsx src/cli.ts verify-admission",
+    "suite-smoke": "tsx src/cli.ts run-suite-smoke"
   }
 }

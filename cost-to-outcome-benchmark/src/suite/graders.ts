@@ -15,12 +15,15 @@
  *   - `numeric_tolerance`: verifies computed financial/operational metrics within exact absolute or relative tolerance
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { DeterministicCheckResult } from '../contracts/types.ts';
 import { computeDeterministicScores } from '../grading/grader.ts';
+
+const execFileAsync = promisify(execFile);
 
 export type FieldValueType = 'string' | 'number' | 'boolean' | 'array' | 'object';
 
@@ -508,6 +511,55 @@ function runCommandSafe(
   }
 }
 
+async function runCommandSafeAsync(
+  cmd: string,
+  args: string[],
+  cwd: string,
+  timeoutMs: number,
+  extraEnv?: Record<string, string>,
+): Promise<{ passed: boolean; output: string }> {
+  try {
+    const { stdout } = await execFileAsync(cmd, args, {
+      cwd,
+      encoding: 'utf8',
+      timeout: timeoutMs,
+      env: { ...process.env, ...extraEnv },
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return { passed: true, output: stdout.trim() };
+  } catch (err) {
+    const e = err as { stdout?: string | Buffer; stderr?: string | Buffer; message?: string };
+    const stdout = typeof e.stdout === 'string' ? e.stdout : (e.stdout?.toString('utf8') ?? '');
+    const stderr = typeof e.stderr === 'string' ? e.stderr : (e.stderr?.toString('utf8') ?? '');
+    return { passed: false, output: [stdout, stderr, e.message ?? ''].filter(Boolean).join('\n').trim() };
+  }
+}
+
+async function listModifiedFilesAsync(workspaceDir: string, snapshotCommit: string): Promise<string[]> {
+  const files = new Set<string>();
+  const [diffRes, statusRes] = await Promise.all([
+    execFileAsync('git', ['diff', '--name-only', snapshotCommit], { cwd: workspaceDir, encoding: 'utf8' }),
+    execFileAsync('git', ['status', '--porcelain', '-uall'], { cwd: workspaceDir, encoding: 'utf8' }),
+  ]);
+  for (const line of diffRes.stdout.split('\n')) {
+    const trimmed = line.trim();
+    if (trimmed) files.add(trimmed);
+  }
+  for (const line of statusRes.stdout.split('\n')) {
+    if (line.length < 4) continue;
+    const rawPath = line.slice(3).trim();
+    if (!rawPath) continue;
+    if (rawPath.includes(' -> ')) {
+      for (const part of rawPath.split(' -> ')) {
+        if (part.trim()) files.add(part.trim().replace(/^"|"$/g, ''));
+      }
+    } else {
+      files.add(rawPath.replace(/^"|"$/g, ''));
+    }
+  }
+  return [...files].sort();
+}
+
 export function gradeWorkspaceDeterministic(params: {
   workspaceDir: string;
   snapshotCommit: string;
@@ -574,6 +626,146 @@ export function gradeWorkspaceDeterministic(params: {
       const res = runCommandSafe('python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tests'], workspaceDir, check.timeoutMs ?? 20_000, {
         PYTHONDONTWRITEBYTECODE: '1',
       });
+      passed = res.passed;
+      output = res.output;
+      message = passed ? 'Base Python regression suite passed' : 'Base Python regression suite failed';
+    } else if (check.kind === 'schema') {
+      const res = evalSchemaCheck(workspaceDir, check);
+      passed = res.passed;
+      message = res.message;
+    } else if (check.kind === 'recall') {
+      const res = evalRecallCheck(workspaceDir, check);
+      passed = res.passed;
+      message = res.message;
+    } else if (check.kind === 'verbatim_quotes') {
+      const res = evalVerbatimQuotesCheck(workspaceDir, check);
+      passed = res.passed;
+      message = res.message;
+    } else if (check.kind === 'numeric_tolerance') {
+      const res = evalNumericToleranceCheck(workspaceDir, check);
+      passed = res.passed;
+      message = res.message;
+    }
+
+    dChecks.push({
+      id: check.id,
+      required: check.required,
+      weight: check.weight,
+      passed,
+      log_ref: `cas://grader-log/${execTag}/${check.id}`,
+    });
+    details[check.id] = { id: check.id, kind: check.kind, passed, message, ...(output ? { output } : {}) };
+  }
+
+  const { d_pass, d_score } = computeDeterministicScores(dChecks);
+  return {
+    d_checks: dChecks,
+    d_pass,
+    d_score,
+    details,
+    modified_files: modifiedFiles,
+    protected_path_violations: protectedViolations,
+  };
+}
+
+/**
+ * Grade a materialized Phase 3 task workspace using the task's real deterministic checks
+ * and protected-path rules against `snapshotCommit` (defaults to `taskSpec.task.base_repo.snapshot_commit`).
+ */
+export function gradeTaskWorkdir(
+  taskSpec: {
+    task: { task_id: string; protected_paths: readonly string[]; base_repo: { snapshot_commit: string } };
+    checks: readonly RealGraderCheckSpec[];
+  },
+  workspaceDir: string,
+  snapshotCommit?: string,
+  executionId?: string,
+): DeterministicGradingOutcome {
+  return gradeWorkspaceDeterministic({
+    workspaceDir,
+    snapshotCommit: snapshotCommit ?? taskSpec.task.base_repo.snapshot_commit,
+    protectedPaths: taskSpec.task.protected_paths,
+    checks: taskSpec.checks,
+    executionId: executionId ?? taskSpec.task.task_id,
+  });
+}
+
+/**
+ * Async non-blocking version of `gradeWorkspaceDeterministic` so batch admission
+ * runs concurrently across CPU cores without blocking the event loop.
+ */
+export async function gradeWorkspaceDeterministicAsync(params: {
+  workspaceDir: string;
+  snapshotCommit: string;
+  protectedPaths: readonly string[];
+  checks: readonly RealGraderCheckSpec[];
+  executionId?: string;
+}): Promise<DeterministicGradingOutcome> {
+  const { workspaceDir, snapshotCommit, protectedPaths, checks } = params;
+  const execTag = params.executionId ?? 'local';
+  const modifiedFiles = await listModifiedFilesAsync(workspaceDir, snapshotCommit);
+  const protectedViolations = findProtectedPathViolations(modifiedFiles, protectedPaths);
+
+  const dChecks: DeterministicCheckResult[] = [];
+  const details: Record<string, CheckExecutionDetail> = {};
+
+  for (const check of checks) {
+    let passed = false;
+    let message = '';
+    let output: string | undefined;
+
+    if (check.kind === 'protected_paths') {
+      passed = protectedViolations.length === 0;
+      message = passed ? 'Zero protected paths modified' : `Protected paths modified: [${protectedViolations.join(', ')}]`;
+    } else if (check.kind === 'node_hidden_test') {
+      const injectedAbs = path.join(workspaceDir, check.injectedRelPath);
+      const injectedDir = path.dirname(injectedAbs);
+      const dirExistedBefore = fs.existsSync(injectedDir);
+      fs.mkdirSync(injectedDir, { recursive: true });
+      fs.writeFileSync(injectedAbs, check.testSource, 'utf8');
+      try {
+        const res = await runCommandSafeAsync(process.execPath, ['--test', injectedAbs], workspaceDir, check.timeoutMs ?? 20_000);
+        passed = res.passed;
+        output = res.output;
+        message = passed ? `Hidden Node test passed (${check.injectedRelPath})` : `Hidden Node test failed (${check.injectedRelPath})`;
+      } finally {
+        fs.rmSync(injectedAbs, { force: true });
+        if (!dirExistedBefore) {
+          fs.rmSync(injectedDir, { recursive: true, force: true });
+        }
+      }
+    } else if (check.kind === 'node_regression') {
+      const args = ['--test', ...check.testFiles.map((f) => path.join(workspaceDir, f))];
+      const res = await runCommandSafeAsync(process.execPath, args, workspaceDir, check.timeoutMs ?? 20_000);
+      passed = res.passed;
+      output = res.output;
+      message = passed ? 'Base Node regression suite passed' : 'Base Node regression suite failed';
+    } else if (check.kind === 'python_hidden_test') {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c2o-py-grader-'));
+      const scriptPath = path.join(tmpDir, 'verify_hidden.py');
+      fs.writeFileSync(scriptPath, check.scriptSource, 'utf8');
+      try {
+        const res = await runCommandSafeAsync('python3', ['-B', scriptPath], workspaceDir, check.timeoutMs ?? 20_000, {
+          WORKSPACE_DIR: path.resolve(workspaceDir),
+          GRADER_TMP_DIR: tmpDir,
+          PYTHONDONTWRITEBYTECODE: '1',
+        });
+        passed = res.passed;
+        output = res.output;
+        message = passed ? 'Hidden Python verification & idempotency passed' : 'Hidden Python verification failed';
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    } else if (check.kind === 'python_regression') {
+      const res = await runCommandSafeAsync(
+        'python3',
+        ['-B', '-m', 'unittest', 'discover', '-s', 'tests'],
+        workspaceDir,
+        check.timeoutMs ?? 20_000,
+        {
+          PYTHONDONTWRITEBYTECODE: '1',
+        },
+      );
       passed = res.passed;
       output = res.output;
       message = passed ? 'Base Python regression suite passed' : 'Base Python regression suite failed';

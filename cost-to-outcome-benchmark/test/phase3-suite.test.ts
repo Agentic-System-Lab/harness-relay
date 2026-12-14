@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SCENARIOS, type TaskDefinition } from '../src/contracts/types.ts';
-import { applySolutionOverlays, runSuiteAdmission, validateSuiteGovernance } from '../src/suite/admission.ts';
+import { applySolutionOverlays, runSuiteAdmissionAsync, validateSuiteGovernance } from '../src/suite/admission.ts';
 import { BASE_IDS, materializeAllBases, materializeBase } from '../src/suite/bases.ts';
 import { gradeWorkspaceDeterministic } from '../src/suite/graders.ts';
 import { getPhase3PilotTasks } from '../src/suite/tasks.ts';
@@ -35,26 +35,57 @@ describe('Phase 3: Real Pilot Suite v0 Materializer, Deterministic Graders & Adm
     });
   });
 
-  it('passes full base-fails + 3/3 reference-passes admission across ALL 8 scenarios (16 tasks)', { timeout: 60_000 }, () => {
-    const tasks = getPhase3PilotTasks();
-    expect(tasks.length).toBe(16);
+  it(
+    'passes full 88-task governance & base-fails + 3/3 reference-passes admission across ALL 8 scenarios (48 frontier, 16 smoke, 16 dev, 8 anchor)',
+    { timeout: 60_000 },
+    async () => {
+      const tasks = getPhase3PilotTasks();
+      expect(tasks.length).toBe(88);
 
-    const coveredScenarios = new Set(tasks.map((t) => t.task.scenario));
-    expect(coveredScenarios.size).toBe(SCENARIOS.length);
+      const coveredScenarios = new Set(tasks.map((t) => t.task.scenario));
+      expect(coveredScenarios.size).toBe(SCENARIOS.length);
 
-    const report = runSuiteAdmission(tasks, { runs: 3 });
-    expect(report.governance.passed).toBe(true);
-    expect(report.governance.summary.engineeringCount).toBe(8);
-    expect(report.governance.summary.professionalCount).toBe(8);
-    expect(report.passed).toBe(true);
+      // Distinct task_family_id across all 88 tasks
+      const allFamilies = new Set(tasks.map((t) => t.task.task_family_id));
+      expect(allFamilies.size).toBe(88);
 
-    for (const r of report.results) {
-      expect(r.basePasses, `${r.task_id} unmodified base should fail`).toBe(false);
-      expect(r.referencePasses, `${r.task_id} reference should pass 3/3`).toBe(3);
-      expect(r.protectedViolations, `${r.task_id} should have zero protected-path violations`).toEqual([]);
-      expect(r.passed, `${r.task_id} admission should pass`).toBe(true);
-    }
-  });
+      // Realistic difficulty spread across L1-L4
+      const allDifficulties = new Set(tasks.map((t) => t.task.difficulty));
+      expect([...allDifficulties].sort()).toEqual(['L1', 'L2', 'L3', 'L4']);
+      const frontierDifficulties = new Set(tasks.filter((t) => t.task.set === 'frontier').map((t) => t.task.difficulty));
+      expect([...frontierDifficulties].sort()).toEqual(['L2', 'L3', 'L4']);
+
+      // Exact anchor provenance check
+      const anchors = tasks.filter((t) => t.task.set === 'anchor');
+      expect(anchors.length).toBe(8);
+      for (const a of anchors) {
+        expect(a.task.source.startsWith('public_anchor:')).toBe(true);
+        expect(a.task.visibility).toBe('public_anchor');
+      }
+
+      const report = await runSuiteAdmissionAsync(tasks, { runs: 3 });
+      expect(report.governance.passed).toBe(true);
+      expect(report.governance.warnings).toEqual([]);
+      expect(report.governance.summary.totalTasks).toBe(88);
+      expect(report.governance.summary.bySet.frontier).toBe(48);
+      expect(report.governance.summary.bySet.smoke).toBe(16);
+      expect(report.governance.summary.bySet.dev).toBe(16);
+      expect(report.governance.summary.bySet.anchor).toBe(8);
+      expect(report.governance.summary.engineeringCount).toBe(44);
+      expect(report.governance.summary.professionalCount).toBe(44);
+      for (const sc of SCENARIOS) {
+        expect(report.governance.summary.byScenario[sc]).toBe(11);
+      }
+      expect(report.passed).toBe(true);
+
+      for (const r of report.results) {
+        expect(r.basePasses, `${r.task_id} unmodified base should fail`).toBe(false);
+        expect(r.referencePasses, `${r.task_id} reference should pass 3/3`).toBe(3);
+        expect(r.protectedViolations, `${r.task_id} should have zero protected-path violations`).toEqual([]);
+        expect(r.passed, `${r.task_id} admission should pass`).toBe(true);
+      }
+    },
+  );
 
   it('negative grader test: protected-path tampering fails grading in both engineering and frozen corpus tasks', () => {
     const tasks = getPhase3PilotTasks();
