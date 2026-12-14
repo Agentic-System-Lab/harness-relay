@@ -36,6 +36,7 @@ import {
   type McpServerSpec,
   type RunOptions,
   type RunResult,
+  type RunUsage,
 } from './types';
 import { guardedNow, isGuarded, type WriteGuard } from '../writeGuard';
 
@@ -671,7 +672,7 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
   /** File paths of file-change items, to show what an approval request is about. */
   const filePaths = new Map<string, string>();
   const changed = new Map<string, Record<string, any>[]>();
-  let usage = { input: 0, output: 0, seen: false };
+  let usage = { input: 0, output: 0, cacheRead: 0, reasoning: 0, cacheReadSeen: false, reasoningSeen: false, seen: false };
   /** Each thread's total tokens at its last update (the turn's own, and its subagents'). */
   const threadTotals = new Map<string, number>();
   let mainThread: string | undefined;
@@ -809,9 +810,18 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
     if (typeof total === 'number' && total === threadTotals.get(thread)) return;
     if (typeof total === 'number') threadTotals.set(thread, total);
     if (last) {
+      const rd = typeof last.cachedInputTokens === 'number' && Number.isFinite(last.cachedInputTokens) ? last.cachedInputTokens : undefined;
+      const rs =
+        typeof last.reasoningOutputTokens === 'number' && Number.isFinite(last.reasoningOutputTokens)
+          ? last.reasoningOutputTokens
+          : undefined;
       usage = {
         input: usage.input + (last.inputTokens ?? 0),
         output: usage.output + (last.outputTokens ?? 0),
+        cacheRead: usage.cacheRead + (rd ?? 0),
+        reasoning: usage.reasoning + (rs ?? 0),
+        cacheReadSeen: usage.cacheReadSeen || rd !== undefined,
+        reasoningSeen: usage.reasoningSeen || rs !== undefined,
         seen: true,
       };
     }
@@ -953,8 +963,15 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
     changes(itemId: string): Record<string, any>[] {
       return changed.get(itemId) ?? [];
     },
-    get usage() {
-      return usage.seen ? { inputTokens: usage.input, outputTokens: usage.output } : {};
+    get usage(): RunUsage {
+      if (!usage.seen) return {};
+      return {
+        inputTokens: usage.input,
+        outputTokens: usage.output,
+        ...(usage.cacheReadSeen ? { cacheReadTokens: usage.cacheRead } : {}),
+        ...(usage.reasoningSeen ? { reasoningTokens: usage.reasoning } : {}),
+        ...(usage.cacheReadSeen || usage.reasoningSeen ? { usageSemantics: 'codex_inclusive' as const } : {}),
+      };
     },
     /** The last agent message's text, as JSON (a turn given an `outputSchema` answers in it); undefined when it is not JSON. */
     get structured(): unknown {
@@ -1197,19 +1214,36 @@ const codexTurnRunner: AgentRunner = {
       const turn = await turnDone;
       updates.finish();
 
-      if (userAborted) throw new AgentRunError(t().stopped, true);
+      const partialUsage = () => (updates.usage.inputTokens !== undefined ? updates.usage : undefined);
+      if (userAborted) throw new AgentRunError(t().stopped, true, partialUsage(), undefined, false);
       if (turn.status === 'failed' || turn.status === 'interrupted') {
         const err = turn.error ?? {};
         const message = [err.message, err.additionalDetails].filter(Boolean).join('\n') || failure;
         // Codex says what kind of failure it was: Harness Relay tries again, or moves the turn, by it.
-        throw new AgentRunError(message || t().exitedWithoutTurn('codex', null), false, undefined, codexErrorKind(err.codexErrorInfo));
+        throw new AgentRunError(
+          message || t().exitedWithoutTurn('codex', null),
+          false,
+          partialUsage(),
+          codexErrorKind(err.codexErrorInfo),
+          false,
+        );
       }
       const structured = outputSchema ? updates.structured : undefined;
       return { sessionId: threadId, ...updates.usage, ...(structured !== undefined ? { structured } : {}) };
     } catch (err) {
-      if (userAborted) throw new AgentRunError(t().stopped, true);
-      if (err instanceof AgentRunError) throw err;
-      throw new AgentRunError(err instanceof Error ? err.message : String(err));
+      const partialUsage = updates.usage.inputTokens !== undefined ? updates.usage : undefined;
+      if (userAborted) {
+        if (err instanceof AgentRunError && err.aborted) {
+          err.usage ??= partialUsage;
+          throw err;
+        }
+        throw new AgentRunError(t().stopped, true, partialUsage, undefined, false);
+      }
+      if (err instanceof AgentRunError) {
+        err.usage ??= partialUsage;
+        throw err;
+      }
+      throw new AgentRunError(err instanceof Error ? err.message : String(err), false, partialUsage, undefined, false);
     } finally {
       o.onSteer?.(undefined);
       o.signal.removeEventListener('abort', onAbort);

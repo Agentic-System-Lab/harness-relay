@@ -1038,6 +1038,9 @@ const MIGRATIONS: string[] = [
   // configured in Settings → Members and inherited when a member sets no override of its own.
   `ALTER TABLE provider_settings ADD COLUMN default_limits TEXT NOT NULL DEFAULT '';
   ALTER TABLE provider_accounts ADD COLUMN default_limits TEXT NOT NULL DEFAULT '';`,
+  // 79: RB1–RB4 per-turn telemetry JSON (`cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `aiCredits`,
+  // `usageSemantics`, `usageComplete`, `runConfig`, `attempts[]`) persisted alongside scalar message columns.
+  `ALTER TABLE messages ADD COLUMN meta_extra TEXT;`,
 ];
 
 /**

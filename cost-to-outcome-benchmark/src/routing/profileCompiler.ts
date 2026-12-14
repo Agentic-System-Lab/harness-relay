@@ -498,6 +498,6 @@ export function compileRoutingProfile(l0: BenchL0Export, options: { compiledAt?:
 
   return {
     ...profileBody,
-    profile_id: `rp_${sha256Object(profileBody).slice(0, 12)}`,
+    profile_id: sha256Object(profileBody),
   };
 }

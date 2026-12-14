@@ -101,7 +101,13 @@ describe('codex app-server events', () => {
       { type: 'text', text: 'Tests pass.' },
       { type: 'text_end' },
     ]);
-    expect(h.usage).toEqual({ inputTokens: 150, outputTokens: 12 });
+    expect(h.usage).toEqual({
+      inputTokens: 150,
+      outputTokens: 12,
+      cacheReadTokens: 80,
+      reasoningTokens: 5,
+      usageSemantics: 'codex_inclusive',
+    });
   });
 
   it('reports failed and declined commands', () => {
@@ -324,7 +330,13 @@ describe("codex subagents and notes about its own run (shapes from Codex 0.167.0
     usage('thr-a', 40, 4, 44); // the same count again
     usage('main', 20, 2, 132);
     usage('thr-other', 999, 99, 1098); // no thread of this turn's
-    expect(h.usage).toEqual({ inputTokens: 160, outputTokens: 16 });
+    expect(h.usage).toEqual({
+      inputTokens: 160,
+      outputTokens: 16,
+      cacheReadTokens: 0,
+      reasoningTokens: 0,
+      usageSemantics: 'codex_inclusive',
+    });
   });
 
   it('cuts off a subagent still at work when the turn ends, and notes compaction and a rerouted model', () => {
@@ -1011,9 +1023,25 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       // Its agent messages, the last one the answer (in the shape outputSchema asks for, when it does).
       for (const [i, text] of JSON.parse(process.env.FAKE_CODEX_SAYS || '[]').entries())
         out({ method: 'item/completed', params: { threadId: 'thr-1', item: { type: 'agentMessage', id: 'msg-' + i, text } } });
+      if (process.env.FAKE_CODEX_EMIT_USAGE) {
+        out({
+          method: 'thread/tokenUsage/updated',
+          params: {
+            threadId: 'thr-1',
+            turnId: 'turn-1',
+            tokenUsage: {
+              last: { inputTokens: 1200, cachedInputTokens: 300, outputTokens: 250, reasoningOutputTokens: 80 },
+              total: { totalTokens: 1450 },
+            },
+          },
+        });
+      }
       if (process.env.FAKE_CODEX_TURN_FAILS) {
         const error = JSON.parse(process.env.FAKE_CODEX_TURN_FAILS);
         return setTimeout(() => out({ method: 'turn/completed', params: { threadId: 'thr-1', turn: { id: 'turn-1', status: 'failed', error } } }), 50);
+      }
+      if (process.env.FAKE_CODEX_HANG_TURN) {
+        return;
       }
       if (process.env.FAKE_CODEX_PROFILE_FAILS && profiled) {
         const error = { message: 'failed to load workspace requirements: invalid input parameter' };
@@ -1425,6 +1453,43 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     stop.abort();
     await expect(r.result).rejects.toMatchObject({ message: 'Stopped' });
     expect(r.methods()).not.toContain('turn/start');
+  });
+
+  it('preserves partial RB1 usage with usageComplete=false when a turn is aborted or fails mid-stream (C2/RB4)', async () => {
+    // 1. Mid-turn abort after tokenUsage notification
+    const stop = new AbortController();
+    const abortedRun = run({ FAKE_CODEX_EMIT_USAGE: '1', FAKE_CODEX_HANG_TURN: '1' }, stop.signal);
+    await vi.waitFor(() => expect(abortedRun.methods()).toContain('turn/start'));
+    await new Promise((r) => setTimeout(r, 80));
+    stop.abort();
+    await expect(abortedRun.result).rejects.toMatchObject({
+      aborted: true,
+      usageComplete: false,
+      usage: {
+        inputTokens: 1200,
+        outputTokens: 250,
+        cacheReadTokens: 300,
+        reasoningTokens: 80,
+        usageSemantics: 'codex_inclusive',
+      },
+    });
+
+    // 2. Failed turn after tokenUsage notification
+    const failedRun = run({
+      FAKE_CODEX_EMIT_USAGE: '1',
+      FAKE_CODEX_TURN_FAILS: JSON.stringify({ message: 'rate limit hit', codexErrorInfo: 'usageLimitExceeded' }),
+    });
+    await expect(failedRun.result).rejects.toMatchObject({
+      aborted: false,
+      usageComplete: false,
+      usage: {
+        inputTokens: 1200,
+        outputTokens: 250,
+        cacheReadTokens: 300,
+        reasoningTokens: 80,
+        usageSemantics: 'codex_inclusive',
+      },
+    });
   });
 });
 

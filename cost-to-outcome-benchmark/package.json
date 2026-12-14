@@ -7,6 +7,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --config vitest.config.ts",
+    "bend:check": "tsx scripts/bend-check.ts",
     "build:ui": "vite build --config vite.config.ts",
     "dev:ui": "vite --config vite.config.ts",
     "demo": "tsx src/cli.ts offline-demo",

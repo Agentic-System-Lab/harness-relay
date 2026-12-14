@@ -1712,7 +1712,14 @@ describe.skipIf(process.platform === 'win32')('a Copilot turn (with a stand-in c
   it('runs a turn in a home of its own, checks its sandbox, and asks it about nothing edit mode covers', async () => {
     const r = run('plain', {}, () => ({ allow: true }));
     const result = await withLang('en', () => copilotRunner.run(r.o));
-    expect(result).toEqual({ sessionId: 'da742fbc-21c4-4b31-8caa-aa52f7163c96', inputTokens: 30, outputTokens: 15 });
+    expect(result).toEqual({
+      sessionId: 'da742fbc-21c4-4b31-8caa-aa52f7163c96',
+      inputTokens: 30,
+      outputTokens: 15,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      usageSemantics: 'codex_inclusive',
+    });
     const start = r.log()[0]!;
     expect(start.argv).toEqual(['--acp', '--sandbox', `--secret-env-vars=${COPILOT_SECRET_VARS.join(',')}`, '--no-ask-user']);
     // Its own home: not the account's, without the variable that would allow everything, gone with the run.

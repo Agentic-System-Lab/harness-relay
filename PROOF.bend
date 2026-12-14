@@ -10,6 +10,7 @@ import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
 import ./bend/durable.bend as Dur
 import ./bend/budget_auth.bend as BudAuth
+import ./bend/telemetry_routing.bend as TelRoute
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -4435,3 +4436,223 @@ def Laws.auth_never_blind_retries_same_account(said, cont, r, rl, sw, sl, fb):
       is_retry_switch_if(Bool.and(fb, Nat.is_lt(sw, sl)))
     case False{} False{}:
       is_retry_switch_if(Bool.and(fb, Nat.is_lt(sw, sl)))
+
+# --- 18. RB3/RB4 Telemetry & Benchmark Routing-Profile Safety Gates ---------
+
+def Laws.rb4_incomplete_attempt_never_recovers(o, rc):
+  {==}
+
+def Laws.rb4_unconfirmed_failure_marks_turn_incomplete(prev):
+  match prev:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rb4_omitted_failure_marks_turn_incomplete(prev):
+  match prev:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rb4_unconfirmed_abort_marks_turn_incomplete(prev):
+  match prev:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rb4_omitted_abort_marks_turn_incomplete(prev):
+  match prev:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rb4_explicit_false_ok_marks_turn_incomplete(prev):
+  match prev:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.routing_off_stays_off(hp, ex, df):
+  {==}
+
+def Laws.routing_missing_profile_forces_off(req, ex, df):
+  match req:
+    case TelRoute.ModeOff{}:
+      {==}
+    case TelRoute.ModeAdvisory{}:
+      {==}
+    case TelRoute.ModeGuarded{}:
+      {==}
+    case TelRoute.ModeAuto{}:
+      {==}
+
+def Laws.routing_expired_profile_forces_off(req, hp, df):
+  match req hp:
+    case TelRoute.ModeOff{} _:
+      {==}
+    case TelRoute.ModeAdvisory{} False{}:
+      {==}
+    case TelRoute.ModeAdvisory{} True{}:
+      {==}
+    case TelRoute.ModeGuarded{} False{}:
+      {==}
+    case TelRoute.ModeGuarded{} True{}:
+      {==}
+    case TelRoute.ModeAuto{} False{}:
+      {==}
+    case TelRoute.ModeAuto{} True{}:
+      {==}
+
+def Laws.routing_budget_overflow_forces_off(req, hp, ex):
+  match req hp ex:
+    case TelRoute.ModeOff{} _ _:
+      {==}
+    case TelRoute.ModeAdvisory{} False{} _:
+      {==}
+    case TelRoute.ModeAdvisory{} True{} False{}:
+      {==}
+    case TelRoute.ModeAdvisory{} True{} True{}:
+      {==}
+    case TelRoute.ModeGuarded{} False{} _:
+      {==}
+    case TelRoute.ModeGuarded{} True{} False{}:
+      {==}
+    case TelRoute.ModeGuarded{} True{} True{}:
+      {==}
+    case TelRoute.ModeAuto{} False{} _:
+      {==}
+    case TelRoute.ModeAuto{} True{} False{}:
+      {==}
+    case TelRoute.ModeAuto{} True{} True{}:
+      {==}
+
+def Laws.routing_t4_never_upgrades(dd, ai, pd, di, wf, hc, pr):
+  {==}
+
+def Laws.routing_t0_never_upgrades(dd, ai, pd, di, wf, hc, pr):
+  {==}
+
+def Laws.routing_provisional_never_t1(tr, dd, ai, pd, di, wf, hc):
+  match tr dd ai:
+    case TelRoute.TierT4{} _ _:
+      {==}
+    case TelRoute.TierT0{} _ _:
+      {==}
+    case TelRoute.TierT1{} True{} _:
+      {==}
+    case TelRoute.TierT1{} False{} True{}:
+      {==}
+    case TelRoute.TierT1{} False{} False{}:
+      match pd di wf hc:
+        case True{} _ _ _:
+          {==}
+        case False{} True{} _ _:
+          {==}
+        case False{} False{} True{} _:
+          {==}
+        case False{} False{} False{} False{}:
+          {==}
+        case False{} False{} False{} True{}:
+          {==}
+    case TelRoute.TierT2{} True{} _:
+      {==}
+    case TelRoute.TierT2{} False{} True{}:
+      {==}
+    case TelRoute.TierT2{} False{} False{}:
+      match pd di wf:
+        case True{} _ _:
+          {==}
+        case False{} True{} _:
+          {==}
+        case False{} False{} True{}:
+          {==}
+        case False{} False{} False{}:
+          {==}
+    case TelRoute.TierT3{} True{} _:
+      {==}
+    case TelRoute.TierT3{} False{} True{}:
+      {==}
+    case TelRoute.TierT3{} False{} False{}:
+      {==}
+
+def Laws.routing_past_due_never_t1(tr, dd, ai, di, wf, hc, pr):
+  match tr dd ai:
+    case TelRoute.TierT4{} _ _:
+      {==}
+    case TelRoute.TierT0{} _ _:
+      {==}
+    case TelRoute.TierT1{} True{} _:
+      {==}
+    case TelRoute.TierT1{} False{} True{}:
+      {==}
+    case TelRoute.TierT1{} False{} False{}:
+      {==}
+    case TelRoute.TierT2{} True{} _:
+      {==}
+    case TelRoute.TierT2{} False{} True{}:
+      {==}
+    case TelRoute.TierT2{} False{} False{}:
+      {==}
+    case TelRoute.TierT3{} True{} _:
+      {==}
+    case TelRoute.TierT3{} False{} True{}:
+      {==}
+    case TelRoute.TierT3{} False{} False{}:
+      {==}
+
+def Laws.guarded_never_replaces_in_advisory(pe, t0, dm, av, pc):
+  {==}
+
+def Laws.guarded_never_replaces_private_endpoint(m, t0, dm, av, pc):
+  match m:
+    case TelRoute.ModeOff{}:
+      {==}
+    case TelRoute.ModeAdvisory{}:
+      {==}
+    case TelRoute.ModeGuarded{}:
+      {==}
+    case TelRoute.ModeAuto{}:
+      {==}
+
+def Laws.guarded_never_widens_permission(m, pe, t0, dm, av):
+  match m pe t0 dm av:
+    case TelRoute.ModeGuarded{} False{} True{} _ True{}:
+      {==}
+    case TelRoute.ModeGuarded{} False{} True{} _ False{}:
+      {==}
+    case TelRoute.ModeGuarded{} False{} False{} True{} True{}:
+      {==}
+    case TelRoute.ModeGuarded{} False{} False{} True{} False{}:
+      {==}
+    case TelRoute.ModeGuarded{} False{} False{} False{} _:
+      {==}
+    case TelRoute.ModeGuarded{} True{} _ _ _:
+      {==}
+    case TelRoute.ModeOff{} _ _ _ _:
+      {==}
+    case TelRoute.ModeAdvisory{} _ _ _ _:
+      {==}
+    case TelRoute.ModeAuto{} _ _ _ _:
+      {==}
+
+def Laws.guarded_requires_available_replacement(m, pe, t0, dm, pc):
+  match m pe t0 dm:
+    case TelRoute.ModeGuarded{} False{} True{} _:
+      {==}
+    case TelRoute.ModeGuarded{} False{} False{} True{}:
+      {==}
+    case TelRoute.ModeGuarded{} False{} False{} False{}:
+      {==}
+    case TelRoute.ModeGuarded{} True{} _ _:
+      {==}
+    case TelRoute.ModeOff{} _ _ _:
+      {==}
+    case TelRoute.ModeAdvisory{} _ _ _:
+      {==}
+    case TelRoute.ModeAuto{} _ _ _:
+      {==}

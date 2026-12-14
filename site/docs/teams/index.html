@@ -329,6 +329,14 @@
               <b>Only members that are ready.</b> A member on a program that is not signed in (or, for an open-source member,
               has no model backend) is moved to the lead member's own program.
             </li>
+            <li>
+              <b>Optional benchmark routing profile.</b> When a <code>routing-profile/1</code> profile is loaded (through
+              the local API or <code>RELAY_ROUTING_PROFILE</code>), the lead member also sees a compact empirical cost and
+              outcome digest for the ready programs; in <b>advisory</b> mode it informs staffing choices, and in
+              <b>guarded</b> mode drifted/invalid (<code>T0</code>) or globally <code>T1</code>-dominated
+              (<code>DM</code>) proposals are replaced with available verified alternatives before the team runs (unmeasured
+              models and private endpoints are never replaced).
+            </li>
           </ul>
           <p>
             You choose which member is the lead member, and its model, in <b>Settings → Members → Lead member</b>: a small, fast model is usually

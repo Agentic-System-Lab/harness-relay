@@ -7,7 +7,7 @@ import { commandLine, isPublishCommand } from '../commands';
 import { t } from '../i18n';
 import { runProcess, tail } from '../process';
 import { RELAY_ROOT } from '../protect';
-import { AcpEndedCalls, acpTokens, askUnlessEnded, endedAnswer, JsonRpcConnection, RpcError } from './acp';
+import { AcpEndedCalls, acpTokenBuckets, acpTokens, askUnlessEnded, endedAnswer, JsonRpcConnection, RpcError } from './acp';
 import { defaultOpenDeps, startOpenProcess, type OpenAgentProcess, type OpenProcessDeps, type OpenRunContext } from './open';
 import {
   AgentRunError,
@@ -23,6 +23,7 @@ import {
   type McpServerSpec,
   type RunOptions,
   type RunResult,
+  type RunUsage,
 } from './types';
 
 /*
@@ -260,11 +261,7 @@ export interface AcpAgentSpec extends OpenAgentProcess {
    * `acpUsage`). An agent whose ACP numbers are not the turn's reads its own instead: OpenCode's and
    * Goose's databases, Cline's session file, OpenHands' metrics.
    */
-  usage?(
-    result: Record<string, any> | undefined,
-    last: AcpUsageUpdate | undefined,
-    ctx: OpenRunContext,
-  ): Pick<RunResult, 'costUsd' | 'inputTokens' | 'outputTokens'> | Promise<Pick<RunResult, 'costUsd' | 'inputTokens' | 'outputTokens'>>;
+  usage?(result: Record<string, any> | undefined, last: AcpUsageUpdate | undefined, ctx: OpenRunContext): RunUsage | Promise<RunUsage>;
   /**
    * After the prompt returned as an ordinary end of turn (not cancelled, not refused): throws an
    * `AgentRunError` when the agent ended it without finishing (OpenHands' stuck detector stops a turn
@@ -457,11 +454,16 @@ export function acpMcpServers(servers: McpServerSpec[], caps: AcpAgentCapabiliti
 export function acpUsage(
   result: Record<string, any> | undefined,
   last: AcpUsageUpdate | undefined,
-): Pick<RunResult, 'costUsd' | 'inputTokens' | 'outputTokens'> {
+): Pick<
+  RunResult,
+  'costUsd' | 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens' | 'reasoningTokens' | 'usageSemantics'
+> {
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   const cost = last?.cost;
+  const rawUsage = result?.usage ?? result?._meta?.usage;
   return {
-    ...acpTokens(result?.usage ?? result?._meta?.usage),
+    ...acpTokens(rawUsage),
+    ...acpTokenBuckets(rawUsage),
     costUsd: cost && (cost.currency ?? 'USD').toUpperCase() === 'USD' ? num(cost.amount) : undefined,
   };
 }
@@ -946,21 +948,39 @@ async function acpSession(
     for (const u of spec.heldUpdates?.(ctx) ?? []) updates.handle(u);
     updates.finish();
     const ending = result?.stopReason !== 'cancelled' && !userAborted;
-    if (userAborted) throw new AgentRunError(t().stopped, true);
+    if (userAborted) throw new AgentRunError(t().stopped, true, acpUsage(undefined, updates.lastUsage), undefined, false);
     if (result?.stopReason === 'cancelled') {
       const f = updates.lastFailure;
-      throw new AgentRunError(f ? t().openCancelled(cli, f.tool, f.reason) : t().openCancelledNoReason(cli));
+      throw new AgentRunError(
+        f ? t().openCancelled(cli, f.tool, f.reason) : t().openCancelledNoReason(cli),
+        false,
+        acpUsage(result, updates.lastUsage),
+        undefined,
+        false,
+      );
     }
     // The model refused: the turn failed, so the rows it left open did not finish either.
-    if (result?.stopReason === 'refusal') throw new AgentRunError(t().openRefusal(cli));
+    if (result?.stopReason === 'refusal')
+      throw new AgentRunError(t().openRefusal(cli), false, acpUsage(result, updates.lastUsage), undefined, false);
     // A turn the agent ended without finishing it (`endTurn` throws): its open rows did not finish either.
     spec.endTurn?.(result, ctx, sessionId);
     ended = ending;
     return { sessionId, ...(spec.usage ? await spec.usage(result, updates.lastUsage, ctx) : acpUsage(result, updates.lastUsage)) };
   } catch (err) {
-    if (userAborted) throw new AgentRunError(t().stopped, true);
-    if (err instanceof AgentRunError) throw err;
-    throw new AgentRunError(err instanceof Error ? err.message : String(err));
+    const partial = acpUsage(undefined, updates.lastUsage);
+    const hasPartial = Object.keys(partial).length > 0 ? partial : undefined;
+    if (userAborted) {
+      if (err instanceof AgentRunError && err.aborted) {
+        err.usage ??= hasPartial;
+        throw err;
+      }
+      throw new AgentRunError(t().stopped, true, hasPartial, undefined, false);
+    }
+    if (err instanceof AgentRunError) {
+      err.usage ??= hasPartial;
+      throw err;
+    }
+    throw new AgentRunError(err instanceof Error ? err.message : String(err), false, hasPartial, undefined, false);
   } finally {
     o.onSteer?.(undefined);
     updates.closeOpen(ended);

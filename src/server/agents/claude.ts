@@ -362,6 +362,62 @@ export function claudeTurnUsage(
 }
 
 /**
+ * RB1 cache-token buckets for a Claude Code turn (`model_usage_since_last_result` or `usage`),
+ * paired with `usageSemantics: 'codex_inclusive'` because Relay's `inputTokens` includes cached tokens.
+ */
+export function claudeTurnBuckets(
+  r: Record<string, any> | undefined,
+): Pick<RunResult, 'cacheReadTokens' | 'cacheWriteTokens' | 'cacheWriteTtl5mTokens' | 'cacheWriteTtl1hTokens' | 'usageSemantics'> {
+  if (!r || typeof r !== 'object') return {};
+  const fin = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const u = r.usage;
+  const w5 = u && typeof u === 'object' ? fin(u.cache_creation?.ephemeral_5m_input_tokens) : undefined;
+  const w1 = u && typeof u === 'object' ? fin(u.cache_creation?.ephemeral_1h_input_tokens) : undefined;
+  const turn = r.model_usage_since_last_result;
+  if (turn && typeof turn === 'object' && !Array.isArray(turn)) {
+    let cacheRead = 0;
+    let cacheWrite = 0;
+    let sawRead = false;
+    let sawWrite = false;
+    for (const m of Object.values(turn as Record<string, any>)) {
+      const rd = fin(m?.cacheReadInputTokens);
+      const wr = fin(m?.cacheCreationInputTokens);
+      if (rd !== undefined) {
+        cacheRead += rd;
+        sawRead = true;
+      }
+      if (wr !== undefined) {
+        cacheWrite += wr;
+        sawWrite = true;
+      }
+    }
+    if (sawRead || sawWrite || w5 !== undefined || w1 !== undefined) {
+      return {
+        ...(sawRead ? { cacheReadTokens: cacheRead } : {}),
+        ...(sawWrite ? { cacheWriteTokens: cacheWrite } : {}),
+        ...(w5 !== undefined ? { cacheWriteTtl5mTokens: w5 } : {}),
+        ...(w1 !== undefined ? { cacheWriteTtl1hTokens: w1 } : {}),
+        usageSemantics: 'codex_inclusive',
+      };
+    }
+  }
+  if (u && typeof u === 'object') {
+    const rd = fin(u.cache_read_input_tokens);
+    const wr = fin(u.cache_creation_input_tokens);
+    if (rd !== undefined || wr !== undefined || w5 !== undefined || w1 !== undefined) {
+      return {
+        ...(rd !== undefined ? { cacheReadTokens: rd } : {}),
+        ...(wr !== undefined ? { cacheWriteTokens: wr } : {}),
+        ...(w5 !== undefined ? { cacheWriteTtl5mTokens: w5 } : {}),
+        ...(w1 !== undefined ? { cacheWriteTtl1hTokens: w1 } : {}),
+        usageSemantics: 'codex_inclusive',
+      };
+    }
+  }
+  return {};
+}
+
+/**
  * The managed settings files an administrator may have put on this computer (`managed-settings.json`
  * and the files in `managed-settings.d`), whose `allowRead` lists add up with the others too.
  */
@@ -2481,8 +2537,13 @@ async function runClaudeTurn(
   });
   parser.finish();
   if (failure && !o.signal.aborted) throw failure;
+  const hasMeteredUsage = (u: { inputTokens?: number; outputTokens?: number; costUsd?: number } | undefined): boolean =>
+    Boolean(u && ((u.inputTokens !== undefined && u.outputTokens !== undefined) || u.costUsd !== undefined));
   // Stopped: what its result said it used (an interrupted turn has one), else nothing.
-  if (res.aborted || o.signal.aborted) throw new AgentRunError(t().stopped, true, resultUsage(parser.result, before));
+  if (res.aborted || o.signal.aborted) {
+    const u = parser.result ? { ...resultUsage(parser.result, before), ...claudeTurnBuckets(parser.result) } : undefined;
+    throw new AgentRunError(t().stopped, true, u, undefined, Boolean(parser.result && hasMeteredUsage(u)));
+  }
   if (claudeTimedOut(res, parser.result)) throw new AgentRunError(t().timedOut);
 
   const r = parser.result;
@@ -2496,15 +2557,16 @@ async function runClaudeTurn(
     const otherAccount = o.sessionId && claudeOtherAccountSession(claudeOwnText(res)) ? 'other' : undefined;
     throw new AgentRunError(why || t().exitedWithoutReply('claude', res.code), false, undefined, otherAccount);
   }
-  const usage = claudeTurnUsage(r, before);
+  const usage = { ...claudeTurnUsage(r, before), ...claudeTurnBuckets(r) };
   // A shape it could not answer in after its retries: the turn's text is read instead.
   const unshaped = Boolean(run.jsonSchema) && r.subtype === 'error_max_structured_output_retries';
   if (r.is_error && !unshaped) {
+    const complete = hasMeteredUsage(usage);
     if (r.subtype === 'error_max_budget_usd' && run.maxBudgetUsd)
-      throw new AgentRunError(t().claudeBudgetReached(run.maxBudgetUsd), false, usage);
+      throw new AgentRunError(t().claudeBudgetReached(run.maxBudgetUsd), false, usage, undefined, complete);
     const detail = typeof r.result === 'string' && r.result ? r.result : (r.errors ?? []).join('\n') || r.subtype;
     const otherAccount = o.sessionId && claudeOtherAccountSession(`${detail ?? ''}\n${claudeOwnText(res)}`) ? 'other' : undefined;
-    throw new AgentRunError(String(detail || t().claudeError), false, usage, otherAccount);
+    throw new AgentRunError(String(detail || t().claudeError), false, usage, otherAccount, complete);
   }
   return {
     sessionId: parser.sessionId ?? newSessionId ?? o.sessionId,

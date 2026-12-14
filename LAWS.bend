@@ -10,6 +10,7 @@ import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
 import ./bend/durable.bend as Dur
 import ./bend/budget_auth.bend as BudAuth
+import ./bend/telemetry_routing.bend as TelRoute
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -3311,3 +3312,126 @@ law auth_never_blind_retries_same_account:
   for sl: Nat
   for fb: Bool
   {Orch.is_retry(Orch.recovery_step(Orch.KAuth{}, False{}, said, cont, r, rl, sw, sl, fb)) == False{} : Bool}
+
+# --- 18. RB3/RB4 Telemetry & Benchmark Routing-Profile Safety Gates ---------
+
+law rb4_incomplete_attempt_never_recovers:
+  for o: TelRoute.AttemptOutcome
+  for rc: TelRoute.OptBool
+  {TelRoute.combine_turn_complete(False{}, o, rc) == False{} : Bool}
+
+law rb4_unconfirmed_failure_marks_turn_incomplete:
+  for prev: Bool
+  {TelRoute.combine_turn_complete(prev, TelRoute.AttError{}, TelRoute.OptFalse{}) == False{} : Bool}
+
+law rb4_omitted_failure_marks_turn_incomplete:
+  for prev: Bool
+  {TelRoute.combine_turn_complete(prev, TelRoute.AttError{}, TelRoute.OptNone{}) == False{} : Bool}
+
+law rb4_unconfirmed_abort_marks_turn_incomplete:
+  for prev: Bool
+  {TelRoute.combine_turn_complete(prev, TelRoute.AttAborted{}, TelRoute.OptFalse{}) == False{} : Bool}
+
+law rb4_omitted_abort_marks_turn_incomplete:
+  for prev: Bool
+  {TelRoute.combine_turn_complete(prev, TelRoute.AttAborted{}, TelRoute.OptNone{}) == False{} : Bool}
+
+law rb4_explicit_false_ok_marks_turn_incomplete:
+  for prev: Bool
+  {TelRoute.combine_turn_complete(prev, TelRoute.AttOk{}, TelRoute.OptFalse{}) == False{} : Bool}
+
+law routing_off_stays_off:
+  for hp: Bool
+  for ex: Bool
+  for df: Bool
+  {TelRoute.effective_routing_mode(TelRoute.ModeOff{}, hp, ex, df) == TelRoute.ModeOff{} : TelRoute.RoutingMode}
+
+law routing_missing_profile_forces_off:
+  for req: TelRoute.RoutingMode
+  for ex: Bool
+  for df: Bool
+  {TelRoute.effective_routing_mode(req, False{}, ex, df) == TelRoute.ModeOff{} : TelRoute.RoutingMode}
+
+law routing_expired_profile_forces_off:
+  for req: TelRoute.RoutingMode
+  for hp: Bool
+  for df: Bool
+  {TelRoute.effective_routing_mode(req, hp, True{}, df) == TelRoute.ModeOff{} : TelRoute.RoutingMode}
+
+law routing_budget_overflow_forces_off:
+  for req: TelRoute.RoutingMode
+  for hp: Bool
+  for ex: Bool
+  {TelRoute.effective_routing_mode(req, hp, ex, False{}) == TelRoute.ModeOff{} : TelRoute.RoutingMode}
+
+law routing_t4_never_upgrades:
+  for dd: Bool
+  for ai: Bool
+  for pd: Bool
+  for di: Bool
+  for wf: Bool
+  for hc: Bool
+  for pr: Bool
+  {TelRoute.recompute_cell_trust(TelRoute.TierT4{}, dd, ai, pd, di, wf, hc, pr) == TelRoute.TierT4{} : TelRoute.TrustTier}
+
+law routing_t0_never_upgrades:
+  for dd: Bool
+  for ai: Bool
+  for pd: Bool
+  for di: Bool
+  for wf: Bool
+  for hc: Bool
+  for pr: Bool
+  {TelRoute.recompute_cell_trust(TelRoute.TierT0{}, dd, ai, pd, di, wf, hc, pr) == TelRoute.TierT0{} : TelRoute.TrustTier}
+
+law routing_provisional_never_t1:
+  for tr: TelRoute.TrustTier
+  for dd: Bool
+  for ai: Bool
+  for pd: Bool
+  for di: Bool
+  for wf: Bool
+  for hc: Bool
+  {TelRoute.is_high_trust(TelRoute.recompute_cell_trust(tr, dd, ai, pd, di, wf, hc, True{})) == False{} : Bool}
+
+law routing_past_due_never_t1:
+  for tr: TelRoute.TrustTier
+  for dd: Bool
+  for ai: Bool
+  for di: Bool
+  for wf: Bool
+  for hc: Bool
+  for pr: Bool
+  {TelRoute.is_high_trust(TelRoute.recompute_cell_trust(tr, dd, ai, True{}, di, wf, hc, pr)) == False{} : Bool}
+
+law guarded_never_replaces_in_advisory:
+  for pe: Bool
+  for t0: Bool
+  for dm: Bool
+  for av: Bool
+  for pc: Bool
+  {TelRoute.may_guarded_replace(TelRoute.ModeAdvisory{}, pe, t0, dm, av, pc) == TelRoute.GuardNone{} : TelRoute.GuardReplaceAction}
+
+law guarded_never_replaces_private_endpoint:
+  for m: TelRoute.RoutingMode
+  for t0: Bool
+  for dm: Bool
+  for av: Bool
+  for pc: Bool
+  {TelRoute.may_guarded_replace(m, True{}, t0, dm, av, pc) == TelRoute.GuardNone{} : TelRoute.GuardReplaceAction}
+
+law guarded_never_widens_permission:
+  for m: TelRoute.RoutingMode
+  for pe: Bool
+  for t0: Bool
+  for dm: Bool
+  for av: Bool
+  {TelRoute.may_guarded_replace(m, pe, t0, dm, av, False{}) == TelRoute.GuardNone{} : TelRoute.GuardReplaceAction}
+
+law guarded_requires_available_replacement:
+  for m: TelRoute.RoutingMode
+  for pe: Bool
+  for t0: Bool
+  for dm: Bool
+  for pc: Bool
+  {TelRoute.may_guarded_replace(m, pe, t0, dm, False{}, pc) == TelRoute.GuardNone{} : TelRoute.GuardReplaceAction}

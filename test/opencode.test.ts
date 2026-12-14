@@ -300,7 +300,15 @@ describe('OpenCode turns replayed from the real CLI', () => {
       });
       const result = await runTurn(r);
       // An endpoint has no price list: no cost.
-      expect(result).toEqual({ sessionId: 'ses_e3a879d12ffeGVYFMLkxG3Kbz2', inputTokens: 7721, outputTokens: 52 });
+      expect(result).toEqual({
+        sessionId: 'ses_e3a879d12ffeGVYFMLkxG3Kbz2',
+        inputTokens: 7721,
+        outputTokens: 52,
+        cacheReadTokens: 700,
+        cacheWriteTokens: 21,
+        reasoningTokens: 12,
+        usageSemantics: 'codex_inclusive',
+      });
       expect(r.events.some((e) => e.type === 'thinking')).toBe(true);
       expect(textOf(r)).toBe('pong');
       expect(r.events[0]).toEqual({ type: 'session', sessionId: 'ses_e3a879d12ffeGVYFMLkxG3Kbz2' });
@@ -621,7 +629,16 @@ describe('OpenCode turns replayed from the real CLI', () => {
       expect(sent(r, 'session/resume')[0]!.params).toMatchObject({ sessionId: 'ses_e3a7ee4f4ffe2IzySQqvlHk7AO', mcpServers: [] });
       expect(sent(r, 'session/set_config_option')).toEqual([]); // model and effort as the session has them
       expect(textOf(r)).toBe('BLUE-HERON-42');
-      expect(result).toEqual({ sessionId: session, inputTokens: 9044 + 7 + 10, outputTokens: 10 + 1 + 1, costUsd: 0.00036044 });
+      expect(result).toEqual({
+        sessionId: session,
+        inputTokens: 9044 + 7 + 10,
+        outputTokens: 10 + 1 + 1,
+        costUsd: 0.00036044,
+        cacheReadTokens: 9005,
+        cacheWriteTokens: 41,
+        reasoningTokens: 2,
+        usageSemantics: 'codex_inclusive',
+      });
     },
   );
 
@@ -2174,6 +2191,10 @@ describe('usage and errors', () => {
       inputTokens: 2,
       outputTokens: 2,
       costUsd: 0.25,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      usageSemantics: 'codex_inclusive',
     });
     // What ACP says is not used: the last call's tokens only, the session's total cost.
     expect(
@@ -2186,6 +2207,10 @@ describe('usage and errors', () => {
       inputTokens: 3,
       outputTokens: 3,
       costUsd: 0.75,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      usageSemantics: 'codex_inclusive',
     });
     expect(await opencodeUsage(undefined, undefined, ctx({ partsBefore: '[]' }))).toEqual({});
     expect(await opencodeUsage(undefined, undefined, ctx({ sessionId: 'ses_a' }))).toEqual({});

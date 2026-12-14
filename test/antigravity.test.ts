@@ -852,7 +852,15 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
   it('runs a turn in its own settings, sets the model and thinking level, briefs it in its system prompt, and asks about each command', async () => {
     const r = run('edit', { model: 'gemini-3.8-flash', effort: 'high' }, () => ({ allow: true }));
     const result = await withLang('en', () => antigravityRunner.run(r.o));
-    expect(result).toEqual({ sessionId: 'c3471ccd-1a6e-4152-ad72-1baf7443ff46', inputTokens: 500, outputTokens: 100 });
+    expect(result).toEqual({
+      sessionId: 'c3471ccd-1a6e-4152-ad72-1baf7443ff46',
+      inputTokens: 500,
+      outputTokens: 100,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      usageSemantics: 'codex_inclusive',
+    });
     const start = r.log()[0]!;
     expect(start.argv).toEqual([
       'acp',

@@ -2611,6 +2611,177 @@ export interface TeamPlan {
    * team answers nothing now; it gets the message when the schedule sends it.
    */
   forSchedule?: boolean;
+  /** Benchmark routing metadata attached when a `routing-profile/1` was evaluated for this design. */
+  routing?: TeamPlanRouting;
+}
+
+/** Operating mode for benchmark-informed team routing (Lead Team Routing Design v1.2 §2.11). */
+export type RoutingMode = 'off' | 'advisory' | 'guarded' | 'auto';
+export type RoutingValueMode = 'balanced' | 'quality' | 'cost';
+export type RoutingCostLens = 'ref' | 'api_list' | 'marginal_paid';
+
+export interface RoutingPreferences {
+  mode: RoutingMode;
+  valueMode: RoutingValueMode;
+  costLens: RoutingCostLens;
+  budgetPerTaskUsd: number | null;
+  pFloor: number | null;
+  maxTeam: number | null;
+}
+
+export interface RoutingProfileMoney {
+  usd: number | null;
+  lo: number | null;
+  hi: number | null;
+  status: 'rated' | 'allocated' | 'bounded' | 'missing' | 'conflict' | 'capacity_unverified';
+}
+
+export interface RoutingProfileEstimate {
+  est: number | null;
+  lo?: number | null;
+  hi?: number | null;
+  ci_valid?: boolean;
+  coverage?: number;
+}
+
+export interface RoutingProfileFreshness {
+  measured_at: string;
+  last_verified_at: string | null;
+  review_due_at: string;
+  drift_status: 'supported_reproduction' | 'drift_detected' | 'inconclusive' | 'unverified';
+}
+
+export interface RoutingProfileCell {
+  pos: 'NA' | 'NC' | 'EX' | 'FC' | 'DM' | 'FP' | 'UN';
+  trust: 'T0' | 'T1' | 'T2' | 'T3' | 'T4';
+  flags: string[];
+  provisional_reasons: string[];
+  freshness: RoutingProfileFreshness;
+  scope_id: string;
+  point_dominators: string[];
+  supported_dominators: string[];
+  inference: 'supported_dominated' | 'supported_nondominated' | 'uncertain' | 'insufficient_evidence' | 'singleton';
+  frontier_freq?: number | null;
+  p: RoutingProfileEstimate | null;
+  q?: RoutingProfileEstimate | null;
+  cost_ref: RoutingProfileMoney;
+  cost_ref_cold?: RoutingProfileMoney;
+  cost_api_list: RoutingProfileMoney;
+  cost_coverage?: number;
+  budget_eligible?: boolean | null;
+  usage_mean_tokens?: Record<string, { est: number | null; lo: number | null; hi: number | null }> | null;
+  cps?: { est: number | null; status: 'finite' | 'no_observed_success' | 'undefined' };
+  n_tasks?: number;
+  r?: number;
+  stab: 'S1' | 'S2' | 'S3' | 'S?';
+  by_difficulty?: Record<string, unknown>;
+  process?: Record<string, unknown>;
+}
+
+export interface RoutingProfileJoin {
+  harness: string;
+  model_id: string;
+  model_resolved_id?: string | null;
+  model_is_alias?: boolean;
+  model_family?: string;
+  effort_effective?: string | null;
+  effort_requested?: string | null;
+  model_route?: string;
+  api_protocol?: string;
+  tool_profile?: string;
+  account_class?: string;
+  harness_version?: string | null;
+  bin_sha256?: string | null;
+  sandbox_class?: string;
+}
+
+export interface RoutingProfileConfigEntry {
+  config_build_id: string;
+  config_id: string;
+  pool_ordinal?: number | null;
+  scope_id?: string;
+  batch_id?: string;
+  display?: string;
+  join: RoutingProfileJoin;
+  freshness?: RoutingProfileFreshness;
+  flags?: string[];
+  provisional_reasons?: string[];
+  trust?: 'T0' | 'T1' | 'T2' | 'T3' | 'T4';
+  stability?: 'S1' | 'S2' | 'S3' | 'S?';
+  strengths?: string[];
+  weaknesses?: string[];
+  cells: Record<string, RoutingProfileCell>;
+}
+
+export interface RoutingProfileCondition {
+  profile: 'bench-v1';
+  track: 'P';
+  suite_version: string;
+  relay_commit?: string;
+  bench_profile_version?: string;
+  grader_freeze_id?: string;
+  cost_policy_id?: string;
+  rate_card_id?: string;
+  price_as_of?: string;
+  canonical_N: number;
+  cache_policy_id?: string;
+  status: 'provisional' | 'confirmatory';
+}
+
+export interface RoutingProfileData {
+  schema_version: 'routing-profile/1';
+  profile_id: string;
+  compiled_at: string;
+  expires_at: string;
+  condition: RoutingProfileCondition;
+  scenarios: Array<{ id: string; m_s: number; r: number; has_confirmed_frontier: boolean }>;
+  configs: RoutingProfileConfigEntry[];
+  harness_gaps?: unknown[];
+  model_aliases?: Array<{
+    provider: string;
+    model_option_id: string;
+    endpoint?: string;
+    model_resolved_id: string;
+    observed_at: string;
+  }>;
+  compile_warnings?: string[];
+}
+
+export interface RoutingProfileSummary {
+  profileId: string;
+  suiteVersion: string;
+  status: 'provisional' | 'confirmatory';
+  compiledAt: string;
+  expiresAt: string;
+  expired: boolean;
+  configCount: number;
+  cellCount: number;
+}
+
+export interface LeadBenchmarkDigestResult {
+  digest: string;
+  rules: string;
+  fitsBudget: boolean;
+  charCount: number;
+  byteCount: number;
+  matchedCount: number;
+  omittedCount: number;
+}
+
+export interface GuardedReplacementRecord {
+  member: string;
+  fromModel?: string;
+  toModel?: string;
+  rule: 'T0' | 'DM';
+}
+
+export interface TeamPlanRouting {
+  profileId: string | null;
+  modeRequested: RoutingMode;
+  modeEffective: RoutingMode;
+  reason?: string;
+  matchedConfigs: number;
+  guardedReplacements?: GuardedReplacementRecord[];
 }
 
 /**
@@ -3742,12 +3913,57 @@ export interface DecisionUsage extends ReportedUsage {
   round?: number;
 }
 
-export interface MessageMeta {
-  round?: number;
-  durationMs?: number;
+/** Token-bucket accounting convention for a turn's reported usage (RB1). */
+export type UsageSemantics = 'exclusive' | 'codex_inclusive';
+
+/** Mutually-exclusive or adapter-tagged usage buckets captured per attempt or message (RB1). */
+export interface MessageUsageBuckets {
   costUsd?: number;
   inputTokens?: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cacheWriteTtl5mTokens?: number;
+  cacheWriteTtl1hTokens?: number;
+  reasoningTokens?: number;
+  aiCredits?: number;
+  usageSemantics?: UsageSemantics;
+}
+
+/** Effective execution configuration resolved for a turn or attempt (RB2). */
+export interface MessageRunConfig {
+  provider: Provider;
+  model?: string;
+  modelResolved?: string;
+  effort?: string;
+  permission: Permission;
+  account?: string;
+  endpointId?: string;
+  fallbackSwitchCount?: number;
+}
+
+/** Per-attempt execution snapshot preserved across retries and fresh-session resets (RB3 / CI-5). */
+export interface MessageAttemptSnapshot {
+  attemptIndex: number;
+  startedAt: string;
+  endedAt: string;
+  outcome: 'ok' | 'error' | 'aborted';
+  errorKind?: RunErrorKind;
+  errorMessage?: string;
+  usage?: MessageUsageBuckets;
+  usageComplete?: boolean;
+  runConfig?: MessageRunConfig;
+}
+
+export interface MessageMeta extends MessageUsageBuckets {
+  round?: number;
+  durationMs?: number;
+  /** Whether every executed attempt in this turn reported a complete usage summary (RB4). */
+  usageComplete?: boolean;
+  /** Effective execution configuration of the terminal attempt (RB2). */
+  runConfig?: MessageRunConfig;
+  /** Chronological attempt history preserved before retries/resets (RB3). */
+  attempts?: MessageAttemptSnapshot[];
 }
 
 export interface FileChange {

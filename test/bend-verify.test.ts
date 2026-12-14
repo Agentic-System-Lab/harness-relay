@@ -79,6 +79,8 @@ import { AlertTracker, alertFor, needsOf, suggestedAdjustments } from '../src/sh
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
 import { checkBudgetHierarchy, checkBudgetScope, effectiveClaudeBudgetUsd, remainingBudgetUsd } from '../src/shared/budget';
 import { authAlertDecision, authStateAfterEvent } from '../src/shared/authAlert';
+import { effectiveRoutingMode, mayGuardedReplace, recomputeCellTrust } from '../src/shared/routingProfile';
+import { mergeTurnUsageComplete } from '../src/shared/turnTelemetry';
 import { jobWakesInARow } from '../src/server/jobs';
 
 import { decidePlan, decideRevision, type PlannerContext } from '../src/server/planner';
@@ -4326,6 +4328,147 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             hasFallback,
           });
           expect(step).not.toBe('retry');
+        }
+      }
+    }
+  });
+
+  it('exhaustively cross-checks RB4 turn completeness and benchmark routing gates against telemetry_routing.bend', async () => {
+    const tr = await load('telemetry_routing');
+    const tagOf = (v: unknown) => (v as { $?: string })?.$;
+    const bools = [false, true] as const;
+
+    // 1. RB4 turn-level usageComplete monotonicity (including tri-state undefined / true / false)
+    const outcomes: Array<['ok' | 'error' | 'aborted', string]> = [
+      ['ok', 'AttOk'],
+      ['error', 'AttError'],
+      ['aborted', 'AttAborted'],
+    ];
+    const optBools: Array<[boolean | undefined, string]> = [
+      [undefined, 'OptNone'],
+      [true, 'OptTrue'],
+      [false, 'OptFalse'],
+    ];
+    for (const prevComplete of bools) {
+      for (const [outcome, outcomeTag] of outcomes) {
+        for (const [reported, reportedTag] of optBools) {
+          const attempts = [
+            { outcome: 'error' as const, usageComplete: prevComplete },
+            { outcome, ...(reported !== undefined ? { usageComplete: reported } : {}) },
+          ];
+          const got = mergeTurnUsageComplete(attempts);
+          const bend = tr.combine_turn_complete!(prevComplete, { $: outcomeTag }, { $: reportedTag });
+          expect(got).toBe(bend);
+        }
+      }
+    }
+
+    // 2. Benchmark routing effectiveRoutingMode (E6 fail-closed)
+    const modes: Array<['off' | 'advisory' | 'guarded' | 'auto', string]> = [
+      ['off', 'ModeOff'],
+      ['advisory', 'ModeAdvisory'],
+      ['guarded', 'ModeGuarded'],
+      ['auto', 'ModeAuto'],
+    ];
+    const modeBack: Record<string, string> = {
+      ModeOff: 'off',
+      ModeAdvisory: 'advisory',
+      ModeGuarded: 'guarded',
+      ModeAuto: 'auto',
+    };
+    for (const [req, reqTag] of modes) {
+      for (const hasProfile of bools) {
+        for (const expired of bools) {
+          for (const digestFits of bools) {
+            const got = effectiveRoutingMode({ requested: req, hasProfile, expired, digestFitsBudget: digestFits });
+            const bend = tagOf(tr.effective_routing_mode!({ $: reqTag }, hasProfile, expired, digestFits));
+            expect(got.mode).toBe(modeBack[bend!]);
+          }
+        }
+      }
+    }
+
+    // 3. Live cell freshness trust recomputation (`recomputeCellTrust`)
+    const trusts: Array<['T0' | 'T1' | 'T2' | 'T3' | 'T4', string]> = [
+      ['T0', 'TierT0'],
+      ['T1', 'TierT1'],
+      ['T2', 'TierT2'],
+      ['T3', 'TierT3'],
+      ['T4', 'TierT4'],
+    ];
+    const trustBack: Record<string, string> = { TierT0: 'T0', TierT1: 'T1', TierT2: 'T2', TierT3: 'T3', TierT4: 'T4' };
+    for (const [baseTrust, baseTag] of trusts) {
+      for (const driftDetected of bools) {
+        for (const analysisInvalid of bools) {
+          for (const pastDue of bools) {
+            for (const driftInconclusive of bools) {
+              if (driftDetected && driftInconclusive) continue;
+              for (const hasWeakFlag of bools) {
+                for (const headerConf of bools) {
+                  for (const hasProv of bools) {
+                    const got = recomputeCellTrust(
+                      {
+                        trust: baseTrust,
+                        flags: [
+                          ...(analysisInvalid ? ['analysis_invalid'] : []),
+                          ...(hasWeakFlag ? ['unpinned'] : []),
+                          ...(hasProv ? ['provisional'] : []),
+                        ],
+                        freshness: {
+                          measured_at: '2026-12-01T00:00:00Z',
+                          last_verified_at: '2026-12-01T00:00:00Z',
+                          review_due_at: pastDue ? '2026-12-10T00:00:00Z' : '2027-06-01T00:00:00Z',
+                          drift_status: driftDetected ? 'drift_detected' : driftInconclusive ? 'inconclusive' : 'supported_reproduction',
+                        },
+                      },
+                      headerConf ? 'confirmatory' : 'provisional',
+                      Date.parse('2026-12-14T00:00:00Z'),
+                    );
+                    const bend = tagOf(
+                      tr.recompute_cell_trust!(
+                        { $: baseTag },
+                        driftDetected,
+                        analysisInvalid,
+                        pastDue,
+                        driftInconclusive,
+                        hasWeakFlag,
+                        headerConf,
+                        hasProv,
+                      ),
+                    );
+                    expect(got).toBe(trustBack[bend!]);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Guarded replacement safety gate (`mayGuardedReplace`)
+    const actBack: Record<string, string> = { GuardNone: 'none', GuardT0: 'T0', GuardDM: 'DM' };
+    for (const [mode, modeTag] of modes) {
+      for (const isPrivateEndpoint of bools) {
+        for (const isT0 of bools) {
+          for (const isDmT1 of bools) {
+            for (const replacementAvailable of bools) {
+              for (const preservesPermissionCap of bools) {
+                const got = mayGuardedReplace({
+                  mode,
+                  isPrivateEndpoint,
+                  isT0,
+                  isDmWithAvailableT1Dominator: isDmT1,
+                  replacementAvailable,
+                  preservesPermissionCap,
+                });
+                const bend = tagOf(
+                  tr.may_guarded_replace!({ $: modeTag }, isPrivateEndpoint, isT0, isDmT1, replacementAvailable, preservesPermissionCap),
+                );
+                expect(got).toBe(actBack[bend!]);
+              }
+            }
+          }
         }
       }
     }

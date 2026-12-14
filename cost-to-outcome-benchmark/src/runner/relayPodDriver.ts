@@ -783,6 +783,7 @@ export class RelayPodDriver implements TrialPodDriver {
         gatewayConfirmedComplete: gatewayEvents.length > 0 && terminalState === 'completed',
         gatewayEvents,
         homeHarvestEvents: homeEvents,
+        messageStatus: m.status === 'done' || m.status === 'error' || m.status === 'aborted' ? m.status : undefined,
       });
       usageRaw.push(...telemetry.usageRawEntries);
       metaUsageEvents.push(...telemetry.metaUsageEvents);

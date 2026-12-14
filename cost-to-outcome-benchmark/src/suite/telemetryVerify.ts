@@ -99,6 +99,8 @@ export interface ExtractRelayTelemetryOptions {
   gatewayEvents?: readonly UsageEvent[];
   /** Optional HOME harvest UsageEvents captured for this execution. */
   homeHarvestEvents?: readonly UsageEvent[];
+  /** Terminal status of the Harness Relay message (`done` / `error` / `aborted`) when known. */
+  messageStatus?: 'done' | 'error' | 'aborted';
 }
 
 export interface NormalizedRelayTelemetry {
@@ -285,18 +287,84 @@ function effectiveCacheWriteSum(usage: RelayRunUsage): number | null {
   return (w5 ?? 0) + (w1 ?? 0);
 }
 
+function sumAttemptUsages(attempts: readonly RelayMessageAttemptSnapshot[]): RelayRunUsage {
+  const sumField = (pick: (u: RelayRunUsage | undefined) => number | undefined): number | undefined => {
+    let total = 0;
+    let seen = false;
+    for (const a of attempts) {
+      const v = asFiniteNumber(pick(a?.usage));
+      if (v !== null) {
+        total += v;
+        seen = true;
+      }
+    }
+    return seen ? total : undefined;
+  };
+  return {
+    costUsd: sumField((u) => u?.costUsd),
+    inputTokens: sumField((u) => u?.inputTokens),
+    outputTokens: sumField((u) => u?.outputTokens),
+    cacheReadTokens: sumField((u) => u?.cacheReadTokens),
+    cacheWriteTokens: sumField((u) => u?.cacheWriteTokens),
+    cacheWriteTtl5mTokens: sumField((u) => u?.cacheWriteTtl5mTokens),
+    cacheWriteTtl1hTokens: sumField((u) => u?.cacheWriteTtl1hTokens),
+    reasoningTokens: sumField((u) => u?.reasoningTokens),
+    aiCredits: sumField((u) => u?.aiCredits),
+  };
+}
+
+function sameOptionalNumber(a: number | null, b: number | null, eps = 0): boolean {
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  return eps > 0 ? Math.abs(a - b) <= eps : a === b;
+}
+
 function sameRunUsage(a: RelayRunUsage | undefined, b: RelayRunUsage | undefined): boolean {
   return (
-    asFiniteNumber(a?.inputTokens) === asFiniteNumber(b?.inputTokens) &&
-    asFiniteNumber(a?.outputTokens) === asFiniteNumber(b?.outputTokens) &&
-    asFiniteNumber(a?.cacheReadTokens) === asFiniteNumber(b?.cacheReadTokens) &&
-    asFiniteNumber(a?.cacheWriteTokens) === asFiniteNumber(b?.cacheWriteTokens) &&
-    asFiniteNumber(a?.cacheWriteTtl5mTokens) === asFiniteNumber(b?.cacheWriteTtl5mTokens) &&
-    asFiniteNumber(a?.cacheWriteTtl1hTokens) === asFiniteNumber(b?.cacheWriteTtl1hTokens) &&
-    asFiniteNumber(a?.reasoningTokens) === asFiniteNumber(b?.reasoningTokens) &&
-    asFiniteNumber(a?.aiCredits) === asFiniteNumber(b?.aiCredits) &&
-    asFiniteNumber(a?.costUsd) === asFiniteNumber(b?.costUsd)
+    sameOptionalNumber(asFiniteNumber(a?.inputTokens), asFiniteNumber(b?.inputTokens)) &&
+    sameOptionalNumber(asFiniteNumber(a?.outputTokens), asFiniteNumber(b?.outputTokens)) &&
+    sameOptionalNumber(asFiniteNumber(a?.cacheReadTokens), asFiniteNumber(b?.cacheReadTokens)) &&
+    sameOptionalNumber(asFiniteNumber(a?.cacheWriteTokens), asFiniteNumber(b?.cacheWriteTokens)) &&
+    sameOptionalNumber(asFiniteNumber(a?.cacheWriteTtl5mTokens), asFiniteNumber(b?.cacheWriteTtl5mTokens)) &&
+    sameOptionalNumber(asFiniteNumber(a?.cacheWriteTtl1hTokens), asFiniteNumber(b?.cacheWriteTtl1hTokens)) &&
+    sameOptionalNumber(asFiniteNumber(a?.reasoningTokens), asFiniteNumber(b?.reasoningTokens)) &&
+    sameOptionalNumber(asFiniteNumber(a?.aiCredits), asFiniteNumber(b?.aiCredits), 1e-9) &&
+    sameOptionalNumber(asFiniteNumber(a?.costUsd), asFiniteNumber(b?.costUsd), 1e-9)
   );
+}
+
+/**
+ * Detect when Relay's top-level `meta` equals `sum(attempts[])` plus RLM `subModel` tokens
+ * (`withSubModelTokens()` adds only non-negative `inputTokens`/`outputTokens` on top of CLI `spent`).
+ * Returns the positive sub-model token delta so CLI attempts are never double-counted.
+ */
+function extractSubModelTokenDelta(
+  summed: RelayRunUsage | undefined,
+  top: RelayRunUsage,
+): { inputTokens?: number; outputTokens?: number } | null {
+  if (!summed) return null;
+  const sameNonSubModel =
+    sameOptionalNumber(asFiniteNumber(summed.cacheReadTokens), asFiniteNumber(top.cacheReadTokens)) &&
+    sameOptionalNumber(asFiniteNumber(summed.cacheWriteTokens), asFiniteNumber(top.cacheWriteTokens)) &&
+    sameOptionalNumber(asFiniteNumber(summed.cacheWriteTtl5mTokens), asFiniteNumber(top.cacheWriteTtl5mTokens)) &&
+    sameOptionalNumber(asFiniteNumber(summed.cacheWriteTtl1hTokens), asFiniteNumber(top.cacheWriteTtl1hTokens)) &&
+    sameOptionalNumber(asFiniteNumber(summed.reasoningTokens), asFiniteNumber(top.reasoningTokens)) &&
+    sameOptionalNumber(asFiniteNumber(summed.aiCredits), asFiniteNumber(top.aiCredits), 1e-9) &&
+    sameOptionalNumber(asFiniteNumber(summed.costUsd), asFiniteNumber(top.costUsd), 1e-9);
+  if (!sameNonSubModel) return null;
+  const sIn = asFiniteNumber(summed.inputTokens);
+  const tIn = asFiniteNumber(top.inputTokens);
+  const sOut = asFiniteNumber(summed.outputTokens);
+  const tOut = asFiniteNumber(top.outputTokens);
+  if (sIn !== null && (tIn === null || tIn < sIn)) return null;
+  if (sOut !== null && (tOut === null || tOut < sOut)) return null;
+  const dIn = tIn !== null ? tIn - (sIn ?? 0) : 0;
+  const dOut = tOut !== null ? tOut - (sOut ?? 0) : 0;
+  if (dIn <= 0 && dOut <= 0) return null;
+  return {
+    ...(dIn > 0 ? { inputTokens: dIn } : {}),
+    ...(dOut > 0 ? { outputTokens: dOut } : {}),
+  };
 }
 
 function rawInputTotalForUsageRaw(usage: RelayRunUsage, harness: HarnessProvider): number | null {
@@ -388,23 +456,47 @@ export function extractRelayMessageTelemetry(
     });
   }
 
-  // 2. Append top-level final turn unless already mirrored as the final `ok` snapshot in `meta.attempts[]`
+  // 2. Append top-level final turn unless already mirrored in `meta.attempts[]`
+  //    (either single-attempt final `ok` snapshot, upstream Relay's full chronological
+  //    `attempts[]` whose per-attempt usages sum to `topUsage`, or `sum(attempts[]) + RLM subModel`
+  //    where only the sub-model token delta is appended to avoid double-counting CLI attempts).
   const lastSnap = rawAttempts.length > 0 ? rawAttempts[rawAttempts.length - 1] : null;
+  const summedAttempts = rawAttempts.length > 0 ? sumAttemptUsages(rawAttempts) : undefined;
+  const attemptsMatchTopSum = rawAttempts.length > 0 && sameRunUsage(summedAttempts, topUsage);
+  const subModelDelta =
+    rawAttempts.length > 0 &&
+    !attemptsMatchTopSum &&
+    (lastSnap?.outcome === 'ok' || opts.messageStatus === 'error' || opts.messageStatus === 'aborted')
+      ? extractSubModelTokenDelta(summedAttempts, topUsage)
+      : null;
+
   const topAlreadyInAttempts =
-    lastSnap !== null && lastSnap !== undefined && lastSnap.outcome === 'ok' && sameRunUsage(lastSnap.usage, topUsage);
+    attemptsMatchTopSum ||
+    (lastSnap !== null && lastSnap !== undefined && lastSnap.outcome === 'ok' && sameRunUsage(lastSnap.usage, topUsage));
 
-  const shouldAppendTop =
-    !topAlreadyInAttempts &&
-    (hasAnyUsageField(topUsage) || typeof meta.usageComplete === 'boolean' || topRunConfig !== null || normalizedAttempts.length === 0);
-
-  if (shouldAppendTop) {
+  if (subModelDelta) {
     normalizedAttempts.push({
       attemptNumber: attemptOffset + normalizedAttempts.length + 1,
-      outcome: meta.usageComplete === false ? 'error' : 'ok',
-      usage: topUsage,
-      explicitUsageComplete: typeof meta.usageComplete === 'boolean' ? meta.usageComplete : null,
+      outcome: 'ok',
+      usage: { ...subModelDelta, usageSemantics: 'exclusive' },
+      explicitUsageComplete: typeof meta.usageComplete === 'boolean' ? meta.usageComplete : true,
       runConfig: topRunConfig,
     });
+    notes.push('RLM sub-model token delta extracted separately from summed CLI attempts (no double-count)');
+  } else {
+    const shouldAppendTop =
+      !topAlreadyInAttempts &&
+      (hasAnyUsageField(topUsage) || typeof meta.usageComplete === 'boolean' || topRunConfig !== null || normalizedAttempts.length === 0);
+
+    if (shouldAppendTop) {
+      normalizedAttempts.push({
+        attemptNumber: attemptOffset + normalizedAttempts.length + 1,
+        outcome: meta.usageComplete === false ? 'error' : 'ok',
+        usage: topUsage,
+        explicitUsageComplete: typeof meta.usageComplete === 'boolean' ? meta.usageComplete : null,
+        runConfig: topRunConfig,
+      });
+    }
   }
 
   if (priorFailedAttemptCount > 0) {

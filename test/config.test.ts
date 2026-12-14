@@ -483,6 +483,20 @@ describe('server configuration from the environment', () => {
     expect(wrong.problems[0]).toContain('RELAY_VOICE_PROVIDED');
   });
 
+  it('takes an absolute RELAY_ROUTING_PROFILE path and refuses a relative one', () => {
+    expect(readConfig({}).config.routingProfile).toBeUndefined();
+    const ok = readConfig({ RELAY_ROUTING_PROFILE: '/opt/relay/routing-profile.json' });
+    expect(ok.problems).toEqual([]);
+    expect(ok.config.routingProfile).toBe(resolve('/opt/relay/routing-profile.json'));
+    const tilde = readConfig({ RELAY_ROUTING_PROFILE: '~/routing-profile.json' });
+    expect(tilde.problems).toEqual([]);
+    expect(tilde.config.routingProfile).toBe(join(homedir(), 'routing-profile.json'));
+    const bad = readConfig({ RELAY_ROUTING_PROFILE: 'relative/profile.json' });
+    expect(bad.config.routingProfile).toBeUndefined();
+    expect(bad.problems).toHaveLength(1);
+    expect(bad.problems[0]).toContain('RELAY_ROUTING_PROFILE');
+  });
+
   it("reads this server's environment once, which the tests leave unset", () => {
     expect(CONFIG_PROBLEMS).toEqual([]);
     expect(limitsOf(CONFIG)).toEqual(DEFAULT_LIMITS);

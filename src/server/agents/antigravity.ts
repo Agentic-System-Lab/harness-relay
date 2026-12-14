@@ -7,6 +7,8 @@ import type { Permission } from '../../shared/types';
 import { t } from '../i18n';
 import { converse, runProcess, runSync, tail } from '../process';
 import { agentProtectedReads, realPath } from '../protect';
+import { addUsageBuckets } from '../../shared/turnTelemetry';
+import type { MessageUsageBuckets } from '../../shared/types';
 import { googleOwnModel } from '../roleGuides';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_KEY_ONLY_ENV } from '../settings';
 import {
@@ -15,6 +17,7 @@ import {
   acpContentText,
   acpMcpServers,
   acpPrompt,
+  acpTokenBuckets,
   acpTokens,
   answerPermission,
   type AcpDecision,
@@ -1057,7 +1060,7 @@ export class AntigravityPrompts {
    * one that answered last, and the turn's tokens; throws the error of a prompt that failed (not a
    * refused steering one).
    */
-  async done(): Promise<{ result: any; inputTokens?: number; outputTokens?: number }> {
+  async done(): Promise<{ result: any } & MessageUsageBuckets> {
     for (;;) {
       const open = this.prompts.filter((p) => !p.settled);
       if (!open.length) break;
@@ -1069,11 +1072,11 @@ export class AntigravityPrompts {
     if (failed) throw failed.error;
     const lastIndex = this.order.filter((i) => !this.prompts[i]!.refused).at(-1);
     const result = lastIndex === undefined ? undefined : this.prompts[lastIndex]!.result;
-    const sum = (key: 'inputTokens' | 'outputTokens') => {
-      const values = counted.map((p) => acpTokens(p.result?.usage)[key]).filter((v): v is number => v !== undefined);
-      return values.length ? values.reduce((a, b) => a + b, 0) : undefined;
-    };
-    return { result, inputTokens: sum('inputTokens'), outputTokens: sum('outputTokens') };
+    let totals: MessageUsageBuckets = {};
+    for (const p of counted) {
+      totals = addUsageBuckets(totals, { ...acpTokens(p.result?.usage), ...acpTokenBuckets(p.result?.usage) });
+    }
+    return { result, ...totals };
   }
 
   /** No more prompts (the turn is being stopped or is over). */

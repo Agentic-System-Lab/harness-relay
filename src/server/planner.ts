@@ -30,6 +30,7 @@ import {
   type ProviderModels,
   type ProviderStatus,
   type PlanSkill,
+  type RoutingMode,
   type SkillUse,
   type TeamPlan,
   type TeamPreset,
@@ -506,6 +507,13 @@ export interface PlanConversation {
    * on each one's CLI, and the lead says which member uses it (`skillsForPlan()`).
    */
   skills?: readonly SkillUse[];
+  /** Active benchmark routing digest & rules (`routing-profile/1`), omitted when routing is off or expired. */
+  routing?: {
+    digest: string;
+    rules: string;
+    mode: Exclude<RoutingMode, 'off'>;
+    profileId: string;
+  };
 }
 
 /** A project as the lead reads it when it designs the team of one of its chats. */
@@ -1005,7 +1013,7 @@ It @mentions ${addressed.map((n) => `@${n}`).join(', ')}. If these name the peop
 }
 ${conv.skills?.length ? skillsForLead(conv.skills) : ''}Coding agents you can use (only these), with what their members can use:
 ${agents}
-${ctx.staffing ? 'Some models or accounts may be unavailable because their quota is exhausted. Use only the coding agents and models listed above, even when adapting a template or the current team. Keep a team or template as it is only if all its assignments are available.\n' : ''}${libraryForPrompt(ctx)}
+${ctx.staffing ? 'Some models or accounts may be unavailable because their quota is exhausted. Use only the coding agents and models listed above, even when adapting a template or the current team. Keep a team or template as it is only if all its assignments are available.\n' : ''}${libraryForPrompt(ctx)}${conv.routing ? `\n${conv.routing.digest}\n` : ''}
 Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
 
@@ -1027,7 +1035,7 @@ Whichever you pick, keep it proportionate: simple work needs 1-2 members and one
 
 For an adapted or custom team:
 - Mixing coding agents helps: different models catch different things.
-${STAFFING}
+${STAFFING}${conv.routing ? `\n${conv.routing.rules}` : ''}
 ${ROLE_RULE("each member's role", guides)}
 - Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. A member who stays on from the current team keeps its name and coding agent, so it keeps what it learned.
 - Give "model" and "effort" (from the lists above) only when the member's work needs other than its coding agent's default.${

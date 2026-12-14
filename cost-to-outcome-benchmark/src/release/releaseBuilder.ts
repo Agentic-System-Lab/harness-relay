@@ -278,6 +278,24 @@ export function validateReleaseInvariants(release: FrontierRelease, options: { i
   return { passed: violations.length === 0, violations };
 }
 
+/** Pure projection from scope cost metric + capacity + slot status counts into `L0Cost` (Blueprint §3.4). */
+export function projectL0Cost(
+  metric: L0Cost['metric'],
+  capacityStatus: string,
+  slotStatusCounts: Record<CostStatus, number>,
+  bounds: { lower: string | null; upper: string | null },
+): L0Cost {
+  let status: L0Cost['status'];
+  if (slotStatusCounts.conflict > 0) status = 'conflict';
+  else if (capacityStatus === 'unverified') status = 'capacity_unverified';
+  else if (slotStatusCounts.missing > 0 || metric.estimate === null) {
+    status = slotStatusCounts.bounded > 0 && bounds.upper !== null ? 'bounded' : 'missing';
+  } else if (slotStatusCounts.allocated > 0) status = 'allocated';
+  else status = 'rated';
+
+  return { metric, status, bounds };
+}
+
 /**
  * Pure projection from validated `frontier-release/1` to `bench-l0/1` (Blueprint §3.4).
  * Produces NO new numbers — strictly projects Track P cells and Track H harness combination gaps.
@@ -350,22 +368,7 @@ export function exportBenchL0(release: FrontierRelease): BenchL0Export {
     };
   });
 
-  const toL0Cost = (
-    metric: L0Cost['metric'],
-    capacityStatus: string,
-    slotStatusCounts: Record<CostStatus, number>,
-    bounds: { lower: string | null; upper: string | null },
-  ): L0Cost => {
-    let status: L0Cost['status'];
-    if (slotStatusCounts.conflict > 0) status = 'conflict';
-    else if (capacityStatus === 'unverified') status = 'capacity_unverified';
-    else if (slotStatusCounts.missing > 0 || metric.estimate === null) {
-      status = slotStatusCounts.bounded > 0 && bounds.upper !== null ? 'bounded' : 'missing';
-    } else if (slotStatusCounts.allocated > 0) status = 'allocated';
-    else status = 'rated';
-
-    return { metric, status, bounds };
-  };
+  const toL0Cost = projectL0Cost;
 
   // Project Track P per-scenario canonical fixed_suite cells
   const cells: L0Cell[] = [];

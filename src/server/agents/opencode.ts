@@ -1745,16 +1745,36 @@ export function opencodeTurnUsage(
   };
 }
 
+/** RB1 cache and reasoning token buckets from OpenCode's turn calls (inclusive totals). */
+export function opencodeTurnBuckets(
+  calls: OpencodeCalls | undefined,
+): Pick<RunResult, 'cacheReadTokens' | 'cacheWriteTokens' | 'reasoningTokens' | 'usageSemantics'> {
+  if (!calls?.calls) return {};
+  return {
+    cacheReadTokens: calls.cacheRead,
+    cacheWriteTokens: calls.cacheWrite,
+    reasoningTokens: calls.reasoning,
+    usageSemantics: 'codex_inclusive',
+  };
+}
+
 /** The turn's usage, read from the database once the prompt has answered (OpenCode has saved its calls by then). */
 export async function opencodeUsage(
   _result: Record<string, any> | undefined,
   _last: unknown,
   ctx: Pick<OpenRunContext, 'state' | 'home' | 'run'>,
-): Promise<Pick<RunResult, 'costUsd' | 'inputTokens' | 'outputTokens'>> {
+): Promise<
+  Pick<
+    RunResult,
+    'costUsd' | 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens' | 'reasoningTokens' | 'usageSemantics'
+  >
+> {
   const st = ctx.state as OpencodeState;
   if (!st.sessionId) return {};
   const db = opencodePaths(ctx.home.root, ctx.home.state).db;
-  return st.partsBefore ? opencodeTurnUsage(await opencodeTurnCalls(db, st.sessionId, st.partsBefore), ctx.run) : {};
+  if (!st.partsBefore) return {};
+  const calls = await opencodeTurnCalls(db, st.sessionId, st.partsBefore);
+  return { ...opencodeTurnUsage(calls, ctx.run), ...opencodeTurnBuckets(calls) };
 }
 
 // --- Errors -------------------------------------------------------------------------------------

@@ -118,6 +118,8 @@ export interface ServerConfig extends ServerLimits {
    */
   renderApiUrl?: string;
   neonApiUrl?: string;
+  /** Optional read-only `routing-profile/1` JSON path (`RELAY_ROUTING_PROFILE`), used when no profile is active in Settings. */
+  routingProfile?: string;
   publishGitDir?: string;
   /**
    * A stand-in, in the end-to-end tests only, for a computer that shows windows (`RELAY_HEADLESS_WINDOWS=on`):
@@ -390,6 +392,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     renderApiUrl: local('RELAY_RENDER_API_URL'),
     neonApiUrl: local('RELAY_NEON_API_URL'),
     publishGitDir: folder('RELAY_PUBLISH_GIT_DIR'),
+    routingProfile: folder('RELAY_ROUTING_PROFILE'),
     headlessWindows: onOff('RELAY_HEADLESS_WINDOWS'),
   };
   return { config, problems };

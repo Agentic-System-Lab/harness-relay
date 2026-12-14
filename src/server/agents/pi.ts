@@ -1061,6 +1061,16 @@ export function piRunUsage(u: PiUsage, run: Pick<BackendRun, 'kind'>): Pick<RunR
   };
 }
 
+/** RB1 cache token buckets for Pi turns (`inputTokens` already folds in `cacheRead` and `cacheWrite`). */
+export function piRunBuckets(u: PiUsage): Pick<RunResult, 'cacheReadTokens' | 'cacheWriteTokens' | 'usageSemantics'> {
+  if (!u.messages) return {};
+  return {
+    cacheReadTokens: u.cacheRead,
+    cacheWriteTokens: u.cacheWrite,
+    usageSemantics: 'codex_inclusive',
+  };
+}
+
 /** What kind of failure a provider's error message says. */
 export function piErrorKind(message: string): 'key' | 'model' | 'connection' | 'other' {
   // Through the relay sandbox an unreachable host is the proxy's answer (502, 403…): never a key's.
@@ -1340,7 +1350,7 @@ async function piSession(
     if (last?.stopReason === 'error') throw piRunError(last.errorMessage, run);
     if (last?.stopReason === 'aborted') throw new AgentRunError(t().openCancelledNoReason(CLI));
     ended = true;
-    return { sessionId, ...piRunUsage(events.usage, run) };
+    return { sessionId, ...piRunUsage(events.usage, run), ...piRunBuckets(events.usage) };
   } catch (err) {
     if (userAborted) throw new AgentRunError(t().stopped, true);
     if (err instanceof AgentRunError) throw err;

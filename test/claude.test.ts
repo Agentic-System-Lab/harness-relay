@@ -1626,18 +1626,42 @@ describe("a turn's cost and tokens", () => {
     it('shows its own cost and tokens where Claude Code reports only the totals (from its file), a failed turn left out', async () => {
       const { run } = setup();
       const first = await run({ cost: 0.5, input: 10, cacheRead: 1000, cacheWrite: 200, output: 50 });
-      expect(first).toEqual({ sessionId: expect.any(String), costUsd: 0.5, inputTokens: 1210, outputTokens: 50 });
+      expect(first).toEqual({
+        sessionId: expect.any(String),
+        costUsd: 0.5,
+        inputTokens: 1210,
+        outputTokens: 50,
+        cacheReadTokens: 1000,
+        cacheWriteTokens: 200,
+        usageSemantics: 'codex_inclusive',
+      });
       const second = await run(
         { cost: 0.25, input: 5, cacheRead: 1200, cacheWrite: 30, output: 20, subagent: { input: 300, output: 7 } },
         first.sessionId,
       );
-      expect(second).toEqual({ sessionId: first.sessionId, costUsd: 0.25, inputTokens: 1535, outputTokens: 27 });
+      expect(second).toEqual({
+        sessionId: first.sessionId,
+        costUsd: 0.25,
+        inputTokens: 1535,
+        outputTokens: 27,
+        cacheReadTokens: 1200,
+        cacheWriteTokens: 30,
+        usageSemantics: 'codex_inclusive',
+      });
       // A turn that failed: Claude Code still counted what it used, and the next turn does not show it.
       await expect(run({ cost: 1, input: 1, cacheRead: 5000, cacheWrite: 0, output: 1, fail: true }, first.sessionId)).rejects.toThrow(
         'the model failed',
       );
       const fourth = await run({ cost: 0.125, input: 1, cacheRead: 1300, cacheWrite: 0, output: 3 }, first.sessionId);
-      expect(fourth).toEqual({ sessionId: first.sessionId, costUsd: 0.125, inputTokens: 1301, outputTokens: 3 });
+      expect(fourth).toEqual({
+        sessionId: first.sessionId,
+        costUsd: 0.125,
+        inputTokens: 1301,
+        outputTokens: 3,
+        cacheReadTokens: 1300,
+        cacheWriteTokens: 0,
+        usageSemantics: 'codex_inclusive',
+      });
     });
 
     it("shows its own when run again without a flag an older Claude Code rejects, and on the user's own endpoint (no cost)", async () => {
@@ -1649,7 +1673,15 @@ describe("a turn's cost and tokens", () => {
         {},
         { FAKE_CLAUDE_REJECT: '--system-prompt-snapshot' },
       );
-      expect(again).toEqual({ sessionId: first.sessionId, costUsd: 0.25, inputTokens: 1105, outputTokens: 20 });
+      expect(again).toEqual({
+        sessionId: first.sessionId,
+        costUsd: 0.25,
+        inputTokens: 1105,
+        outputTokens: 20,
+        cacheReadTokens: 1100,
+        cacheWriteTokens: 0,
+        usageSemantics: 'codex_inclusive',
+      });
       const backends = {
         apis: {},
         endpoints: [{ id: 'homelab', name: 'Homelab', baseUrl: 'http://10.0.0.5:11434/v1', models: ['gemma4:e4b'] }],
@@ -1658,13 +1690,29 @@ describe("a turn's cost and tokens", () => {
         backends,
         model: 'homelab/gemma4:e4b',
       });
-      expect(onEndpoint).toEqual({ sessionId: first.sessionId, costUsd: undefined, inputTokens: 1207, outputTokens: 9 });
+      expect(onEndpoint).toEqual({
+        sessionId: first.sessionId,
+        costUsd: undefined,
+        inputTokens: 1207,
+        outputTokens: 9,
+        cacheReadTokens: 1200,
+        cacheWriteTokens: 0,
+        usageSemantics: 'codex_inclusive',
+      });
     });
 
     it("takes the run's own usage where Claude Code gives it, also after a record it would not take", async () => {
       const { run, home, cwd } = setup();
       const first = await run({ cost: 0.5, input: 10, cacheRead: 1000, cacheWrite: 200, output: 50, perRun: true });
-      expect(first).toEqual({ sessionId: expect.any(String), costUsd: 0.5, inputTokens: 1210, outputTokens: 50 });
+      expect(first).toEqual({
+        sessionId: expect.any(String),
+        costUsd: 0.5,
+        inputTokens: 1210,
+        outputTokens: 50,
+        cacheReadTokens: 1000,
+        cacheWriteTokens: 200,
+        usageSemantics: 'codex_inclusive',
+      });
       // A record the stand-in counts on from but Harness Relay does not take (another session's).
       const file = join(home, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${first.sessionId}.jsonl`);
       writeFileSync(
@@ -1683,7 +1731,15 @@ describe("a turn's cost and tokens", () => {
         },
         first.sessionId,
       );
-      expect(second).toEqual({ sessionId: first.sessionId, costUsd: 0.25, inputTokens: 1535, outputTokens: 27 });
+      expect(second).toEqual({
+        sessionId: first.sessionId,
+        costUsd: 0.25,
+        inputTokens: 1535,
+        outputTokens: 27,
+        cacheReadTokens: 1200,
+        cacheWriteTokens: 30,
+        usageSemantics: 'codex_inclusive',
+      });
     });
   });
 
@@ -2038,8 +2094,15 @@ describe("the answer's shape, a budget and a stop", () => {
       await vi.waitFor(() => expect(events).toContainEqual({ type: 'text', text: 'Working' }));
       stop.abort();
       const err = (await r.result.catch((e: unknown) => e)) as AgentRunError;
-      expect(err).toMatchObject({ message: 'Stopped', aborted: true });
-      expect(err.usage).toEqual({ costUsd: 0.05, inputTokens: 40, outputTokens: 6 });
+      expect(err).toMatchObject({ message: 'Stopped', aborted: true, usageComplete: true });
+      expect(err.usage).toEqual({
+        costUsd: 0.05,
+        inputTokens: 40,
+        outputTokens: 6,
+        cacheReadTokens: 10,
+        cacheWriteTokens: 0,
+        usageSemantics: 'codex_inclusive',
+      });
       expect(r.lines().some((l) => l.interrupt)).toBe(true);
     });
 

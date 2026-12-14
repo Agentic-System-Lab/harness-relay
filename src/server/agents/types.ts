@@ -13,7 +13,7 @@ import {
   type Provider,
   type ToolCallKind,
 } from '../../shared/types';
-import type { RunErrorKind, TokenLimits } from '../../shared/types';
+import type { MessageUsageBuckets, RunErrorKind, TokenLimits, UsageSemantics } from '../../shared/types';
 import { CONFIG } from '../config';
 import type { TurnHooks } from '../hooks';
 import type { WriteGuard } from '../writeGuard';
@@ -318,6 +318,13 @@ export interface RunResult {
   costUsd?: number;
   inputTokens?: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cacheWriteTtl5mTokens?: number;
+  cacheWriteTtl1hTokens?: number;
+  reasoningTokens?: number;
+  /** False when the CLI finished the turn without complete metering (RB4). */
+  usageComplete?: boolean;
   /**
    * The answer in the shape `RunOptions.outputSchema` asked for, as the CLI gave it (parsed JSON), when
    * it gave one; the caller checks it, and reads the reply's text when it is missing or not an object.
@@ -325,13 +332,15 @@ export interface RunResult {
   structured?: unknown;
   /**
    * The AI credits the turn used, as Copilot reports them (its `assistant.usage` events), which are not
-   * US dollars; not kept with the reply yet.
+   * US dollars (persisted on `MessageMeta.aiCredits`, RB1).
    */
   aiCredits?: number;
+  /** Token-bucket accounting convention (`exclusive` vs `codex_inclusive`, RB1). */
+  usageSemantics?: UsageSemantics;
 }
 
-/** What a turn spent, as `RunResult` has it. */
-export type RunUsage = Pick<RunResult, 'costUsd' | 'inputTokens' | 'outputTokens'>;
+/** What a turn spent, as `RunResult` has it (RB1). */
+export type RunUsage = MessageUsageBuckets;
 
 export interface AgentRunner {
   provider: Provider;
@@ -350,6 +359,11 @@ export class AgentRunError extends Error {
      * reads it from the message (`classifyRunError()`), to try the turn again or move it to another model.
      */
     public kind?: RunErrorKind,
+    /**
+     * Whether `usage` reflects a finalized CLI usage summary for every model request in the turn (RB4).
+     * Defaults to `false` so partial/killed/unknown-stream failures are never mistaken for complete usage.
+     */
+    public usageComplete = false,
   ) {
     super(message);
   }

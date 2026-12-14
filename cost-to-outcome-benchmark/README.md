@@ -35,6 +35,10 @@ Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built 
   - **Multi-Config Campaign Runner & FrontierRelease Pipeline (`src/suite/campaignRunner.ts`)**: runs multiple `ConfigBuildSpec` entries side-by-side over real materialized Pilot Suite v0 tasks in `materialized-sim` mode (real B1–B6 git repos + real Phase 3 deterministic graders + simulated config quality/cost profiles) or `relay` mode (live execution through `runMaterializedTaskThroughRelay` against a real spawned Harness Relay server + `MeteringGatewayServer`). Persists all artifacts to CAS + SQLite Catalog, builds and validates a `FrontierRelease` against all 14 Release Builder invariants (`I1–I14`), exports `bench-l0/1`, compiles `routing-profile/1` v1.2, renders `LeadDigest`, and writes `release.json`, `bench-l0.json`, `routing-profile.json`, `lead-digest.md`, and `campaign-summary.json` directly consumable by `serve-explorer --release <path>`.
   - **Empirical Calibration Drivers (`calibrateSuiteBudgets`, `runSuiteJudgeCalibration`)**: converts completed `smoke`/`dev` `LogicalSlotResult`s into `BudgetCalibrationTrajectory[]` (automatically rejecting `frontier`/`anchor` heldout tasks per Spec §8.8) to produce SHA-256 hashed frozen nearest-rank P90 budget baselines $b_d$ (`L1`–`L4`), and evaluates Spec §5.2 judge admission verdicts (Clopper-Pearson 95% upper confidence bounds, quadratic-weighted Cohen's κ, repeat stability).
   - **RB1–RB4 Telemetry Compatibility & CI-5 Verification (`src/suite/telemetryVerify.ts`)**: normalizes both legacy Relay `MessageMeta` (with Gateway/HOME fallback) and enriched RB1–RB4 `MessageMeta` (`aiCredits`, mutually-exclusive token buckets, effective `runConfig` across fallback switches, RB3 `attempts[]` pre-reset spend summation under CI-5, and RB4 `usageComplete: false` partial/incomplete detection with Gateway full-coverage override). Wired directly into `RelayPodDriver`, `extractors.ts`, and `costEngine.ts`.
+- **Formal Verification & Upstream Relay Integration** — Complete:
+  - **Benchmark Bend 2 Proofs (`cost-to-outcome-benchmark/bend/`)**: 4 Bend 2 model modules (`execution_policy.bend`, `cost_attribution.bend`, `isolation_release.bend`, `routing_frontier.bend`), `bend/LAWS.bend`, `bend/PROOF.bend` (verified with `bend --verdict`), `scripts/bend-check.ts`, and exhaustive TypeScript cross-checks in `test/bend-verify.test.ts`.
+  - **Upstream Harness Relay RB1–RB4 (`src/shared/types.ts`, `src/shared/turnTelemetry.ts`, `src/server/db.ts` schema 79, `src/server/store.ts`, `src/server/agents/*`, `src/server/orchestrator.ts`)**: persists RB1 token buckets & `aiCredits`, RB2 `runConfig`, RB3 chronological `attempts[]`, and RB4 `usageComplete` across restarts, verified with zero double-counting against `extractRelayMessageTelemetry()`.
+  - **Routing-Profile Integration in Relay (`src/shared/routingProfile.ts`, `src/server/routingProfile.ts`, `src/server/planner.ts`, `src/server/orchestrator.ts`, `src/server/app.ts`)**: content-addressed `/api/routing-profile` store + `RELAY_ROUTING_PROFILE` fallback, fail-closed E6 expiry/budget gating, sanitized `<benchmark_routing>` LeadDigest injection, deterministic `guarded` mode safety filter, and root Bend 2 proofs in `bend/telemetry_routing.bend`.
 
 ## Authoritative Cross-Document Alignment (Spec v1.1)
 
@@ -57,8 +61,10 @@ Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built 
 - `src/fixtures/`: `pilotTasks.ts`, `syntheticRelease.ts`
 - `src/suite/`: `bases.ts`, `graders.ts`, `taskBuilder.ts`, `tasks.ts`, `scenarios/*.ts`, `admission.ts`, `runnerBridge.ts`, `campaignRunner.ts`, `telemetryVerify.ts`
 - `src/ui/`: Standalone React 19 Benchmark Explorer
-- `docs/`: `rb1-rb4-relay-pr-plan.md`
-- `test/`: Unit and integration tests (Phase 1 offline invariants + Phase 2 real Harness Relay server & HTTP Metering Gateway integration)
+- `bend/`: Bend 2 formal models (`execution_policy.bend`, `cost_attribution.bend`, `isolation_release.bend`, `routing_frontier.bend`), `LAWS.bend`, and mechanical `PROOF.bend`
+- `scripts/`: `bend-check.ts` (checks proofs and compiles Bend models to `.mjs`)
+- `docs/`: `phase3-suite-decisions.md`, `rb1-rb4-relay-pr-plan.md`
+- `test/`: Unit, integration, and Bend cross-check tests (`bend-verify.test.ts`, Phase 1–4 invariants & real Harness Relay E2E)
 
 ## Commands
 
@@ -67,6 +73,7 @@ Run from `cost-to-outcome-benchmark/` (or with `npm --prefix cost-to-outcome-ben
 ```bash
 npm --prefix cost-to-outcome-benchmark run typecheck
 npm --prefix cost-to-outcome-benchmark test
+npm --prefix cost-to-outcome-benchmark run bend:check
 npm --prefix cost-to-outcome-benchmark run build:ui
 npm --prefix cost-to-outcome-benchmark run demo
 npm --prefix cost-to-outcome-benchmark run serve

@@ -344,3 +344,46 @@ export function acpTokens(usage: unknown): { inputTokens?: number; outputTokens?
   if (beside > 0 && beside === thought) return { inputTokens: input, outputTokens: output + thought };
   return { inputTokens: input, outputTokens: output };
 }
+
+/**
+ * RB1 cache and reasoning token buckets from an ACP `usage` payload.
+ * Only tags `usageSemantics: 'codex_inclusive'` when `totalTokens` confirms `acpTokens()` returned
+ * inclusive totals; tags `'exclusive'` when `totalTokens` is absent and cached tokens exceed `inputTokens`,
+ * and leaves `usageSemantics` undefined when ACP did not disambiguate.
+ */
+export function acpTokenBuckets(usage: unknown): {
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  usageSemantics?: 'exclusive' | 'codex_inclusive';
+} {
+  const u = (usage && typeof usage === 'object' ? usage : {}) as Record<string, unknown>;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const cacheReadTokens = num(u.cachedReadTokens);
+  const cacheWriteTokens = num(u.cachedWriteTokens);
+  const reasoningTokens = num(u.thoughtTokens);
+  if (cacheReadTokens === undefined && cacheWriteTokens === undefined && reasoningTokens === undefined) return {};
+
+  const input = num(u.inputTokens);
+  const output = num(u.outputTokens);
+  const total = num(u.totalTokens);
+  const cached = (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0);
+  const thought = reasoningTokens ?? 0;
+
+  let usageSemantics: 'exclusive' | 'codex_inclusive' | undefined;
+  if (input !== undefined && output !== undefined && total !== undefined) {
+    const beside = total - input - output;
+    if (beside === 0 || (beside > 0 && (beside === cached + thought || beside === cached || beside === thought))) {
+      usageSemantics = 'codex_inclusive';
+    }
+  } else if (input !== undefined && cached > input) {
+    usageSemantics = 'exclusive';
+  }
+
+  return {
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    ...(usageSemantics ? { usageSemantics } : {}),
+  };
+}

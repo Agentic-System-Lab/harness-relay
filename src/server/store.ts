@@ -287,6 +287,7 @@ interface MessageRow {
   suggested: number | null;
   asked: number | null;
   interrupted: number | null;
+  meta_extra: string | null;
   scheduled: number | null;
   schedule_id: string | null;
   tracked: string | null;
@@ -1018,7 +1019,9 @@ function jobData(json: string | null): Omit<JobPart, 'type'> {
 }
 
 function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): ChatMessage {
-  const meta = {
+  const extra = r.meta_extra ? parseJson<Record<string, unknown> | null>(r.meta_extra, null) : null;
+  const meta: ChatMessage['meta'] = {
+    ...(extra && typeof extra === 'object' && !Array.isArray(extra) ? extra : {}),
     round: opt(r.round),
     durationMs: opt(r.duration_ms),
     costUsd: opt(r.cost_usd),
@@ -1400,8 +1403,8 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
                        asked, scheduled, schedule_id, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
-                       interrupted)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       interrupted, meta_extra)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1412,7 +1415,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, schedule_id = excluded.schedule_id, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
-   ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted`;
+   ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted, meta_extra = excluded.meta_extra`;
 
 const INSERT_PART = `INSERT INTO message_parts (message_id, idx, type, text, tool_id, tool_name, tool_detail, tool_status, tool_error,
                             tool_output, data)
@@ -2492,6 +2495,8 @@ export class Store {
       if (!ids.has(m.id)) return;
       const agentId = m.author.kind === 'agent' ? m.author.agentId : null;
       const meta = m.meta ?? {};
+      const { round: _r, durationMs: _d, costUsd: _c, inputTokens: _i, outputTokens: _o, ...metaExtraObj } = meta;
+      const metaExtra = Object.values(metaExtraObj).some((v) => v !== undefined) ? JSON.stringify(metaExtraObj) : null;
       // The first repository's changes in their columns and rows, the others' as JSON.
       const [first, ...more] = m.changes ?? [];
       upsert.run(
@@ -2535,6 +2540,7 @@ export class Store {
         m.uiReply ? JSON.stringify(m.uiReply) : null,
         m.decisions?.length ? JSON.stringify(m.decisions) : null,
         m.interrupted ? 1 : null,
+        metaExtra,
       );
       clearChanges.run(m.id);
       first?.files.forEach((f, idx) => insertChange.run(m.id, idx, f.path, f.status, f.added, f.deleted));

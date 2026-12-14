@@ -228,6 +228,8 @@ import { cardStatus, changesTask, projectFolderOf, taskText, threadOf } from './
 import { currentLang, parseLang, t, withLang } from './i18n';
 import { testPayload, type AlertWatcher } from './alerts';
 import type { PushService } from './push';
+import { ROUTING_PROFILE_LIMITS } from '../shared/routingProfile';
+import { RoutingProfileStore } from './routingProfile';
 
 export interface AppDeps {
   /**
@@ -238,6 +240,8 @@ export interface AppDeps {
   previews?: AppPreviews;
   /** Publishing previews to the user's Render and Neon accounts (`publish/`); created when not given. */
   publisher?: AppPublisher;
+  /** Benchmark routing-profile store (`routing-profile/1`); created when not given. */
+  routingProfiles?: RoutingProfileStore;
   store: Store;
   settings: SettingsStore;
   hub: Hub;
@@ -459,6 +463,7 @@ export function createApp({
     folderOf: (id) => store.cwdOf(id),
   }),
   publisher = new AppPublisher(settings.publish, { owner: 'test' }),
+  routingProfiles = new RoutingProfileStore(store.database, DATA_DIR, CONFIG.routingProfile),
   labsUnavailable = async () => {
     if (process.platform === 'win32') return t().labsWindows;
     if (!gatewayNode()) return t().labsNoNode;
@@ -724,6 +729,53 @@ export function createApp({
   };
 
   app.get('/api/settings', (c) => c.json(settingsView()));
+
+  app.get('/api/routing-profile', (c) => c.json(routingProfiles.status()));
+
+  app.put(
+    '/api/routing-profile',
+    bodyLimit({
+      maxSize: ROUTING_PROFILE_LIMITS.maxBytes,
+      onError: () => {
+        throw new HttpError(413, `Routing profile exceeds ${ROUTING_PROFILE_LIMITS.maxBytes} byte limit`);
+      },
+    }),
+    async (c) => {
+      const rawText = await c.req.text();
+      const byteLength = Buffer.byteLength(rawText, 'utf8');
+      if (byteLength > ROUTING_PROFILE_LIMITS.maxBytes) {
+        throw new HttpError(413, `Routing profile exceeds ${ROUTING_PROFILE_LIMITS.maxBytes} byte limit`);
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new HttpError(400, 'Invalid JSON body');
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new HttpError(400, 'Invalid JSON body');
+      }
+      const obj = parsed as Record<string, unknown>;
+      const isEnvelope = 'profile' in obj && typeof obj.profile === 'object' && obj.profile !== null && !Array.isArray(obj.profile);
+      const payload = isEnvelope ? obj.profile : parsed;
+      const activate = isEnvelope && typeof obj.activate === 'boolean' ? obj.activate : true;
+      const res = routingProfiles.importProfile(payload, { activate, rawByteLength: byteLength });
+      if (!res.ok) throw new HttpError(400, res.error);
+      return c.json({ ...routingProfiles.status(), imported: res.summary, activated: res.activated });
+    },
+  );
+
+  app.patch('/api/routing-profile/preferences', async (c) => {
+    const patch = await body<Record<string, unknown>>(c);
+    const res = routingProfiles.setPreferences(patch);
+    if (!res.ok) throw new HttpError(400, res.error);
+    return c.json(routingProfiles.status());
+  });
+
+  app.delete('/api/routing-profile', (c) => {
+    routingProfiles.clearActiveProfile();
+    return c.json(routingProfiles.status());
+  });
 
   app.patch('/api/settings/checks-default', async (c) => {
     const patch = await body<Record<string, unknown>>(c);

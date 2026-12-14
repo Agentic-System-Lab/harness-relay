@@ -1143,7 +1143,14 @@ describe('Pi: turns', () => {
   it.skipIf(process.platform === 'win32')('a text turn: the session, the reply, usage; LF-only framing across chunks', async () => {
     const r = run({ FAKE_PI_CHUNKED: '1', FAKE_PI_NOISE: '1' });
     const result = await piTurn(r.o, deps());
-    expect(result).toEqual({ sessionId: 'fake-session-1', inputTokens: 3, outputTokens: 1 });
+    expect(result).toEqual({
+      sessionId: 'fake-session-1',
+      inputTokens: 3,
+      outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      usageSemantics: 'codex_inclusive',
+    });
     expect(r.events).toEqual([
       { type: 'session', sessionId: 'fake-session-1' },
       { type: 'text', text: 'hi   there ü' },
@@ -1165,7 +1172,14 @@ describe('Pi: turns', () => {
   it.skipIf(process.platform === 'win32')('replays a recorded turn: thinking, text, usage of an endpoint (no cost)', async () => {
     const r = run({ FAKE_PI_FIXTURE: fixture('text-only') }, { model: 'homelab/muse-glimmer-30b-nvfp4' });
     const result = await piTurn(r.o, deps());
-    expect(result).toEqual({ sessionId: 'fake-session-1', inputTokens: 1628, outputTokens: 89 });
+    expect(result).toEqual({
+      sessionId: 'fake-session-1',
+      inputTokens: 1628,
+      outputTokens: 89,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      usageSemantics: 'codex_inclusive',
+    });
     expect(joined(r.events, 'text')).toBe('hello from pi');
     expect(start(r).env[PI_ENDPOINT_KEY_VAR]).toBe('endpoint-key-0000');
     expect(start(r).files['models.json']).toContain('relay-homelab');

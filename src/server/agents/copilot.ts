@@ -29,6 +29,7 @@ import {
   acpContentText,
   acpMcpServers,
   acpPrompt,
+  acpTokenBuckets,
   acpTokens,
   answerPermission,
   type AcpDecision,
@@ -1597,9 +1598,14 @@ export function createCopilotUsage() {
   let calls = 0;
   let input = 0;
   let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let sawCacheRead = false;
+  let sawCacheWrite = false;
   let nanoAiu = 0;
   let credited = false;
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+  const optNum = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
   return {
     /** A `COPILOT_SESSION_EVENT` notification's params; any other event is not counted. */
     add(params: Record<string, any>): void {
@@ -1613,6 +1619,16 @@ export function createCopilotUsage() {
       calls++;
       input += num(d.inputTokens);
       output += num(d.outputTokens);
+      const rd = optNum(d.cacheReadTokens);
+      const wr = optNum(d.cacheWriteTokens);
+      if (rd !== undefined) {
+        cacheRead += rd;
+        sawCacheRead = true;
+      }
+      if (wr !== undefined) {
+        cacheWrite += wr;
+        sawCacheWrite = true;
+      }
       const aiu = d.copilotUsage?.totalNanoAiu;
       if (typeof aiu === 'number' && Number.isFinite(aiu) && aiu >= 0) {
         nanoAiu += aiu;
@@ -1622,6 +1638,15 @@ export function createCopilotUsage() {
     /** The tokens counted, or none when no call was reported. */
     get tokens(): Pick<RunUsage, 'inputTokens' | 'outputTokens'> {
       return calls ? { inputTokens: input, outputTokens: output } : {};
+    },
+    /** RB1 cache buckets counted, when any call reported them. */
+    get buckets(): Pick<RunUsage, 'cacheReadTokens' | 'cacheWriteTokens' | 'usageSemantics'> {
+      if (!sawCacheRead && !sawCacheWrite) return {};
+      return {
+        ...(sawCacheRead ? { cacheReadTokens: cacheRead } : {}),
+        ...(sawCacheWrite ? { cacheWriteTokens: cacheWrite } : {}),
+        usageSemantics: 'codex_inclusive',
+      };
     },
     /** The AI credits counted, when a call reported any. */
     get aiCredits(): number | undefined {
@@ -1838,7 +1863,14 @@ async function copilotTurn(o: RunOptions, args: string[], env: NodeJS.ProcessEnv
   const updates = createCopilotUpdateHandler(o.onEvent, { toolless: o.toolless });
   const usage = createCopilotUsage();
   /** What the turn used so far, kept when it fails or is stopped. */
-  const spent = (): RunUsage | undefined => (usage.tokens.inputTokens === undefined ? undefined : usage.tokens);
+  const spent = (): RunUsage | undefined => {
+    const out: RunUsage = {
+      ...usage.tokens,
+      ...usage.buckets,
+      ...(usage.aiCredits !== undefined ? { aiCredits: usage.aiCredits } : {}),
+    };
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
   conn.onNotification = (method, params) => {
     // The runtime events it subscribed to, of this turn's session: its subagents' and its notes (not while
     // its policy is checked), and the usage of each model call.
@@ -2019,9 +2051,12 @@ async function copilotTurn(o: RunOptions, args: string[], env: NodeJS.ProcessEnv
     // The turn's: one process per turn, and its count starts when the process opens the session. Its
     // model calls' own events when the answer has none; their AI credits, which it never has.
     const answered = acpTokens(result?.usage);
-    const tokens = answered.inputTokens === undefined && answered.outputTokens === undefined ? usage.tokens : answered;
+    const hasAnswered = answered.inputTokens !== undefined || answered.outputTokens !== undefined;
+    const tokens = hasAnswered ? answered : usage.tokens;
+    const answeredBuckets = hasAnswered ? acpTokenBuckets(result?.usage) : {};
+    const buckets = Object.keys(answeredBuckets).length > 0 ? answeredBuckets : usage.buckets;
     const aiCredits = usage.aiCredits;
-    return { sessionId, ...tokens, ...(aiCredits !== undefined ? { aiCredits } : {}) };
+    return { sessionId, ...tokens, ...buckets, ...(aiCredits !== undefined ? { aiCredits } : {}) };
   } catch (err) {
     if (userAborted) throw new AgentRunError(t().stopped, true, spent());
     if (err instanceof AgentRunError) {

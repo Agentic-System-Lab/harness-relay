@@ -2,7 +2,7 @@
 
 This document specifies the four minimal, backward-compatible upstream changes to **Harness Relay** (`src/shared/`, `src/server/`) identified in **Runner Architecture v0.3 §2.1 / §6** and **Spec v1.1 §8.3**.
 
-> **Isolation Note**: In Phase 2, `cost-to-outcome-benchmark/` does **not** mutate Harness Relay's core source files or SQLite `PRAGMA user_version` schema so that Harness Relay's existing `test/store.test.ts` migrations remain untouched on this branch. `RelayPodDriver` (`src/runner/relayPodDriver.ts`) already reads RB1–RB4 fields when present and falls back cleanly to `MeteringGatewayServer` + HOME session harvesters until these upstream PRs land on `main`.
+> **Implementation Status (2026-12-14)**: **Implemented on `cost-to-outcome-benchmark`**. Because Harness Relay stores scalar `MessageMeta` columns in `messages` (`round`, `duration_ms`, `cost_usd`, `input_tokens`, `output_tokens`), schema migration **79** (`ALTER TABLE messages ADD COLUMN meta_extra TEXT;`) was appended cleanly to `src/server/db.ts` and round-trip persisted in `src/server/store.ts`. `src/shared/turnTelemetry.ts`, `src/server/agents/{types,claude,codex,copilot,acp,acpTurn}.ts`, `src/server/orchestrator.ts`, and `bend/telemetry_routing.bend` implement and formally verify RB1–RB4 end-to-end.
 
 ---
 
@@ -10,10 +10,10 @@ This document specifies the four minimal, backward-compatible upstream changes t
 
 | ID | Goal | Primary Files & Lines | Schema Impact | Backward-Compatible |
 | --- | --- | --- | --- | --- |
-| **RB1** | Persist Copilot `aiCredits` & raw usage buckets on `MessageMeta` | `src/shared/types.ts:3491-3497`, `src/server/agents/types.ts:316-335`, `src/server/orchestrator.ts` | JSON field inside existing `messages.meta` column (no SQLite migration required) | Yes (optional fields) |
-| **RB2** | Persist effective `runConfig` (`provider`, `model`, `effort`, `modelRoute`, `permission`, `account`) on `MessageMeta` | `src/shared/types.ts:3491-3497`, `src/server/orchestrator.ts:10600-10660` | JSON field inside existing `messages.meta` column | Yes (optional field) |
-| **RB3** | Record pre-reset attempt snapshots (`meta.attempts[]`) before `attempt(true)` retry resets `msg.meta` | `src/shared/types.ts:3491-3497`, `src/server/orchestrator.ts:10674-10695` | JSON array inside existing `messages.meta` column + SSE event | Yes (optional field) |
-| **RB4** | Mark `AgentRunError.usageComplete: boolean` so partial failure usage is never mistaken for complete usage | `src/server/agents/types.ts:342-356`, `src/server/orchestrator.ts`, adapters | In-memory + persisted `meta.usageComplete` | Yes (optional boolean) |
+| **RB1** | Persist Copilot `aiCredits` & raw usage buckets on `MessageMeta` | `src/shared/types.ts`, `src/server/agents/{types,claude,codex,copilot,acp,acpTurn,opencode,pi,antigravity}.ts`, `src/server/orchestrator.ts` | JSON field inside `messages.meta_extra` (Migration 79) | Yes (optional fields) |
+| **RB2** | Persist effective `runConfig` (`provider`, `model`, `effort`, `permission`, `account`, `fallbackSwitchCount`) on `MessageMeta` | `src/shared/types.ts`, `src/server/orchestrator.ts` | JSON field inside `messages.meta_extra` (Migration 79) | Yes (optional field) |
+| **RB3** | Record chronological attempt snapshots (`meta.attempts[]`) across retries and `freshSessionRetry` resets | `src/shared/types.ts`, `src/shared/turnTelemetry.ts`, `src/server/orchestrator.ts` | JSON array inside `messages.meta_extra` (Migration 79) | Yes (optional field) |
+| **RB4** | Mark `AgentRunError.usageComplete: boolean` & `RunResult.usageComplete` so partial failure / un-metered usage is never mistaken for complete usage | `src/server/agents/types.ts`, `src/shared/turnTelemetry.ts`, `src/server/orchestrator.ts`, adapters | In-memory + persisted `meta.usageComplete` in `messages.meta_extra` | Yes (optional boolean) |
 
 ---
 
@@ -58,7 +58,7 @@ This document specifies the four minimal, backward-compatible upstream changes t
    }
    ```
 3. In `src/server/orchestrator.ts`, copy `aiCredits` and optional token buckets from `RunResult` into `msg.meta` before calling `store.saveMessage()`.
-4. Add unit tests in `test/store.test.ts` verifying round-trip serialization of `MessageMeta` JSON without bumping `PRAGMA user_version`.
+4. Add unit tests in `test/store.test.ts` and `test/rb1-rb4-routing.test.ts` verifying round-trip serialization of `MessageMeta` via Migration 79 (`messages.meta_extra`) and schema rewind (`UNDO_SCHEMA_79`).
 
 ---
 
@@ -106,7 +106,7 @@ In `src/server/orchestrator.ts:10674-10695`, when a resumed session fails and `f
      runConfig?: MessageRunConfig;
    }
    ```
-2. Right before resetting `msg.meta` for a retry or `attempt(true)`, append the failed attempt's snapshot to `msg.meta.attempts` and emit an SSE `message_attempt` (or updated `message_meta`) event so streaming listeners observe every failed attempt's spend immediately.
+2. Append every attempt's snapshot chronologically to `attempts[]` before retrying or finalizing `msg.meta` via `buildTurnMessageMeta()`, persisting all attempts in `messages.meta_extra`.
 3. Update `test/orchestrator.test.ts` to assert that a `freshSessionRetry` preserves attempt 0's `usage` inside `msg.meta.attempts[0]`.
 
 ---
@@ -125,8 +125,8 @@ In `src/server/orchestrator.ts:10674-10695`, when a resumed session fails and `f
 
 ## Verification Checklist (When Implementing Upstream PRs)
 
-- [ ] `npm run format:check` passes cleanly
-- [ ] `npm run typecheck` passes cleanly
-- [ ] `npm test` passes (including `test/store.test.ts` & `test/orchestrator.test.ts`)
-- [ ] `npm run bend:check` (if any modeled turn-recovery invariant changes)
-- [ ] `npm --prefix cost-to-outcome-benchmark test` passes with RB1–RB4 fields populated end-to-end
+- [x] `npm run format:check` passes cleanly
+- [x] `npm run typecheck` passes cleanly
+- [x] `npm test` passes (including `test/store.test.ts`, `test/rb1-rb4-routing.test.ts` & `test/bend-verify.test.ts`)
+- [x] `npm run bend:check` passes (`bend/telemetry_routing.bend`, `ALL PROOFS CHECK`)
+- [x] `npm --prefix cost-to-outcome-benchmark test` & `bend:check` pass with RB1–RB4 fields populated end-to-end

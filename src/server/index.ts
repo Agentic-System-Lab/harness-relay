@@ -45,6 +45,7 @@ import { AppPublisher } from './publish';
 import { clearPublishTmp } from './publish/git';
 import { openSecretStore, openSystemKeyring, type SecretStore } from './secrets';
 import { DATA_DIR, DB_FILE, SettingsStore } from './settings';
+import { RoutingProfileStore } from './routingProfile';
 import {
   agentFolderOptions,
   agentProtectedReads,
@@ -251,7 +252,9 @@ const computer = new ComputerService({
   // What a copy to or from a computer never touches: the folders kept from agents, Cua's home too.
   protectedPaths: () => [...agentProtectedReads(), cuaHomeDir()],
 });
+const routingProfiles = new RoutingProfileStore(db, DATA_DIR, CONFIG.routingProfile);
 orchestrator.useMeetings(meetings);
+orchestrator.useRoutingProfiles(routingProfiles);
 gateway.register([
   outboxTool((id) => outbox.list(id)),
   guideTool(),
@@ -467,6 +470,7 @@ const app = createApp({
   voice,
   decisionManager,
   meetings,
+  routingProfiles,
   clis,
   sandboxSetup,
   gitInstall,

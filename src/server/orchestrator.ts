@@ -4,6 +4,9 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } fr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
+import { applyGuardedRouting } from '../shared/routingProfile';
+import { addUsageBuckets, appendAttemptSnapshot, buildTurnMessageMeta, pickUsageBuckets } from '../shared/turnTelemetry';
+import type { RoutingProfileStore } from './routingProfile';
 import type { AppPreviews } from './appPreviews';
 import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
@@ -36,8 +39,12 @@ import type {
   ConversationSchedule,
   EventSource,
   FileChange,
+  GuardedReplacementRecord,
   LeadReview,
+  MessageAttemptSnapshot,
   MessageChanges,
+  MessageRunConfig,
+  MessageUsageBuckets,
   DecisionUsage,
   PlanUsage,
   ReportedUsage,
@@ -1855,6 +1862,7 @@ export class Orchestrator {
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
+  private routingProfiles?: RoutingProfileStore;
 
   constructor(
     private store: Store,
@@ -1917,6 +1925,11 @@ export class Orchestrator {
   /** App preview manager: supplies the read-only `preview_observe` tool for each conversation's own preview. */
   usePreviews(previews: AppPreviews): void {
     this.previews = previews;
+  }
+
+  /** Benchmark routing-profile store (`routing-profile/1`): supplies deterministic LeadDigest & guarded safety filter for auto team. */
+  useRoutingProfiles(routingProfiles: RoutingProfileStore): void {
+    this.routingProfiles = routingProfiles;
   }
 
   /** Known secret values for `conv`, used to mask read-only preview observation output. */
@@ -8925,6 +8938,8 @@ export class Orchestrator {
     let failure: string | undefined;
     let decision: PlanDecision | undefined;
     let result: RunResult | undefined;
+    let routingRes: ReturnType<RoutingProfileStore['resolveForDesign']> | undefined;
+    let guardedReplacements: GuardedReplacementRecord[] = [];
     /** Which member uses each skill, as the lead answered (`skillsForPlan()`). */
     let rawSkills: unknown;
     const discovery = randomUUID();
@@ -8945,6 +8960,16 @@ export class Orchestrator {
       const planning: PlanUsage = { kind: 'planning' };
       stages.push(planning);
       const budgets = this.budgetStatusesFor(conv);
+      routingRes = this.routingProfiles?.resolveForDesign(ctx);
+      const activeRoutingPrompt =
+        routingRes && routingRes.modeEffective !== 'off' && routingRes.digestResult && routingRes.profileId
+          ? {
+              digest: routingRes.digestResult.digest,
+              rules: routingRes.digestResult.rules,
+              mode: routingRes.modeEffective,
+              profileId: routingRes.profileId,
+            }
+          : undefined;
       const leadRun = runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -8958,6 +8983,7 @@ export class Orchestrator {
           ...(project ? { project } : {}),
           ...(skills?.length ? { skills } : {}),
           ...(budgets.length ? { budgets } : {}),
+          ...(activeRoutingPrompt ? { routing: activeRoutingPrompt } : {}),
         }),
         systemPrompt: PLANNER_BRIEFING,
         outputSchema: PLAN_SCHEMA,
@@ -8984,6 +9010,19 @@ export class Orchestrator {
       Object.assign(planning, reportedUsage(result));
       const answer = leadReply(reply, result.structured);
       decision = decidePlan(answer, ctx, lead, current, conv.settings.permission);
+      if (routingRes && routingRes.modeEffective === 'guarded' && routingRes.profile && decision.agents.length) {
+        const liveCtx = ctx;
+        const guarded = applyGuardedRouting({
+          mode: 'guarded',
+          agents: decision.agents,
+          profile: routingRes.profile,
+          available: liveCtx.available,
+          catalog: liveCtx.catalog,
+          isModelAvailable: (provider, model) => memberAvailable(liveCtx, { provider, model }),
+        });
+        decision = { ...decision, agents: guarded.agents };
+        guardedReplacements = guarded.replacements;
+      }
       rawSkills = answer.skills;
     } catch (err) {
       if (!run.abort.signal.aborted) {
@@ -9019,9 +9058,12 @@ export class Orchestrator {
       msg.plan = { ...msg.plan!, status: 'failed', reason: failure };
       msg.status = 'done';
     } else {
-      // Members who stay on keep their ids, and with them their sessions.
+      // Members who stay on keep their ids, and with them their sessions — except members whose
+      // model was swapped by guarded benchmark routing, which start fresh on the verified model.
       const proposed = checkOnConfirm && ctx ? this.pinPlanModels(ctx, decision.agents) : decision.agents;
-      const agents = keepMemberIds(proposed, conv.agents, !ctx?.staffing);
+      const guardedSwapped = new Set(guardedReplacements.map((r) => r.member.toLowerCase()));
+      const keepCandidates = guardedSwapped.size ? conv.agents.filter((c) => !guardedSwapped.has(c.name.toLowerCase())) : conv.agents;
+      const agents = keepMemberIds(proposed, keepCandidates, !ctx?.staffing);
       const now = Boolean(conv.settings.autoConfirm);
       const planSkills = skills?.length ? skillsForPlan(rawSkills, agents, skills) : [];
       msg.plan = {
@@ -9030,6 +9072,18 @@ export class Orchestrator {
         ...decision,
         agents,
         ...(planSkills.length ? { skills: planSkills } : {}),
+        ...(routingRes && (routingRes.modeRequested !== 'off' || routingRes.profileId)
+          ? {
+              routing: {
+                profileId: routingRes.profileId,
+                modeRequested: routingRes.modeRequested,
+                modeEffective: routingRes.modeEffective,
+                ...(routingRes.reason ? { reason: routingRes.reason } : {}),
+                matchedConfigs: routingRes.digestResult?.matchedCount ?? 0,
+                ...(guardedReplacements.length ? { guardedReplacements } : {}),
+              },
+            }
+          : {}),
         ...(now ? { confirmedAt: Date.now(), autoConfirmed: true } : { awaitingConfirmation: true }),
         ...(checkOnConfirm ? { checkOnConfirm: true } : {}),
       };
@@ -12790,7 +12844,10 @@ export class Orchestrator {
     const subModel: SubModelTokens = { inputTokens: 0, outputTokens: 0 };
     /** The newest of the task's messages this turn's prompt gave (`taskNow()`): taken once the turn ends well. */
     let taskReadSeq: number | undefined;
-    let spent: ReportedUsage = {};
+    let spent: MessageUsageBuckets = {};
+    let attempts: MessageAttemptSnapshot[] = [];
+    let lastRunConfig: MessageRunConfig | undefined;
+    let switches = 0;
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
     // `recovery`: an attempt after one that failed (`turn()`'s loop), told it carries on or is sent again.
@@ -13103,6 +13160,19 @@ export class Orchestrator {
       // it changes; as it begins, what the turn's record was, as saved (its last attempt's, or the session a fresh retry
       // set aside).
       running = { before, given, partsBefore, saidSaved: false };
+      const resolvedEffort = effortChoice?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined;
+      const parsedEndpoint = model ? parseBackendModel(model)?.backend : undefined;
+      const attemptRunConfig: MessageRunConfig = {
+        provider: agent.provider,
+        ...(modelChoice ? { model: modelChoice } : {}),
+        ...(model ? { modelResolved: model } : {}),
+        ...(resolvedEffort ? { effort: resolvedEffort } : {}),
+        permission,
+        ...(account ? { account } : {}),
+        ...(parsedEndpoint ? { endpointId: parsedEndpoint } : {}),
+        ...(switches > 0 ? { fallbackSwitchCount: switches } : {}),
+      };
+      const attemptStartedAt = new Date().toISOString();
       try {
         // What it gives its session counts once the member says something in it (`attemptSession()`): a failure before
         // then, its CLI started or not, gives the session nothing.
@@ -13151,7 +13221,7 @@ export class Orchestrator {
               stateKey: stateKeys.member(conv.id, agent.id),
               freshState,
               model,
-              effort: effortChoice?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined,
+              effort: resolvedEffort,
               ...(limits ? { limits } : {}),
               signal: attemptSignal,
               onEvent,
@@ -13171,7 +13241,23 @@ export class Orchestrator {
               ...(onSteer ? { onSteer } : {}),
             }),
         );
-        spent = addUsage(spent, result);
+        spent = addUsageBuckets(spent, result);
+        const attemptUsage = pickUsageBuckets(result);
+        const hasAttemptMetering = Boolean(
+          attemptUsage &&
+          ((attemptUsage.inputTokens !== undefined && attemptUsage.outputTokens !== undefined) ||
+            attemptUsage.costUsd !== undefined ||
+            attemptUsage.aiCredits !== undefined),
+        );
+        attempts = appendAttemptSnapshot(attempts, {
+          startedAt: attemptStartedAt,
+          endedAt: new Date().toISOString(),
+          outcome: 'ok',
+          ...(attemptUsage ? { usage: attemptUsage } : {}),
+          usageComplete: result.usageComplete ?? hasAttemptMetering,
+          runConfig: attemptRunConfig,
+        });
+        lastRunConfig = attemptRunConfig;
         this.clearAuthExpired(agent.provider, account, 'turn_succeeded');
         if (meetingDelta) {
           (run.meetingPromptedBy ??= new Map()).set(agent.id, meetingDelta.maxSeq);
@@ -13186,7 +13272,25 @@ export class Orchestrator {
           model: model ?? 'default',
         });
       } catch (err) {
-        if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
+        const errUsage = err instanceof AgentRunError ? pickUsageBuckets(err.usage) : undefined;
+        if (errUsage) spent = addUsageBuckets(spent, errUsage);
+        const errAborted = (err instanceof AgentRunError && err.aborted) || run.abort.signal.aborted;
+        const heartbeatTimedOut = Boolean(activeHeartbeat?.timedOut && !run.abort.signal.aborted);
+        const errKind = heartbeatTimedOut
+          ? 'connection'
+          : classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
+        const errUsageComplete = !heartbeatTimedOut && err instanceof AgentRunError ? err.usageComplete : false;
+        attempts = appendAttemptSnapshot(attempts, {
+          startedAt: attemptStartedAt,
+          endedAt: new Date().toISOString(),
+          outcome: errAborted ? 'aborted' : 'error',
+          errorKind: errKind,
+          errorMessage: heartbeatTimedOut ? t().turnHeartbeatTimeout(heartbeatMin) : err instanceof Error ? err.message : String(err),
+          ...(errUsage ? { usage: errUsage } : {}),
+          usageComplete: errUsageComplete,
+          runConfig: attemptRunConfig,
+        });
+        lastRunConfig = attemptRunConfig;
         // What its session is now (`sessionRecord()`), as was saved while it ran: one it resumed, as it was (the
         // attempt's messages offered again) or, once the member said something in it, with what it was given; one it
         // began, kept with what it was given once the member said something there, else let go, so that the next
@@ -13196,14 +13300,14 @@ export class Orchestrator {
         state.seen = now.seen;
         // What its CLI asked and no longer waits for (the CLI is gone): expired now, not when the turn ends.
         for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });
-        if (activeHeartbeat?.timedOut && !run.abort.signal.aborted) {
+        if (heartbeatTimedOut) {
           this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_heartbeat_timeout', {
             agent: agent.name,
             provider: agent.provider,
             heartbeatMin,
           });
           const usage = err instanceof AgentRunError ? err.usage : undefined;
-          throw new AgentRunError(t().turnHeartbeatTimeout(heartbeatMin), false, usage, 'connection');
+          throw new AgentRunError(t().turnHeartbeatTimeout(heartbeatMin), false, usage, 'connection', false);
         }
         throw err;
       } finally {
@@ -13297,7 +13401,6 @@ export class Orchestrator {
       if (setupError) throw setupError;
       const limits = this.settings.limits();
       let retries = 0;
-      let switches = 0;
       if (limits.modelSwitches > 0) {
         // Moved off its own account a moment ago: it starts where it went, which counts as a move, and says so.
         if (away) {
@@ -13704,7 +13807,14 @@ export class Orchestrator {
     } finally {
       // Never left sending, however the turn ended: what it held goes out (`doneSending()`).
       if (sending && !sending.done) this.doneSending(conv, msg, sending, false);
-      msg.meta = { ...msg.meta, durationMs: Date.now() - started, costUsd: spent.costUsd, ...withSubModelTokens(spent, subModel) };
+      msg.meta = buildTurnMessageMeta({
+        base: msg.meta,
+        durationMs: Date.now() - started,
+        spent,
+        tokensWithSubModel: withSubModelTokens(spent, subModel),
+        runConfig: lastRunConfig,
+        attempts,
+      });
       // The CLI is gone: requests it was still waiting on can no longer be answered, nor can new ones.
       turnOver = true;
       for (const id of waiting) this.approvals.get(id)?.resolve({ allow: false, expired: true });
