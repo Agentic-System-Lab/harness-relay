@@ -143,7 +143,7 @@ The server can start agents with write access: keep its defences intact. Each ru
 
 - Docs come in pairs: `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `docs/<name>.md` and the READMEs of `e2e/` and `desktop/`, each with its `.zh-TW.md`. When a change affects behaviour, the HTTP API, the schema, settings, environment variables or the test list, update both languages in the same commit.
 - The README is a short overview linking to the docs with the details; a new feature gets at most a line in its features list.
-- The developer guide lists the project layout, the HTTP API and what each test file covers: keep them current.
+- The developer guide lists the project layout, the HTTP API and what each test file covers: keep them current. A file added to `src/` gets its line in both languages' layout, or `test/project-layout.test.ts` fails.
 - `e2e/README.md` lists every end-to-end scenario: whenever you add, change or remove an end-to-end test, update it and `e2e/README.zh-TW.md` in the same commit (the area's table, the test counts, "Each CLI at a glance", "Platforms and browsers", "What they do not cover").
 - `desktop/README.md` is the desktop app's page for developers: update it (and its `.zh-TW.md`) when the app's files, commands or checks change.
 - `CONTRIBUTING.md` restates these rules for people: when you change a rule here that applies to everyone, change it there too, in both languages.
