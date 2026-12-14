@@ -23,7 +23,7 @@ import { MenuButton } from './MenuButton';
 import { createItems } from './createMenu';
 import { Logo } from './Logo';
 import { NewGroupBox, SidebarGroups } from './SidebarGroups';
-import { SearchBox, SearchResults } from './SidebarSearch';
+import { SearchDialog } from './SidebarSearch';
 
 // Loaded when first opened, not with the page.
 const ReportDialog = lazyPart(() => import('./ReportDialog').then((m) => m.ReportDialog));
@@ -87,9 +87,6 @@ export function Sidebar({
 }: Props) {
   const t = useT();
   const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState('');
-  /** Focuses the search field again when search is asked for while it is open. */
-  const [searchFocus, setSearchFocus] = useState(0);
   const [creating, setCreating] = useState(false);
   /** The lead agent's suggestions for the groups, in their dialog. */
   const [organizing, setOrganizing] = useState(false);
@@ -101,11 +98,9 @@ export function Sidebar({
   const openSearch = () => {
     setCreating(false);
     setSearching(true);
-    setSearchFocus((n) => n + 1);
   };
   const closeSearch = () => {
     setSearching(false);
-    setQuery('');
   };
 
   const remove = async (c: ConversationSummary) => {
@@ -122,6 +117,7 @@ export function Sidebar({
   };
 
   /** Whether the list has more below what shows: the arrow at its foot says so. */
+  const top = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLElement>(null);
   const [moreBelow, setMoreBelow] = useState(false);
   const checkMore = () => {
@@ -153,9 +149,14 @@ export function Sidebar({
   /** What the ▾ beside New chat offers, as on the home page. */
   const more = createItems(t, { newMeeting: onNewMeeting, newGroup });
 
+  const closeNewGroup = () => {
+    setCreating(false);
+    requestAnimationFrame(() => top.current?.querySelector<HTMLElement>('.new-more')?.focus());
+  };
+
   return (
     <aside className="sidebar">
-      <div className="sidebar-top">
+      <div ref={top} className="sidebar-top">
         <div className="brand">
           {/* The logo and the name lead back to the home page. */}
           <a
@@ -178,52 +179,47 @@ export function Sidebar({
             <PanelIcon />
           </button>
         </div>
-        {/* New chat, the main action (design 8.4), and beside it ▾ with the rest that can be made. */}
-        <div className="new-row">
-          <button className="new-chat" onClick={() => navigate({ page: 'new' })}>
-            <PlusIcon size={15} />
-            <span className="new-label">{t.sidebar.newChat}</span>
-          </button>
-          <MenuButton className="new-chat new-more" label={t.sidebar.moreToCreate} items={more}>
-            <ChevronIcon size={15} />
-          </MenuButton>
-        </div>
-        {searching ? (
-          <SearchBox query={query} onQuery={setQuery} onClose={closeSearch} focusToken={searchFocus} />
-        ) : creating ? (
-          <NewGroupBox onClose={() => setCreating(false)} onCreated={onChanged} />
+        {/* New chat, the main action (design 8.4), and beside it ▾ with the rest that can be made.
+            Creating a group replaces this whole row, keeping Search below it in place. */}
+        {creating ? (
+          <NewGroupBox onClose={closeNewGroup} onCreated={onChanged} />
         ) : (
-          <div className="sidebar-actions">
-            <button type="button" className="sidebar-action" onClick={openSearch}>
-              <SearchIcon size={16} /> {t.sidebar.search}
+          <div className="new-row">
+            <button className="new-chat" onClick={() => navigate({ page: 'new' })}>
+              <PlusIcon size={15} />
+              <span className="new-label">{t.sidebar.newChat}</span>
             </button>
+            <MenuButton className="new-chat new-more" label={t.sidebar.moreToCreate} items={more}>
+              <ChevronIcon size={15} />
+            </MenuButton>
           </div>
         )}
+        <div className="sidebar-actions">
+          <button type="button" className="sidebar-action" aria-haspopup="dialog" onClick={openSearch}>
+            <SearchIcon size={16} /> {t.sidebar.search}
+          </button>
+        </div>
       </div>
 
       {/* The list, and at its foot while more of it is below, the scroll hint (design 8.4), as on New chat's form. */}
       <div className="conv-list-wrap">
         <nav ref={list} id="conv-list" className="conv-list" aria-label={t.sidebar.conversations} onScroll={checkMore}>
-          {searching && query.trim() ? (
-            <SearchResults query={query} route={route} groups={groups} />
-          ) : (
-            <SidebarGroups
-              appStatus={appStatus}
-              onBranch={onBranch}
-              route={route}
-              conversations={conversations}
-              pins={pins}
-              onPin={onPin}
-              groups={groups}
-              seen={seen}
-              onChanged={onChanged}
-              onDelete={remove}
-              onDeletedChats={(ids) => {
-                for (const id of ids) onDeleted(id);
-              }}
-              onOrganize={conversations.length > 0 ? () => setOrganizing(true) : undefined}
-            />
-          )}
+          <SidebarGroups
+            appStatus={appStatus}
+            onBranch={onBranch}
+            route={route}
+            conversations={conversations}
+            pins={pins}
+            onPin={onPin}
+            groups={groups}
+            seen={seen}
+            onChanged={onChanged}
+            onDelete={remove}
+            onDeletedChats={(ids) => {
+              for (const id of ids) onDeleted(id);
+            }}
+            onOrganize={conversations.length > 0 ? () => setOrganizing(true) : undefined}
+          />
         </nav>
         {moreBelow && (
           <div className="conv-list-more">
@@ -314,6 +310,9 @@ export function Sidebar({
           </button>
         </div>
       </div>
+      {searching && (
+        <SearchDialog route={route} conversations={conversations} groups={groups} seen={seen} onClose={closeSearch} onOpened={onHome} />
+      )}
       {reporting && (
         <Deferred onClose={() => setReporting(false)}>
           <ReportDialog providers={providers} onClose={() => setReporting(false)} />

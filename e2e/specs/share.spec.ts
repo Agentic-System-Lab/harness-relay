@@ -991,7 +991,7 @@ test.describe("Harness Relay's viewer of shared conversations", () => {
     await expect(shared.page.locator('#share-bar')).toHaveText(/由 @relay-e2e 以 GitHub gist 分享\s*在 GitHub 上查看/);
     // The website's top bar, in the page's language: its mark to the home page, and Download free.
     await expect(shared.page.getByRole('link', { name: 'Harness Relay 首頁', exact: true })).toHaveAttribute('href', '../zh-TW/');
-    await expect(shared.page.getByRole('link', { name: '免費下載', exact: true })).toHaveAttribute('href', '../zh-TW/#start');
+    await expect(shared.page.getByRole('link', { name: '免費下載', exact: true })).toHaveAttribute('href', '../zh-TW/');
     await expect(shared.page).toHaveTitle('鵜鶘 · Harness Relay');
     expect(await shared.page.evaluate(() => document.documentElement.lang)).toBe('zh-TW');
     // Another gist after the #, without a reload: one that is not Harness Relay's is not shown, nor its title.
@@ -999,7 +999,7 @@ test.describe("Harness Relay's viewer of shared conversations", () => {
     await expect(shared.page.getByText("This isn't a conversation shared from Harness Relay, so it isn't shown here.")).toBeVisible();
     await expect(shared.page.locator('#share-frame')).toBeHidden();
     await expect(shared.page).toHaveTitle('Shared conversation · Harness Relay');
-    await expect(shared.page.getByRole('link', { name: 'Download free', exact: true })).toHaveAttribute('href', '../#start');
+    await expect(shared.page.getByRole('link', { name: 'Download free', exact: true })).toHaveAttribute('href', '../');
     await expect(shared.page.getByRole('link', { name: 'View on GitHub' })).toHaveAttribute(
       'href',
       `https://gist.github.com/${FAKE_OWNER}/${OTHER}`,

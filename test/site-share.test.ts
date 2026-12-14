@@ -291,10 +291,10 @@ describe("the viewer's words", () => {
       const home = new URL(w.homeHref, SHARE_VIEWER_URL).href;
       expect(home).toBe(lang === 'en' ? SITE : `${SITE}zh-TW/`);
       expect(exists(`site/${home.slice(SITE.length)}index.html`), home).toBe(true);
-      // Download free leads to the quick start's installers, on the home page in the same language.
+      // Download free leads directly to the website home page in the same language (not #start).
       const download = new URL(w.downloadHref, SHARE_VIEWER_URL);
-      expect(download.href).toBe(`${home}#start`);
-      expect(read(`site/${home.slice(SITE.length)}index.html`)).toContain('id="start"');
+      expect(download.href).toBe(home);
+      expect(download.hash).toBe('');
     }
     expect(WORDS.en.title).toBe('Shared conversation · Harness Relay');
     expect(WORDS.en.download).toBe('Download free');

@@ -386,9 +386,10 @@ p {
 .new-row .new-chat {
   flex: 1 1 0;
   min-width: 0;
+  height: 40px;
   justify-content: center;
   gap: 6px;
-  padding: 9px 8px;
+  padding: 0 8px;
   font-size: 14px;
   border-radius: 10px 0 0 10px;
 }
@@ -559,28 +560,17 @@ p {
   }
 }
 
-/* Search / New group (an icon only), under New chat --------------------------------- */
+/* Search under New chat; New group replaces the whole New chat row above it -------- */
 
-/* Closer to New chat than New chat is to the brand. */
-.sidebar-actions,
-.sidebar-top > .sidebar-field,
-.sidebar-new-group {
-  margin-top: -5px;
-}
-
-/* The buttons and the search / new group field that take their place are the same height, so
-   nothing below moves when one replaces the other. */
-.sidebar-action,
-.sidebar-field {
-  height: 34px;
-}
-
+/* Closer to New chat (or the New group field in its place) than New chat is to the brand. */
 .sidebar-actions {
+  margin-top: -5px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
 
 .sidebar-action {
+  height: 34px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -601,7 +591,9 @@ p {
   color: var(--text);
 }
 
+/* Same height as .new-row .new-chat so Search and the list below stay put while naming a group. */
 .sidebar-field {
+  height: 40px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -618,6 +610,7 @@ p {
 
 .sidebar-field input {
   flex: 1;
+  min-width: 0;
   border: none;
   /* The field draws the rounded border. A rounded input only one line high would cut its left
      end into a half circle, and the caret at the start of an empty field with it. */
@@ -630,6 +623,27 @@ p {
 
 .sidebar-field input::-webkit-search-cancel-button {
   display: none;
+}
+
+@media (pointer: coarse) {
+  .new-row .new-chat,
+  .sidebar-field,
+  .sidebar-action {
+    height: 44px;
+  }
+
+  .sidebar-field .icon-button {
+    position: relative;
+    width: 44px;
+    height: 42px;
+    margin-right: -2px;
+  }
+
+  .sidebar-field .icon-button::before {
+    content: '';
+    position: absolute;
+    inset: -1px 0;
+  }
 }
 
 /* Groups ----------------------------------------------------------------------------- */

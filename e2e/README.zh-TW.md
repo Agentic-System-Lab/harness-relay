@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 67 個 spec 檔、840 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 67 個 spec 檔、842 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -79,7 +79,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 23 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
 | [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts) | 39 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
-| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 14 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
+| [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 15 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 27 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
@@ -100,7 +100,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 45 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 46 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -724,7 +724,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 分享頁：一起附上的檔案在新分頁下載 | — | 一個 gist 頁面（由測試寫入，沒有伺服器）連到第二個 gist 裡不是文字的檔案，GitHub 會以下載提供：在分享頁的框架裡點它會完整下載（框架的 `allow-downloads`）。不在 WebKit 執行，Playwright 下的 WebKit 不會下載連結打開的任何東西。 |
 | 分享頁：以前分享的頁面，資訊列不顯示「用 Harness Relay 打開自己的團隊」的連結 | — | 一個中文的 gist 頁面（由測試寫入，沒有伺服器），資訊列照 app 以前的寫法：標題、*分享於* 與日期、*這是分享的副本*，以及 *用 Harness Relay 打開自己的團隊 →*。在分享頁的框架裡，資訊列保留前三樣，沒有連結；回覆裡同樣文字、同樣 class 的連結還在（`site/assets/share.js` 的 `RETIRED` 只拿掉資訊列裡的那個）。 |
 | 分享頁：gist 的頁面不執行、不載入任何東西，也不能把頁面導到別處 | — | 一個惡意的 gist 頁面：它的腳本和圖片的 `onerror` 什麼都加不進去，別處的圖片與重新整理都連不到；它指向最上層、帶 `rel="opener"` 與沒有 target 的連結，都在新分頁打開，新分頁的頁面拿不到 `opener`（所以不能把分享頁的分頁導走），表單也送不出去；分享頁的網址保持不變。 |
-| 分享頁用頁面或瀏覽器的語言說明它不能顯示的情況 | — | 中文頁面的上方列也是中文，並使用它的標題，網站的頂列也是（標誌連到 `../zh-TW/`，**免費下載**連到 `../zh-TW/#start`）；`#` 後面換成另一個 gist（不重新載入）、而它沒說是 Harness Relay 做的，就不顯示，也不用它的標題；沒有指向 gist 的網址不會問 GitHub，並說這個分享已經不在了，附上**回到首頁**，沒有**重試**；GitHub 回 503 時說「現在無法載入這份分享。」，HTTP 503 收在**詳細資訊**（Details），也不問它的 API，GitHub 有回應後按**重試**（Retry）就會顯示頁面；離線時有一行說明這頁的文字還在，恢復連線後消失。 |
+| 分享頁用頁面或瀏覽器的語言說明它不能顯示的情況 | — | 中文頁面的上方列也是中文，並使用它的標題，網站的頂列也是（標誌連到 `../zh-TW/`，**免費下載**連到 `../zh-TW/`）；`#` 後面換成另一個 gist（不重新載入）、而它沒說是 Harness Relay 做的，就不顯示，也不用它的標題；沒有指向 gist 的網址不會問 GitHub，並說這個分享已經不在了，附上**回到首頁**，沒有**重試**；GitHub 回 503 時說「現在無法載入這份分享。」，HTTP 503 收在**詳細資訊**（Details），也不問它的 API，GitHub 有回應後按**重試**（Retry）就會顯示頁面；離線時有一行說明這頁的文字還在，恢復連線後消失。 |
 | 擁有者改了名稱或連結沒寫擁有者時，分享頁透過 GitHub 的 API 找到 gist | — | 原始檔在舊名稱底下回 404：問一次（替身）API，它指出新名稱底下的原始檔，上方列寫出新的擁有者；只有 id 的連結先問 API；在現在的擁有者底下則完全不問 API。 |
 
 ## 側邊欄
@@ -736,8 +736,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 首席 agent 把新對話分進使用者的群組 | Claude Code | 用「新對話」旁 ▾ 的**新群組**（New group）建立的群組，收到第一則訊息提到它名稱的新對話。 |
 | 標題列顯示較長的問題 | Claude Code | 開啟以網址開頭、具完全存取權且設有每日排程的對話。桌面和平板會顯示超過簡短標題的文字。手機保留權限標示與選單的空間，點標題可查看較長的文字。 |
 | 重新命名與刪除對話 | — | 標題列與側邊欄的標題都改變；對話列的 ⋯（滑過時出現）以對話命名，列出**釘選**（Pin）、**從這裡另開一個對話**（Start a new conversation from here）與**刪除對話**（Delete conversation），還沒有群組時沒有**移到…**；**刪除對話**會把它從側邊欄與伺服器上移除，並改為顯示首頁。 |
-| 「新對話」旁的 ▾ 和首頁的 ▾ 都列出新專案、新自動任務與新群組，各附一行說明用途；下方那一列只有搜尋；新群組打開名稱欄位，新自動任務打開它的頁面 | — | **新對話**（New chat）和它的 ▾（**其他新增**，More to create，選單按鈕）在同一列，▾ 是右邊的窄欄，兩個一樣高；下方只有**搜尋**（Search）。▾ 的選單列出**新專案**（New project）、**新自動任務**（New automation）與**新群組**（New group），每項下面一行說明用途；第一項取得焦點，向下鍵移到下一項，Escape 關閉選單並把焦點還給 ▾。側邊欄收合時，首頁主要連結旁自己的 ▾ 列出同樣三項，它的**新群組**會讓側邊欄重新出現，群組名稱欄位取得焦點。從側邊欄 ▾ 選**新群組**，名稱欄位取得焦點、取代搜尋的位置，按 Escape 回到原本那一列；**搜尋**讓搜尋欄位取得焦點；**新自動任務**打開它的頁面（`#/schedule`）。 |
-| 依 agent 寫的內容搜尋對話 | Codex | 搜尋回答中的文字，找到那一個對話，點了就打開。 |
+| 「新對話」旁的 ▾ 和首頁的 ▾ 都列出新會議筆記、新專案、新自動任務與新群組，各附一行說明用途；下方那一列只有搜尋；新群組覆蓋新對話列，搜尋跳出對話框，新自動任務打開它的頁面 | — | **新對話**（New chat）和它的 ▾（**其他新增**，More to create，選單按鈕）在同一列，▾ 是右邊的窄欄，兩個一樣高；下方只有**搜尋**（Search）。▾ 的選單列出**新會議筆記**（New meeting notes）、**新專案**（New project）、**新自動任務**（New automation）與**新群組**（New group），每項下面一行說明用途；第一項取得焦點，向下鍵移到下一項，Escape 關閉選單並把焦點還給 ▾。側邊欄收合時，首頁主要連結旁自己的 ▾ 列出同樣四項，它的**新群組**會讓側邊欄重新出現，群組名稱欄位取得焦點。從側邊欄 ▾ 選**新群組**，名稱欄位取得焦點並取代整個**新對話**列（同高同位，下方的**搜尋**留在原位不動），按 Escape 還原**新對話**並把焦點還給 ▾；**搜尋**會打開**搜尋對話**模態對話框並聚焦搜尋欄（按 Escape 關閉並還原焦點到**搜尋**）；**新自動任務**打開它的頁面（`#/schedule`）。 |
+| 依 agent 寫的內容搜尋對話 | Codex | 點**搜尋**打開模態對話框，搜尋回答中的文字找到那一個對話，點了關閉對話框並打開該對話。 |
+| 搜尋對話框自動分區列出需要你回覆、新回覆與正在進行中的對話 | Claude Code、Codex | 同時有已讀閒置、等你回答、離開後完成（新回覆）與進行中的對話時，點**搜尋**會依序自動列出三個區塊（**需要你回覆**、**新回覆**、**正在進行中**），不列已讀閒置對話；方向鍵可在搜尋欄與各列間移動；輸入關鍵字切到搜尋結果，按**清除搜尋**回到三個區塊；1280px、768px 與 320px 皆無橫向捲動；點進行中的對話會關閉對話框並直接切換過去。 |
 | 在 UI 開始的對話以第一個問題為名：新對話不必填標題 | Claude Code | 新對話的**更多設定**（More settings）沒有標題欄位；對話與它在側邊欄的那一列都以問題為標題（*Plan the spring offsite*），回覆之後也一樣。 |
 | agent 回覆時，對話那一列在狀態圓點的位置顯示 app 的載入標示，回覆完就消失 | Claude Code | 回覆很慢時（`e2e:slow=3`），這一列的「回覆中」狀態是旋轉的標誌（`.logo-spinner`，三個圓點），12px，置中在圓點 8px 的位置上（所以標題留在圓點會讓它在的地方）；回覆完成後就消失。 |
 | 拖進群組的對話會留在那裡，拖出來則回到「對話」；空的群組只占一行，拖動對話時可以放的地方會亮起 | — | 空的群組在**群組**（Groups）下只占一行：名稱後面寫著「還沒有對話」（沒有可以拖進去的框）；它的 ⋯ 列出**重新命名群組**、**轉成專案**與**刪除群組**。按住滑鼠拖動對話時，每個區塊都有外框（`drop-target`），游標下的那個再填上底色（`drop-over`），寫著「放開就移到這裡」（Drop to move it here）。放開後伺服器存下群組，重新載入後仍在；群組的數字是 1，**對話**（Chats）區寫著「對話都在專案或群組裡」（Every chat is in a project or a group.）。拖到同樣會亮起的**對話**區後，群組被清除，群組又寫著「還沒有對話」。 |
@@ -1107,6 +1108,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 很窄的手機上，語音輸入的語言維持一列、可以左右捲動，兩種語言都是 | — | 在 320px 和 280px、英文與中文介面下，**設定 → 進階 → 語音輸入**的四種語言都在同一行，每個名稱完整不換行；列本身可以左右捲動，頁面不會。 |
 | 很窄的手機上，任何一種新排程都不會左右捲動（兩種語言），對話的排程也不會 | — | 在新自動任務頁，第一步，以及第二步的每一種排程方式（三個選擇，和**更多設定**裡的其他時間），在 320px 和 280px 下、英文另外在 400px 和 430px、中文另外在 250px 和 360px 下，都沒有東西會左右捲動。兩種語言在 250px 的摘要和展開的團隊範本也不會左右捲動。一週七天在英文 320px、280px 與中文 280px、250px 時排成兩列，其他時候一列。選**每隔幾小時**時，間隔的單位只有「小時」，說明另起一行，並且是小時數字框的無障礙說明。選**當某件事發生時**時，**再等一件事**把第二件要等的事放在自己的框裡、附上**移除**，在這些寬度下仍然不會左右捲動。對話的**自動任務**抽屜選**每週幾**時，在 320px 和 280px 下也不會左右捲動，摘要也不會；以其他時間裡最後的**不定時**建立後，在 280px 再打開第二步時，它在這一列的可見範圍內，雖然這一列可以捲動。 |
 | 首頁的標語變小，每一行都不換行，點 logo 會收起側邊欄 | — | 標語小於 22px，英文和中文都是一行，頁面不會左右捲動；在首頁點側邊欄的 **Harness Relay** 會收起側邊欄。 |
+| 觸控裝置上（320px 起）新群組覆蓋新對話，搜尋對話框快速切換對話 | Claude Code | 在手機抽屜裡選**新群組**會覆蓋整個**新對話**列，下方的**搜尋**留在原位（觸控目標皆 ≥ 44px）；點**搜尋**從底部滑出模態對話框，列出**需要你回覆**與**正在進行中**區塊，在 320px、390px 與 768px 皆無橫向捲動且觸控高度 ≥ 44px；點任一對話同時關閉對話框與側邊欄並開啟該對話。 |
 | 有對話在等你決定時，選單按鈕帶琥珀色小點；抽屜寬為螢幕的 85% | Claude Code | 有核准請求在等（`e2e:approve`）時，選單按鈕的名稱是**開啟選單，還有 1 件事等你決定**（Open menu, 1 thing needs your decision），上面有琥珀色小點；抽屜寬度是螢幕的 85%（最多 320px），那個對話的列寫著**需要你決定**；點遮罩會收起抽屜，按**允許**後按鈕回到**開啟選單**，沒有小點。 |
 
 ## 各 CLI 一覽
