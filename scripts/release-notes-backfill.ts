@@ -21,7 +21,7 @@
  *                                                          and each new text in <dir> when given
  *   node scripts/release-notes-backfill.ts --apply         writes them to GitHub, then reads each one
  *                                                          back to check it
- *   node scripts/release-notes-backfill.ts --pulls [--apply]
+ *   node scripts/release-notes-backfill.ts --pulls [--out <dir> | --apply]
  *                                                          the same for the pull requests' descriptions
  *
  * Through `gh` (signed in as gh is, or with GH_TOKEN), in GITHUB_REPOSITORY or origin's repository:
@@ -117,18 +117,26 @@ export const DESCRIPTION_LIMIT = 65_536;
 export function describePull(original: string | null, notes: readonly UserNote[]): Rewrite {
   const body = original ?? '';
   const read = parseReleaseNotes(body);
-  if (read.notes.length || read.errors.length) return { kind: 'done' };
+  if (read.notes.length) return { kind: 'done' };
+  if (read.errors.length) return { kind: 'skip', reason: `its release note has a problem to fix by hand: ${read.errors[0]}` };
   if (!notes.length) return { kind: 'skip', reason: 'it has no notes for users in the backfill' };
-  const next = `${body.trimEnd() ? `${body.trimEnd()}\n\n` : ''}## Release note · 版本說明\n\n${notes.map(releaseNoteBlock).join('\n\n')}\n`;
+  const section = `## Release note · 版本說明\n\n${notes.map(releaseNoteBlock).join('\n\n')}\n`;
+  if (!readsBack(section, notes)) return { kind: 'skip', reason: 'its notes do not make complete release-note blocks' };
+  const next = `${body.trimEnd() ? `${body.trimEnd()}\n\n` : ''}${section}`;
   if (next.length > DESCRIPTION_LIMIT)
     return { kind: 'skip', reason: `its description would be ${next.length} characters, over GitHub's ${DESCRIPTION_LIMIT}` };
   // A code block or an HTML comment the description leaves open would hide the section.
-  const back = parseReleaseNotes(next);
+  if (!readsBack(next, notes))
+    return { kind: 'skip', reason: 'its description leaves a code block or a comment open, which would hide its notes' };
+  return { kind: 'rewrite', body: next, changes: notes.length, missing: [] };
+}
+
+/** Whether a description's release-note blocks are exactly these notes. */
+function readsBack(text: string, notes: readonly UserNote[]): boolean {
+  const back = parseReleaseNotes(text);
   const same = (a: UserNote, b: UserNote) =>
     a.type === b.type && a.summary === b.summary && a.impact === b.impact && a.summaryZh === b.summaryZh && a.impactZh === b.impactZh;
-  if (back.errors.length || back.notes.length !== notes.length || back.notes.some((n, i) => !same(n, notes[i]!)))
-    return { kind: 'skip', reason: 'its notes would not read back from its description (a code block or a comment left open?)' };
-  return { kind: 'rewrite', body: next, changes: notes.length, missing: [] };
+  return !back.errors.length && back.notes.length === notes.length && back.notes.every((n, i) => same(n, notes[i]!));
 }
 
 /** The notes kept for the backfill. */
@@ -186,12 +194,26 @@ interface Pull {
 }
 
 /** Each merged pull request of the repository's among the changes gets its notes in its description. */
-function backfillPulls(repo: string, notes: BackfillNotes, apply: boolean, warn: (m: string) => void, fail: (m: string) => void): number {
-  const site = `https://github.com/${repo}/pull/`;
-  const numbers = Object.keys(notes)
-    .filter((url) => url.startsWith(site) && /^\d+$/.test(url.slice(site.length)))
-    .map((url) => Number(url.slice(site.length)))
-    .sort((a, b) => a - b);
+function backfillPulls(
+  repo: string,
+  notes: BackfillNotes,
+  apply: boolean,
+  out: string | undefined,
+  warn: (m: string) => void,
+  fail: (m: string) => void,
+): number {
+  const site = `https://github.com/${repo}/pull/`.toLowerCase();
+  const pulls = new Map<number, readonly UserNote[]>();
+  for (const [url, kept] of Object.entries(notes)) {
+    const n = url.toLowerCase().startsWith(site) ? url.slice(site.length) : '';
+    if (/^\d+$/.test(n)) pulls.set(Number(n), kept);
+  }
+  const numbers = [...pulls.keys()].sort((a, b) => a - b);
+  if (!numbers.length) {
+    fail(`No pull request of ${repo} has notes in the backfill.`);
+    return 1;
+  }
+  let preview: string | undefined;
   let written = 0;
   let done = 0;
   let failed = 0;
@@ -202,7 +224,7 @@ function backfillPulls(repo: string, notes: BackfillNotes, apply: boolean, warn:
         warn(`#${n} is left as it is: it was not merged.`);
         continue;
       }
-      const result = describePull(pull.body, notes[`${site}${n}`]!);
+      const result = describePull(pull.body, pulls.get(n)!);
       if (result.kind === 'done') {
         done++;
         console.log(`#${n}: has a release note already`);
@@ -212,6 +234,8 @@ function backfillPulls(repo: string, notes: BackfillNotes, apply: boolean, warn:
         warn(`#${n} is left as it is: ${result.reason}.`);
         continue;
       }
+      preview ??= `### #${n}\n\n${result.body}`;
+      if (out) writeFileSync(join(out, `pull-${n}.md`), result.body);
       if (apply) {
         gh(['-X', 'PATCH', `repos/${repo}/pulls/${n}`], { body: result.body });
         const back = gh([`repos/${repo}/pulls/${n}`]) as Pull;
@@ -228,7 +252,11 @@ function backfillPulls(repo: string, notes: BackfillNotes, apply: boolean, warn:
   const verb = apply ? 'written' : 'to write (run with --apply to write them)';
   const summary = `${written} pull request${written === 1 ? "'s" : "s'"} release notes ${verb}; ${done} had one already${failed ? `; ${failed} failed` : ''}.`;
   console.log(summary);
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+  if (process.env.GITHUB_STEP_SUMMARY)
+    appendFileSync(
+      process.env.GITHUB_STEP_SUMMARY,
+      `${summary}\n\n${preview ? `The first, as its description ${apply ? 'reads' : 'would read'} now:\n\n${preview}\n` : ''}`,
+    );
   return failed ? 1 : 0;
 }
 
@@ -244,8 +272,8 @@ function main(argv: string[]): number {
   const o = argv.indexOf('--out');
   const out = o >= 0 ? argv[o + 1] : undefined;
   const known = argv.every((a, i) => a === '--apply' || a === '--pulls' || a === '--out' || (i > 0 && argv[i - 1] === '--out'));
-  if (!known || (o >= 0 && !out) || (apply && out) || (pulls && out)) {
-    console.error('Usage: node scripts/release-notes-backfill.ts [--out <dir>] | --apply | --pulls [--apply]');
+  if (!known || (o >= 0 && !out) || (apply && out)) {
+    console.error('Usage: node scripts/release-notes-backfill.ts [--pulls] [--out <dir> | --apply]');
     return 2;
   }
   const repo =
@@ -259,7 +287,7 @@ function main(argv: string[]): number {
   const actions = !!process.env.GITHUB_ACTIONS;
   const warn = (m: string) => console.error(actions ? `::warning title=Backfill release notes::${actionsData(m)}` : `! ${m}`);
   const fail = (m: string) => console.error(actions ? `::error title=Backfill release notes::${actionsData(m)}` : `✗ ${m}`);
-  if (pulls) return backfillPulls(repo, notes, apply, warn, fail);
+  if (pulls) return backfillPulls(repo, notes, apply, out, warn, fail);
   // The latest release (the one the app's updates and the download page start from) stays the latest:
   // each write says whether its release is, rather than leave it to GitHub's default.
   let latest: number | undefined;

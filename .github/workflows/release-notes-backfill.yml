@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: Write the notes to the releases (otherwise only show what would change)
+        description: Write the notes (otherwise only show what would change)
         type: boolean
         default: false
       pulls:
@@ -45,7 +45,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Backfill the releases' notes
+      - name: Backfill the notes
         env:
           GH_TOKEN: ${{ github.token }}
           APPLY: ${{ inputs.apply }}

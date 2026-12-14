@@ -34,7 +34,7 @@
       "type": "feature",
       "summary": "Finished cards on the project board now show how far to trust them: Self-reported by the member, Verified by team checks or a shared change, or Approved by you.",
       "impact": "You can tell at a glance which finished tasks were actually checked, and approve a card with one click. Members handing work to each other can also say who owns it, what counts as done and what is still open.",
-      "summaryZh": "專案看板上完成的卡片現在會標示可信程度：成員「自行回報」、經團隊檢查或分享成果「系統已驗證」，或由你「核准」。",
+      "summaryZh": "專案看板上完成的卡片現在會標示可信程度：成員「自行回報」、經團隊檢查或分享成果「系統已驗證」，或經你核准的「使用者已核准」。",
       "impactZh": "你一眼就能看出哪些完成的任務真的經過確認，也可以一鍵核准卡片。成員之間交接工作時，也能寫明負責人、完成標準與還沒解決的問題。"
     },
     {
