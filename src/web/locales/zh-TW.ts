@@ -309,7 +309,6 @@ export const zhTW = {
     searchTitle: '搜尋對話',
     searchPlaceholder: '搜尋對話內容',
     clearSearch: '清除搜尋',
-    closeSearch: '關閉搜尋',
     searchSections: {
       needsReply: '需要你回覆',
       unread: '新回覆',

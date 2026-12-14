@@ -2393,7 +2393,7 @@ test.describe('on a phone', () => {
     await finishedReply(page, 'Claude');
 
     const runId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Still working');
-    await composer(page).fill('Work e2e:slow=6');
+    await composer(page).fill('Work e2e:slow=30');
     await page.getByRole('button', { name: 'Send', exact: true }).tap();
 
     // Open the sidebar drawer on touch.
@@ -2423,7 +2423,7 @@ test.describe('on a phone', () => {
     await cancelBtn.tap();
     await expect(sidebar.locator('.new-row')).toBeVisible();
 
-    // Search opens a bottom-sheet modal dialog above the drawer, with touch-sized rows and no horizontal overflow at 320px and 390px.
+    // Search opens a bottom-sheet modal dialog above the drawer, with touch-sized rows and no horizontal overflow at 320px, 390px, 768px and 1024px.
     await searchBtn.tap();
     const dialog = page.getByRole('dialog', { name: 'Search conversations' });
     await expect(dialog).toBeVisible();
@@ -2432,7 +2432,7 @@ test.describe('on a phone', () => {
     await expect(needsSection).toContainText('Needs answer');
     await expect(runningSection).toContainText('Still working');
 
-    for (const width of [320, 390, 768]) {
+    for (const width of [320, 390, 768, 1024]) {
       await page.setViewportSize({ width, height: 800 });
       const check = await dialog.evaluate((el) => {
         const link = el.querySelector<HTMLElement>('.conv-link')!;
@@ -2451,13 +2451,31 @@ test.describe('on a phone', () => {
     }
     await page.setViewportSize(viewport);
 
-    // Tapping a thread closes both the search modal and the mobile sidebar drawer.
+    // Tapping a thread closes both the search modal and the mobile sidebar drawer without bouncing focus into the hidden drawer.
     await needsSection.locator('.conv-link', { hasText: 'Needs answer' }).tap();
     await expect(dialog).toHaveCount(0);
     await expect(sidebar).not.toBeInViewport();
     await expect(page.locator('.chat-title')).toHaveText('Needs answer');
+    await expect(searchBtn).not.toBeFocused();
 
-    // Wait for background run to finish cleanly.
+    // Verify zh-TW headings and zero horizontal overflow at 320px.
+    await page.evaluate(() => localStorage.setItem('relay:lang', 'zh-TW'));
+    await page.reload();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.getByRole('button', { name: /開啟選單/ }).tap();
+    await sidebar.getByRole('button', { name: '搜尋', exact: true }).tap();
+    const zhDialog = page.getByRole('dialog', { name: '搜尋對話' });
+    await expect(zhDialog.locator('.search-thread-section[data-section="needsReply"] h3')).toHaveText('需要你回覆');
+    await expect(zhDialog.locator('.search-thread-section[data-section="running"] h3')).toHaveText('正在進行中');
+    const zhOverflow = await zhDialog.evaluate((el) => ({
+      page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      dialog: el.scrollWidth - el.clientWidth,
+    }));
+    expect(zhOverflow).toEqual({ page: 0, dialog: 0 });
+    await zhDialog.getByRole('button', { name: '關閉' }).tap();
+
+    // Stop the long-running chat so cleanup finishes quickly.
+    await relay.api(`/api/conversations/${runId}/stop`, { method: 'POST', body: {} });
     await expect
       .poll(async () => (await relay.api<{ id: string; running: boolean }[]>('/api/conversations')).find((c) => c.id === runId)?.running)
       .toBe(false);

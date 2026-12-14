@@ -349,19 +349,25 @@ describe('search modal quick-switch thread sections', () => {
     const list = [
       conv({ id: 'idle', updatedAt: 900, lastStatus: 'done' }),
       conv({ id: 'run-old', updatedAt: 100, running: true }),
-      conv({ id: 'run-new', updatedAt: 500, running: true }),
-      conv({ id: 'unread-old', updatedAt: 200, lastStatus: 'done' }),
-      conv({ id: 'unread-err', updatedAt: 400, lastStatus: 'error' }),
+      conv({ id: 'run-tie-b', updatedAt: 500, running: true }),
+      conv({ id: 'run-tie-a', updatedAt: 500, running: true }),
+      conv({ id: 'unread-err-old', updatedAt: 150, lastStatus: 'error' }),
+      conv({ id: 'unread-new', updatedAt: 400, lastStatus: 'done' }),
       conv({ id: 'handback', updatedAt: 600, handedBack: true, lastStatus: 'done' }),
+      conv({ id: 'blocked', updatedAt: 550, blocked: true, lastStatus: 'done' }),
       conv({ id: 'answer', updatedAt: 300, asking: true, lastStatus: 'done' }),
+      conv({ id: 'confirm', updatedAt: 250, confirmTeam: true }),
       conv({ id: 'waiting-old', updatedAt: 150, waiting: true, running: true }),
       conv({ id: 'waiting-new', updatedAt: 450, waiting: true }),
     ];
-    const sections = searchThreadSections(list, { idle: 900, 'unread-old': 50, 'unread-err': 50 });
+    const sections = searchThreadSections(list, { idle: 900, 'unread-err-old': 50, 'unread-new': 50 });
     expect(sections.map((s) => [s.key, s.items.map((i) => `${i.conv.id}:${i.status}`)])).toEqual([
-      ['needsReply', ['waiting-new:waiting', 'waiting-old:waiting', 'answer:answer', 'handback:handback']],
-      ['unread', ['unread-err:error', 'unread-old:unread']],
-      ['running', ['run-new:running', 'run-old:running']],
+      [
+        'needsReply',
+        ['waiting-new:waiting', 'waiting-old:waiting', 'confirm:confirm', 'answer:answer', 'blocked:blocked', 'handback:handback'],
+      ],
+      ['unread', ['unread-new:unread', 'unread-err-old:error']],
+      ['running', ['run-tie-a:running', 'run-tie-b:running', 'run-old:running']],
     ]);
     // Empty sections are omitted; all-idle returns empty array.
     expect(searchThreadSections([conv({ id: 'r', running: true })], {}).map((s) => s.key)).toEqual(['running']);

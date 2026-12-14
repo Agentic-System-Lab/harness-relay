@@ -240,10 +240,16 @@ test.describe('the sidebar', () => {
     page,
     relay,
   }) => {
-    // 1. An idle, already-seen conversation: should not appear in the quick-switch overview.
+    // 1. An idle, already-seen conversation: opening Search shows the empty quick-switch hint.
     const idleId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Idle chat');
     await send(page, 'Done already');
     await finishedReply(page, 'Claude');
+    await page.getByRole('button', { name: 'Search' }).click();
+    const emptyDialog = page.getByRole('dialog', { name: 'Search conversations' });
+    await expect(emptyDialog.locator('.search-dialog-empty')).toBeVisible();
+    await expect(emptyDialog.locator('.search-thread-section')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(emptyDialog).toHaveCount(0);
 
     // 2. A conversation waiting for the user's answer (Needs your reply).
     const askId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Needs reply chat');
@@ -251,17 +257,16 @@ test.describe('the sidebar', () => {
     await finishedReply(page, 'Claude');
     await expect(row(page, page, 'Needs reply chat').locator('.conv-status.answer')).toBeVisible();
 
-    // 3. A conversation that finishes while we are away (New replies / unread).
+    // 3. A conversation that finishes deterministically while we are on Idle chat (New replies / unread).
     const unreadId = await openTeamChat(page, relay, [{ name: 'Codex', provider: 'codex' }], {}, 'New reply chat');
-    await send(page, 'Reply while away e2e:slow=1.5');
-    // Switch away to Idle chat before Codex finishes so New reply chat becomes unread.
     await row(page, page, 'Idle chat').locator('.conv-link').click();
     await expect(page.locator('.chat-title')).toHaveText('Idle chat');
+    await relay.api(`/api/conversations/${unreadId}/messages`, { method: 'POST', body: { text: 'Reply while away' } });
     await expect(row(page, page, 'New reply chat').locator('.conv-status.unread')).toBeVisible();
 
-    // 4. A conversation currently in progress (In progress / running).
+    // 4. A conversation currently in progress (In progress / running); stopped explicitly after assertions.
     const runId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Running chat');
-    await send(page, 'Keep working e2e:slow=6');
+    await send(page, 'Keep working e2e:slow=30');
     await row(page, page, 'Idle chat').locator('.conv-link').click();
     await expect(page.locator('.chat-title')).toHaveText('Idle chat');
     await expect(row(page, page, 'Running chat').locator('.conv-status.running')).toBeVisible();
@@ -300,17 +305,23 @@ test.describe('the sidebar', () => {
     await page.keyboard.press('ArrowUp');
     await expect(input).toBeFocused();
 
-    // Typing replaces the quick-switch sections with search matches; Clear restores them.
+    // Typing replaces the quick-switch sections with search matches; stale results ignore Enter until updated;
+    // Clear restores the three sections.
     await input.fill('Done already');
-    await expect(dialog.locator('.search-hit')).toContainText('Idle chat');
+    await expect(dialog.locator('.search-results:not([data-stale]) .search-hit')).toContainText('Idle chat');
     await expect(dialog.locator('.search-thread-section')).toHaveCount(0);
+    // Changing the query marks previous results stale immediately so Enter won't open the old hit.
+    await input.fill('nonexistent-query-xyz');
+    await input.press('Enter');
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('.chat-title')).toHaveText('Idle chat');
     await dialog.getByRole('button', { name: 'Clear search' }).click();
     await expect(input).toHaveValue('');
     await expect(input).toBeFocused();
     await expect(dialog.locator('.search-thread-section')).toHaveCount(3);
 
-    // No horizontal overflow at desktop, tablet, or narrow mobile widths.
-    for (const width of [1280, 768, 320]) {
+    // No horizontal overflow at desktop, wide tablet, tablet, or narrow mobile widths.
+    for (const width of [1280, 1024, 768, 320]) {
       await page.setViewportSize({ width, height: 800 });
       const overflow = await dialog.evaluate((el) => ({
         page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -320,11 +331,23 @@ test.describe('the sidebar', () => {
     }
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // Clicking a running thread switches directly to it and closes the modal.
+    // Clicking a running thread switches directly to it, closes the modal, and does not bounce focus back to Search.
     await sections.nth(2).locator('.conv-link', { hasText: 'Running chat' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('.chat-title')).toHaveText('Running chat');
+    await expect(page.locator('.sidebar-actions').getByRole('button', { name: 'Search' })).not.toBeFocused();
 
+    // Enter on a fresh search result opens that conversation cleanly.
+    await page.getByRole('button', { name: 'Search' }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Search conversations').fill('Done already');
+    await expect(dialog.locator('.search-results:not([data-stale]) .search-hit')).toContainText('Idle chat');
+    await dialog.getByLabel('Search conversations').press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.chat-title')).toHaveText('Idle chat');
+
+    // Stop the long-running chat so cleanup finishes quickly.
+    await relay.api(`/api/conversations/${runId}/stop`, { method: 'POST', body: {} });
     await settled(relay, idleId);
     await settled(relay, askId);
     await settled(relay, unreadId);

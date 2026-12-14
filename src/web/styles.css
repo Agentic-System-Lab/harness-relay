@@ -610,6 +610,7 @@ p {
 
 .sidebar-field input {
   flex: 1;
+  min-width: 0;
   border: none;
   /* The field draws the rounded border. A rounded input only one line high would cut its left
      end into a half circle, and the caret at the start of an empty field with it. */

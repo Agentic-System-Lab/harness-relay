@@ -43,6 +43,8 @@ export function SearchDialog({
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  /** Restores focus to Search on dismiss, but skips it when navigating to a chosen chat (avoids focusing the closed mobile drawer). */
+  const restoreFocus = useRef(true);
   const sectionBaseId = useId();
   const searching = query.trim() !== '';
   const sections = searching ? [] : searchThreadSections(conversations, seen);
@@ -52,6 +54,7 @@ export function SearchDialog({
 
   const handleSelect = (e: MouseEvent<HTMLAnchorElement>) => {
     if (opensElsewhere(e)) return;
+    restoreFocus.current = false;
     onOpened();
     onClose();
   };
@@ -63,8 +66,9 @@ export function SearchDialog({
       if (!first) return;
       e.preventDefault();
       first.focus();
-    } else if (e.key === 'Enter' && searching) {
-      const first = list.current?.querySelector<HTMLAnchorElement>('.search-hit .conv-link');
+    } else if (e.key === 'Enter' && searching && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      // Only open the first hit once the results match the current query (never stale hits while debouncing/loading).
+      const first = list.current?.querySelector<HTMLAnchorElement>('.search-results:not([data-stale]) .search-hit .conv-link');
       if (!first) return;
       e.preventDefault();
       first.click();
@@ -86,7 +90,7 @@ export function SearchDialog({
   };
 
   return (
-    <DialogShell title={t.sidebar.searchTitle} onClose={onClose} wide portal className="search-dialog">
+    <DialogShell title={t.sidebar.searchTitle} onClose={onClose} wide portal restoreFocus={restoreFocus} className="search-dialog">
       <div className="search-dialog-field" role="search">
         <SearchIcon size={16} />
         <input
@@ -216,13 +220,15 @@ export function SearchResults({
   const terms = searchTerms(shown);
   const groupName = (id?: string) => groups.find((g) => g.id === id)?.name ?? t.sidebar.otherGroup;
 
+  const stale = shown !== query.trim();
+
   if (error) return <p className="muted small search-dialog-status">{t.sidebar.searchFailed(error)}</p>;
   if (!results) return <p className="muted small search-dialog-status">{t.sidebar.searching}</p>;
   return (
-    <div className="search-results" aria-live="polite">
+    <div className="search-results" aria-live="polite" data-stale={stale ? '' : undefined}>
       <p className="search-summary">
         {results.length ? t.sidebar.searchCount(results.length) : t.sidebar.noResults(shown)}
-        {shown !== query.trim() && <span className="muted"> · {t.sidebar.searching}</span>}
+        {stale && <span className="muted"> · {t.sidebar.searching}</span>}
       </p>
       {results.map((r) => {
         const active = route.page === 'chat' && route.id === r.id;

@@ -4471,3 +4471,10 @@ def Laws.search_aborted_idle_without_need_is_none(unseen):
       {==}
     case True{}:
       {==}
+
+def Laws.search_empty_idle_without_need_is_none(unseen):
+  match unseen:
+    case False{}:
+      {==}
+    case True{}:
+      {==}

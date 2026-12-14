@@ -246,7 +246,6 @@ export const en: Messages = {
     searchTitle: 'Search conversations',
     searchPlaceholder: 'Search conversations',
     clearSearch: 'Clear search',
-    closeSearch: 'Close search',
     searchSections: {
       needsReply: 'Needs your reply',
       unread: 'New replies',

@@ -1,4 +1,4 @@
-import { useId, useRef, type HTMLAttributes, type ReactNode } from 'react';
+import { useId, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useT } from '../i18n';
 import { useDiscardGuard } from './DiscardConfirm';
@@ -21,6 +21,8 @@ interface Props {
   footer?: (close: () => void) => ReactNode;
   /** Rendered on the page's body: for a dialog opened from something a transform moves (the phone's sidebar). */
   portal?: boolean;
+  /** Skip returning focus to the opener on unmount when set to `false` (e.g. closing to navigate to a chosen chat). */
+  restoreFocus?: RefObject<boolean>;
   /** More on the dialog itself (pasting, dropping files). */
   dialogProps?: HTMLAttributes<HTMLDivElement>;
   children: ReactNode;
@@ -42,6 +44,7 @@ export function DialogShell({
   className = '',
   footer,
   portal,
+  restoreFocus,
   dialogProps,
   children,
 }: Props) {
@@ -52,7 +55,7 @@ export function DialogShell({
   const close = () => {
     if (!closeDisabled) requestClose();
   };
-  useDialog(ref, close);
+  useDialog(ref, close, true, restoreFocus);
   const shown = (
     <>
       <div className="modal-scrim relay-dialog-scrim" onClick={close}>

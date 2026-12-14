@@ -3372,3 +3372,7 @@ law search_seen_idle_without_need_is_none:
 law search_aborted_idle_without_need_is_none:
   for unseen: Bool
   {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastAborted{}) == Focus.SecNone{} : Focus.SearchSection}
+
+law search_empty_idle_without_need_is_none:
+  for unseen: Bool
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
