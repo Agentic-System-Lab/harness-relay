@@ -4437,7 +4437,50 @@ def Laws.auth_never_blind_retries_same_account(said, cont, r, rl, sw, sl, fb):
     case False{} False{}:
       is_retry_switch_if(Bool.and(fb, Nat.is_lt(sw, sl)))
 
-# --- 18. RB3/RB4 Telemetry & Benchmark Routing-Profile Safety Gates ---------
+# --- 18. Search Modal Quick-Switch Thread Classification --------------------
+
+def Laws.search_waiting_always_needs_reply(confirm, running, asking, blocked, handed_back, unseen, last_reply):
+  {==}
+
+def Laws.search_confirm_always_needs_reply(running, asking, blocked, handed_back, unseen, last_reply):
+  {==}
+
+def Laws.search_running_without_decision_is_in_progress(asking, blocked, handed_back, unseen, last_reply):
+  {==}
+
+def Laws.search_idle_asking_needs_reply(blocked, handed_back, unseen, last_reply):
+  {==}
+
+def Laws.search_idle_blocked_needs_reply(handed_back, unseen, last_reply):
+  {==}
+
+def Laws.search_idle_handed_back_needs_reply(unseen, last_reply):
+  {==}
+
+def Laws.search_unseen_done_is_unread():
+  {==}
+
+def Laws.search_unseen_error_is_unread():
+  {==}
+
+def Laws.search_seen_idle_without_need_is_none(last_reply):
+  {==}
+
+def Laws.search_aborted_idle_without_need_is_none(unseen):
+  match unseen:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.search_empty_idle_without_need_is_none(unseen):
+  match unseen:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+# --- 19. RB3/RB4 Telemetry & Benchmark Routing-Profile Safety Gates ---------
 
 def Laws.rb4_incomplete_attempt_never_recovers(o, rc):
   {==}

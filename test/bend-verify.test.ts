@@ -127,6 +127,7 @@ import {
   waitsOnUser,
   type NeedsItem,
 } from '../src/web/focus';
+import { searchThreadBucket, searchThreadSections } from '../src/web/sidebar';
 import type { Segment } from '../src/web/chat';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
@@ -4472,5 +4473,52 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+  });
+
+  it('cross-checks search modal quick-switch thread classification exhaustively against focus.bend', async () => {
+    const focus = await load('focus');
+    const tagOf = (v: unknown) => (v as { $?: string })?.$;
+    const sectionTag = (key: 'needsReply' | 'unread' | 'running' | undefined) =>
+      key === 'needsReply' ? 'SecNeedsReply' : key === 'unread' ? 'SecUnread' : key === 'running' ? 'SecRunning' : 'SecNone';
+    const lastReplies: readonly [ConversationSummary['lastStatus'], string][] = [
+      [undefined, 'LastNone'],
+      ['done', 'LastDone'],
+      ['error', 'LastError'],
+      ['aborted', 'LastAborted'],
+    ];
+    const bools = [false, true] as const;
+    for (const waiting of bools)
+      for (const confirmTeam of bools)
+        for (const running of bools)
+          for (const asking of bools)
+            for (const blocked of bools)
+              for (const handedBack of bools)
+                for (const unseen of bools)
+                  for (const [lastStatus, lastTag] of lastReplies) {
+                    const conv: ConversationSummary = {
+                      id: 'c1',
+                      title: 'Thread',
+                      createdAt: 100,
+                      updatedAt: 200,
+                      agents: [],
+                      running,
+                      ...(waiting ? { waiting: true } : {}),
+                      ...(confirmTeam ? { confirmTeam: true } : {}),
+                      ...(asking ? { asking: true } : {}),
+                      ...(blocked ? { blocked: true } : {}),
+                      ...(handedBack ? { handedBack: true } : {}),
+                      ...(lastStatus ? { lastStatus } : {}),
+                    };
+                    const seenAt = unseen ? 100 : 200;
+                    const bucket = searchThreadBucket(conv, seenAt);
+                    const bend = tagOf(
+                      focus.search_thread_section!(waiting, confirmTeam, running, asking, blocked, handedBack, unseen, { $: lastTag }),
+                    );
+                    expect(sectionTag(bucket?.key)).toBe(bend);
+                    // Disjointness & completeness in searchThreadSections(): appears in at most one section, matching bucket.
+                    const sections = searchThreadSections([conv], { [conv.id]: seenAt });
+                    const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
+                    expect(appearances).toEqual(bucket ? [bucket.key] : []);
+                  }
   });
 });

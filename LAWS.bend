@@ -3313,7 +3313,7 @@ law auth_never_blind_retries_same_account:
   for fb: Bool
   {Orch.is_retry(Orch.recovery_step(Orch.KAuth{}, False{}, said, cont, r, rl, sw, sl, fb)) == False{} : Bool}
 
-# --- 18. RB3/RB4 Telemetry & Benchmark Routing-Profile Safety Gates ---------
+# --- 19. RB3/RB4 Telemetry & Benchmark Routing-Profile Safety Gates ---------
 
 law rb4_incomplete_attempt_never_recovers:
   for o: TelRoute.AttemptOutcome
@@ -3435,3 +3435,68 @@ law guarded_requires_available_replacement:
   for dm: Bool
   for pc: Bool
   {TelRoute.may_guarded_replace(m, pe, t0, dm, False{}, pc) == TelRoute.GuardNone{} : TelRoute.GuardReplaceAction}
+
+# --- 18. Search Modal Quick-Switch Thread Classification --------------------
+
+law search_waiting_always_needs_reply:
+  for confirm: Bool
+  for running: Bool
+  for asking: Bool
+  for blocked: Bool
+  for handed_back: Bool
+  for unseen: Bool
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(True{}, confirm, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+
+law search_confirm_always_needs_reply:
+  for running: Bool
+  for asking: Bool
+  for blocked: Bool
+  for handed_back: Bool
+  for unseen: Bool
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(False{}, True{}, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+
+law search_running_without_decision_is_in_progress:
+  for asking: Bool
+  for blocked: Bool
+  for handed_back: Bool
+  for unseen: Bool
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(False{}, False{}, True{}, asking, blocked, handed_back, unseen, last_reply) == Focus.SecRunning{} : Focus.SearchSection}
+
+law search_idle_asking_needs_reply:
+  for blocked: Bool
+  for handed_back: Bool
+  for unseen: Bool
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(False{}, False{}, False{}, True{}, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+
+law search_idle_blocked_needs_reply:
+  for handed_back: Bool
+  for unseen: Bool
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, True{}, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+
+law search_idle_handed_back_needs_reply:
+  for unseen: Bool
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, True{}, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+
+law search_unseen_done_is_unread:
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastDone{}) == Focus.SecUnread{} : Focus.SearchSection}
+
+law search_unseen_error_is_unread:
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastError{}) == Focus.SecUnread{} : Focus.SearchSection}
+
+law search_seen_idle_without_need_is_none:
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, last_reply) == Focus.SecNone{} : Focus.SearchSection}
+
+law search_aborted_idle_without_need_is_none:
+  for unseen: Bool
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastAborted{}) == Focus.SecNone{} : Focus.SearchSection}
+
+law search_empty_idle_without_need_is_none:
+  for unseen: Bool
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}

@@ -181,14 +181,35 @@ test.describe('the sidebar', () => {
     await expect(name).toBeFocused();
     await name.press('Escape');
 
-    // New group from the sidebar's ▾: its name field, focused, in Search's place; Escape gives the row back.
+    // New group from the sidebar's ▾: its name field replaces the entire New chat row (same height, so
+    // Search below stays in place); Escape gives New chat back and returns focus to ▾.
+    const rowBox = (await sidebar.locator('.new-row').boundingBox())!;
+    const searchBoxBefore = (await actions.boundingBox())!;
     await chooseToCreate(page, 'New group');
     await expect(name).toBeFocused();
-    await expect(actions).toHaveCount(0);
-    await name.press('Escape');
+    await expect(sidebar.locator('.new-row')).toHaveCount(0);
     await expect(actions).toBeVisible();
-    await actions.getByRole('button', { name: 'Search' }).click();
-    await expect(page.getByLabel('Search conversations')).toBeFocused();
+    const fieldBox = (await sidebar.locator('.sidebar-new-group .sidebar-field').boundingBox())!;
+    const searchBoxAfter = (await actions.boundingBox())!;
+    expect(Math.abs(fieldBox.y - rowBox.y)).toBeLessThan(1.5);
+    expect(Math.abs(fieldBox.height - rowBox.height)).toBeLessThan(1.5);
+    expect(Math.abs(fieldBox.width - rowBox.width)).toBeLessThan(1.5);
+    expect(Math.abs(searchBoxAfter.y - searchBoxBefore.y)).toBeLessThan(1.5);
+    await name.press('Escape');
+    await expect(sidebar.locator('.new-row')).toBeVisible();
+    await expect(more).toBeFocused();
+    await expect(actions).toBeVisible();
+
+    // Search opens a modal dialog with the search input focused; Escape closes it and returns focus (opened from keyboard).
+    const searchButton = actions.getByRole('button', { name: 'Search' });
+    await searchButton.focus();
+    await page.keyboard.press('Enter');
+    const searchDialog = page.getByRole('dialog', { name: 'Search conversations' });
+    await expect(searchDialog).toBeVisible();
+    await expect(searchDialog.getByLabel('Search conversations')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(searchDialog).toHaveCount(0);
+    await expect(searchButton).toBeFocused();
 
     // New automation: its page.
     await chooseToCreate(page, 'New automation');
@@ -203,13 +224,134 @@ test.describe('the sidebar', () => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Something else');
 
     await page.getByRole('button', { name: 'Search' }).click();
-    await page.getByLabel('Search conversations').fill('Hello from Codex');
-    const hit = page.locator('.search-hit');
+    const dialog = page.getByRole('dialog', { name: 'Search conversations' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Search conversations').fill('Hello from Codex');
+    const hit = dialog.locator('.search-hit');
     await expect(hit).toHaveCount(1);
     await expect(hit).toContainText('About pelicans');
-    await expect(page.getByText('1 conversation matches')).toBeVisible();
+    await expect(dialog.getByText('1 conversation matches')).toBeVisible();
     await hit.locator('.conv-link').click();
+    await expect(dialog).toHaveCount(0);
     await expect(page.locator('.chat-title')).toHaveText('About pelicans');
+  });
+
+  test('search modal auto-lists threads needing your reply, with new replies, and in progress in separate sections', async ({
+    page,
+    relay,
+  }) => {
+    // 1. An idle, already-seen conversation: opening Search shows the empty quick-switch hint.
+    const idleId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Idle chat');
+    await send(page, 'Done already');
+    await finishedReply(page, 'Claude');
+    await page.getByRole('button', { name: 'Search' }).click();
+    const emptyDialog = page.getByRole('dialog', { name: 'Search conversations' });
+    await expect(emptyDialog.locator('.search-dialog-empty')).toBeVisible();
+    await expect(emptyDialog.locator('.search-thread-section')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(emptyDialog).toHaveCount(0);
+
+    // 2. A conversation waiting for the user's answer (Needs your reply).
+    const askId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Needs reply chat');
+    await send(page, 'Ask me e2e:ask');
+    await finishedReply(page, 'Claude');
+    await expect(row(page, page, 'Needs reply chat').locator('.conv-status.answer')).toBeVisible();
+
+    // 3. A conversation that finishes deterministically while we are on Idle chat (New replies / unread).
+    const unreadId = await openTeamChat(page, relay, [{ name: 'Codex', provider: 'codex' }], {}, 'New reply chat');
+    await row(page, page, 'Idle chat').locator('.conv-link').click();
+    await expect(page.locator('.chat-title')).toHaveText('Idle chat');
+    await relay.api(`/api/conversations/${unreadId}/messages`, { method: 'POST', body: { text: 'Reply while away' } });
+    await expect(row(page, page, 'New reply chat').locator('.conv-status.unread')).toBeVisible();
+
+    // 4. A conversation currently in progress (In progress / running); stopped explicitly after assertions.
+    const runId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Running chat');
+    await send(page, 'Keep working e2e:slow=30');
+    await row(page, page, 'Idle chat').locator('.conv-link').click();
+    await expect(page.locator('.chat-title')).toHaveText('Idle chat');
+    await expect(row(page, page, 'Running chat').locator('.conv-status.running')).toBeVisible();
+
+    // Open the Search modal: all three sections are auto-listed in order before typing.
+    await page.getByRole('button', { name: 'Search' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Search conversations' });
+    await expect(dialog).toBeVisible();
+    const input = dialog.getByLabel('Search conversations');
+    await expect(input).toBeFocused();
+
+    const sections = dialog.locator('.search-thread-section');
+    await expect(sections).toHaveCount(3);
+    await expect(sections.nth(0)).toHaveAttribute('data-section', 'needsReply');
+    await expect(sections.nth(0).locator('h3')).toHaveText('Needs your reply');
+    await expect(sections.nth(0)).toContainText('Needs reply chat');
+
+    await expect(sections.nth(1)).toHaveAttribute('data-section', 'unread');
+    await expect(sections.nth(1).locator('h3')).toHaveText('New replies');
+    await expect(sections.nth(1)).toContainText('New reply chat');
+
+    await expect(sections.nth(2)).toHaveAttribute('data-section', 'running');
+    await expect(sections.nth(2).locator('h3')).toHaveText('In progress');
+    await expect(sections.nth(2)).toContainText('Running chat');
+
+    // Idle chat is already seen, so it is not listed in the quick-switch overview.
+    await expect(dialog).not.toContainText('Idle chat');
+
+    // Keyboard navigation between the search box and quick-switch rows.
+    await input.press('ArrowDown');
+    await expect(sections.nth(0).locator('.conv-link').first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(sections.nth(1).locator('.conv-link').first()).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(sections.nth(0).locator('.conv-link').first()).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(input).toBeFocused();
+
+    // Typing replaces the quick-switch sections with search matches; stale results ignore Enter until updated;
+    // Clear restores the three sections.
+    await input.fill('Done already');
+    await expect(dialog.locator('.search-results:not([data-stale]) .search-hit')).toContainText('Idle chat');
+    await expect(dialog.locator('.search-thread-section')).toHaveCount(0);
+    // Changing the query marks previous results stale immediately so Enter won't open the old hit.
+    await input.fill('nonexistent-query-xyz');
+    await input.press('Enter');
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('.chat-title')).toHaveText('Idle chat');
+    await dialog.getByRole('button', { name: 'Clear search' }).click();
+    await expect(input).toHaveValue('');
+    await expect(input).toBeFocused();
+    await expect(dialog.locator('.search-thread-section')).toHaveCount(3);
+
+    // No horizontal overflow at desktop, wide tablet, tablet, or narrow mobile widths.
+    for (const width of [1280, 1024, 768, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await dialog.evaluate((el) => ({
+        page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        dialog: el.scrollWidth - el.clientWidth,
+      }));
+      expect(overflow, `${width}px`).toEqual({ page: 0, dialog: 0 });
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Clicking a running thread switches directly to it, closes the modal, and does not bounce focus back to Search.
+    await sections.nth(2).locator('.conv-link', { hasText: 'Running chat' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.chat-title')).toHaveText('Running chat');
+    await expect(page.locator('.sidebar-actions').getByRole('button', { name: 'Search' })).not.toBeFocused();
+
+    // Enter on a fresh search result opens that conversation cleanly.
+    await page.getByRole('button', { name: 'Search' }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Search conversations').fill('Done already');
+    await expect(dialog.locator('.search-results:not([data-stale]) .search-hit')).toContainText('Idle chat');
+    await dialog.getByLabel('Search conversations').press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.chat-title')).toHaveText('Idle chat');
+
+    // Stop the long-running chat so cleanup finishes quickly.
+    await relay.api(`/api/conversations/${runId}/stop`, { method: 'POST', body: {} });
+    await settled(relay, idleId);
+    await settled(relay, askId);
+    await settled(relay, unreadId);
+    await settled(relay, runId);
   });
 
   test('a conversation started in the UI is named by its first question: New chat asks for no title', async ({ page }) => {
