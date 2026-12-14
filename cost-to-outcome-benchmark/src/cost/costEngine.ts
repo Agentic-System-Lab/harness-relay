@@ -363,6 +363,7 @@ export interface ComputeCostRecordInput {
   measurement_version: string;
   gateway_events?: UsageEvent[];
   home_harvest_events?: UsageEvent[];
+  gateway_confirms_complete?: boolean;
   judge_quota_pool_ids?: ReadonlySet<string>;
   judge_billing_identity_ids?: ReadonlySet<string>;
   generalized_policy?: GeneralizedCostParams;
@@ -377,6 +378,7 @@ export function computeExecutionCostRecord(input: ComputeCostRecordInput): CostR
     execution: input.execution,
     gateway_events: input.gateway_events,
     home_harvest_events: input.home_harvest_events,
+    gateway_confirms_complete: input.gateway_confirms_complete,
   });
 
   const invariantViolations: string[] = [];

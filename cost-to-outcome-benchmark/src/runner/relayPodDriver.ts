@@ -32,6 +32,7 @@ import type {
 } from '../contracts/types.ts';
 import type { MeteringGatewayServer } from '../cost/gatewayServer.ts';
 import { harvestHomeUsageEvents } from '../cost/homeHarvester.ts';
+import { extractRelayMessageTelemetry } from '../suite/telemetryVerify.ts';
 import type { IncomingApprovalEvent } from './approvalPolicy.ts';
 import type { PodProbeResult, TrialExecutionOutcome, TrialPodDriver } from './fakeEnvironment.ts';
 import { BENCH_RELAY_ENV_V1, buildBenchConversationPayload, HARNESS_PROFILES } from './harnessProfiles.ts';
@@ -697,9 +698,24 @@ export class RelayPodDriver implements TrialPodDriver {
       messages: Array<Record<string, unknown>>;
     }>(pod, `/api/conversations/${convId}`);
 
+    // Combine Gateway events (priority 1) + HOME harvest events (priority 2) + RB1–RB4 MessageMeta (priority 3)
+    const gatewayEvents: UsageEvent[] = this.opts.gateway_server
+      ? this.opts.gateway_server.gateway.getEventsForExecution(params.execution_id)
+      : [];
+    const homeEvents = harvestHomeUsageEvents({
+      harness: params.harness,
+      home_dir: pod.home_dir,
+      execution_id: params.execution_id,
+      billing_provider: params.billing_provider,
+      quota_pool_id: params.quota_pool_id,
+      model_sku: params.model_resolved_id,
+    });
+
     const agentMsgs = exported.messages.filter((m) => (m.author as { kind?: string })?.kind === 'agent');
     const messageChanges: ObservedMessageChanges[] = [];
     const usageRaw: UsageRawEntry[] = [];
+    const metaUsageEvents: UsageEvent[] = [];
+    const metaResolvedModels: string[] = [];
     let relayDurationMs: number | null = null;
     const toolByKind: Record<string, number> = {};
     let toolFailed = 0;
@@ -721,21 +737,27 @@ export class RelayPodDriver implements TrialPodDriver {
       if (typeof meta.durationMs === 'number') {
         relayDurationMs = (relayDurationMs ?? 0) + meta.durationMs;
       }
-      const inTok = typeof meta.inputTokens === 'number' ? meta.inputTokens : null;
-      const outTok = typeof meta.outputTokens === 'number' ? meta.outputTokens : null;
-      const costUsd = typeof meta.costUsd === 'number' ? meta.costUsd : null;
-      const aiCredits = typeof meta.aiCredits === 'number' ? meta.aiCredits : null;
-      usageRaw.push({
-        attempt: idx + 1,
-        adapter: params.harness,
-        input_tokens: inTok,
-        output_tokens: outTok,
-        cost_usd: costUsd,
-        usd_source: costUsd !== null ? 'cli_estimate' : null,
-        ai_credits: aiCredits,
-        usage_complete: inTok !== null && outTok !== null,
-        raw_event_refs: [],
+
+      const telemetry = extractRelayMessageTelemetry(meta, {
+        harness: params.harness,
+        executionId: params.execution_id,
+        messageId: String(m.id ?? `m_${idx}`),
+        attemptOffset: usageRaw.length,
+        billingProvider: params.billing_provider,
+        billingPlanId: params.billing_plan_id,
+        quotaPoolId: params.quota_pool_id,
+        defaultModelSku: params.model_resolved_id ?? params.model_id,
+        gatewayConfirmedComplete: gatewayEvents.length > 0 && terminalState === 'completed',
+        gatewayEvents,
+        homeHarvestEvents: homeEvents,
       });
+      usageRaw.push(...telemetry.usageRawEntries);
+      metaUsageEvents.push(...telemetry.metaUsageEvents);
+      if (telemetry.effectiveRunConfig?.modelResolved) {
+        metaResolvedModels.push(telemetry.effectiveRunConfig.modelResolved);
+      } else if (telemetry.effectiveRunConfig?.model) {
+        metaResolvedModels.push(telemetry.effectiveRunConfig.model);
+      }
 
       const parts = Array.isArray(m.parts) ? (m.parts as Array<Record<string, unknown>>) : [];
       for (const p of parts) {
@@ -747,24 +769,11 @@ export class RelayPodDriver implements TrialPodDriver {
       }
     });
 
-    // Combine Gateway events (priority 1) + HOME harvest events (priority 2)
-    const gatewayEvents: UsageEvent[] = this.opts.gateway_server
-      ? this.opts.gateway_server.gateway.getEventsForExecution(params.execution_id)
-      : [];
-    const homeEvents = harvestHomeUsageEvents({
-      harness: params.harness,
-      home_dir: pod.home_dir,
-      execution_id: params.execution_id,
-      billing_provider: params.billing_provider,
-      quota_pool_id: params.quota_pool_id,
-      model_sku: params.model_resolved_id,
-    });
-
     const foreignGatewayEvents = gatewayEvents.filter(
       (e) => e.component === 'lead' || e.component === 'plan' || e.component === 'model_check' || e.component === 'decision',
     ).length;
 
-    const harvestedEvents = gatewayEvents.length > 0 ? gatewayEvents : homeEvents;
+    const harvestedEvents = gatewayEvents.length > 0 ? gatewayEvents : homeEvents.length > 0 ? homeEvents : metaUsageEvents;
     const checkPasses = this.opts.run_deterministic_checks
       ? await this.opts.run_deterministic_checks(params.task, pod.workspace_dir, params.execution_id)
       : Object.fromEntries(params.task.graders.deterministic.map((c) => [c.id, terminalState === 'completed']));
@@ -787,7 +796,9 @@ export class RelayPodDriver implements TrialPodDriver {
       host_oom_or_resource_exhausted: false,
       controller_outage_overlap: false,
       foreign_model_calls: foreignChats + foreignGatewayEvents,
-      model_resolved_raw: gatewayEvents.map((e) => e.model_sku).filter((s): s is string => Boolean(s)),
+      model_resolved_raw: Array.from(
+        new Set([...gatewayEvents.map((e) => e.model_sku).filter((s): s is string => Boolean(s)), ...metaResolvedModels]),
+      ),
       approvals_seen: approvalsSeen,
       approval_event_coverage: 'verified',
       clarifications_asked: clarificationsAsked,

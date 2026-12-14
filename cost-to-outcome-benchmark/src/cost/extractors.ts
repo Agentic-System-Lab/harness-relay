@@ -16,6 +16,8 @@ export interface MultiSourceUsageInput {
   execution: ExecutionRecord;
   gateway_events?: UsageEvent[];
   home_harvest_events?: UsageEvent[];
+  /** Explicit signal that MeteringGatewayServer independently observed complete request coverage (RB4/CI-5). */
+  gateway_confirms_complete?: boolean;
   conflict_tolerance?: number; // default 0.01 (1%)
 }
 
@@ -124,8 +126,10 @@ export function extractNormalizedUsageEvents(input: MultiSourceUsageInput): Usag
     }
   }
 
-  // Missing usage for Cursor / Muse or incomplete failed trials
-  const usageComplete = profile.has_relay_usage && events.length > 0 && (input.execution.usage_raw.length === 0 || rawComplete);
+  // Missing usage for Cursor / Muse or incomplete failed trials (RB4/CI-5)
+  const gatewayCoversComplete = input.gateway_confirms_complete === true && (input.gateway_events?.length ?? 0) > 0;
+  const usageComplete =
+    profile.has_relay_usage && events.length > 0 && (gatewayCoversComplete || input.execution.usage_raw.length === 0 || rawComplete);
 
   return {
     events,

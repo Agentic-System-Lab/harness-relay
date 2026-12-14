@@ -2,4 +2,6 @@ dist/
 bench-store-demo/
 bench-store/
 materialized-suite/
+campaign-out/
+calibration-out/
 *.sqlite*

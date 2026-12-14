@@ -1,9 +1,10 @@
 /**
- * Cost-to-Outcome Benchmark CLI (Phase 1 + Phase 2 + Phase 3):
+ * Cost-to-Outcome Benchmark CLI (Phase 1 + Phase 2 + Phase 3 + Phase 4):
  * - `offline-demo`: executes Phase 1 offline skeleton end-to-end (128 fake trials with fault
  *   injection, grading, cost rating, LogicalSlotResults, validated FrontierRelease, bench-l0/1,
  *   routing-profile/1, and LeadDigest) with 0 model spend.
- * - `serve-explorer`: starts the Benchmark Explorer read-model HTTP server (Hono) on port 8791.
+ * - `serve-explorer`: starts the Benchmark Explorer read-model HTTP server (Hono) on port 8791
+ *   (supports `--release <path/to/release.json>` to serve real campaign outputs directly).
  * - `gateway`: starts standalone MeteringGatewayServer (Anthropic/Responses/Chat reverse proxy).
  * - `drain-inbox`: drains `<storeDir>/requests/inbox/*.json` (`bench-request/1`) into SQLite Catalog.
  * - `smoke-relay`: spawns a real Harness Relay server + MeteringGatewayServer and runs a 1-trial
@@ -11,6 +12,8 @@
  * - `materialize-suite`: deterministically materializes frozen bases B1–B6 git repos + `manifest.json`.
  * - `verify-admission`: executes the Phase 3 governance, contamination, and 3/3 reference admission gate (supports `--set` & `--scenario`).
  * - `run-suite-smoke`: runs a materialized Phase 3 task end-to-end through a real Relay server + MeteringGatewayServer + Phase 3 deterministic grader.
+ * - `run-campaign`: runs a multi-config Phase 4 campaign (`--mode materialized-sim|relay`, `--set frontier|smoke|dev|anchor`, `--per-scenario <n>`, `--out <dir>`) producing a validated FrontierRelease (I1–I14), bench-l0/1, routing-profile/1, and LeadDigest.
+ * - `calibrate-budgets`: runs `smoke`/`dev` empirical budget baseline calibration (Spec §8.8) and prints the P90 b_d table per difficulty (L1–L4).
  */
 
 import fs from 'node:fs';
@@ -18,8 +21,11 @@ import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { computeConfigBuildId, computeConfigId, sha256Object } from './contracts/hashing.ts';
 import {
+  DIFFICULTIES,
   SCENARIOS,
   type ConfigBuildSpec,
+  type Difficulty,
+  type FrontierRelease,
   type GradeRecord,
   type HarnessProvider,
   type LogicalSlotResult,
@@ -45,6 +51,7 @@ import { ContentAddressableStore } from './store/cas.ts';
 import { BenchmarkCatalog } from './store/catalog.ts';
 import { runSuiteAdmissionAsync } from './suite/admission.ts';
 import { BASE_DEFINITIONS, BASE_IDS, materializeAllBases } from './suite/bases.ts';
+import { calibrateSuiteBudgets, runSuiteCampaign, type CampaignMode, type CampaignTaskSet } from './suite/campaignRunner.ts';
 import { runMaterializedTaskThroughRelay } from './suite/runnerBridge.ts';
 import { getPhase3PilotTasks, getPhase3TaskById } from './suite/tasks.ts';
 
@@ -369,10 +376,19 @@ async function runOfflineDemo(storeDir: string): Promise<void> {
   console.log(digest);
 }
 
-function serveExplorer(port: number): void {
+function serveExplorer(port: number, releasePath?: string): void {
   const service = new BenchmarkViewService();
-  const synth = createSyntheticExplorerRelease();
-  service.registerRelease(synth);
+  let loadedLabel: string;
+  if (releasePath) {
+    const abs = path.resolve(releasePath);
+    const parsed = JSON.parse(fs.readFileSync(abs, 'utf8')) as FrontierRelease;
+    service.registerRelease(parsed);
+    loadedLabel = `campaign release ${parsed.release_id} (${abs})`;
+  } else {
+    const synth = createSyntheticExplorerRelease();
+    service.registerRelease(synth);
+    loadedLabel = `synthetic fixture release: ${synth.release_id}`;
+  }
 
   const app = createBenchmarkApiApp(service);
   const distUiDir = path.resolve(import.meta.dirname, '../dist/ui');
@@ -388,7 +404,7 @@ function serveExplorer(port: number): void {
   }
 
   console.log(`Benchmark Explorer API listening on http://127.0.0.1:${port}`);
-  console.log(`Loaded synthetic fixture release: ${synth.release_id}`);
+  console.log(`Loaded ${loadedLabel}`);
   serve({ fetch: app.fetch, port, hostname: '127.0.0.1' });
 }
 
@@ -715,6 +731,185 @@ async function runSuiteSmoke(args: Record<string, string | boolean>): Promise<vo
   );
 }
 
+async function runCampaignCli(args: Record<string, string | boolean>): Promise<void> {
+  const modeRaw = typeof args.mode === 'string' ? args.mode : 'materialized-sim';
+  if (modeRaw !== 'materialized-sim' && modeRaw !== 'relay') {
+    console.error(`Invalid --mode '${modeRaw}'. Expected 'materialized-sim' or 'relay'.`);
+    process.exit(1);
+  }
+  const mode: CampaignMode = modeRaw;
+
+  const setRaw = typeof args.set === 'string' ? args.set : 'frontier';
+  const VALID_SETS: readonly CampaignTaskSet[] = ['frontier', 'smoke', 'dev', 'anchor'];
+  if (!(VALID_SETS as readonly string[]).includes(setRaw)) {
+    console.error(`Invalid --set '${setRaw}'. Expected one of: ${VALID_SETS.join(', ')}.`);
+    process.exit(1);
+  }
+  const set = setRaw as CampaignTaskSet;
+
+  let scenarios: ScenarioId[] | undefined;
+  if (typeof args.scenarios === 'string') {
+    scenarios = args.scenarios
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean) as ScenarioId[];
+    for (const sc of scenarios) {
+      if (!SCENARIOS.includes(sc)) {
+        console.error(`Invalid scenario '${sc}'. Valid values: ${SCENARIOS.join(', ')}`);
+        process.exit(1);
+      }
+    }
+  }
+
+  const limitPerScenario = typeof args['per-scenario'] === 'string' ? Number(args['per-scenario']) : undefined;
+  if (limitPerScenario !== undefined && (!Number.isInteger(limitPerScenario) || limitPerScenario < 1)) {
+    console.error(`Invalid --per-scenario '${args['per-scenario']}'. Must be a positive integer.`);
+    process.exit(1);
+  }
+
+  const repeatsPerTask = typeof args.repeats === 'string' ? Number(args.repeats) : 1;
+  const outDir = path.resolve(typeof args.out === 'string' ? args.out : path.resolve(import.meta.dirname, '../campaign-out'));
+  const relayRepoRoot = path.resolve(import.meta.dirname, '../..');
+
+  const startedAt = Date.now();
+  const res = await runSuiteCampaign({
+    mode,
+    set,
+    scenarios,
+    limitPerScenario,
+    repeatsPerTask,
+    outDir,
+    relayRepoRoot: mode === 'relay' ? relayRepoRoot : undefined,
+    relayDefaults:
+      mode === 'relay'
+        ? {
+            cliBin: typeof args.bin === 'string' ? args.bin : undefined,
+            upstreamBaseUrl: typeof args.upstream === 'string' ? args.upstream : process.env.UPSTREAM_BASE_URL,
+            upstreamApiKey: typeof args['api-key'] === 'string' ? args['api-key'] : process.env.GATEWAY_API_KEY,
+          }
+        : undefined,
+  });
+  const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+  const s = res.summary;
+
+  console.log(`=== Phase 4 Multi-Config Benchmark Campaign Complete (${elapsedSec}s) ===`);
+  console.log(
+    `Campaign: ${s.campaign_id} | Mode: ${s.mode} | Set: ${s.sets.join(',')} | Tasks graded: ${s.tasks_selected} | Configs: ${s.configs_evaluated} | Slots: ${s.planned_slots} | Executions: ${s.physical_executions}`,
+  );
+  console.log(
+    `Release: ${s.release_id ?? 'none (non-frontier set)'} | Invariants I1-I14: ${s.invariants_passed === null ? 'N/A' : s.invariants_passed ? 'PASS (14/14)' : `FAIL (${s.invariant_violations.length} violations)`}`,
+  );
+  console.log('');
+
+  const header = [
+    'Config'.padEnd(42),
+    'Passed'.padEnd(10),
+    'PassRate'.padEnd(9),
+    'MeanRef($)'.padEnd(11),
+    'MeanCold($)'.padEnd(12),
+    'CompositeFrontier',
+  ].join(' | ');
+  console.log(header);
+  console.log('-'.repeat(header.length));
+  for (const row of s.config_rows) {
+    console.log(
+      [
+        row.display_name.slice(0, 42).padEnd(42),
+        `${row.slots_passed}/${row.slots_total}`.padEnd(10),
+        `${(row.pass_rate * 100).toFixed(1)}%`.padEnd(9),
+        (row.mean_cost_ref_usd !== null ? `$${row.mean_cost_ref_usd.toFixed(4)}` : 'n/a').padEnd(11),
+        (row.mean_cost_cold_usd !== null ? `$${row.mean_cost_cold_usd.toFixed(4)}` : 'n/a').padEnd(12),
+        row.on_composite_frontier ? 'YES (Pareto)' : 'no',
+      ].join(' | '),
+    );
+  }
+  console.log('');
+  const frontierNames = s.pareto_frontier_configs.composite.map(
+    (id) => s.config_rows.find((r) => r.config_build_id === id)?.display_name ?? id,
+  );
+  console.log(`Pareto Frontier (composite): ${frontierNames.length > 0 ? frontierNames.join(', ') : 'none'}`);
+  console.log('Output Files:');
+  console.log(`  campaign-summary: ${s.output_files.campaign_summary}`);
+  if (s.output_files.release) console.log(`  release.json:     ${s.output_files.release}`);
+  if (s.output_files.bench_l0) console.log(`  bench-l0.json:    ${s.output_files.bench_l0}`);
+  if (s.output_files.routing_profile) console.log(`  routing-profile:  ${s.output_files.routing_profile}`);
+  if (s.output_files.lead_digest) console.log(`  lead-digest.md:   ${s.output_files.lead_digest}`);
+}
+
+async function runCalibrateBudgetsCli(args: Record<string, string | boolean>): Promise<void> {
+  const outDir = path.resolve(typeof args.out === 'string' ? args.out : path.resolve(import.meta.dirname, '../calibration-out'));
+  const limitPerScenario = typeof args['per-scenario'] === 'string' ? Number(args['per-scenario']) : undefined;
+  const minPerStratum = typeof args['min-per-stratum'] === 'string' ? Number(args['min-per-stratum']) : 10;
+
+  let difficulties: Difficulty[] = [...DIFFICULTIES];
+  if (typeof args.difficulties === 'string') {
+    difficulties = args.difficulties
+      .split(',')
+      .map((d) => d.trim())
+      .filter(Boolean) as Difficulty[];
+  }
+
+  const startedAt = Date.now();
+  const camp = await runSuiteCampaign({
+    mode: 'materialized-sim',
+    sets: ['smoke', 'dev'],
+    limitPerScenario,
+    repeatsPerTask: 1,
+    outDir,
+  });
+
+  const billingClassByBuildId = new Map(camp.configs.map((c) => [c.build.config_build_id, c.build.account_class]));
+  const calOutPath = path.join(outDir, 'budget-calibration.json');
+  const artifact = calibrateSuiteBudgets(camp.slotResults, camp.selectedTasks, {
+    billingClassByBuildId,
+    difficulties,
+    minTrajectoriesPerStratum: minPerStratum,
+    outFile: calOutPath,
+  });
+  const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
+
+  console.log(`=== Phase 4 Empirical Budget Baseline Calibration (Spec §8.8, ${elapsedSec}s) ===`);
+  console.log(
+    `Status: ${artifact.result.calibration_status.toUpperCase()} | Passing smoke/dev trajectories: ${artifact.eligible_passing_trajectories}/${artifact.trajectories_total} | Rejected heldout: ${artifact.rejected_heldout_trajectories}`,
+  );
+  console.log(`Billing classes: ${artifact.registered_billing_classes.join(', ')} | Min per stratum: ${minPerStratum}`);
+  console.log(`SHA-256 hash: ${artifact.content_hash}`);
+  console.log('');
+
+  const header = [
+    'Diff'.padEnd(6),
+    'Passing'.padEnd(9),
+    'b_floor ($)'.padEnd(12),
+    'Max P90 ($)'.padEnd(13),
+    'b_d ($)'.padEnd(12),
+    'Cap 3*b_d ($)',
+  ].join(' | ');
+  console.log(header);
+  console.log('-'.repeat(header.length));
+  for (const d of DIFFICULTIES) {
+    const b = artifact.result.baselines[d];
+    const passCount = artifact.result.strata.filter((st) => st.difficulty === d).reduce((acc, st) => acc + st.passing_count, 0);
+    console.log(
+      [
+        d.padEnd(6),
+        String(passCount).padEnd(9),
+        b.b_floor_usd.padEnd(12),
+        (b.max_group_p90_usd ?? 'n/a').padEnd(13),
+        (b.b_d_usd ?? 'uncalibrated').padEnd(12),
+        b.cap_usd ?? 'uncalibrated',
+      ].join(' | '),
+    );
+  }
+  if (artifact.result.reasons.length > 0) {
+    console.log('');
+    console.log('Notes / Uncalibrated Strata:');
+    for (const r of artifact.result.reasons) {
+      console.log(`  - ${r}`);
+    }
+  }
+  console.log(`\nFrozen calibration artifact written: ${calOutPath}`);
+}
+
 const cmd = process.argv[2] ?? 'offline-demo';
 const args = parseArgs(process.argv.slice(3));
 
@@ -723,7 +918,8 @@ if (cmd === 'offline-demo') {
   await runOfflineDemo(storeDir);
 } else if (cmd === 'serve-explorer') {
   const port = Number(args.port ?? process.env.BENCH_PORT ?? 8791);
-  serveExplorer(port);
+  const releasePath = typeof args.release === 'string' ? args.release : undefined;
+  serveExplorer(port, releasePath);
 } else if (cmd === 'gateway') {
   await runGateway(args);
 } else if (cmd === 'drain-inbox') {
@@ -736,9 +932,13 @@ if (cmd === 'offline-demo') {
   await runVerifyAdmission(args);
 } else if (cmd === 'run-suite-smoke') {
   await runSuiteSmoke(args);
+} else if (cmd === 'run-campaign') {
+  await runCampaignCli(args);
+} else if (cmd === 'calibrate-budgets') {
+  await runCalibrateBudgetsCli(args);
 } else {
   console.error(
-    `Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", "smoke-relay", "materialize-suite", "verify-admission", or "run-suite-smoke".`,
+    `Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", "smoke-relay", "materialize-suite", "verify-admission", "run-suite-smoke", "run-campaign", or "calibrate-budgets".`,
   );
   process.exit(1);
 }

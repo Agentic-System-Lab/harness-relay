@@ -1,4 +1,4 @@
-# Harness Relay Cost-to-Outcome Benchmark (Phase 1 + Phase 2 + Phase 3)
+# Harness Relay Cost-to-Outcome Benchmark (Phase 1 + Phase 2 + Phase 3 + Phase 4)
 
 Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built directly from the finalized design suite:
 
@@ -31,6 +31,10 @@ Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built 
   - **Real Deterministic Graders (`src/suite/graders.ts`)**: post-trial hidden Node & Python test injection, regression suites, idempotency verification, `git diff` protected-path enforcement, and zero-code professional domain graders (`schema`, `recall`, `verbatim_quotes` zero-hallucination verification, `numeric_tolerance`), plus `gradeTaskWorkdir`.
   - **Phase 3 Admission & Contamination Gate (`src/suite/admission.ts`)**: enforces Decision 1 Option A (no Harness Relay snapshots in `frontier`), Decision 3 contamination caps, 50/50 8-scenario balance, Spec §3.3 #7 required deterministic checks, and fast cached-template parallel base-fails + 3/3 reference-passes admission verification.
   - **Real Phase 3 Relay Runner Bridge (`src/suite/runnerBridge.ts`)**: connects any materialized `Phase3TaskSpec` directly into the Phase 2 `RelayPodDriver` + `MeteringGatewayServer` + `ExecutionController` + `gradeTaskWorkdir` + `gradeExecution` + `computeExecutionCostRecord` + `assembleLogicalSlotResult` pipeline.
+- **Phase 4 (Multi-Config Campaign & Calibration Runner + Real FrontierRelease Pipeline + RB1–RB4 Telemetry Compatibility)** — Complete:
+  - **Multi-Config Campaign Runner & FrontierRelease Pipeline (`src/suite/campaignRunner.ts`)**: runs multiple `ConfigBuildSpec` entries side-by-side over real materialized Pilot Suite v0 tasks in `materialized-sim` mode (real B1–B6 git repos + real Phase 3 deterministic graders + simulated config quality/cost profiles) or `relay` mode (live execution through `runMaterializedTaskThroughRelay` against a real spawned Harness Relay server + `MeteringGatewayServer`). Persists all artifacts to CAS + SQLite Catalog, builds and validates a `FrontierRelease` against all 14 Release Builder invariants (`I1–I14`), exports `bench-l0/1`, compiles `routing-profile/1` v1.2, renders `LeadDigest`, and writes `release.json`, `bench-l0.json`, `routing-profile.json`, `lead-digest.md`, and `campaign-summary.json` directly consumable by `serve-explorer --release <path>`.
+  - **Empirical Calibration Drivers (`calibrateSuiteBudgets`, `runSuiteJudgeCalibration`)**: converts completed `smoke`/`dev` `LogicalSlotResult`s into `BudgetCalibrationTrajectory[]` (automatically rejecting `frontier`/`anchor` heldout tasks per Spec §8.8) to produce SHA-256 hashed frozen nearest-rank P90 budget baselines $b_d$ (`L1`–`L4`), and evaluates Spec §5.2 judge admission verdicts (Clopper-Pearson 95% upper confidence bounds, quadratic-weighted Cohen's κ, repeat stability).
+  - **RB1–RB4 Telemetry Compatibility & CI-5 Verification (`src/suite/telemetryVerify.ts`)**: normalizes both legacy Relay `MessageMeta` (with Gateway/HOME fallback) and enriched RB1–RB4 `MessageMeta` (`aiCredits`, mutually-exclusive token buckets, effective `runConfig` across fallback switches, RB3 `attempts[]` pre-reset spend summation under CI-5, and RB4 `usageComplete: false` partial/incomplete detection with Gateway full-coverage override). Wired directly into `RelayPodDriver`, `extractors.ts`, and `costEngine.ts`.
 
 ## Authoritative Cross-Document Alignment (Spec v1.1)
 
@@ -51,7 +55,7 @@ Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built 
 - `src/release/`: `releaseBuilder.ts`, `viewService.ts`, `requestInbox.ts`
 - `src/routing/`: `profileCompiler.ts`, `router.ts`
 - `src/fixtures/`: `pilotTasks.ts`, `syntheticRelease.ts`
-- `src/suite/`: `bases.ts`, `graders.ts`, `taskBuilder.ts`, `tasks.ts`, `scenarios/*.ts`, `admission.ts`, `runnerBridge.ts`
+- `src/suite/`: `bases.ts`, `graders.ts`, `taskBuilder.ts`, `tasks.ts`, `scenarios/*.ts`, `admission.ts`, `runnerBridge.ts`, `campaignRunner.ts`, `telemetryVerify.ts`
 - `src/ui/`: Standalone React 19 Benchmark Explorer
 - `docs/`: `rb1-rb4-relay-pr-plan.md`
 - `test/`: Unit and integration tests (Phase 1 offline invariants + Phase 2 real Harness Relay server & HTTP Metering Gateway integration)
@@ -72,4 +76,7 @@ npm --prefix cost-to-outcome-benchmark run smoke-relay -- --provider claude --bi
 npm --prefix cost-to-outcome-benchmark run materialize-suite -- --out ./materialized-suite
 npm --prefix cost-to-outcome-benchmark run verify-admission -- --set all
 npm --prefix cost-to-outcome-benchmark run suite-smoke -- --task sm-impl-01 --provider claude --bin /path/to/claude
+npm --prefix cost-to-outcome-benchmark run campaign -- --out ./campaign-out --mode materialized-sim --set frontier
+npm --prefix cost-to-outcome-benchmark run serve -- --release ./campaign-out/release.json
+npm --prefix cost-to-outcome-benchmark run calibrate-budgets -- --out ./calibration-out
 ```
