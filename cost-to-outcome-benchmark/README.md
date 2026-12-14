@@ -22,12 +22,10 @@ Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built 
   - **Phase 3 Suite Decisions (`docs/phase3-suite-decisions.md`)**: finalized Option A (Harness Relay snapshots restricted to `smoke`/`dev` only, never `frontier`) and Option 1 (balanced 4 software engineering + 4 zero-code professional domain scenarios: `legal_contract`, `finance_audit`, `regulatory_compliance`, `business_ops`).
 - **Phase 3 (Full 88-Task Pilot Suite v0, Frozen Bases B1–B6, Deterministic Graders, Admission Gate & Relay Runner Bridge)** — Complete:
   - **Deterministic Base Materializer (`src/suite/bases.ts`)**: zero-network, reproducible git repository materializers for all 6 independent private bases (**B1** TypeScript Order/Invoice API runnable via Node 24 `node --test`, **B2** Python 3/Shell Ops CLI, **B3** Frozen Commercial Contracts + Playbook + Order Form + Security Exhibit, **B4** Frozen 3-Statement Financials + Footnotes + Segment Margins + AR Aging + Debt Covenants, **B5** Frozen Clinical/Security/AI Compliance Guidelines + 4 Audit Dossiers, **B6** Frozen Business Ops Pricing/Support/Pipeline/Staffing Corpus) with fixed UTC git timestamps for bit-identical `snapshotCommit` & `expectedBaseTree`.
-  - **Full 88-Task Pilot Suite v0 (`src/suite/tasks.ts`, `src/suite/scenarios/*.ts`)**: matches `docs/phase3-suite-decisions.md` exact target counts across all 8 scenarios (50% software engineering / 50% zero-code professional):
-    - **`frontier`: 48 tasks** (`8 × 6` = 24 engineering + 24 professional across L2/L3/L4)
-    - **`smoke`: 16 tasks** (`8 × 2` = 8 engineering + 8 professional)
-    - **`dev`: 16 tasks** (`8 × 2` = 8 engineering + 8 professional)
-    - **`anchor`: 8 tasks** (`8 × 1` = 4 engineering + 4 professional; `public_anchor` strictly capped at `<= 8` total and `<= 1` per scenario)
-    - **Total: 88 concrete, runnable tasks** with 88 distinct `task_family_id`s, real prompts, `protected_paths`, hidden deterministic checks (Spec §3.3 #7), and 3/3 verified reference solutions.
+  - **Pilot Suite v0 Split (`src/suite/tasks.ts`, `src/suite/privateSuite.ts`, `src/suite/scenarios/*.ts`)**: matches `docs/phase3-suite-decisions.md` exact target counts across all 8 scenarios (50% software engineering / 50% zero-code professional), with private `frontier` tasks isolated out of the public repo:
+    - **Public `harness-relay` (40 tasks)**: `16 smoke` (`8 × 2`) + `16 dev` (`8 × 2`) + `8 anchor` (`8 × 1`, `public_anchor` strictly capped at `<= 8` total and `<= 1` per scenario). Zero private `frontier` tasks are checked into the public repository.
+    - **Private `harness-relay-pro` (`bench-private-suite/1`, 48 `frontier` tasks)**: `8 × 6` = 24 engineering + 24 professional across L2/L3/L4, isolated in `https://github.com/Agentic-System-Lab/harness-relay-pro` (`benchmark/private-suite/`) and loaded via `--private-suite <dir>` or `BENCH_PRIVATE_SUITE_DIR=<dir>` with SHA-256 manifest verification.
+    - **Combined total: 88 concrete, runnable tasks** with 88 distinct `task_family_id`s, real prompts, `protected_paths`, hidden deterministic checks (Spec §3.3 #7), and 3/3 verified reference solutions.
   - **Real Deterministic Graders (`src/suite/graders.ts`)**: post-trial hidden Node & Python test injection, regression suites, idempotency verification, `git diff` protected-path enforcement, and zero-code professional domain graders (`schema`, `recall`, `verbatim_quotes` zero-hallucination verification, `numeric_tolerance`), plus `gradeTaskWorkdir`.
   - **Phase 3 Admission & Contamination Gate (`src/suite/admission.ts`)**: enforces Decision 1 Option A (no Harness Relay snapshots in `frontier`), Decision 3 contamination caps, 50/50 8-scenario balance, Spec §3.3 #7 required deterministic checks, and fast cached-template parallel base-fails + 3/3 reference-passes admission verification.
   - **Real Phase 3 Relay Runner Bridge (`src/suite/runnerBridge.ts`)**: connects any materialized `Phase3TaskSpec` directly into the Phase 2 `RelayPodDriver` + `MeteringGatewayServer` + `ExecutionController` + `gradeTaskWorkdir` + `gradeExecution` + `computeExecutionCostRecord` + `assembleLogicalSlotResult` pipeline.
@@ -56,11 +54,11 @@ Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built 
 - `src/grading/`: `integrity.ts`, `grader.ts`
 - `src/cost/`: `gateway.ts`, `gatewayServer.ts`, `extractors.ts`, `homeHarvester.ts`, `coverageMatrix.ts`, `costEngine.ts`
 - `src/stats/`: `frontier.ts`, `aggregation.ts`, `inference.ts`, `calibration.ts`
-- `src/release/`: `releaseBuilder.ts`, `viewService.ts`, `requestInbox.ts`
+- `src/release/`: `releaseBuilder.ts`, `viewService.ts`, `requestInbox.ts`, `siteExport.ts`
 - `src/routing/`: `profileCompiler.ts`, `router.ts`
 - `src/fixtures/`: `pilotTasks.ts`, `syntheticRelease.ts`
-- `src/suite/`: `bases.ts`, `graders.ts`, `taskBuilder.ts`, `tasks.ts`, `scenarios/*.ts`, `admission.ts`, `runnerBridge.ts`, `campaignRunner.ts`, `telemetryVerify.ts`
-- `src/ui/`: Standalone React 19 Benchmark Explorer
+- `src/suite/`: `bases.ts`, `graders.ts`, `taskBuilder.ts`, `tasks.ts`, `privateSuite.ts`, `scenarios/*.ts`, `admission.ts`, `runnerBridge.ts`, `campaignRunner.ts`, `telemetryVerify.ts`
+- `src/ui/`: Standalone React 19 Benchmark Explorer (and static bilingual public explorer in `../site/benchmark/` & `../site/zh-TW/benchmark/`)
 - `bend/`: Bend 2 formal models (`execution_policy.bend`, `cost_attribution.bend`, `isolation_release.bend`, `routing_frontier.bend`), `LAWS.bend`, and mechanical `PROOF.bend`
 - `scripts/`: `bend-check.ts` (checks proofs and compiles Bend models to `.mjs`)
 - `docs/`: `phase3-suite-decisions.md`, `rb1-rb4-relay-pr-plan.md`
@@ -82,8 +80,10 @@ npm --prefix cost-to-outcome-benchmark run drain-inbox -- --store ./bench-store-
 npm --prefix cost-to-outcome-benchmark run smoke-relay -- --provider claude --bin /path/to/claude
 npm --prefix cost-to-outcome-benchmark run materialize-suite -- --out ./materialized-suite
 npm --prefix cost-to-outcome-benchmark run verify-admission -- --set all
+BENCH_PRIVATE_SUITE_DIR=/path/to/harness-relay-pro/benchmark/private-suite npm --prefix cost-to-outcome-benchmark run verify-admission -- --set all
 npm --prefix cost-to-outcome-benchmark run suite-smoke -- --task sm-impl-01 --provider claude --bin /path/to/claude
-npm --prefix cost-to-outcome-benchmark run campaign -- --out ./campaign-out --mode materialized-sim --set frontier
+npm --prefix cost-to-outcome-benchmark run campaign -- --out ./campaign-out --mode materialized-sim --set frontier --private-suite /path/to/harness-relay-pro/benchmark/private-suite
 npm --prefix cost-to-outcome-benchmark run serve -- --release ./campaign-out/release.json
+npm --prefix cost-to-outcome-benchmark run export-site -- --release ./campaign-out/release.json
 npm --prefix cost-to-outcome-benchmark run calibrate-budgets -- --out ./calibration-out
 ```

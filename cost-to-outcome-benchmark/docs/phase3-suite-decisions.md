@@ -52,6 +52,6 @@ All source documents live in **frozen, closed local corpora** (zero live web dri
 ## Decision 3 — Contamination-Safe Use of Public Benchmarks
 
 - Public benchmark questions (CUAD, FinanceBench, HealthBench, OfficeBench, GDPval, etc.) **MUST NEVER** enter `frontier`.
-- **Two-track adaptation**:
-  1. **`anchor` (≤ 8 tasks, ≤ 1 per scenario)**: Adapted from public benchmarks solely as external calibration references and training-contamination gap detectors (Spec §3.1).
-  2. **`frontier` (48 private tasks)**: Authored from scratch on original synthetic companies, contracts, financial statements, compliance cases, and operational corpora, adopting the rigorous task structures and deterministic verification techniques of those benchmarks without contamination.
+- **Two-track adaptation & repository isolation**:
+  1. **`smoke` (16), `dev` (16), `anchor` (≤ 8 tasks, ≤ 1 per scenario)**: Kept in the public `harness-relay` repository for transparent pipeline verification, calibration, and external contamination-gap detection (Spec §3.1).
+  2. **`frontier` (48 private tasks)**: Authored from scratch on original synthetic companies, contracts, financial statements, compliance cases, and operational corpora, and **isolated in the private repository `https://github.com/Agentic-System-Lab/harness-relay-pro` (`benchmark/private-suite/`, schema `bench-private-suite/1`)**. Loaded at evaluation time via `--private-suite <dir>` or `BENCH_PRIVATE_SUITE_DIR` with SHA-256 verification, and never checked into public `harness-relay` or exported into `site/assets/benchmark-release.json`.

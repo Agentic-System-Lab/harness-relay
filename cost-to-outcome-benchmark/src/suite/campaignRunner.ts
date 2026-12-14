@@ -83,8 +83,10 @@ import {
 } from '../stats/calibration.ts';
 import { ContentAddressableStore } from '../store/cas.ts';
 import { BenchmarkCatalog } from '../store/catalog.ts';
+import { applySolutionOverlays } from './admission.ts';
 import { materializeBase, type BaseId, type MaterializedBase } from './bases.ts';
 import { gradeTaskWorkdir, type DeterministicGradingOutcome } from './graders.ts';
+import { missingPrivateSuiteMessage, resolvePrivateSuiteDir } from './privateSuite.ts';
 import { runMaterializedTaskThroughRelay } from './runnerBridge.ts';
 import { getPhase3PilotTasks, type Phase3TaskSpec } from './tasks.ts';
 
@@ -144,6 +146,8 @@ export interface RunSuiteCampaignOptions {
   limitPerScenario?: number;
   /** Optional explicit task IDs to run (when provided, selects these exact tasks) */
   taskIds?: readonly string[];
+  /** Optional path to external `bench-private-suite/1` directory (defaults to `BENCH_PRIVATE_SUITE_DIR`) */
+  privateSuiteDir?: string;
   /** Repeats per task (default: 1) */
   repeatsPerTask?: number;
   /** Side-by-side configurations to evaluate (defaults to 4 multi-provider Pareto configs) */
@@ -602,11 +606,7 @@ class MaterializedSimPodDriver implements TrialPodDriver {
     // If config solves the task, apply the real reference solution onto the real materialized git workspace;
     // otherwise leave base unmodified so the REAL Phase 3 deterministic grader verifies failure!
     if (shouldSolve) {
-      for (const [relPath, content] of Object.entries(spec.referenceSolution)) {
-        const abs = path.join(pod.workspaceDir, relPath);
-        fs.mkdirSync(path.dirname(abs), { recursive: true });
-        fs.writeFileSync(abs, content, 'utf8');
-      }
+      applySolutionOverlays(pod.workspaceDir, spec.referenceSolution);
     }
 
     // Run the REAL Phase 3 deterministic grader on the materialized workspace!
@@ -785,21 +785,38 @@ export function selectCampaignTasks(opts: {
   scenarios?: readonly ScenarioId[];
   limitPerScenario?: number;
   taskIds?: readonly string[];
+  privateSuiteDir?: string;
 }): { tasks: Phase3TaskSpec[]; sets: CampaignTaskSet[] } {
-  const all = getPhase3PilotTasks();
+  const requestedSets: CampaignTaskSet[] = opts.sets && opts.sets.length > 0 ? [...opts.sets] : [opts.set ?? 'frontier'];
+  const needsPrivateFrontier =
+    opts.taskIds && opts.taskIds.length > 0 ? opts.taskIds.some((id) => id.startsWith('fr-')) : requestedSets.includes('frontier');
+
+  if (needsPrivateFrontier && !resolvePrivateSuiteDir(opts.privateSuiteDir)) {
+    throw new Error(missingPrivateSuiteMessage('Cannot select frontier campaign tasks'));
+  }
+
+  const all = getPhase3PilotTasks({
+    privateSuiteDir: opts.privateSuiteDir,
+    requirePrivateFrontier: needsPrivateFrontier,
+  });
   if (opts.taskIds && opts.taskIds.length > 0) {
     const byId = new Map(all.map((t) => [t.task.task_id, t]));
     const picked: Phase3TaskSpec[] = [];
     for (const id of opts.taskIds) {
       const spec = byId.get(id);
-      if (!spec) throw new Error(`Unknown Phase 3 task_id "${id}"`);
+      if (!spec) {
+        if (!resolvePrivateSuiteDir(opts.privateSuiteDir)) {
+          throw new Error(missingPrivateSuiteMessage(`Unknown public Phase 3 task_id "${id}"`));
+        }
+        throw new Error(`Unknown Phase 3 task_id "${id}"`);
+      }
       picked.push(spec);
     }
     const sets = Array.from(new Set(picked.map((t) => t.task.set as CampaignTaskSet)));
     return { tasks: picked, sets };
   }
 
-  const sets: CampaignTaskSet[] = opts.sets && opts.sets.length > 0 ? [...opts.sets] : [opts.set ?? 'frontier'];
+  const sets = requestedSets;
   const setFilter = new Set<TaskSet>(sets);
   const scenarioFilter = opts.scenarios && opts.scenarios.length > 0 ? new Set<ScenarioId>(opts.scenarios) : null;
 
@@ -841,6 +858,7 @@ export async function runSuiteCampaign(opts: RunSuiteCampaignOptions): Promise<R
     scenarios: opts.scenarios,
     limitPerScenario: opts.limitPerScenario,
     taskIds: opts.taskIds,
+    privateSuiteDir: opts.privateSuiteDir,
   });
 
   const outDir = path.resolve(opts.outDir);

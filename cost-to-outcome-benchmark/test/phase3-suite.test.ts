@@ -2,11 +2,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { sha256Object } from '../src/contracts/hashing.ts';
 import { SCENARIOS, type TaskDefinition } from '../src/contracts/types.ts';
 import { applySolutionOverlays, runSuiteAdmissionAsync, validateSuiteGovernance } from '../src/suite/admission.ts';
 import { BASE_IDS, materializeAllBases, materializeBase } from '../src/suite/bases.ts';
 import { gradeWorkspaceDeterministic } from '../src/suite/graders.ts';
-import { getPhase3PilotTasks } from '../src/suite/tasks.ts';
+import {
+  exportPrivateSuiteBundle,
+  loadPrivateSuiteBundle,
+  PRIVATE_SUITE_ENV_VAR,
+  PRIVATE_SUITE_SCHEMA_VERSION,
+} from '../src/suite/privateSuite.ts';
+import { getPhase3PilotTasks, getPublicPilotTasks, type Phase3TaskSpec } from '../src/suite/tasks.ts';
 
 function withTempDir<T>(prefix: string, fn: (dir: string) => T): T {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -36,28 +43,27 @@ describe('Phase 3: Real Pilot Suite v0 Materializer, Deterministic Graders & Adm
   });
 
   it(
-    'passes full 88-task governance & base-fails + 3/3 reference-passes admission across ALL 8 scenarios (48 frontier, 16 smoke, 16 dev, 8 anchor)',
+    'keeps public repo strictly free of private frontier tasks and passes full 40-task public governance & 3/3 reference admission across ALL 8 scenarios (16 smoke, 16 dev, 8 anchor)',
     { timeout: 60_000 },
     async () => {
-      const tasks = getPhase3PilotTasks();
-      expect(tasks.length).toBe(88);
+      const publicTasks = getPublicPilotTasks();
+      expect(publicTasks.length).toBe(40);
+      expect(publicTasks.filter((t) => t.task.set === 'frontier')).toHaveLength(0);
 
-      const coveredScenarios = new Set(tasks.map((t) => t.task.scenario));
+      const coveredScenarios = new Set(publicTasks.map((t) => t.task.scenario));
       expect(coveredScenarios.size).toBe(SCENARIOS.length);
 
-      // Distinct task_family_id across all 88 tasks
-      const allFamilies = new Set(tasks.map((t) => t.task.task_family_id));
-      expect(allFamilies.size).toBe(88);
+      // Distinct task_family_id across all 40 public tasks
+      const allFamilies = new Set(publicTasks.map((t) => t.task.task_family_id));
+      expect(allFamilies.size).toBe(40);
 
       // Realistic difficulty spread across L1-L4
-      const allDifficulties = new Set(tasks.map((t) => t.task.difficulty));
+      const allDifficulties = new Set(publicTasks.map((t) => t.task.difficulty));
       expect([...allDifficulties].sort()).toEqual(['L1', 'L2', 'L3', 'L4']);
-      const frontierDifficulties = new Set(tasks.filter((t) => t.task.set === 'frontier').map((t) => t.task.difficulty));
-      expect([...frontierDifficulties].sort()).toEqual(['L2', 'L3', 'L4']);
 
       // HIGH-3: smoke + dev difficulty spread covers all L1-L4 strata for budget calibration
-      const smokeTasks = tasks.filter((t) => t.task.set === 'smoke');
-      const devTasks = tasks.filter((t) => t.task.set === 'dev');
+      const smokeTasks = publicTasks.filter((t) => t.task.set === 'smoke');
+      const devTasks = publicTasks.filter((t) => t.task.set === 'dev');
       const smokeDevByDiff = { L1: 0, L2: 0, L3: 0, L4: 0 };
       for (const t of [...smokeTasks, ...devTasks]) {
         smokeDevByDiff[t.task.difficulty]++;
@@ -70,25 +76,25 @@ describe('Phase 3: Real Pilot Suite v0 Materializer, Deterministic Graders & Adm
       expect(new Set(devTasks.map((t) => t.task.difficulty))).toEqual(new Set(['L2', 'L3', 'L4']));
 
       // Exact anchor provenance check
-      const anchors = tasks.filter((t) => t.task.set === 'anchor');
+      const anchors = publicTasks.filter((t) => t.task.set === 'anchor');
       expect(anchors.length).toBe(8);
       for (const a of anchors) {
         expect(a.task.source.startsWith('public_anchor:')).toBe(true);
         expect(a.task.visibility).toBe('public_anchor');
       }
 
-      const report = await runSuiteAdmissionAsync(tasks, { runs: 3 });
+      const report = await runSuiteAdmissionAsync(publicTasks, { runs: 3 });
       expect(report.governance.passed).toBe(true);
       expect(report.governance.warnings).toEqual([]);
-      expect(report.governance.summary.totalTasks).toBe(88);
-      expect(report.governance.summary.bySet.frontier).toBe(48);
+      expect(report.governance.summary.totalTasks).toBe(40);
+      expect(report.governance.summary.bySet.frontier).toBe(0);
       expect(report.governance.summary.bySet.smoke).toBe(16);
       expect(report.governance.summary.bySet.dev).toBe(16);
       expect(report.governance.summary.bySet.anchor).toBe(8);
-      expect(report.governance.summary.engineeringCount).toBe(44);
-      expect(report.governance.summary.professionalCount).toBe(44);
+      expect(report.governance.summary.engineeringCount).toBe(20);
+      expect(report.governance.summary.professionalCount).toBe(20);
       for (const sc of SCENARIOS) {
-        expect(report.governance.summary.byScenario[sc]).toBe(11);
+        expect(report.governance.summary.byScenario[sc]).toBe(5);
       }
       expect(report.passed).toBe(true);
 
@@ -98,8 +104,149 @@ describe('Phase 3: Real Pilot Suite v0 Materializer, Deterministic Graders & Adm
         expect(r.protectedViolations, `${r.task_id} should have zero protected-path violations`).toEqual([]);
         expect(r.passed, `${r.task_id} admission should pass`).toBe(true);
       }
+
+      // If an operator runs with BENCH_PRIVATE_SUITE_DIR pointing at harness-relay-pro, verify full 88-task admission too.
+      if (process.env[PRIVATE_SUITE_ENV_VAR]) {
+        const fullTasks = getPhase3PilotTasks();
+        expect(fullTasks.length).toBe(88);
+        const fullReport = await runSuiteAdmissionAsync(fullTasks, { runs: 3 });
+        expect(fullReport.governance.passed).toBe(true);
+        expect(fullReport.governance.summary.bySet.frontier).toBe(48);
+        expect(fullReport.passed).toBe(true);
+      }
     },
   );
+
+  it('private frontier suite loader enforces SHA-256 integrity, path containment, Option A, and fail-closed absence', () => {
+    const publicTasks = getPublicPilotTasks();
+    const synthFrontier: Phase3TaskSpec[] = SCENARIOS.map((sc) => {
+      const dev = publicTasks.find((t) => t.task.scenario === sc && t.task.set === 'dev')!;
+      return {
+        ...dev,
+        task: {
+          ...dev.task,
+          task_id: `fr-${sc}-synth-01`,
+          task_family_id: `fam-fr-${sc}-synth-01`,
+          set: 'frontier',
+          visibility: 'private',
+          source: 'private_authored',
+        },
+      };
+    });
+
+    // Fail closed when requirePrivateFrontier=true and no dir/env is configured
+    const prevEnv = process.env[PRIVATE_SUITE_ENV_VAR];
+    delete process.env[PRIVATE_SUITE_ENV_VAR];
+    try {
+      expect(() => getPhase3PilotTasks({ requirePrivateFrontier: true })).toThrow(/harness-relay-pro/);
+    } finally {
+      if (prevEnv !== undefined) process.env[PRIVATE_SUITE_ENV_VAR] = prevEnv;
+    }
+
+    withTempDir('c2o-priv-bundle-', (tmpDir) => {
+      const manifest = exportPrivateSuiteBundle(synthFrontier, tmpDir);
+      expect(manifest.schema_version).toBe(PRIVATE_SUITE_SCHEMA_VERSION);
+      expect(manifest.task_count).toBe(8);
+
+      // Valid round-trip load + merge with public tasks (40 + 8 = 48)
+      const loaded = loadPrivateSuiteBundle(tmpDir, { verifyBaseHashes: true });
+      expect(loaded.tasks).toHaveLength(8);
+      expect(getPhase3PilotTasks({ privateSuiteDir: tmpDir })).toHaveLength(48);
+
+      // Rejects non-frontier task during export
+      expect(() => exportPrivateSuiteBundle([publicTasks[0]!], path.join(tmpDir, 'bad-set'))).toThrow(/only 'frontier' is permitted/);
+
+      // Rejects Option A Harness Relay reference during export
+      const badOptA: Phase3TaskSpec = {
+        ...synthFrontier[0]!,
+        task: { ...synthFrontier[0]!.task, task_id: 'fr-harness-relay-leak-01' },
+      };
+      expect(() => exportPrivateSuiteBundle([badOptA], path.join(tmpDir, 'bad-opta'))).toThrow(/Option A/);
+
+      // Rejects referenceSolution path traversal during export
+      const badRefPath: Phase3TaskSpec = {
+        ...synthFrontier[0]!,
+        referenceSolution: { '../../tmp/escape.txt': 'pwn' },
+      };
+      expect(() => exportPrivateSuiteBundle([badRefPath], path.join(tmpDir, 'bad-refpath'))).toThrow(/escapes root/);
+
+      // Detects file tampering via per-file SHA-256
+      const implFile = path.join(tmpDir, 'tasks/impl.json');
+      const original = fs.readFileSync(implFile, 'utf8');
+      fs.writeFileSync(implFile, `${original} `, 'utf8');
+      expect(() => loadPrivateSuiteBundle(tmpDir)).toThrow(/SHA-256 mismatch/);
+      fs.writeFileSync(implFile, original, 'utf8');
+
+      // Detects symlink escape inside bundle tasks/
+      const outsideFile = path.join(path.dirname(tmpDir), 'outside-frontier-secret.json');
+      fs.writeFileSync(outsideFile, original, 'utf8');
+      try {
+        fs.unlinkSync(implFile);
+        fs.symlinkSync(outsideFile, implFile);
+        expect(() => loadPrivateSuiteBundle(tmpDir)).toThrow(/regular non-symlink file/);
+      } finally {
+        fs.unlinkSync(implFile);
+        fs.writeFileSync(implFile, original, 'utf8');
+        fs.rmSync(outsideFile, { force: true });
+      }
+
+      // Detects base tree hash drift when verifyBaseHashes=true
+      const driftedSpecs: Phase3TaskSpec[] = [
+        {
+          ...synthFrontier[0]!,
+          task: {
+            ...synthFrontier[0]!.task,
+            base_repo: { ...synthFrontier[0]!.task.base_repo, expected_base_tree: '0'.repeat(40) },
+          },
+        },
+      ];
+      const driftDir = path.join(tmpDir, 'drift-bundle');
+      exportPrivateSuiteBundle(driftedSpecs, driftDir);
+      expect(() => loadPrivateSuiteBundle(driftDir, { verifyBaseHashes: true })).toThrow(/Base tree hash drift/);
+
+      // Detects public/private task_id collision
+      const collideSpec: Phase3TaskSpec = {
+        ...synthFrontier[0]!,
+        task: { ...synthFrontier[0]!.task, task_id: publicTasks[0]!.task.task_id },
+      };
+      const collideDir = path.join(tmpDir, 'collide-bundle');
+      exportPrivateSuiteBundle([collideSpec], collideDir);
+      expect(() => getPhase3PilotTasks({ privateSuiteDir: collideDir })).toThrow(/collides with a public task/);
+
+      // Detects tampered manifest.scenarios & path traversal in manifest.files[].path
+      const manifestPath = path.join(tmpDir, 'manifest.json');
+      const mRaw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as typeof manifest;
+      fs.writeFileSync(manifestPath, JSON.stringify({ ...mRaw, scenarios: ['impl'] }), 'utf8');
+      expect(() => loadPrivateSuiteBundle(tmpDir)).toThrow(/scenarios\[\] does not match/);
+
+      const travFiles = mRaw.files.map((f, i) => (i === 0 ? { ...f, path: '../escape.json' } : f));
+      const badTravManifest = { ...mRaw, files: travFiles };
+      fs.writeFileSync(manifestPath, JSON.stringify(badTravManifest), 'utf8');
+      expect(() => loadPrivateSuiteBundle(tmpDir)).toThrow(/bundle_sha256 mismatch/);
+
+      // Detects explicit path traversal even when bundle_sha256 is forged to match
+      const travDir = path.join(tmpDir, 'trav-dir');
+      fs.mkdirSync(travDir, { recursive: true });
+      const forgedTravHash = sha256Object({
+        schema_version: mRaw.schema_version,
+        suite: mRaw.suite,
+        suite_version: mRaw.suite_version,
+        scenarios: mRaw.scenarios,
+        files: travFiles,
+      });
+      fs.writeFileSync(
+        path.join(travDir, 'manifest.json'),
+        JSON.stringify({ ...mRaw, files: travFiles, bundle_sha256: forgedTravHash }),
+        'utf8',
+      );
+      expect(() => loadPrivateSuiteBundle(travDir)).toThrow(/escapes root/);
+    });
+
+    // CRITICAL-1 regression guard: frozen base sources in bases.ts must NEVER contain seeded bug spoilers or private fr-* IDs
+    const basesSrc = fs.readFileSync(path.resolve(import.meta.dirname, '../src/suite/bases.ts'), 'utf8');
+    expect(basesSrc).not.toMatch(/seeded bugs?/i);
+    expect(basesSrc).not.toMatch(/fr-debug-/i);
+  });
 
   it('negative grader test: protected-path tampering fails grading in both engineering and frozen corpus tasks', () => {
     const tasks = getPhase3PilotTasks();
@@ -215,7 +362,8 @@ describe('Phase 3: Real Pilot Suite v0 Materializer, Deterministic Graders & Adm
 
     // Rejected in frontier
     const frontierRelay: TaskDefinition = {
-      ...baseTasks.find((t) => t.set === 'frontier')!,
+      ...baseTasks.find((t) => t.set === 'dev')!,
+      set: 'frontier',
       task_id: 'fr-impl-relay-illegal',
       base_repo: { ...baseTasks[0]!.base_repo, id: 'harness-relay-main' },
     };
@@ -229,7 +377,8 @@ describe('Phase 3: Real Pilot Suite v0 Materializer, Deterministic Graders & Adm
 
     // 1. public_anchor in frontier is rejected
     const contaminatedFrontier: TaskDefinition = {
-      ...baseTasks.find((t) => t.set === 'frontier')!,
+      ...baseTasks.find((t) => t.set === 'dev')!,
+      set: 'frontier',
       task_id: 'fr-legal-cuad-leak',
       source: 'public_anchor:cuad-2021',
       visibility: 'public_anchor',

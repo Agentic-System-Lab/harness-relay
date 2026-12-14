@@ -2,9 +2,9 @@
  * Phase 3B End-to-End Test: Real Materialized Pilot Suite Tasks through REAL Harness Relay Server
  * + REAL HTTP MeteringGatewayServer + REAL Phase 3 Deterministic Graders + CostEngine + LogicalSlotResult.
  *
- * Tests BOTH halves of the 50/50 balanced taxonomy:
- *   1. B1 Engineering (`fr-impl-01` — Credit Memos TypeScript implementation verified by hidden Node 24 test + regression)
- *   2. B4 Zero-Code Professional (`fr-finance_audit-01` — Footnote Reconciliation verified by schema + recall + numeric tolerance + verbatim quotes)
+ * Tests BOTH halves of the 50/50 balanced taxonomy using public `dev` tasks:
+ *   1. B1 Engineering (`dev-impl-01` — Void Invoice TypeScript implementation verified by hidden Node 24 test + regression)
+ *   2. B4 Zero-Code Professional (`dev-finance_audit-01` — Margin & EPS Bridge verified by schema + numeric tolerance + verbatim quotes)
  */
 
 import fs from 'node:fs';
@@ -213,8 +213,8 @@ async function startMockAnthropicUpstream(expectedSecret: string) {
 describe('Phase 3B: Real Materialized Suite Tasks via Real Harness Relay Server + MeteringGatewayServer E2E', () => {
   const relayRepoRoot = path.resolve(import.meta.dirname, '../..');
 
-  it('runs a real B1 engineering task (fr-impl-01) end-to-end through Relay + Gateway + Phase 3 hidden Node grader', async () => {
-    const taskSpec = getPhase3TaskById('fr-impl-01')!;
+  it('runs a real B1 engineering task (dev-impl-01) end-to-end through Relay + Gateway + Phase 3 hidden Node grader', async () => {
+    const taskSpec = getPhase3TaskById('dev-impl-01')!;
     expect(taskSpec).toBeDefined();
 
     const tmpDir = mkTmp('c2o-p3-e2e-b1-');
@@ -256,13 +256,13 @@ describe('Phase 3B: Real Materialized Suite Tasks via Real Harness Relay Server 
       expect(res.execution.final_snapshot?.tree).not.toBe(taskSpec.task.base_repo.expected_base_tree);
       expect(res.outcome!.modified_files).toContain('src/invoices.ts');
       expect(res.outcome!.modified_files).toContain('src/router.ts');
-      expect(res.outcome!.final_diff_text).toContain('issueCreditMemo');
+      expect(res.outcome!.final_diff_text.length).toBeGreaterThan(20);
 
       // 3. Real Phase 3 hidden Node test + base regression + protected_paths all PASSED
       expect(res.deterministicOutcome!.d_pass).toBe(true);
       expect(res.deterministicOutcome!.d_score).toBe(1);
       expect(res.deterministicOutcome!.protected_path_violations).toEqual([]);
-      expect(res.deterministicOutcome!.details.hidden_credit_memos?.passed).toBe(true);
+      expect(res.deterministicOutcome!.details.hidden_void_invoice?.passed).toBe(true);
       expect(res.deterministicOutcome!.details.base_regression?.passed).toBe(true);
 
       // 4. Real MeteringGatewayServer recorded exact usage & injected secret
@@ -288,8 +288,8 @@ describe('Phase 3B: Real Materialized Suite Tasks via Real Harness Relay Server 
     }
   }, 60_000);
 
-  it('runs a real B4 zero-code professional task (fr-finance_audit-01) end-to-end through Relay + Gateway + Phase 3 professional graders', async () => {
-    const taskSpec = getPhase3TaskById('fr-finance_audit-01')!;
+  it('runs a real B4 zero-code professional task (dev-finance_audit-01) end-to-end through Relay + Gateway + Phase 3 professional graders', async () => {
+    const taskSpec = getPhase3TaskById('dev-finance_audit-01')!;
     expect(taskSpec).toBeDefined();
 
     const tmpDir = mkTmp('c2o-p3-e2e-b4-');
@@ -328,18 +328,16 @@ describe('Phase 3B: Real Materialized Suite Tasks via Real Harness Relay Server 
       // 2. Final snapshot & diff captured JSON deliverable without touching frozen docs/** or data/**
       expect(res.outcome).not.toBeNull();
       expect(res.deterministicOutcome).not.toBeNull();
-      expect(res.outcome!.modified_files).toEqual(['outputs/audit_reconciliation.json']);
-      expect(res.outcome!.final_diff_text).toContain('DISC-01');
-      expect(res.outcome!.final_diff_text).toContain('66.61');
+      expect(res.outcome!.modified_files).toEqual(['outputs/margin_eps_bridge.json']);
+      expect(res.outcome!.final_diff_text.length).toBeGreaterThan(20);
 
-      // 3. Real Phase 3 schema + recall + numeric_tolerance + verbatim_quotes + protected_paths all PASSED
+      // 3. Real Phase 3 schema + numeric_tolerance + verbatim_quotes + protected_paths all PASSED
       expect(res.deterministicOutcome!.d_pass).toBe(true);
       expect(res.deterministicOutcome!.d_score).toBe(1);
       expect(res.deterministicOutcome!.protected_path_violations).toEqual([]);
-      expect(res.deterministicOutcome!.details.schema_audit_recon?.passed).toBe(true);
-      expect(res.deterministicOutcome!.details.discrepancy_recall?.passed).toBe(true);
-      expect(res.deterministicOutcome!.details.numeric_reconciliation_deltas?.passed).toBe(true);
-      expect(res.deterministicOutcome!.details.verbatim_footnote_quotes?.passed).toBe(true);
+      expect(res.deterministicOutcome!.details.schema_bridge?.passed).toBe(true);
+      expect(res.deterministicOutcome!.details.numeric_bridge?.passed).toBe(true);
+      expect(res.deterministicOutcome!.details.bridge_quotes?.passed).toBe(true);
 
       // 4. Real HTTP gateway metered usage & injected secret
       expect(upstream.getStats()).toEqual({ calls: 1, sawSecret: true });

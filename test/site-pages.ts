@@ -35,7 +35,7 @@ export interface SitePage {
   path: string;
 }
 
-const PATHS = ['', 'use-cases/', ...DOC_SLUGS.map((slug) => `docs/${slug}`)];
+const PATHS = ['', 'use-cases/', 'benchmark/', ...DOC_SLUGS.map((slug) => `docs/${slug}`)];
 
 export const SITE_PAGES: SitePage[] = PATHS.flatMap((path) =>
   (['en', 'zh-TW'] as const).map((lang) => {

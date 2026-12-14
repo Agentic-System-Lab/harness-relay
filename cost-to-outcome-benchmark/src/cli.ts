@@ -40,6 +40,7 @@ import { buildReleaseFromSlotResults, createSyntheticExplorerRelease } from './f
 import { gradeExecution } from './grading/grader.ts';
 import { exportBenchL0, validateReleaseInvariants } from './release/releaseBuilder.ts';
 import { drainRequestInbox } from './release/requestInbox.ts';
+import { buildSiteBundle, type SiteBundleDataOrigin, writeSiteBundle } from './release/siteExport.ts';
 import { BenchmarkViewService, createBenchmarkApiApp } from './release/viewService.ts';
 import { compileRoutingProfile } from './routing/profileCompiler.ts';
 import { computeStaffingSuggestion, renderLeadDigest } from './routing/router.ts';
@@ -94,6 +95,15 @@ export function parseDifficultiesOption(raw: string | boolean | undefined): Diff
     }
   }
   return items as Difficulty[];
+}
+
+function parseOptionalStringFlag(args: Record<string, string | boolean>, flagName: string): string | undefined {
+  const raw = args[flagName];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    throw new Error(`Flag --${flagName} requires a non-empty value.`);
+  }
+  return raw.trim();
 }
 
 function parseArgs(argv: string[]): Record<string, string | boolean> {
@@ -649,7 +659,11 @@ async function runVerifyAdmission(args: Record<string, string | boolean>): Promi
   }
 
   const startedAt = Date.now();
-  const tasks = getPhase3PilotTasks();
+  const privateSuiteDir = parseOptionalStringFlag(args, 'private-suite');
+  const tasks = getPhase3PilotTasks({
+    privateSuiteDir,
+    requirePrivateFrontier: setFilter === 'frontier',
+  });
   const report = await runSuiteAdmissionAsync(tasks, { scenario: scenarioFilter, set: setFilter, runs: 3 });
   const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(2);
   const s = report.governance.summary;
@@ -716,10 +730,14 @@ async function runVerifyAdmission(args: Record<string, string | boolean>): Promi
 }
 
 async function runSuiteSmoke(args: Record<string, string | boolean>): Promise<void> {
-  const taskId = typeof args.task === 'string' ? args.task : 'sm-impl-01';
-  const taskSpec = getPhase3TaskById(taskId);
+  const taskId = parseOptionalStringFlag(args, 'task') ?? 'sm-impl-01';
+  const privateSuiteDir = parseOptionalStringFlag(args, 'private-suite');
+  const taskSpec = getPhase3TaskById(taskId, {
+    privateSuiteDir,
+    requirePrivateFrontier: taskId.startsWith('fr-'),
+  });
   if (!taskSpec) {
-    console.error(`Unknown Phase 3 task '${taskId}'. Example valid IDs: sm-impl-01, fr-finance_audit-01, fr-legal_contract-01`);
+    console.error(`Unknown Phase 3 task '${taskId}'. Example valid public IDs: sm-impl-01, sm-finance_audit-01, dev-legal_contract-01`);
     process.exit(1);
   }
 
@@ -810,7 +828,8 @@ async function runCampaignCli(args: Record<string, string | boolean>): Promise<v
     console.error(err instanceof Error ? err.message : String(err));
     process.exit(1);
   }
-  const outDir = path.resolve(typeof args.out === 'string' ? args.out : path.resolve(import.meta.dirname, '../campaign-out'));
+  const outDir = path.resolve(parseOptionalStringFlag(args, 'out') ?? path.resolve(import.meta.dirname, '../campaign-out'));
+  const privateSuiteDir = parseOptionalStringFlag(args, 'private-suite');
   const relayRepoRoot = path.resolve(import.meta.dirname, '../..');
 
   const startedAt = Date.now();
@@ -821,6 +840,7 @@ async function runCampaignCli(args: Record<string, string | boolean>): Promise<v
     limitPerScenario,
     repeatsPerTask,
     outDir,
+    privateSuiteDir,
     relayRepoRoot: mode === 'relay' ? relayRepoRoot : undefined,
     relayDefaults:
       mode === 'relay'
@@ -953,6 +973,45 @@ async function runCalibrateBudgetsCli(args: Record<string, string | boolean>): P
   console.log(`\nFrozen calibration artifact written: ${calOutPath}`);
 }
 
+function runExportSiteCli(args: Record<string, string | boolean>): void {
+  const outArg = parseOptionalStringFlag(args, 'out');
+  const outFile = path.resolve(outArg ?? path.resolve(import.meta.dirname, '../../site/assets/benchmark-release.json'));
+  const releaseArg = parseOptionalStringFlag(args, 'release');
+  const rateCardArg = parseOptionalStringFlag(args, 'rate-card');
+  const costPolicyArg = parseOptionalStringFlag(args, 'cost-policy');
+  const originArg = parseOptionalStringFlag(args, 'origin');
+
+  if (originArg !== undefined && originArg !== 'synthetic_pilot_fixture' && originArg !== 'published_empirical') {
+    throw new Error(`Invalid --origin '${originArg}'. Expected 'synthetic_pilot_fixture' or 'published_empirical'.`);
+  }
+
+  const releasePath = releaseArg ? path.resolve(releaseArg) : undefined;
+  const rateCardPath = rateCardArg ? path.resolve(rateCardArg) : undefined;
+  const costPolicyPath = costPolicyArg ? path.resolve(costPolicyArg) : undefined;
+
+  const release = releasePath ? (JSON.parse(fs.readFileSync(releasePath, 'utf8')) as FrontierRelease) : createSyntheticExplorerRelease();
+  const rateCard = rateCardPath
+    ? (JSON.parse(fs.readFileSync(rateCardPath, 'utf8')) as ReturnType<typeof createDefaultRateCard>)
+    : createDefaultRateCard(release.created_at);
+  const costPolicy = costPolicyPath
+    ? (JSON.parse(fs.readFileSync(costPolicyPath, 'utf8')) as ReturnType<typeof createDefaultCostPolicy>)
+    : createDefaultCostPolicy(rateCard.rate_card_id, release.created_at);
+
+  const dataOrigin: SiteBundleDataOrigin = originArg ?? (releasePath !== undefined ? 'published_empirical' : 'synthetic_pilot_fixture');
+
+  const bundle = buildSiteBundle({
+    release,
+    rate_card: rateCard,
+    cost_policy: costPolicy,
+    data_origin: dataOrigin,
+  });
+  writeSiteBundle(bundle, outFile);
+
+  console.log(
+    `Exported ${bundle.schema_version} (${bundle.data_origin}) release=${bundle.release.release_id} configs=${bundle.release.configs.length} scopes=${bundle.release.scope_catalog.length} rate_card_entries=${bundle.rate_card.entries.length} -> ${outFile}`,
+  );
+}
+
 const isDirectRun = process.argv[1] ? path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)) : false;
 
 if (isDirectRun) {
@@ -982,9 +1041,11 @@ if (isDirectRun) {
     await runCampaignCli(args);
   } else if (cmd === 'calibrate-budgets') {
     await runCalibrateBudgetsCli(args);
+  } else if (cmd === 'export-site') {
+    runExportSiteCli(args);
   } else {
     console.error(
-      `Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", "smoke-relay", "materialize-suite", "verify-admission", "run-suite-smoke", "run-campaign", or "calibrate-budgets".`,
+      `Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", "smoke-relay", "materialize-suite", "verify-admission", "run-suite-smoke", "run-campaign", "calibrate-budgets", or "export-site".`,
     );
     process.exit(1);
   }

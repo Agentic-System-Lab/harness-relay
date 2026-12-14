@@ -250,4 +250,13 @@ The READMEs and the first-chat guides link the full recording in each language. 
 npm run site:preview   # http://127.0.0.1:4180/ and /zh-TW/, the docs at /docs/ (SITE_PORT changes the port)
 ```
 
-[`scripts/preview-site.ts`](../scripts/preview-site.ts) serves `site/` the way GitHub Pages will (the use-cases pages at `/use-cases/` and `/zh-TW/use-cases/`): the demo videos come from `docs/media/` under `/media/`, and Markdown files and `*.webp.json` sidecars are not served. To see the first-visit language redirect again, remove the `harness-relay.lang` key from the browser's local storage; to have the page follow the system's light or dark mode again, remove `harness-relay.theme` (or press the theme button until it shows the system's theme).
+[`scripts/preview-site.ts`](../scripts/preview-site.ts) serves `site/` the way GitHub Pages will (the use-cases pages at `/use-cases/` and `/zh-TW/use-cases/`, and the Benchmark Explorer at `/benchmark/` and `/zh-TW/benchmark/`): the demo videos come from `docs/media/` under `/media/`, and Markdown files and `*.webp.json` sidecars are not served. To see the first-visit language redirect again, remove the `harness-relay.lang` key from the browser's local storage; to have the page follow the system's light or dark mode again, remove `harness-relay.theme` (or press the theme button until it shows the system's theme).
+
+## Benchmark Explorer (`/benchmark/` and `/zh-TW/benchmark/`)
+
+The public Cost-to-Outcome Benchmark Explorer is a static bilingual page backed by `site/assets/benchmark-release.json` (exported from a validated `frontier-release/1` via `npm --prefix cost-to-outcome-benchmark run export-site`), `site/assets/benchmark.css`, and `site/assets/benchmark.js`.
+
+- **Tokens & theme**: `benchmark.css` inherits every surface, ink, status, and agent colour token from `site.css` and introduces no `@media (prefers-color-scheme: dark)` blocks of its own, so light/dark system mode and the header theme toggle stay synchronized.
+- **Colour semantics**: plotted points use the agent brand tokens (`--claude`, `--codex`, `--grok`, etc.) to show who; `--info`, `--ok`, `--decide`, and `--danger` are reserved strictly for frontier layers, budget winners, provisional/placeholder disclosures, and `analysis_invalid` states.
+- **Honest provenance**: synthetic pilot fixtures and placeholder rate cards (`placeholder://`) are always explicitly flagged; `confirmed_frontier` is never disguised with point-frontier lines; missing, excluded, and unpriced comparators remain visible in the full results table.
+- **Responsive layout**: wide tables and the SVG chart scroll inside `.bm-table-wrap` / `.bm-chart-wrap` so the page never scrolls horizontally down to 280px; coarse-pointer devices get 44px minimum touch targets.

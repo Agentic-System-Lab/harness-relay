@@ -432,9 +432,14 @@ describe('site/llms.txt', () => {
     // test/site-docs.test.ts check theirs).
     const canonical = [
       ...PAGES.map(({ file }) => page(file).canonical),
-      ...['site/use-cases/index.html', 'site/zh-TW/use-cases/index.html', 'site/docs/index.html', 'site/zh-TW/docs/index.html'].map(
-        (file) => read(file).match(/<link rel="canonical" href="([^"]+)" \/>/)![1],
-      ),
+      ...[
+        'site/use-cases/index.html',
+        'site/zh-TW/use-cases/index.html',
+        'site/benchmark/index.html',
+        'site/zh-TW/benchmark/index.html',
+        'site/docs/index.html',
+        'site/zh-TW/docs/index.html',
+      ].map((file) => read(file).match(/<link rel="canonical" href="([^"]+)" \/>/)![1]),
     ];
     const sitemap = read('site/sitemap.xml');
     for (const { url } of links) {

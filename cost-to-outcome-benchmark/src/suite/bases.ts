@@ -147,8 +147,6 @@ export function formatCents(cents: number): string {
   return \`\${sign}$\${dollars}.\${rem}\`;
 }
 
-// Seeded bug (sm-debug-02): float multiplication + Math.floor truncates values like "19.99" -> 1998
-// and mishandles negative strings like "-19.99" -> -2000.
 export function parseDollarsToCents(raw: string): number {
   const cleaned = raw.trim().replace(/^\\$/, '');
   const n = Number(cleaned);
@@ -185,8 +183,6 @@ export function calculateSubtotalCents(items: readonly LineItem[]): number {
  */
 export function calculateVolumeDiscount(items: readonly LineItem[], subtotalCents: number): number {
   const totalQty = items.reduce((acc, item) => acc + item.quantity, 0);
-  // Seeded bug (sm-debug-01): strict '>' misses exact thresholds 10 and 50,
-  // and Math.floor truncates instead of half-up rounding.
   if (totalQty > 50) {
     return Math.floor((subtotalCents * 1200) / 10_000);
   }
@@ -236,9 +232,6 @@ export class InvoiceStore {
 
 /**
  * Compute simple daily late fee on unpaid balance after (dueDay + graceDays).
- * Seeded bugs (fr-debug-01):
- * 1. Uses (dueDay - graceDays) instead of (dueDay + graceDays), charging fees during grace period.
- * 2. Charges late fee on full totalCents instead of remaining unpaid balance (totalCents - paidCents).
  */
 export function calculateLateFee(invoice: Invoice, currentDay: number): number {
   if (invoice.status === 'paid' || invoice.status === 'void' || invoice.status === 'draft' || invoice.status === 'refunded') {
@@ -255,8 +248,6 @@ export function calculateLateFee(invoice: Invoice, currentDay: number): number {
 
 /**
  * Apply a payment to an invoice.
- * Seeded bug (fr-debug-01): only marks invoice 'paid' when amountCents === invoice.totalCents
- * instead of when cumulative paidCents >= invoice.totalCents.
  */
 export function applyPayment(invoice: Invoice, payment: PaymentRecord): Invoice {
   if (payment.amountCents <= 0) {
@@ -340,9 +331,6 @@ export interface CouponRule {
   maxDiscountCents?: number;
 }
 
-// Seeded bugs (dev-debug-01):
-// 1. Uses strict '<' instead of '<=' so a coupon fails on its exact expiration day.
-// 2. Compares minSubtotalCents against postTaxCents instead of subtotalCents.
 export function validateCoupon(rule: CouponRule, currentDay: number, subtotalCents: number, postTaxCents: number): boolean {
   if (currentDay < rule.expiresDay) {
     return postTaxCents >= rule.minSubtotalCents;
@@ -350,9 +338,6 @@ export function validateCoupon(rule: CouponRule, currentDay: number, subtotalCen
   return false;
 }
 
-// Seeded bugs (fr-debug-02):
-// 1. Caps each coupon individually instead of enforcing aggregateMaxCents across the stack.
-// 2. Does not clamp total discount to subtotalCents, allowing negative final totals.
 export function applyCouponStack(
   subtotalCents: number,
   rules: readonly CouponRule[],
@@ -381,7 +366,6 @@ export interface TaxJurisdiction {
   rateBps: number;
 }
 
-// Seeded bug (dev-debug-02): forgets to skip SKUs listed in exemptSkus when calculating taxable base.
 export function calculateOrderTax(
   items: readonly LineItem[],
   exemptSkus: ReadonlySet<string>,
@@ -392,9 +376,6 @@ export function calculateOrderTax(
   return { taxableCents, taxCents: applyBps(taxableCents, taxRateBps) };
 }
 
-// Seeded bugs (fr-debug-03):
-// 1. Compounds each jurisdiction on running base instead of computing each independently on taxableCents.
-// 2. Uses Math.floor truncation instead of half-up rounding via applyBps.
 export function calculateJurisdictionTaxes(
   taxableCents: number,
   jurisdictions: readonly TaxJurisdiction[],
@@ -428,9 +409,6 @@ export interface JournalEntry {
 export class GeneralLedger {
   private readonly entries: JournalEntry[] = [];
 
-  // Seeded bugs (fr-debug-04):
-  // 1. Stores caller's lines reference directly (allows external mutation).
-  // 2. trialBalance always computes debit - credit, inverting normal-'credit' accounts.
   postJournalEntry(entry: JournalEntry): void {
     const debits = entry.lines.reduce((s, l) => s + l.debitCents, 0);
     const credits = entry.lines.reduce((s, l) => s + l.creditCents, 0);
@@ -456,7 +434,6 @@ export class GeneralLedger {
   }
 }
 
-// Seeded bug (an-debug-01): 1-indexed page number uses page * pageSize instead of (page - 1) * pageSize.
 export function sliceEntries<T>(entries: readonly T[], page: number, pageSize: number): T[] {
   if (page < 1 || pageSize < 1) return [];
   const start = page * pageSize;
@@ -477,9 +454,6 @@ export class WebhookProcessor {
     this.toleranceSec = toleranceSec;
   }
 
-  // Seeded bugs (fr-debug-05):
-  // 1. Rejects fresh events and accepts stale replay events because comparison is inverted.
-  // 2. Eviction deletes recent keys (<) instead of expired keys (>).
   ingest(event: WebhookEvent, nowSec: number): { accepted: boolean; reason: string } {
     for (const [id, ts] of this.seen.entries()) {
       if (nowSec - ts < this.toleranceSec) {
@@ -497,10 +471,7 @@ export class WebhookProcessor {
   }
 }
 `,
-  'src/billingCycle.ts': `// Seeded bugs (fr-debug-06):
-// 1. Date.UTC(year, month + 1, day) overflows Jan 31 -> Mar 3 instead of clamping to Feb 28/29.
-// 2. computeCycleSchedule advances sequentially from the clamped date instead of preserving original anchor day.
-export function nextBillingDate(isoDate: string): string {
+  'src/billingCycle.ts': `export function nextBillingDate(isoDate: string): string {
   const [y, m, d] = isoDate.split('-').map(Number) as [number, number, number];
   const dt = new Date(Date.UTC(y, m, d)); // m is 1-based so passing m adds 1 month with overflow
   return dt.toISOString().slice(0, 10);

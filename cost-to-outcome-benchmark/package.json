@@ -19,6 +19,7 @@
     "verify-admission": "tsx src/cli.ts verify-admission",
     "suite-smoke": "tsx src/cli.ts run-suite-smoke",
     "campaign": "tsx src/cli.ts run-campaign",
-    "calibrate-budgets": "tsx src/cli.ts calibrate-budgets"
+    "calibrate-budgets": "tsx src/cli.ts calibrate-budgets",
+    "export-site": "tsx src/cli.ts export-site"
   }
 }

@@ -45,7 +45,8 @@ import {
   type CampaignConfigEntry,
 } from '../src/suite/campaignRunner.ts';
 import { runMaterializedTaskThroughRelay } from '../src/suite/runnerBridge.ts';
-import { getPhase3PilotTasks, getPhase3TaskById, type Phase3TaskSpec } from '../src/suite/tasks.ts';
+import { exportPrivateSuiteBundle, PRIVATE_SUITE_ENV_VAR } from '../src/suite/privateSuite.ts';
+import { getPhase3PilotTasks, getPhase3TaskById, getPublicPilotTasks, type Phase3TaskSpec } from '../src/suite/tasks.ts';
 import { extractRelayMessageTelemetry, verifyRb1ToRb4Compatibility } from '../src/suite/telemetryVerify.ts';
 
 const tempDirs: string[] = [];
@@ -296,13 +297,54 @@ function makeRelayBuild(batchId: string, modelId: string, poolId: string): Confi
   };
 }
 
+function createTempPrivateFrontierFixtureDir(): string {
+  const dir = mkTmp('c2o-p4-priv-fixture-');
+  const publicTasks = getPublicPilotTasks();
+  const synthFrontier: Phase3TaskSpec[] = [];
+  for (const sc of SCENARIOS) {
+    const devs = publicTasks.filter((t) => t.task.scenario === sc && t.task.set === 'dev');
+    devs.forEach((dev, idx) => {
+      synthFrontier.push({
+        ...dev,
+        task: {
+          ...dev.task,
+          task_id: `fr-${sc}-fixture-0${idx + 1}`,
+          task_family_id: `fam-fr-${sc}-fixture-0${idx + 1}`,
+          set: 'frontier',
+          visibility: 'private',
+          source: 'private_authored',
+        },
+      });
+    });
+  }
+  exportPrivateSuiteBundle(synthFrontier, dir);
+  return dir;
+}
+
 describe('Phase 4: Multi-Config Campaign, Real FrontierRelease, Calibration & RB1–RB4 Telemetry', () => {
   // ── Test 1 ────────────────────────────────────────────────────────────────
   it('Test 1: runs a full materialized-sim multi-config frontier campaign across all 8 scenarios, passes I1–I14, and serves cleanly via BenchmarkViewService', async () => {
+    // Fail closed when frontier is requested without privateSuiteDir or BENCH_PRIVATE_SUITE_DIR
+    const prevEnv = process.env[PRIVATE_SUITE_ENV_VAR];
+    delete process.env[PRIVATE_SUITE_ENV_VAR];
+    try {
+      await expect(
+        runSuiteCampaign({
+          mode: 'materialized-sim',
+          set: 'frontier',
+          outDir: mkTmp('c2o-p4-no-priv-'),
+        }),
+      ).rejects.toThrow(/harness-relay-pro/);
+    } finally {
+      if (prevEnv !== undefined) process.env[PRIVATE_SUITE_ENV_VAR] = prevEnv;
+    }
+
+    const privateSuiteDir = createTempPrivateFrontierFixtureDir();
     const outDir = mkTmp('c2o-p4-sim-');
     const res = await runSuiteCampaign({
       mode: 'materialized-sim',
       set: 'frontier',
+      privateSuiteDir,
       limitPerScenario: 2, // 8 scenarios x 2 tasks = 16 real materialized tasks x 4 configs = 64 real-graded slots
       repeatsPerTask: 1,
       outDir,
@@ -533,10 +575,21 @@ describe('Phase 4: Multi-Config Campaign, Real FrontierRelease, Calibration & RB
 
   // ── Test 3 ────────────────────────────────────────────────────────────────
   it('Test 3: verifies calibrateSuiteBudgets (nearest-rank P90, DEFAULT_B_FLOOR_USD, heldout rejection) and runSuiteJudgeCalibration (Spec §5.2 thresholds)', () => {
-    const allTasks = getPhase3PilotTasks();
+    const allTasks = getPublicPilotTasks();
     const smokeL1 = allTasks.find((t) => t.task.set === 'smoke' && t.task.difficulty === 'L1')!;
     const devL2 = allTasks.find((t) => t.task.set === 'dev' && t.task.difficulty === 'L2')!;
-    const frontierL3 = allTasks.find((t) => t.task.set === 'frontier' && t.task.difficulty === 'L3')!;
+    const devL3 = allTasks.find((t) => t.task.set === 'dev' && t.task.difficulty === 'L3')!;
+    const frontierL3: Phase3TaskSpec = {
+      ...devL3,
+      task: {
+        ...devL3.task,
+        task_id: 'fr-cal-fixture-l3',
+        task_family_id: 'fam-fr-cal-fixture-l3',
+        set: 'frontier',
+        visibility: 'private',
+        source: 'private_authored',
+      },
+    };
 
     const mkSlot = (
       id: string,
@@ -1415,10 +1468,12 @@ rl.on('line', async (line) => {
 
     const lowBuild = makeEffortBuild('low');
     const highBuild = makeEffortBuild('high');
+    const privateSuiteDirMed3 = createTempPrivateFrontierFixtureDir();
     const outDirMed3 = mkTmp('c2o-p4-med3-');
     const med3Camp = await runSuiteCampaign({
       mode: 'materialized-sim',
       sets: ['smoke', 'frontier'],
+      privateSuiteDir: privateSuiteDirMed3,
       scenarios: ['impl'],
       limitPerScenario: 1,
       configs: [
@@ -1457,7 +1512,7 @@ rl.on('line', async (line) => {
 
     // MEDIUM-4: calibrateSuiteBudgets excludes heldout billing classes & requires cold_cost_usd !== null for eligible_passing_trajectories
     const smokeTask = getPhase3TaskById('sm-impl-01')!;
-    const frontierTask = getPhase3TaskById('fr-impl-01')!;
+    const frontierTask = getPhase3TaskById('fr-impl-fixture-01', { privateSuiteDir: privateSuiteDirMed3 })!;
     const baseSlot = highSlots[0]!;
     const smokePricedSlot: LogicalSlotResult = {
       ...baseSlot,
