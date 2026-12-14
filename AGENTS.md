@@ -179,6 +179,10 @@ When a change sets a rule that many paths must keep (what the user's Stop calls 
 - Write commit messages in English. The subject is an imperative sentence about what the user gets, for example `Let agents ask the user before answering, and wait for the answer`.
 - In the body, use short bullet points, grouped under headings when a commit spans several areas: what changed and why, any schema version bump, and which docs and locales were updated.
 
+### Release notes
+
+- Every change says what it means for the people who use Harness Relay, in a ```` ```release-note ```` block: `type` (`feature`, `improvement`, `fix`, `docs` or `other`), `summary` and `impact` in English, `summary-zh-TW` and `impact-zh-TW`, in users' words (what they see, can now do or no longer put up with, and whether they need to do anything), never file or function names. Put it in the pull request's description (the template's Release note section; the Release note check fails without a complete one), or, for a commit pushed straight to `main`, at the end of its commit message. One block for each thing the change does, of another type. A release's notes list them by type, in both languages ([Release notes](docs/developer-guide.md#release-notes)).
+
 ## Gotchas
 
 - `npm run dev` restarts the server on every server file change, and a restart aborts any running agent turn.

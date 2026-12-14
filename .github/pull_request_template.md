@@ -8,6 +8,25 @@ Thanks for the pull request! CONTRIBUTING.md says what a change needs. Write in 
 <!-- What the change does and why. Link the issue it addresses, e.g. "Fixes #123". -->
 <!-- 這個修改做了什麼、為什麼，並附上相關 issue 的連結，例如「Fixes #123」。 -->
 
+## Release note · 版本說明
+
+<!--
+What this change means for the people who use Harness Relay, in their words: a release's notes list it under its type, in English and 繁體中文 (docs/developer-guide.md, "Release notes"). The Release note check fails until every field is filled in.
+type: feature (something new), improvement (works better), fix (was broken, now works), docs (documentation, the website) or other (CI, tests, the release, refactoring). Say in impact what users can now do, or no longer have to put up with, and whether they need to do anything. One more block for each other thing the change does, of another type.
+-->
+<!--
+這個修改對使用 Harness Relay 的人有什麼意義，用他們的話說：正式版的版本說明會依類型列出，中英文都有（見 docs/developer-guide.zh-TW.md 的「版本說明」）。每一欄都填好前，Release note 檢查不會通過。
+type：feature（新功能）、improvement（優化）、fix（修復問題）、docs（文件更新、網站）或 other（其他：CI、測試、發佈、重構）。在 impact 說明使用者現在能做什麼、不必再忍受什麼，以及需不需要做任何事。修改還做了另一類的事，就再加一個區塊。
+-->
+
+```release-note
+type:
+summary:
+impact:
+summary-zh-TW:
+impact-zh-TW:
+```
+
 ## How it was tested · 怎麼測試
 
 <!-- Tests you added or changed. If it changes what agents see or do, which real CLIs (claude, codex, grok, cursor-agent, agy, copilot, muse, the open-source agents) you tried it with. -->

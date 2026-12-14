@@ -1,0 +1,50 @@
+name: Backfill release notes
+
+# Once, by hand: gives the releases published before releases had notes for users the notes the
+# Release workflow writes now (scripts/release-notes-backfill.ts, its notes in
+# scripts/release-notes-backfill.json): each change as what it is and what it means for the people
+# who use Harness Relay, in English and in Traditional Chinese, above every commit, folded away.
+# Without "apply" it only shows what would change, and the newest release's new notes in the run's
+# summary. A release whose notes have them already is left as it is, so running it again changes
+# nothing. It edits release notes only: it makes no release and moves no tag (that is the Release
+# workflow's alone).
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Write the notes to the releases (otherwise only show what would change)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-notes-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    name: Backfill release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The script only, with plain node: no npm ci.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Backfill the releases' notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          if [ "$APPLY" = true ]; then
+            node scripts/release-notes-backfill.ts --apply
+          else
+            node scripts/release-notes-backfill.ts
+          fi

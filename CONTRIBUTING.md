@@ -178,6 +178,7 @@ Write commit messages in English.
 
 - **Subject**: an imperative sentence about what the user gets, for example `Let agents ask the user before answering, and wait for the answer`.
 - **Body**: short bullet points, grouped under headings when the commit spans several areas. Say what changed and why, mention any schema version bump, and list the docs and locales you updated.
+- **Release note**: a commit pushed straight to `main` (maintainers only) ends with its release note, the same block a pull request's description has (below).
 
 ## Pull requests
 
@@ -186,7 +187,8 @@ The pull request template asks for these. In the description, say:
 - what the change does and why, with a link to the issue it addresses;
 - how you tested it (tests added, and which CLIs you ran it with);
 - which docs and locale files you updated, or why none were needed;
-- for UI changes, screenshots or a short recording, in both languages if the text changed, and on a phone-sized window if the layout changed.
+- for UI changes, screenshots or a short recording, in both languages if the text changed, and on a phone-sized window if the layout changed;
+- what the change means for the people who use Harness Relay, in the **Release note** section: a ```` ```release-note ```` block with its type (`feature`, `improvement`, `fix`, `docs` or `other`), what changed (`summary`) and what it means for them (`impact`), in English and in 繁體中文 (`summary-zh-TW`, `impact-zh-TW`), in their words, not a developer's. A release's notes list it under its type. The **Release note** check fails until the block is complete; one more block for each other thing the change does. See [Release notes](docs/developer-guide.md#release-notes).
 
 A maintainer reviews every pull request. Expect questions and requests for changes; they are about fitting the change into the project, not about you.
 

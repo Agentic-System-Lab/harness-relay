@@ -109,14 +109,19 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.github/workflows/e2e.yml',
     '.github/workflows/pages.yml',
     '.github/workflows/release.yml',
+    // The check of a pull request's release note: it runs scripts/release-notes.ts alone; and the
+    // releases' notes backfilled once, by hand (scripts/release-notes-backfill.ts).
+    '.github/workflows/release-note.yml',
+    '.github/workflows/release-notes-backfill.yml',
     '.github/workflows/cli-versions.yml',
     '.github/workflows/contributors.yml',
     '.github/workflows/security-watch.yml',
     '.github/dependabot.yml',
   ],
   // The packaged app is the server and the UI (src/), the app itself (desktop/), the installers'
-  // names (site/assets/downloads.js), the LICENSE it ships, the scripts it imports (release.ts,
-  // app-icons.ts) and the fake CLIs its checks start (e2e/fake-cli/, e2e/support/).
+  // names (site/assets/downloads.js), the LICENSE it ships, the scripts it imports (release.ts and
+  // release-notes.ts, which it imports; app-icons.ts) and the fake CLIs its checks start
+  // (e2e/fake-cli/, e2e/support/).
   desktop: [
     ...PROSE,
     'test/**',
@@ -166,8 +171,15 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.github/workflows/e2e.yml',
     '.github/workflows/pages.yml',
     '.github/workflows/release.yml',
+    // The check of a pull request's release note: it runs scripts/release-notes.ts alone; and the
+    // releases' notes backfilled once, by hand (scripts/release-notes-backfill.ts).
+    '.github/workflows/release-note.yml',
+    '.github/workflows/release-notes-backfill.yml',
     '.github/workflows/cli-versions.yml',
     '.github/workflows/contributors.yml',
+    // The releases' notes backfilled once (the desktop app imports release.ts and release-notes.ts only).
+    'scripts/release-notes-backfill.ts',
+    'scripts/release-notes-backfill.json',
     // The security watch, and Dependabot's settings.
     'scripts/security-watch.ts',
     '.github/workflows/security-watch.yml',
@@ -218,6 +230,10 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.github/workflows/ci.yml',
     '.github/workflows/pages.yml',
     '.github/workflows/release.yml',
+    // The check of a pull request's release note: it runs scripts/release-notes.ts alone; and the
+    // releases' notes backfilled once, by hand (scripts/release-notes-backfill.ts).
+    '.github/workflows/release-note.yml',
+    '.github/workflows/release-notes-backfill.yml',
     '.github/workflows/cli-versions.yml',
     '.github/workflows/contributors.yml',
     '.github/workflows/security-watch.yml',
