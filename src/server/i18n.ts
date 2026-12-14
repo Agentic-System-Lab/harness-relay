@@ -8,6 +8,8 @@ import type {
   FileNameProblem,
   HandBackReason,
   JobStatus,
+  PrivacyReadiness,
+  PrivateMemberProblem,
   RunErrorKind,
 } from '../shared/types';
 import {
@@ -29,6 +31,87 @@ import type { EventRefusal } from '../shared/schedule';
  * `withLang`, and AsyncLocalStorage carries the language into everything the request starts —
  * including a team run that keeps going after the HTTP response was sent.
  */
+/** A private chat's channels as `privateRefused()` names them (`src/server/privacy/channels.ts`). */
+type PrivacyChannelName =
+  | 'lead.title'
+  | 'lead.team'
+  | 'lead.review'
+  | 'lead.approvals'
+  | 'lead.skill'
+  | 'lead.drafts'
+  | 'lead.project'
+  | 'lead.organize'
+  | 'decision'
+  | 'rlm'
+  | 'voice.cloud'
+  | 'memory'
+  | 'suggestions'
+  | 'agentsview'
+  | 'notifications.text'
+  | 'gateway'
+  | 'mcp'
+  | 'computer'
+  | 'preview'
+  | 'commands'
+  | 'schedule'
+  | 'share'
+  | 'branch'
+  | 'move';
+
+const PRIVATE_CHANNEL_ZH: Record<PrivacyChannelName, string> = {
+  'lead.title': '首席成員替對話命名與分組',
+  'lead.team': '首席成員規劃團隊',
+  'lead.review': '首席成員審查回覆',
+  'lead.approvals': '「替我核准」',
+  'lead.skill': '首席成員的內建技能',
+  'lead.drafts': '首席成員代填',
+  'lead.project': '首席成員規劃專案',
+  'lead.organize': '首席成員整理群組',
+  decision: '決策模型',
+  rlm: 'RLM 模式與執行程式碼',
+  'voice.cloud': '雲端語音轉文字',
+  memory: '長期記憶',
+  suggestions: '探索建議',
+  agentsview: 'AgentsView',
+  'notifications.text': '通知裡的回覆內容',
+  gateway: 'Harness Relay 的工具（郵件、行事曆、文件、瀏覽器、GitHub 等）',
+  mcp: 'MCP 伺服器與技能',
+  computer: 'Cua 電腦',
+  preview: '應用程式預覽與發佈',
+  commands: '密鑰、固定指令與互動指令',
+  schedule: '自動化',
+  share: '分享',
+  branch: '分支對話',
+  move: '移入或移出專案',
+};
+
+const PRIVATE_CHANNEL_EN: Record<PrivacyChannelName, string> = {
+  'lead.title': 'the lead member naming and sorting chats',
+  'lead.team': 'the lead member designing the team',
+  'lead.review': 'the lead member’s review',
+  'lead.approvals': 'Approve for me',
+  'lead.skill': 'the lead member’s built-in skills',
+  'lead.drafts': 'the lead member’s drafts',
+  'lead.project': 'the lead member planning the project',
+  'lead.organize': 'the lead member organizing groups',
+  decision: 'the decision model',
+  rlm: 'RLM mode and running code',
+  'voice.cloud': 'speech to text by a service',
+  memory: 'long-term memory',
+  suggestions: 'suggestions to explore',
+  agentsview: 'AgentsView',
+  'notifications.text': 'replies’ words in notifications',
+  gateway: 'Harness Relay’s tools (mail, calendar, documents, browser, GitHub…)',
+  mcp: 'MCP servers and skills',
+  computer: 'the Cua computer',
+  preview: 'app previews and publishing',
+  commands: 'secrets, fixed and interactive commands',
+  schedule: 'automations',
+  share: 'sharing',
+  branch: 'branching',
+  move: 'moving chats into or out of the project',
+};
+
 const als = new AsyncLocalStorage<Lang>();
 
 export function withLang<T>(lang: Lang, fn: () => T): T {
@@ -1779,6 +1862,41 @@ const zhTW = {
   guardLeft: (m: number) =>
     `團隊檢查保護的檔案中，有 ${m.toLocaleString('zh-TW')} 個超過這一輪的沙箱能逐一指名的數量：能用路徑樣式的 CLI 仍會拒絕寫入，其餘的改動在團隊回答後的檢查裡一樣會被找出來。`,
   projectRootSet: '這個專案已經有資料夾了',
+  // Private projects (docs/architecture.md, "Private projects").
+  privateProjectStays: '私有專案不能改回一般群組：它的對話會變成一般對話，交給首席成員讀取。要移除它，請連同對話一起刪除。',
+  privateOnlyNew: '只有在建立新專案、裡面還沒有任何對話時，才能設成私有專案。',
+  privateDeleteChats: '私有專案的對話不能留下來變成一般對話：請選擇連同對話一起刪除。',
+  privateRefused: (channel: PrivacyChannelName) => `這是私有專案的對話：${PRIVATE_CHANNEL_ZH[channel]}在這裡關閉，什麼都不會送出。`,
+  privateNotReady: (r: PrivacyReadiness) =>
+    `這個 Harness Relay 現在不能執行私有專案的回合：${[
+      r.envKeys?.length
+        ? `伺服器的環境變數裡有模型金鑰（${r.envKeys.join('、')}），代理可能讀得到；請把它們從啟動 Harness Relay 的環境移除，改用「設定 → 成員 → 模型連線」`
+        : '',
+      r.remote ? '伺服器開放給這台電腦以外的地方連線（HOST 或 RELAY_ALLOWED_HOSTS）' : '',
+      r.tailscale ? '正透過 Tailscale 分享' : '',
+      r.platform ? 'Windows 上沒有能擋住代理讀取路徑的沙箱' : '',
+    ]
+      .filter(Boolean)
+      .join('；')}。`,
+  privateMember: (name: string, problem: PrivateMemberProblem) =>
+    ({
+      cli: `${name} 不能在私有專案工作：只有開源代理（OpenCode、Goose、Cline、OpenHands、Pi）會在 Harness Relay 的沙箱裡只連到它的模型；其他 CLI 會自己連到模型。`,
+      model: `${name} 不能在私有專案工作：它的模型要用「設定 → 成員 → 模型連線」裡、在這台電腦上的端點。`,
+      remote: `${name} 不能在私有專案工作：它的模型連線不在這台電腦上（只接受 localhost、127.0.0.1 或 ::1）。`,
+      full: '私有專案的對話不能用「完全存取」：它會關掉所有沙箱。',
+      auto: '私有專案的對話不能用「替我核准」：首席成員會讀取每個請求和你的訊息。',
+    })[problem],
+  privateLevel: (level: string): string =>
+    level === 'auto'
+      ? '私有專案的對話不能用「替我核准」：首席成員會讀取每個請求和你的訊息。'
+      : '私有專案的對話不能用「完全存取」：它會關掉所有沙箱。',
+  privateNoTeam: '私有專案的對話要自己選成員：首席成員不會替它規劃團隊。',
+  privateNotify: '私有專案的對話有新動態',
+  privateFolder: '這個資料夾在一個私有專案的資料夾裡面或包住它，那裡只有那個專案的對話能工作。',
+  privateNeedsFolder: '私有專案需要一個自己的資料夾：它的對話寫的東西都留在那裡，其他對話讀不到。',
+  privateFolderShared:
+    '這個資料夾在其他對話工作的資料夾裡面或包住它（其他專案的、某個對話的，或「設定 → 預設資料夾」裡的）：私有專案需要一個和它們都分開的資料夾。',
+  privateRequiresLicense: '本機私有工作區需要有效的 Harness Relay Pro 授權或試用憑證才能使用。',
   projectShared: (n: number) => `分享到專案：${n} 個檔案`,
   projectSharedMore: (n: number) => `，另外還有 ${n} 個檔案`,
   projectSecretName: (path: string) => `${path}：檔名看起來存著密鑰`,
@@ -3744,6 +3862,42 @@ const en: ServerMessages = {
   guardLeft: (m: number) =>
     `The team checks protect ${m.toLocaleString('en')} more ${m === 1 ? 'file' : 'files'} than this turn's sandbox can be told of by name: a CLI that takes the protected paths as patterns still refuses writing them, and any change to the others is still found by the checks once the team has answered.`,
   projectRootSet: 'This project has a folder already',
+  privateProjectStays:
+    'A private project cannot become a plain group again: its chats would go on as plain chats, for the lead member to read. To remove it, delete it with its chats.',
+  privateOnlyNew: 'A project can be made private only as it is made, while it has no chat yet.',
+  privateDeleteChats: 'A private project’s chats cannot stay behind as plain chats: delete the project with its chats.',
+  privateRefused: (channel: PrivacyChannelName) =>
+    `This is a chat of a private project: ${PRIVATE_CHANNEL_EN[channel]} is off here, and nothing is sent.`,
+  privateNotReady: (r: PrivacyReadiness) =>
+    `This Harness Relay cannot run a private project’s turns now: ${[
+      r.envKeys?.length
+        ? `the server’s environment holds model keys (${r.envKeys.join(', ')}), which an agent may read; remove them from the environment Harness Relay starts in, and use Settings → Members → Model connections instead`
+        : '',
+      r.remote ? 'the server takes connections from beyond this computer (HOST or RELAY_ALLOWED_HOSTS)' : '',
+      r.tailscale ? 'it is shared over Tailscale' : '',
+      r.platform ? 'Windows has no sandbox that keeps an agent from reading a path' : '',
+    ]
+      .filter(Boolean)
+      .join('; ')}.`,
+  privateMember: (name: string, problem: PrivateMemberProblem) =>
+    ({
+      cli: `${name} cannot work in a private project: only the open agents (OpenCode, Goose, Cline, OpenHands, Pi) run in Harness Relay’s sandbox reaching their model alone; the other CLIs reach their models by themselves.`,
+      model: `${name} cannot work in a private project: its model must be on a model connection on this computer (Settings → Members → Model connections).`,
+      remote: `${name} cannot work in a private project: its model connection is not on this computer (only localhost, 127.0.0.1 or ::1).`,
+      full: 'A private project’s chat cannot have full access: it turns every sandbox off.',
+      auto: 'A private project’s chat cannot use Approve for me: the lead member would read each request and your messages.',
+    })[problem],
+  privateLevel: (level: string): string =>
+    level === 'auto'
+      ? 'A private project’s chat cannot use Approve for me: the lead member would read each request and your messages.'
+      : 'A private project’s chat cannot have full access: it turns every sandbox off.',
+  privateNoTeam: 'A private project’s chat needs its members picked by you: the lead member does not design its team.',
+  privateNotify: 'Something new in a private project’s chat',
+  privateFolder: 'This folder is in or around a private project’s folder, where only that project’s chats work.',
+  privateNeedsFolder: 'A private project needs a folder of its own: what its chats write stays there, out of other chats’ reach.',
+  privateFolderShared:
+    'This folder is in or around one other chats work in (another project’s, a chat’s, or one in Settings → Default folders): a private project needs a folder apart from all of them.',
+  privateRequiresLicense: 'Local-first private workspaces require an active Harness Relay Pro or trial license.',
   projectShared: (n: number) => (n === 1 ? 'Shared with the project: 1 file' : `Shared with the project: ${n} files`),
   projectSharedMore: (n: number) => (n === 1 ? ', and 1 more' : `, and ${n} more`),
   projectSecretName: (path: string) => `${path}: its name says it holds secrets`,

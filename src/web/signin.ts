@@ -22,7 +22,7 @@ export function signInWhere(o: { desktopServer: boolean; userAgent: string }): S
 /** What the page needs to sign in with a link: the API's two calls and the address. */
 export interface LinkDeps {
   /** GET /api/auth. */
-  status(): Promise<{ signedIn: boolean; desktop?: boolean }>;
+  status(): Promise<{ signedIn: boolean; desktop?: boolean; sealed?: boolean }>;
   /** POST /api/auth/login: rejects when the code does not work. */
   signIn(code: string): Promise<void>;
   /** The address's fragment (`location.hash`). */
@@ -100,9 +100,10 @@ export async function signInWithLink(
   }
 }
 
-/** Where the page starts: signed in or not, and whether the desktop app started the server. */
+/** Where the page starts: signed in or not, and whether the desktop app or sealed listener answered. */
 export interface PageStart extends LinkResult {
   desktop: boolean;
+  sealed?: boolean;
 }
 
 /**
@@ -110,10 +111,11 @@ export interface PageStart extends LinkResult {
  * app always opens it with one). The server is asked once, also for a link that does not work.
  */
 export async function pageStart(d: LinkDeps): Promise<PageStart> {
-  const status = await d.status().catch(() => ({ signedIn: false, desktop: false }));
+  const status = await d.status().catch(() => ({ signedIn: false, desktop: false, sealed: false }));
   const desktop = status.desktop === true;
+  const sealed = status.sealed === true;
   const link = await signInWithLink(d, () => status.signedIn);
-  return link ? { ...link, desktop } : { signedIn: status.signedIn, desktop };
+  return link ? { ...link, desktop, ...(sealed ? { sealed } : {}) } : { signedIn: status.signedIn, desktop, ...(sealed ? { sealed } : {}) };
 }
 
 /** Where the page keeps its first check while it runs (a React ref). */
@@ -150,7 +152,7 @@ export function runFirstCheck(held: HeldCheck, d: LinkDeps, show: (s: PageStart)
     if (!live) return;
     if (held.current === first) held.current = undefined;
     shown = true;
-    show(elsewhere ? { signedIn: true, desktop: s.desktop } : s);
+    show(elsewhere ? { signedIn: true, desktop: s.desktop, ...(s.sealed ? { sealed: true } : {}) } : s);
   });
   return {
     end: () => {

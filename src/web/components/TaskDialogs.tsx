@@ -442,7 +442,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
         );
       }
       // A new way to start: the lead member plans now (with tasks, it suggests changes for the user to decide on).
-      if (changed.start && start !== 'manual') {
+      if (!board.privacy && changed.start && start !== 'manual') {
         if (hasTasks) await api.reviewProject(board.groupId, board.adjustmentPlan?.version ?? null, '');
         else await api.planProject(board.groupId, start === 'auto' ? 'auto' : 'review');
       }
@@ -528,15 +528,17 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
               }}
             />
           </div>
-          <PermissionField
-            value={permission}
-            disabled={busy}
-            help={s.permissionHelp}
-            onChange={(p) => {
-              setPermission(p);
-              setError('');
-            }}
-          />
+          {!board.privacy && (
+            <PermissionField
+              value={permission}
+              disabled={busy}
+              help={s.permissionHelp}
+              onChange={(p) => {
+                setPermission(p);
+                setError('');
+              }}
+            />
+          )}
           <BudgetFields
             value={budgetDraft}
             disabled={busy}
@@ -546,7 +548,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
               setError('');
             }}
           />
-          <StartField value={start} options={startOptions} existing={hasTasks} help={s.startHelp} onChange={setStart} />
+          {!board.privacy && <StartField value={start} options={startOptions} existing={hasTasks} help={s.startHelp} onChange={setStart} />}
           <ReviewField
             value={review}
             disabled={busy}

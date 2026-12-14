@@ -30,6 +30,7 @@ import { leadReply, parsePlanReply } from '../src/server/planner';
 import { stripAnsi, tail } from '../src/server/process';
 import { outputForAgent } from '../src/server/prompt';
 import { redactKeyFormats, redactSecrets, redactValues, secretsInEnvFile } from '../src/server/redact';
+import { checkBaseline } from '../src/server/privacy/baseline';
 import { copilotCommandOutput } from '../src/server/agents/copilot';
 import { goosePlan } from '../src/server/agents/goose';
 import { frontmatter } from '../src/server/agents/openhands';
@@ -95,6 +96,7 @@ const READERS: [name: string, read: Reader][] = [
   // Output: a command's, a check's, a CLI's, a tool's, a mail, a transcript.
   ['redactKeyFormats', redactKeyFormats],
   ['redactSecrets', redactSecrets],
+  ['checkBaseline', checkBaseline],
   ['redactValues', (t) => redactValues(t, ['hunter2-secret', 'a'])],
   ['maskValues', (t) => maskValues(t, ['hunter2-secret', 'aaaa'])],
   ['outputForAgent', outputForAgent],

@@ -23,6 +23,8 @@ import { VoiceButton } from './VoiceInput';
 import { preparedSince, sendsStop } from '../stopMarks';
 
 interface Props {
+  /** The chat it is in, for voice input: a private project's speech is never sent to a transcription service. */
+  conversationId?: string;
   sources: FollowUpSource[];
   followUpChoice?: { id: string };
   selectedName?: string;
@@ -100,6 +102,7 @@ const MOD_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navig
 const TOKEN = /(^|[\s(（])@([\p{L}\p{N}_-]*)$/u;
 
 export function Composer({
+  conversationId,
   sources,
   followUpChoice,
   selectedName,
@@ -486,7 +489,7 @@ export function Composer({
             onPaste={onPaste}
           />
           <div className="composer-actions">
-            <VoiceButton onText={insertVoice} onError={setNotice} />
+            <VoiceButton onText={insertVoice} onError={setNotice} scope={conversationId ? { conversationId } : undefined} />
             {running || commandRunning ? (
               <button className="stop" onClick={onStop} aria-label={t.composer.stopLabel}>
                 {t.composer.stop}

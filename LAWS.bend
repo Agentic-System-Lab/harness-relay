@@ -10,6 +10,7 @@ import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
 import ./bend/durable.bend as Dur
 import ./bend/budget_auth.bend as BudAuth
+import ./bend/privacy.bend as Priv
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -3543,3 +3544,681 @@ law side_follow_up_share_excludes_out_of_range:
 law side_follow_up_share_excludes_empty:
   for ir: Bool
   {Feat.side_follow_up_share_included(ir, False{}) == False{} : Bool}
+
+# --- 21. Private projects ---------------------------------------------------
+
+law private_closes_every_channel:
+  for ch: Priv.Channel
+  {Priv.channel_open(True{}, ch) == False{} : Bool}
+
+law plain_opens_every_channel:
+  for ch: Priv.Channel
+  {Priv.channel_open(False{}, ch) == True{} : Bool}
+
+law private_no_server_run:
+  for ch: Priv.Channel
+  {Priv.server_run_allowed(True{}, ch) == False{} : Bool}
+
+law private_member_exactly:
+  for r: Bool
+  for c: Priv.Cli
+  for m: Priv.ModelPlace
+  for l: Priv.Level
+  {Priv.member_allowed(True{}, r, c, m, l) == Bool.and(r, Bool.and(Priv.level_allowed(l), Bool.and(Priv.is_open(c), Priv.is_local(m)))) : Bool}
+
+law private_member_needs_ready:
+  for c: Priv.Cli
+  for m: Priv.ModelPlace
+  for l: Priv.Level
+  {Priv.member_allowed(True{}, False{}, c, m, l) == False{} : Bool}
+
+law private_member_never_full_access:
+  for r: Bool
+  for c: Priv.Cli
+  for m: Priv.ModelPlace
+  {Priv.member_allowed(True{}, r, c, m, Priv.LvFull{}) == False{} : Bool}
+
+law private_member_never_approve_for_me:
+  for r: Bool
+  for c: Priv.Cli
+  for m: Priv.ModelPlace
+  {Priv.member_allowed(True{}, r, c, m, Priv.LvAuto{}) == False{} : Bool}
+
+law private_member_only_open_agents:
+  for r: Bool
+  for m: Priv.ModelPlace
+  for l: Priv.Level
+  {Priv.member_allowed(True{}, r, Priv.CliOther{}, m, l) == False{} : Bool}
+
+law private_member_only_local_models:
+  for r: Bool
+  for c: Priv.Cli
+  for m: Priv.ModelPlace
+  for l: Priv.Level
+  {Bool.and(Priv.member_allowed(True{}, r, c, m, l), Bool.not(Priv.is_local(m))) == False{} : Bool}
+
+law plain_member_unchecked:
+  for r: Bool
+  for c: Priv.Cli
+  for m: Priv.ModelPlace
+  for l: Priv.Level
+  {Priv.member_allowed(False{}, r, c, m, l) == True{} : Bool}
+
+law private_not_ready_with_env_keys:
+  for r: Bool
+  for t: Bool
+  for w: Bool
+  {Priv.ready(True{}, r, t, w) == False{} : Bool}
+
+law private_not_ready_remote:
+  for e: Bool
+  for t: Bool
+  for w: Bool
+  {Priv.ready(e, True{}, t, w) == False{} : Bool}
+
+law private_not_ready_over_tailscale:
+  for e: Bool
+  for r: Bool
+  for w: Bool
+  {Priv.ready(e, r, True{}, w) == False{} : Bool}
+
+law private_not_ready_on_windows:
+  for e: Bool
+  for r: Bool
+  for t: Bool
+  {Priv.ready(e, r, t, True{}) == False{} : Bool}
+
+law private_never_cleared:
+  for pj: Bool
+  for hc: Bool
+  for on: Bool
+  for mk: Bool
+  {Priv.private_after(True{}, Priv.privacy_change(True{}, pj, hc, on, mk)) == True{} : Bool}
+
+law private_only_new_project:
+  for wp: Bool
+  for hc: Bool
+  for on: Bool
+  {Priv.privacy_change(wp, True{}, hc, on, True{}) == Priv.PrivacyRefused{} : Priv.PrivacyOutcome}
+
+law private_only_without_chats:
+  for wp: Bool
+  for pj: Bool
+  for on: Bool
+  {Priv.privacy_change(wp, pj, True{}, on, True{}) == Priv.PrivacyRefused{} : Priv.PrivacyOutcome}
+
+law private_only_as_a_project:
+  for wp: Bool
+  for pj: Bool
+  for hc: Bool
+  {Priv.privacy_change(wp, pj, hc, False{}, True{}) == Priv.PrivacyRefused{} : Priv.PrivacyOutcome}
+
+law private_made_for_new_project:
+  {Priv.privacy_change(False{}, False{}, False{}, True{}, True{}) == Priv.PrivacyKept{True{}} : Priv.PrivacyOutcome}
+
+law private_chat_never_leaves:
+  for tp: Bool
+  for s: Bool
+  {Priv.move_allowed(False{}, True{}, tp, s) == False{} : Bool}
+
+law said_chat_never_enters_private:
+  for fp: Bool
+  {Priv.move_allowed(False{}, fp, True{}, True{}) == False{} : Bool}
+
+law new_chat_placed_in_private:
+  {Priv.move_allowed(False{}, False{}, True{}, False{}) == True{} : Bool}
+
+# Open-core commercial capability resolution (SPLIT §6.2, I1/I7, Scheme 2): ready iff registered, API compatible,
+# package/ASAR/native-binary integrity verified, active entitlement, platform listed AND passes platform gate, and healthy;
+# any missing or failed precondition is never ready.
+law capability_absent_never_ready:
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for g: Priv.Grant
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_ready(Priv.capability_state(False{}, api_ok, integrity_ok, g, pl, pg, h)) == False{} : Bool}
+
+law capability_incompatible_api_never_ready:
+  for reg: Bool
+  for integrity_ok: Bool
+  for g: Priv.Grant
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_ready(Priv.capability_state(reg, False{}, integrity_ok, g, pl, pg, h)) == False{} : Bool}
+
+law capability_integrity_failed_unhealthy:
+  for g: Priv.Grant
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_state(True{}, True{}, False{}, g, pl, pg, h) == Priv.CapUnhealthyIntegrity{} : Priv.CapState}
+
+law capability_integrity_failed_never_ready:
+  for reg: Bool
+  for api_ok: Bool
+  for g: Priv.Grant
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_ready(Priv.capability_state(reg, api_ok, False{}, g, pl, pg, h)) == False{} : Bool}
+
+law platform_gate_sealed_runtime_refuses_darwin:
+  {Priv.default_platform_gate(Priv.HostDarwin{}, Priv.CapSealedRuntime{}) == False{} : Bool}
+
+law platform_gate_sealed_runtime_refuses_win32:
+  {Priv.default_platform_gate(Priv.HostWin32{}, Priv.CapSealedRuntime{}) == False{} : Bool}
+
+law platform_gate_unknown_host_always_refused:
+  for c: Priv.LocalFirstCap
+  {Priv.default_platform_gate(Priv.HostUnknown{}, c) == False{} : Bool}
+
+law platform_gate_linux_allows_all_caps:
+  for c: Priv.LocalFirstCap
+  {Priv.default_platform_gate(Priv.HostLinux{}, c) == True{} : Bool}
+
+law capability_no_license_never_ready:
+  for reg: Bool
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_ready(Priv.capability_state(reg, api_ok, integrity_ok, Priv.GrantNone{}, pl, pg, h)) == False{} : Bool}
+
+law capability_expired_never_ready:
+  for reg: Bool
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_ready(Priv.capability_state(reg, api_ok, integrity_ok, Priv.GrantExpired{}, pl, pg, h)) == False{} : Bool}
+
+law capability_invalid_grant_never_ready:
+  for reg: Bool
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_ready(Priv.capability_state(reg, api_ok, integrity_ok, Priv.GrantInvalid{}, pl, pg, h)) == False{} : Bool}
+
+law capability_not_in_plan_never_ready:
+  for reg: Bool
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_ready(Priv.capability_state(reg, api_ok, integrity_ok, Priv.GrantNotInPlan{}, pl, pg, h)) == False{} : Bool}
+
+law capability_unlisted_platform_unhealthy:
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_state(True{}, True{}, True{}, Priv.GrantActive{}, False{}, pg, h) == Priv.CapUnhealthyPlatform{} : Priv.CapState}
+
+law capability_platform_gate_failed_unhealthy:
+  for pl: Bool
+  for h: Priv.Health
+  {Priv.capability_state(True{}, True{}, True{}, Priv.GrantActive{}, pl, False{}, h) == Priv.CapUnhealthyPlatform{} : Priv.CapState}
+
+law capability_wrong_platform_never_ready:
+  for reg: Bool
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for g: Priv.Grant
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.capability_ready(Priv.capability_state(reg, api_ok, integrity_ok, g, False{}, pg, h)) == False{} : Bool}
+
+law capability_platform_gate_failed_never_ready:
+  for reg: Bool
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for g: Priv.Grant
+  for pl: Bool
+  for h: Priv.Health
+  {Priv.capability_ready(Priv.capability_state(reg, api_ok, integrity_ok, g, pl, False{}, h)) == False{} : Bool}
+
+law capability_attestation_failed_never_ready:
+  for reg: Bool
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for g: Priv.Grant
+  for pl: Bool
+  for pg: Bool
+  {Priv.capability_ready(Priv.capability_state(reg, api_ok, integrity_ok, g, pl, pg, Priv.HealthAttestation{})) == False{} : Bool}
+
+law capability_runtime_down_never_ready:
+  for reg: Bool
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for g: Priv.Grant
+  for pl: Bool
+  for pg: Bool
+  {Priv.capability_ready(Priv.capability_state(reg, api_ok, integrity_ok, g, pl, pg, Priv.HealthRuntimeDown{})) == False{} : Bool}
+
+law capability_ready_when_all_hold:
+  {Priv.capability_ready(Priv.capability_state(True{}, True{}, True{}, Priv.GrantActive{}, True{}, True{}, Priv.HealthOk{})) == True{} : Bool}
+
+# Cloud input check gate (SPLIT §5.6): allowed iff capability is ready, baseline passes, and checker returns pass.
+law cloud_check_refused_without_capability:
+  for b: Bool
+  for c: Priv.CheckerVerdict
+  {Priv.cloud_check_verdict(False{}, b, c) == False{} : Bool}
+
+law cloud_check_refused_on_baseline_deny:
+  for r: Bool
+  for c: Priv.CheckerVerdict
+  {Priv.cloud_check_verdict(r, False{}, c) == False{} : Bool}
+
+law cloud_check_refused_on_checker_deny:
+  for r: Bool
+  for b: Bool
+  {Priv.cloud_check_verdict(r, b, Priv.CheckerDeny{}) == False{} : Bool}
+
+law cloud_check_refused_on_checker_error:
+  for r: Bool
+  for b: Bool
+  {Priv.cloud_check_verdict(r, b, Priv.CheckerError{}) == False{} : Bool}
+
+law cloud_check_allowed_when_all_pass:
+  {Priv.cloud_check_verdict(True{}, True{}, Priv.CheckerPass{}) == True{} : Bool}
+
+# Digest-bound approval (SPLIT §8.3): valid iff digest, destination, and mode all match and not expired.
+law approval_invalid_when_expired:
+  for d: Bool
+  for dst: Bool
+  for m: Bool
+  {Priv.approval_valid(d, dst, m, True{}) == False{} : Bool}
+
+law approval_invalid_on_digest_mismatch:
+  for dst: Bool
+  for m: Bool
+  for e: Bool
+  {Priv.approval_valid(False{}, dst, m, e) == False{} : Bool}
+
+law approval_invalid_on_dest_mismatch:
+  for d: Bool
+  for m: Bool
+  for e: Bool
+  {Priv.approval_valid(d, False{}, m, e) == False{} : Bool}
+
+law approval_invalid_on_mode_mismatch:
+  for d: Bool
+  for dst: Bool
+  for e: Bool
+  {Priv.approval_valid(d, dst, False{}, e) == False{} : Bool}
+
+law approval_valid_when_all_match:
+  {Priv.approval_valid(True{}, True{}, True{}, False{}) == True{} : Bool}
+
+# Dual storage domain separation (SPLIT §5.4): no overlap, storesDir only in non-prod with explicit opt-in, reader version ok.
+law domain_overlap_always_refused:
+  for is_prod: Bool
+  for uses_stores_dir: Bool
+  for allow_test_stores: Bool
+  for reader_ok: Bool
+  {Priv.domain_separation_ok(True{}, is_prod, uses_stores_dir, allow_test_stores, reader_ok) == False{} : Bool}
+
+law domain_stores_dir_refused_in_prod:
+  for ov: Bool
+  for allow_test_stores: Bool
+  for reader_ok: Bool
+  {Priv.domain_separation_ok(ov, True{}, True{}, allow_test_stores, reader_ok) == False{} : Bool}
+
+law domain_stores_dir_refused_without_opt_in:
+  for ov: Bool
+  for is_prod: Bool
+  for reader_ok: Bool
+  {Priv.domain_separation_ok(ov, is_prod, True{}, False{}, reader_ok) == False{} : Bool}
+
+law domain_reader_version_too_old_refused:
+  for ov: Bool
+  for is_prod: Bool
+  for uses_stores_dir: Bool
+  for allow_test_stores: Bool
+  {Priv.domain_separation_ok(ov, is_prod, uses_stores_dir, allow_test_stores, False{}) == False{} : Bool}
+
+law domain_separated_ok_in_prod:
+  {Priv.domain_separation_ok(False{}, True{}, False{}, False{}, True{}) == True{} : Bool}
+
+law domain_stores_dir_allowed_in_test_with_opt_in:
+  {Priv.domain_separation_ok(False{}, False{}, True{}, True{}, True{}) == True{} : Bool}
+
+# Dedicated sealed listener bind (SPLIT §5.4): loopback only, distinct from main port, no forwarded headers.
+law sealed_bind_requires_loopback:
+  for same_port: Bool
+  for fwd: Bool
+  {Priv.sealed_bind_valid(False{}, same_port, fwd) == False{} : Bool}
+
+law sealed_bind_forbids_main_port:
+  for lb: Bool
+  for fwd: Bool
+  {Priv.sealed_bind_valid(lb, True{}, fwd) == False{} : Bool}
+
+law sealed_bind_forbids_forwarded:
+  for lb: Bool
+  for same_port: Bool
+  {Priv.sealed_bind_valid(lb, same_port, True{}) == False{} : Bool}
+
+law sealed_bind_valid_when_clean:
+  {Priv.sealed_bind_valid(True{}, False{}, False{}) == True{} : Bool}
+
+# Closed operation allowlist on sealed listener (SPLIT §8.3).
+law sealed_op_refused_off_sealed_listener:
+  for op: Priv.SealedOpKind
+  for rr: Bool
+  for er: Bool
+  {Priv.sealed_operation_allowed(op, False{}, rr, er) == False{} : Bool}
+
+law sealed_op_forbidden_never_allowed:
+  for on_sealed: Bool
+  for rr: Bool
+  for er: Bool
+  {Priv.sealed_operation_allowed(Priv.SealedOpForbidden{}, on_sealed, rr, er) == False{} : Bool}
+
+law sealed_op_read_always_allowed_on_sealed:
+  for rr: Bool
+  for er: Bool
+  {Priv.sealed_operation_allowed(Priv.SealedOpRead{}, True{}, rr, er) == True{} : Bool}
+
+law sealed_op_mutate_needs_runtime:
+  for er: Bool
+  {Priv.sealed_operation_allowed(Priv.SealedOpMutate{}, True{}, False{}, er) == False{} : Bool}
+
+law sealed_op_m3_needs_runtime:
+  for er: Bool
+  {Priv.sealed_operation_allowed(Priv.SealedOpM3Approve{}, True{}, False{}, er) == False{} : Bool}
+
+law sealed_op_m3_needs_export:
+  for rr: Bool
+  {Priv.sealed_operation_allowed(Priv.SealedOpM3Approve{}, True{}, rr, False{}) == False{} : Bool}
+
+law sealed_op_m3_allowed_when_both_ready:
+  {Priv.sealed_operation_allowed(Priv.SealedOpM3Approve{}, True{}, True{}, True{}) == True{} : Bool}
+
+# Linux runtime attestation (SPLIT §5.5): all 6 preconditions must hold.
+law attestation_fails_on_platform:
+  for pr: Bool
+  for net: Bool
+  for mnt: Bool
+  for env: Bool
+  for ino: Bool
+  {Priv.attestation_ok(False{}, pr, net, mnt, env, ino) == False{} : Bool}
+
+law attestation_fails_on_unreadable_proc:
+  for pl: Bool
+  for net: Bool
+  for mnt: Bool
+  for env: Bool
+  for ino: Bool
+  {Priv.attestation_ok(pl, False{}, net, mnt, env, ino) == False{} : Bool}
+
+law attestation_fails_on_non_lo_net:
+  for pl: Bool
+  for pr: Bool
+  for mnt: Bool
+  for env: Bool
+  for ino: Bool
+  {Priv.attestation_ok(pl, pr, False{}, mnt, env, ino) == False{} : Bool}
+
+law attestation_fails_on_bad_mounts:
+  for pl: Bool
+  for pr: Bool
+  for net: Bool
+  for env: Bool
+  for ino: Bool
+  {Priv.attestation_ok(pl, pr, net, False{}, env, ino) == False{} : Bool}
+
+law attestation_fails_on_bad_env:
+  for pl: Bool
+  for pr: Bool
+  for net: Bool
+  for mnt: Bool
+  for ino: Bool
+  {Priv.attestation_ok(pl, pr, net, mnt, False{}, ino) == False{} : Bool}
+
+law attestation_fails_on_inode_mismatch:
+  for pl: Bool
+  for pr: Bool
+  for net: Bool
+  for mnt: Bool
+  for env: Bool
+  {Priv.attestation_ok(pl, pr, net, mnt, env, False{}) == False{} : Bool}
+
+law attestation_passes_when_all_hold:
+  {Priv.attestation_ok(True{}, True{}, True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# PA-13 license activation channel (SPLIT §6.1, LIC §4.1): outside private turn, pinned host, exact 5 keys, zero query/cookie/workspace headers.
+law activation_refused_in_private_turn:
+  for ph: Bool
+  for k5: Bool
+  for q: Bool
+  for ck: Bool
+  for wh: Bool
+  {Priv.activation_request_valid(True{}, ph, k5, q, ck, wh) == False{} : Bool}
+
+law activation_refused_off_pinned_host:
+  for pt: Bool
+  for k5: Bool
+  for q: Bool
+  for ck: Bool
+  for wh: Bool
+  {Priv.activation_request_valid(pt, False{}, k5, q, ck, wh) == False{} : Bool}
+
+law activation_refused_without_exact_five_keys:
+  for pt: Bool
+  for ph: Bool
+  for q: Bool
+  for ck: Bool
+  for wh: Bool
+  {Priv.activation_request_valid(pt, ph, False{}, q, ck, wh) == False{} : Bool}
+
+law activation_refused_with_query:
+  for pt: Bool
+  for ph: Bool
+  for k5: Bool
+  for ck: Bool
+  for wh: Bool
+  {Priv.activation_request_valid(pt, ph, k5, True{}, ck, wh) == False{} : Bool}
+
+law activation_refused_with_cookie:
+  for pt: Bool
+  for ph: Bool
+  for k5: Bool
+  for q: Bool
+  for wh: Bool
+  {Priv.activation_request_valid(pt, ph, k5, q, True{}, wh) == False{} : Bool}
+
+law activation_refused_with_workspace_header:
+  for pt: Bool
+  for ph: Bool
+  for k5: Bool
+  for q: Bool
+  for ck: Bool
+  {Priv.activation_request_valid(pt, ph, k5, q, ck, True{}) == False{} : Bool}
+
+law activation_allowed_when_clean:
+  {Priv.activation_request_valid(False{}, True{}, True{}, False{}, False{}, False{}) == True{} : Bool}
+
+# Offline Ed25519 entitlement grant activity (LIC §4.3-4.6): fail-closed on missing buildDateMs, expiry, invalid grace, and zero-grace trials.
+law entitlement_invalid_grace_config_refused:
+  for term: Priv.LicenseTerm
+  for hu: Bool
+  for hb: Bool
+  for bwu: Bool
+  for he: Bool
+  for be: Bool
+  for wg: Bool
+  {Priv.entitlement_grant_active(term, hu, hb, bwu, he, be, wg, False{}) == False{} : Bool}
+
+law entitlement_perpetual_missing_build_date_refused:
+  for bwu: Bool
+  for he: Bool
+  for be: Bool
+  for wg: Bool
+  for gc: Bool
+  {Priv.entitlement_grant_active(Priv.TermPerpetual{}, True{}, False{}, bwu, he, be, wg, gc) == False{} : Bool}
+
+law entitlement_perpetual_past_updates_until_refused:
+  for hb: Bool
+  for he: Bool
+  for be: Bool
+  for wg: Bool
+  for gc: Bool
+  {Priv.entitlement_grant_active(Priv.TermPerpetual{}, True{}, hb, False{}, he, be, wg, gc) == False{} : Bool}
+
+law entitlement_perpetual_expired_refused:
+  for hu: Bool
+  for hb: Bool
+  for bwu: Bool
+  for wg: Bool
+  for gc: Bool
+  {Priv.entitlement_grant_active(Priv.TermPerpetual{}, hu, hb, bwu, True{}, False{}, wg, gc) == False{} : Bool}
+
+law entitlement_trial_never_uses_grace:
+  for hu: Bool
+  for hb: Bool
+  for bwu: Bool
+  for he: Bool
+  for wg: Bool
+  for gc: Bool
+  {Priv.entitlement_grant_active(Priv.TermTrial{}, hu, hb, bwu, he, False{}, wg, gc) == False{} : Bool}
+
+law entitlement_subscription_past_grace_refused:
+  for hu: Bool
+  for hb: Bool
+  for bwu: Bool
+  for he: Bool
+  for gc: Bool
+  {Priv.entitlement_grant_active(Priv.TermSubscription{}, hu, hb, bwu, he, False{}, False{}, gc) == False{} : Bool}
+
+law entitlement_subscription_allowed_within_grace:
+  for hu: Bool
+  for hb: Bool
+  for bwu: Bool
+  for be: Bool
+  {Priv.entitlement_grant_active(Priv.TermSubscription{}, hu, hb, bwu, True{}, be, True{}, True{}) == True{} : Bool}
+
+law entitlement_perpetual_valid_active:
+  {Priv.entitlement_grant_active(Priv.TermPerpetual{}, True{}, True{}, True{}, True{}, True{}, False{}, True{}) == True{} : Bool}
+
+# Instance-wide sealed-domain constraints (SPLIT §5.4): sealed domain forbids full access and unsandboxed CLIs instance-wide.
+law sealed_domain_forbids_full_access:
+  for unsandboxed: Bool
+  {Priv.instance_constraints_ok(True{}, True{}, unsandboxed) == False{} : Bool}
+
+law sealed_domain_forbids_unsandboxed_cli:
+  for full: Bool
+  {Priv.instance_constraints_ok(True{}, full, True{}) == False{} : Bool}
+
+law sealed_domain_allows_sandboxed_below_full:
+  {Priv.instance_constraints_ok(True{}, False{}, False{}) == True{} : Bool}
+
+law no_sealed_domain_imposes_no_instance_restriction:
+  for full: Bool
+  for unsandboxed: Bool
+  {Priv.instance_constraints_ok(False{}, full, unsandboxed) == True{} : Bool}
+
+# M3 approval enforcement (SPLIT §8.3): requires unconditional baseline pass, runtime + export ready, and server-issued unused record.
+law m3_approval_refused_on_baseline_fail:
+  for rr: Bool
+  for er: Bool
+  for si: Bool
+  {Priv.m3_approval_allowed(False{}, rr, er, si) == False{} : Bool}
+
+law m3_approval_refused_without_runtime:
+  for bp: Bool
+  for er: Bool
+  for si: Bool
+  {Priv.m3_approval_allowed(bp, False{}, er, si) == False{} : Bool}
+
+law m3_approval_refused_without_export:
+  for bp: Bool
+  for rr: Bool
+  for si: Bool
+  {Priv.m3_approval_allowed(bp, rr, False{}, si) == False{} : Bool}
+
+law m3_approval_refused_forged_or_replayed:
+  for bp: Bool
+  for rr: Bool
+  for er: Bool
+  {Priv.m3_approval_allowed(bp, rr, er, False{}) == False{} : Bool}
+
+law m3_approval_allowed_when_all_hold:
+  {Priv.m3_approval_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# Sealed launch specification gate (SPLIT §5.5): requires attestation ok, safe plan, clean env, and allowlisted stdio channel.
+law sealed_launch_refused_on_failed_attestation:
+  for ps: Bool
+  for ec: Bool
+  for sa: Bool
+  {Priv.sealed_launch_ok(False{}, ps, ec, sa) == False{} : Bool}
+
+law sealed_launch_refused_on_unsafe_plan:
+  for ao: Bool
+  for ec: Bool
+  for sa: Bool
+  {Priv.sealed_launch_ok(ao, False{}, ec, sa) == False{} : Bool}
+
+law sealed_launch_refused_on_dirty_env:
+  for ao: Bool
+  for ps: Bool
+  for sa: Bool
+  {Priv.sealed_launch_ok(ao, ps, False{}, sa) == False{} : Bool}
+
+law sealed_launch_refused_on_disallowed_stdio:
+  for ao: Bool
+  for ps: Bool
+  for ec: Bool
+  {Priv.sealed_launch_ok(ao, ps, ec, False{}) == False{} : Bool}
+
+law sealed_launch_allowed_when_all_hold:
+  {Priv.sealed_launch_ok(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+# Private workspace zero-exposure gate: community-core (unregistered), unlicensed, or tampered builds NEVER allow private workspaces.
+law private_workspace_refused_in_community_core:
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for g: Priv.Grant
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.private_workspace_allowed(Priv.capability_state(False{}, api_ok, integrity_ok, g, pl, pg, h)) == False{} : Bool}
+
+law private_workspace_refused_without_license:
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.private_workspace_allowed(Priv.capability_state(True{}, api_ok, integrity_ok, Priv.GrantNone{}, pl, pg, h)) == False{} : Bool}
+
+law private_workspace_refused_when_expired:
+  for api_ok: Bool
+  for integrity_ok: Bool
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.private_workspace_allowed(Priv.capability_state(True{}, api_ok, integrity_ok, Priv.GrantExpired{}, pl, pg, h)) == False{} : Bool}
+
+law private_workspace_refused_when_tampered:
+  for api_ok: Bool
+  for g: Priv.Grant
+  for pl: Bool
+  for pg: Bool
+  for h: Priv.Health
+  {Priv.private_workspace_allowed(Priv.capability_state(True{}, api_ok, False{}, g, pl, pg, h)) == False{} : Bool}
+
+law platform_gate_allows_private_workspace_on_desktop:
+  {Bool.and(
+    Priv.default_platform_gate(Priv.HostLinux{}, Priv.CapPrivateWorkspace{}),
+    Bool.and(
+      Priv.default_platform_gate(Priv.HostDarwin{}, Priv.CapPrivateWorkspace{}),
+      Priv.default_platform_gate(Priv.HostWin32{}, Priv.CapPrivateWorkspace{})
+    )
+  ) == True{} : Bool}

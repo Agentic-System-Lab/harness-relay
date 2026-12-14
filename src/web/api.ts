@@ -6,6 +6,9 @@ import type {
   PublishRequest,
   PublishSettingsView,
   RenderRegion,
+  PrivacyMode,
+  PrivacyView,
+  VoiceScope,
 } from '../shared/types';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
 import { AUTH_KEY_HEADER, SIGNED_OUT } from '../shared/auth';
@@ -405,7 +408,7 @@ export const api = {
   // signing in
   /** Whether the server knows this browser (always, when it takes no sign-in). */
   /** Whether this browser is signed in, and whether the desktop app started the server (no terminal then). */
-  authStatus: () => request<{ signedIn: boolean; desktop?: boolean }>('GET', '/api/auth'),
+  authStatus: () => request<{ signedIn: boolean; desktop?: boolean; sealed?: boolean }>('GET', '/api/auth'),
   /** Signs this browser in with a one-time code; the server sets its cookie, the key is kept here. */
   signIn: (code: string) =>
     whileSigningIn(
@@ -587,10 +590,11 @@ export const api = {
     createRoot = false,
     attachments?: AttachmentUpload[],
     permission?: PermissionLevel,
-    more: { review?: TaskReview; start?: ProjectStart; budget?: BudgetLimit | null } = {},
+    more: { review?: TaskReview; start?: ProjectStart; budget?: BudgetLimit | null; privacy?: PrivacyMode } = {},
   ) =>
     request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
       task,
+      ...(more.privacy ? { privacy: more.privacy } : {}),
       ...(goal !== undefined ? { goal } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
@@ -626,7 +630,8 @@ export const api = {
       renameMentions,
     }),
   /** The folder New project suggests for a project named `name` (in the default folder, or beside its repository). */
-  projectFolder: (name: string) => request<{ path: string }>('GET', `/api/project-folder?name=${encodeURIComponent(name)}`),
+  projectFolder: (name: string, privateProject = false) =>
+    request<{ path: string }>('GET', `/api/project-folder?${new URLSearchParams({ name, ...(privateProject ? { private: '1' } : {}) })}`),
   dropProjectPlan: (id: string) => request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/plan`),
   reviewProject: (id: string, version: string | null, context: string, initial = false) =>
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments`, {
@@ -1304,7 +1309,11 @@ export const api = {
   uninstallVoiceDiarization: () => request<VoiceStatus>('DELETE', '/api/voice/diarization'),
   prepareVoice: (opts?: { diarization?: boolean }) => request<{ ok: true }>('POST', '/api/voice/prepare', opts),
   /** `audio`: base64 16 kHz mono WAV. */
-  transcribe: (audio: string) => request<{ text: string }>('POST', '/api/voice/transcribe', { audio }),
+  /** `scope`: the chat or project it is for; a private project's speech is never sent to a service. */
+  transcribe: (audio: string, scope?: VoiceScope) => request<{ text: string }>('POST', '/api/voice/transcribe', { audio, ...scope }),
+  privacy: () => request<PrivacyView>('GET', '/api/privacy'),
+  sealedLink: (opts?: { projectId?: string; projectName?: string; tab?: string; lang?: string }) =>
+    request<{ url: string }>('POST', '/api/privacy/sealed-link', opts ?? {}),
 
   // meeting notes
   activeMeeting: () => request<{ active: ActiveMeetingSummary | null }>('GET', '/api/meetings/active'),

@@ -34,6 +34,7 @@ import type { ConvStatus } from '../locales/zh-TW';
 import { convStatus, relativeTime, statusLabel } from '../util';
 import {
   BoardIcon,
+  LockIcon,
   BranchIcon,
   ChevronIcon,
   ClockIcon,
@@ -403,13 +404,16 @@ export function SidebarGroups({
     const current = shownIn.get(c.id) ?? null;
     const to = (id: string | null) => () => void move(c.id, id);
     return [
-      ...projects.map(({ group: g }) => ({
-        key: g!.id,
-        label: g!.name,
-        icon: <BoardIcon size={15} />,
-        checked: current === g!.id,
-        onSelect: to(g!.id),
-      })),
+      // No chat moves into a private project: it is made there (docs/architecture.md, "Private projects").
+      ...projects
+        .filter(({ group: g }) => !g!.task?.privacy)
+        .map(({ group: g }) => ({
+          key: g!.id,
+          label: g!.name,
+          icon: <BoardIcon size={15} />,
+          checked: current === g!.id,
+          onSelect: to(g!.id),
+        })),
       ...plain.map(({ group: g }) => ({
         key: g!.id,
         label: g!.name,
@@ -431,6 +435,8 @@ export function SidebarGroups({
     const isPinned = pinnedAt(c, pins) !== undefined;
     const pinLabel = isPinned ? t.sidebar.unpin(c.title) : t.sidebar.pin(c.title);
     const family = sizes.get(c.id) ?? 1;
+    // A private project's chat never leaves it.
+    const inPrivate = Boolean(groups.find((g) => g.id === shownIn.get(c.id))?.task?.privacy);
     const items: MenuItem[] = [
       {
         key: 'pin',
@@ -440,7 +446,7 @@ export function SidebarGroups({
         onSelect: () => onPin(c.id, !isPinned),
       },
       { key: 'branch', label: t.branchDialog.open, icon: <BranchIcon size={15} />, onSelect: () => onBranch(c.id, c.title) },
-      ...(groups.length > 0
+      ...(groups.length > 0 && !inPrivate
         ? [
             {
               key: 'move',
@@ -587,9 +593,14 @@ export function SidebarGroups({
         icon: <PencilIcon size={14} />,
         onSelect: () => setRenaming(group.id),
       },
-      project
-        ? { key: 'plain', label: t.taskGroup.turnBack, icon: <FolderIcon size={15} />, onSelect: () => void turnPlain(group) }
-        : { key: 'make', label: t.taskGroup.make, icon: <BoardIcon size={15} />, onSelect: () => setMaking(group) },
+      // A private project stays one while it lives.
+      ...(group.task?.privacy
+        ? []
+        : [
+            project
+              ? { key: 'plain', label: t.taskGroup.turnBack, icon: <FolderIcon size={15} />, onSelect: () => void turnPlain(group) }
+              : { key: 'make', label: t.taskGroup.make, icon: <BoardIcon size={15} />, onSelect: () => setMaking(group) },
+          ]),
       {
         key: 'delete',
         label: project ? t.sidebar.deleteProject : t.sidebar.deleteGroup,
@@ -641,6 +652,12 @@ export function SidebarGroups({
                   <BoardIcon size={14} />
                 </span>
                 <span className="group-name">{group.name}</span>
+                {group.task?.privacy && (
+                  <span className="private-mark" title={t.taskGroup.privacy.badgeTitle}>
+                    <LockIcon size={13} />
+                    <span className="visually-hidden">{t.taskGroup.privacy.badge}</span>
+                  </span>
+                )}
                 {status && <StatusDot status={status} title={t.sidebar.status[status]} />}
                 {aside}
                 <span className="group-open" aria-hidden>

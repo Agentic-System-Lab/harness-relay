@@ -464,8 +464,12 @@ export class LongTermMemory {
   private async tidy(lang: Lang, signal: AbortSignal): Promise<void> {
     const meta = this.meta();
     const all = this.store.memoryNotes();
-    // The newest notes that agents get: those waiting for the user are the user's to decide.
-    const notes = all.filter((n) => n.state === 'active').slice(0, MEMORY_LIMITS.tidyNotes);
+    // The newest notes that agents get: those waiting for the user are the user's to decide. None from a private
+    // project's chat (none is kept from one: `takeMemory()`), whose words never go to the lead member.
+    const closed = this.store.privateConversationIds();
+    const notes = all
+      .filter((n) => n.state === 'active' && !(n.conversationId && closed.has(n.conversationId)))
+      .slice(0, MEMORY_LIMITS.tidyNotes);
     if (!notes.length) return;
     const since = meta.lastTidy?.at ?? 0;
     const sources = notes
@@ -477,6 +481,7 @@ export class LongTermMemory {
       });
     const lead = this.settings.lead;
     let reply = '';
+    // egress: the notes agents get and the chats they came from, private projects' chats left out above.
     await runners[lead.provider].run({
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),

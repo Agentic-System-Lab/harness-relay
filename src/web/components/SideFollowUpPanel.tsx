@@ -390,7 +390,7 @@ export function SideFollowUpPanel({
                   }}
                 />
                 <div className="side-follow-up-actions">
-                  <VoiceButton onText={insertVoice} onError={setError} />
+                  <VoiceButton onText={insertVoice} onError={setError} scope={{ conversationId: convId }} />
                   {streaming && thread ? (
                     <button
                       type="button"

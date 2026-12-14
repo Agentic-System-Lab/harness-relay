@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
@@ -132,6 +133,44 @@ import { MeetingService } from '../src/server/meetings';
 import { resolveCloudApi, VoiceService } from '../src/server/voice';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
+import { privacyChange, privateLevelAllowed, privateMoveAllowed } from '../src/shared/privacy';
+import { CHANNELS, channelOpen, type Channel } from '../src/server/privacy/channels';
+import { assertDestination, type Destination } from '../src/server/privacy/egressGate';
+import { privacyReadiness } from '../src/server/privacy/membership';
+import {
+  defaultPlatformGate,
+  isCapabilityReady,
+  privateWorkspaceAllowed,
+  resolveCapability,
+  type CapabilityHealth,
+} from '../src/server/privacy/capabilities';
+import { evaluateCloudSend } from '../src/server/privacy/baseline';
+import { issueApproval, verifyApproval } from '../src/server/privacy/approval';
+import {
+  MIN_READER_VERSION,
+  checkReaderVersion,
+  instancePrivacyConstraints,
+  validateDomainSeparation,
+} from '../src/server/privacy/domains';
+import { hasForwardedHeaders, sealedOperationAllowed, validateSealedBind } from '../src/server/privacy/sealedListener';
+import { attestSealedRuntime, type NamespaceInodes } from '../src/server/privacy/attest';
+import { ACTIVATION_HOST, buildActivationRequest } from '../src/server/privacy/activation';
+import { buildSealedLaunchSpec } from '../src/server/privacy/sealedLaunch';
+import { createSealedApp } from '../src/server/privacy/sealedApp';
+import { bootstrapPrivacyRuntime } from '../src/server/privacy/runtime';
+import {
+  OfflineEntitlementService,
+  formatLicenseEnvelope,
+  type LicensePayload,
+  type LicenseTerm,
+  type SealedRunPlan,
+} from '../src/server/extensions/contracts';
+import {
+  LOCAL_FIRST_CAPABILITIES,
+  type CapabilityState,
+  type CommercialModuleManifest,
+  type EntitlementGrant,
+} from '../src/shared/extensions';
 import {
   foldsAway,
   needsYou,
@@ -4656,6 +4695,596 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('matches private projects: channels, the one gate, readiness, a project’s privacy and moves', async () => {
+    const priv = await load('privacy');
+    const bools = [false, true];
+    const passes = (fn: () => void) => {
+      try {
+        fn();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    // Every channel, by its kind in the model: a new channel must be put in one (this record is exhaustive).
+    const kinds: Record<Channel, string> = {
+      'lead.title': 'ChLead',
+      'lead.team': 'ChLead',
+      'lead.review': 'ChLead',
+      'lead.approvals': 'ChLead',
+      'lead.skill': 'ChLead',
+      'lead.drafts': 'ChLead',
+      'lead.project': 'ChLead',
+      'lead.organize': 'ChLead',
+      decision: 'ChServerModel',
+      rlm: 'ChServerModel',
+      'voice.cloud': 'ChServerModel',
+      memory: 'ChCrossChat',
+      suggestions: 'ChCrossChat',
+      agentsview: 'ChCrossChat',
+      'notifications.text': 'ChCrossChat',
+      gateway: 'ChTool',
+      mcp: 'ChTool',
+      computer: 'ChTool',
+      preview: 'ChTool',
+      commands: 'ChTool',
+      schedule: 'ChTool',
+      share: 'ChTool',
+      branch: 'ChLeave',
+      move: 'ChLeave',
+    };
+    expect(Object.keys(kinds).sort()).toEqual([...CHANNELS].sort());
+    for (const p of bools) {
+      const privacy = p ? ('M1' as const) : undefined;
+      for (const ch of CHANNELS) {
+        const kind = { $: kinds[ch] };
+        expect(priv.channel_open!(p, kind), ch).toBe(channelOpen(privacy, ch));
+        // The lead member's runs and the server's own models, through the one gate.
+        if (ch.startsWith('lead.') || ['decision', 'rlm', 'voice.cloud'].includes(ch)) {
+          const dest = (ch.startsWith('lead.') ? { kind: 'lead', channel: ch } : { kind: 'model', channel: ch }) as Destination;
+          expect(
+            passes(() => assertDestination(privacy, dest)),
+            ch,
+          ).toBe(priv.server_run_allowed!(p, kind));
+        }
+      }
+    }
+    // A member's turn: the gate as the orchestrator calls it before each one.
+    const endpoints = [
+      { id: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1' },
+      { id: 'lab', baseUrl: 'https://models.example.com/v1' },
+    ];
+    const clis = [
+      ['CliOpen', 'opencode'],
+      ['CliOther', 'claude'],
+    ] as const;
+    const models = [
+      ['ModelNone', undefined],
+      ['ModelApi', 'openai/gpt-5'],
+      ['ModelUnknown', 'gone/qwen3'],
+      ['ModelRemote', 'lab/qwen3'],
+      ['ModelLocal', 'ollama/qwen3'],
+    ] as const;
+    const levels = [
+      ['LvReadOnly', 'read-only'],
+      ['LvEdit', 'edit'],
+      ['LvAuto', 'auto'],
+      ['LvFull', 'full'],
+    ] as const;
+    for (const [levelTag, level] of levels) expect(priv.level_allowed!({ $: levelTag })).toBe(privateLevelAllowed(level));
+    for (const p of bools)
+      for (const ready of bools)
+        for (const [cliTag, provider] of clis)
+          for (const [modelTag, model] of models)
+            for (const [levelTag, level] of levels) {
+              const member = { name: 'M', provider, ...(model ? { model } : {}) };
+              const dest: Destination = { kind: 'member', member, endpoints, level, readiness: { ready } };
+              expect(
+                passes(() => assertDestination(p ? 'M1' : undefined, dest)),
+                `${p} ${ready} ${cliTag} ${modelTag} ${levelTag}`,
+              ).toBe(priv.member_allowed!(p, ready, { $: cliTag }, { $: modelTag }, { $: levelTag }));
+            }
+    // Readiness.
+    for (const envKeys of bools)
+      for (const remote of bools)
+        for (const tailscale of bools)
+          for (const windows of bools) {
+            const ready = privacyReadiness({
+              env: envKeys ? { OPENAI_API_KEY: 'k' } : {},
+              host: remote ? '0.0.0.0' : '127.0.0.1',
+              allowedHosts: [],
+              tailscale,
+              platform: windows ? 'win32' : 'darwin',
+            }).ready;
+            expect(ready).toBe(priv.ready!(envKeys, remote, tailscale, windows));
+          }
+    // A project's privacy, as `Store.setTaskGroup()` changes it.
+    for (const wasPrivate of bools)
+      for (const wasProject of bools)
+        for (const hasChats of bools)
+          for (const on of bools)
+            for (const makePrivate of bools) {
+              const ts = privacyChange({ wasPrivate, wasProject, hasChats, on, makePrivate });
+              const bend = priv.privacy_change!(wasPrivate, wasProject, hasChats, on, makePrivate) as { $: string; private?: boolean };
+              expect(ts ? { $: 'PrivacyKept', private: ts.private } : { $: 'PrivacyRefused' }).toEqual(bend);
+            }
+    // A chat's move, as `Store.relocate()` allows it.
+    for (const same of bools)
+      for (const fromPrivate of bools)
+        for (const toPrivate of bools)
+          for (const said of bools)
+            expect(privateMoveAllowed({ same, fromPrivate, toPrivate, said })).toBe(priv.move_allowed!(same, fromPrivate, toPrivate, said));
+
+    // Commercial capability state & readiness (`resolveCapability`, `isCapabilityReady`).
+    const grants: readonly [string, EntitlementGrant][] = [
+      ['GrantActive', 'active'],
+      ['GrantNone', 'none'],
+      ['GrantExpired', 'expired'],
+      ['GrantInvalid', 'invalid'],
+      ['GrantNotInPlan', 'not-in-plan'],
+    ];
+    const healths: readonly [string, CapabilityHealth][] = [
+      ['HealthOk', { ok: true }],
+      ['HealthAttestation', { ok: false, reason: 'attestation' }],
+      ['HealthRuntimeDown', { ok: false, reason: 'runtime-down' }],
+    ];
+    const capStateTag = (s: CapabilityState): string => {
+      if (s.status === 'absent') return 'CapAbsent';
+      if (s.status === 'ready') return 'CapReady';
+      if (s.status === 'locked') {
+        return {
+          'no-license': 'CapLockedNoLicense',
+          expired: 'CapLockedExpired',
+          invalid: 'CapLockedInvalid',
+          'not-in-plan': 'CapLockedNotInPlan',
+        }[s.reason];
+      }
+      return {
+        platform: 'CapUnhealthyPlatform',
+        attestation: 'CapUnhealthyAttestation',
+        'runtime-down': 'CapUnhealthyRuntimeDown',
+        version: 'CapUnhealthyVersion',
+        integrity: 'CapUnhealthyIntegrity',
+      }[s.reason];
+    };
+    for (const registered of bools) {
+      for (const apiOk of bools) {
+        const manifest: CommercialModuleManifest | undefined = registered
+          ? {
+              module_id: 'local-first-pro',
+              line: 'local-first',
+              min_tier: 'personal',
+              capabilities: ['local-first.sealed-runtime'],
+              platforms: ['linux'],
+              extension_api: apiOk ? '^1.0.0' : '^2.0.0',
+            }
+          : undefined;
+        for (const integrityOk of bools) {
+          for (const [grantTag, grant] of grants) {
+            for (const platformListed of bools) {
+              for (const platformGate of bools) {
+                for (const [healthTag, health] of healths) {
+                  const tsState = resolveCapability({
+                    capability: 'local-first.sealed-runtime',
+                    manifest,
+                    coreApiVersion: '1.0.0',
+                    integrityVerified: integrityOk,
+                    grant,
+                    platform: platformListed ? 'linux' : 'darwin',
+                    platformGatePassed: platformGate,
+                    health,
+                  });
+                  const bendState = priv.capability_state!(registered, apiOk, integrityOk, { $: grantTag }, platformListed, platformGate, {
+                    $: healthTag,
+                  }) as { $: string };
+                  expect(capStateTag(tsState)).toBe(bendState.$);
+                  expect(isCapabilityReady(tsState)).toBe(priv.capability_ready!(bendState));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Per-capability platform gate (`defaultPlatformGate`, 4 platforms x 5 capabilities = 20 states).
+    const hostPlatforms = [
+      ['HostLinux', 'linux'],
+      ['HostDarwin', 'darwin'],
+      ['HostWin32', 'win32'],
+      ['HostUnknown', 'freebsd'],
+    ] as const;
+    const caps = [
+      ['CapPrivateWorkspace', 'local-first.private-workspace'],
+      ['CapSealedRuntime', 'local-first.sealed-runtime'],
+      ['CapCloudBridge', 'local-first.cloud-bridge'],
+      ['CapExport', 'local-first.export'],
+      ['CapLedgerView', 'local-first.ledger-view'],
+    ] as const;
+    for (const [hostTag, tsHost] of hostPlatforms) {
+      for (const [capTag, tsCap] of caps) {
+        expect(defaultPlatformGate(tsHost, tsCap)).toBe(priv.default_platform_gate!({ $: hostTag }, { $: capTag }));
+      }
+    }
+    // `privateWorkspaceAllowed` exact parity across all CapState variants.
+    const capStates: readonly [string, Parameters<typeof privateWorkspaceAllowed>[0]][] = [
+      ['CapAbsent', { status: 'absent' }],
+      ['CapLockedNoLicense', { status: 'locked', reason: 'no-license' }],
+      ['CapLockedExpired', { status: 'locked', reason: 'expired' }],
+      ['CapLockedInvalid', { status: 'locked', reason: 'invalid' }],
+      ['CapLockedNotInPlan', { status: 'locked', reason: 'not-in-plan' }],
+      ['CapUnhealthyPlatform', { status: 'unhealthy', reason: 'platform' }],
+      ['CapUnhealthyAttestation', { status: 'unhealthy', reason: 'attestation' }],
+      ['CapUnhealthyRuntimeDown', { status: 'unhealthy', reason: 'runtime-down' }],
+      ['CapUnhealthyVersion', { status: 'unhealthy', reason: 'version' }],
+      ['CapUnhealthyIntegrity', { status: 'unhealthy', reason: 'integrity' }],
+      ['CapReady', { status: 'ready' }],
+    ];
+    for (const [tag, state] of capStates) {
+      expect(privateWorkspaceAllowed(state)).toBe(priv.private_workspace_allowed!({ $: tag }));
+    }
+
+    // Cloud input check gate (`evaluateCloudSend`).
+    const verdicts = [
+      ['CheckerPass', { verdict: 'pass' as const }],
+      ['CheckerDeny', { verdict: 'deny' as const, categories: ['vault-entity' as const] }],
+      ['CheckerError', 'error' as const],
+    ] as const;
+    for (const capReady of bools) {
+      for (const basePass of bools) {
+        for (const [tag, checkerVerdict] of verdicts) {
+          const decision = evaluateCloudSend({
+            capabilityReady: capReady,
+            baseline: basePass ? { verdict: 'pass', categories: [] } : { verdict: 'deny', categories: ['credential'] },
+            checkerVerdict,
+          });
+          expect(decision.allowed).toBe(priv.cloud_check_verdict!(capReady, basePass, { $: tag }));
+        }
+      }
+    }
+
+    // Digest-bound approval (`verifyApproval`).
+    const issued = issueApproval({ payload: 'sanitized summary', destination: 'cloud-a', mode: 'M3' }, { now: 1000, ttlMs: 5000 });
+    for (const digestOk of bools) {
+      for (const destOk of bools) {
+        for (const modeOk of bools) {
+          for (const expired of bools) {
+            const res = verifyApproval(
+              issued,
+              {
+                payload: digestOk ? 'sanitized summary' : 'tampered summary',
+                destination: destOk ? 'cloud-a' : 'cloud-b',
+                mode: modeOk ? 'M3' : 'M2',
+              },
+              expired ? 7000 : 2000,
+            );
+            expect(res.ok).toBe(priv.approval_valid!(digestOk, destOk, modeOk, expired));
+          }
+        }
+      }
+    }
+
+    // Dual storage domain separation (`validateDomainSeparation`, `checkReaderVersion`).
+    const stdDir = join(tmpdir(), 'relay-bend-standard');
+    const sepSealedDir = join(tmpdir(), 'relay-bend-sealed');
+    const nestedSealedDir = join(stdDir, 'sealed');
+    for (const ov of bools) {
+      for (const isProd of bools) {
+        for (const usesStoresDir of bools) {
+          for (const allowTestStores of bools) {
+            for (const readerOk of bools) {
+              let sepOk = true;
+              try {
+                validateDomainSeparation(stdDir, ov ? nestedSealedDir : sepSealedDir, {
+                  ...(usesStoresDir ? { storesDir: join(tmpdir(), 'relay-bend-stores') } : {}),
+                  allowTestStoresDir: allowTestStores,
+                  nodeEnv: isProd ? 'production' : 'test',
+                });
+              } catch {
+                sepOk = false;
+              }
+              const verOk = checkReaderVersion(readerOk ? MIN_READER_VERSION : MIN_READER_VERSION + 1).ok;
+              expect(sepOk && verOk).toBe(priv.domain_separation_ok!(ov, isProd, usesStoresDir, allowTestStores, readerOk));
+            }
+          }
+        }
+      }
+    }
+
+    // Dedicated sealed listener bind (`validateSealedBind`, `hasForwardedHeaders`).
+    for (const isLoopback of bools) {
+      for (const samePort of bools) {
+        for (const hasFwd of bools) {
+          const bindOk = validateSealedBind(isLoopback ? '127.0.0.1' : '0.0.0.0', samePort ? 8787 : 8799, 8787).ok;
+          const cleanHeaders = !hasForwardedHeaders(hasFwd ? { 'X-Forwarded-For': '10.0.0.1' } : {});
+          expect(bindOk && cleanHeaders).toBe(priv.sealed_bind_valid!(isLoopback, samePort, hasFwd));
+        }
+      }
+    }
+
+    // Closed operation allowlist (`sealedOperationAllowed`).
+    const sealedOps = [
+      ['SealedOpRead', 'view'],
+      ['SealedOpMutate', 'send'],
+      ['SealedOpM3Approve', 'm3-approve'],
+      ['SealedOpForbidden', 'tailscale'],
+    ] as const;
+    for (const [opTag, opName] of sealedOps) {
+      for (const onSealed of bools) {
+        for (const runtimeReady of bools) {
+          for (const exportReady of bools) {
+            expect(sealedOperationAllowed(opName, { onSealedListener: onSealed, runtimeReady, exportReady })).toBe(
+              priv.sealed_operation_allowed!({ $: opTag }, onSealed, runtimeReady, exportReady),
+            );
+          }
+        }
+      }
+    }
+
+    // Linux runtime attestation (`attestSealedRuntime`), testing BOTH `/proc/net/dev` and `/proc/net/route` failures.
+    const loDev = 'Inter-| Receive | Transmit\n face |bytes|bytes\n lo: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n';
+    const ethDev = `${loDev} eth0: 10 0 0 0 0 0 0 0 10 0 0 0 0 0 0 0\n`;
+    const cleanRoute = 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n';
+    const ethRoute = `${cleanRoute}eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n`;
+    const goodMounts = '22 1 0:21 / /workspace rw,nosuid - tmpfs tmpfs rw\n';
+    const badMounts = `${goodMounts}23 22 0:22 / /run/docker.sock rw - tmpfs tmpfs rw\n`;
+    const nsA: NamespaceInodes = { user: 'user:[1]', pid: 'pid:[2]', net: 'net:[3]', mnt: 'mnt:[4]' };
+    const nsB: NamespaceInodes = { user: 'user:[1]', pid: 'pid:[2]', net: 'net:[999]', mnt: 'mnt:[4]' };
+    for (const platformOk of bools) {
+      for (const procReadable of bools) {
+        for (const netFailMode of ['ok', 'dev', 'route'] as const) {
+          const netLoOnly = netFailMode === 'ok';
+          for (const mountsOk of bools) {
+            for (const envOk of bools) {
+              for (const inodesMatch of bools) {
+                const res = attestSealedRuntime({
+                  platform: platformOk ? 'linux' : 'darwin',
+                  kernelRelease: platformOk ? '6.8.0-generic' : '5.2.0',
+                  procNetDev: procReadable ? (netFailMode === 'dev' ? ethDev : loDev) : null,
+                  procNetRoute: procReadable ? (netFailMode === 'route' ? ethRoute : cleanRoute) : null,
+                  mountInfo: procReadable ? (mountsOk ? goodMounts : badMounts) : null,
+                  allowedMountPrefixes: ['/workspace'],
+                  env: envOk ? { PATH: '/usr/bin' } : { LD_PRELOAD: '/tmp/hook.so' },
+                  nsBefore: procReadable ? nsA : null,
+                  nsAfter: procReadable ? (inodesMatch ? nsA : nsB) : null,
+                });
+                expect(res.ok, `${netFailMode}`).toBe(
+                  priv.attestation_ok!(platformOk, procReadable, netLoOnly, mountsOk, envOk, inodesMatch),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // PA-13 license activation channel (`buildActivationRequest`, `validateActivationPayload`, `validateActivationContext`).
+    const validActPayload = {
+      activation_code: 'ACT-1234',
+      install_public_key: 'pub-key-b64',
+      pop_signature: 'sig-b64',
+      product: 'local-first',
+      kid: 'k-2026',
+    };
+    const extraKeyActPayload = { ...validActPayload, extra_field: 'nope' };
+    for (const inPrivateTurn of bools) {
+      for (const pinnedHost of bools) {
+        for (const exactFiveKeys of bools) {
+          for (const hasQuery of bools) {
+            for (const hasCookie of bools) {
+              for (const hasWorkspaceHeader of bools) {
+                let tsAllowed = true;
+                try {
+                  buildActivationRequest(exactFiveKeys ? validActPayload : extraKeyActPayload, {
+                    inPrivateTurn,
+                    url: pinnedHost ? `${ACTIVATION_HOST}/v1/activate` : 'https://evil.example/v1/activate',
+                    hasQuery,
+                    hasCookie,
+                    hasWorkspaceHeader,
+                  });
+                } catch {
+                  tsAllowed = false;
+                }
+                expect(tsAllowed).toBe(
+                  priv.activation_request_valid!(inPrivateTurn, pinnedHost, exactFiveKeys, hasQuery, hasCookie, hasWorkspaceHeader),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Offline Ed25519 entitlement grant activity (`OfflineEntitlementService`).
+    const entKeys = generateKeyPairSync('ed25519');
+    const entTerms: readonly [string, LicenseTerm][] = [
+      ['TermPerpetual', 'perpetual'],
+      ['TermSubscription', 'subscription'],
+      ['TermTrial', 'trial'],
+    ];
+    for (const [termTag, term] of entTerms) {
+      for (const hasUpdatesUntil of bools) {
+        for (const hasBuildDate of bools) {
+          for (const buildWithinUpdates of bools) {
+            for (const hasExpiresAt of bools) {
+              for (const beforeExpiry of bools) {
+                for (const withinGrace of bools) {
+                  // Subscription/trial schemas require expires_at; when beforeExpiry is true, withinGrace is implied in wall-clock time.
+                  if (beforeExpiry && !withinGrace) continue;
+                  for (const graceConfigOk of bools) {
+                    const payload: LicensePayload = {
+                      schema_version: 1,
+                      issuer: 'harness-relay-licensing',
+                      audience: 'harness-relay',
+                      kid: 'k-bend',
+                      license_id: 'lic-bend',
+                      activation_id: 'act-bend',
+                      revision: 1,
+                      installation_key_hash: 'h',
+                      issued_at: '2026-01-01T00:00:00Z',
+                      grants: [
+                        {
+                          line: 'local-first',
+                          tier: 'personal',
+                          term,
+                          ...(hasUpdatesUntil ? { updates_until: '2027-01-01T00:00:00Z' } : {}),
+                          ...(hasExpiresAt ? { expires_at: '2026-06-01T00:00:00Z' } : {}),
+                          ...(term === 'subscription' ? { grace_days: 30 } : {}),
+                        },
+                      ],
+                    };
+                    const bytes = Buffer.from(JSON.stringify(payload), 'utf8');
+                    const token = formatLicenseEnvelope('k-bend', bytes, sign(null, bytes, entKeys.privateKey));
+                    const nowMs = beforeExpiry
+                      ? Date.parse('2026-05-15T00:00:00Z')
+                      : withinGrace
+                        ? Date.parse('2026-06-15T00:00:00Z')
+                        : Date.parse('2026-08-01T00:00:00Z');
+                    const svc = new OfflineEntitlementService({
+                      publicKeys: { 'k-bend': entKeys.publicKey },
+                      token,
+                      now: () => nowMs,
+                      ...(hasBuildDate
+                        ? { buildDateMs: buildWithinUpdates ? Date.parse('2026-06-01T00:00:00Z') : Date.parse('2027-06-01T00:00:00Z') }
+                        : {}),
+                      securityGraceDays: graceConfigOk ? 0 : -1,
+                    });
+                    const tsActive = svc.grant('local-first', 'personal') === 'active';
+                    const bendActive = priv.entitlement_grant_active!(
+                      { $: termTag },
+                      hasUpdatesUntil,
+                      hasBuildDate,
+                      buildWithinUpdates,
+                      hasExpiresAt,
+                      beforeExpiry,
+                      withinGrace,
+                      graceConfigOk,
+                    );
+                    expect(tsActive).toBe(bendActive);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Instance-wide sealed-domain constraints (`instancePrivacyConstraints`).
+    for (const sealedDomain of bools) {
+      for (const isFullAccess of bools) {
+        for (const isUnsandboxedCli of bools) {
+          const c = instancePrivacyConstraints(sealedDomain);
+          const tsOk = (!isFullAccess || c.allowFullAccess) && (!isUnsandboxedCli || c.allowUnsandboxedCli);
+          expect(tsOk).toBe(priv.instance_constraints_ok!(sealedDomain, isFullAccess, isUnsandboxedCli));
+        }
+      }
+    }
+
+    // M3 approval enforcement (`createSealedApp` `/api/sealed/approvals` + `/api/sealed/approvals/verify`).
+    for (const baselinePass of bools) {
+      for (const runtimeReady of bools) {
+        for (const exportReady of bools) {
+          for (const serverIssuedUnused of bools) {
+            const rt = bootstrapPrivacyRuntime({
+              platform: 'linux',
+              entitlements: { grant: () => 'active' },
+              register: (reg) => {
+                reg.module({
+                  module_id: 'local-first-pro',
+                  line: 'local-first',
+                  min_tier: 'personal',
+                  capabilities: [...LOCAL_FIRST_CAPABILITIES],
+                  platforms: ['linux'],
+                  extension_api: '^1.0.0',
+                });
+                reg.localFirst({
+                  ...(runtimeReady
+                    ? {
+                        runtime: {
+                          prepareRun: async (req) => ({
+                            profile: 'linux-netns',
+                            holderPid: 1,
+                            inferencePid: 2,
+                            workDir: req.workDir,
+                            mounts: [req.workDir],
+                          }),
+                          healthCheck: async () => ({ ok: true }),
+                        },
+                      }
+                    : {}),
+                  ...(exportReady
+                    ? {
+                        exports: {
+                          propose: async (req) => ({
+                            payload: JSON.stringify(req.fields),
+                            destination: req.destination,
+                            mode: req.mode,
+                            digest: 'd',
+                          }),
+                        },
+                      }
+                    : {}),
+                });
+              },
+            });
+            const sealedApp = createSealedApp({ capabilities: rt.capabilities, ledger: rt.ledger, now: () => 10_000 });
+            const payloadText = baselinePass ? 'clean summary' : 'secret sk-1234567890abcdefghijklmno';
+            let verifiedOk = false;
+            const issueRes = await sealedApp.request('/api/sealed/approvals', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ payload: payloadText, destination: 'cloud-a', mode: 'M3', ttlMs: 5_000 }),
+            });
+            if (issueRes.status === 200) {
+              const issuedRec = await issueRes.json();
+              const recordToSend = serverIssuedUnused
+                ? issuedRec
+                : issueApproval({ payload: payloadText, destination: 'cloud-a', mode: 'M3' }, { now: 10_000, ttlMs: 5_000 });
+              const verifyRes = await sealedApp.request('/api/sealed/approvals/verify', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ record: recordToSend, payload: payloadText, destination: 'cloud-a', mode: 'M3' }),
+              });
+              if (verifyRes.status === 200) {
+                verifiedOk = ((await verifyRes.json()) as { ok: boolean }).ok;
+              }
+            }
+            expect(verifiedOk).toBe(priv.m3_approval_allowed!(baselinePass, runtimeReady, exportReady, serverIssuedUnused));
+          }
+        }
+      }
+    }
+
+    // Sealed launch specification gate (`buildSealedLaunchSpec`).
+    for (const attOk of bools) {
+      for (const planSafe of bools) {
+        for (const envClean of bools) {
+          for (const stdioAllowlisted of bools) {
+            const plan: SealedRunPlan = {
+              profile: 'linux-sealed',
+              holderPid: 10,
+              inferencePid: 11,
+              workDir: '/workspace',
+              mounts: planSafe ? ['/workspace'] : ['/other'],
+              stdioChannel: stdioAllowlisted ? 'fd:3' : 'localhost:11434',
+            };
+            let tsLaunchOk = true;
+            try {
+              buildSealedLaunchSpec(plan, attOk ? { ok: true } : { ok: false, reason: 'attestation', detail: 'bad' }, {
+                allowedEnvKeys: envClean ? ['PATH'] : ['PATH', 'LD_PRELOAD'],
+                rawEnv: { PATH: '/usr/bin', LD_PRELOAD: '/tmp/hook.so' },
+              });
+            } catch {
+              tsLaunchOk = false;
+            }
+            expect(tsLaunchOk).toBe(priv.sealed_launch_ok!(attOk, planSafe, envClean, stdioAllowlisted));
+          }
+        }
+      }
     }
   });
 });

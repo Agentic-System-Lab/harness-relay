@@ -7,6 +7,7 @@ import {
   type Provider,
 } from '../shared/types';
 import { runners } from './agents';
+import { assertDestination } from './privacy/egressGate';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { decideGroup } from './decisionModel';
 import { HttpError } from './errors';
@@ -184,6 +185,9 @@ export class AutoGrouper {
    */
   start(conv: Conversation, question: string, name = false): void {
     if (this.closing || this.runs.has(conv.id) || !question.trim()) return;
+    // A private project's chat is neither sorted (it is in its project) nor named by the lead member: it keeps the
+    // title its first message gave it (docs/architecture.md, "Private projects").
+    if (this.store.privacyOf(conv.id)) return;
     // Never into a task group: only the user puts a thread in a task, with its warning.
     const groups = this.store.isSorted(conv.id) ? [] : this.store.listGroups().filter((g) => !g.task);
     const titled = name && this.settings.chatTitles ? conv.title : undefined;
@@ -229,6 +233,7 @@ export class AutoGrouper {
       leadName,
     );
     let reply = '';
+    assertDestination(this.store.privacyOf(conv.id), { kind: 'lead', channel: 'lead.title' });
     const result = await runners[lead.provider].run({
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),

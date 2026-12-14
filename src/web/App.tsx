@@ -30,6 +30,7 @@ import { NewChat, emptyChatDraft } from './components/NewChat';
 import { NewProject, emptyProjectDraft } from './components/NewProject';
 import { NewSchedule, type NewAutomationDraft } from './components/NewSchedule';
 import { SignIn } from './components/SignIn';
+import { webExtensions } from './extensions';
 import { TourNudge } from './components/TourNudge';
 import { UpdateDialog } from './components/UpdateDialog';
 import { hashFor, routeFromHash, type Route, type SettingsReturn } from './route';
@@ -77,6 +78,7 @@ import {
   pollDelay,
   readDismissed,
   shouldOffer,
+  watchVersion,
   typesText,
   writeDismissed,
 } from './update';
@@ -143,6 +145,19 @@ const LINK: LinkDeps = {
   },
 };
 
+/** Starts the server-version reload watch once on the standard listener (never on the sealed listener, which has no `/api/update`). */
+let versionWatchStarted = false;
+function ensureVersionWatch(): void {
+  if (versionWatchStarted) return;
+  versionWatchStarted = true;
+  watchVersion(api.serverVersion, () => location.reload(), {
+    on: (event, listener) => {
+      window.addEventListener(event, listener);
+      return () => window.removeEventListener(event, listener);
+    },
+  });
+}
+
 /**
  * The app once this browser is signed in; before that, the sign-in page. A sign-in link's code
  * (`#code=…`) is taken out of the address first, so it stays in neither the history nor a shared link.
@@ -152,6 +167,8 @@ export function App() {
   const [error, setError] = useState<SignInFailure>();
   /** Started by the desktop app: the sign-in page points at its menu, not at a terminal. */
   const [desktopApp, setDesktopApp] = useState(false);
+  /** Dedicated loopback sealed listener (`RELAY_SEALED_DIR`): renders only the sealed domain console. */
+  const [sealedDomain, setSealedDomain] = useState(false);
   const state = useRef(auth);
   state.current = auth;
   /** The page's first check while it runs, shared by both runs of the effect below in development (`runFirstCheck`). */
@@ -169,6 +186,8 @@ export function App() {
     // menu rather than a terminal.
     const first = runFirstCheck(start, LINK, (s) => {
       setDesktopApp(s.desktop);
+      setSealedDomain(Boolean(s.sealed));
+      if (!s.sealed) ensureVersionWatch();
       show(s);
     });
     // A link opened in a tab that shows the app already: only its fragment changes.
@@ -206,7 +225,116 @@ export function App() {
     };
     return <SignIn key={error?.message} error={error} where={where} onSignedIn={signedIn} />;
   }
+  if (sealedDomain) return <SealedConsole />;
   return <RelayApp />;
+}
+
+/** Dedicated loopback sealed-domain console (SPLIT §5.4): talks exclusively to same-origin `/api/sealed/*`. */
+function SealedConsole() {
+  const { lang, setLang } = useI18n();
+  const zh = lang === 'zh-TW';
+  const FeaturesSlot = webExtensions.settings?.features;
+  const WorkspaceSlot = webExtensions.sealed?.workspacePanel;
+  const RuntimeSlot = webExtensions.sealed?.runtimeSettings;
+  const UpgradeSlot = webExtensions.app?.upgrade;
+
+  const [statusTick, setStatusTick] = useState(0);
+  const [sealedStatus, setSealedStatus] = useState<{
+    mainPort?: number | null;
+    capabilities?: Record<string, { status: string; reason?: string }>;
+  } | null>(null);
+
+  const initialParams = useMemo(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashRaw = window.location.hash.replace(/^#\/?/, '');
+    const hashParams = new URLSearchParams(hashRaw);
+    const rawTab = searchParams.get('tab') ?? hashParams.get('tab') ?? '';
+    const rawLang = searchParams.get('lang') ?? hashParams.get('lang') ?? '';
+    return {
+      projectId: searchParams.get('project') ?? hashParams.get('project') ?? '',
+      projectName: searchParams.get('name') ?? hashParams.get('name') ?? '',
+      tab: ['license', 'vault', 'm2', 'm3', 'ledger'].includes(rawTab) ? rawTab : '',
+      lang: rawLang === 'zh-TW' || rawLang === 'en' ? (rawLang as 'zh-TW' | 'en') : null,
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialParams.lang && initialParams.lang !== lang) {
+      void setLang(initialParams.lang);
+    }
+  }, [initialParams.lang]);
+
+  useEffect(() => {
+    let live = true;
+    const key = (() => {
+      try {
+        return window.localStorage.getItem('relay:key') || '';
+      } catch {
+        return '';
+      }
+    })();
+    fetch('/api/sealed/status', {
+      credentials: 'same-origin',
+      headers: key ? { 'x-relay-key': key } : undefined,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (live && data && typeof data === 'object') setSealedStatus(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [statusTick]);
+
+  const caps = sealedStatus?.capabilities;
+  const licensed = caps?.['local-first.private-workspace']?.status === 'ready';
+  const mainPort = typeof sealedStatus?.mainPort === 'number' && sealedStatus.mainPort > 0 ? sealedStatus.mainPort : null;
+  const mainOrigin = mainPort ? `http://127.0.0.1:${mainPort}` : null;
+
+  return (
+    <main className="sealed-console" style={{ maxWidth: 880, margin: '0 auto', padding: '24px 16px', display: 'grid', gap: 16 }}>
+      <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0 }}>{zh ? 'Harness Relay 獨立密封控制台' : 'Harness Relay Sealed Console'}</h1>
+          <p className="muted small" style={{ marginTop: 6 }}>
+            {zh
+              ? '本頁面僅連接本機獨立密封監聽埠（/api/sealed/*），用於管理離線試用授權、專案敏感詞金庫、M2 雲地橋接、M3 受控降敏匯出與出站帳本。'
+              : 'Connected exclusively to the loopback sealed listener (/api/sealed/*) for offline trial licensing, entity vault, M2 cloud bridge, M3 sanitized export, and outbound ledger.'}
+          </p>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          <button type="button" className="ghost" data-testid="sealed-lang-toggle" onClick={() => void setLang(zh ? 'en' : 'zh-TW')}>
+            {zh ? 'English' : '繁體中文'}
+          </button>
+          {mainOrigin ? (
+            <a className="ghost" href={`${mainOrigin}/#/`} style={{ textDecoration: 'none', padding: '8px 12px' }}>
+              {zh ? `返回主應用 (:${mainPort})` : `Back to Main App (:${mainPort})`}
+            </a>
+          ) : null}
+        </div>
+      </header>
+      {UpgradeSlot ? <UpgradeSlot lang={lang} /> : null}
+      {FeaturesSlot ? <FeaturesSlot lang={lang} onLicenseActivated={() => setStatusTick((n) => n + 1)} /> : null}
+      {licensed && WorkspaceSlot ? (
+        <WorkspaceSlot
+          lang={lang}
+          projectId={initialParams.projectId}
+          projectName={initialParams.projectName}
+          initialTab={initialParams.tab}
+          mainOrigin={mainOrigin ?? undefined}
+          capabilities={caps}
+          onLedgerChanged={() => setStatusTick((n) => n + 1)}
+        />
+      ) : null}
+      {licensed && RuntimeSlot ? <RuntimeSlot lang={lang} refreshTick={statusTick} /> : null}
+      {!FeaturesSlot && !WorkspaceSlot && !RuntimeSlot ? (
+        <p className="muted small">
+          {zh ? '此建置為社群核心版，未包含 Pro 密封擴充模組。' : 'Community core build: no commercial sealed modules registered.'}
+        </p>
+      ) : null}
+    </main>
+  );
 }
 
 function RelayApp() {
@@ -914,6 +1042,7 @@ function RelayApp() {
                 update={update}
                 onCheckUpdate={checkUpdate}
                 onInstallUpdate={installUpdate}
+                extensions={webExtensions}
               />
             </Deferred>
           )}

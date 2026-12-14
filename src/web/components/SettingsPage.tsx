@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import type { WebExtensions } from '../extensions';
 import {
   AGENT_LIMITS,
   LANGS,
@@ -27,6 +28,7 @@ import {
   type MemorySettings,
   type MemoryView,
   type OpenProvider,
+  type PrivacyView,
   type Provider,
   type ProviderAccountView,
   type ProviderModels,
@@ -132,6 +134,8 @@ interface Props {
   onCheckUpdate: () => Promise<void>;
   /** Has the desktop app update (it asks the user first). */
   onInstallUpdate: () => Promise<void>;
+  /** Build-time web extension slots (passed from App so SettingsPage stays split from the startup chunk graph). */
+  extensions?: WebExtensions;
 }
 
 /** The CLIs with a sign-in of their own, and so with accounts and API keys (not the open agents). */
@@ -171,12 +175,35 @@ export function SettingsPage({
   update,
   onCheckUpdate,
   onInstallUpdate,
+  extensions,
 }: Props) {
   const { t, lang, setLang } = useI18n();
   const category = categoryOf(section);
   /** A language chosen whose words could not be loaded. */
   const [langFailed, setLangFailed] = useState<Lang | null>(null);
   const [backendsTick, setBackendsTick] = useState(0);
+  const FeaturesSlot = extensions?.settings?.features;
+  const RuntimeSettingsSlot = extensions?.sealed?.runtimeSettings;
+  const hasProSettings = Boolean(FeaturesSlot || RuntimeSettingsSlot);
+  const [privacyView, setPrivacyView] = useState<PrivacyView | null>(null);
+  useEffect(() => {
+    if (!hasProSettings) return;
+    let live = true;
+    api.privacy().then(
+      (v) => live && setPrivacyView(v),
+      () => live && setPrivacyView(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [hasProSettings]);
+  const openSealedConsole = useCallback(
+    async (tab?: string) => {
+      const res = await api.sealedLink({ ...(tab ? { tab } : {}), lang });
+      window.open(res.url, '_blank', 'noopener');
+    },
+    [lang],
+  );
   const returnText = settingsReturn?.page === 'new' ? t.newChat : t.newSchedule;
   // New project's page has a draft to return to, or the project (or its first chat) it made meanwhile.
   const returnLabel = settingsReturn?.createdId
@@ -655,6 +682,23 @@ export function SettingsPage({
               <PublishCard />
               <SharesCard />
               <BrowsersCard browsers={browsers} />
+              {FeaturesSlot && (
+                <FeaturesSlot
+                  lang={lang}
+                  mainListener={true}
+                  installationKeyHash={privacyView?.installationKeyHash ?? undefined}
+                  licenseStatus={privacyView?.licenseStatus}
+                  capabilities={privacyView?.capabilities}
+                  sealedPort={privacyView?.sealedPort ?? undefined}
+                  onOpenSealedConsole={privacyView?.sealedPort ? (tab?: string) => void openSealedConsole(tab) : undefined}
+                />
+              )}
+              {privacyView?.enabled && RuntimeSettingsSlot && (
+                <RuntimeSettingsSlot
+                  lang={lang}
+                  onOpenSealedConsole={privacyView?.sealedPort ? () => void openSealedConsole('ledger') : undefined}
+                />
+              )}
               <LabsCard providers={providers} catalog={catalog} />
             </CategoryPanel>
           </div>

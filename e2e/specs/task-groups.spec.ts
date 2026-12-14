@@ -1785,6 +1785,8 @@ test.describe('projects', () => {
         if (!scrolls) await expect(page.locator('.task-map-more')).toHaveCount(0);
       }
       await page.setViewportSize(viewport);
+      await expect.poll(() => view.evaluate((el) => el.scrollWidth - el.clientWidth > 0)).toBe(true);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(undefined)))));
       // A finger's swipe scrolls the map, not the page, and back the other way scrolls it back without opening the sidebar.
       if (browserName === 'chromium') {
         await browserSwipe(page, ...(await middle(view, 0.5, 0.2)), -150);

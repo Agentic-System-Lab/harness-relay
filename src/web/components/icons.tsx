@@ -191,6 +191,16 @@ export function PinIcon({ size, upright = false }: { size?: number; upright?: bo
   );
 }
 
+/** A private project (docs/architecture.md, "Private projects"): a padlock. */
+export function LockIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <rect x="5" y="10.5" width="14" height="10" rx="2.5" />
+      <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+    </Svg>
+  );
+}
+
 /** A secret an agent asks the user for: a key. */
 export function KeyIcon({ size }: { size?: number }) {
   return (

@@ -1,6 +1,6 @@
 import type { HttpBindings } from '@hono/node-server';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants as fsConstants, createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { readFile, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -29,7 +29,7 @@ import { githubSignOut, githubStatus } from './connectors/apps';
 import { draftAvailability } from './connectors/draftAvailability';
 import { HostedAppChecks } from './connectors/hostedApps';
 import { checkedVault } from './connectors/obsidian';
-import { agentFolderOptions, agentHomeWarnings, realPath, relayFolderRefusal } from './protect';
+import { agentFolderOptions, agentHomeWarnings, overlaps, realPath, relayFolderRefusal } from './protect';
 import {
   PREVIEW_NOT_READY,
   DEFAULT_ACCOUNT,
@@ -94,6 +94,7 @@ import {
   CWD_MISSING,
   type Permission,
   type PermissionLevel,
+  type PrivacyView,
   type GenerativeUiSettingsView,
   type JobsSettingsView,
   UI_LIMITS,
@@ -147,6 +148,11 @@ import type { Hub } from './hub';
 import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia } from './media';
 import { titleFrom } from '../shared/conversationTitle';
 import { HttpError, forClient, scheduleForClient, type Orchestrator, type ScheduledSend } from './orchestrator';
+import { CommercialModuleRegistry, CommunityEntitlementService } from './extensions/contracts';
+import { CapabilitiesService, privateWorkspaceAllowed } from './privacy/capabilities';
+import { PrivacyRefusal } from './privacy/policy';
+import { routeChannel } from './privacy/routes';
+import { isMainListenerSealedPath } from './privacy/sealedListener';
 import { KeyOnlyAccountError, type ProviderService } from './providers';
 import { DATA_DIR, type SettingsStore } from './settings';
 import { fileLinkCount, fileLinksIn, megabytesOver, replaceFileLinks, shareFileHref, shareSize } from '../shared/share';
@@ -321,6 +327,15 @@ export interface AppDeps {
    * request's language, or undefined when they can (a fake in tests: the real one starts a sandbox).
    */
   labsUnavailable?: () => Promise<string | undefined>;
+  /** Resolved commercial local-first capability states (`CapabilitiesService`); defaults to an empty frozen registry. */
+  capabilities?: CapabilitiesService;
+  /** Optional metadata for the dedicated loopback sealed listener (Pro builds only; absent in community-core). */
+  sealedInfo?: {
+    readonly sealedPort: () => number | null;
+    readonly installationKeyHash: string | null;
+    readonly licenseStatus: () => string | Promise<string>;
+    readonly createSealedLink?: (fragment?: string) => string | null;
+  };
 }
 
 /** A recording of the longest allowed length (16 kHz, 16-bit mono WAV) in base64, with room to spare. */
@@ -467,7 +482,16 @@ export function createApp({
     const sandbox = await sandboxAvailable();
     return sandbox.ok ? undefined : sandbox.reason;
   },
+  capabilities,
+  sealedInfo,
 }: AppDeps): Hono {
+  const defaultCapabilities =
+    capabilities ??
+    (() => {
+      const reg = new CommercialModuleRegistry();
+      reg.freeze();
+      return new CapabilitiesService({ registry: reg, entitlements: new CommunityEntitlementService() });
+    })();
   const app = new Hono();
   const baseLimits = limits ?? limitsOf(CONFIG);
   const envLimitSet: Partial<ServerLimits> =
@@ -517,6 +541,13 @@ export function createApp({
     await next();
   });
 
+  // Sealed domain API paths exist only on the dedicated sealed listener (SPLIT §5.4):
+  // on the main listener `/api/sealed` and `/api/sealed/*` always answer 404.
+  app.use('*', async (c, next) => {
+    if (isMainListenerSealedPath(c.req.path)) return c.json({ error: 'Not found' }, 404);
+    await next();
+  });
+
   app.use('/api/*', async (c, next) => {
     const host = c.req.header('host') ?? '';
     if (!hostAllowed(host)) return c.json({ error: 'Forbidden host' }, 403);
@@ -546,6 +577,34 @@ export function createApp({
       }
       await next();
     });
+  });
+
+  // A private project's chat (docs/architecture.md, "Private projects"): the routes that would open one of its closed
+  // channels (sharing, previews, the computer, automations, commands, the lead member, a move) are refused here,
+  // before their handlers, whatever the page shows (`routeChannel()`). In addition, any mutating/turn-starting route
+  // on a private chat (except `DELETE /api/conversations/:id` and `POST /api/conversations/:id/stop`) requires an
+  // active `local-first.private-workspace` capability so unlicensed / expired-trial / community-core instances can
+  // never resend, retry, branch, or drive private turns (reads remain available per LIC §4.4).
+  app.use('/api/conversations/:id/*', async (c, next) => {
+    const id = c.req.param('id');
+    const prefix = `/api/conversations/${id}`;
+    const rest = c.req.path.length > prefix.length ? c.req.path.slice(prefix.length + 1) : '';
+    const method = c.req.method.toUpperCase();
+    const channel = id ? routeChannel(method, rest) : undefined;
+    if (channel) orchestrator.privacy.assert(id!, channel);
+    if (
+      id &&
+      !['GET', 'HEAD', 'OPTIONS'].includes(method) &&
+      orchestrator.privacy.of(id) &&
+      !(rest === '' && method === 'DELETE') &&
+      !(rest === 'stop' && method === 'POST') &&
+      !(method === 'POST' && /^side-follow-ups\/[^/]+\/stop$/.test(rest))
+    ) {
+      if (!privateWorkspaceAllowed(await defaultCapabilities.state('local-first.private-workspace'))) {
+        throw new HttpError(403, t().privateRequiresLicense, 'private-unavailable');
+      }
+    }
+    await next();
   });
 
   // A write to a conversation takes the user's act as it reaches the server, before its body is read: a Stop they
@@ -665,6 +724,24 @@ export function createApp({
 
   /** The default working directories, as a new conversation gets them. */
   const defaultCwds = () => ({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds });
+  /** Whether this server may make a folder in `dir`. */
+  const writable = (dir: string) => {
+    try {
+      accessSync(dir, fsConstants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /**
+   * The folders a private project's folder may be neither in nor around (docs/architecture.md, "Private projects"):
+   * the other projects', those chats work in, and the default working directories, where every new chat starts.
+   */
+  const sharedFolders = (except?: string) => [
+    ...store.listGroups().flatMap((g) => (g.id !== except && g.task?.root ? [g.task.root] : [])),
+    ...store.listCwds(),
+    ...cwdsOf(defaultCwds()),
+  ];
   /** The default working directories after the first that exist (`~` expanded), as runs give them to the CLIs. */
   const defaultExtraDirs = () =>
     settings.defaultExtraCwds.map(expandPath).filter((dir) => {
@@ -727,6 +804,53 @@ export function createApp({
 
   app.get('/api/settings', (c) => c.json(settingsView()));
 
+  // Private projects (docs/architecture.md, "Private projects"): gated strictly behind the
+  // `local-first.private-workspace` capability. In community-core (`absent`), `/api/privacy` returns 404
+  // so unpaid/regular flows have zero discovery or execution surface for local-first / Option B.
+  app.get('/api/privacy', async (c) => {
+    const privateState = await defaultCapabilities.state('local-first.private-workspace');
+    if (privateState.status === 'absent') return c.json({ error: 'Not found' }, 404);
+    const enabled = privateWorkspaceAllowed(privateState);
+    const capabilities = await defaultCapabilities.all();
+    return c.json({
+      enabled,
+      readiness: await orchestrator.privacy.readiness(),
+      endpoints: enabled ? orchestrator.privacy.endpoints().map((e) => e.id) : [],
+      capabilities,
+      ...(sealedInfo
+        ? {
+            sealedPort: sealedInfo.sealedPort(),
+            installationKeyHash: sealedInfo.installationKeyHash,
+            licenseStatus: await sealedInfo.licenseStatus(),
+          }
+        : {}),
+    } satisfies PrivacyView);
+  });
+
+  // One-time browser sign-in link to the dedicated loopback sealed listener (Pro builds only; 404 in community-core).
+  app.post('/api/privacy/sealed-link', async (c) => {
+    const privateState = await defaultCapabilities.state('local-first.private-workspace');
+    if (privateState.status === 'absent' || !sealedInfo?.createSealedLink) {
+      return c.json({ error: 'Not found' }, 404);
+    }
+    let query: string | undefined;
+    try {
+      const b = await body<{ projectId?: unknown; projectName?: unknown; tab?: unknown; lang?: unknown }>(c);
+      const params = new URLSearchParams();
+      if (typeof b.projectId === 'string' && b.projectId.trim()) params.set('project', b.projectId.trim().slice(0, 128));
+      if (typeof b.projectName === 'string' && b.projectName.trim()) params.set('name', b.projectName.trim().slice(0, 128));
+      if (typeof b.tab === 'string' && ['license', 'vault', 'm2', 'm3', 'ledger'].includes(b.tab)) params.set('tab', b.tab);
+      if (b.lang === 'zh-TW' || b.lang === 'en') params.set('lang', b.lang);
+      const encoded = params.toString();
+      if (encoded) query = encoded;
+    } catch {
+      // Empty body is fine; open the default sealed console view.
+    }
+    const url = sealedInfo.createSealedLink(query);
+    if (!url) return c.json({ error: 'Sealed listener is not running' }, 503);
+    return c.json({ url });
+  });
+
   app.patch('/api/settings/checks-default', async (c) => {
     const patch = await body<Record<string, unknown>>(c);
     // Merge with the current default so simultaneous saves of hooks and other checks both survive.
@@ -761,6 +885,13 @@ export function createApp({
     }
     const viewUrl = b.agentsViewUrl !== undefined ? validAgentsViewUrl(b.agentsViewUrl) : undefined;
     const viewLink = b.agentsViewLink !== undefined ? validAgentsViewLink(b.agentsViewLink) : undefined;
+    // Never in or around a private project's folder: every new chat would start there. Refused before any is made.
+    if (typeof b.defaultCwd === 'string') {
+      const asked = [b.defaultCwd, ...(Array.isArray(b.defaultExtraCwds) ? b.defaultExtraCwds : [])]
+        .filter((d): d is string => typeof d === 'string' && d.trim() !== '')
+        .map((d) => expandPath(d.trim()));
+      if (orchestrator.privacy.folderOwner(asked)) throw new HttpError(409, t().privateFolder);
+    }
     // The default working directories: `defaultCwd`, then the others (none when not given with it).
     const cwds =
       b.defaultCwd !== undefined ? validDirectories(b.defaultCwd, b.defaultExtraCwds, b.createCwd === true, 'defaultCwd') : undefined;
@@ -1658,9 +1789,16 @@ export function createApp({
 
   // A recording (base64 16-bit PCM WAV) to text.
   app.post('/api/voice/transcribe', async (c) => {
-    const b = await body<{ audio?: unknown }>(c);
+    const b = await body<{ audio?: unknown; conversationId?: unknown; groupId?: unknown }>(c);
     if (typeof b.audio !== 'string' || b.audio.length > VOICE_MAX_BASE64) throw new HttpError(400, t().voiceBadAudio);
-    return c.json({ text: await voice.transcribe(Buffer.from(b.audio, 'base64')) });
+    // For a private project's chat, or its New task form: never to a transcription service (`VoiceService.transcribe()`).
+    const privacy =
+      typeof b.conversationId === 'string'
+        ? orchestrator.privacy.of(b.conversationId)
+        : typeof b.groupId === 'string'
+          ? orchestrator.privacy.ofGroup(b.groupId)
+          : undefined;
+    return c.json({ text: await voice.transcribe(Buffer.from(b.audio, 'base64'), privacy ? { privacy } : {}) });
   });
 
   // --- Meeting notes -------------------------------------------------------------
@@ -1733,7 +1871,14 @@ export function createApp({
     if (typeof b.audio !== 'string' || b.audio.length > VOICE_MAX_BASE64) throw new HttpError(400, t().voiceBadAudio);
     const startMs = typeof b.startMs === 'number' && Number.isFinite(b.startMs) && b.startMs >= 0 ? b.startMs : 0;
     const endMs = typeof b.endMs === 'number' && Number.isFinite(b.endMs) && b.endMs >= startMs ? b.endMs : startMs;
-    const result = await meetings.ingestAudio(id, { stream, wav: Buffer.from(b.audio, 'base64'), startMs, endMs });
+    const privacy = orchestrator.privacy.of(id);
+    const result = await meetings.ingestAudio(id, {
+      stream,
+      wav: Buffer.from(b.audio, 'base64'),
+      startMs,
+      endMs,
+      ...(privacy ? { privacy } : {}),
+    });
     return c.json(result);
   });
 
@@ -1905,6 +2050,10 @@ export function createApp({
     const chats = c.req.query('chats');
     if (chats !== undefined && chats !== 'delete') throw new HttpError(400, t().invalidField('chats'));
     const threads = store.getGroup(id)?.task ? store.taskThreads(id).map((thread) => thread.id) : [];
+    // A private project goes with its chats or not at all (`Store.deleteGroup()` refuses it too): said before anything stops.
+    if (orchestrator.privacy.ofGroup(id) && chats !== 'delete' && store.list(() => false).some((s) => s.groupId === id)) {
+      throw new HttpError(409, t().privateDeleteChats);
+    }
     await orchestrator.withProjectDeletion(id, async () => {
       if (chats === 'delete') {
         // Stop and delete every chat together so a slow cleanup does not leave the other chats running.
@@ -1945,6 +2094,7 @@ export function createApp({
       start?: unknown;
       budget?: unknown;
       attachments?: unknown;
+      privacy?: unknown;
     }>(c);
     const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
@@ -1955,6 +2105,22 @@ export function createApp({
     if (b.review !== undefined && !review) throw new HttpError(400, t().invalidField('review'));
     const start = b.start === undefined ? undefined : PROJECT_STARTS.find((s) => s === b.start);
     if (b.start !== undefined && !start) throw new HttpError(400, t().invalidField('start'));
+    // A private project (docs/architecture.md, "Private projects"): only as it is made, with a folder of its own, and
+    // never a plain group again. Gated strictly behind `local-first.private-workspace` capability (fail-closed in
+    // community-core and unlicensed Pro builds) before anything changes.
+    if (b.privacy !== undefined && b.privacy !== null && b.privacy !== 'M1') throw new HttpError(400, t().invalidField('privacy'));
+    const privacy = b.privacy === 'M1' ? b.privacy : undefined;
+    if (privacy) {
+      const privateState = await defaultCapabilities.state('local-first.private-workspace');
+      if (!privateWorkspaceAllowed(privateState)) {
+        throw new HttpError(403, t().privateRequiresLicense, 'private-unavailable');
+      }
+    }
+    if (privacy && !b.task) throw new HttpError(400, t().invalidField('privacy'));
+    if (!b.task && group.task?.privacy) throw new HttpError(409, t().privateProjectStays);
+    if (privacy && (group.task || store.list(() => false).some((s) => s.groupId === group.id)))
+      throw new HttpError(409, t().privateOnlyNew);
+    if (privacy && (b.root === undefined || b.root === null || b.root === '')) throw new HttpError(400, t().privateNeedsFolder);
     // Validate goal BEFORE any folder creation / git init side effects.
     const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
     // A task group needs a goal: given now, or the one it has (never cleared).
@@ -1982,6 +2148,13 @@ export function createApp({
       if (before) throw new HttpError(400, before);
       const sameRoot = (a: string, b: string) => foldCase(realPath(a)) === foldCase(realPath(b));
       const candidate = realPath(expanded);
+      // A private project's folder: none of another's, nor in or around one, nor around or inside a folder chats work in
+      // (the default working directories among them, where every new chat starts). Before it is made, then as it is.
+      const privateClash = (dir: string) => {
+        orchestrator.privacy.checkFolders(group.id, [dir]);
+        if (privacy && sharedFolders(group.id).some((o) => overlaps(o, dir))) throw new HttpError(409, t().privateFolderShared);
+      };
+      privateClash(candidate);
       const hadBefore = group.keptRoot ?? group.task?.root;
       if (hadBefore && !sameRoot(hadBefore, candidate)) throw new HttpError(409, t().projectRootSet);
       // Never mkdirSync a new folder inside an existing repository (which projectRoot() would reject anyway).
@@ -2001,6 +2174,7 @@ export function createApp({
       const latest = getGroup(group.id);
       const had = latest.keptRoot ?? latest.task?.root;
       if (had && !sameRoot(had, resolvedRoot)) throw new HttpError(409, t().projectRootSet);
+      privateClash(resolvedRoot);
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
@@ -2014,6 +2188,7 @@ export function createApp({
         start,
         ...(b.budget !== undefined ? { budget: budget ?? null } : {}),
         attachments,
+        ...(privacy ? { privacy } : {}),
       })
     )
       throw new HttpError(404, t().groupNotFound);
@@ -2067,9 +2242,14 @@ export function createApp({
         .slice(0, 80) || 'project';
     const base = settings.defaultCwd;
     const repo = await repoRoot(base).catch(() => null);
-    const parent = repo ? dirname(repo) : base;
+    // A private project's (`private=1`): only honored when `local-first.private-workspace` is ready.
+    const own = c.req.query('private') === '1' && privateWorkspaceAllowed(await defaultCapabilities.state('local-first.private-workspace'));
+    const parent = repo ? dirname(repo) : own ? dirname(base) : base;
+    const taken = (p: string) => existsSync(p) || (own && sharedFolders().some((o) => overlaps(o, p)));
     let path = join(parent, safe);
-    for (let n = 2; existsSync(path) && n < 100; n++) path = join(parent, `${safe}-${n}`);
+    for (let n = 2; taken(path) && n < 100; n++) path = join(parent, `${safe}-${n}`);
+    // None where it could not be made or would be refused (beside the home folder, say): the user chooses one.
+    if (own && (taken(path) || !writable(parent))) return c.json({ path: '' });
     return c.json({ path });
   });
 
@@ -2555,7 +2735,15 @@ export function createApp({
       const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
       const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
       refuseRelayFolderFirst(asked, defaultCwds());
-      const s = validateSettings(asked, defaultCwds(), b.createCwd === true);
+      // A private project's chat: its members, permission and folders checked (`PrivacyPolicy.checkChat()`), and no
+      // other chat in a private project's folder; the team and level before a missing folder is made.
+      const privacy = orchestrator.privacy.ofGroup(groupId);
+      if (privacy && !privateWorkspaceAllowed(await defaultCapabilities.state('local-first.private-workspace'))) {
+        throw new HttpError(403, t().privateRequiresLicense, 'private-unavailable');
+      }
+      if (privacy && (b.settings?.autoTeam === true || !agents.length)) throw new PrivacyRefusal('lead.team', t().privateNoTeam);
+      const s = orchestrator.privacy.checkChat(privacy, agents, validateSettings(asked, defaultCwds(), b.createCwd === true));
+      orchestrator.privacy.checkFolders(groupId, cwdsOf(s));
       const budget = b.budget === undefined ? undefined : validateBudget(b.budget, 'budget');
       const conv: Conversation = {
         id: randomUUID(),
@@ -2632,13 +2820,24 @@ export function createApp({
     // them for it (`POST /api/new-chat/skills`): with the folders that are there (`foldersThere()`), else the default ones.
     const given = { ...(b.settings ?? {}), autoTeam: true };
     let s: ConversationSettings;
+    let requestedCwds: string[] = [];
     try {
       s = validateSettings(given, defaultCwds(), false);
+      requestedCwds = cwdsOf(s);
     } catch (err) {
       if (!(b.createCwd === true && err instanceof HttpError && err.code === CWD_MISSING)) throw err;
+      const rawCwds = [b.settings?.cwd, ...(Array.isArray(b.settings?.extraCwds) ? b.settings.extraCwds : [])]
+        .filter((d): d is string => typeof d === 'string' && d.trim() !== '')
+        .map((d) => expandPath(d));
+      orchestrator.privacy.checkFolders(null, rawCwds);
       const there = foldersThere(b.settings ?? {}, err.paths);
       s = validateSettings({ ...given, cwd: there.cwd, extraCwds: there.extraCwds }, defaultCwds(), false);
+      requestedCwds = [...cwdsOf(s), ...rawCwds];
     }
+    // Enforce instance-wide sealed-domain constraints and private-project folder separation before any side effect
+    // (creating directories, resolving skills, creating a conversation, or calling the lead agent).
+    orchestrator.privacy.checkChat(undefined, [], s);
+    orchestrator.privacy.checkFolders(null, requestedCwds);
     const conv: Conversation = {
       id: randomUUID(),
       title:
@@ -2660,7 +2859,12 @@ export function createApp({
     // team for the message, and says who uses each.
     const skilled = picked ? await orchestrator.newScheduleSkills(conv, picked) : undefined;
     if (skilled?.sole) conv.agents = [skilled.sole];
-    if (b.createCwd === true) conv.settings = validateSettings(given, defaultCwds(), true);
+    orchestrator.privacy.checkChat(undefined, conv.agents, conv.settings);
+    if (b.createCwd === true) {
+      conv.settings = validateSettings(given, defaultCwds(), true);
+      orchestrator.privacy.checkChat(undefined, conv.agents, conv.settings);
+      orchestrator.privacy.checkFolders(null, cwdsOf(conv.settings));
+    }
     const schedule: ConversationSchedule = {
       ...update,
       lang: currentLang(),
@@ -2735,7 +2939,7 @@ export function createApp({
         const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
-        const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
+        let next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
         // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
         if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
           throw new HttpError(409, t().projectCwdFixed);
@@ -2745,6 +2949,10 @@ export function createApp({
         // design (the next question is designed again).
         if (conv.settings.autoTeam) next.autoTeam = true;
         else delete next.autoTeam;
+        // A private project's chat: its members, permission and folders checked again (`PrivacyPolicy.checkChat()`),
+        // and no other chat in a private project's folder, before its workspace is prepared.
+        next = orchestrator.privacy.checkChat(orchestrator.privacy.of(conv.id), agents, next);
+        orchestrator.privacy.checkFolders(store.groupOf(conv.id), cwdsOf(next));
         if (b.settings) await orchestrator.prepareWorkspace({ ...conv, settings: next });
         if (Boolean(conv.settings.leadReview) !== reviewBefore) {
           if (conv.settings.leadReview) next.leadReview = true;
@@ -2779,6 +2987,8 @@ export function createApp({
     const b = await body<{ groupId?: unknown; confirmTask?: unknown }>(c);
     const groupId = b.groupId === null || b.groupId === undefined || b.groupId === '' ? null : String(b.groupId);
     if (groupId !== null && !store.getGroup(groupId)) throw new HttpError(404, t().groupNotFound);
+    // No chat is moved into a private project (one is never moved out: the gate above): it is made there.
+    if (orchestrator.privacy.ofGroup(groupId) && store.groupOf(conv.id) !== groupId) throw new PrivacyRefusal('move');
     if (b.confirmTask !== true && changesTask(store, conv.id, groupId)) throw new HttpError(409, t().taskMoveUnconfirmed);
     // Into a project with a folder: prepare every moving chat's worktree first so any failure leaves
     // the group, prior project metadata, and every chat's settings untouched.
@@ -3338,6 +3548,9 @@ export function createApp({
       requestId?: unknown;
     }>(c);
     const id = c.req.param('id');
+    if (orchestrator.privacy.of(id) && !privateWorkspaceAllowed(await defaultCapabilities.state('local-first.private-workspace'))) {
+      throw new HttpError(403, t().privateRequiresLicense, 'private-unavailable');
+    }
     const { queued } = await submitTask('send/' + id, requestId, b, async (request, receipt) => {
       if (receipt) return { queued: Boolean(receipt.queued) };
       if (b.followUp !== undefined && (typeof b.followUp !== 'string' || !b.followUp)) throw new HttpError(400, t().followUpUnavailable);

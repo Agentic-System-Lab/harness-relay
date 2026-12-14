@@ -152,7 +152,7 @@ export function routeFromHash(hash: string): Route {
       return { page: 'home' };
     }
   }
-  if (h === 'new') return { page: 'new' };
+  if (h === 'new' || h.startsWith('new?')) return { page: 'new' };
   if (h.startsWith('new/') && h.length > 'new/'.length) {
     try {
       return { page: 'new', group: decodeURIComponent(h.slice('new/'.length)) };

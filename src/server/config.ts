@@ -125,6 +125,14 @@ export interface ServerConfig extends ServerLimits {
    * headless, so that a test runs them without a display. false = where this computer can show one, for real.
    */
   headlessWindows: boolean;
+  /**
+   * Dedicated sealed storage domain root (`RELAY_SEALED_DIR`, SPLIT §5.4): must be an absolute path (or
+   * starting with `~/`) outside `DATA_DIR`. When set, domain separation is validated before the server listens
+   * and instance-wide privacy constraints disable full access and unsandboxed CLIs.
+   */
+  sealedDir?: string;
+  /** Dedicated loopback port (`RELAY_SEALED_PORT`) for `createSealedApp()` when `sealedDir` is set (`0` = ephemeral). */
+  sealedPort?: number;
 }
 
 /**
@@ -349,6 +357,18 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   )
     problems.push('RELAY_PREVIEW_DOMAIN must be a DNS domain for the dedicated HTTPS preview hosts.');
 
+  const sealedDir = folder('RELAY_SEALED_DIR');
+  const sealedPortRaw = env.RELAY_SEALED_PORT?.trim();
+  let sealedPort: number | undefined;
+  if (sealedPortRaw) {
+    const parsedPort = parseWholeEnv(sealedPortRaw, 0, 65535);
+    if (parsedPort === undefined || Number.isNaN(parsedPort)) {
+      problems.push(`RELAY_SEALED_PORT=${sealedPortRaw} is not a whole number from 0 to 65535.`);
+    } else {
+      sealedPort = parsedPort;
+    }
+  }
+
   const config: ServerConfig = {
     ...(previewDomain ? { previewDomain } : {}),
     maxAccounts: whole('RELAY_MAX_ACCOUNTS', DEFAULT_LIMITS.maxAccounts),
@@ -391,6 +411,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     neonApiUrl: local('RELAY_NEON_API_URL'),
     publishGitDir: folder('RELAY_PUBLISH_GIT_DIR'),
     headlessWindows: onOff('RELAY_HEADLESS_WINDOWS'),
+    ...(sealedDir ? { sealedDir } : {}),
+    ...(sealedPort !== undefined ? { sealedPort } : {}),
   };
   return { config, problems };
 }

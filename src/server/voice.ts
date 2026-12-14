@@ -25,12 +25,14 @@ import {
   type VoiceModelId,
   type VoiceSettingsUpdate,
   type VoiceStatus,
+  type PrivacyMode,
 } from '../shared/types';
 import { API_BACKEND_HOST } from './backends';
 import { DiarizationService } from './diarization';
 import { BREW_DIRS, fileExists, findOnPath } from './executable';
 import { CONFIG } from './config';
 import { HttpError } from './errors';
+import { assertDestination } from './privacy/egressGate';
 import { voiceFolder } from './protect';
 import { currentLang, t } from './i18n';
 import { runProcess, tail, type SpawnOptions, type SpawnResult } from './process';
@@ -803,11 +805,18 @@ export class VoiceService {
     if (opts?.diarization) this.diarization.prepare();
   }
 
-  async transcribe(wav: Buffer): Promise<string> {
+  /**
+   * `privacy`: the speech is for a private project's chat (docs/architecture.md, "Private projects"), never sent to
+   * a service: refused while voice input transcribes in the cloud, read at each recording.
+   */
+  async transcribe(wav: Buffer, o: { privacy?: PrivacyMode } = {}): Promise<string> {
     const seconds = wavSeconds(wav);
     if (seconds === undefined) throw new HttpError(400, t().voiceBadAudio);
     if (seconds > VOICE_MAX_SECONDS + 5) throw new HttpError(400, t().voiceTooLong(VOICE_MAX_SECONDS));
-    if (this.settings.voice.mode === 'cloud') return this.transcribeCloud(wav);
+    if (this.settings.voice.mode === 'cloud') {
+      assertDestination(o.privacy, { kind: 'model', channel: 'voice.cloud' });
+      return this.transcribeCloud(wav);
+    }
     const model = this.model();
     let base: string;
     try {

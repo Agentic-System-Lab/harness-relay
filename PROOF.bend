@@ -10,6 +10,7 @@ import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
 import ./bend/durable.bend as Dur
 import ./bend/budget_auth.bend as BudAuth
+import ./bend/privacy.bend as Priv
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -4614,3 +4615,868 @@ def Laws.side_follow_up_share_excludes_empty(ir):
       {==}
     case True{}:
       {==}
+
+# --- 21. Private projects ---------------------------------------------------
+
+# An open agent on model `m` at a level below full access and Approve for me, ready: allowed only on a local model.
+def private_member_local_level(m: Priv.ModelPlace, l: Priv.Level) -> {Bool.and(Priv.member_allowed(True{}, True{}, Priv.CliOpen{}, m, l), Bool.not(Priv.is_local(m))) == False{} : Bool}:
+  match m l:
+    case _ Priv.LvAuto{}:
+      {==}
+    case _ Priv.LvFull{}:
+      {==}
+    case Priv.ModelNone{} Priv.LvReadOnly{}:
+      {==}
+    case Priv.ModelNone{} Priv.LvEdit{}:
+      {==}
+    case Priv.ModelApi{} Priv.LvReadOnly{}:
+      {==}
+    case Priv.ModelApi{} Priv.LvEdit{}:
+      {==}
+    case Priv.ModelUnknown{} Priv.LvReadOnly{}:
+      {==}
+    case Priv.ModelUnknown{} Priv.LvEdit{}:
+      {==}
+    case Priv.ModelRemote{} Priv.LvReadOnly{}:
+      {==}
+    case Priv.ModelRemote{} Priv.LvEdit{}:
+      {==}
+    case Priv.ModelLocal{} Priv.LvReadOnly{}:
+      {==}
+    case Priv.ModelLocal{} Priv.LvEdit{}:
+      {==}
+
+# --- Private projects -------------------------------------------------------
+
+def Laws.private_closes_every_channel(ch):
+  match ch:
+    case Priv.ChLead{}:
+      {==}
+    case Priv.ChServerModel{}:
+      {==}
+    case Priv.ChCrossChat{}:
+      {==}
+    case Priv.ChTool{}:
+      {==}
+    case Priv.ChLeave{}:
+      {==}
+
+def Laws.plain_opens_every_channel(ch):
+  match ch:
+    case Priv.ChLead{}:
+      {==}
+    case Priv.ChServerModel{}:
+      {==}
+    case Priv.ChCrossChat{}:
+      {==}
+    case Priv.ChTool{}:
+      {==}
+    case Priv.ChLeave{}:
+      {==}
+
+def Laws.private_no_server_run(ch):
+  match ch:
+    case Priv.ChLead{}:
+      {==}
+    case Priv.ChServerModel{}:
+      {==}
+    case Priv.ChCrossChat{}:
+      {==}
+    case Priv.ChTool{}:
+      {==}
+    case Priv.ChLeave{}:
+      {==}
+
+def Laws.private_member_exactly(r, c, m, l):
+  {==}
+
+def Laws.private_member_needs_ready(c, m, l):
+  {==}
+
+def Laws.private_member_never_full_access(r, c, m):
+  match r:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.private_member_never_approve_for_me(r, c, m):
+  match r:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.private_member_only_open_agents(r, m, l):
+  match r l:
+    case False{} _:
+      {==}
+    case True{} Priv.LvReadOnly{}:
+      {==}
+    case True{} Priv.LvEdit{}:
+      {==}
+    case True{} Priv.LvAuto{}:
+      {==}
+    case True{} Priv.LvFull{}:
+      {==}
+
+def Laws.private_member_only_local_models(r, c, m, l):
+  match r c m l:
+    case False{} _ _ _:
+      {==}
+    case True{} Priv.CliOther{} _ Priv.LvReadOnly{}:
+      {==}
+    case True{} Priv.CliOther{} _ Priv.LvEdit{}:
+      {==}
+    case True{} _ _ Priv.LvAuto{}:
+      {==}
+    case True{} _ _ Priv.LvFull{}:
+      {==}
+    case True{} Priv.CliOpen{} Priv.ModelNone{} _:
+      private_member_local_level(Priv.ModelNone{}, l)
+    case True{} Priv.CliOpen{} Priv.ModelApi{} _:
+      private_member_local_level(Priv.ModelApi{}, l)
+    case True{} Priv.CliOpen{} Priv.ModelUnknown{} _:
+      private_member_local_level(Priv.ModelUnknown{}, l)
+    case True{} Priv.CliOpen{} Priv.ModelRemote{} _:
+      private_member_local_level(Priv.ModelRemote{}, l)
+    case True{} Priv.CliOpen{} Priv.ModelLocal{} _:
+      private_member_local_level(Priv.ModelLocal{}, l)
+
+def Laws.plain_member_unchecked(r, c, m, l):
+  {==}
+
+def Laws.private_not_ready_with_env_keys(r, t, w):
+  {==}
+
+def Laws.private_not_ready_remote(e, t, w):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.private_not_ready_over_tailscale(e, r, w):
+  match e r:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.private_not_ready_on_windows(e, r, t):
+  match e r t:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.private_never_cleared(pj, hc, on, mk):
+  match pj hc on mk:
+    case _ _ False{} _:
+      {==}
+    case _ _ True{} False{}:
+      {==}
+    case True{} _ True{} True{}:
+      {==}
+    case False{} True{} True{} True{}:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+
+def Laws.private_only_new_project(wp, hc, on):
+  match wp on:
+    case True{} False{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case _ True{}:
+      {==}
+
+def Laws.private_only_without_chats(wp, pj, on):
+  match wp pj on:
+    case True{} _ False{}:
+      {==}
+    case False{} _ False{}:
+      {==}
+    case _ True{} True{}:
+      {==}
+    case _ False{} True{}:
+      {==}
+
+def Laws.private_only_as_a_project(wp, pj, hc):
+  match wp:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.private_made_for_new_project():
+  {==}
+
+def Laws.private_chat_never_leaves(tp, s):
+  {==}
+
+def Laws.said_chat_never_enters_private(fp):
+  match fp:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.new_chat_placed_in_private():
+  {==}
+
+def Laws.capability_absent_never_ready(api_ok, integrity_ok, g, pl, pg, h):
+  {==}
+
+def Laws.capability_incompatible_api_never_ready(reg, integrity_ok, g, pl, pg, h):
+  match reg:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.capability_integrity_failed_unhealthy(g, pl, pg, h):
+  {==}
+
+def Laws.capability_integrity_failed_never_ready(reg, api_ok, g, pl, pg, h):
+  match reg api_ok:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.platform_gate_sealed_runtime_refuses_darwin():
+  {==}
+
+def Laws.platform_gate_sealed_runtime_refuses_win32():
+  {==}
+
+def Laws.platform_gate_unknown_host_always_refused(c):
+  match c:
+    case Priv.CapPrivateWorkspace{}:
+      {==}
+    case Priv.CapSealedRuntime{}:
+      {==}
+    case Priv.CapCloudBridge{}:
+      {==}
+    case Priv.CapExport{}:
+      {==}
+    case Priv.CapLedgerView{}:
+      {==}
+
+def Laws.platform_gate_linux_allows_all_caps(c):
+  match c:
+    case Priv.CapPrivateWorkspace{}:
+      {==}
+    case Priv.CapSealedRuntime{}:
+      {==}
+    case Priv.CapCloudBridge{}:
+      {==}
+    case Priv.CapExport{}:
+      {==}
+    case Priv.CapLedgerView{}:
+      {==}
+
+def Laws.capability_no_license_never_ready(reg, api_ok, integrity_ok, pl, pg, h):
+  match reg api_ok integrity_ok:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.capability_expired_never_ready(reg, api_ok, integrity_ok, pl, pg, h):
+  match reg api_ok integrity_ok:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.capability_invalid_grant_never_ready(reg, api_ok, integrity_ok, pl, pg, h):
+  match reg api_ok integrity_ok:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.capability_not_in_plan_never_ready(reg, api_ok, integrity_ok, pl, pg, h):
+  match reg api_ok integrity_ok:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.capability_unlisted_platform_unhealthy(pg, h):
+  {==}
+
+def Laws.capability_platform_gate_failed_unhealthy(pl, h):
+  match pl:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.capability_wrong_platform_never_ready(reg, api_ok, integrity_ok, g, pg, h):
+  match reg api_ok integrity_ok g:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} Priv.GrantNone{}:
+      {==}
+    case True{} True{} True{} Priv.GrantExpired{}:
+      {==}
+    case True{} True{} True{} Priv.GrantInvalid{}:
+      {==}
+    case True{} True{} True{} Priv.GrantNotInPlan{}:
+      {==}
+    case True{} True{} True{} Priv.GrantActive{}:
+      {==}
+
+def Laws.capability_platform_gate_failed_never_ready(reg, api_ok, integrity_ok, g, pl, h):
+  match reg api_ok integrity_ok g pl:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantNone{} _:
+      {==}
+    case True{} True{} True{} Priv.GrantExpired{} _:
+      {==}
+    case True{} True{} True{} Priv.GrantInvalid{} _:
+      {==}
+    case True{} True{} True{} Priv.GrantNotInPlan{} _:
+      {==}
+    case True{} True{} True{} Priv.GrantActive{} False{}:
+      {==}
+    case True{} True{} True{} Priv.GrantActive{} True{}:
+      {==}
+
+def Laws.capability_attestation_failed_never_ready(reg, api_ok, integrity_ok, g, pl, pg):
+  match reg api_ok integrity_ok g pl pg:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantNone{} _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantExpired{} _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantInvalid{} _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantNotInPlan{} _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantActive{} False{} _:
+      {==}
+    case True{} True{} True{} Priv.GrantActive{} True{} False{}:
+      {==}
+    case True{} True{} True{} Priv.GrantActive{} True{} True{}:
+      {==}
+
+def Laws.capability_runtime_down_never_ready(reg, api_ok, integrity_ok, g, pl, pg):
+  match reg api_ok integrity_ok g pl pg:
+    case False{} _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantNone{} _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantExpired{} _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantInvalid{} _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantNotInPlan{} _ _:
+      {==}
+    case True{} True{} True{} Priv.GrantActive{} False{} _:
+      {==}
+    case True{} True{} True{} Priv.GrantActive{} True{} False{}:
+      {==}
+    case True{} True{} True{} Priv.GrantActive{} True{} True{}:
+      {==}
+
+def Laws.capability_ready_when_all_hold():
+  {==}
+
+def Laws.cloud_check_refused_without_capability(b, c):
+  {==}
+
+def Laws.cloud_check_refused_on_baseline_deny(r, c):
+  match r:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.cloud_check_refused_on_checker_deny(r, b):
+  match r b:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.cloud_check_refused_on_checker_error(r, b):
+  match r b:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.cloud_check_allowed_when_all_pass():
+  {==}
+
+def Laws.approval_invalid_when_expired(d, dst, m):
+  {==}
+
+def Laws.approval_invalid_on_digest_mismatch(dst, m, e):
+  match dst m e:
+    case _ _ True{}:
+      {==}
+    case False{} _ False{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.approval_invalid_on_dest_mismatch(d, m, e):
+  match e:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.approval_invalid_on_mode_mismatch(d, dst, e):
+  match dst e:
+    case _ True{}:
+      {==}
+    case False{} False{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.approval_valid_when_all_match():
+  {==}
+
+def Laws.domain_overlap_always_refused(is_prod, uses_stores_dir, allow_test_stores, reader_ok):
+  {==}
+
+def Laws.domain_stores_dir_refused_in_prod(ov, allow_test_stores, reader_ok):
+  match ov:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.domain_stores_dir_refused_without_opt_in(ov, is_prod, reader_ok):
+  match ov is_prod:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.domain_reader_version_too_old_refused(ov, is_prod, uses_stores_dir, allow_test_stores):
+  match ov is_prod uses_stores_dir allow_test_stores:
+    case True{} _ _ _:
+      {==}
+    case False{} _ False{} _:
+      {==}
+    case False{} True{} True{} _:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+
+def Laws.domain_separated_ok_in_prod():
+  {==}
+
+def Laws.domain_stores_dir_allowed_in_test_with_opt_in():
+  {==}
+
+def Laws.sealed_bind_requires_loopback(same_port, fwd):
+  {==}
+
+def Laws.sealed_bind_forbids_main_port(lb, fwd):
+  match lb:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.sealed_bind_forbids_forwarded(lb, same_port):
+  match lb same_port:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.sealed_bind_valid_when_clean():
+  {==}
+
+def Laws.sealed_op_refused_off_sealed_listener(op, rr, er):
+  {==}
+
+def Laws.sealed_op_forbidden_never_allowed(on_sealed, rr, er):
+  match on_sealed:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.sealed_op_read_always_allowed_on_sealed(rr, er):
+  {==}
+
+def Laws.sealed_op_mutate_needs_runtime(er):
+  {==}
+
+def Laws.sealed_op_m3_needs_runtime(er):
+  {==}
+
+def Laws.sealed_op_m3_needs_export(rr):
+  match rr:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.sealed_op_m3_allowed_when_both_ready():
+  {==}
+
+def Laws.attestation_fails_on_platform(pr, net, mnt, env, ino):
+  {==}
+
+def Laws.attestation_fails_on_unreadable_proc(pl, net, mnt, env, ino):
+  match pl:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.attestation_fails_on_non_lo_net(pl, pr, mnt, env, ino):
+  match pl pr:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.attestation_fails_on_bad_mounts(pl, pr, net, env, ino):
+  match pl pr net:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.attestation_fails_on_bad_env(pl, pr, net, mnt, ino):
+  match pl pr net mnt:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.attestation_fails_on_inode_mismatch(pl, pr, net, mnt, env):
+  match pl pr net mnt env:
+    case False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{}:
+      {==}
+
+def Laws.attestation_passes_when_all_hold():
+  {==}
+
+def Laws.activation_refused_in_private_turn(ph, k5, q, ck, wh):
+  {==}
+
+def Laws.activation_refused_off_pinned_host(pt, k5, q, ck, wh):
+  match pt:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.activation_refused_without_exact_five_keys(pt, ph, q, ck, wh):
+  match pt ph:
+    case True{} _:
+      {==}
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+
+def Laws.activation_refused_with_query(pt, ph, k5, ck, wh):
+  match pt ph k5:
+    case True{} _ _:
+      {==}
+    case False{} False{} _:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+
+def Laws.activation_refused_with_cookie(pt, ph, k5, q, wh):
+  match pt ph k5 q:
+    case True{} _ _ _:
+      {==}
+    case False{} False{} _ _:
+      {==}
+    case False{} True{} False{} _:
+      {==}
+    case False{} True{} True{} True{}:
+      {==}
+    case False{} True{} True{} False{}:
+      {==}
+
+def Laws.activation_refused_with_workspace_header(pt, ph, k5, q, ck):
+  match pt ph k5 q ck:
+    case True{} _ _ _ _:
+      {==}
+    case False{} False{} _ _ _:
+      {==}
+    case False{} True{} False{} _ _:
+      {==}
+    case False{} True{} True{} True{} _:
+      {==}
+    case False{} True{} True{} False{} True{}:
+      {==}
+    case False{} True{} True{} False{} False{}:
+      {==}
+
+def Laws.activation_allowed_when_clean():
+  {==}
+
+def Laws.entitlement_invalid_grace_config_refused(term, hu, hb, bwu, he, be, wg):
+  {==}
+
+def Laws.entitlement_perpetual_missing_build_date_refused(bwu, he, be, wg, gc):
+  match gc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.entitlement_perpetual_past_updates_until_refused(hb, he, be, wg, gc):
+  match hb gc:
+    case _ False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.entitlement_perpetual_expired_refused(hu, hb, bwu, wg, gc):
+  match hu hb bwu gc:
+    case _ _ _ False{}:
+      {==}
+    case False{} _ _ True{}:
+      {==}
+    case True{} False{} _ True{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+
+def Laws.entitlement_trial_never_uses_grace(hu, hb, bwu, he, wg, gc):
+  match he gc:
+    case _ False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.entitlement_subscription_past_grace_refused(hu, hb, bwu, he, gc):
+  match he gc:
+    case _ False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.entitlement_subscription_allowed_within_grace(hu, hb, bwu, be):
+  match be:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.entitlement_perpetual_valid_active():
+  {==}
+
+def Laws.sealed_domain_forbids_full_access(unsandboxed):
+  {==}
+
+def Laws.sealed_domain_forbids_unsandboxed_cli(full):
+  match full:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.sealed_domain_allows_sandboxed_below_full():
+  {==}
+
+def Laws.no_sealed_domain_imposes_no_instance_restriction(full, unsandboxed):
+  {==}
+
+def Laws.m3_approval_refused_on_baseline_fail(rr, er, si):
+  {==}
+
+def Laws.m3_approval_refused_without_runtime(bp, er, si):
+  match bp:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.m3_approval_refused_without_export(bp, rr, si):
+  match bp rr:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.m3_approval_refused_forged_or_replayed(bp, rr, er):
+  match bp rr er:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.m3_approval_allowed_when_all_hold():
+  {==}
+
+def Laws.sealed_launch_refused_on_failed_attestation(ps, ec, sa):
+  {==}
+
+def Laws.sealed_launch_refused_on_unsafe_plan(ao, ec, sa):
+  match ao:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.sealed_launch_refused_on_dirty_env(ao, ps, sa):
+  match ao ps:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.sealed_launch_refused_on_disallowed_stdio(ao, ps, ec):
+  match ao ps ec:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.sealed_launch_allowed_when_all_hold():
+  {==}
+
+def Laws.private_workspace_refused_in_community_core(api_ok, integrity_ok, g, pl, pg, h):
+  match api_ok:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.private_workspace_refused_without_license(api_ok, integrity_ok, pl, pg, h):
+  match api_ok integrity_ok:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.private_workspace_refused_when_expired(api_ok, integrity_ok, pl, pg, h):
+  match api_ok integrity_ok:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.private_workspace_refused_when_tampered(api_ok, g, pl, pg, h):
+  match api_ok:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.platform_gate_allows_private_workspace_on_desktop():
+  {==}

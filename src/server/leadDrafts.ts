@@ -13,6 +13,7 @@ import {
   type GroupSuggestionRequest,
   type MessageMeta,
   type PlannedThread,
+  type PrivacyMode,
   type Provider,
   type ScheduleDraftRequest,
   type ScheduleRevision,
@@ -27,6 +28,8 @@ import { questionDir } from './cliSubModel';
 import { HttpError } from './errors';
 import { ORGANIZER_BRIEFING, ORGANIZE_LIMITS, ORGANIZE_SCHEMA, buildOrganizePrompt, decideOrganize } from './grouping';
 import { t } from './i18n';
+import { assertDestination } from './privacy/egressGate';
+import { overlaps } from './protect';
 import {
   TEMPLATE_BRIEFING,
   TEMPLATE_SCHEMA,
@@ -96,6 +99,12 @@ interface DraftRun {
   /** A board review keeps native CLI setups off (and runs toolless when there are no project files to read). */
   dataOnly?: boolean;
   signal?: AbortSignal;
+  /**
+   * The private project it would read (docs/architecture.md, "Private projects"), by its mode, and the channel:
+   * the gate refuses it before the lead member is started (`assertDestination()`).
+   */
+  privacy?: PrivacyMode;
+  channel?: 'lead.drafts' | 'lead.project';
 }
 
 /** A project's plan as the lead agent made it, and what its run cost. */
@@ -205,6 +214,7 @@ export class LeadDrafts {
     }
     const answer = await this.run({
       key: `checks.${conv?.id ?? variant}`,
+      privacy: (conv && this.store.privacyOf(conv.id)) || this.privateFolder(place?.cwds),
       prompt: buildChecksPrompt(request, before, place, variant, process.platform, this.settings.limits().checkAutoFixes),
       systemPrompt: CHECKS_BRIEFING,
       outputSchema: CHECKS_SCHEMA,
@@ -241,6 +251,7 @@ export class LeadDrafts {
     };
     const answer = await this.run({
       key: `schedule.${conv?.id ?? 'new'}`,
+      ...(conv ? { privacy: this.store.privacyOf(conv.id) } : {}),
       prompt: buildSchedulePrompt(request, form, timeZone, now, ctx),
       systemPrompt: SCHEDULE_BRIEFING,
       outputSchema: SCHEDULE_SCHEMA,
@@ -252,9 +263,14 @@ export class LeadDrafts {
   /** Suggestions for the sidebar's groups: groups to make and rename, conversations to move. */
   async groups(input: Partial<Record<keyof GroupSuggestionRequest, unknown>>, signal?: AbortSignal): Promise<GroupSuggestion> {
     const request = input.request === undefined || input.request === null || input.request === '' ? '' : requestOf(input.request);
-    const groups = this.store.listGroups();
-    // A task group's threads stay where they are: only the user moves them, with its warning.
-    const heads = this.store.familyHeads(ORGANIZE_LIMITS.conversations).filter((h) => !groups.find((g) => g.id === h.groupId)?.task);
+    // A private project is left out, its name too: nothing of it goes to the lead member.
+    const allGroups = this.store.listGroups();
+    const groups = allGroups.filter((g) => !g.task?.privacy);
+    const privateIds = this.store.privateConversationIds();
+    // A task group's threads (and any private project's chats) stay where they are: only the user moves them, with its warning.
+    const heads = this.store
+      .familyHeads(ORGANIZE_LIMITS.conversations)
+      .filter((h) => !privateIds.has(h.id) && !allGroups.find((g) => g.id === h.groupId)?.task);
     if (!heads.length) throw new HttpError(400, t().groupsNothingToOrganize);
     const conversations = heads.map((h) => ({ id: h.id, title: h.title, group: groups.findIndex((g) => g.id === h.groupId) }));
     const answer = await this.run({
@@ -285,6 +301,8 @@ export class LeadDrafts {
     const answer = await this.run({
       key: `project.${o.groupId}`,
       projectGroup: o.groupId,
+      privacy: this.store.privacyOfGroup(o.groupId),
+      channel: 'lead.project',
       filesSystemPrompt: PROJECT_FILES_PLAN_BRIEFING,
       prompt: buildProjectPlanPrompt(o.name, o.goal, o.request, existingThreads),
       systemPrompt: PROJECT_PLAN_BRIEFING,
@@ -302,12 +320,21 @@ export class LeadDrafts {
       projectGroup: board.groupId,
       filesSystemPrompt: ADJUSTMENT_FILES_BRIEFING,
       dataOnly: true,
+      privacy: this.store.privacyOfGroup(board.groupId),
+      channel: 'lead.project',
       prompt: adjustmentPrompt(adjustmentContext(board, excerpts), request, initial),
       systemPrompt: ADJUSTMENT_BRIEFING,
       outputSchema: ADJUSTMENT_SCHEMA,
       signal,
     });
     return this.decide(() => decideAdjustments(answer.raw, board));
+  }
+
+  /** A private project's mode when one of these folders is in a private project's folder, or holds it. */
+  private privateFolder(cwds: readonly string[] | undefined): PrivacyMode | undefined {
+    if (!cwds?.length) return undefined;
+    const roots = this.store.privateProjects().flatMap((p) => (p.root ? [p.root] : []));
+    return cwds.some((c) => roots.some((r) => overlaps(c, r))) ? 'M1' : undefined;
   }
 
   /** The editor's answer from the lead's, or the reason it could not be made, for the user. */
@@ -355,6 +382,7 @@ export class LeadDrafts {
     const started = Date.now();
     let reply = '';
     try {
+      assertDestination(d.privacy, { kind: 'lead', channel: d.channel ?? 'lead.drafts' });
       const root = d.projectGroup ? this.store.getGroup(d.projectGroup)?.task?.root : undefined;
       let projectRootDir: string | undefined;
       let rootDenied: string[] | undefined;
@@ -387,6 +415,7 @@ export class LeadDrafts {
               ...(rootDenied ?? []),
             ]
           : undefined;
+      // egress: gated by `assertDestination()` at the top of this `try`, before the project's folder is read.
       const result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),

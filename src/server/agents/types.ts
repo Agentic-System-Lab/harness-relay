@@ -205,6 +205,12 @@ export interface RunOptions {
    */
   toolless?: boolean;
   /**
+   * A member's turn in a chat of a private project (docs/architecture.md, "Private projects"): its sandbox lets it
+   * reach its model's host alone and asks about no other (an open agent's, `startOpenProcess()`), whatever the
+   * permission. Only the open agents' runners are given one: the orchestrator refuses any other CLI first.
+   */
+  privateRun?: boolean;
+  /**
    * Safety timeout for this turn in milliseconds; defaults to `TURN_TIMEOUT_MS` (`CONFIG.turnTimeoutMs`).
    * Orchestrator and lead callers pass the live value from Settings → Advanced → Runtime limits.
    */

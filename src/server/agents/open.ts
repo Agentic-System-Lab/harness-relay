@@ -520,6 +520,8 @@ export async function startOpenProcess(
   if (!agent.implemented) throw notImplemented(agent.provider);
   const run = backendRun(o.backends, o.model, cli, agent.defaultModel?.(o), Boolean(agent.allBackendKeys));
   const sandboxed = o.permission !== 'full';
+  // A private chat's run is never outside the sandbox (its settings were refused full access before it started).
+  if (o.privateRun && !sandboxed) throw new AgentRunError(t().privateLevel('full'));
   let protectedPaths: string[] = [];
   if (sandboxed) {
     const refused = await belowFullAccessRefusal(agent, {
@@ -606,7 +608,8 @@ export async function startOpenProcess(
       ...(o.guard ? { guard: o.guard } : {}),
       allowedHosts: [...run.hosts],
       ...(o.attachmentsDir ? { attachmentsDir: o.attachmentsDir } : {}),
-      ...(o.requestApproval ? { requestApproval: o.requestApproval } : {}),
+      // A private chat's run asks about no host: its model's alone is reached, and nothing is offered past it.
+      ...(o.requestApproval && !o.privateRun ? { requestApproval: o.requestApproval } : {}),
       ...agent.sandbox?.(ctx),
       dirs: dirs!,
     };

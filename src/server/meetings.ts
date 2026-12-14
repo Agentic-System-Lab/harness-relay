@@ -10,6 +10,7 @@ import {
   type MeetingStatus,
   type MeetingStream,
   type MeetingView,
+  type PrivacyMode,
 } from '../shared/types';
 import { formatSegmentLine, formatTranscriptWindow, parseImportedTranscript } from '../shared/meeting';
 import { nul, transaction, type Database } from './db';
@@ -420,7 +421,7 @@ export class MeetingService {
    */
   async ingestAudio(
     conversationId: string,
-    input: { stream: MeetingStream; wav: Buffer; startMs: number; endMs: number },
+    input: { stream: MeetingStream; wav: Buffer; startMs: number; endMs: number; privacy?: PrivacyMode },
   ): Promise<{ segment: MeetingSegment | null }> {
     this.checkLease();
     const row = this.requireRow(conversationId);
@@ -466,7 +467,7 @@ export class MeetingService {
 
         let lastSeg: MeetingSegment | null = null;
         for (const turn of turns) {
-          const text = (await this.voice.transcribe(turn.wav)).trim();
+          const text = (await this.voice.transcribe(turn.wav, input.privacy ? { privacy: input.privacy } : {})).trim();
           // Drop late-arriving transcription if the meeting was discarded, ended or deleted while in-flight.
           if ((this.generations.get(conversationId) ?? 0) !== gen) return { segment: lastSeg };
           const latest = this.db.prepare('SELECT * FROM meetings WHERE conversation_id = ?').get(conversationId) as MeetingRow | undefined;

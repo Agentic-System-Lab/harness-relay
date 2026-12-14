@@ -395,6 +395,11 @@ export interface RunCodeDeps {
   /** RLM mode: asks the sub-model (`llmQuery.ts`); without it, every question fails. */
   ask?(model: string, req: LlmRequest, signal: AbortSignal): Promise<LlmAnswer>;
   /**
+   * Whether a chat is a private project's (docs/architecture.md, "Private projects"): `run_code` refuses there,
+   * its sub-model above all, though such a chat's turns are never given the gateway in the first place.
+   */
+  isPrivate?(convId: string): boolean;
+  /**
    * RLM mode: the sub-model's context window and output limit, when it is a model of the user's own
    * endpoints whose limits Settings knows (`endpointModelLimits()`), read each time.
    */
@@ -878,6 +883,8 @@ export async function runCode(
       reply({ type: 'result', id, text, isError: true });
     };
     if (!rlm) return refused('llm_query is not available: RLM mode is off.');
+    // egress: RLM's sub-model, never for a private project's chat (`isPrivate`, refused before the run).
+    if (deps.isPrivate?.(ctx.convId)) return refused("llm_query is not available in a private project's chat.");
     const prompt = msg.prompt;
     const system = typeof msg.system === 'string' && msg.system ? msg.system : undefined;
     if (typeof prompt !== 'string' || !prompt.trim()) return refused('llm_query needs a prompt, as a string.');
@@ -1166,6 +1173,7 @@ export function runCodeTool(deps: RunCodeDeps): GatewayTool {
     run: async (args, ctx, scope) => {
       const mode = deps.mode();
       if (mode.mode === 'off') return { text: `${RUN_CODE_TOOL} is turned off in Settings → Advanced → Labs.`, isError: true };
+      if (deps.isPrivate?.(ctx.convId)) return { text: `${RUN_CODE_TOOL} is not available in a private project's chat.`, isError: true };
       const model = mode.mode === 'rlm' ? mode.rlmModel : undefined;
       if (!model) return once(args, ctx, scope);
       let turn = turns.get(ctx);

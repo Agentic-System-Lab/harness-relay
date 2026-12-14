@@ -1,5 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { GROUP_LIMITS, TASK_LIMITS, levelSettings, type PermissionLevel, type ProjectStart, type TaskReview } from '../../shared/types';
+import {
+  GROUP_LIMITS,
+  TASK_LIMITS,
+  levelSettings,
+  type PermissionLevel,
+  type PrivacyView,
+  type ProjectStart,
+  type TaskReview,
+} from '../../shared/types';
 import type { DraftApp } from '../../shared/apps';
 import { api, orCreateCwd } from '../api';
 import { autoTeam } from '../autoTeam';
@@ -7,6 +15,8 @@ import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
 import { taskWithApps } from '../draftApps';
 import type { DraftAppStatus } from '../draftAppStatus';
 import { useI18n } from '../i18n';
+import { hasSealedWebExtensions } from '../extensions';
+import { readinessProblems } from '../privacy';
 import { settingsHref } from '../route';
 import { siteDocUrl } from '../siteDocs';
 import { skillRequests, typedPicks, withoutPicks, type SkillPick } from '../skills';
@@ -36,6 +46,8 @@ export interface NewProjectDraft {
   start: ProjectStart;
   /** How its tasks go on once one finishes: the user reviews each one first, by default. */
   review: TaskReview;
+  /** Made private (`M1`, docs/architecture.md, "Private projects"): local models only, no lead planning. */
+  privateProject?: boolean;
   /** Skills picked with `/` in the goal: it then starts with one task sending the goal with them, not a plan. */
   skills?: SkillPick[];
   /** Its group, once made, and the name it was given: a second try (the goal refused) does not make another. */
@@ -87,11 +99,30 @@ export function NewProject({
   const appChoices = useDraftApps(appStatus, draft.apps ?? [], (apps) => edit({ apps }), effectivePermission);
   const fullGoal = taskWithApps(draft.goal, draft.apps ?? [], t);
   const overLimit = fullGoal.length > TASK_LIMITS.goalChars;
+  const hasCommercialSealed = hasSealedWebExtensions();
+  const [privacy, setPrivacy] = useState<PrivacyView | null>(null);
+  useEffect(() => {
+    if (!hasCommercialSealed) return;
+    let live = true;
+    api.privacy().then(
+      (view) => live && setPrivacy(view),
+      () => live && setPrivacy(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [hasCommercialSealed]);
+  const privateWorkspaceEnabled = Boolean(hasCommercialSealed && privacy?.enabled);
+  const privateProject = privateWorkspaceEnabled && Boolean(draft.privateProject);
+  const notReady = privateProject ? readinessProblems(privacy?.readiness) : [];
   const picks = draft.skills ?? [];
   const typed = typedPicks(draft.goal, picks);
-  const skilled = typed.length > 0;
+  const skilled = !privateProject && typed.length > 0;
   const keptGoal = skilled ? withoutPicks(fullGoal, typed).trim() : fullGoal;
-  /** The server's suggestion for the name as typed (`GET /api/project-folder`), a moment after it stops changing. */
+  /**
+   * The server's suggestion for the name as typed (`GET /api/project-folder`), a moment after it stops changing;
+   * a private project's apart from every folder chats work in, the default ones included, or none where there is no such place.
+   */
   const [suggestion, setSuggestion] = useState('');
   const named = draft.name.trim();
   const chosen = draft.root !== undefined;
@@ -99,7 +130,7 @@ export function NewProject({
     if (chosen || !named) return;
     let live = true;
     const wait = setTimeout(() => {
-      api.projectFolder(named).then(
+      api.projectFolder(named, privateProject).then(
         (r) => live && setSuggestion(r.path),
         () => undefined,
       );
@@ -108,7 +139,7 @@ export function NewProject({
       live = false;
       clearTimeout(wait);
     };
-  }, [named, chosen]);
+  }, [named, chosen, privateProject]);
   const folder = chosen ? draft.root![0] : suggestion;
   const budgetDraft = draft.budget ?? budgetToDraft(undefined);
   const parsedBudget = parseBudgetDraft(budgetDraft);
@@ -140,11 +171,21 @@ export function NewProject({
             await api.renameGroup(id, named);
             update({ made: { id, name: named } });
           }
-          return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments, draft.permission, {
-            review: draft.review,
-            start: skilled ? 'manual' : draft.start,
-            ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
-          });
+          return api.setTaskGroup(
+            id,
+            true,
+            keptGoal,
+            folder,
+            create || !chosen,
+            attachments,
+            privateProject ? undefined : draft.permission,
+            {
+              review: draft.review,
+              start: skilled || privateProject ? 'manual' : draft.start,
+              ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
+              ...(privateProject ? { privacy: 'M1' } : {}),
+            },
+          );
         },
         (missing) => confirm(k.confirmCreateRoot(missing)),
       );
@@ -181,7 +222,7 @@ export function NewProject({
     }
     const start = normalizeProjectStart(draft.start, false);
     // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
-    if (start !== 'manual') await api.planProject(id, start).catch(() => undefined);
+    if (start !== 'manual' && !privateProject) await api.planProject(id, start).catch(() => undefined);
     made(id, true);
   };
 
@@ -230,10 +271,14 @@ export function NewProject({
             onText={(goal) => edit({ goal })}
             files={draft.files}
             onFiles={(files) => edit({ files })}
-            apps={appChoices.selection}
-            skills={newChatSkills({ cwd: folder || undefined, extraCwds: [], permission: effectivePermission }, picks, (skills) =>
-              update({ skills }),
-            )}
+            apps={privateProject ? undefined : appChoices.selection}
+            skills={
+              privateProject
+                ? undefined
+                : newChatSkills({ cwd: folder || undefined, extraCwds: [], permission: effectivePermission }, picks, (skills) =>
+                    update({ skills }),
+                  )
+            }
           />
           {overLimit && (
             <p className="group-error" role="alert" id={goalId + '-limit'}>
@@ -242,28 +287,68 @@ export function NewProject({
           )}
         </div>
         <ProjectFolderField id="project-root" value={folder ? [folder] : []} onChange={(root) => edit({ root })} />
+        {privateWorkspaceEnabled && (
+          <div className="task-start-choice task-private-choice">
+            <label>
+              <input
+                type="checkbox"
+                checked={privateProject}
+                disabled={busy}
+                onChange={(e) => edit({ privateProject: e.target.checked })}
+              />
+              <span>
+                <span className="task-start-label">{k.privacy.option}</span>
+                <span className="muted small">{k.privacy.optionHint}</span>
+                {privateProject && !folder && <span className="muted small">{k.privacy.needsFolder}</span>}
+              </span>
+            </label>
+            {privateProject && notReady.length > 0 && (
+              <div className="warn-line" role="note">
+                <span>{k.privacy.notReady}</span>
+                <ul>
+                  {notReady.map((p) => (
+                    <li key={p}>{k.privacy.problems[p]}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {privateProject && privacy && !privacy.endpoints.length && (
+              <p className="warn-line" role="note">
+                {k.privacy.noLocalModel} <a href={settingsHref('backends')}>{k.privacy.modelConnections}</a>
+              </p>
+            )}
+          </div>
+        )}
         <details className="chat-options more-settings">
           <summary>
             <strong>{t.newChat.options}</strong>
             <span className="muted small">
               {[
-                t.permissions[draft.permission].label,
+                ...(!privateProject ? [t.permissions[draft.permission].label] : []),
                 ...(budgetSummary ? [budgetSummary] : []),
-                ...(skilled ? [] : [k.start[draft.start].label]),
+                ...(skilled || privateProject ? [] : [k.start[draft.start].label]),
                 k.review[draft.review].label,
               ].join(' · ')}
             </span>
           </summary>
           <div className="new-project-more-fields">
-            <PermissionField value={draft.permission} disabled={busy} onChange={(permission) => edit({ permission })} />
-            <BudgetFields value={budgetDraft} disabled={busy} error={parsedBudget.error} onChange={(budget) => edit({ budget })} />
-            {skilled ? (
-              <p className="muted small task-start-skills" role="note">
-                {k.start.skills}
-              </p>
-            ) : (
-              <StartField value={draft.start} options={projectStartOptions(false)} existing={false} onChange={(start) => edit({ start })} />
+            {!privateProject && (
+              <PermissionField value={draft.permission} disabled={busy} onChange={(permission) => edit({ permission })} />
             )}
+            <BudgetFields value={budgetDraft} disabled={busy} error={parsedBudget.error} onChange={(budget) => edit({ budget })} />
+            {!privateProject &&
+              (skilled ? (
+                <p className="muted small task-start-skills" role="note">
+                  {k.start.skills}
+                </p>
+              ) : (
+                <StartField
+                  value={draft.start}
+                  options={projectStartOptions(false)}
+                  existing={false}
+                  onChange={(start) => edit({ start })}
+                />
+              ))}
             <ReviewField value={draft.review} disabled={busy} onChange={(review) => edit({ review })} />
           </div>
         </details>

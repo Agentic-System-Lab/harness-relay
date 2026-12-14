@@ -6,6 +6,7 @@ import {
   type Conversation,
   type ConversationGroup,
   type LeadAgentSettings,
+  type PrivacyView,
   type ProviderModels,
   type ProviderStatus,
 } from '../../shared/types';
@@ -15,6 +16,8 @@ import { taskWithApps } from '../draftApps';
 import type { DraftAppStatus } from '../draftAppStatus';
 import { useDraftApps } from '../useDraftApps';
 import { autoTeam } from '../autoTeam';
+import { hasSealedWebExtensions } from '../extensions';
+import { decodeM2BridgeHash, privateTeam, readinessProblems } from '../privacy';
 import { useI18n } from '../i18n';
 import { useLimits } from '../limits';
 import { settingsHref } from '../route';
@@ -104,6 +107,36 @@ export function NewChat({
   const projectId = project?.id;
   const projectPermission = project?.task?.permission;
   const teamKey = projectId ? `${projectId}:${root ?? ''}:${projectPermission ?? ''}` : undefined;
+  // A private project (docs/architecture.md, "Private projects"): a team the user picks, of open agents on a model on
+  // this computer, Read only or Edit; no lead member, template, skill or app. What this computer offers for it, asked.
+  const privateProject = Boolean(project?.task?.privacy);
+  const [m2BridgeNotice, setM2BridgeNotice] = useState(false);
+  useEffect(() => {
+    if (!hasSealedWebExtensions() || privateProject) return;
+    const prefilled = decodeM2BridgeHash(window.location.hash);
+    if (!prefilled) return;
+    setM2BridgeNotice(true);
+    if (!draft.question.trim()) {
+      onDraft({ ...draft, question: prefilled });
+    }
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/new`);
+    } catch {
+      /* ignore */
+    }
+  }, [privateProject]);
+  const [privacy, setPrivacy] = useState<PrivacyView | null>(null);
+  useEffect(() => {
+    if (!privateProject) return;
+    let current = true;
+    api.privacy().then(
+      (view) => current && setPrivacy(view),
+      (e: Error) => current && setLoadError(e.message),
+    );
+    return () => {
+      current = false;
+    };
+  }, [privateProject]);
   const team = draft.team && draft.teamFor === teamKey ? draft.team : defaults;
   const appChoices = useDraftApps(appStatus, draft.apps ?? [], (apps) => onDraft({ ...draft, apps }), team?.settings.permission);
 
@@ -117,13 +150,15 @@ export function NewChat({
         // The default working directory from Settings; answering right away unless the last chat waited to be confirmed.
         const editRefused = root ? false : settings.defaultEditRefused;
         setDefaults(
-          autoTeam(
-            root ? [root] : cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
-            lastAutoConfirm(),
-            settings.checksDefault,
-            editRefused,
-            projectId && !editRefused ? (projectPermission ?? (root ? 'auto' : undefined)) : undefined,
-          ),
+          privateProject && root
+            ? privateTeam([root], settings.checksDefault)
+            : autoTeam(
+                root ? [root] : cwdsOf({ cwd: settings.defaultCwd, extraCwds: settings.defaultExtraCwds }),
+                lastAutoConfirm(),
+                settings.checksDefault,
+                editRefused,
+                projectId && !editRefused ? (projectPermission ?? (root ? 'auto' : undefined)) : undefined,
+              ),
         );
       })
       .catch((e) => {
@@ -132,16 +167,22 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [lang, root, projectId, projectPermission]);
+  }, [lang, root, projectId, projectPermission, privateProject]);
 
-  if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
+  if (!team || !lead || (privateProject && !privacy)) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
   const budgetDraft = draft.budget ?? budgetToDraft(undefined);
   const parsedBudget = parseBudgetDraft(budgetDraft);
   const budgetProblem =
     parsedBudget.error === 'costUsd' ? t.budget.invalidCost : parsedBudget.error === 'tokens' ? t.budget.invalidTokens : undefined;
   const budgetSummary = formatBudgetSummary(parsedBudget.value, t.budget.title);
-  const problems = [...teamProblems(team, t, { maxAgents: maxTeamAgents }), ...(budgetProblem ? [budgetProblem] : [])];
+  const privateChat = privacy && privateProject ? { endpoints: privacy.endpoints } : undefined;
+  const notReady = privateChat ? readinessProblems(privacy?.readiness) : [];
+  const problems = [
+    ...(notReady.length ? [`${t.taskGroup.privacy.notReady} ${t.taskGroup.privacy.problems[notReady[0]!]}`] : []),
+    ...teamProblems(team, t, { maxAgents: maxTeamAgents, ...(privateChat ? { members: true, privateChat } : {}) }),
+    ...(budgetProblem ? [budgetProblem] : []),
+  ];
   const leadText = leadLabel(lead);
 
   const firstMessage = taskWithApps(draft.question, draft.apps ?? [], t);
@@ -158,12 +199,13 @@ export function NewChat({
       const conv = await orCreateCwd(
         async (createCwd) => {
           await appChoices.verify();
-          // No title: the first question names it, then the lead member (Settings → Lead member).
-          const skills = skillRequests(firstMessage, draft.skills ?? []);
+          // No title: the first question names it, then the lead member (Settings → Lead member); a private chat
+          // keeps the title its first question gives it.
+          const skills = privateChat ? undefined : skillRequests(firstMessage, draft.skills ?? []);
           return api.createConversation({
             firstMessage,
             ...(attachments.length ? { attachments } : {}),
-            agents: [],
+            agents: privateChat ? team.agents : [],
             settings: team.settings,
             createCwd,
             ...(project ? { groupId: project.id } : {}),
@@ -188,9 +230,13 @@ export function NewChat({
       // Started from a project (its board's New task, its ⋯): the heading names the project it joins.
       title={project ? t.newChat.titleInProject(project.name) : t.newChat.title}
       intro={
-        <>
-          {t.newChat.intro(leadText, Boolean(team.settings.autoConfirm))} <a href={settingsHref('lead')}>{t.newChat.changeLead}</a>
-        </>
+        privateChat ? (
+          t.taskGroup.privacy.teamIntro
+        ) : (
+          <>
+            {t.newChat.intro(leadText, Boolean(team.settings.autoConfirm))} <a href={settingsHref('lead')}>{t.newChat.changeLead}</a>
+          </>
+        )
       }
       busy={busy}
       error={error}
@@ -200,6 +246,13 @@ export function NewChat({
       disabled={!canStart || drafting}
     >
       {/* The box asks by itself (its placeholder); the label is for screen readers. */}
+      {m2BridgeNotice && (
+        <p className="muted small" role="status" data-testid="m2-bridge-banner">
+          {lang.startsWith('zh')
+            ? '此問題已通過本機 M2 送雲前確定性檢查（未附帶任何私有工作區上下文），可交由雲端代理作答，回覆後可單向帶回私有對話。'
+            : 'This question passed the local M2 pre-send check with no private workspace context attached. Cloud replies can be brought back one-way into a private chat as untrusted L0 reference.'}
+        </p>
+      )}
       <label className="first-question visually-hidden" htmlFor="first-question">
         {t.newChat.question}
       </label>
@@ -207,19 +260,24 @@ export function NewChat({
         id="first-question"
         placeholder={t.newChat.question}
         creation
-        apps={appChoices.selection}
+        apps={privateChat ? undefined : appChoices.selection}
+        voiceScope={project ? { groupId: project.id } : undefined}
         text={draft.question}
         onText={(question) => update({ question })}
         files={draft.files}
         onFiles={(files) => onDraft({ ...draft, files })}
         disabled={busy}
-        skills={newChatSkills(
-          team.settings,
-          draft.skills ?? [],
-          (skills) => update({ skills }),
-          true,
-          lead ? `${lead.provider}:${lead.account ?? ''}` : '',
-        )}
+        skills={
+          privateChat
+            ? undefined
+            : newChatSkills(
+                team.settings,
+                draft.skills ?? [],
+                (skills) => update({ skills }),
+                true,
+                lead ? `${lead.provider}:${lead.account ?? ''}` : '',
+              )
+        }
       />
       {/* Examples while the box is empty: one click puts the whole sentence in it, to change or send; none in a
           project, whose chat is about its work. */}
@@ -250,6 +308,26 @@ export function NewChat({
           disabled={busy}
         />
       )}
+      {/* A private project's chat: its members first, picked here, as no lead member designs them. */}
+      {privateChat && (
+        <section className="private-team" aria-label={t.team.members}>
+          {!privateChat.endpoints.length && (
+            <p className="warn-line">
+              {t.taskGroup.privacy.noLocalModel} <a href={settingsHref('backends')}>{t.taskGroup.privacy.modelConnections}</a>
+            </p>
+          )}
+          <CreationOptions
+            team={team}
+            onTeam={(next) => update({ team: next, teamFor: teamKey })}
+            providers={providers}
+            catalog={catalog}
+            onDrafting={setDrafting}
+            checksApart
+            inProject
+            privateChat={privateChat}
+          />
+        </section>
+      )}
       {/* The defaults answer a first question as it is: the rest waits here, folded. */}
       <details className="chat-options more-settings">
         <summary>
@@ -264,23 +342,27 @@ export function NewChat({
             ].join(' · ')}
           </span>
         </summary>
-        <CreationOptions
-          team={team}
-          onTeam={(next) => update({ team: next, teamFor: teamKey })}
-          providers={providers}
-          catalog={catalog}
-          onDrafting={setDrafting}
-          checksApart
-          inProject={Boolean(project?.task?.root)}
-        />
+        {!privateChat && (
+          <CreationOptions
+            team={team}
+            onTeam={(next) => update({ team: next, teamFor: teamKey })}
+            providers={providers}
+            catalog={catalog}
+            onDrafting={setDrafting}
+            checksApart
+            inProject={Boolean(project?.task?.root)}
+          />
+        )}
         {/* How the team starts and its review, then soft budget, then templates, then team checks. */}
-        <CreationTeamOptions
-          team={team}
-          onTeam={(next) => onDraft({ ...draft, team: next, teamFor: teamKey })}
-          automaticLabel={t.newChat.startImmediately}
-        />
+        {!privateChat && (
+          <CreationTeamOptions
+            team={team}
+            onTeam={(next) => onDraft({ ...draft, team: next, teamFor: teamKey })}
+            automaticLabel={t.newChat.startImmediately}
+          />
+        )}
         <BudgetFields value={budgetDraft} onChange={(budget) => update({ budget })} disabled={busy} error={parsedBudget.error} />
-        <TemplateLibrary providers={providers} catalog={catalog} />
+        {!privateChat && <TemplateLibrary providers={providers} catalog={catalog} />}
         <CreationChecks
           team={team}
           onTeam={(next) => update({ team: next, teamFor: teamKey })}

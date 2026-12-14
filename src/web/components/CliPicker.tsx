@@ -7,12 +7,23 @@ import { PROVIDER_COLOR } from '../util';
  * The chosen one is scrolled into the row's view when it changes (Pi, the last, say), the row only,
  * never the page.
  */
-export function CliPicker({ value, onPick, label }: { value: Provider; onPick: (p: Provider) => void; label: string }) {
+export function CliPicker({
+  value,
+  onPick,
+  label,
+  choices = PROVIDERS,
+}: {
+  value: Provider;
+  onPick: (p: Provider) => void;
+  label: string;
+  /** The CLIs offered (a private project's chat: the open agents alone). */
+  choices?: readonly Provider[];
+}) {
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => revealChosen(row.current), [value]);
   return (
     <div ref={row} className="segmented cli-picker" role="radiogroup" aria-label={label}>
-      {PROVIDERS.map((p) => (
+      {choices.map((p) => (
         <button
           key={p}
           type="button"

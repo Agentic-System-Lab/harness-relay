@@ -337,6 +337,8 @@ export async function readOutside(
   limits: OutsideLimits,
   relay?: RelayRuns,
   signal?: AbortSignal,
+  /** A session left out by the folder it worked in (none known: `undefined`): a private project's (`suggestions.ts`). */
+  leftOut?: (project: string | undefined) => boolean,
 ): Promise<OutsideSession[]> {
   const found: { reader: OutsideReader; c: Candidate }[] = [];
   for (const f of folders) {
@@ -352,6 +354,7 @@ export async function readOutside(
     if (out.length >= limits.sessions || room <= 0 || signal?.aborted) break;
     const read = await c.read(since).catch((): SessionRead => ({ own: false, prompts: [] }));
     if (!read.own || !read.prompts.length || relayRan(reader, c, read, relay)) continue;
+    if (leftOut?.(read.project)) continue;
     // The latest prompts first, within the session's share and what is left in all.
     const kept: string[] = [];
     let used = 0;

@@ -22,6 +22,7 @@ export async function checkModel(
   const signal = AbortSignal.any([run.signal, stop.signal]);
   let reply = '';
   try {
+    // egress: a model check from Settings, with a fixed prompt of its own in an empty folder: no chat's words.
     const usage = await runner.run({
       ...run,
       cwd,

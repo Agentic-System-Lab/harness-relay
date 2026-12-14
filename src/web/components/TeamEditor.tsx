@@ -30,6 +30,7 @@ import { useT, type Messages } from '../i18n';
 import { useLimits } from '../limits';
 import { limitProblem, limitSpecOf, limitText, limitsFromText } from '../memberLimits';
 import { settingsHref } from '../route';
+import { addableProviders, keepLocalModel, memberProblem, privateLevels } from '../privacy';
 import { defaultOn, emptyLibraryText, hasTool, itemsFor, noneForCliText, setTool, toolItems, toolsHintText, type ToolItem } from '../tools';
 import {
   PROVIDER_COLOR,
@@ -96,6 +97,11 @@ interface Props {
   inProject?: boolean;
   /** Optional controls rendered directly above the Advanced settings disclosure (e.g. soft budget limits in Team settings). */
   beforeChecks?: ReactNode;
+  /**
+   * A private project's chat (docs/architecture.md, "Private projects"): Read only and Edit alone, no member's tools,
+   * and each member that cannot work there said so, with `endpoints` the ids of the model connections on this computer.
+   */
+  privateChat?: { endpoints: readonly string[] };
 }
 
 const NAME_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
@@ -105,7 +111,11 @@ const MODES: Mode[] = ['roundtable', 'parallel', 'relay'];
  * What keeps the team from being saved; `members` and `template` as for `TeamEditor`, `maxAgents` the
  * server's team limit (`useLimits()`).
  */
-export function teamProblems(team: Team, t: Messages, opts: { members?: boolean; template?: boolean; maxAgents?: number } = {}): string[] {
+export function teamProblems(
+  team: Team,
+  t: Messages,
+  opts: { members?: boolean; template?: boolean; maxAgents?: number; privateChat?: { endpoints: readonly string[] } } = {},
+): string[] {
   const p = t.team.problems;
   const out: string[] = [];
   if (opts.members ?? !team.settings.autoTeam) {
@@ -119,6 +129,9 @@ export function teamProblems(team: Team, t: Messages, opts: { members?: boolean;
       seen.add(a.name.toLowerCase());
       const limit = limitProblem(a);
       if (limit) out.push(p.badLimit(a.name, limit.min, limit.max, limit.integer));
+      // A private project's chat: a member that cannot work there (the server refuses it too).
+      const kept = opts.privateChat ? memberProblem(a, opts.privateChat.endpoints, team.settings) : undefined;
+      if (kept) out.push(t.taskGroup.privacy.member(a.name, kept));
     }
   }
   if (!opts.template && !team.settings.cwd.trim()) out.push(p.needCwd);
@@ -183,6 +196,7 @@ export function TeamEditor({
   only,
   inProject,
   beforeChecks,
+  privateChat,
 }: Props) {
   const t = useT();
   /** The team now: the lead agent's checks (or their Undo) land on it, not on the team as it was when they were asked for. */
@@ -250,9 +264,16 @@ export function TeamEditor({
       agents.map((a) => a.name),
     );
     const account = readyAccount(providers.find((s) => s.provider === p));
-    setAgents([...agents, account ? { ...agent, account } : agent]);
+    // In a private project's chat, on a model of a connection on this computer where its CLI has one.
+    const model = localModel(p, agent.model, account);
+    setAgents([...agents, { ...agent, ...(account ? { account } : {}), ...(model ? { model } : {}) }]);
     return agent.id;
   };
+  /** A member's model in a private project's chat: one a connection on this computer serves, where there is one. */
+  const localModel = (p: Provider, model: string | undefined, account: string | undefined) =>
+    privateChat ? keepLocalModel(p, model, catalogFor(catalog, p, account)?.models, privateChat.endpoints) : model;
+  /** The CLIs Add member offers: the open agents alone in a private project's chat. */
+  const addable = addableProviders(Boolean(privateChat));
 
   /** A member's settings: its program, role, account, model, limit and tools, and whether it can run here. */
   const memberFields = (a: AgentConfig) => {
@@ -260,15 +281,18 @@ export function TeamEditor({
     const state = accountState(status, a.account);
     const account = accountOf(status, a.account);
     const multi = (status?.accounts.length ?? 0) > 1;
+    const privateProblem = privateChat ? memberProblem(a, privateChat.endpoints, settings) : undefined;
     return (
       <>
         <CliPicker
           value={a.provider}
           label={t.team.codingAgent}
+          choices={addable}
           onPick={(p) => {
             const next = switchProvider(a, p, kept.current.get(a.id) ?? {});
             kept.current.set(a.id, next.kept);
-            updateAgent(a.id, { provider: p, model: next.value.model, effort: next.value.effort, account: next.value.account });
+            const model = localModel(p, next.value.model, next.value.account);
+            updateAgent(a.id, { provider: p, model, effort: next.value.effort, account: next.value.account });
           }}
         />
 
@@ -305,7 +329,16 @@ export function TeamEditor({
           onChange={(permission) => updateAgent(a.id, { permission })}
         />
 
-        <AgentTools agent={a} items={tools} error={toolsError} onChange={(next) => updateAgent(a.id, { tools: next })} />
+        {/* A private chat's members get no tools (no MCP server, skill or Harness Relay tool): none is offered. */}
+        {!privateChat && <AgentTools agent={a} items={tools} error={toolsError} onChange={(next) => updateAgent(a.id, { tools: next })} />}
+        {privateProblem && (
+          <p className="warn-line">
+            {t.taskGroup.privacy.member(a.name, privateProblem)}
+            {privateProblem !== 'full' && privateProblem !== 'cli' && (
+              <a href={settingsHref('backends')}>{t.taskGroup.privacy.modelConnections}</a>
+            )}
+          </p>
+        )}
 
         {state !== 'ok' && status && (
           <p className="warn-line">
@@ -499,7 +532,7 @@ export function TeamEditor({
         </button>
         {adding && (
           <div className="member-add-list" id={addMemberId} role="group" aria-label={t.team.addMember}>
-            {PROVIDERS.map((p) => (
+            {addable.map((p) => (
               <button
                 key={p}
                 type="button"
@@ -585,7 +618,7 @@ export function TeamEditor({
               {/* Beside members the card is as tall as theirs and this list scrolls; on a row of its own it lists every CLI (styles.css, .add-card).
                   Named: a list that scrolls takes the focus itself where all its buttons are disabled (a full team). */}
               <div className="add-card-list" role="group" aria-labelledby={addMemberId}>
-                {PROVIDERS.map((p) => (
+                {addable.map((p) => (
                   <button
                     key={p}
                     className="add-agent"
@@ -669,7 +702,7 @@ export function TeamEditor({
           <div className="field">
             <span>{t.team.permission}</span>
             <div ref={levelsRow} className="segmented wide levels">
-              {PERMISSION_LEVELS.map((p) => (
+              {(privateChat ? privateLevels(PERMISSION_LEVELS) : PERMISSION_LEVELS).map((p) => (
                 <button
                   key={p}
                   className={`${level === p ? 'on' : ''} ${p === 'full' ? 'danger' : ''}`}

@@ -11,6 +11,33 @@
   color: var(--info);
 }
 
+/* A private project (docs/architecture.md, "Private projects"): a padlock after its name in the sidebar, and a badge
+   after its board's heading (design §10.9 "私有專案"). */
+.private-mark {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.private-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: center;
+}
+
+/* On the project page, right after its title (the row spreads a page's title and its button apart). */
+.page-title-row > .private-badge {
+  flex: none;
+  margin-right: auto;
+}
+
+/* A private project's New task: what keeps its team from working (no model connection here) above the team. */
+.private-team > .warn-line {
+  margin: 0 0 12px;
+}
+
 a.group-board {
   color: var(--muted);
   text-decoration: none;
@@ -1428,6 +1455,18 @@ a.task-badge span {
 
 .task-start-label {
   font-weight: 500;
+}
+
+/* New project's private choice: a checkbox laid out as the start options, and what keeps it from working now, a warn
+   note of lines under it. */
+.task-private-choice .warn-line {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-private-choice .warn-line ul {
+  margin: 0;
+  padding-left: 18px;
 }
 
 /* The lead member's plan on the board: as a reply's project card, an info border on its left. */

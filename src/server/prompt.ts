@@ -307,6 +307,11 @@ type BriefingTools = Pick<AgentTools, 'memory' | 'skills' | 'leftOut'> & {
   /** Read-only `preview_observe` tool is granted for this conversation's app preview. */
   preview?: boolean;
   /**
+   * A chat of a private project (docs/architecture.md, "Private projects"): nothing of it leaves this computer, so
+   * the briefing leaves out what would send it elsewhere and says so (`privateSection()`).
+   */
+  privateChat?: boolean;
+  /**
    * Long-term memory, when it is on: the pinned notes, loaded with every conversation they hold in,
    * and whether the user keeps agents' new notes before agents get them (`MemorySettings.review`).
    */
@@ -1014,7 +1019,22 @@ ${previewSection()}
 - To hand the user a file you made (a PDF, slides, a document, a spreadsheet, an archive…), save it inside your working directory and link it with a path relative to that directory, e.g. \`[Q3 report](out/report.pdf)\`, or \`[Deck](<out/Q3 deck.pptx>)\` when the path has spaces. The user downloads it from that link, on this computer or another device; only files inside your working directory can be downloaded.
 
 # Workspace
-${workspaceRules(conv, ws, agent, checkAutoFixes)}${handoffSection()}${generativeUiSection(Boolean(tools.generativeUi))}${toolSections(tools, !nativeOff.includes('skills'), canReadFiles(agent.provider, nativeOff, nativeItems), settings.cwd)}`;
+${workspaceRules(conv, ws, agent, checkAutoFixes)}${tools.privateChat ? '' : handoffSection()}${generativeUiSection(Boolean(tools.generativeUi))}${toolSections(tools, !nativeOff.includes('skills'), canReadFiles(agent.provider, nativeOff, nativeItems), settings.cwd)}${tools.privateChat ? privateSection() : ''}`;
+}
+
+/**
+ * A private project's chat (docs/architecture.md, "Private projects"): what Harness Relay keeps on this computer,
+ * and the blocks and links that would send the chat's words elsewhere, which it does not act on here. Last, so that
+ * it overrides what the briefing says before it.
+ */
+export function privateSection(): string {
+  return `
+
+# This chat is private
+This chat belongs to a private project: what is said and made here stays on this computer. You run on a model on this computer, in Harness Relay's sandbox, which lets you reach that model alone. So, here:
+- There is no internet access, no web search, and none of Harness Relay's own tools (mail, calendar, documents, browser, GitHub, team messaging, background jobs), MCP servers or skills.
+- Harness Relay's app preview, automations, long-term memory, secrets, fixed and interactive commands are off: don't link a file for a preview, and don't write <schedule>, <remember>, <forget>, <secret>, <command>, <command-run> or <interactive> blocks (they are ignored here). Tell the user what to run instead, when something must run outside your sandbox.
+- Don't suggest copying anything from this chat into another chat, a service or a website.`;
 }
 
 /**

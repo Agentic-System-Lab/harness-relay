@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
 import { previewObserveTool } from './previewObserve';
 import { startContainerPreview } from './previewContainer';
@@ -11,7 +11,9 @@ import { AlertWatcher, authAccountDisplay } from './alerts';
 import { suggestedAdjustments } from '../shared/notify';
 import { Inbox } from './inbox';
 import { createApp } from './app';
-import { AuthStore, CODE_TTL_MS } from './auth';
+import { getCookie, setCookie } from 'hono/cookie';
+import { AUTH_KEY_HEADER, SIGNED_OUT, browserLabel } from '../shared/auth';
+import { AuthStore, CODE_TTL_MS, SESSION_COOKIE, SESSION_MAX_AGE_S } from './auth';
 import { signInLink } from './signin';
 import { exitAfterRunDatabaseReads, exitOnUncaughtException, lockDataDir, openDatabase, runDatabaseReadsLeft } from './db';
 import { Hub } from './hub';
@@ -55,6 +57,7 @@ import {
   makeCodespaceGhDir,
   protectSignInFolders,
   protectedReads,
+  setPrivatePlaces,
   relayTmpDir,
   voiceDirProblem,
 } from './protect';
@@ -77,6 +80,7 @@ import {
   sandboxAvailable,
   localAddresses,
   noteListeningPort,
+  noteSealedPort,
   servingPort,
   relayPorts,
   relaySandboxHostRoot,
@@ -98,6 +102,12 @@ import { GitInstall } from './gitInstall';
 import { serveWebApp, webAppDir } from './web';
 import { NativeSetupService } from './native';
 import { plannerContext } from './planner';
+import { OfflineEntitlementService, type OfflineEntitlementOptions } from './extensions/contracts';
+import { registerCommercialModules } from './extensions/server';
+import { ensureSealedDir, validateDomainSeparation } from './privacy/domains';
+import { bootstrapPrivacyRuntime } from './privacy/runtime';
+import { createSealedApp } from './privacy/sealedApp';
+import { privateWorkspaceAllowed } from './privacy/capabilities';
 
 // A failure in a background task (a run winding down, a stream write) must not take the server — and
 // every other conversation — down with it.
@@ -208,6 +218,8 @@ const orchestrator = new Orchestrator(
   },
   agentsView,
 );
+// Private projects' folders and chats' worktrees, kept from every other run below full access from the first one.
+setPrivatePlaces(() => orchestrator.privacy.places(join(DATA_DIR, 'worktrees')));
 
 // Harness Relay's own tools (browser, mail, calendar), which agents reach through one MCP server of
 // Harness Relay's (the gateway), and the outbox of what they asked to send.
@@ -287,11 +299,13 @@ if (process.platform !== 'win32') {
       mode: () => settings.labs(),
       // RLM mode's sub-model, on a model connection of Settings or through one of the CLIs' accounts
       // (`cliSubModel.ts`), looked up at each question.
+      // egress: RLM mode's sub-model. run_code and llm_query() are refused in a private project's chat (runCode.ts), so none of its words reach it.
       ask: subModelAsker({ settings, runners }, (model, req, signal) =>
         llmComplete(llmTarget(settings.backends.forRun(), model), req, signal),
       ),
       // Its context window and output limit, when it is a model of the user's own endpoints that has them.
       limits: (model) => endpointModelLimits(settings.backends.forRun(), model),
+      isPrivate: (convId) => Boolean(orchestrator.privacy.of(convId)),
       available: () => sandboxAvailable(),
     }),
   ]);
@@ -343,6 +357,7 @@ const alerts = new AlertWatcher({
   get: (id) => store.get(id),
   push,
   busy: () => orchestrator.busy() > 0,
+  isPrivate: (id) => Boolean(orchestrator.privacy.of(id)),
   turnTimeoutMs: () => settings.limits().turnTimeoutMinutes * 60_000,
   hasAdjustments: (groupId, version) => {
     const plan = store.adjustmentPlan(groupId);
@@ -454,6 +469,153 @@ gateway.register([
   }),
 ]);
 const publisher = new AppPublisher(settings.publish, { owner: previewOwner });
+function assertNotSymlinkOrMissing(filePath: string): boolean {
+  try {
+    const st = lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new Error(`Refusing non-regular or symlinked sealed file: ${filePath}`);
+    }
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+function writeSealedFileAtomic(filePath: string, content: string | Buffer): void {
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const dirSt = lstatSync(dir);
+  if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) {
+    throw new Error(`Refusing symlinked sealed directory: ${dir}`);
+  }
+  assertNotSymlinkOrMissing(filePath);
+  const tmp = `${filePath}.tmp.${process.pid}.${randomBytes(8).toString('hex')}`;
+  writeFileSync(tmp, content, { mode: 0o600, flag: 'wx' });
+  renameSync(tmp, filePath);
+}
+
+function resolveBuildDateMs(): number {
+  const bundleDir = process.env.RELAY_PRO_BUNDLE_DIR?.trim();
+  if (bundleDir) {
+    try {
+      const descPath = join(bundleDir, 'build-descriptor.json');
+      if (assertNotSymlinkOrMissing(descPath)) {
+        const parsed = JSON.parse(readFileSync(descPath, 'utf8')) as { base_date?: unknown };
+        if (typeof parsed.base_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.base_date)) {
+          const ms = Date.parse(`${parsed.base_date}T00:00:00.000Z`);
+          if (Number.isFinite(ms)) return ms;
+        }
+      }
+    } catch {
+      /* fall back below */
+    }
+  }
+  return Date.now();
+}
+
+// Bootstrap and freeze the commercial module registry & privacy runtime before the server listens (SPLIT §5.4, §6.2).
+let sealedInstallKeyHash: string | null = null;
+let sealedLicenseFile: string | undefined;
+let sealedOfflineOpts: OfflineEntitlementOptions | undefined;
+let sealedLedgerOpts: { filePath: string; hmacKey: Buffer } | undefined;
+if (CONFIG.sealedDir) {
+  let ensuredSealedRoot: string;
+  try {
+    validateDomainSeparation(DATA_DIR, CONFIG.sealedDir);
+    ensuredSealedRoot = ensureSealedDir(CONFIG.sealedDir);
+  } catch (err) {
+    console.error(`[server] ${(err as Error).message}`);
+    process.exit(1);
+  }
+  const licensingDir = join(ensuredSealedRoot, 'licensing');
+  mkdirSync(licensingDir, { recursive: true, mode: 0o700 });
+  const installKeyPath = join(licensingDir, 'install.key');
+  let privPem: string;
+  if (assertNotSymlinkOrMissing(installKeyPath)) {
+    privPem = readFileSync(installKeyPath, 'utf8');
+  } else {
+    const pair = generateKeyPairSync('ed25519');
+    privPem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    writeSealedFileAtomic(installKeyPath, privPem);
+  }
+  const spkiDer = createPublicKey(createPrivateKey(privPem)).export({ type: 'spki', format: 'der' }) as Buffer;
+  sealedInstallKeyHash = createHash('sha256').update(spkiDer).digest('hex');
+  sealedLicenseFile = process.env.RELAY_PRO_LICENSE_FILE?.trim() || join(licensingDir, 'license.relay');
+  if (!process.env.RELAY_PRO_INSTALL_HASH?.trim()) process.env.RELAY_PRO_INSTALL_HASH = sealedInstallKeyHash;
+  if (!process.env.RELAY_PRO_LICENSE_FILE?.trim()) process.env.RELAY_PRO_LICENSE_FILE = sealedLicenseFile;
+
+  // Persistent 0600 HMAC-keyed outbound ledger inside the sealed domain (never in main DB).
+  const ledgerDir = join(ensuredSealedRoot, 'ledger');
+  mkdirSync(ledgerDir, { recursive: true, mode: 0o700 });
+  const hmacKeyPath = join(ledgerDir, 'hmac.key');
+  let hmacKey: Buffer;
+  if (assertNotSymlinkOrMissing(hmacKeyPath)) {
+    hmacKey = readFileSync(hmacKeyPath);
+    if (hmacKey.length < 32) hmacKey = createHash('sha256').update(hmacKey).digest();
+  } else {
+    hmacKey = randomBytes(32);
+    writeSealedFileAtomic(hmacKeyPath, hmacKey);
+  }
+  sealedLedgerOpts = { filePath: join(ledgerDir, 'outbound.jsonl'), hmacKey };
+
+  // Load pinned issuer public keys (JSON keyset file or single PEM + kid) for OfflineEntitlementService.
+  let publicKeys: Record<string, string> | undefined;
+  const keysetFile = process.env.RELAY_PRO_ISSUER_KEYSET_FILE?.trim();
+  const singlePubFile = process.env.RELAY_PRO_ISSUER_PUBKEY_FILE?.trim();
+  if (keysetFile && assertNotSymlinkOrMissing(keysetFile)) {
+    try {
+      const parsed = JSON.parse(readFileSync(keysetFile, 'utf8')) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const entries: [string, string][] = [];
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'string' && v.trim().length > 0) entries.push([k, v]);
+        }
+        publicKeys = Object.fromEntries(entries);
+      }
+    } catch {
+      /* fail closed below */
+    }
+  } else if (singlePubFile && assertNotSymlinkOrMissing(singlePubFile)) {
+    const kid = process.env.RELAY_PRO_ISSUER_KID?.trim() || 'k_pilot_1';
+    publicKeys = { [kid]: readFileSync(singlePubFile, 'utf8') };
+  }
+  if (publicKeys && Object.keys(publicKeys).length > 0) {
+    const readLicenseToken = (): string | null => {
+      try {
+        return sealedLicenseFile && assertNotSymlinkOrMissing(sealedLicenseFile)
+          ? readFileSync(sealedLicenseFile, 'utf8').trim() || null
+          : null;
+      } catch {
+        return null;
+      }
+    };
+    sealedOfflineOpts = {
+      publicKeys,
+      readToken: readLicenseToken,
+      installationKeyHash: sealedInstallKeyHash,
+      expectedAudience: 'harness-relay',
+      buildDateMs: resolveBuildDateMs(),
+    };
+  }
+}
+
+let privacyRuntime: ReturnType<typeof bootstrapPrivacyRuntime>;
+try {
+  privacyRuntime = bootstrapPrivacyRuntime({
+    dataDir: DATA_DIR,
+    ...(CONFIG.sealedDir ? { sealedDir: CONFIG.sealedDir } : {}),
+    ...(sealedOfflineOpts ? { offlineEntitlement: sealedOfflineOpts } : {}),
+    ...(sealedLedgerOpts ? { ledger: sealedLedgerOpts } : {}),
+    register: registerCommercialModules,
+  });
+} catch (err) {
+  console.error(`[server] ${(err as Error).message}`);
+  process.exit(1);
+}
+let actualMainPort: number | undefined;
+let actualSealedPort: number | undefined;
+
 const app = createApp({
   previews,
   publisher,
@@ -490,6 +652,23 @@ const app = createApp({
   scheduler,
   handovers: browser.handovers,
   computer,
+  capabilities: privacyRuntime.capabilities,
+  ...(CONFIG.sealedDir
+    ? {
+        sealedInfo: {
+          sealedPort: () => actualSealedPort ?? null,
+          installationKeyHash: sealedInstallKeyHash,
+          licenseStatus: () => privacyRuntime.entitlements.grant('local-first', 'personal'),
+          createSealedLink: (query?: string) => {
+            if (!actualSealedPort) return null;
+            const { code } = auth.createCode(60_000);
+            const u = new URL(signInLink(code, { host: '127.0.0.1', port: actualSealedPort, dev: false }));
+            if (query) u.search = query;
+            return u.toString();
+          },
+        },
+      }
+    : {}),
 });
 
 // --- Static web app (production build) ------------------------------------------
@@ -555,7 +734,20 @@ await gateway
 
 const port = apiPort();
 const host = process.env.HOST ?? DEFAULT_HOST;
+// Private projects (docs/architecture.md, "Private projects"): their turns run only while this server is reached from
+// this computer alone, and their folders and chats' worktrees are kept from every other run below full access.
+orchestrator.privacy.configure({
+  host,
+  allowedHosts: extraHosts,
+  sealedDomain: !privacyRuntime.constraints.allowFullAccess,
+  privateWorkspaceAllowed: async () => privateWorkspaceAllowed(await privacyRuntime.capabilities.state('local-first.private-workspace')),
+  tailscale: async () => {
+    const bin = findTailscale(process.env);
+    return bin ? Boolean(await new Tailscale(bin, process.env).servedUrl(servingPort())) : false;
+  },
+});
 const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
+  actualMainPort = info.port;
   // Kept from the open agents' sandbox like the port the settings name, also when PORT=0 let it pick one.
   noteListeningPort(info.port);
   console.log(`Harness Relay API listening on http://${host}:${info.port}`);
@@ -588,6 +780,96 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
 });
+// Dedicated loopback-only sealed listener when `RELAY_SEALED_DIR` is configured (SPLIT §5.4).
+let sealedServer: ReturnType<typeof serve> | undefined;
+if (CONFIG.sealedDir) {
+  const sealedPort = CONFIG.sealedPort ?? 0;
+  if (sealedPort !== 0 && sealedPort === port) {
+    console.error(`[sealed-server] RELAY_SEALED_PORT (${sealedPort}) must not equal PORT (${port}).`);
+    void shutdown(1);
+  } else {
+    // Dedicated cookie name so the sealed listener (:8788) and main listener (:8787) stay signed in simultaneously on 127.0.0.1.
+    const SEALED_SESSION_COOKIE = `${SESSION_COOKIE}_sealed`;
+    const sealedApp = createSealedApp({
+      capabilities: privacyRuntime.capabilities,
+      ledger: privacyRuntime.ledger,
+      registry: privacyRuntime.registry,
+      mainPort: () => actualMainPort ?? port,
+      authCheck: (c) =>
+        auth.check(getCookie(c, SEALED_SESSION_COOKIE), c.req.header(AUTH_KEY_HEADER))
+          ? undefined
+          : c.json({ error: 'Authentication required', code: SIGNED_OUT }, 401),
+      authRoutes: {
+        status: (c) =>
+          c.json({
+            signedIn: Boolean(auth.check(getCookie(c, SEALED_SESSION_COOKIE), c.req.header(AUTH_KEY_HEADER))),
+            sealed: true,
+          }),
+        login: async (c) => {
+          if (auth.tooManyFailures()) return c.json({ error: 'Too many wrong codes; try again in a minute.' }, 429);
+          const cl = Number(c.req.header('content-length') ?? '0');
+          if (Number.isFinite(cl) && cl > 16 * 1024) return c.json({ error: 'Request body too large' }, 413);
+          let raw: unknown;
+          try {
+            const text = await c.req.text();
+            if (Buffer.byteLength(text, 'utf8') > 16 * 1024) return c.json({ error: 'Request body too large' }, 413);
+            raw = JSON.parse(text);
+          } catch {
+            return c.json({ error: 'Request body must be valid JSON' }, 400);
+          }
+          const code = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as { code?: unknown }).code : undefined;
+          const previous = auth.check(getCookie(c, SEALED_SESSION_COOKIE), null);
+          const signedIn = typeof code === 'string' ? auth.redeem(code, browserLabel(c.req.header('user-agent'), false)) : undefined;
+          if (!signedIn) return c.json({ error: 'That sign-in code did not work.' }, 400);
+          if (previous) auth.revoke(previous);
+          setCookie(c, SEALED_SESSION_COOKIE, signedIn.cookie, {
+            path: '/api',
+            httpOnly: true,
+            sameSite: 'Strict',
+            maxAge: SESSION_MAX_AGE_S,
+          });
+          return c.json({ key: signedIn.key });
+        },
+      },
+      getLicenseInfo: async () => ({
+        installationKeyHash: sealedInstallKeyHash,
+        status: await privacyRuntime.entitlements.grant('local-first', 'personal'),
+      }),
+      ...(sealedOfflineOpts && sealedLicenseFile
+        ? {
+            onImportLicense: async (envelope: string) => {
+              const candidate = new OfflineEntitlementService({ ...sealedOfflineOpts!, readToken: undefined, token: envelope });
+              const status = candidate.grant('local-first', 'personal');
+              if (status === 'active') {
+                writeSealedFileAtomic(sealedLicenseFile!, `${envelope.trim()}\n`);
+              }
+              return { status };
+            },
+          }
+        : {}),
+    });
+    serveWebApp(sealedApp, webAppDir(), { sealed: true });
+    sealedServer = serve({ fetch: sealedApp.fetch, port: sealedPort, hostname: '127.0.0.1' }, (sInfo) => {
+      actualSealedPort = sInfo.port;
+      noteSealedPort(sInfo.port);
+      console.log(`Harness Relay Sealed API listening on http://127.0.0.1:${sInfo.port}`);
+      if (sealedInstallKeyHash) {
+        console.log(`Installation key hash (for offline Pro trial license): ${sealedInstallKeyHash}`);
+      }
+      if (!parent) {
+        const { code: sealedCode } = auth.createCode(CODE_TTL_MS.startup);
+        console.log(
+          `Sign in to the sealed listener (once, within an hour): ${signInLink(sealedCode, { host: '127.0.0.1', port: sInfo.port, dev: false })}`,
+        );
+      }
+    });
+    sealedServer.on('error', (err: NodeJS.ErrnoException) => {
+      console.error(`[sealed-server] could not listen on http://127.0.0.1:${sealedPort}: ${err.message}`);
+      void shutdown(1);
+    });
+  }
+}
+
 // A preview app's WebSockets (see `AppPreviews.upgrade`); no other route of this server upgrades.
 (server as import('node:http').Server).on('upgrade', (request, socket, head) => {
   const where = (request.headers.host ?? '').toLowerCase();
@@ -617,6 +899,7 @@ async function shutdown(code = 0): Promise<void> {
     process.exit(1);
   }, 10_000).unref();
   server.close();
+  sealedServer?.close();
   scheduler.stop();
   void idle.stop();
   alerts.stop();

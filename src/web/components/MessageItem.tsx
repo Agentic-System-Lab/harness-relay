@@ -99,6 +99,7 @@ import { CopyButton } from './CopyButton';
 import { GrokTrustNote, asksGrokTrust } from './GrokTrust';
 import {
   BranchIcon,
+  LockIcon,
   ClockIcon,
   CommandIcon,
   CopyIcon,
@@ -1145,6 +1146,8 @@ interface Props {
   /** Currently open side follow-up target (highlights the active button or passage). */
   activeSideFollowUp?: SideFollowUpTarget | null;
   onBranch?: (messageId: string) => void;
+  /** M2 one-way bring-back: send a cloud reply into a local private chat as untrusted L0 reference (licensed Pro only). */
+  onBringBackToPrivate?: (messageId: string, text: string) => void;
   /** A team checks card: whether it is the conversation's latest result (only it offers anything). */
   latestChecks?: boolean;
   /** Team checks: check the latest result again, go on without it, or ask a member to fix it. */
@@ -2017,6 +2020,7 @@ export const MessageItem = memo(function MessageItem({
   sideFollowUps,
   activeSideFollowUp,
   onBranch,
+  onBringBackToPrivate,
   onPreview,
   onPrefill,
   onExpandArtifact,
@@ -2145,6 +2149,7 @@ export const MessageItem = memo(function MessageItem({
       sideFollowUps={sideFollowUps}
       activeSideFollowUp={activeSideFollowUp}
       onBranch={onBranch}
+      onBringBackToPrivate={onBringBackToPrivate}
       onPreview={onPreview}
       onPrefill={onPrefill}
       onExpandArtifact={onExpandArtifact}
@@ -2222,6 +2227,7 @@ function AgentMessage({
   sideFollowUps,
   activeSideFollowUp,
   onBranch,
+  onBringBackToPrivate,
   onPreview,
   onPrefill,
   onExpandArtifact,
@@ -2259,6 +2265,7 @@ function AgentMessage({
   | 'sideFollowUps'
   | 'activeSideFollowUp'
   | 'onBranch'
+  | 'onBringBackToPrivate'
   | 'onPreview'
   | 'onPrefill'
   | 'onExpandArtifact'
@@ -2840,6 +2847,18 @@ function AgentMessage({
                 }}
               >
                 <BranchIcon size={16} />
+              </button>
+            )}
+            {copyable && onBringBackToPrivate && (
+              <button
+                type="button"
+                className="msg-action icon-action"
+                title={t.taskGroup.privacy.badge}
+                aria-label={t.taskGroup.privacy.badge}
+                data-testid="m2-bring-back-btn"
+                onClick={() => onBringBackToPrivate(msg.id, messageText(msg))}
+              >
+                <LockIcon size={15} />
               </button>
             )}
             {/* The buttons sit on the left, like a chat app's; the time, cost and tokens at the right edge. */}

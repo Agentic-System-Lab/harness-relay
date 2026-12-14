@@ -26,6 +26,8 @@ import {
 } from '../../shared/types';
 import { api, ApiError, orCreateCwd, type AttachmentUpload } from '../api';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
+import { hasSealedWebExtensions } from '../extensions';
+import { formatL0BringBack } from '../privacy';
 import { sendsAgainPlain } from '../followUpRoute';
 import {
   DealtReplies,
@@ -120,6 +122,7 @@ import { pinnedAt, type PendingPins } from '../sidebar';
 import {
   ArrowDownIcon,
   BoardIcon,
+  LockIcon,
   BranchIcon,
   CheckIcon,
   ClockIcon,
@@ -1631,6 +1634,74 @@ export function ChatView({
   const listed = conversations?.find((c) => c.id === id);
   const taskGroup = listed?.groupId ? groups?.find((g) => g.id === listed.groupId && g.task) : undefined;
   const taskGroupId = taskGroup?.id;
+  // A private project's chat (docs/architecture.md, "Private projects"): sharing, automations and previews are closed.
+  const privateChat = Boolean(taskGroup?.task?.privacy);
+
+  // M2 one-way bring-back (cloud -> private chat as L0 untrusted reference): ONLY in licensed Pro builds.
+  const privateGroupMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const g of groups ?? []) {
+      if (g.task?.privacy) map.set(g.id, g.name);
+    }
+    return map;
+  }, [groups]);
+  const privateTargets = useMemo(
+    () =>
+      (conversations ?? [])
+        .filter((c) => Boolean(c.groupId && privateGroupMap.has(c.groupId)))
+        .map((c) => ({ id: c.id, title: c.title, projectName: privateGroupMap.get(c.groupId!) ?? '' })),
+    [conversations, privateGroupMap],
+  );
+  const [m2BringBackEnabled, setM2BringBackEnabled] = useState(false);
+  const [bringBackDraft, setBringBackDraft] = useState<{ text: string; copied?: boolean } | null>(null);
+  useEffect(() => {
+    if (!hasSealedWebExtensions() || privateChat || privateTargets.length === 0) {
+      setM2BringBackEnabled(false);
+      return;
+    }
+    let live = true;
+    api.privacy().then(
+      (v) => live && setM2BringBackEnabled(Boolean(v.enabled)),
+      () => live && setM2BringBackEnabled(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [privateChat, privateTargets.length]);
+
+  // Consume one-way M2 bring-back L0 reference when arriving in a private chat.
+  useEffect(() => {
+    if (!hasSealedWebExtensions() || !privateChat) return;
+    const key = `relay:m2-bringback:${id}`;
+    try {
+      const pending = window.sessionStorage.getItem(key);
+      if (pending) {
+        window.sessionStorage.removeItem(key);
+        setRestore({ text: pending, once: true });
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [id, privateChat]);
+
+  const onBringBackToPrivate = useCallback((_messageId: string, text: string) => {
+    setBringBackDraft({ text });
+  }, []);
+
+  const sendBringBackToChat = useCallback(
+    (targetConvId: string) => {
+      if (!bringBackDraft) return;
+      const wrapped = formatL0BringBack(bringBackDraft.text, convRef.current?.title);
+      try {
+        window.sessionStorage.setItem(`relay:m2-bringback:${targetConvId}`, wrapped);
+      } catch {
+        /* ignore */
+      }
+      setBringBackDraft(null);
+      window.location.hash = hashFor({ page: 'chat', id: targetConvId });
+    },
+    [bringBackDraft],
+  );
   const onReadTaskMessages = useCallback(async () => {
     if (!taskGroupId) return;
     setError('');
@@ -1878,55 +1949,61 @@ export function ChatView({
               <PinIcon size={16} upright={isPinned} />
               <span className="button-label">{pinLabel}</span>
             </button>
-            <button
-              className="ghost small-button head-button"
-              onClick={openFromHead(() => setShare({}))}
-              title={t.share.buttonTitle}
-              disabled={conv.messages.length === 0}
-            >
-              <ShareIcon size={16} />
-              <span className="button-label">{t.share.button}</span>
-            </button>
+            {!privateChat && (
+              <button
+                className="ghost small-button head-button"
+                onClick={openFromHead(() => setShare({}))}
+                title={t.share.buttonTitle}
+                disabled={conv.messages.length === 0}
+              >
+                <ShareIcon size={16} />
+                <span className="button-label">{t.share.button}</span>
+              </button>
+            )}
             <button className="ghost small-button head-button" onClick={openFromHead(setFilesOpen)} title={t.chat.filesTitle}>
               <FolderIcon size={16} />
               <span className="button-label">{t.chat.files}</span>
             </button>
-            <button
-              className={`ghost small-button head-button ${conv.schedule?.enabled ? 'has-schedule' : ''}`}
-              onClick={openFromHead(setScheduleOpen)}
-              title={
-                conv.schedule
-                  ? `${describeRepeat(conv.schedule.repeat, t, lang)} · ${scheduleState(conv.schedule, t, lang)}`
-                  : t.schedule.buttonTitle
-              }
-            >
-              <ClockIcon size={16} />
-              <span className="button-label">{t.schedule.button}</span>
-            </button>
+            {!privateChat && (
+              <button
+                className={`ghost small-button head-button ${conv.schedule?.enabled ? 'has-schedule' : ''}`}
+                onClick={openFromHead(setScheduleOpen)}
+                title={
+                  conv.schedule
+                    ? `${describeRepeat(conv.schedule.repeat, t, lang)} · ${scheduleState(conv.schedule, t, lang)}`
+                    : t.schedule.buttonTitle
+                }
+              >
+                <ClockIcon size={16} />
+                <span className="button-label">{t.schedule.button}</span>
+              </button>
+            )}
             <button className="ghost small-button head-button" onClick={openFromHead(setTeamOpen)} title={t.chat.teamSettings}>
               <UsersIcon size={16} />
               <span className="button-label">{t.chat.teamSettings}</span>
             </button>
-            <button
-              className={`ghost small-button head-button preview-head-button ${previewShown ? 'on' : ''}`}
-              aria-pressed={previewShown}
-              disabled={!appPreview && !ready}
-              title={appPreview || ready ? t.appPreview.headTitle : t.appPreview.headNothing}
-              onClick={openFromHead(() => {
-                if (appPreview) {
-                  if (previewHidden) {
-                    closeArtifact();
-                    setSideFollowUp(null);
+            {!privateChat && (
+              <button
+                className={`ghost small-button head-button preview-head-button ${previewShown ? 'on' : ''}`}
+                aria-pressed={previewShown}
+                disabled={!appPreview && !ready}
+                title={appPreview || ready ? t.appPreview.headTitle : t.appPreview.headNothing}
+                onClick={openFromHead(() => {
+                  if (appPreview) {
+                    if (previewHidden) {
+                      closeArtifact();
+                      setSideFollowUp(null);
+                    }
+                    setPreviewHidden((hidden) => !hidden);
+                  } else {
+                    openReady();
                   }
-                  setPreviewHidden((hidden) => !hidden);
-                } else {
-                  openReady();
-                }
-              })}
-            >
-              <PreviewIcon size={16} />
-              <span className="button-label">{t.appPreview.headButton}</span>
-            </button>
+                })}
+              >
+                <PreviewIcon size={16} />
+                <span className="button-label">{t.appPreview.headButton}</span>
+              </button>
+            )}
             {artifacts.groups.length > 0 && (
               <button
                 type="button"
@@ -2032,6 +2109,31 @@ export function ChatView({
                 <BoardIcon size={12} />
                 <span>{task.group.name}</span>
               </a>
+            )}
+            {task?.group.task?.privacy && (
+              <span className="badge private-badge" title={t.taskGroup.privacy.chatLine}>
+                <LockIcon size={12} />
+                {t.taskGroup.privacy.badge}
+              </span>
+            )}
+            {task?.group.task?.privacy && hasSealedWebExtensions() && taskGroupId && (
+              <button
+                type="button"
+                className="badge"
+                onClick={() => {
+                  void api
+                    .sealedLink({ projectId: taskGroupId, projectName: task.group.name, tab: 'm2', lang })
+                    .then((r) => window.open(r.url, '_blank', 'noopener'))
+                    .catch(() => undefined);
+                }}
+                title={
+                  lang.startsWith('zh')
+                    ? '開啟本機封印控制台（M2 雲地橋接／M3 降敏匯出／金庫）'
+                    : 'Open sealed console (M2 bridge / M3 export / vault)'
+                }
+              >
+                {lang.startsWith('zh') ? 'M2/M3 控制台' : 'M2/M3 Console'}
+              </button>
             )}
             {!waitingForTeam && (
               <span className="badge" title={t.modes[conv.settings.mode].hint}>
@@ -2244,8 +2346,9 @@ export function ChatView({
                 }
                 sideFollowUps={sideFollowUpsByMsg.get(m.id)}
                 activeSideFollowUp={sideFollowUp && sideFollowUp.messageId === m.id ? sideFollowUp : null}
-                onShare={onShare}
+                onShare={privateChat ? undefined : onShare}
                 onBranch={onBranch}
+                onBringBackToPrivate={!privateChat && m2BringBackEnabled && m.author.kind === 'agent' ? onBringBackToPrivate : undefined}
                 marks={marks.get(m.id)}
                 focus={focusOn}
                 onUseStep={onUseStep}
@@ -2406,6 +2509,7 @@ export function ChatView({
           onWithdraw={withdraw}
         />
         <Composer
+          conversationId={conv.id}
           sources={sources}
           followUpChoice={followUpChoice}
           selectedName={selectedMember?.name}
@@ -2497,6 +2601,7 @@ export function ChatView({
         <TeamDrawer
           conv={conv}
           inProject={Boolean(taskGroup?.task?.root)}
+          privateProject={Boolean(taskGroup?.task?.privacy)}
           providers={providers}
           catalog={catalog}
           running={running}
@@ -2514,6 +2619,56 @@ export function ChatView({
         <Deferred onClose={() => setFilesOpen(false)}>
           <FileBrowser conv={conv} onPreview={openFilePreview} onClose={() => setFilesOpen(false)} />
         </Deferred>
+      )}
+      {bringBackDraft && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setBringBackDraft(null)}>
+          <div className="modal card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+            <h3>{lang.startsWith('zh') ? '單向帶回私有專案（L0 不可信參考）' : 'Bring Back to Private Project (Untrusted L0)'}</h3>
+            <p className="muted small">
+              {lang.startsWith('zh')
+                ? '系統會將此雲端回覆包裝為 <cloud-reference trust="L0-untrusted"> 並帶入選定私有對話的輸入框，不會反向送出任何私有內容。'
+                : 'Wraps this cloud reply in <cloud-reference trust="L0-untrusted"> and pre-fills the chosen private chat composer (strictly one-way).'}
+            </p>
+            <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
+              {privateTargets.map((target) => (
+                <button
+                  key={target.id}
+                  type="button"
+                  className="ghost"
+                  style={{ textAlign: 'left', justifyContent: 'flex-start' }}
+                  onClick={() => sendBringBackToChat(target.id)}
+                >
+                  <LockIcon size={14} />{' '}
+                  <span>
+                    {target.projectName} · {target.title}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => {
+                  const wrapped = formatL0BringBack(bringBackDraft.text, conv.title);
+                  void navigator.clipboard?.writeText(wrapped);
+                  setBringBackDraft((prev) => (prev ? { ...prev, copied: true } : null));
+                }}
+              >
+                {bringBackDraft.copied
+                  ? lang.startsWith('zh')
+                    ? '已複製 L0 參考'
+                    : 'Copied L0 reference'
+                  : lang.startsWith('zh')
+                    ? '複製 L0 參考區塊'
+                    : 'Copy L0 reference'}
+              </button>
+              <button type="button" className="primary" onClick={() => setBringBackDraft(null)}>
+                {t.common.close}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {share && (
         <Deferred onClose={() => setShare(null)}>
@@ -2724,6 +2879,7 @@ function TeamDrawer({
   onError,
   inProject,
   focusBudget,
+  privateProject,
 }: {
   conv: Conversation;
   providers: ProviderStatus[];
@@ -2733,6 +2889,8 @@ function TeamDrawer({
   inProject?: boolean;
   /** Scroll to and focus the soft budget limit input when opened from the header budget badge. */
   focusBudget?: boolean;
+  /** A private project's chat (docs/architecture.md, "Private projects"): its members and levels are limited. */
+  privateProject?: boolean;
   /** The team has answered and the lead agent reviews its replies. */
   reviewing: boolean;
   leadText: string;
@@ -2762,7 +2920,21 @@ function TeamDrawer({
   const [checksDrafting, setChecksDrafting] = useState(false);
   // Auto team: there are members to edit once the lead agent has designed a team.
   const members = !conv.settings.autoTeam || current.agents.length > 0;
-  const problems = teamProblems(team, t, { members, maxAgents: maxTeamAgents });
+  // A private chat: the model connections on this computer, which its members may use.
+  const [localEndpoints, setLocalEndpoints] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!privateProject) return;
+    let live = true;
+    api.privacy().then(
+      (view) => live && setLocalEndpoints(view.endpoints),
+      (e: Error) => live && onError(e.message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [privateProject, onError]);
+  const privateChat = privateProject ? { endpoints: localEndpoints ?? [] } : undefined;
+  const problems = teamProblems(team, t, { members, maxAgents: maxTeamAgents, ...(privateChat ? { privateChat } : {}) });
   const dialog = useRef<HTMLElement>(null);
   const budgetInputRef = useRef<HTMLInputElement>(null);
   useDialog(dialog, onClose);
@@ -2844,8 +3016,8 @@ function TeamDrawer({
             {t.schedule.teamNote(describeRepeat(conv.schedule.repeat, t, lang))}
           </p>
         )}
-        {/* Before the lead agent has designed a team there are no members to change. */}
-        {members && (
+        {/* Before the lead agent has designed a team there are no members to change; a private chat's lead member changes none. */}
+        {members && !privateProject && (
           <TeamReviser
             convId={conv.id}
             team={team}
@@ -2880,6 +3052,7 @@ function TeamDrawer({
                 costInputRef={budgetInputRef}
               />
             }
+            {...(privateChat ? { privateChat } : {})}
           />
         </fieldset>
         <footer className="drawer-foot">

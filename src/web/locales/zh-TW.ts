@@ -9,6 +9,7 @@ import {
   type TaskStrayWhy,
 } from '../../shared/types';
 import type {
+  PrivateMemberProblem,
   OAuthProviderId,
   OAuthUse,
   ApprovalKind,
@@ -919,6 +920,35 @@ export const zhTW = {
     shareAnywayChecks: (detail: string) => `候選分享沒有通過團隊檢查：\n\n${detail}\n\n仍要分享到專案嗎？未通過的紀錄會保留。`,
     rootLine: '資料夾',
     noRoot: '這個專案還沒有資料夾：任務在各自的工作目錄裡工作。',
+    /** Private projects (docs/architecture.md, "Private projects"). */
+    privacy: {
+      badge: '私有',
+      badgeTitle: '私有專案：它的對話只用這台電腦上的模型，首席成員和雲端服務都讀不到',
+      option: '私有專案：只用這台電腦上的模型',
+      optionHint:
+        '成員都是開源代理（OpenCode、Goose、Cline、OpenHands、Pi），在 Harness Relay 自己的沙箱裡、用你在這台電腦上架的模型伺服器。首席成員、長期記憶、建議探索、工具、預覽、分享和自動化在這個專案裡都關掉。建立後不能改回一般專案，也不能把對話移進或移出。',
+      needsFolder:
+        '私有專案需要一個只給它用的資料夾，和其他對話工作的資料夾（包括預設資料夾）都分開：它的對話寫的東西都留在那裡，其他對話讀不到。',
+      notReady: '這個 Harness Relay 現在還不能執行私有專案的對話：',
+      problems: {
+        remote: '它不只在這台電腦上提供服務（HOST 或 RELAY_ALLOWED_HOSTS 另有位址）。',
+        tailscale: 'Tailscale 正在把它分享到你的 tailnet。',
+        envKeys: '啟動它的環境裡有雲端模型的金鑰（例如 OPENAI_API_KEY）。',
+        platform: 'Windows 本身還沒有 Harness Relay 自己的沙箱：請在 WSL2 裡執行它（桌面 App 預設就是這樣）。',
+      } as Record<'remote' | 'tailscale' | 'envKeys' | 'platform', string>,
+      noLocalModel: '還沒有這台電腦上的模型連線：先到「設定 → 成員 → 模型連線」加一個（例如 127.0.0.1 上的 Ollama 或 vLLM）。',
+      modelConnections: '設定模型連線',
+      teamIntro: '私有專案的對話由你自己選成員：開源代理，用這台電腦上的模型。首席成員不會替它規劃團隊。',
+      member: (name: string, problem: PrivateMemberProblem) =>
+        ({
+          cli: `${name} 不能在私有專案裡工作：只有開源代理會在 Harness Relay 自己的沙箱裡、只連得到它的模型。`,
+          model: `${name} 要用這台電腦上的一個模型連線。`,
+          remote: `${name} 的模型連線不在這台電腦上。`,
+          full: '私有專案的對話不能用「完全存取」。',
+          auto: '私有專案的對話不能用「替我核准」。',
+        })[problem],
+      chatLine: '私有專案的對話：只用這台電腦上的模型，首席成員、工具和分享都關掉。',
+    },
     start: {
       legend: '怎麼開始',
       review: {

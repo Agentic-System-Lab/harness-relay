@@ -79,6 +79,8 @@ export interface AlertWatcherDeps {
   hasAdjustments?: (groupId: string, version: string) => boolean;
   /** Whether a held auth-expiry push is still expired (`flush()`); cleared accounts drop stale pushes. */
   isAuthExpired?: (provider: Provider, account: string) => boolean;
+  /** Whether a conversation is a private project's chat: its notifications say nothing of it (`alertPayload()`). */
+  isPrivate?: (id: string) => boolean;
 }
 
 /** The key of a browser's session (none without sign-in). */
@@ -111,8 +113,23 @@ export function alertPayload(
   full: Conversation | undefined,
   sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>,
   reminder = false,
+  /**
+   * A private project's chat (docs/architecture.md, "Private projects"): nothing of what it says, nor its title,
+   * leaves this computer in a notification, which goes through the browser maker's push service.
+   */
+  privateChat = false,
 ): AlertPayload {
   return withLang(sub.lang, () => {
+    if (privateChat) {
+      return {
+        title: 'Harness Relay',
+        body: t().privateNotify,
+        tag: alertTag(conv.id),
+        url: alertUrl(conv.id),
+        silent: !sub.prefs.sound,
+        kind,
+      };
+    }
     const detail = full ? alertDetail(full, kind) : {};
     const said = kind === 'handback' ? t().alert.handback(detail.agent, detail.handBack) : t().alert[kind](detail.agent);
     const line = reminder ? `${t().alert.reminder}\n${said}` : said;
@@ -215,10 +232,17 @@ export class AlertWatcher {
       const alerts = this.tracker.next(list);
       const subs = alerts.length ? this.deps.push.subscriptions() : [];
       for (const { conv, kind } of alerts) {
-        const full = this.deps.get(conv.id);
+        const closed = this.deps.isPrivate?.(conv.id) ?? false;
+        const full = closed ? undefined : this.deps.get(conv.id);
         for (const sub of subs) {
           if (!wanted(kind, sub.prefs)) continue;
-          const held: Held = { sub, payload: alertPayload(conv, kind, full, sub), kind, convId: conv.id, at: this.now() };
+          const held: Held = {
+            sub,
+            payload: alertPayload(conv, kind, full, sub, false, closed),
+            kind,
+            convId: conv.id,
+            at: this.now(),
+          };
           if (this.inFront(sub.sessionId)) this.held.push(held);
           else sends.push(this.send(held));
         }
@@ -278,11 +302,12 @@ export class AlertWatcher {
     const conv = this.deps.list().find((c) => c.id === convId);
     const kind = conv && needsOf(conv);
     if (!conv || !kind) return;
-    const full = this.deps.get(convId);
+    const closed = this.deps.isPrivate?.(convId) ?? false;
+    const full = closed ? undefined : this.deps.get(convId);
     const sends: Promise<unknown>[] = [];
     for (const sub of this.deps.push.subscriptions()) {
       if (!wanted(kind, sub.prefs) || this.inFront(sub.sessionId)) continue;
-      sends.push(this.send({ sub, payload: alertPayload(conv, kind, full, sub, true), kind, convId, at: this.now() }));
+      sends.push(this.send({ sub, payload: alertPayload(conv, kind, full, sub, true, closed), kind, convId, at: this.now() }));
     }
     await Promise.all(sends);
   }

@@ -16,6 +16,7 @@ import {
   type SuggestionsView,
 } from '../shared/types';
 import { runners } from './agents';
+import { overlaps } from './protect';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { questionDir } from './cliSubModel';
 import { CONFIG } from './config';
@@ -382,6 +383,7 @@ export class Suggestions {
           },
           this.relayRuns(),
           signal,
+          this.privateFolders(),
         )
       : [];
     if (signal.aborted) return;
@@ -462,6 +464,17 @@ export class Suggestions {
     return out;
   }
 
+  /**
+   * While a private project exists, the user's own sessions outside Harness Relay in its folder are left out, and
+   * those whose folder is not known with them: one may be the user working on it with a CLI of their own.
+   */
+  private privateFolders(): ((project: string | undefined) => boolean) | undefined {
+    const projects = this.store.privateProjects();
+    if (!projects.length) return undefined;
+    const roots = projects.flatMap((p) => (p.root ? [p.root] : []));
+    return (project) => !project || roots.some((r) => overlaps(project, r));
+  }
+
   private async askLead(prompt: string, signal: AbortSignal): Promise<Record<string, any>> {
     const lead = this.settings.lead;
     const own = questionDir(this.hooks.tmp ?? draftsDir());
@@ -471,6 +484,8 @@ export class Suggestions {
     const toolless = isSubModelCli(lead.provider);
     let text = '';
     try {
+      // egress: the user's chats as `chatExcerpts()` read them, private projects' chats left out, and their own
+      // sessions outside Harness Relay, those in a private project's folder left out (`privateFolders()`).
       const result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -516,9 +531,11 @@ export class Suggestions {
     const explorations = new Set(suggestions.flatMap((s) => (s.conversationId ? [s.conversationId] : [])));
     const out: ChatExcerpt[] = [];
     let room = SUGGESTION_LIMITS.chatsChars;
+    // Never a private project's chat (docs/architecture.md, "Private projects"), nor counted as something new.
+    const closed = this.store.privateConversationIds();
     for (const summary of this.store.list(() => false)) {
       if (out.length >= SUGGESTION_LIMITS.chats || room <= 0) break;
-      if (summary.updatedAt <= since) continue;
+      if (summary.updatedAt <= since || closed.has(summary.id)) continue;
       const conv = this.store.get(summary.id);
       if (!conv) continue;
       const excerpt = chatExcerpt(

@@ -4,6 +4,7 @@ import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { keptDepends } from '../shared/taskDepends';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
+import { privacyChange, privateMoveAllowed } from '../shared/privacy';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
@@ -100,6 +101,8 @@ import {
   ALERT_KINDS,
   ATTACHMENT_LIMITS,
   HAND_BACK_REASONS,
+  PRIVACY_MODES,
+  type PrivacyMode,
   type HandBackReason,
   FOLDER_MIME_TYPE,
   JOB_STATUSES,
@@ -388,12 +391,13 @@ interface GroupRow {
   task_review: string | null;
   task_start: string | null;
   task_budget: string | null;
+  task_privacy: string | null;
   cards_total: number;
   cards_done: number;
 }
 
 /** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_review, g.task_start, g.task_budget,
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_review, g.task_start, g.task_budget, g.task_privacy,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
 
@@ -422,6 +426,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
     const root = r.task_root ? { root: r.task_root } : {};
     const start = parseProjectStart(r.task_start);
+    const privacy = privacyOfColumn(r.task_privacy);
     return {
       id: r.id,
       name: r.name,
@@ -434,6 +439,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
         ...(parseTaskReview(r.task_review) === 'manual' ? { review: 'manual' as const } : {}),
         ...(start ? { start } : {}),
         ...(budget ? { budget } : {}),
+        ...(privacy ? { privacy } : {}),
       },
     };
   }
@@ -445,6 +451,12 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     ...(permission ? { keptPermission: permission } : {}),
     ...(budget ? { keptBudget: budget } : {}),
   };
+}
+
+/** A private project's mode as stored (`task_privacy`); a value this version does not know reads as the strictest it has. */
+function privacyOfColumn(v: string | null): PrivacyMode | undefined {
+  if (v === null) return undefined;
+  return (PRIVACY_MODES as readonly string[]).includes(v) ? (v as PrivacyMode) : 'M1';
 }
 
 /** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
@@ -2886,6 +2898,10 @@ export class Store {
    */
   deleteGroup(id: string): void {
     transaction(this.db, () => {
+      // A private project's chats never go on as plain chats: deleted with it, or the project stays.
+      if (this.privacyOfGroup(id) && this.db.prepare('SELECT 1 FROM conversations WHERE group_id = ? LIMIT 1').get(id)) {
+        throw new HttpError(409, t().privateDeleteChats);
+      }
       this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
       this.db.prepare('DELETE FROM conversation_groups WHERE id = ?').run(id);
     });
@@ -2917,6 +2933,56 @@ export class Store {
     for (const b of byAge(branches)) if (b.branch.fromId === convId) title = b.branch.fromTitle;
     for (const b of branches) for (const v of b.branch.via ?? []) if (v.id === convId) title = v.title;
     return title;
+  }
+
+  // Private projects (docs/architecture.md, "Private projects") ------------------------------------------
+
+  /** A group's privacy mode: set on a private project only (`TaskGroupInfo.privacy`). */
+  privacyOfGroup(groupId: string | null | undefined): PrivacyMode | undefined {
+    if (!groupId) return undefined;
+    const row = this.db.prepare('SELECT task_privacy FROM conversation_groups WHERE id = ?').get(groupId) as
+      { task_privacy: string | null } | undefined;
+    return row ? privacyOfColumn(row.task_privacy) : undefined;
+  }
+
+  /**
+   * A conversation's privacy mode: its project's, when it is a chat of a private project. A conversation that is
+   * gone reads as it was while its row is there; one never stored, as none.
+   */
+  privacyOf(convId: string): PrivacyMode | undefined {
+    const row = this.db
+      .prepare('SELECT g.task_privacy FROM conversations c JOIN conversation_groups g ON g.id = c.group_id WHERE c.id = ?')
+      .get(convId) as { task_privacy: string | null } | undefined;
+    return row ? privacyOfColumn(row.task_privacy) : undefined;
+  }
+
+  /** The private projects' ids. */
+  privateGroupIds(): string[] {
+    return (this.db.prepare('SELECT id FROM conversation_groups WHERE task_privacy IS NOT NULL').all() as { id: string }[]).map(
+      (r) => r.id,
+    );
+  }
+
+  /** Each private project's folder (when it has one) and chats. */
+  privateProjects(): { groupId: string; root?: string; chats: string[] }[] {
+    const groups = this.db.prepare('SELECT id, task_root FROM conversation_groups WHERE task_privacy IS NOT NULL').all() as {
+      id: string;
+      task_root: string | null;
+    }[];
+    const chats = this.db.prepare('SELECT id FROM conversations WHERE group_id = ?');
+    return groups.map((g) => ({
+      groupId: g.id,
+      ...(g.task_root ? { root: g.task_root } : {}),
+      chats: (chats.all(g.id) as { id: string }[]).map((r) => r.id),
+    }));
+  }
+
+  /** The chats of private projects, by id: left out of everything that reads across chats. */
+  privateConversationIds(): Set<string> {
+    const rows = this.db
+      .prepare('SELECT c.id FROM conversations c JOIN conversation_groups g ON g.id = c.group_id WHERE g.task_privacy IS NOT NULL')
+      .all() as { id: string }[];
+    return new Set(rows.map((r) => r.id));
   }
 
   /** The sidebar group a conversation is in (`null`: the default group, "Other"). */
@@ -3033,6 +3099,7 @@ export class Store {
     // What it held for the user's review never goes out, and a first message it waited with is not sent.
     const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`);
     const dropOpening = this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?');
+    const hasMessage = this.db.prepare('SELECT 1 FROM messages WHERE conversation_id = ? LIMIT 1');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
     const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
@@ -3042,6 +3109,17 @@ export class Store {
       if (was.group_id === groupId) {
         update.run(groupId, id);
         continue;
+      }
+      // A private project's chat never leaves it, and no chat that said something comes into one (docs/architecture.md,
+      // "Private projects"): what it said went where it went. A new one, made in the project, is placed there before its
+      // first message. In a transaction, so nothing of the move is kept.
+      const fromPrivate = Boolean(this.privacyOfGroup(was.group_id));
+      const toPrivate = Boolean(this.privacyOfGroup(groupId));
+      if (
+        (fromPrivate || toPrivate) &&
+        !privateMoveAllowed({ same: false, fromPrivate, toPrivate, said: toPrivate && Boolean(hasMessage.get(id)) })
+      ) {
+        throw new HttpError(409, t().privateRefused('move'));
       }
       if (was.group_id !== null) {
         unassign.run(was.group_id, id);
@@ -3189,11 +3267,23 @@ export class Store {
       start?: ProjectStart;
       budget?: BudgetLimit | null;
       attachments?: AttachmentData[];
+      privacy?: PrivacyMode;
     } = {},
   ): boolean {
     return transaction(this.db, () => {
       const was = this.getGroup(id);
       if (!was) return false;
+      // A private project stays one while it lives (docs/architecture.md, "Private projects"): its chats would
+      // otherwise go on as plain chats, the lead member reading them.
+      // Only as it becomes a project, with no chat in it yet: what a chat said before went where it went.
+      const change = privacyChange({
+        wasPrivate: Boolean(was.task?.privacy),
+        wasProject: Boolean(was.task),
+        hasChats: Boolean(options.privacy && this.db.prepare('SELECT 1 FROM conversations WHERE group_id = ? LIMIT 1').get(id)),
+        on,
+        makePrivate: Boolean(options.privacy),
+      });
+      if (!change) throw new HttpError(409, !on && was.task?.privacy ? t().privateProjectStays : t().privateOnlyNew);
       if (on && !was.task && !goal) goal = undefined;
       if (!on) {
         // A plain group again: its board's cards and its messages are deleted, and its chats leave the task
@@ -3214,6 +3304,7 @@ export class Store {
           'UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_updated_at = COALESCE(task_updated_at, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?',
         )
         .run(now, now, nul(goal), id);
+      if (options.privacy) this.db.prepare('UPDATE conversation_groups SET task_privacy = ? WHERE id = ?').run(options.privacy, id);
       if (options.attachments !== undefined) {
         const files = identifiedFiles(id, options.attachments);
         const saved = this.storedFileList('project', id);
@@ -4184,6 +4275,7 @@ export class Store {
       ...(parseProjectStart(group.task_start) ? { start: parseProjectStart(group.task_start) } : {}),
       ...(parseBudget(group.task_budget) ? { budget: parseBudget(group.task_budget) } : {}),
       budgetUsage: this.projectUsage(groupId),
+      ...(privacyOfColumn(group.task_privacy) ? { privacy: privacyOfColumn(group.task_privacy) } : {}),
     };
   }
 

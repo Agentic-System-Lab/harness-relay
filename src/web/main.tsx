@@ -8,8 +8,6 @@ import { OAuthCallback } from './components/OAuthCallback';
 import { CALLBACK_PATH } from './oauth';
 import { I18nProvider, currentLang, loadMessages } from './i18n';
 import { startTheme } from './theme';
-import { api } from './api';
-import { watchVersion } from './update';
 import { markdownGate } from './markdownGate';
 
 // iOS Safari ignores the viewport's user-scalable=no; this stops its pinch zoom.
@@ -21,14 +19,6 @@ startTheme();
 // A long reply is read in a worker, within its time limit, and drawn from what it sends back (markdownGate.ts): the
 // workers start now, before any reply, and the @mention rule reads only short texts on the page.
 markdownGate();
-
-// Updated while this page was open: the page reloads for the new version's code.
-watchVersion(api.serverVersion, () => location.reload(), {
-  on: (event, listener) => {
-    window.addEventListener(event, listener);
-    return () => window.removeEventListener(event, listener);
-  },
-});
 
 // Only the language the page shows is loaded, before it is drawn (i18n.tsx); the other when chosen.
 // When they cannot be loaded, the page reloads for them once (chunks.ts), waiting meanwhile; after

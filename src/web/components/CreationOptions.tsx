@@ -16,7 +16,10 @@ export function CreationOptions({
   onDrafting,
   checksApart,
   inProject,
+  privateChat,
 }: {
+  /** A private project's chat: its members picked here (`TeamEditor`'s `privateChat`). */
+  privateChat?: { endpoints: readonly string[] };
   /** New chat in a project with a folder: it works in that folder, its team in its own worktree of it (Full access asks first). */
   inProject?: boolean;
   team: Team;
@@ -40,6 +43,7 @@ export function CreationOptions({
       schedule={schedule}
       onDrafting={onDrafting}
       inProject={inProject}
+      {...(privateChat ? { members: true, privateChat } : {})}
     />
   );
 }

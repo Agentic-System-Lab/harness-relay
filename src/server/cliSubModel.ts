@@ -106,6 +106,7 @@ export async function askThroughCli(deps: CliSubModelDeps, m: CliSubModel, req: 
   let tool: string | undefined;
   const failed = (why: string) => new Error(`${label}: ${why}`);
   try {
+    // egress: RLM mode's sub-model. run_code and llm_query() are refused in a private project's chat (runCode.ts), so none of its words reach it.
     const result = await deps.runners[m.provider].run({
       bin: settings.bin(m.provider),
       env: settings.env(m.provider, account),
@@ -157,6 +158,7 @@ export function subModelAsker(
 ): (model: string, req: LlmRequest, signal: AbortSignal) => Promise<LlmAnswer> {
   return (model, req, signal) => {
     const cli = parseCliSubModel(model);
+    // egress: RLM mode's sub-model. run_code and llm_query() are refused in a private project's chat (runCode.ts), so none of its words reach it.
     return cli ? askThroughCli(deps, cli, req, signal) : complete(model, req, signal);
   };
 }

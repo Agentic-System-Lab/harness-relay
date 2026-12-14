@@ -176,6 +176,44 @@ describe('organizing the sidebar groups', () => {
     expect(store.isSorted(a.id)).toBe(true);
   });
 
+  it('never sends private project conversations or names to the lead agent in POST /api/groups/suggest (C-1)', async () => {
+    const privDir = join(root, `priv-c1-${++n}`);
+    mkdirSync(privDir, { recursive: true });
+    const privGroup = (await (await req('/api/groups', 'POST', { name: 'TopSecretProject' })).json()) as { id: string };
+    store.setTaskGroup(privGroup.id, true, 'Secret goal', Date.now(), { privacy: 'M1', root: privDir });
+
+    const secretConv = conversation('Confidential M&A Plan');
+    store.moveToGroup(secretConv.id, privGroup.id);
+
+    // When ONLY private project conversations exist, nothing is sent to the lead agent (400).
+    let capturedPrompt = '';
+    const origRun = runners.claude.run;
+    runners.claude.run = async (o) => {
+      capturedPrompt = o.prompt;
+      return origRun(o);
+    };
+    try {
+      expect((await req('/api/groups/suggest', 'POST', {})).status).toBe(400);
+      expect(capturedPrompt).toBe('');
+
+      // Mixed with a normal conversation: ONLY the normal conversation reaches the lead agent.
+      const normalConv = conversation('Public Roadmap');
+      replies.set(
+        ORGANIZER_BRIEFING,
+        json({ create: [{ name: 'Planning' }], rename: [], move: [{ conversation: 1, group: 1 }], reason: 'ok' }),
+      );
+      const res = await req('/api/groups/suggest', 'POST', { request: 'organize' });
+      expect(res.status).toBe(200);
+      expect(capturedPrompt).toContain('Public Roadmap');
+      expect(capturedPrompt).not.toContain('Confidential M&A Plan');
+      expect(capturedPrompt).not.toContain('TopSecretProject');
+      const suggestion = (await res.json()) as GroupSuggestion;
+      expect(suggestion.move.map((m) => m.convId)).toEqual([normalConv.id]);
+    } finally {
+      runners.claude.run = origRun;
+    }
+  });
+
   it('changes nothing when one of the suggestions cannot be applied', async () => {
     const a = conversation('A');
     const g = (await (await req('/api/groups', 'POST', { name: 'Work' })).json()) as { id: string };

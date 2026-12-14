@@ -87,9 +87,12 @@ import {
   effectiveMemberPermission,
   levelSettings,
   memberInheritsConvAllowRules,
+  NATIVE_OFF_SUPPORT,
+  permissionLevel,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type {
+  DecisionModelSettings,
   DurableRunPhase,
   GatewayGroup,
   HandBackReason,
@@ -456,6 +459,7 @@ import { guardByName, realPath, scanGuard, writeGuard, type WriteGuard } from '.
 import { costOf, coverAll, protectedPathsMax, unseen, type Unseen } from './treeScan';
 import { turnHooks, type TurnHooks } from './hooks';
 import type { MeetingService } from './meetings';
+import { PrivacyPolicy, PrivacyRefusal, assertDestination, privateBackends } from './privacy/policy';
 
 /** Folders as the user knows them: relative to the first of `bases` that holds each, else as they are. */
 export function shownIn(paths: readonly string[], bases: readonly string[]): string[] {
@@ -1615,7 +1619,7 @@ function takeProgress(msg: ChatMessage): { status: ProgressStatus; text: string 
  * Take the `<schedule>` blocks out of a finished reply's text (see `src/shared/scheduleProposal.ts`):
  * the last usable one stays with the reply as a `schedule` part, a card the user creates it from (or not).
  */
-function takeSchedule(msg: ChatMessage): void {
+function takeSchedule(msg: ChatMessage, drop = false): void {
   let proposal: ScheduleProposal | undefined;
   for (let i = msg.parts.length - 1; i >= 0; i--) {
     const part = msg.parts[i]!;
@@ -1627,7 +1631,8 @@ function takeSchedule(msg: ChatMessage): void {
     if (split.text) part.text = split.text;
     else msg.parts.splice(i, 1);
   }
-  if (proposal) msg.parts.push({ type: 'schedule', proposal });
+  // A private chat's (`drop`): taken out, no card (docs/architecture.md, "Private projects").
+  if (proposal && !drop) msg.parts.push({ type: 'schedule', proposal });
 }
 
 /** Where a run begins: round 1 with everyone taking part, or — after the user answered a question — where the team stopped. */
@@ -1754,6 +1759,8 @@ export class Orchestrator {
   readonly memory: LongTermMemory;
   /** Suggestions to explore: topics the lead agent finds in the user's chats, and the chats that explore them. */
   readonly suggestions: Suggestions;
+  /** Private projects' policy (docs/architecture.md, "Private projects"): what their chats may reach. */
+  readonly privacy: PrivacyPolicy;
   /**
    * The lead agent changing a team at the user's request (team drawer), by conversation: the latest
    * request, and any it replaced whose lead process has not ended yet. Only the latest one answers.
@@ -1898,6 +1905,7 @@ export class Orchestrator {
     private traces?: TraceSink,
   ) {
     this.hasPlanner = Boolean(planner);
+    this.privacy = new PrivacyPolicy(store, settings.backends);
     this.planner = planner ?? { context: async () => ({ available: [], catalog: [], presets: store.listPresets() }) };
     this.grouper = new AutoGrouper(
       store,
@@ -1914,6 +1922,8 @@ export class Orchestrator {
     this.adjustments = new AdjustmentReviews(store, this.drafts, {
       unavailable: (id) => {
         if (this.closing) return new HttpError(503, t().shuttingDown);
+        // A private project is never reviewed by the lead member.
+        if (this.privacy.ofGroup(id)) return new PrivacyRefusal('lead.project');
         if (this.deletingProjects.has(id)) return new HttpError(409, t().projectPlanChanged);
         return undefined;
       },
@@ -2273,6 +2283,8 @@ export class Orchestrator {
   private takeHandoffs(conv: Conversation, msg: ChatMessage, agent: AgentConfig, o: { automation: boolean; again?: boolean }): boolean {
     const blocks = takeHandoffBlocks(msg);
     if (!blocks.length) return false;
+    // A private chat's: taken out, no card. Secrets, fixed and interactive commands are off there.
+    if (this.privacy.of(conv.id)) return false;
     const folder = this.handoffFolder(conv);
     const store = this.settings.handoffs;
     const had = {
@@ -2423,6 +2435,8 @@ export class Orchestrator {
     msg: ChatMessage,
     o: { worktrees?: readonly AgentWorktree[]; scripts?: string[] } = {},
   ): Promise<{ gaps: HandoffGap[]; scripts: string[] }> {
+    // None in a private chat, which has no such cards.
+    if (this.privacy.of(conv.id)) return { gaps: [], scripts: [] };
     try {
       return await this.gapsOf(conv, msg, o);
     } catch (err) {
@@ -2837,6 +2851,8 @@ export class Orchestrator {
    * on a system that runs them, in a chat that may edit files (a read-only one runs no code of its own).
    */
   private jobsOn(conv: Conversation, agent?: Pick<AgentConfig, 'permission'>): boolean {
+    // Never in a private chat: a job's card and its end go through Harness Relay's gateway.
+    if (this.privacy.of(conv.id)) return false;
     return (
       this.jobs.available() &&
       this.settings.jobsOn() &&
@@ -3592,7 +3608,9 @@ export class Orchestrator {
    * records them, while long-term memory is on: the reply keeps what they did as a `memory` part.
    */
   private takeMemory(conv: Conversation, msg: ChatMessage, agent: AgentConfig): void {
-    if (!this.memory.config.enabled) return;
+    // A private chat's notes are taken out and never kept: long-term memory reaches every other chat.
+    const privacy = this.privacy.of(conv.id);
+    if (!this.memory.config.enabled && !privacy) return;
     const ops: MemoryOp[] = [];
     for (let i = msg.parts.length - 1; i >= 0; i--) {
       const part = msg.parts[i]!;
@@ -3603,7 +3621,7 @@ export class Orchestrator {
       if (split.text) part.text = split.text;
       else msg.parts.splice(i, 1);
     }
-    if (!ops.length) return;
+    if (!ops.length || privacy) return;
     const notes = this.memory.apply(conv, msg, agent, ops.slice(0, MEMORY_LIMITS.perReply));
     if (notes.length) msg.parts.push({ type: 'memory', notes });
   }
@@ -3974,6 +3992,8 @@ export class Orchestrator {
     readRoot?: string,
   ): { first: ApprovalReview; verdict: Promise<ApprovalReview>; stop: () => void } | undefined {
     if (nothingToReview(req)) return undefined;
+    // Never in a private chat (Approve for me is refused there): the user is asked.
+    if (this.privacy.of(conv.id)) return undefined;
     const settled = (first: ApprovalReview) => ({ first, verdict: Promise.resolve(first), stop: () => {} });
     const never = neverReviewed(req);
     if (never) return settled({ status: 'skipped', reason: never === 'grant' ? t().approvalReviewGrant : t().approvalReviewPublish });
@@ -4058,7 +4078,7 @@ export class Orchestrator {
       ...(group ? { project: { name: group.name, goal: group.task.goal, ...(readRoot ? { root: readRoot } : {}) } } : {}),
     };
     // Fast fail-closed triage runs before taking a slow CLI review slot so ~30ms decisions never queue behind CLI turns.
-    const fastVerdict = await decideApproval(this.settings.decisionModel(), input, both, undefined, (trace) =>
+    const fastVerdict = await decideApproval(this.decisionFor(conv.id), input, both, undefined, (trace) =>
       this.recordDecision(conv, msg, trace),
     );
     if (fastVerdict) return fastVerdict;
@@ -4074,6 +4094,7 @@ export class Orchestrator {
     const lead = this.settings.lead;
     try {
       let reply = '';
+      assertDestination(this.privacy.of(conv.id), { kind: 'lead', channel: 'lead.approvals' });
       const result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -5009,6 +5030,10 @@ export class Orchestrator {
   async moveFamilyToProject(convId: string, groupId: string | null, root?: string): Promise<void> {
     const family = this.store.family(convId);
     this.checkFamilyMove(family);
+    // A private project's chats never leave it, and no chat joins one once it was made (docs/architecture.md,
+    // "Private projects"): what it said went where it went.
+    const from = this.store.familyGroupOf(convId);
+    if (from !== groupId && (this.privacy.ofGroup(from) || this.privacy.ofGroup(groupId))) throw new PrivacyRefusal('move');
     if (!root) {
       this.store.moveToGroup(convId, groupId);
       return;
@@ -5670,6 +5695,8 @@ export class Orchestrator {
     if (this.startingPlans.has(groupId) || this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    // A private project's goal never goes to the lead member: its chats are planned by the user.
+    this.privacy.assertGroup(groupId, 'lead.project');
     // A project that already has conversations never auto-starts new tasks without user review (`effective_project_start`).
     const effectiveMode: 'review' | 'auto' = mode === 'auto' && this.store.taskThreads(groupId).length > 0 ? 'review' : mode;
     this.planning.get(groupId)?.abort();
@@ -6540,6 +6567,8 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    // A topic branch goes to the chats outside any project: never one of a private project's. A child stays in it.
+    if (kind === 'topic') this.privacy.assert(convId, 'branch');
     const index = this.branchIndex(conv, messageId);
     // Deleting this conversation, and shutdown, wait for it: its attached files are being copied.
     const work = this.makeBranch(conv, index, kind);
@@ -6749,6 +6778,8 @@ export class Orchestrator {
    */
   private designs(conv: Conversation, text: string, opts: StartOptions): boolean {
     if (opts.only || opts.followUp) return false;
+    // A private chat's team is the user's alone: the lead member never reads it (docs/architecture.md, "Private projects").
+    if (this.privacy.of(conv.id)) return false;
     // Several skills picked for the message: the lead agent arranges the team for them, whoever set the team.
     if (opts.skillsDesign) return true;
     if (!conv.settings.autoTeam) return false;
@@ -6908,6 +6939,8 @@ export class Orchestrator {
   async skillMenu(convId: string): Promise<SkillMenu> {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
+    // None in a private chat: its members get no skills, and the lead member's are the lead member's runs.
+    if (this.privacy.of(convId)) return { groups: [] };
     if (conv.agents.length) {
       const lead = this.leadSkillMember();
       const [leadOk, members] = await Promise.all([
@@ -7250,9 +7283,11 @@ export class Orchestrator {
   /** Compact recent chats (first user question + adopted team) for the blank-chat decision gate. */
   private recentTeamExamples(excludeConvId: string, limit = 30): FirstQuestionExample[] {
     const out: FirstQuestionExample[] = [];
+    // Never a private project's chat (docs/architecture.md, "Private projects"): its words stay in it.
+    const closed = this.privacy.privateChats();
     for (const summary of this.store.list(() => false)) {
       if (out.length >= limit) break;
-      if (summary.id === excludeConvId) continue;
+      if (summary.id === excludeConvId || closed.has(summary.id)) continue;
       const c = this.store.get(summary.id);
       if (!c || !c.agents.length) continue;
       const firstUser = c.messages.find((m) => m.author.kind === 'user' && !m.suggested && textOf(m).trim());
@@ -7265,6 +7300,14 @@ export class Orchestrator {
       out.push({ question: textOf(firstUser), teamSummary });
     }
     return out;
+  }
+
+  /**
+   * The decision model's settings for a chat's decisions (Labs): none for a private project's chat, whose words
+   * never reach it (docs/architecture.md, "Private projects"); every gate then decides as without it.
+   */
+  private decisionFor(convId: string): DecisionModelSettings | undefined {
+    return this.privacy.of(convId) ? undefined : this.settings.decisionModel();
   }
 
   /** The chat's team becomes `member` alone (the lead member alone, `leadAlone()`), or none again. */
@@ -7364,7 +7407,7 @@ export class Orchestrator {
     // From here on, whatever throws lets go of the claim and the reservation (`finally`), a database write included.
     try {
       if (sole) this.setSoleMember(conv, sole);
-      const decCfg = this.settings.decisionModel();
+      const decCfg = this.decisionFor(convId);
       let preDecision: DecisionUsage | undefined;
       if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !opts.skillsDesign && conv.agents.length > 0 && text.trim()) {
         const keepDecision = await decideKeepTeam(
@@ -7831,6 +7874,7 @@ export class Orchestrator {
    */
   private linkSession(conv: Conversation, provider: Provider, sessionId: string): void {
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return;
+    if (this.privacy.of(conv.id)) return;
     try {
       this.traces?.link?.(conv, provider, sessionId);
     } catch (err) {
@@ -7850,6 +7894,8 @@ export class Orchestrator {
   /** Send the conversation to AgentsView, unless it is being deleted (a run winding down after the delete). */
   trace(conv: Conversation): void {
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return;
+    // Never a private project's chat: AgentsView keeps an index of every chat it is sent.
+    if (this.privacy.of(conv.id)) return;
     try {
       this.traces?.schedule(conv);
     } catch (err) {
@@ -8881,6 +8927,8 @@ export class Orchestrator {
       let ok = false;
       try {
         const account = this.settings.resolveAccount(a.provider, a.account);
+        // egress: a fixed question to the proposed model ("Reply with exactly RELAY_MODEL_OK"), nothing of the chat;
+        // only after a lead design, which a private chat never has (`designs()`).
         const result = await checkModel(runners[a.provider], {
           bin: this.settings.bin(a.provider),
           env: this.settings.env(a.provider, account),
@@ -9007,6 +9055,7 @@ export class Orchestrator {
       const planning: PlanUsage = { kind: 'planning' };
       stages.push(planning);
       const budgets = this.budgetStatusesFor(conv);
+      assertDestination(this.privacy.of(conv.id), { kind: 'lead', channel: 'lead.team' });
       const leadRun = runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -9100,8 +9149,14 @@ export class Orchestrator {
       // stays, so declining it, a retry or an edit of an earlier message still has that team. A team
       // for the schedule answers when the schedule sends its message.
       if (now) {
-        this.applyPlan(conv, msg.plan);
-        if (run.designFor === undefined) run.answerNext = true;
+        try {
+          this.applyPlan(conv, msg.plan);
+          if (run.designFor === undefined) run.answerNext = true;
+        } catch (err) {
+          msg.plan = { ...msg.plan, status: 'failed', reason: (err as Error).message };
+          delete msg.plan.confirmedAt;
+          delete msg.plan.autoConfirmed;
+        }
       }
     }
     this.store.saveMessage(conv.id, msg, true);
@@ -9173,6 +9228,7 @@ export class Orchestrator {
       for (;;) {
         try {
           let reply = '';
+          assertDestination(this.privacy.of(conv.id), { kind: 'lead', channel: 'lead.review' });
           const result = await runners[lead.provider].run({
             bin: this.settings.bin(lead.provider),
             env: this.settings.env(lead.provider, lead.account),
@@ -9446,10 +9502,11 @@ export class Orchestrator {
    */
   private commandPlace(conv: Conversation, signal: AbortSignal, permission: Permission = conv.settings.permission): CheckCommandPlace {
     const unsandboxed = permission === 'full';
+    const own = this.privacy.of(conv.id) ? this.store.groupOf(conv.id) : null;
     return {
       cwds: cwdsOf(conv.settings),
       unsandboxed,
-      protectedPaths: unsandboxed ? [] : protectedReads(),
+      protectedPaths: unsandboxed ? [] : protectedReads(own ? { privateProject: own } : {}),
       privateRoots: unsandboxed ? [] : privateRoots(this.settings.openAgentHome('opencode'), undefined, this.settings.openAgentRoots()),
       signal,
     };
@@ -10574,9 +10631,12 @@ export class Orchestrator {
   /** The lead agent's team becomes the conversation's team (members and how they take turns). */
   private applyPlan(conv: Conversation, plan: NonNullable<ChatMessage['plan']>): void {
     if (!plan.agents?.length || !plan.settings) return;
+    const nextSettings = { ...conv.settings, ...plan.settings, ...this.templateChecks(conv, plan) };
+    // Enforce instance-wide sealed-domain constraints (and private chat rules) before adopting a designed team.
+    this.privacy.checkChat(this.privacy.of(conv.id), plan.agents, nextSettings);
     conv.agents = plan.agents.map((a) => ({ ...a }));
     this.dropLeftMembers(conv);
-    conv.settings = { ...conv.settings, ...plan.settings, ...this.templateChecks(conv, plan) };
+    conv.settings = nextSettings;
     this.store.saveMeta(conv);
     // A team designed for the automation: its skills go to the members this design names (`assignSkills()`), over
     // the ones an earlier design or pick gave them; who uses each is then kept with it (`scheduledSkills()`).
@@ -10758,6 +10818,7 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    this.privacy.assert(convId, 'lead.team');
     const request = typeof input.request === 'string' ? input.request.trim() : '';
     if (!request) throw new HttpError(400, t().reviseEmpty);
     if (request.length > REVISE_REQUEST_MAX) throw new HttpError(400, t().reviseTooLong(REVISE_REQUEST_MAX));
@@ -10816,6 +10877,7 @@ export class Orchestrator {
       };
       if (signal.aborted) throw stopped();
       const budgets = this.budgetStatusesFor(conv);
+      assertDestination(this.privacy.of(conv.id), { kind: 'lead', channel: 'lead.team' });
       result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -10973,7 +11035,7 @@ export class Orchestrator {
     const reviewMat = reviewMaterial(conv.messages);
     const reviewTarget = reviewMat.replies.findLast((m) => m.usageQuestionId === run.usageQuestionId) ?? reviewMat.replies.at(-1);
     const reviewSkip = await decideLeadReviewNeeded(
-      this.settings.decisionModel(),
+      this.decisionFor(conv.id),
       {
         replies: reviewMat.replies.map((m) => {
           const author = m.author;
@@ -11036,6 +11098,7 @@ export class Orchestrator {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
     this.checkAvailable(convId, t().busy);
+    this.privacy.assert(convId, 'lead.review');
     const target = conv.messages.find((m) => m.id === messageId);
     if (!target?.review) throw new HttpError(404, t().messageNotFound);
     const may = mayReviewAgain({
@@ -11064,6 +11127,7 @@ export class Orchestrator {
    */
   private reviewsNow(conv: Conversation, run: Run): boolean {
     if (!conv.settings.leadReview || run.abort.signal.aborted || this.closing) return false;
+    if (this.privacy.of(conv.id)) return false;
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return false;
     if (conv.pause || conv.queue?.length) return false;
     if (this.checkBudgetHit(conv, { scheduleSourceId: run.unattended })) return false;
@@ -11176,7 +11240,7 @@ export class Orchestrator {
           textOf(conv.messages.findLast((m) => m.author.kind === 'user') ?? ({ parts: [] } as unknown as ChatMessage));
         const roundTarget = prevRoundMsgs.at(-1);
         const roundDecision = await decideRoundContinue(
-          this.settings.decisionModel(),
+          this.decisionFor(conv.id),
           {
             question,
             round,
@@ -12870,6 +12934,9 @@ export class Orchestrator {
       const partsBefore = new Set(msg.parts);
       /** What the attempt gives its session (a repair, nothing more), its session's `seen` once it runs. */
       let given = state.seen;
+      // A chat of a private project (docs/architecture.md, "Private projects"): its turn gets nothing from outside
+      // the chat (no memory, tools, skills nor Harness Relay's gateway) and gives nothing to it.
+      const privacy = this.privacy.of(conv.id);
       let prompt: string;
       let files: AttachmentPart[] = [];
       // A fresh session's summary names attachments (with their paths): the attachments folder is readable then too.
@@ -12886,7 +12953,7 @@ export class Orchestrator {
           (m) => m.id !== msg.id && isForwardable(m) && (!m.checks || m.id === latest) && (!seen.has(m.id) || m.id === run.fixChecks),
         );
         // Long-term memory's notes that match what was said, once per session (kept in `seen` with the messages).
-        const recalled = this.memory.recall(conv, delta, seen);
+        const recalled = privacy ? [] : this.memory.recall(conv, delta, seen);
         // What Harness Relay noted about its last reply (cards left out of it), told once.
         const noted = notesForAgent(conv, agent.id, msg.id, seen);
         // How what it put in the outbox ended (sent, failed, discarded), and the runs the user tried from the
@@ -12976,7 +13043,9 @@ export class Orchestrator {
       // Read on every turn, so library changes reach agents at their next turn. Its MCP servers that
       // signed in themselves get an access token each, good for a while yet; one whose sign-in needs
       // renewing is left out, with a note the agent (its briefing) and the user (the reply) see.
-      const tools = await this.settings.mcpOAuth.forTurn(this.settings.tools.forAgent(agent));
+      const tools = privacy
+        ? { mcpServers: [], skills: [], relayGroups: [] }
+        : await this.settings.mcpOAuth.forTurn(this.settings.tools.forAgent(agent));
       /** Said in the reply by an attempt before this one, which failed: not said again (this attempt's own may repeat). */
       const earlier = new Set(msg.parts.flatMap((p) => (p.type === 'notice' ? [p.text] : [])));
       const told = (text: string) => earlier.has(text);
@@ -12997,14 +13066,50 @@ export class Orchestrator {
       };
       // A built-in skill's turn as the lead member (`LEAD_SKILL_AGENT_ID`): its own config, on the CLI and account this
       // attempt runs as (a move to another account included); else the account's own; at this run's permission.
-      const { nativeOff, nativeItems, nativeOn } =
-        agent.id === LEAD_SKILL_AGENT_ID
+      // In a private chat, everything of its own the CLI can leave out is left out (its MCP servers, skills, hooks).
+      const { nativeOff, nativeItems, nativeOn } = privacy
+        ? { nativeOff: [...NATIVE_OFF_SUPPORT[agent.provider]], nativeItems: {}, nativeOn: [] }
+        : agent.id === LEAD_SKILL_AGENT_ID
           ? this.settings.leadSkillNative(agent.provider, account, permission)
           : this.settings.runNative(agent.provider, account, permission);
       const freshState = emptyState;
       emptyState = false;
       const model = await this.modelFor(agent.provider, modelChoice, account);
       ranModel = model;
+      // Instance-wide sealed-domain constraints (SPLIT §5.4): enforced at turn execution time even for
+      // pre-existing non-private conversations loaded from SQLite or member-level permission overrides.
+      const constraints = this.privacy.constraints();
+      if (!constraints.allowFullAccess && (permission === 'full' || permissionLevel(conv.settings) === 'full')) {
+        throw new AgentRunError('Full access is disabled while a sealed domain is configured on this instance', false, undefined, 'other');
+      }
+      if (!constraints.allowUnsandboxedCli && (agent.provider === 'cursor' || agent.provider === 'antigravity')) {
+        throw new AgentRunError(
+          `Unsandboxed CLI "${agent.provider}" is disabled while a sealed domain is configured on this instance`,
+          false,
+          undefined,
+          'other',
+        );
+      }
+      // The one gate every run goes through (`assertDestination()`): a private chat's member runs only as an open
+      // agent on a model connection on this computer, below full access, while this Harness Relay is ready for it.
+      // Checked on every attempt, so that a model a retry moves to is checked too; never tried again.
+      if (privacy) {
+        if (!(await this.privacy.isPrivateWorkspaceAllowed())) {
+          throw new AgentRunError(t().privateRequiresLicense, false, undefined, 'other');
+        }
+        try {
+          assertDestination(privacy, {
+            kind: 'member',
+            member: { name: agent.name, provider: agent.provider, ...(model ? { model } : {}) },
+            endpoints: this.privacy.allEndpoints(),
+            level: permissionLevel(conv.settings),
+            readiness: await this.privacy.readiness(),
+          });
+        } catch (e) {
+          if (e instanceof PrivacyRefusal) throw new AgentRunError(e.message, false, undefined, 'other');
+          throw e;
+        }
+      }
       triedAssignments.add(recoveryKey(agent.provider, { account, model }));
       // The member's own limit (or its account's default from Settings → Members), tightened by hierarchical
       // remaining USD budget and any spend from earlier retry attempts in this turn.
@@ -13103,14 +13208,17 @@ export class Orchestrator {
         hasMeeting && repair === undefined
           ? this.meetings?.forPrompt(conv.id, currentLang(), run.meetingPromptedBy?.get(agent.id))
           : undefined;
-      const groups: GatewayGroup[] = [
-        ...tools.relayGroups,
-        ...(jobsOn ? (['jobs'] as const) : []),
-        ...(hasMeeting ? (['meeting'] as const) : []),
-        ...(hasPreview ? (['preview'] as const) : []),
-      ];
+      // None in a private chat: Harness Relay's tools reach mail, documents, the web and other people.
+      const groups: GatewayGroup[] = privacy
+        ? []
+        : [
+            ...tools.relayGroups,
+            ...(jobsOn ? (['jobs'] as const) : []),
+            ...(hasMeeting ? (['meeting'] as const) : []),
+            ...(hasPreview ? (['preview'] as const) : []),
+          ];
       const relay =
-        this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
+        !privacy && this.gateway && this.outbox && groups.length && (full || !GATEWAY_FULL_ACCESS_ONLY.includes(agent.provider))
           ? this.gateway.grant(
               {
                 convId: conv.id,
@@ -13174,13 +13282,16 @@ export class Orchestrator {
         if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id), `${conv.id}\0${agent.id}`);
         const heartbeat = activeHeartbeat;
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
+        // egress: a member's turn, through the member gate above (`assertDestination()`, kind 'member').
         const result = await withOutputActivity(
           () => heartbeat.alive(),
           () =>
             runners[agent.provider].run({
               bin: this.settings.bin(agent.provider),
               env: this.settings.env(agent.provider, account),
-              backends: this.settings.backendsFor(agent.provider),
+              backends: privacy
+                ? privateBackends(this.settings.backendsFor(agent.provider), model)
+                : this.settings.backendsFor(agent.provider),
               nativeOff,
               nativeItems,
               nativeOn,
@@ -13194,9 +13305,9 @@ export class Orchestrator {
                   ...tools,
                   grantedGroups: relay ? tools.relayGroups : undefined,
                   ...(relay && jobsOn ? { jobs: { sandboxed: !full, perChat: this.jobs.limits.jobsPerChat } } : {}),
-                  ...(hasMeeting ? { meeting: true } : {}),
-                  ...(relay && hasPreview ? { preview: true } : {}),
-                  longTerm: this.memory.forBriefing(conv),
+                  ...(hasMeeting && !privacy ? { meeting: true } : {}),
+                  ...(relay && hasPreview && !privacy ? { preview: true } : {}),
+                  ...(privacy ? { privateChat: true } : { longTerm: this.memory.forBriefing(conv) }),
                   generativeUi: this.settings.generativeUiOn(),
                 },
                 nativeOff,
@@ -13224,15 +13335,20 @@ export class Orchestrator {
               attachmentsDir: files.length || namesAttachments ? attachmentsDir(conv.id) : undefined,
               mcpServers: relay ? [...tools.mcpServers.filter((s) => !reservedMcpName(s.name)), relay.spec] : tools.mcpServers,
               readDirs: [...tools.skills.map((s) => s.dir), ...(inputs ? [inputs.cwd] : []), ...projectRead],
-              ...(denied.length || inputs
+              // A private chat's own project's places are its own (`setPrivatePlaces()`): always said, never the default.
+              ...(denied.length || inputs || privacy
                 ? {
                     protectedPaths: [
-                      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)({ projectInputDenials: inputs?.denied }),
+                      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)({
+                        projectInputDenials: inputs?.denied,
+                        ...(privacy ? { privateProject: this.store.groupOf(conv.id) ?? undefined } : {}),
+                      }),
                       ...denied,
                     ],
                   }
                 : {}),
               ...(onSteer ? { onSteer } : {}),
+              ...(privacy ? { privateRun: true } : {}),
             }),
         );
         spent = addUsage(spent, result);
@@ -13514,7 +13630,7 @@ export class Orchestrator {
       // Long-term memory's blocks and a proposed schedule, anywhere in the reply, come out first: the
       // ask marker, a steps block and a <progress> block end it.
       this.takeMemory(conv, msg, agent);
-      takeSchedule(msg);
+      takeSchedule(msg, Boolean(this.privacy.of(conv.id)));
       // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
       // then its share with the project's folder. A block not sent or applied is asked for again below. Sending from
       // here until its wake is settled: what it sends is read by no task until then (`doneSending()`).
@@ -13617,7 +13733,7 @@ export class Orchestrator {
         repaired = !failed;
         // Its notes and a schedule it proposed are kept, as from any reply, finished or not.
         this.takeMemory(conv, msg, agent);
-        takeSchedule(msg);
+        takeSchedule(msg, Boolean(this.privacy.of(conv.id)));
         // Only the blocks that run wrote: those of the reply before it were taken, and its strays stay in its text.
         const repairTask = await this.takeTask(conv, msg, agent, !failed, from);
         owed = {
@@ -13730,7 +13846,7 @@ export class Orchestrator {
       } catch (memoryErr) {
         console.warn('[orchestrator] could not record memory notes:', (memoryErr as Error).message);
       }
-      takeSchedule(msg);
+      takeSchedule(msg, Boolean(this.privacy.of(conv.id)));
       // Its task blocks do nothing: taken out, never shown as text, each said not applied on its card, and its writer
       // told at its next turn, its session holding the reply (`stillUndone()`: never asked again). Those it applied
       // before it failed (its turn failing after its blocks were taken) are settled as its turn's end would have: the
@@ -14154,6 +14270,7 @@ export class Orchestrator {
     abort: AbortController;
   }): Promise<void> {
     const started = this.clock();
+    const privacy = this.privacy.of(conv.id);
     const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
     const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
     const account = agent.account ?? '';
@@ -14165,19 +14282,62 @@ export class Orchestrator {
       const effUsd = effectiveClaudeBudgetUsd(this.budgetEntries(conv), baseLimits?.usd, 0);
       if (effUsd !== undefined && effUsd > 0) limits = { ...(baseLimits ?? {}), usd: effUsd };
     }
-    const { nativeOff, nativeItems } =
-      agent.id === LEAD_SKILL_AGENT_ID
+    const { nativeOff, nativeItems } = privacy
+      ? { nativeOff: [...NATIVE_OFF_SUPPORT[agent.provider]], nativeItems: {} }
+      : agent.id === LEAD_SKILL_AGENT_ID
         ? this.settings.leadSkillNative(agent.provider, account, permission)
         : this.settings.runNative(agent.provider, account, permission);
     const prevSessionId = this.store.getSideFollowUpSession(conv.id, thread.id);
     const systemPrompt = buildSideFollowUpBriefing(agent);
     const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
-    const protectedPaths = [...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(), ...(denial?.paths ?? [])];
+    const protectedPaths = [
+      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(
+        privacy ? { privateProject: this.store.groupOf(conv.id) ?? undefined } : {},
+      ),
+      ...(denial?.paths ?? []),
+    ];
     const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
     const timeoutMs = this.settings.limits().turnTimeoutMinutes * 60_000;
     const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
 
+    let policyRefused = false;
     const invoke = async (sessionId: string | undefined): Promise<RunResult> => {
+      // Instance-wide sealed-domain constraints (SPLIT §5.4) and private-project egress gate (`assertDestination()`).
+      const constraints = this.privacy.constraints();
+      if (!constraints.allowFullAccess && permissionLevel(conv.settings) === 'full') {
+        policyRefused = true;
+        throw new AgentRunError('Full access is disabled while a sealed domain is configured on this instance', false, undefined, 'other');
+      }
+      if (!constraints.allowUnsandboxedCli && (agent.provider === 'cursor' || agent.provider === 'antigravity')) {
+        policyRefused = true;
+        throw new AgentRunError(
+          `Unsandboxed CLI "${agent.provider}" is disabled while a sealed domain is configured on this instance`,
+          false,
+          undefined,
+          'other',
+        );
+      }
+      if (privacy) {
+        if (!(await this.privacy.isPrivateWorkspaceAllowed())) {
+          policyRefused = true;
+          throw new AgentRunError(t().privateRequiresLicense, false, undefined, 'other');
+        }
+        try {
+          assertDestination(privacy, {
+            kind: 'member',
+            member: { name: agent.name, provider: agent.provider, ...(model ? { model } : {}) },
+            endpoints: this.privacy.allEndpoints(),
+            level: permissionLevel(conv.settings),
+            readiness: await this.privacy.readiness(),
+          });
+        } catch (e) {
+          if (e instanceof PrivacyRefusal) {
+            policyRefused = true;
+            throw new AgentRunError(e.message, false, undefined, 'other');
+          }
+          throw e;
+        }
+      }
       const heartbeat = new TurnHeartbeat({ heartbeatMs: heartbeatMin * 60_000, now: this.clock });
       const attemptSignal = AbortSignal.any([abort.signal, heartbeat.signal]);
       const prompt = buildSideFollowUpPrompt({
@@ -14202,13 +14362,16 @@ export class Orchestrator {
         }
       };
       try {
+        // egress: a member's private side follow-up turn, gated by `assertDestination()` (kind 'member') above.
         return await withOutputActivity(
           () => heartbeat.alive(),
           () =>
             runners[agent.provider].run({
               bin: this.settings.bin(agent.provider),
               env: this.settings.env(agent.provider, account),
-              backends: this.settings.backendsFor(agent.provider),
+              backends: privacy
+                ? privateBackends(this.settings.backendsFor(agent.provider), model)
+                : this.settings.backendsFor(agent.provider),
               nativeOff,
               nativeItems,
               sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
@@ -14228,6 +14391,7 @@ export class Orchestrator {
               ...(userImages.length ? { images: userImages } : {}),
               ...(hasSideAttachments ? { attachmentsDir: sideAttachmentsDir(conv.id, thread.id) } : {}),
               protectedPaths,
+              ...(privacy ? { privateRun: true } : {}),
             }),
         );
       } finally {
@@ -14241,7 +14405,7 @@ export class Orchestrator {
         result = await invoke(prevSessionId);
       } catch (err) {
         // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
-        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && threadAlive()) {
+        if (prevSessionId && !policyRefused && !abort.signal.aborted && !agentMsg.text && threadAlive()) {
           this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
           result = await invoke(undefined);
         } else {

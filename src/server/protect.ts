@@ -419,6 +419,8 @@ export function protectedReads(
     computerTokenFile?: string;
     /** The account folders Harness Relay keeps; default: the server's (`signInFolders`). */
     signInHomes?: readonly string[];
+    /** A run of this private project's own chat: its project's places are its own, not kept from it. */
+    privateProject?: string;
   } = {},
 ): string[] {
   const platform = o.platform ?? process.platform;
@@ -432,6 +434,10 @@ export function protectedReads(
     // With it anything could drive the computer around the computer tools, as with Cua's home.
     ...(computerToken ? [computerToken] : []),
     ...(o.projectInputDenials?.length ? o.projectInputDenials : [projectInputsRoot(o.dataDir)]),
+    // Private projects' folders and their chats' worktrees, from every run but their own chats' (`setPrivatePlaces()`).
+    ...privatePlaces()
+      .filter((p) => p.groupId !== o.privateProject)
+      .map((p) => p.path),
   ];
   const codespace = platform === 'linux' ? codespaceSecretDirs(o.env, o.home, o.codespaceDir) : [];
   // Where $XDG_CONFIG_HOME is, from the environment given ('' when it names none: undefined would be the server's).
@@ -452,6 +458,23 @@ export function protectedReads(
     ...accounts,
   ].filter((p) => existsSync(p));
   return [...new Set(paths.flatMap((p) => [p, real(p)]))];
+}
+
+/** A private project's folder, or one of its chats' worktrees (docs/architecture.md, "Private projects"). */
+export interface PrivatePlace {
+  groupId: string;
+  path: string;
+}
+
+let privatePlaces: () => PrivatePlace[] = () => [];
+
+/**
+ * Where private projects keep what their chats say and make: their folders and their chats' worktrees, kept from
+ * every other run below full access (`protectedReads()`). Set once at startup (`index.ts`), read for each run, so a
+ * project made later is kept from the runs that start after it.
+ */
+export function setPrivatePlaces(places: () => PrivatePlace[]): void {
+  privatePlaces = places;
 }
 
 /**

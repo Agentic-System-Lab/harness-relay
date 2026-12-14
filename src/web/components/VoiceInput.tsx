@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { VOICE_MAX_SECONDS, type VoiceJobView, type VoiceModelId, type VoiceStatus } from '../../shared/types';
+import { VOICE_MAX_SECONDS, type VoiceJobView, type VoiceModelId, type VoiceScope, type VoiceStatus } from '../../shared/types';
 import { api } from '../api';
 import { dialogsOpen, holdDialogs } from '../dialogs';
 import { useT } from '../i18n';
@@ -25,11 +25,14 @@ export function VoiceButton({
   onError,
   fixedButton = false,
   settingsInNewTab,
+  scope,
 }: {
   onText: (text: string) => void;
   onError: (message: string) => void;
   fixedButton?: boolean;
   settingsInNewTab?: boolean;
+  /** The chat or project the words are for: a private project's are never sent to a transcription service. */
+  scope?: VoiceScope;
 }) {
   const t = useT();
   const { status, setStatus, refresh } = useVoiceStatus();
@@ -39,8 +42,8 @@ export function VoiceButton({
   const recorder = useRef<Recorder | null>(null);
   const startedAt = useRef(0);
   // The latest callbacks: a transcript arrives after the user may have typed more.
-  const cb = useRef({ onText, onError });
-  cb.current = { onText, onError };
+  const cb = useRef({ onText, onError, scope });
+  cb.current = { onText, onError, scope };
   const mode = voiceMode(status, canRecord());
 
   useEffect(
@@ -91,7 +94,7 @@ export function VoiceButton({
         cb.current.onError(t.voice.nothingHeard);
         return;
       }
-      const { text } = await api.transcribe(toBase64(encodeWav(samples)));
+      const { text } = await api.transcribe(toBase64(encodeWav(samples)), cb.current.scope);
       if (text.trim()) cb.current.onText(text);
       else cb.current.onError(t.voice.nothingHeard);
     } catch (e) {

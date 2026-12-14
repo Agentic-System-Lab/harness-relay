@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { DRAFT_APPS } from '../../shared/apps';
+import type { VoiceScope } from '../../shared/types';
 import { canConfirmSelectedApp, draftAppName, requestedApps, type DraftAppSelection } from '../draftApps';
 import { useT } from '../i18n';
 import { itemHref, settingsHref } from '../route';
@@ -11,6 +12,8 @@ import { SkillLine, useSkillMenu, type SkillBox } from './SkillMenu';
 
 interface Props {
   id: string;
+  /** What voice input is for (`VoiceButton`'s `scope`): a project's New task form names its project. */
+  voiceScope?: VoiceScope;
   text: string;
   onText: (text: string) => void;
   files: PendingFile[];
@@ -45,6 +48,7 @@ export function TaskInput({
   apps,
   skills,
   rows = 4,
+  voiceScope,
   ...textarea
 }: Props) {
   const t = useT();
@@ -166,7 +170,13 @@ export function TaskInput({
           </button>
         )}
         <AttachmentPicker addFiles={addFiles} onNotice={setNotice} />
-        <VoiceButton fixedButton={creation} settingsInNewTab={settingsInNewTab} onError={setNotice} onText={insertVoice} />
+        <VoiceButton
+          fixedButton={creation}
+          settingsInNewTab={settingsInNewTab}
+          scope={voiceScope}
+          onError={setNotice}
+          onText={insertVoice}
+        />
       </div>
       {apps && (
         <>

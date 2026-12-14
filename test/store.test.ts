@@ -49,9 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 78 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_78 =
-  'ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;';
+/** What a rewind to before schema 79 takes away: its column, which cannot be added twice. */
+const UNDO_SCHEMA_79 = 'ALTER TABLE conversation_groups DROP COLUMN task_privacy;';
+/** What a rewind to before schema 78 takes away: its columns, and what came after (79), which cannot be added twice. */
+const UNDO_SCHEMA_78 = `${UNDO_SCHEMA_79} ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;`;
 /** What a rewind to before schema 77 takes away: its columns and index, and what came after (78), which cannot be added twice. */
 const UNDO_SCHEMA_77 = `${UNDO_SCHEMA_78} DROP INDEX IF EXISTS messages_by_schedule; ALTER TABLE conversations DROP COLUMN budget; ALTER TABLE conversation_groups DROP COLUMN task_budget; ALTER TABLE schedules DROP COLUMN budget; ALTER TABLE messages DROP COLUMN schedule_id;`;
 /** What a rewind to before schema 76 takes away: its columns, and what came after (77), which cannot be added twice. */
@@ -2280,6 +2281,52 @@ describe('Store groups', () => {
     expect(denies(firstRules, second.files)).toBe(true);
     expect(denies(secondRules, first.files)).toBe(true);
     expect(denies(secondRules, second.files)).toBe(false);
+  });
+
+  it('makes a project private only as it is made, keeps it so, and keeps its chats in it (schema 70)', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'p', name: 'Private' });
+    store.createGroup({ id: 'plain', name: 'Plain' });
+    store.createGroup({ id: 'old', name: 'Old project' });
+    store.setTaskGroup('old', true, 'Ship');
+    // Not a project that is one already, nor a group with chats.
+    expect(() => store.setTaskGroup('old', true, undefined, Date.now(), { privacy: 'M1' })).toThrow(/私有/);
+    store.create({ ...sampleConversation(), id: 'busy' });
+    store.moveToGroup('busy', 'plain');
+    expect(() => store.setTaskGroup('plain', true, 'Work', Date.now(), { privacy: 'M1' })).toThrow(/私有/);
+    expect(store.privacyOfGroup('plain')).toBeUndefined();
+
+    expect(store.setTaskGroup('p', true, 'Keep it here', Date.now(), { privacy: 'M1', root: dir })).toBe(true);
+    const again = new Store(reopen());
+    expect(again.getGroup('p')?.task?.privacy).toBe('M1');
+    expect(again.taskBoard('p')?.privacy).toBe('M1');
+    expect(again.getGroup('old')?.task?.privacy).toBeUndefined();
+    // Never a plain group again.
+    expect(() => again.setTaskGroup('p', false)).toThrow(/私有/);
+    expect(again.getGroup('p')?.task?.privacy).toBe('M1');
+
+    // A new chat is placed in it; one that said something never comes in, and none leaves.
+    again.create({ ...sampleConversation(), id: 'inside' });
+    again.moveToGroup('inside', 'p');
+    expect(again.privacyOf('inside')).toBe('M1');
+    expect(again.privateConversationIds()).toEqual(new Set(['inside']));
+    expect(again.privateGroupIds()).toEqual(['p']);
+    expect(again.privateProjects()).toEqual([{ groupId: 'p', root: dir, chats: ['inside'] }]);
+    again.get('busy')!.messages.push(userMsg);
+    again.saveMessage('busy', userMsg, true);
+    expect(() => again.moveToGroup('busy', 'p')).toThrow(/私有/);
+    expect(again.groupOf('busy')).toBe('plain');
+    expect(() => again.moveToGroup('inside', null)).toThrow(/私有/);
+    expect(() => again.moveToGroup('inside', 'plain')).toThrow(/私有/);
+    expect(again.groupOf('inside')).toBe('p');
+    expect(again.privacyOf('busy')).toBeUndefined();
+
+    // Deleted with its chats, or not at all.
+    expect(() => again.deleteGroup('p')).toThrow(/私有/);
+    again.delete('inside');
+    again.deleteGroup('p');
+    expect(again.getGroup('p')).toBeUndefined();
+    expect(again.privateProjects()).toEqual([]);
   });
 
   it('keeps groups in the order they were made, and moves the conversations of a deleted group to Other', () => {

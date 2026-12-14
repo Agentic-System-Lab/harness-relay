@@ -45,6 +45,8 @@ export class AdjustmentReviews {
 
   /** Triggered only by a member posting a project message or reporting a card change. */
   activity(id: string): void {
+    // Never a private project's (docs/architecture.md, "Private projects"), nor one that cannot be reviewed now.
+    if (this.chats.unavailable(id)) return;
     if (this.store.adjustmentReviewedAt(id) + ADJUSTMENT_COOLDOWN > Date.now() || this.store.taskPlan(id)) return;
     const current = this.store.storedAdjustments(id);
     if (current && !current.launch?.complete && (current.state === 'planning' || current.launch || current.items?.length)) return;

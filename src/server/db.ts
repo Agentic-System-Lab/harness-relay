@@ -1075,6 +1075,9 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS side_follow_up_messages_by_thread ON side_follow_up_messages(thread_id, seq);
   CREATE INDEX IF NOT EXISTS side_follow_up_messages_by_conv ON side_follow_up_messages(conversation_id, thread_id, seq);`,
+  // 80: a private project's mode (`TaskGroupInfo.privacy`, docs/architecture.md, "Private projects"): set when the
+  // project is made, never cleared while the group lives.
+  `ALTER TABLE conversation_groups ADD COLUMN task_privacy TEXT;`,
 ];
 
 /**

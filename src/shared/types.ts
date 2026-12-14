@@ -1,4 +1,5 @@
 // Types shared by the server and the web client.
+import type { CapabilityId, CapabilityState } from './extensions';
 
 export type Provider = 'claude' | 'codex' | 'grok' | 'cursor' | 'antigravity' | 'copilot' | 'muse' | OpenProvider;
 
@@ -4776,6 +4777,68 @@ export interface TaskGroupInfo {
   start?: ProjectStart;
   /** Optional cumulative soft spending limit across all threads in this project. */
   budget?: BudgetLimit;
+  /**
+   * A private project (docs/architecture.md, "Private projects"): set when it was made, never cleared, and its chats
+   * are its private workspace. Absent: a project like any other.
+   */
+  privacy?: PrivacyMode;
+}
+
+// --- Private projects -------------------------------------------------------------------------
+
+/**
+ * A private project's mode (docs/architecture.md, "Private projects"; the local-first design's M1–M3). This
+ * version has `M1`, local models only: every chat of the project is its private workspace, whose members are
+ * open agents on a model server on this computer, and Harness Relay itself sends none of it to a model or a
+ * service elsewhere (no lead member, no memory, no tools, no sharing). M2 (a cloud workspace beside it, for
+ * questions the user writes, checked before they go) and M3 (export of reviewed versions) come later.
+ */
+export const PRIVACY_MODES = ['M1'] as const;
+export type PrivacyMode = (typeof PRIVACY_MODES)[number];
+
+/**
+ * Why a member cannot work in a private project (`privateMemberProblem()` in `src/shared/privacy.ts`): its CLI
+ * reaches a model by itself, outside Harness Relay's sandbox (`cli`); its model is not on one of the user's model
+ * connections (`model`), or on one whose address is not this computer (`remote`); or the chat has full access
+ * (`full`), which turns every sandbox off.
+ */
+export type PrivateMemberProblem = 'cli' | 'model' | 'remote' | 'full' | 'auto';
+
+/**
+ * What keeps this Harness Relay from running a private project's turns now (`GET /api/privacy`): model keys in
+ * the server's own environment (`envKeys`, their names: an agent may read its parent's environment), the server
+ * listening on an address other than this computer's or answering other hosts (`remote`), sharing over Tailscale
+ * (`tailscale`), or Windows (`platform`: no sandbox there keeps an agent from reading a path).
+ */
+export interface PrivacyReadiness {
+  ready: boolean;
+  envKeys?: string[];
+  remote?: boolean;
+  tailscale?: boolean;
+  platform?: boolean;
+}
+
+/** What a recording is for (`POST /api/voice/transcribe`): a chat, or a project's New task form. */
+export interface VoiceScope {
+  conversationId?: string;
+  groupId?: string;
+}
+
+/** `GET /api/privacy`: whether local-first private workspaces are licensed and ready here now. */
+export interface PrivacyView {
+  /** True only when `local-first.private-workspace` capability is `ready` (commercial module + integrity + active license). */
+  enabled: boolean;
+  readiness: PrivacyReadiness;
+  /** The ids of the user's model connections on this computer (`privateEndpoints()`), empty when unlicensed. */
+  endpoints: string[];
+  /** Commercial local-first capability states (`CapabilitiesService.all()`). */
+  capabilities?: Record<CapabilityId, CapabilityState>;
+  /** Loopback port of the dedicated sealed listener when configured (never a non-loopback address). */
+  sealedPort?: number | null;
+  /** Public SHA-256 installation key hash for requesting an offline trial/Pro license. */
+  installationKeyHash?: string | null;
+  /** Current entitlement grant status (`active` | `none` | `expired` | `invalid` | `not-in-plan`). */
+  licenseStatus?: string;
 }
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
@@ -5029,6 +5092,8 @@ export interface TaskBoard {
   budget?: BudgetLimit;
   /** Cumulative recorded usage across all threads in this project. */
   budgetUsage?: BudgetUsage;
+  /** A private project's mode (`TaskGroupInfo.privacy`). */
+  privacy?: PrivacyMode;
 }
 
 /**

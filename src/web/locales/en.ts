@@ -1,4 +1,4 @@
-import { FIXED_COMMAND_NEWS, type TaskBlockMiss } from '../../shared/types';
+import { FIXED_COMMAND_NEWS, type PrivateMemberProblem, type TaskBlockMiss } from '../../shared/types';
 import type { Messages, NotSentMessage, UnappliedBlock } from './zh-TW';
 
 /** Who a project message not sent was for, starting its line. */
@@ -842,6 +842,36 @@ export const en: Messages = {
       `Team checks did not pass on the candidate share:\n\n${detail}\n\nShare with the project anyway? The failure is kept.`,
     rootLine: 'Folder',
     noRoot: 'This project has no folder yet: its tasks work in their own working directories.',
+    privacy: {
+      badge: 'Private',
+      badgeTitle: 'Private project: its chats use models on this computer only, out of the lead member’s and cloud services’ reach',
+      option: 'Private project: models on this computer only',
+      optionHint:
+        'Its members are open agents (OpenCode, Goose, Cline, OpenHands, Pi) in Harness Relay’s own sandbox, on a model server you run on this computer. The lead member, long-term memory, suggestions to explore, tools, previews, sharing and automations are off in it. It stays private once made, and no chat moves into or out of it.',
+      needsFolder:
+        'A private project needs a folder of its own, apart from the folders other chats work in (the default folders included): what its chats write stays there, out of other chats’ reach.',
+      notReady: 'This Harness Relay cannot run a private project’s chats now:',
+      problems: {
+        remote: 'It serves more than this computer (HOST or RELAY_ALLOWED_HOSTS names another address).',
+        tailscale: 'Tailscale is sharing it with your tailnet.',
+        envKeys: 'The environment it started in holds a cloud model’s key (OPENAI_API_KEY, say).',
+        platform: 'Windows itself has no sandbox of Harness Relay’s yet: run it in WSL2 (the desktop app does by default).',
+      } as Record<'remote' | 'tailscale' | 'envKeys' | 'platform', string>,
+      noLocalModel:
+        'No model connection on this computer yet: add one in Settings → Members → Model connections (Ollama or vLLM on 127.0.0.1, say).',
+      modelConnections: 'Set up model connections',
+      teamIntro:
+        'You pick a private project’s chat’s members: open agents on a model on this computer. The lead member does not design its team.',
+      member: (name: string, problem: PrivateMemberProblem) =>
+        ({
+          cli: `${name} cannot work in a private project: only the open agents run in Harness Relay’s own sandbox, reaching their model alone.`,
+          model: `${name} needs a model of a connection on this computer.`,
+          remote: `${name}’s model connection is not on this computer.`,
+          full: 'A private project’s chat cannot have full access.',
+          auto: 'A private project’s chat cannot use Approve for me.',
+        })[problem],
+      chatLine: 'A private project’s chat: models on this computer only; the lead member, tools and sharing are off.',
+    },
     start: {
       legend: 'How it starts',
       review: {

@@ -18,6 +18,7 @@ import { api, projectFilesId } from '../api';
 import { BudgetBadge } from './BudgetFields';
 import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
 import { OPEN_ADJUSTMENTS } from '../alerts';
+import { webExtensions } from '../extensions';
 import { useI18n, useT } from '../i18n';
 import { hashFor, type ProjectSection } from '../route';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
@@ -45,7 +46,19 @@ import { describeRepeat, scheduleTrouble } from '../schedule';
 import { hasUnshared, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime, statusLabel } from '../util';
 import '../taskBoard.css';
-import { BoardIcon, ClockIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, SlidersIcon, TrashIcon } from './icons';
+import {
+  BoardIcon,
+  ClockIcon,
+  FolderIcon,
+  LockIcon,
+  MailIcon,
+  MoreIcon,
+  PaperclipIcon,
+  PencilIcon,
+  PlusIcon,
+  SlidersIcon,
+  TrashIcon,
+} from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
 import { ProjectSectionNav } from './ProjectSectionNav';
@@ -409,7 +422,27 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               <h1 ref={titleRef} id={`${id}-overview`} tabIndex={-1}>
                 {board.name}
               </h1>
+              {board.privacy && (
+                <span className="badge private-badge" title={t.taskGroup.privacy.badgeTitle}>
+                  <LockIcon size={12} />
+                  {t.taskGroup.privacy.badge}
+                </span>
+              )}
             </div>
+            {board.privacy && webExtensions.sealed?.workspacePanel && (
+              <webExtensions.sealed.workspacePanel
+                projectId={id}
+                projectName={board.name}
+                lang={lang}
+                mainListener={true}
+                onOpenSealedConsole={(tab?: string) => {
+                  void api
+                    .sealedLink({ projectId: id, projectName: board.name, lang, ...(tab ? { tab } : {}) })
+                    .then((r) => window.open(r.url, '_blank', 'noopener'))
+                    .catch(() => undefined);
+                }}
+              />
+            )}
             <p className={board.goal ? 'task-goal task-goal-text' : 'task-goal task-goal-text muted'}>
               <span className="task-goal-label">{k.goal}</span>
               {board.goal || k.noGoal}
@@ -430,7 +463,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               {/* How the project runs, without opening its settings (Project settings changes them). */}
               <div>
                 <dt>{k.settings.permissionTerm}</dt>
-                <dd>{t.permissions[board.permission ?? 'auto'].label}</dd>
+                <dd>
+                  {
+                    t.permissions[board.privacy ? (board.permission === 'read-only' ? 'read-only' : 'edit') : (board.permission ?? 'auto')]
+                      .label
+                  }
+                </dd>
               </div>
               <div>
                 <dt>{k.settings.reviewTerm}</dt>
@@ -571,13 +609,21 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 <p className="muted small">{threads.length && view === 'map' ? k.map.help : k.threadsHelp}</p>
               </div>
               <div className="project-task-actions">
-                <ProjectAdjustmentToggle id={id} plan={board.adjustmentPlan} open={reviewOpen} toggle={() => setReviewOpen(!reviewOpen)} />
+                {/* A private project's lead member never reads it: no review of its tasks to ask for. */}
+                {!board.privacy && (
+                  <ProjectAdjustmentToggle
+                    id={id}
+                    plan={board.adjustmentPlan}
+                    open={reviewOpen}
+                    toggle={() => setReviewOpen(!reviewOpen)}
+                  />
+                )}
                 <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newTaskIn(board.name)}>
                   <PlusIcon size={14} /> {k.newTask}
                 </a>
               </div>
             </div>
-            <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />
+            {!board.privacy && <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />}
             {threads.length > 0 && (
               <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
                 {(['map', 'list'] as const).map((v) => (

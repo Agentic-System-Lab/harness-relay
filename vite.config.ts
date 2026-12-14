@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
 import { defineConfig, type Plugin, type Rolldown } from 'vite';
 import react from '@vitejs/plugin-react';
 import { oauthGuides } from './scripts/oauth-guides.ts';
@@ -101,11 +102,53 @@ function languagePreload(): Plugin {
   };
 }
 
+/**
+ * Build-time-only override used by `separate-pro` packaging to swap the canonical `src/web/extensions.ts`
+ * module for `@relay/extensions/web` (SPLIT §5.3). Matches only the exact resolved file path so unrelated
+ * imports elsewhere in the graph are never affected, and community builds leave it completely inactive.
+ */
+function proWebExtensionsAlias(): Plugin | null {
+  const override = process.env.RELAY_WEB_EXTENSIONS_ENTRY?.trim();
+  if (!override) return null;
+  const target = resolve(override);
+  const canonicalCoreExt = resolve(import.meta.dirname, 'src', 'web', 'extensions.ts');
+  return {
+    name: 'relay:pro-web-extensions',
+    enforce: 'pre',
+    async resolveId(source, importer, options) {
+      if (!importer || source.startsWith('\0')) return null;
+      const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+      if (resolved && resolve(resolved.id.split('?')[0]!) === canonicalCoreExt) {
+        return target;
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig({
   root: 'src/web',
-  plugins: [react(), oauthGuides(), katexWoff2Only(), startupChunkLimit(STARTUP_CHUNK_LIMIT_KB), languagePreload()],
+  define: {
+    __RELAY_PRO_PROFILE__: JSON.stringify(process.env.RELAY_PRO_WEB_PROFILE?.trim() || 'linux-netns'),
+  },
+  plugins: [
+    proWebExtensionsAlias(),
+    react(),
+    oauthGuides(),
+    katexWoff2Only(),
+    startupChunkLimit(STARTUP_CHUNK_LIMIT_KB),
+    languagePreload(),
+  ].filter((p): p is Plugin => Boolean(p)),
   resolve: {
+    dedupe: ['react', 'react-dom'],
     alias: [
+      // Ensure external build-time commercial extension entries (`RELAY_WEB_EXTENSIONS_ENTRY`) always share
+      // core's single React instance instead of resolving a duplicate copy from a sibling repo's node_modules.
+      { find: /^react$/, replacement: createRequire(import.meta.url).resolve('react') },
+      { find: /^react\/jsx-runtime$/, replacement: createRequire(import.meta.url).resolve('react/jsx-runtime') },
+      { find: /^react\/jsx-dev-runtime$/, replacement: createRequire(import.meta.url).resolve('react/jsx-dev-runtime') },
+      { find: /^react-dom$/, replacement: createRequire(import.meta.url).resolve('react-dom') },
+      { find: /^react-dom\/client$/, replacement: createRequire(import.meta.url).resolve('react-dom/client') },
       // The Markdown parser's entity decoder as Node has it (a table), never its browser copy, which decodes through
       // `document`: a worker has none (the Markdown check, src/web/markdownCheck.worker.ts), and the page and the
       // check then read a text with the same code, its time included (the browser copy's goes through the DOM).
