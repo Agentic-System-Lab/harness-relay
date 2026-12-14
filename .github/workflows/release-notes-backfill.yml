@@ -7,7 +7,9 @@ name: Backfill release notes
 # Without "apply" it only shows what would change, and the newest release's new notes in the run's
 # summary. A release whose notes have them already is left as it is, so running it again changes
 # nothing. It edits release notes only: it makes no release and moves no tag (that is the Release
-# workflow's alone).
+# workflow's alone). With "pulls", it gives each merged pull request among those changes its notes in
+# its description instead (a "Release note" section with its release-note blocks, where the Release
+# workflow now reads them), unless the description has a block already.
 on:
   workflow_dispatch:
     inputs:
@@ -15,9 +17,14 @@ on:
         description: Write the notes to the releases (otherwise only show what would change)
         type: boolean
         default: false
+      pulls:
+        description: The pull requests' descriptions instead of the releases' notes
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: release-notes-backfill
@@ -42,9 +49,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APPLY: ${{ inputs.apply }}
+          PULLS: ${{ inputs.pulls }}
         run: |
-          if [ "$APPLY" = true ]; then
-            node scripts/release-notes-backfill.ts --apply
-          else
-            node scripts/release-notes-backfill.ts
-          fi
+          args=()
+          if [ "$PULLS" = true ]; then args+=(--pulls); fi
+          if [ "$APPLY" = true ]; then args+=(--apply); fi
+          node scripts/release-notes-backfill.ts "${args[@]}"

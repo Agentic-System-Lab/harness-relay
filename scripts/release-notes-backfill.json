@@ -1,4 +1,107 @@
 {
+  "https://github.com/Agentic-System-Lab/harness-relay/pull/306": [
+    {
+      "type": "improvement",
+      "summary": "Before a project chat's work is shared into the project folder, its team checks now run on a copy of the result first, so work that fails them never reaches the folder.",
+      "impact": "Your project folder only gets work that passed its team checks. When they fail, the reply and the project board say why, and you can still choose to share it; agents can never skip the checks on their own.",
+      "summaryZh": "專案對話的成果要分享到專案資料夾前，現在會先在一份副本上跑團隊檢查，沒通過的成果不會寫進資料夾。",
+      "impactZh": "專案資料夾只會收到通過團隊檢查的成果。沒通過時，回覆與專案看板會說明原因，你仍可以選擇分享；agent 不能自己略過檢查。"
+    },
+    {
+      "type": "improvement",
+      "summary": "A message from a project member with less access no longer wakes a chat with more access on its own: you are asked first.",
+      "impact": "A read-only member can't get a chat that allows file edits or full access to act for it. You get a notice to read the messages and wake the chat yourself; messages you send from the project board work as before.",
+      "summaryZh": "權限較低的專案成員傳來的訊息，不會再自動喚醒權限較高的對話，而是先問你。",
+      "impactZh": "唯讀成員無法藉由訊息讓允許修改檔案或完全存取的對話替它做事。你會收到通知，可以先讀訊息再自己喚醒對話；你從專案看板送出的訊息照常運作。"
+    },
+    {
+      "type": "improvement",
+      "summary": "Memories an agent wants to keep for every conversation now always wait for your approval, even when memory review is turned off.",
+      "impact": "Nothing an agent picks up can quietly apply to all your work: you approve each such memory in Settings. Memories you write yourself, and those for one folder, work as before.",
+      "summaryZh": "agent 想記成適用於「所有對話」的記憶，現在一定會先等你核准，即使你關閉了記憶審閱。",
+      "impactZh": "agent 學到的東西不會悄悄套用到你所有的工作：每一則這類記憶都要你在設定裡核准。你自己寫的記憶，以及只適用於單一資料夾的記憶，照舊運作。"
+    }
+  ],
+  "https://github.com/Agentic-System-Lab/harness-relay/pull/307": [
+    {
+      "type": "feature",
+      "summary": "Each team member can now have a file permission of its own, below the chat's, such as a read-only reviewer in a chat that allows file edits.",
+      "impact": "Set it for each member in Team settings; a member never gets more than the chat allows. A read-only member can still look at its teammates' changes and the app preview to review them.",
+      "summaryZh": "每位團隊成員現在可以有自己的檔案權限（不超過對話的權限），例如在允許修改檔案的對話裡放一位唯讀的審查者。",
+      "impactZh": "在團隊設定裡為每位成員設定；成員的權限永遠不會超過對話允許的範圍。唯讀成員仍能查看隊友的修改與 app 預覽來做審查。"
+    },
+    {
+      "type": "feature",
+      "summary": "Finished cards on the project board now show how far to trust them: Self-reported by the member, Verified by team checks or a shared change, or Approved by you.",
+      "impact": "You can tell at a glance which finished tasks were actually checked, and approve a card with one click. Members handing work to each other can also say who owns it, what counts as done and what is still open.",
+      "summaryZh": "專案看板上完成的卡片現在會標示可信程度：成員「自行回報」、經團隊檢查或分享成果「系統已驗證」，或由你「核准」。",
+      "impactZh": "你一眼就能看出哪些完成的任務真的經過確認，也可以一鍵核准卡片。成員之間交接工作時，也能寫明負責人、完成標準與還沒解決的問題。"
+    },
+    {
+      "type": "feature",
+      "summary": "Agents can now look at their own chat's app preview, its status, logs and the errors on the page, without changing anything.",
+      "impact": "Members can check that the app they built actually runs and fix the errors they see, without you copying them in. They only ever see their own chat's preview.",
+      "summaryZh": "agent 現在可以查看自己對話的 app 預覽（狀態、紀錄與頁面上的錯誤），而且不會改動任何東西。",
+      "impactZh": "成員可以確認自己做出來的 app 真的能跑，看到錯誤就修，不必由你把錯誤複製給它們。它們只看得到自己對話的預覽。"
+    }
+  ],
+  "https://github.com/Agentic-System-Lab/harness-relay/pull/308": [
+    {
+      "type": "feature",
+      "summary": "You can now set a soft budget limit, in dollars or tokens, for a chat, a project or an automation.",
+      "impact": "Once the work reaches it, Harness Relay stops before the next turn and hands back to you instead of spending more; raise or clear the limit to go on. When a CLI doesn't report its costs, the app says so.",
+      "summaryZh": "你現在可以為對話、專案或自動任務設定軟預算上限（美元或 token 數）。",
+      "impactZh": "用量達到上限時，Harness Relay 會在下一輪開始前停下來交還給你，不再繼續花費；調高或清除上限就能繼續。CLI 沒有回報費用時，app 會告訴你。"
+    },
+    {
+      "type": "improvement",
+      "summary": "When a member's sign-in expires, Harness Relay now notices, marks the member Sign-in expired and tells you once, in your inbox and by notification.",
+      "impact": "You know right away to sign in again instead of finding failed turns later. It no longer retries the same expired account, moves to a backup account when you have one, and clears the alert once you sign in.",
+      "summaryZh": "成員的登入失效時，Harness Relay 現在會察覺，把成員標為「登入已失效」，並在收件匣與通知中告訴你一次。",
+      "impactZh": "你能立刻知道要重新登入，不必事後才發現回合失敗。它不會再拿同一個失效的帳號重試，有備用帳號時會改用它，你登入後提醒就會消失。"
+    },
+    {
+      "type": "improvement",
+      "summary": "Each turn's briefing for agents is now shorter: the detailed guides to handoffs and the app preview come only when an agent asks for them.",
+      "impact": "Agents use fewer tokens on every turn, which lowers costs and leaves more room for your work. Nothing to do.",
+      "summaryZh": "每一輪給 agent 的簡報現在更精簡：交接與 app 預覽的詳細說明，只在 agent 需要時才提供。",
+      "impactZh": "agent 每一輪用掉的 token 更少，費用更低，也留更多空間給你的工作。你不必做任何事。"
+    }
+  ],
+  "https://github.com/Agentic-System-Lab/harness-relay/pull/309": [
+    {
+      "type": "docs",
+      "summary": "The website, its docs and the guided tour now cover each member's own file permission, verified task cards, soft budget limits and sign-in alerts.",
+      "impact": "You can read how to use these safety and budget features in English and Traditional Chinese, and the guided tour points you to them.",
+      "summaryZh": "網站、說明文件與導覽現在涵蓋了成員各自的檔案權限、經驗證的任務卡片、軟預算上限與登入提醒。",
+      "impactZh": "你可以用中英文讀到這些安全與預算功能怎麼用，導覽也會帶你找到它們。"
+    }
+  ],
+  "https://github.com/Agentic-System-Lab/harness-relay/pull/310": [
+    {
+      "type": "feature",
+      "summary": "Each member can now have a default per-turn cost limit, set in its card under Settings → Members, which every team uses unless you set another.",
+      "impact": "Set it once instead of in every team; Team settings shows the default each member inherits.",
+      "summaryZh": "每位成員現在可以設定預設的每一輪費用上限（在「設定 → 成員」的成員卡片裡），所有團隊都會沿用，除非你另外設定。",
+      "impactZh": "只要設定一次，不必每個團隊各設一次；團隊設定會顯示每位成員沿用的預設值。"
+    },
+    {
+      "type": "improvement",
+      "summary": "Soft budget limits and environment variables now sit where you look for them, and New project is simpler.",
+      "impact": "Set a soft budget limit as you create a chat, project or automation (it shows in the More settings summary). Environment variables moved from Settings → Advanced into each member's card under Settings → Members, and New project folds File permission and below into More settings.",
+      "summaryZh": "軟預算上限與環境變數現在放在你會去找的地方，新專案也更精簡。",
+      "impactZh": "建立對話、專案或自動任務時就能設定軟預算上限（會顯示在「更多設定」的摘要裡）。環境變數從「設定 → 進階」移到「設定 → 成員」的各成員卡片裡，新專案也把檔案權限以下的選項收進「更多設定」。"
+    }
+  ],
+  "https://github.com/Agentic-System-Lab/harness-relay/commit/f2de6c01e7684da94818682cd81f8a5c9e54b0d4": [
+    {
+      "type": "improvement",
+      "summary": "In Team settings, each member's file permission now shows as one line you open with Change, so member cards stay short.",
+      "impact": "Team settings is easier to scan; open a member's file permission only when you want to change it.",
+      "summaryZh": "團隊設定裡每位成員的檔案權限現在只顯示一行摘要，按「調整」才展開，成員卡片更精簡。",
+      "impactZh": "團隊設定更容易瀏覽；要調整成員的檔案權限時再展開即可。"
+    }
+  ],
   "https://github.com/Agentic-System-Lab/harness-relay/pull/302": [
     {
       "type": "improvement",

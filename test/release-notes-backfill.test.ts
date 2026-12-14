@@ -3,9 +3,18 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { BODY_LIMIT, isRelease, readBackfillNotes, rewriteBody, type BackfillNotes } from '../scripts/release-notes-backfill';
+import {
+  BODY_LIMIT,
+  DESCRIPTION_LIMIT,
+  describePull,
+  isRelease,
+  readBackfillNotes,
+  releaseNoteBlock,
+  rewriteBody,
+  type BackfillNotes,
+} from '../scripts/release-notes-backfill';
 import { COMMITS_FOLD } from '../scripts/release';
-import { NOTE_FIELD_LIMIT, NOTE_TYPES, NOTES_PER_CHANGE, type UserNote } from '../scripts/release-notes';
+import { NOTE_FIELD_LIMIT, NOTE_TYPES, NOTES_PER_CHANGE, parseReleaseNotes, type UserNote } from '../scripts/release-notes';
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-release-notes-backfill-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -117,6 +126,40 @@ describe('rewriteBody', () => {
   });
 });
 
+describe('describePull', () => {
+  const two = [note('feature', 1), note('fix', 2)];
+  it('adds a "Release note" section at the end, which the Release workflow reads back as the notes', () => {
+    const done = describePull('Adds a thing.\n\n## Tests\n\n- [x] npm test\n\n', two);
+    if (done.kind !== 'rewrite') throw new Error(done.kind);
+    expect(done.body).toBe(
+      `Adds a thing.\n\n## Tests\n\n- [x] npm test\n\n## Release note · 版本說明\n\n${releaseNoteBlock(two[0]!)}\n\n${releaseNoteBlock(two[1]!)}\n`,
+    );
+    expect(done.changes).toBe(2);
+    expect(parseReleaseNotes(done.body)).toEqual({ notes: two, errors: [] });
+    // An empty description, CRLF lines.
+    const empty = describePull(null, two);
+    expect(empty.kind === 'rewrite' && empty.body.startsWith('## Release note · 版本說明\n\n```release-note\n')).toBe(true);
+    const crlf = describePull('Line one.\r\nLine two.\r\n', two);
+    expect(crlf.kind === 'rewrite' && parseReleaseNotes(crlf.body).notes).toEqual(two);
+  });
+  it('leaves a description that has a release note, even one with a problem, so a second run changes nothing', () => {
+    const done = describePull('Adds a thing.', two);
+    if (done.kind !== 'rewrite') throw new Error(done.kind);
+    expect(describePull(done.body, two)).toEqual({ kind: 'done' });
+    expect(describePull('```release-note\ntype: feature\n```', two)).toEqual({ kind: 'done' });
+  });
+  it('leaves one the notes would not read back from, or that would grow too long, and says why', () => {
+    expect(describePull('Text.', [])).toEqual({ kind: 'skip', reason: 'it has no notes for users in the backfill' });
+    for (const open of ['```sh\nnpm test', '<!-- a comment left open'])
+      expect(describePull(open, two)).toEqual({
+        kind: 'skip',
+        reason: 'its notes would not read back from its description (a code block or a comment left open?)',
+      });
+    const long = describePull('x'.repeat(DESCRIPTION_LIMIT), two);
+    expect(long.kind === 'skip' && long.reason).toMatch(/^its description would be \d+ characters, over GitHub's 65536$/);
+  });
+});
+
 describe('isRelease', () => {
   it('takes a release, never a release candidate or another tag', () => {
     expect(isRelease('2026-12-13')).toBe(true);
@@ -159,10 +202,10 @@ describe('node scripts/release-notes-backfill.ts', () => {
   };
 
   it('refuses arguments it does not know', () => {
-    for (const args of [['--bogus'], ['--out'], ['--apply', '--out', dir], ['apply']]) {
+    for (const args of [['--bogus'], ['--out'], ['--apply', '--out', dir], ['apply'], ['--pulls', '--out', dir]]) {
       const r = run(args, { PATH: '' });
       expect(r.code, args.join(' ')).toBe(2);
-      expect(r.err).toContain('Usage: node scripts/release-notes-backfill.ts [--out <dir>] | --apply');
+      expect(r.err).toContain('Usage: node scripts/release-notes-backfill.ts [--out <dir>] | --apply | --pulls [--apply]');
     }
   });
 
@@ -281,6 +324,79 @@ esac
       expect(refused.out).toContain("0 releases' notes written; 1 had notes for users already; 1 failed.");
     },
   );
+
+  // gh as the script calls it with --pulls: a pull request (GH_DIR/pull-<n>.json, or else
+  // pull-default.json, merged with a release note already), its description written (kept as
+  // pull-<n>.json, still merged) and read back. A shell script started by its #! line.
+  it.skipIf(process.platform === 'win32')(
+    "with --pulls, shows and writes the notes of the merged pull requests' descriptions that need them",
+    () => {
+      const gh = join(dir, 'gh-pulls');
+      const bin = join(dir, 'bin-pulls');
+      mkdirSync(gh, { recursive: true });
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(
+        join(bin, 'gh'),
+        `#!/bin/sh
+printf '%s\\n' "$*" >> "$GH_DIR/calls"
+if [ "$2" = "-X" ]; then
+  n=\${4##*/}
+  sed 's/^{/{"merged_at":"2026-12-13T00:00:00Z",/' > "$GH_DIR/pull-$n.json"
+  echo '{}'
+  exit 0
+fi
+n=\${2##*/}
+if [ -f "$GH_DIR/pull-$n.json" ]; then cat "$GH_DIR/pull-$n.json"; else cat "$GH_DIR/pull-default.json"; fi
+`,
+      );
+      chmodSync(join(bin, 'gh'), 0o755);
+      const kept = readBackfillNotes();
+      const site = 'https://github.com/Agentic-System-Lab/harness-relay/pull/';
+      const numbers = Object.keys(kept)
+        .filter((u) => u.startsWith(site))
+        .map((u) => Number(u.slice(site.length)))
+        .sort((a, b) => a - b);
+      const [first, second] = numbers as [number, number];
+      writeFileSync(
+        join(gh, 'pull-default.json'),
+        JSON.stringify({ number: 0, merged_at: '2026-12-01T00:00:00Z', body: releaseNoteBlock(note('fix', 1)) }),
+      );
+      writeFileSync(
+        join(gh, `pull-${first}.json`),
+        JSON.stringify({ number: first, merged_at: '2026-12-01T00:00:00Z', body: 'What it does.\r\n' }),
+      );
+      writeFileSync(join(gh, `pull-${second}.json`), JSON.stringify({ number: second, merged_at: null, body: 'Closed.' }));
+      const env = { PATH: `${bin}${delimiter}${process.env.PATH}`, GH_DIR: gh, GITHUB_REPOSITORY: 'Agentic-System-Lab/harness-relay' };
+      const calls = () => readFileSync(join(gh, 'calls'), 'utf8').trim().split('\n');
+      const want = describePull('What it does.\r\n', kept[`${site}${first}`]!);
+      if (want.kind !== 'rewrite') throw new Error(want.kind);
+
+      // Without --apply: every pull request read, none written.
+      writeFileSync(join(gh, 'calls'), '');
+      const dry = run(['--pulls'], env);
+      expect(dry.code).toBe(0);
+      expect(dry.out).toContain(`#${first}: ${want.changes} note`);
+      expect(dry.err).toContain(`! #${second} is left as it is: it was not merged.`);
+      expect(dry.out).toContain(
+        `1 pull request's release notes to write (run with --apply to write them); ${numbers.length - 2} had one already.`,
+      );
+      expect(calls()).toEqual(numbers.map((n) => `api repos/Agentic-System-Lab/harness-relay/pulls/${n}`));
+
+      // With --apply: only that one written, and read back; a second run changes nothing.
+      writeFileSync(join(gh, 'calls'), '');
+      const applied = run(['--pulls', '--apply'], env);
+      expect(applied.code).toBe(0);
+      expect(applied.out).toContain(`#${first}: ${want.changes} note${want.changes === 1 ? '' : 's'} written`);
+      expect(applied.out).toContain(`1 pull request's release notes written; ${numbers.length - 2} had one already.`);
+      expect(calls().filter((c) => c.includes('-X'))).toEqual([
+        `api -X PATCH repos/Agentic-System-Lab/harness-relay/pulls/${first} --input -`,
+      ]);
+      expect(JSON.parse(readFileSync(join(gh, `pull-${first}.json`), 'utf8')).body).toBe(want.body);
+      const again = run(['--pulls', '--apply'], env);
+      expect(again.code).toBe(0);
+      expect(again.out).toContain(`0 pull requests' release notes written; ${numbers.length - 1} had one already.`);
+    },
+  );
 });
 
 describe('the Backfill release notes workflow', () => {
@@ -292,16 +408,17 @@ describe('the Backfill release notes workflow', () => {
   it('runs only by hand, and only shows what would change unless told to write', () => {
     expect(code).toMatch(/^on:\n {2}workflow_dispatch:\n/m);
     expect(code).not.toMatch(/^ {2}(push|pull_request|pull_request_target|schedule|release|workflow_run):/m);
-    expect(code).toMatch(/apply:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/);
+    expect(code).toMatch(/ {6}apply:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/);
+    expect(code).toMatch(/ {6}pulls:\n(?: {8}.*\n)*? {8}type: boolean\n {8}default: false\n/);
     expect(code).toContain(
-      'if [ "$APPLY" = true ]; then\n            node scripts/release-notes-backfill.ts --apply\n          else\n            node scripts/release-notes-backfill.ts\n          fi',
+      'args=()\n          if [ "$PULLS" = true ]; then args+=(--pulls); fi\n          if [ "$APPLY" = true ]; then args+=(--apply); fi\n          node scripts/release-notes-backfill.ts "${args[@]}"\n',
     );
   });
-  it('may write contents (releases) only, with the run token, and no value in a script', () => {
-    expect(code).toMatch(/^permissions:\n {2}contents: write\n\n/m);
+  it("may write releases and pull requests' descriptions only, with the run token, and no value in a script", () => {
+    expect(code).toMatch(/^permissions:\n {2}contents: write\n {2}pull-requests: write\n\n/m);
     expect(code).not.toMatch(/secrets\./);
     expect(code).not.toMatch(/npm (ci|install)/);
-    expect([...code.matchAll(/\$\{\{([^}]*)\}\}/g)].map((m) => m[1]!.trim())).toEqual(['github.token', 'inputs.apply']);
+    expect([...code.matchAll(/\$\{\{([^}]*)\}\}/g)].map((m) => m[1]!.trim())).toEqual(['github.token', 'inputs.apply', 'inputs.pulls']);
     expect(code).toContain('persist-credentials: false');
   });
 });
